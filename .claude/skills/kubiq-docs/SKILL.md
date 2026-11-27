@@ -115,6 +115,10 @@ linked from `tech/`; product-only, no code → `product/`; otherwise the placeme
 
 ## The conventions
 
+0. **Plain technical English** (ASD-STE100, adapted) for every new text and message: one fact in
+   each sentence, 20 words for an instruction and 25 for a description, active voice, no
+   semicolons, no phrasal verbs, one term for one meaning. `_docs/_meta/authoring.md` §8 has all
+   16 rules and the message forms.
 1. **Present tense, current state**, everywhere outside `wip/` and `inbox/`. Never "now", "already",
    "no longer", "used to", "previously", "currently", "not yet", "will be", "has been added", "was
    changed" — `just docs-lint` greps for exactly these. A reader must never reconstruct a timeline;

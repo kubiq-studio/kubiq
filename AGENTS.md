@@ -39,6 +39,10 @@ Your change updates the documents it touched, in the same commit — `_docs/_met
 which ones and how. `just docs-touched` names them from your diff. Never create, move or split a
 document; file it instead.
 
+Write in plain technical English (ASD-STE100, adapted): documents, skills, commit messages, UI
+strings, error messages and your replies to the user. Short sentences, active voice, one fact in
+each sentence, no semicolons, one term for one meaning. `_docs/_meta/authoring.md` §8 has the rules.
+
 ## IMPORTANT Directives
 
 - Agressively use subagents, including cheaper models, for all the grunt work, delegate in every

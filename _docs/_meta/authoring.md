@@ -3,9 +3,9 @@ id: meta-authoring
 title: Writing and updating docs
 kind: meta
 status: current
-summary: What every agent and human owes this documentation when they change code — and the small set of edits they may make.
+summary: What every agent and human owes this documentation when they change code, the small set of edits they may make, and the plain technical English that every new text and message uses.
 read_when: your change touched code, behaviour or a contract and you are not running a maintenance pass
-updated: 2026-08-31
+updated: 2026-11-28
 verified: 2026-08-31
 depends_on: [meta-librarian]
 review_cycle: quarterly
@@ -198,6 +198,67 @@ Three places, and no permission needed for any of them:
 
 Humans have one power beyond this: changing the rules themselves, in `_meta/`. Everything else in
 this document applies to humans and agents alike.
+
+## 8. How to write: plain technical English
+
+Every new text follows these rules. This includes documents, skills, `backlog.md` rows, commit
+messages, PR descriptions, UI strings, log and error messages, MCP tool descriptions, and an
+agent's replies to the user. The rules adapt ASD-STE100 (Simplified Technical English, Issue 9)
+in its "STE-flavoured" mode: the structural rules apply fully, and the lexical rules give a
+direction only, because we do not use the STE dictionary.
+
+The rules apply to text you write or change. Do not rewrite untouched text only to comply.
+
+**Sentences**
+
+1. Write one instruction or one fact in each sentence.
+2. Keep an instruction to 20 words or fewer, and a description to 25 words or fewer. A code
+   identifier in backticks counts as one word.
+3. Use the active voice: "The host closes the pane." Use the passive only when the actor is
+   unknown or not important.
+4. Do not use semicolons. Split the sentence. An em dash is permitted, but two em dashes in one
+   sentence usually show two sentences.
+5. Write the subject, the verb and the article. Do not drop words to make a sentence shorter.
+6. Use simple tenses: imperative, simple present, simple past, simple future. Do not use the
+   present perfect when the simple past or present gives the same meaning. A document outside
+   `wip/` and `inbox/` uses the present tense only, and `just docs-lint` checks it.
+
+**Words**
+
+7. Use one word for one meaning. Use the term this library already uses, and use it every time.
+   A pane is not a "view", a harness is not a "tool". "Session" has two meanings, so say which one.
+8. Use a verb, not a noun made from a verb: "Validate the input", not "Perform validation of the
+   input".
+9. Do not use phrasal verbs when a single verb exists: "start", not "spin up"; "remove", not "take
+   off"; "contact", not "reach out".
+10. Do not stack more than three nouns. Write "the timeout of the drone's idle session", not "the
+    drone idle session timeout". A code identifier is one word.
+11. Do not use marketing adjectives: "seamless", "robust", "powerful", "intuitive". The banned
+    list of the `natural-writing` skill also applies.
+12. Keep a technical term. If it is not common English, define it once, where it first occurs.
+
+**Meaning**
+
+13. Keep the modality of the source. "May fail" stays "may fail". Do not add a hedge that the
+    facts do not need — say what the tree does (`AGENTS.md`).
+14. Do not remove a condition, a limit or a warning to make a sentence shorter.
+
+**Structure**
+
+15. Write one topic in each paragraph, with six sentences or fewer.
+16. Use a numbered list for three or more steps, and a bulleted list for three or more
+    conditions.
+
+**Messages**
+
+- *A UI label or button* starts with a verb: "Close tab", "Take screenshot".
+- *An error message* says what failed, then what the user can do: "The drone did not answer.
+  Check the SSH profile, then try again."
+- *A commit subject* says what the change does, in 72 characters or fewer. The body gives one
+  fact in each sentence.
+- *A reply to the user* gives the result first, in short sentences.
+
+**Exempt**: code, identifiers, quoted text, file paths, command output, and frontmatter keys.
 
 ---
 
