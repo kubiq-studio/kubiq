@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The rail's IDE mode — the project's file explorer and its right-click menu, the editor tabs each open file is a panel of, the viewer that draws one by kind, Markdown reading width and its minimap, diagrams and Excalidraw scenes, the image editor over any picture, and how a file is saved.
 read_when: you are changing the explorer tree, the editor tabs, what a file panel draws, which viewer draws it, how a diagram is rendered or cached, capturing the window, editing a picture, or saving a file
-updated: 2026-11-05
+updated: 2026-11-27
 verified: 2026-11-05
 code_anchors: [crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/app/explorer.rs, crates/kubiq/src/state/explorer/mod.rs, crates/kubiq/src/state/explorer/tree.rs, crates/kubiq/src/state/explorer/rows.rs, crates/kubiq/src/state/explorer/menu.rs, crates/kubiq/tests/explorer.rs, crates/kubiq/tests/files_changed.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/editor.rs, crates/kubiq/src/state/editor.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/app/mark.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/markdown.rs, crates/kubiq/src/ui/mdview/view.rs, crates/kubiq/src/ui/mdview/search.rs, crates/kubiq/src/ui/mdview/minimap.rs, crates/kubiq/src/ui/mdview/outline.rs, crates/kubiq/src/ui/mdview/blockedit.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/viewer/diagram.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/src/ui/viewer/viewport.rs, crates/kubiq/src/ui/viewer/image.rs, crates/kubiq/src/ui/viewer/image_edit.rs, crates/kubiq/src/ui/viewer/web.rs, crates/kubiq/src/app/capture.rs, crates/kubiq/src/app/feedback.rs, crates/kubiq/src/state/feedback.rs, crates/kubiq/src/ui/feedback.rs, crates/kubiq/src/app/image_edit.rs, crates/kubiq/src/state/image_edit.rs, crates/kubiq/tests/image_gestures.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/state/diagrams.rs, crates/kubiq/src/state/viewport.rs, crates/kubiq/src/state/scene.rs, crates/kubiq-draw/src/model.rs, crates/kubiq-draw/src/excalidraw.rs, crates/kubiq-draw/src/drawio.rs, crates/kubiq/tests/diagrams.rs, crates/kubiq/tests/viewport.rs, crates/kubiq/tests/scene.rs, crates/kubiq/tests/viewer_kind.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/state/web_panel.rs, crates/kubiq/src/ext/viewer.rs, crates/kubiq/tests/viewer_container.rs]
 depends_on: [feat-workbench, tech-ui]
@@ -936,17 +936,22 @@ error. `crates/kubiq-draw/tests/` holds the converter fixtures. None of them rea
 path or a handle; the camera is keyed by the tab and lives on the window.
 
 The capture is four modules over that machinery and one dependency line. `app/capture.rs` is the
-platform half: `capture_offered()` is the `cfg`, the setting and `cx.is_screen_capture_supported()`
-together, `shoot_window()` is the whole of taking the picture — it streams one frame off
-`cx.screen_capture_sources()` and hands `Option<Vec<u8>>` to whatever function pointer it was
-given, `None` where the platform, the setting or the decode said no — and `capture_window()` is
-`shoot_window()` with `open_untitled_image()` as that callback, which is what the capture button
-still does. The feedback modal's **Take screenshot** button is `shoot_window()`'s other caller:
-`app/feedback.rs`'s `take_feedback_shot()` hides the modal, waits a frame and a short settle, and
-passes a callback that attaches the picture and restores it, on
-`state/feedback.rs`'s `FeedbackForm` and drawn by `ui/feedback.rs`. `decode_window_png()`,
-`crop_rect()` and `crop_png()` are the crop and the encode — the frame becomes RGBA in
-`frame_rgba()` on the capturer's own thread, from `zed_scap::frame::Frame` on
+platform half: `capture_offered()` is the setting alone, `shoot_window()` is the whole of taking the
+picture — it hands `Option<Vec<u8>>` to whatever function pointer it was given, `None` where the
+setting or both routes said no — and `capture_window()` is `shoot_window()` with
+`open_untitled_image()` as that callback, which is what the capture button does. The route is
+`Window::render_to_image()` from the vendored GPUI (`D239`), the read-back flattened by `flatten()`
+onto `theme::app_bg()` and encoded by `encode_png()`. `ui/web_view.rs`'s `shown_in()` names the
+webviews on screen in the window; on macOS each is snapshotted by `web_view::snapshot()` (the
+WebKit call `screenshot()` shares through `take_snapshot()`) and laid over its rectangle by
+`paste()`, polled against `SNAPSHOT_WAIT`. Where `web_view::SCREENSHOT` is false and a webview is
+shown, or the render fails or comes back empty, or a snapshot does not arrive, `shoot_display()` is
+the operating system's route. The feedback modal's **Take screenshot** button is `shoot_window()`'s
+other caller: `app/feedback.rs`'s `take_feedback_shot()` hides the modal, waits a frame and a short
+settle, and passes a callback that attaches the picture and restores it, on
+`state/feedback.rs`'s `FeedbackForm` and drawn by `ui/feedback.rs`. In `shoot_display()`,
+`decode_window_png()`, `crop_rect()` and `crop_png()` are the crop and the encode — the frame
+becomes RGBA in `frame_rgba()` on the capturer's own thread, from `zed_scap::frame::Frame` on
 Windows and Linux and from a `CVImageBuffer` on macOS, which is why `gpui` and `gpui_platform` carry
 the `screen-capture` feature in `crates/kubiq/Cargo.toml` and `objc2-core-video` and `zed-scap` sit behind
 target `cfg`s there. The pixels land in `app/editor.rs`'s `open_untitled_image()`, and
@@ -1079,12 +1084,13 @@ library's own so they win — and the binary calls it beside its own quit bindin
 | The workarea cannot be read or written | Every failure is a cache miss, never an error: the diagram is rendered again and the picture is drawn. A half-written entry is a miss too, because it carries no usable size |
 | The palette is switched with a diagram on screen | The picture is rendered again for the new palette. The two palettes are two entries, so switching back is a cache hit |
 | A window has no project yet | A diagram still renders, with the memory tier alone. There is no workarea to write to until the catalogue has arrived |
-| The capture switch is off, the platform decodes no frame, or the backend does not answer | The titlebar has no capture button and the keystroke does nothing. There is nothing to dismiss and nothing to report |
+| The capture switch is off | The titlebar has no capture button and the keystroke does nothing. There is nothing to dismiss and nothing to report |
+| The window's render fails (a GPU device lost, a window never painted), or a webview's snapshot does not arrive within its wait | The reason is logged and the capture takes the operating system's route instead |
 | A feedback screenshot is requested where no capture is possible, or the capture fails | The modal returns with no picture and a short inline note; Take screenshot is not offered where `capture_offered()` is false |
 | No feedback destination resolves — none compiled in, no override in Settings → Feedback | The balloon is still offered; the modal opens and its Send stays dimmed, naming the reason under the button |
 | An answer names a report the window is no longer holding | Discarded — the modal was closed, or a second report started, since it was sent |
-| The platform refuses the capture, offers no display, or sends a frame this build does not read | The reason is logged and no tab opens. A capture that cannot land is not a half-drawn picture |
-| The window is minimised or wholly off its display | The capture is refused rather than saved as whatever the compositor had. A window hanging off an edge is clamped to the frame and captured |
+| On the operating system's route: the platform has no screen capture, refuses it, offers no display, or sends a frame this build does not read | The reason is logged and no tab opens. A capture that cannot land is not a half-drawn picture |
+| On the operating system's route: the window is minimised or wholly off its display | The capture is refused rather than saved as whatever the compositor had. A window hanging off an edge is clamped to the frame and captured |
 | An untitled picture's bytes carry nothing decodable | The tab stays read-only bytes: it draws what it can and still saves, it just never annotates |
 | A tool gesture lands before the panel is measured | The gesture is declined. The next one, with a camera to convert through, lands |
 | A shape or a stroke is dragged to nothing | Nothing is committed and nothing goes on the undo stack. A copy region dragged to nothing writes nothing to the clipboard |

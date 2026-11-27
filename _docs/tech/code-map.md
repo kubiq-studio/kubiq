@@ -641,7 +641,9 @@ crates/kubiq/src/
 │   ├── runner.rs
 │   ├── viewer.rs
 │   ├── origin.rs
-│   └── drone.rs
+│   ├── drone.rs
+│   ├── remote.rs
+│   └── titlebar.rs
 ├── devtools/
 │   ├── codec.rs
 │   ├── detect.rs
@@ -712,7 +714,7 @@ the documents in its row.
 | `crates/agent-manager/src/lib.rs` | [`agent-manager.md`](./agent-manager.md) |
 | `crates/agent-manager/src/main.rs` | [`agent-manager.md`](./agent-manager.md) |
 | `crates/agent-manager/src/overlay.rs` | [`wip/claude-auth-problem.md`](../wip/claude-auth-problem.md) |
-| `crates/agent-manager/src/policy.rs` | [`agent-manager.md`](./agent-manager.md), [`features/workbench.md`](../features/workbench.md) |
+| `crates/agent-manager/src/policy.rs` | [`agent-manager.md`](./agent-manager.md) |
 | `crates/agent-manager/src/profile.rs` | [`agent-manager.md`](./agent-manager.md), [`wip/agent-setup.md`](../wip/agent-setup.md) |
 | `crates/agent-manager/src/provision.rs` | [`agent-manager.md`](./agent-manager.md), [`wip/claude-auth-problem.md`](../wip/claude-auth-problem.md) |
 | `crates/agent-manager/src/quota.rs` | [`agent-manager.md`](./agent-manager.md) |
@@ -824,7 +826,7 @@ the documents in its row.
 | `crates/kubiq-host/src/plan/mod.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md), [`architecture.md`](./architecture.md), [`transport-contract.md`](./transport-contract.md), [`wip/planning-system.md`](../wip/planning-system.md) |
 | `crates/kubiq-host/src/plan/queue.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md) |
 | `crates/kubiq-host/src/plan/service.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md), [`wip/planning-system.md`](../wip/planning-system.md) |
-| `crates/kubiq-host/src/policy.rs` | [`agent-manager.md`](./agent-manager.md), [`transport-contract.md`](./transport-contract.md) |
+| `crates/kubiq-host/src/policy.rs` | [`agent-manager.md`](./agent-manager.md) |
 | `crates/kubiq-host/src/projects.rs` | [`features/stats.md`](../features/stats.md), [`features/workbench.md`](../features/workbench.md), [`architecture.md`](./architecture.md), [`wip/clone-a-project.md`](../wip/clone-a-project.md), [`wip/web-panel-phase3.md`](../wip/web-panel-phase3.md) |
 | `crates/kubiq-host/src/pty/mod.rs` | [`features/panes-and-terminals.md`](../features/panes-and-terminals.md) |
 | `crates/kubiq-host/src/quota.rs` | [`transport-contract.md`](./transport-contract.md) |
@@ -889,7 +891,7 @@ the documents in its row.
 | `crates/kubiq-proto/src/mission.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-proto/src/notifications.rs` | [`features/notifications.md`](../features/notifications.md), [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-proto/src/plan.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md), [`transport-contract.md`](./transport-contract.md), [`wip/planning-system.md`](../wip/planning-system.md) |
-| `crates/kubiq-proto/src/policy.rs` | [`transport-contract.md`](./transport-contract.md), [`features/workbench.md`](../features/workbench.md) |
+| `crates/kubiq-proto/src/policy.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-proto/src/projects.rs` | [`features/drone.md`](../features/drone.md), [`transport-contract.md`](./transport-contract.md), [`wip/clone-a-project.md`](../wip/clone-a-project.md), [`wip/indexing.md`](../wip/indexing.md) |
 | `crates/kubiq-proto/src/quota.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-proto/src/remote_tools.rs` | [`transport-contract.md`](./transport-contract.md) |
@@ -907,6 +909,7 @@ the documents in its row.
 | `crates/kubiq-tunnel/src/duplex.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-tunnel/src/mux.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-tunnel/src/pin.rs` | [`transport-contract.md`](./transport-contract.md) |
+| `crates/kubiq-tunnel/src/proxy.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-tunnel/src/registry.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-tunnel/src/tls.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq/Cargo.toml` | [`project-structure.md`](./project-structure.md), [`wip/web-panel-phase6.md`](../wip/web-panel-phase6.md) |
@@ -1321,6 +1324,8 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq/src/app/remote_tools.rs` |
 | `crates/kubiq/src/app/themes.rs` |
 | `crates/kubiq/src/ext/drone.rs` |
+| `crates/kubiq/src/ext/remote.rs` |
+| `crates/kubiq/src/ext/titlebar.rs` |
 | `crates/kubiq/src/state/archify/animate.rs` |
 | `crates/kubiq/src/state/archify/compiled.rs` |
 | `crates/kubiq/src/state/archify/focus.rs` |

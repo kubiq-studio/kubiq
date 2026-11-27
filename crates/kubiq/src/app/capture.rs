@@ -1,37 +1,49 @@
 //! The window-capture control: photograph this window into a dirty untitled tab.
 //!
-//! The route is the operating system's, through gpui's screen-capture API — there is no
-//! render-to-image in the interface crate, so there is no other one. A source is a display,
-//! never a window (`zed-scap` filters window targets out), so capturing "the window" is a
-//! crop of a display frame to the window's bounds, at the window's scale.
+//! **The route is GPUI's own.** `Window::render_to_image` (the vendored GPUI, see
+//! `vendor/README.md`) re-renders the window's last painted scene offscreen and reads it back, at
+//! device pixels. No screen-recording permission is involved and nothing over the window — another
+//! application, a notification — can end up in the picture. The read-back is premultiplied and
+//! keeps the scene's alpha, so it is flattened onto the theme's `surface.app_bg` before encoding.
 //!
-//! The frame behind `ScreenCaptureFrame` is `scap`'s on Windows and Linux and a
-//! `CVImageBuffer` on macOS; both are decoded here, so the control is offered on all three.
-//! The frame is turned into RGBA on the capturer's own thread, because a `CVImageBuffer` is
-//! not `Send` and RGBA bytes are. The first press asks the platform nothing beyond
-//! `screen_capture_sources()`: where the platform has a prompt (macOS, Wayland) that call
-//! is the prompt, and where it has none (Windows, X11) the button simply works.
+//! **A webview is not in the scene**: it is a native view stacked over the window
+//! (`ui/web_view.rs`), so the offscreen render has a blank where it is. On macOS each webview shown
+//! in the window is snapshotted through WebKit and pasted over its rectangle. Where the platform has
+//! no webview snapshot (Windows), a window showing one is captured by the operating system instead,
+//! so the picture is never silently missing a panel.
+//!
+//! **The operating system's route is the fallback** — for that case, and for a render that fails
+//! (a device lost on Windows, a never-painted window). It goes through gpui's screen-capture API:
+//! a source is a display, never a window (`zed-scap` filters window targets out), so capturing
+//! "the window" is a crop of a display frame to the window's bounds, at the window's scale. The
+//! frame behind `ScreenCaptureFrame` is `scap`'s on Windows and Linux and a `CVImageBuffer` on
+//! macOS; both are decoded here, on the capturer's own thread, because a `CVImageBuffer` is not
+//! `Send` and RGBA bytes are. Where the platform has a prompt (macOS, Wayland),
+//! `screen_capture_sources()` is the prompt.
 //!
 //! Nothing crosses the bus. The pixels land in `open_untitled_image`, the tab the clipboard
 //! already shares, and are saved by the untitled path that exists.
 
 use std::rc::Rc;
+use std::time::Instant;
+
+use image::RgbaImage;
 
 use super::*;
 
+/// How long a webview snapshot may take before the capture gives up on composing it and asks the
+/// operating system for the window instead.
+const SNAPSHOT_WAIT: Duration = Duration::from_secs(3);
+
+/// What a capture hands back: the PNG, or `None` for one that could not happen.
+type Then = fn(&mut AppState, Option<Vec<u8>>, &mut Context<AppState>);
+
 impl AppState {
-    /// Whether the capture control is offered in this window: the setting, the platform,
-    /// and the runtime backend. Off removes the button, the tooltip and the keystroke
-    /// together — the handler below is a no-op where this is false.
-    pub fn capture_offered(&self, cx: &App) -> bool {
-        // The platforms whose frame this build decodes. Elsewhere — Wayland, the web —
-        // offering the button would be offering a capture that cannot land.
-        cfg!(any(
-            target_os = "windows",
-            target_os = "linux",
-            target_os = "macos"
-        )) && self.workbench.settings.ui.capture_enabled
-            && cx.is_screen_capture_supported()
+    /// Whether the capture control is offered in this window: the setting. Off removes the
+    /// button, the tooltip and the keystroke together — the handler below is a no-op where this
+    /// is false. The render route needs nothing of the platform, so nothing else is asked.
+    pub fn capture_offered(&self, _cx: &App) -> bool {
+        self.workbench.settings.ui.capture_enabled
     }
 
     /// Photograph this window into a dirty untitled tab.
@@ -57,20 +69,99 @@ impl AppState {
 
     /// Photograph this window and hand the picture to `then`, on the window's own thread.
     ///
-    /// `None` is a capture that could not happen — the platform offers none, the setting is off,
-    /// or the frame did not decode. `then` is called either way and exactly once, because a
-    /// caller that raises something over the picture (the feedback modal) has to be raised
-    /// whether the picture arrived or not.
+    /// `None` is a capture that could not happen — the setting is off, or neither route
+    /// produced a picture. `then` is called either way and exactly once, because a caller that
+    /// raises something over the picture (the feedback modal) has to be raised whether the
+    /// picture arrived or not.
     ///
     /// A plain function pointer rather than a closure: nothing a caller would capture survives
     /// the await, and the window it would name is `this`.
-    pub fn shoot_window(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        then: fn(&mut Self, Option<Vec<u8>>, &mut Context<Self>),
-    ) {
+    pub fn shoot_window(&mut self, window: &mut Window, cx: &mut Context<Self>, then: Then) {
         if !self.capture_offered(cx) {
+            then(self, None, cx);
+            return;
+        }
+        let pages = ui::web_view::shown_in(window, cx);
+        if !pages.is_empty() && !ui::web_view::SCREENSHOT {
+            // A webview this platform cannot snapshot: the render would have a hole there.
+            self.shoot_display(window, cx, then);
+            return;
+        }
+        let mut base = match window.render_to_image() {
+            Ok(base) if base.width() > 0 && base.height() > 0 => base,
+            Ok(_) => {
+                tracing::warn!("window render failed: the window has not been painted");
+                self.shoot_display(window, cx, then);
+                return;
+            }
+            Err(error) => {
+                tracing::warn!("window render failed: {error:#}");
+                self.shoot_display(window, cx, then);
+                return;
+            }
+        };
+        flatten(&mut base, theme::app_bg());
+        if pages.is_empty() {
+            then(self, encode_png(&base), cx);
+            return;
+        }
+        let mut waits = Vec::new();
+        for (key, bounds) in pages {
+            match ui::web_view::snapshot(&key, cx) {
+                Ok(rx) => waits.push((rx, bounds)),
+                Err(error) => {
+                    tracing::warn!("web view snapshot failed: {error}");
+                    self.shoot_display(window, cx, then);
+                    return;
+                }
+            }
+        }
+        let scale = window.scale_factor();
+        cx.spawn_in(window, async move |this, cx| {
+            let deadline = Instant::now() + SNAPSHOT_WAIT;
+            let mut complete = true;
+            for (rx, bounds) in waits {
+                // Polled rather than awaited, so a snapshot WebKit never answers ends at the
+                // deadline instead of holding the capture (and the feedback modal) forever.
+                let page = loop {
+                    match rx.try_recv() {
+                        Ok(page) => break page,
+                        Err(flume::TryRecvError::Disconnected) => break None,
+                        Err(flume::TryRecvError::Empty) if Instant::now() >= deadline => {
+                            break None;
+                        }
+                        Err(flume::TryRecvError::Empty) => {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(20))
+                                .await;
+                        }
+                    }
+                };
+                match page {
+                    Some(page) => paste(&mut base, &page, bounds, scale),
+                    None => {
+                        complete = false;
+                        break;
+                    }
+                }
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                if complete {
+                    then(this, encode_png(&base), cx);
+                } else {
+                    tracing::warn!("web view snapshot failed: no picture within the wait");
+                    this.shoot_display(window, cx, then);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The operating system's route: one frame of the window's display, cropped to the window.
+    /// The fallback for [`Self::shoot_window`]; `then` is called exactly once, like there.
+    fn shoot_display(&mut self, window: &mut Window, cx: &mut Context<Self>, then: Then) {
+        if !cx.is_screen_capture_supported() {
+            tracing::warn!("window capture failed: the platform offers no screen capture");
             then(self, None, cx);
             return;
         }
@@ -108,6 +199,50 @@ impl AppState {
         })
         .detach();
     }
+}
+
+/// Flatten a premultiplied read-back onto `bg`: a translucent or blurred window background has
+/// alpha below 255 there, and a PNG of it would show whatever the viewer puts behind.
+fn flatten(img: &mut RgbaImage, bg: gpui::Rgba) {
+    let bg = [bg.r, bg.g, bg.b].map(|c| (c.clamp(0., 1.) * 255.).round() as u16);
+    for px in img.pixels_mut() {
+        let rest = 255 - px[3] as u16;
+        if rest == 0 {
+            continue;
+        }
+        for (c, bg) in px.0.iter_mut().zip(bg) {
+            *c = (*c as u16 + bg * rest / 255).min(255) as u8;
+        }
+        px[3] = 255;
+    }
+}
+
+/// Paste a webview's snapshot over its rectangle: logical `bounds` scaled to device pixels, the
+/// snapshot resized to fit them, anything past the frame's edge clipped.
+fn paste(base: &mut RgbaImage, page: &RgbaImage, bounds: gpui::Bounds<gpui::Pixels>, scale: f32) {
+    let at = |v: gpui::Pixels| (f32::from(v) * scale).round().max(0.) as u32;
+    let (x, y) = (at(bounds.origin.x), at(bounds.origin.y));
+    let (w, h) = (at(bounds.size.width), at(bounds.size.height));
+    if w == 0 || h == 0 || page.width() == 0 || page.height() == 0 {
+        return;
+    }
+    let fitted;
+    let page = if page.dimensions() == (w, h) {
+        page
+    } else {
+        fitted = image::imageops::resize(page, w, h, image::imageops::FilterType::Triangle);
+        &fitted
+    };
+    image::imageops::overlay(base, page, x as i64, y as i64);
+}
+
+/// The whole picture as PNG. `None` is an encode that failed.
+fn encode_png(img: &RgbaImage) -> Option<Vec<u8>> {
+    let mut png = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .map_err(|error| tracing::warn!("window capture failed: {error}"))
+        .ok()?;
+    Some(png)
 }
 
 /// The platform half: first frame off the window's display, cropped and encoded.
@@ -399,17 +534,11 @@ fn crop_png(
     w: u32,
     h: u32,
 ) -> Option<Vec<u8>> {
-    use image::{ImageFormat, RgbaImage};
     let frame = RgbaImage::from_raw(frame_w, frame_h, rgba.to_vec())?;
     if x + w > frame_w || y + h > frame_h || w == 0 || h == 0 {
         return None;
     }
-    let cropped = image::imageops::crop_imm(&frame, x, y, w, h).to_image();
-    let mut png = Vec::new();
-    cropped
-        .write_to(&mut std::io::Cursor::new(&mut png), ImageFormat::Png)
-        .ok()?;
-    Some(png)
+    encode_png(&image::imageops::crop_imm(&frame, x, y, w, h).to_image())
 }
 
 #[cfg(test)]
@@ -511,5 +640,41 @@ mod tests {
         let back = image::load_from_memory(&png).unwrap().to_rgba8();
         assert_eq!((back.width(), back.height()), (1, 1));
         assert_eq!(back.into_raw(), vec![10, 20, 30, 255]);
+    }
+
+    /// Opaque pixels are untouched; a transparent one becomes the background; a half-covered
+    /// premultiplied one gets the other half from the background.
+    #[test]
+    fn flatten_composes_premultiplied_over_the_background() {
+        let mut img = RgbaImage::from_raw(3, 1, vec![10, 20, 30, 255, 0, 0, 0, 0, 100, 0, 0, 128])
+            .unwrap();
+        flatten(
+            &mut img,
+            gpui::Rgba {
+                r: 1.,
+                g: 1.,
+                b: 1.,
+                a: 1.,
+            },
+        );
+        assert_eq!(
+            img.into_raw(),
+            vec![10, 20, 30, 255, 255, 255, 255, 255, 227, 127, 127, 255]
+        );
+    }
+
+    /// A webview's rectangle at 2x lands at twice its logical origin, resized to fit.
+    #[test]
+    fn paste_scales_the_rectangle_and_clips() {
+        let mut base = RgbaImage::from_pixel(4, 4, image::Rgba([0, 0, 0, 255]));
+        let page = RgbaImage::from_pixel(1, 1, image::Rgba([9, 9, 9, 255]));
+        let bounds = gpui::Bounds {
+            origin: gpui::point(gpui::px(1.), gpui::px(1.)),
+            size: gpui::size(gpui::px(2.), gpui::px(2.)),
+        };
+        paste(&mut base, &page, bounds, 2.0);
+        assert_eq!(base.get_pixel(1, 1).0, [0, 0, 0, 255]);
+        assert_eq!(base.get_pixel(2, 2).0, [9, 9, 9, 255]);
+        assert_eq!(base.get_pixel(3, 3).0, [9, 9, 9, 255]);
     }
 }

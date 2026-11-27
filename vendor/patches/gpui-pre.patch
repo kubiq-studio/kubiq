@@ -1,0 +1,46 @@
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml	2006-07-24 03:21:28
++++ b/Cargo.toml	2026-11-27 12:36:18
+@@ -681,3 +681,9 @@
+ [lints.rust.unexpected_cfgs]
+ level = "allow"
+ priority = 0
++
++# kubiq-vendor: as a path dependency this crate no longer gets cargo's `--cap-lints allow` for
++# registry crates; restore that so its upstream warnings stay out of our builds.
++[lints.rust.warnings]
++level = "allow"
++priority = -2
+diff -ruN a/src/platform.rs b/src/platform.rs
+--- a/src/platform.rs	2006-07-24 03:21:28
++++ b/src/platform.rs	2026-11-27 12:33:47
+@@ -50,7 +50,7 @@
+ use async_task::Runnable;
+ use collections::FxHashMap;
+ use futures::channel::oneshot;
+-#[cfg(any(test, feature = "test-support", feature = "bench-support"))]
++// kubiq-vendor: ungated, `PlatformWindow::render_to_image` needs it in normal builds.
+ use image::RgbaImage;
+ use image::codecs::gif::GifDecoder;
+ use image::{AnimationDecoder as _, DynamicImage, Frame};
+@@ -1347,7 +1347,7 @@
+     /// Renders the given scene to a texture and returns the pixel data as an RGBA image.
+     /// This does not present the frame to screen - useful for visual testing where we want
+     /// to capture what would be rendered without displaying it or requiring the window to be visible.
+-    #[cfg(any(test, feature = "test-support"))]
++    // kubiq-vendor: ungated (was `#[cfg(any(test, feature = "test-support"))]`).
+     fn render_to_image(&self, _scene: &Scene) -> Result<RgbaImage> {
+         anyhow::bail!("render_to_image not implemented for this platform")
+     }
+diff -ruN a/src/window.rs b/src/window.rs
+--- a/src/window.rs	2006-07-24 03:21:28
++++ b/src/window.rs	2026-11-27 12:30:29
+@@ -2749,7 +2749,7 @@
+     /// Renders the current frame's scene to a texture and returns the pixel data as an RGBA image.
+     /// This does not present the frame to screen - useful for visual testing where we want
+     /// to capture what would be rendered without displaying it or requiring the window to be visible.
+-    #[cfg(any(test, feature = "test-support"))]
++    // kubiq-vendor: ungated (was `#[cfg(any(test, feature = "test-support"))]`).
+     pub fn render_to_image(&self) -> anyhow::Result<image::RgbaImage> {
+         self.platform_window
+             .render_to_image(&self.rendered_frame.scene)

@@ -1,0 +1,267 @@
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml	2006-07-24 03:21:28
++++ b/Cargo.toml	2026-11-27 12:36:18
+@@ -32,16 +32,10 @@
+ zed-rev = "279fe070bb389b79652e52065b2f001edcc0b11b"
+ 
+ [features]
+-bench-support = [
+-    "gpui/bench-support",
+-    "dep:image",
+-]
++bench-support = ["gpui/bench-support"]
+ default = []
+ font-kit = ["dep:font-kit"]
+-test-support = [
+-    "gpui/test-support",
+-    "dep:image",
+-]
++test-support = ["gpui/test-support"]
+ 
+ [lib]
+ name = "gpui_wgpu"
+@@ -102,7 +96,7 @@
+     "tiff",
+     "webp",
+ ]
+-optional = true
++# kubiq-vendor: no longer optional — `WgpuRenderer::render_to_image` needs it in normal builds.
+ default-features = false
+ 
+ [dependencies.itertools]
+@@ -173,3 +167,9 @@
+ [lints.rust.unexpected_cfgs]
+ level = "allow"
+ priority = 0
++
++# kubiq-vendor: as a path dependency this crate no longer gets cargo's `--cap-lints allow` for
++# registry crates; restore that so its upstream warnings stay out of our builds.
++[lints.rust.warnings]
++level = "allow"
++priority = -2
+diff -ruN a/src/wgpu_renderer.rs b/src/wgpu_renderer.rs
+--- a/src/wgpu_renderer.rs	2006-07-24 03:21:28
++++ b/src/wgpu_renderer.rs	2026-11-27 12:32:05
+@@ -1212,6 +1212,44 @@
+     }
+ }
+ 
++// kubiq-vendor: added. The live-window analogue of `MetalRenderer::render_to_image` and
++// `DirectXRenderer::render_to_image`, for X11 and Wayland windows.
++#[cfg(not(target_family = "wasm"))]
++impl WgpuRenderer {
++    /// Renders `scene` into an offscreen texture at the current drawable size and returns
++    /// it as an RGBA image. Nothing is presented and the surface is not touched, so this
++    /// works whether or not the window is visible; it blocks until the GPU has finished.
++    pub fn render_to_image(&mut self, scene: &Scene) -> Result<image::RgbaImage> {
++        anyhow::ensure!(
++            !self.device_lost(),
++            "render_to_image unavailable while recovering from a lost device"
++        );
++        let size = self.viewport_size();
++        // Same blending as `draw`, so the image matches what the window shows.
++        let premultiplied_alpha =
++            self.surface_config.alpha_mode == wgpu::CompositeAlphaMode::PreMultiplied;
++        let core = self
++            .core_mut()
++            .context("render_to_image: GPU resources have been released")?;
++        let (texture, view) = core.create_readback_target(size, "render_to_image_target")?;
++        core.render_frame(
++            scene,
++            &view,
++            size,
++            premultiplied_alpha,
++            wgpu::Color::TRANSPARENT,
++        )?;
++        let image = core.read_texture_to_image(&texture)?;
++        texture.destroy();
++        // Peek with a copy of the generation: `draw` must still see (and count) the error.
++        let mut generation = self.observed_error_generation;
++        if let Some(error) = self.device_errors.observe_error(&mut generation) {
++            anyhow::bail!("GPU error during render_to_image: {error}");
++        }
++        Ok(image)
++    }
++}
++
+ impl WgpuRendererCore {
+     fn new(
+         context: &WgpuContext,
+@@ -2340,16 +2378,6 @@
+     }
+ 
+     fn ensure_render_target(&mut self, size: Size<DevicePixels>) -> anyhow::Result<()> {
+-        anyhow::ensure!(
+-            size.width.0 > 0 && size.height.0 > 0,
+-            "invalid headless render target size: {size:?}"
+-        );
+-        anyhow::ensure!(
+-            size.width.0 as u32 <= self.core.max_texture_size
+-                && size.height.0 as u32 <= self.core.max_texture_size,
+-            "headless render target size {size:?} exceeds maximum texture dimension {}",
+-            self.core.max_texture_size
+-        );
+         if self
+             .render_target
+             .as_ref()
+@@ -2358,25 +2386,11 @@
+             return Ok(());
+         }
+ 
+-        let texture = self
++        // kubiq-vendor: texture creation moved to `WgpuRendererCore::create_readback_target`,
++        // shared with `WgpuRenderer::render_to_image`.
++        let (texture, view) = self
+             .core
+-            .resources
+-            .device
+-            .create_texture(&wgpu::TextureDescriptor {
+-                label: Some("headless_render_target"),
+-                size: wgpu::Extent3d {
+-                    width: size.width.0 as u32,
+-                    height: size.height.0 as u32,
+-                    depth_or_array_layers: 1,
+-                },
+-                mip_level_count: 1,
+-                sample_count: 1,
+-                dimension: wgpu::TextureDimension::D2,
+-                format: self.core.target_format,
+-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+-                view_formats: &[],
+-            });
+-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
++            .create_readback_target(size, "headless_render_target")?;
+         self.render_target = Some(HeadlessRenderTarget { texture, view });
+         Ok(())
+     }
+@@ -2417,8 +2431,60 @@
+             .render_target
+             .as_ref()
+             .ok_or_else(|| anyhow::anyhow!("Headless render target was not created"))?;
+-        let width = target.texture.width();
+-        let height = target.texture.height();
++        // kubiq-vendor: the readback moved to `WgpuRendererCore::read_texture_to_image`,
++        // shared with `WgpuRenderer::render_to_image`.
++        let image = self.core.read_texture_to_image(&target.texture)?;
++        self.check_gpu_errors()?;
++        Ok(image)
++    }
++}
++
++// kubiq-vendor: offscreen target + CPU readback, factored out of `WgpuHeadlessRenderer` so the
++// live `WgpuRenderer::render_to_image` can share them. Ungated (native only: the readback blocks).
++#[cfg(not(target_family = "wasm"))]
++impl WgpuRendererCore {
++    /// Creates a texture in the target format that can be rendered into and copied out of.
++    fn create_readback_target(
++        &self,
++        size: Size<DevicePixels>,
++        label: &'static str,
++    ) -> anyhow::Result<(wgpu::Texture, wgpu::TextureView)> {
++        anyhow::ensure!(
++            size.width.0 > 0 && size.height.0 > 0,
++            "invalid offscreen render target size: {size:?}"
++        );
++        anyhow::ensure!(
++            size.width.0 as u32 <= self.max_texture_size
++                && size.height.0 as u32 <= self.max_texture_size,
++            "offscreen render target size {size:?} exceeds maximum texture dimension {}",
++            self.max_texture_size
++        );
++        let texture = self
++            .resources
++            .device
++            .create_texture(&wgpu::TextureDescriptor {
++                label: Some(label),
++                size: wgpu::Extent3d {
++                    width: size.width.0 as u32,
++                    height: size.height.0 as u32,
++                    depth_or_array_layers: 1,
++                },
++                mip_level_count: 1,
++                sample_count: 1,
++                dimension: wgpu::TextureDimension::D2,
++                format: self.target_format,
++                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
++                view_formats: &[],
++            });
++        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
++        Ok((texture, view))
++    }
++
++    /// Copies `texture` (made by `create_readback_target`) back to the CPU as RGBA,
++    /// blocking until the GPU has finished with it.
++    fn read_texture_to_image(&self, texture: &wgpu::Texture) -> anyhow::Result<image::RgbaImage> {
++        let width = texture.width();
++        let height = texture.height();
+         let bytes_per_row = width
+             .checked_mul(4)
+             .ok_or_else(|| anyhow::anyhow!("Headless render target row size overflowed"))?;
+@@ -2429,12 +2495,11 @@
+             .checked_mul(u64::from(height))
+             .ok_or_else(|| anyhow::anyhow!("Headless readback buffer size overflowed"))?;
+         anyhow::ensure!(
+-            buffer_size <= self.core.resources.device.limits().max_buffer_size,
++            buffer_size <= self.resources.device.limits().max_buffer_size,
+             "Headless readback buffer size {buffer_size} exceeds maximum buffer size {}",
+-            self.core.resources.device.limits().max_buffer_size
++            self.resources.device.limits().max_buffer_size
+         );
+         let readback_buffer = self
+-            .core
+             .resources
+             .device
+             .create_buffer(&wgpu::BufferDescriptor {
+@@ -2444,15 +2509,14 @@
+                 mapped_at_creation: false,
+             });
+         let mut encoder =
+-            self.core
+-                .resources
++            self.resources
+                 .device
+                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                     label: Some("headless_readback_encoder"),
+                 });
+         encoder.copy_texture_to_buffer(
+             wgpu::TexelCopyTextureInfo {
+-                texture: &target.texture,
++                texture,
+                 mip_level: 0,
+                 origin: wgpu::Origin3d::ZERO,
+                 aspect: wgpu::TextureAspect::All,
+@@ -2472,7 +2536,6 @@
+             },
+         );
+         let submission = self
+-            .core
+             .resources
+             .queue
+             .submit(std::iter::once(encoder.finish()));
+@@ -2484,8 +2547,7 @@
+                     log::error!("Headless readback receiver was dropped before mapping completed");
+                 }
+             });
+-        self.core
+-            .resources
++        self.resources
+             .device
+             .poll(wgpu::PollType::Wait {
+                 submission_index: Some(submission),
+@@ -2496,7 +2558,6 @@
+             .recv_timeout(std::time::Duration::from_secs(30))
+             .map_err(|error| anyhow::anyhow!("Failed to receive headless mapping result: {error}"))?
+             .map_err(|error| anyhow::anyhow!("Failed to map headless readback buffer: {error}"))?;
+-        self.check_gpu_errors()?;
+ 
+         let mapped_data = readback_buffer.slice(..).get_mapped_range();
+         let pixel_capacity = usize::try_from(u64::from(bytes_per_row) * u64::from(height))
+@@ -2511,7 +2572,7 @@
+         drop(mapped_data);
+         readback_buffer.unmap();
+ 
+-        if self.core.target_format == wgpu::TextureFormat::Bgra8Unorm {
++        if self.target_format == wgpu::TextureFormat::Bgra8Unorm {
+             for pixel in pixels.chunks_exact_mut(4) {
+                 pixel.swap(0, 2);
+             }

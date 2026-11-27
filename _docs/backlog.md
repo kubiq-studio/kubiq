@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Every open question, known gap and deferred item across the project, in one register.
 read_when: you are planning the next piece of work, or you hit something unresolved and need somewhere to put it
-updated: 2026-11-14
+updated: 2026-11-27
 verified: 2026-10-09
 review_cycle: monthly
 ---
@@ -439,6 +439,7 @@ change what Kubiq does (here), or where a document lives (there)?
 | G474 | The Remote section's **Drone list URL** (`HostSettings::drone_list_url`, Settings tab) is stored and never fetched: nothing reads the list it names, offers its drones in the connect modal's SSH mode, or says the fetch failed. | [`features/drone.md`](./features/drone.md), [`features/workbench.md`](./features/workbench.md) |
 | G475 | A persistent SSH terminal (`SshFeatures::persistent`) attaches a named `tmux`/`screen` session that lives until killed on the far machine: the profile's *timeout* (`linger_secs`) is the drone's `--linger` only, and nothing expires an unattached terminal session. | [`features/drone.md`](./features/drone.md) |
 | G476 | The settings list/detail pattern (`ui::kit::detail_page`) covers the Remote section's SSH profiles, tunnels, Host-mode endpoints and an edition's targets. A saved socket host is still edited in the connect modal, the menu's *Configure drone mode…* still opens its dialog, and the other sections' editors (Agent definitions, Policies, AI providers) are still modals. | [`features/workbench.md`](./features/workbench.md) |
+| G477 | A window capture with a webview on screen has no picture of the page on Windows: WebView2 has no snapshot wired (`ui/web_view.rs`, `SCREENSHOT` is macOS only), so `shoot_window` takes the operating system's route for that capture — screen-recording consent where the platform asks, and whatever sits over the window. A WebView2 `CapturePreview` composed like the macOS snapshot closes it. | [`features/workbench.md`](./features/workbench.md), [`features/workbench-ide.md`](./features/workbench-ide.md) |
 | G473 | isol8's cage overlay can change a run's policy. `ISOL8_CAGE` and a project's `.isol8/cage.toml` can overlay a run with layers the Policies list and the run's picks do not name, so a confined run may hold more than its definition and defaults say. | [`tech/agent-manager.md`](./tech/agent-manager.md), [`features/workbench-agents.md`](./features/workbench-agents.md) |
 
 

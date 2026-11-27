@@ -1,0 +1,43 @@
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml	2006-07-24 03:21:28
++++ b/Cargo.toml	2026-11-27 12:36:18
+@@ -294,3 +294,9 @@
+ [lints.rust.unexpected_cfgs]
+ level = "allow"
+ priority = 0
++
++# kubiq-vendor: as a path dependency this crate no longer gets cargo's `--cap-lints allow` for
++# registry crates; restore that so its upstream warnings stay out of our builds.
++[lints.rust.warnings]
++level = "allow"
++priority = -2
+diff -ruN a/src/window.rs b/src/window.rs
+--- a/src/window.rs	2006-07-24 03:21:28
++++ b/src/window.rs	2026-11-27 12:30:47
+@@ -4,7 +4,7 @@
+     kTISPropertyInputSourceIsASCIICapable, kTISPropertyInputSourceType, kTISTypeKeyboardInputMode,
+     ns_string, renderer,
+ };
+-#[cfg(any(test, feature = "test-support"))]
++// kubiq-vendor: ungated, `render_to_image` needs it in normal builds.
+ use anyhow::Result;
+ use block2::RcBlock;
+ use cocoa::{
+@@ -32,7 +32,7 @@
+     SharedString, Size, SystemWindowTab, WindowAppearance, WindowBackgroundAppearance,
+     WindowBounds, WindowControlArea, WindowKind, WindowParams, WindowVisibility, point, px, size,
+ };
+-#[cfg(any(test, feature = "test-support"))]
++// kubiq-vendor: ungated, `render_to_image` needs it in normal builds.
+ use image::RgbaImage;
+ 
+ use core_foundation::base::{CFRelease, CFTypeRef};
+@@ -2347,7 +2347,7 @@
+         NSBeep()
+     }
+ 
+-    #[cfg(any(test, feature = "test-support"))]
++    // kubiq-vendor: ungated (was `#[cfg(any(test, feature = "test-support"))]`).
+     fn render_to_image(&self, scene: &gpui::Scene) -> Result<RgbaImage> {
+         let mut this = self.0.lock();
+         this.renderer.render_to_image(scene)

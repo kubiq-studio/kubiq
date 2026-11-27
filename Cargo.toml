@@ -19,3 +19,15 @@ members = [
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# GPUI, patched to make `Window::render_to_image` available outside `test-support` on every
+# platform (a live X11/Wayland implementation included). Only the crates that change are
+# carried; `vendor/README.md` lists the changes and how to redo them on a GPUI bump. The
+# Studio workspace's root `Cargo.toml` carries the same table — keep the two in step.
+[patch.crates-io]
+gpui-pre         = { path = "vendor/gpui-pre" }
+gpui-pre-apple   = { path = "vendor/gpui-pre-apple" }
+gpui-pre-linux   = { path = "vendor/gpui-pre-linux" }
+gpui-pre-macos   = { path = "vendor/gpui-pre-macos" }
+gpui-pre-wgpu    = { path = "vendor/gpui-pre-wgpu" }
+gpui-pre-windows = { path = "vendor/gpui-pre-windows" }

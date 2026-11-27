@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Every folder in the workspace, what belongs in it, what must never go in it, and the two crates' division of labour.
 read_when: you are adding a file and are not certain where it goes, or you are new to the repository
-updated: 2026-11-01
+updated: 2026-11-27
 verified: 2026-11-01
 code_anchors: [crates/kubiq-host/src/trust.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq/src/app/browser.rs, Cargo.toml, crates/kubiq-host/src/store/usage.rs, crates/kubiq-host/src/store/project_dir.rs, crates/kubiq-host/src/kb/mod.rs, crates/kubiq-host/src/lib.rs, crates/kubiq/Cargo.toml, crates/kubiq-proto/Cargo.toml, crates/kubiq-host/Cargo.toml, crates/kubiq-app/Cargo.toml, crates/kubiq-drone/Cargo.toml, crates/kubiq-tunnel/Cargo.toml, vendor/gpui-terminal/Cargo.toml, _tools/icns.py]
 depends_on: [tech-architecture]
@@ -38,7 +38,8 @@ kubiq/
 │   ├── kubiq-drone/      the windowless binary that serves one machine over a byte stream
 │   └── agent-manager/   the harness-management library and its `am` CLI
 ├── vendor/
-│   └── gpui-terminal/   the terminal emulator component, vendored
+│   ├── gpui-terminal/   the terminal emulator component, vendored
+│   └── gpui-pre*/       the pinned GPUI crates, patched (`vendor/README.md`)
 ├── assets/              the logos the application icon is built from
 ├── _docs/               this library
 ├── _tools/              dev-only scripts, run through `just`
@@ -258,7 +259,14 @@ the `.kubiq/` it belongs in.
 ## `vendor/`
 
 Third-party crates the workspace compiles from source because depending on them as published is not
-possible. Each is a workspace member and is consumed by path.
+possible. `vendor/README.md` lists them.
+
+`vendor/gpui-pre*/` are the six pinned GPUI crates (`=0.3.8`), patched so
+`Window::render_to_image` exists in normal builds on every platform (`D239`). They are **not**
+workspace members: they replace the registry crates through `[patch.crates-io]` in the root
+`Cargo.toml`, a table the Studio workspace repeats. The same rules as below apply — every change
+carries a `kubiq-vendor:` comment, `vendor/patches/` holds the diff against the registry copy, and
+`vendor/README.md` says how to reapply it on a GPUI bump.
 
 `vendor/gpui-terminal/` is the terminal emulator a pane is drawn by: it parses VT with
 `alacritty_terminal` and takes any `Read`/`Write` pair, which is what lets a pane be handed a bus
@@ -434,8 +442,8 @@ at `dc00da18`, the last revision before upstream renamed it `gpui-webview` and m
 GPUI Fast — a fork of GPUI that, through feature unification, would move gpui-component onto a
 GPUI other than the one Kubiq names. GPUI itself is the `gpui-pre` crates.io snapshot
 (`gpui = { package = "gpui-pre", version = "=0.3.8" }`, likewise `gpui_platform`) that
-gpui-component pins exactly; every crate naming `gpui` names that same requirement, and
-`zed-scap` is the crates.io release it resolves to.
+gpui-component pins exactly, compiled from the patched copies in `vendor/gpui-pre*/`; every crate
+naming `gpui` names that same requirement, and `zed-scap` is the crates.io release it resolves to.
 
 ## Where a new file goes
 

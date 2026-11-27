@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The window's shell — the activity rail and the ten modes it selects between, the dock of movable panels the user arranges around the centre, the titlebar and its navigator, the projects a window holds and the empty state one with none shows, the picker that adds, clones and opens them, project and application settings, the Tools dialog, the file picker any screen raises, and the status bar that reports on all of it. Each mode's own screen has a document of its own.
 read_when: you are changing the window layout, the rail, the dock, where a panel may sit or when it is drawn, the titlebar, the navigator, the project picker, cloning a project, project or application settings, the Tools dialog, remote hosts, the file picker, vim mode, or the status bar
-updated: 2026-11-14
+updated: 2026-11-27
 verified: 2026-11-10
 code_anchors: [crates/kubiq/src/ui/trust.rs, crates/kubiq/src/app/browser.rs, crates/kubiq/src/state/browser.rs, crates/kubiq/src/ui/browser.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/onboarding.rs, crates/kubiq/src/state/onboarding.rs, crates/kubiq/src/ui/search.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/state/mod.rs, crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/windows.rs, crates/kubiq/src/state/when.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/tests/prefs.rs, crates/kubiq-host/src/projects.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/tab_menu.rs, crates/kubiq/src/ui/menus.rs, crates/kubiq/src/ext/menu.rs, crates/kubiq/src/ui/overflow_menu.rs, crates/kubiq/src/ui/new_project_menu.rs, crates/kubiq/src/ui/run_tool_menu.rs, crates/kubiq/src/ui/hidden_agents_menu.rs, crates/kubiq/tests/new_project.rs, crates/kubiq/tests/dock.rs, crates/kubiq/tests/mode_restore.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/ui/logs.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq/src/ui/rail.rs, crates/kubiq/src/ext/rail.rs, crates/kubiq/tests/rail_container.rs, crates/kubiq/src/ui/project_face.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/src/ui/project_menu.rs, crates/kubiq/src/ui/all_projects.rs, crates/kubiq/src/ui/empty.rs, crates/kubiq/src/ui/status_bar.rs, crates/kubiq/src/state/updates.rs, crates/kubiq/src/app/updates.rs, crates/kubiq/src/ui/size.rs, crates/kubiq/src/app/size.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ext/settings.rs, crates/kubiq/src/ui/sink/ext_demo.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/app/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/tests/settings.rs, crates/kubiq/tests/settings_container.rs, crates/kubiq/src/state/catalog.rs, crates/kubiq/src/app/catalog.rs, crates/kubiq/src/ui/catalog.rs, crates/kubiq/tests/catalog.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq-host/src/cli_shortcut.rs, crates/kubiq-host/src/shell_integration.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/tests/file_picker.rs, crates/kubiq/src/state/vim/mod.rs, crates/kubiq/src/state/vim/step.rs, crates/kubiq/src/state/vim/motion.rs, crates/kubiq/src/state/vim/object.rs, crates/kubiq/src/state/vim/search.rs, crates/kubiq/src/app/vim.rs, crates/kubiq/tests/vim.rs, crates/kubiq/src/state/nav.rs, crates/kubiq/src/state/nav/text.rs, crates/kubiq/src/state/navigator.rs, crates/kubiq/src/app/nav.rs, crates/kubiq/src/ui/navigator.rs, crates/kubiq/tests/nav.rs, crates/kubiq/tests/nav_text.rs, crates/kubiq/tests/bookmarks.rs, crates/kubiq/tests/navigator.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/clone.rs, crates/kubiq/src/app/clone.rs, crates/kubiq/src/ui/clone.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-host/src/repos/mod.rs, crates/kubiq-host/src/repos/list.rs, crates/kubiq-host/src/repos/clone.rs, crates/kubiq/src/state/remote.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq/src/app/ssh_connect.rs, crates/kubiq/src/app/unix_connect.rs, crates/kubiq/src/ui/remote_connect.rs, crates/kubiq/src/app/host_browse.rs, crates/kubiq/src/app/hosts.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/state/run_picker.rs, crates/kubiq/src/state/about.rs, crates/kubiq/src/app/about.rs, crates/kubiq/src/ui/about.rs, crates/kubiq/src/state/devtools.rs, crates/kubiq/src/app/devtools.rs, crates/kubiq/src/ui/devtools.rs, crates/kubiq/src/devtools/mod.rs, crates/kubiq/src/devtools/codec.rs, crates/kubiq/src/devtools/detect.rs, crates/kubiq/src/devtools/diff.rs, crates/kubiq/src/devtools/hash.rs, crates/kubiq/src/devtools/jwt.rs, crates/kubiq/src/devtools/lorem.rs, crates/kubiq/src/devtools/time.rs, crates/kubiq/src/devtools/uuids.rs, crates/kubiq/src/app/policy.rs, crates/kubiq/src/state/policy.rs, crates/kubiq/src/ui/policy.rs]
 depends_on: [tech-ui]
@@ -931,7 +931,7 @@ onboarding that shows them.
 Then **Settings**, and the overflow chevron flush against it as the fifth split button in the row:
 settings is the one thing in that menu reached often enough to stand on the strip, and the chevron
 keeps the rest — Explore the project in browser (needing
-a project), Capture this window (needing a project and captures offered on this platform), and Help
+a project), Capture this window (needing a project and the capture switch on), and Help
 — each row left off whole rather than drawn disabled when its condition fails, in that order.
 **Remote hosts** has its own pair between add-a-project and the back/forward arrows, a rule on each
 side (`Tier::Experimental`, so absent otherwise): a **Connect to a remote host** button
@@ -1116,23 +1116,25 @@ stylesheet paints, ahead of `script.js`'s own `DOMContentLoaded` handler.
 
 **The capture button photographs this window into a dirty untitled tab.** It wears
 `IconName::Frame`, carries the tooltip every icon-only control in the cluster does, and is drawn
-only with a project open and where the capture is offered — the Appearance switch is on, the
-platform is one whose frames this build decodes, and the runtime backend answers.
+only with a project open and where the capture is offered — the Appearance switch is on.
 `⌘⇧2` / `⌃⇧2` is the same act from the keyboard, and the switch removes the button, the tooltip and
-the keystroke together. The route is the operating system's screen capture, so a source is a
-display and never a window: one frame off the window's own display is streamed, cropped to the
-window's bounds at the window's scale, encoded PNG, and opened as `capture-{n}.png` — the same tab
-an image on the clipboard opens, dirty from the start. The stream ends on its first frame; a
-screenshot is start, take one, stop. Where the platform asks for consent the first press is what
-asks it, and where it does not the Appearance switch is the only thing between the application and
-a screenshot. Nothing crosses the bus.
+the keystroke together. The window draws its own last frame again, offscreen, at device pixels —
+no screen-recording consent is asked, and nothing over the window (another application, a
+notification) is in the picture. A translucent window background is flattened onto the theme's
+window background. The picture is encoded PNG and opened as `capture-{n}.png` — the same tab an
+image on the clipboard opens, dirty from the start. A web page shown in the window is a native
+view the frame does not contain: on macOS each one is snapshotted and pasted over its place; on
+Windows a window showing one is captured by the operating system instead (`G477`). The operating
+system's capture is also what a failed render falls back to: one frame off the window's display,
+cropped to the window, with the platform's consent prompt (macOS, Wayland) on first use. Nothing
+crosses the bus.
 
 **The balloon beside the bell opens the feedback modal at once, with no picture.** Nothing is
-captured on open, so the platform's screen-recording prompt (macOS, Wayland) never fires from the
-balloon. The modal carries a title, a Type dropdown (Bug, Feature, Eco feature), a description, a
+captured on open, so opening it asks the platform for nothing. The modal carries a title, a Type dropdown (Bug, Feature, Eco feature), a description, a
 Screenshot section, and Send. The section has **Take screenshot**, offered where `capture_offered()`
 is true: it hides the modal (title, type and description are kept), waits for a frame without it
-plus a short settle, photographs the window, and restores the modal with the picture attached; if
+plus a short settle, photographs the window exactly as the capture button does, and restores the
+modal with the picture attached; if
 the capture fails or permission is denied the modal returns with no picture and an inline note.
 **Paste image** (and Cmd/Ctrl+V while the modal is up and focus is not in one of its text inputs)
 attaches the clipboard's image, re-encoded as PNG when it is another format, or notes that the

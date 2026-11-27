@@ -1,7 +1,7 @@
 //! The feedback control: what the balloon does, and what the host says back.
 //!
 //! **The picture is optional and on request.** The modal opens at once with none, so opening it
-//! never asks the OS for screen-recording permission. "Take screenshot" hides the modal, waits for
+//! never asks the OS for anything. "Take screenshot" hides the modal, waits for
 //! a frame without it, photographs the window through [`AppState::shoot_window`] and restores the
 //! modal; "Paste image" (or ⌘V outside the fields) attaches the clipboard's image as PNG. A report
 //! is worth sending without a picture.
@@ -27,8 +27,7 @@ impl AppState {
         self.bus.send_to(HostRef::Local, Message::QueryFeedback);
     }
 
-    /// Press the balloon: raise the modal at once, with no picture. Nothing is captured here, so
-    /// nothing asks the operating system for screen-recording permission.
+    /// Press the balloon: raise the modal at once, with no picture. Nothing is captured here.
     pub fn open_feedback(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.workbench.feedback.is_some() {
             return;
@@ -42,8 +41,9 @@ impl AppState {
     /// screen, photograph the window, then restore the modal with the picture attached.
     ///
     /// Sequence: `capturing` is set and the window notified; `on_next_frame` fires after the frame
-    /// that draws no modal; a short settle timer then lets the compositor present it before the
-    /// display is streamed, because `shoot_window` captures the *display*, not our own buffer.
+    /// that draws no modal; a short settle timer then lets that frame reach the screen. The render
+    /// route reads the last painted scene and needs only the frame, but a webview's snapshot and
+    /// the operating-system fallback in `shoot_window` read what is on screen.
     pub fn take_feedback_shot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let idle = self
             .workbench

@@ -1,0 +1,65 @@
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml	2006-07-24 03:21:28
++++ b/Cargo.toml	2026-11-27 12:36:18
+@@ -140,6 +140,11 @@
+ optional = true
+ package = "gpui-pre-wgpu"
+ 
++# kubiq-vendor: added — names `image::RgbaImage` in the X11/Wayland `render_to_image`.
++[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.image]
++version = "0.25.1"
++default-features = false
++
+ [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.http_client]
+ version = "=0.3.8"
+ package = "gpui-pre-http-client"
+@@ -291,3 +296,9 @@
+ [lints.rust.unexpected_cfgs]
+ level = "allow"
+ priority = 0
++
++# kubiq-vendor: as a path dependency this crate no longer gets cargo's `--cap-lints allow` for
++# registry crates; restore that so its upstream warnings stay out of our builds.
++[lints.rust.warnings]
++level = "allow"
++priority = -2
+diff -ruN a/src/linux/wayland/window.rs b/src/linux/wayland/window.rs
+--- a/src/linux/wayland/window.rs	2006-07-24 03:21:28
++++ b/src/linux/wayland/window.rs	2026-11-27 12:32:19
+@@ -2169,6 +2169,15 @@
+         self.borrow().renderer.as_ref()?.gpu_specs()
+     }
+ 
++    // kubiq-vendor: added — offscreen render + readback, see `WgpuRenderer::render_to_image`.
++    fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
++        self.borrow_mut()
++            .renderer
++            .as_mut()
++            .ok_or_else(|| anyhow::anyhow!("render_to_image: the window has no renderer"))?
++            .render_to_image(scene)
++    }
++
+     fn play_system_bell(&self) {
+         let state = self.borrow();
+         let surface = if state.surface_state.toplevel().is_some() {
+diff -ruN a/src/linux/x11/window.rs b/src/linux/x11/window.rs
+--- a/src/linux/x11/window.rs	2006-07-24 03:21:28
++++ b/src/linux/x11/window.rs	2026-11-27 12:32:17
+@@ -1976,6 +1976,17 @@
+         self.0.state.borrow().renderer.as_ref()?.gpu_specs()
+     }
+ 
++    // kubiq-vendor: added — offscreen render + readback, see `WgpuRenderer::render_to_image`.
++    fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
++        self.0
++            .state
++            .borrow_mut()
++            .renderer
++            .as_mut()
++            .ok_or_else(|| anyhow::anyhow!("render_to_image: the window has no renderer"))?
++            .render_to_image(scene)
++    }
++
+     fn play_system_bell(&self) {
+         // Volume 0% means don't increase or decrease from system volume
+         let _ = self.0.xcb.bell(0);

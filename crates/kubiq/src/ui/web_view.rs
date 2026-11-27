@@ -681,23 +681,10 @@ pub const SCREENSHOT: bool = cfg!(target_os = "macos");
 pub fn screenshot(key: &str, max: Option<u32>, token: Option<u64>, cx: &App) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        use objc2_app_kit::NSImage;
-        use objc2_foundation::NSError;
-        use objc2_web_kit::WKSnapshotConfiguration;
-        use wry::WebViewExtMacOS as _;
-
-        let view = platform::view(key).ok_or("no browser behind this tab")?;
-        let webview = view.read(cx).raw().webview();
         let owner = key.to_string();
-        let handler = block2::RcBlock::new(move |image: *mut NSImage, _: *mut NSError| {
-            let (png, size) = unsafe { image.as_ref() }
-                .and_then(|image| image.TIFFRepresentation())
-                .and_then(|tiff| {
-                    let mut img = image::load_from_memory_with_format(
-                        &tiff.to_vec(),
-                        image::ImageFormat::Tiff,
-                    )
-                    .ok()?;
+        take_snapshot(key, cx, move |img| {
+            let (png, size) = img
+                .and_then(|mut img| {
                     // `resize` keeps the aspect ratio, fitting inside the box it is given.
                     if let Some(max) = max
                         && (img.width() > max || img.height() > max)
@@ -711,16 +698,88 @@ pub fn screenshot(key: &str, max: Option<u32>, token: Option<u64>, cx: &App) -> 
                 })
                 .unwrap_or_default();
             push(&owner, BrowserEvent::Screenshot { token, png, size });
-        });
-        let mtm = objc2::MainThreadMarker::new().ok_or("not on the main thread")?;
-        let config = unsafe { WKSnapshotConfiguration::new(mtm) };
-        unsafe { webview.takeSnapshotWithConfiguration_completionHandler(Some(&config), &handler) };
-        Ok(())
+        })
     }
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (key, max, token, cx);
         Err("screenshots are not available on this platform".to_string())
+    }
+}
+
+/// Snapshot the visible page as RGBA for the window capture's composite. The picture arrives on
+/// the returned channel, once; `None` is a snapshot WebKit could not take, and a dropped sender is
+/// a webview closed before it answered. macOS only, like [`screenshot`].
+pub fn snapshot(key: &str, cx: &App) -> Result<flume::Receiver<Option<image::RgbaImage>>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let (tx, rx) = flume::bounded(1);
+        take_snapshot(key, cx, move |img| {
+            tx.send(img.map(|img| img.to_rgba8())).ok();
+        })?;
+        Ok(rx)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (key, cx);
+        Err("web view snapshots are not available on this platform".to_string())
+    }
+}
+
+/// `WKWebView takeSnapshotWithConfiguration:completionHandler:` over `key`'s page, decoded; `done`
+/// gets `None` when WebKit sent no image or one that does not decode.
+#[cfg(target_os = "macos")]
+fn take_snapshot(
+    key: &str,
+    cx: &App,
+    done: impl Fn(Option<image::DynamicImage>) + 'static,
+) -> Result<(), String> {
+    use objc2_app_kit::NSImage;
+    use objc2_foundation::NSError;
+    use objc2_web_kit::WKSnapshotConfiguration;
+    use wry::WebViewExtMacOS as _;
+
+    let view = platform::view(key).ok_or("no browser behind this tab")?;
+    let webview = view.read(cx).raw().webview();
+    let handler = block2::RcBlock::new(move |image: *mut NSImage, _: *mut NSError| {
+        done(
+            unsafe { image.as_ref() }
+                .and_then(|image| image.TIFFRepresentation())
+                .and_then(|tiff| {
+                    image::load_from_memory_with_format(&tiff.to_vec(), image::ImageFormat::Tiff)
+                        .ok()
+                }),
+        );
+    });
+    let mtm = objc2::MainThreadMarker::new().ok_or("not on the main thread")?;
+    let config = unsafe { WKSnapshotConfiguration::new(mtm) };
+    unsafe { webview.takeSnapshotWithConfiguration_completionHandler(Some(&config), &handler) };
+    Ok(())
+}
+
+/// The webviews on screen in `window` and their rectangles, in the window's logical pixels — what
+/// a capture of the window's own scene does not contain, because a webview is a native view
+/// stacked over it.
+pub fn shown_in(window: &Window, cx: &App) -> Vec<(String, gpui::Bounds<gpui::Pixels>)> {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        let id = window.window_handle().window_id();
+        platform::VIEWS.with(|views| {
+            views
+                .borrow()
+                .iter()
+                .filter(|(_, slot)| slot.window == id && slot.shown)
+                .filter_map(|(key, slot)| {
+                    let view = slot.view.read(cx);
+                    view.visible().then(|| (key.clone(), view.bounds()))
+                })
+                .collect()
+        })
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = (window, cx);
+        Vec::new()
     }
 }
 

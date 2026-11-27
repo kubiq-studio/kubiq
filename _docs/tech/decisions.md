@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-11-14
+updated: 2026-11-27
 verified: 2026-10-08
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -5951,6 +5951,23 @@ width. Hiding the strip while editing means a tab switch cannot strand unsaved c
 editor snapshots and compares its own values to know it is dirty. The menu's *Configure drone
 mode…* dialog and other sections' modal editors are not converted yet (`G476`). The two
 containers are new published API: `ext::titlebar` has no base item.
+
+### D239 — GPUI is vendored and patched; the window capture renders the window's own scene
+
+The six `gpui-pre*` crates (`=0.3.8`) are copied into `vendor/gpui-pre*/` and compiled through
+`[patch.crates-io]`, with `Window::render_to_image` ungated and given a Linux (wgpu) implementation
+(`vendor/README.md` lists every change). The window capture (`app/capture.rs`) renders the last
+painted scene offscreen rather than asking the operating system for a display frame; the OS route
+stays only as its fallback.
+
+**Why:** the OS route needs screen-recording permission, photographs whatever sits over the window,
+and depends on a capturer per platform. Rendering our own scene needs no permission and is exact at
+device pixels. Upstream gates the call behind `test-support`, and switching that feature on drags
+the test platform into the binary.
+
+**Cost:** a GPUI bump reapplies the patches by hand (`vendor/patches/`), and the Studio workspace
+carries the same `[patch]` table. A webview is a native view outside the scene, so a window showing
+one composes WebKit snapshots on macOS and falls back to the OS route elsewhere (`G477`).
 
 ## Related docs
 

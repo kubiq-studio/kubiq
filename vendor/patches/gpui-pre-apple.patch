@@ -1,0 +1,43 @@
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml	2006-07-24 03:21:28
++++ b/Cargo.toml	2026-11-27 12:36:18
+@@ -201,3 +201,9 @@
+ [lints.rust.unexpected_cfgs]
+ level = "allow"
+ priority = 0
++
++# kubiq-vendor: as a path dependency this crate no longer gets cargo's `--cap-lints allow` for
++# registry crates; restore that so its upstream warnings stay out of our builds.
++[lints.rust.warnings]
++level = "allow"
++priority = -2
+diff -ruN a/src/metal_renderer.rs b/src/metal_renderer.rs
+--- a/src/metal_renderer.rs	2006-07-24 03:21:28
++++ b/src/metal_renderer.rs	2026-11-27 12:30:40
+@@ -6,7 +6,7 @@
+     AtlasTextureId, Background, Bounds, ContentMask, DevicePixels, PaintSurface, Path, Point,
+     PrimitiveBatch, ScaledPixels, Scene, Size, point, size,
+ };
+-#[cfg(any(test, feature = "bench-support", feature = "test-support"))]
++// kubiq-vendor: ungated, `render_to_image` needs it in normal builds.
+ use image::RgbaImage;
+ use objc2::runtime::AnyObject;
+ 
+@@ -566,7 +566,7 @@
+     ///
+     /// Note: This requires a layer-backed renderer. For headless rendering,
+     /// use `render_scene_to_image()` instead.
+-    #[cfg(any(test, feature = "test-support"))]
++    // kubiq-vendor: ungated (was `#[cfg(any(test, feature = "test-support"))]`).
+     pub fn render_to_image(&mut self, scene: &Scene) -> Result<RgbaImage> {
+         let layer = self
+             .layer
+@@ -1283,7 +1283,7 @@
+     command_encoder
+ }
+ 
+-#[cfg(any(test, feature = "bench-support", feature = "test-support"))]
++// kubiq-vendor: ungated, used by `render_to_image`.
+ fn read_texture_to_image(texture: &metal::TextureRef) -> Result<RgbaImage> {
+     let width = texture.width() as u32;
+     let height = texture.height() as u32;
