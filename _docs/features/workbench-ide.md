@@ -940,7 +940,7 @@ platform half: `capture_offered()` is the setting alone, `shoot_window()` is the
 picture — it hands `Option<Vec<u8>>` to whatever function pointer it was given, `None` where the
 setting or both routes said no — and `capture_window()` is `shoot_window()` with
 `open_untitled_image()` as that callback, which is what the capture button does. The route is
-`Window::render_to_image()` from the vendored GPUI (`D239`), the read-back flattened by `flatten()`
+`Window::render_to_image()` from the vendored GPUI (`D244`), the read-back flattened by `flatten()`
 onto `theme::app_bg()` and encoded by `encode_png()`. `ui/web_view.rs`'s `shown_in()` names the
 webviews on screen in the window; on macOS each is snapshotted by `web_view::snapshot()` (the
 WebKit call `screenshot()` shares through `take_snapshot()`) and laid over its rectangle by

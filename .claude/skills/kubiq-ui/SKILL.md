@@ -164,12 +164,12 @@ that list is a modal Escape walks past — `crates/kubiq/tests/dismiss.rs` asser
 
 A window can photograph itself: `Window::render_to_image()` re-renders the last painted scene
 offscreen at device pixels and returns an `RgbaImage` — no screen-recording consent, nothing over
-the window in the picture (`D239`; GPUI is patched to offer it outside `test-support`,
+the window in the picture (`D244`; GPUI is patched to offer it outside `test-support`,
 `vendor/README.md`). It is what the capture button and `⌘⇧2`/`⌃⇧2` use (`app/capture.rs`, opens
 `capture-{n}.png` in a tab) and what the feedback modal's *Take screenshot* attaches. Use it as the
 fast loop on a UI change: capture, look, adjust — in both palettes. A webview is a native view the
 scene lacks; on macOS it is pasted in from a WebKit snapshot, elsewhere the capture falls back to
-the operating system's (`G477`). From a shell with no window, a view can be drawn headless with
+the operating system's (`G483`). From a shell with no window, a view can be drawn headless with
 `HeadlessAppContext` (gpui `test-support`) and saved the same way.
 
 ## Verifying

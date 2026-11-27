@@ -262,7 +262,7 @@ Third-party crates the workspace compiles from source because depending on them 
 possible. `vendor/README.md` lists them.
 
 `vendor/gpui-pre*/` are the six pinned GPUI crates (`=0.3.8`), patched so
-`Window::render_to_image` exists in normal builds on every platform (`D239`). They are **not**
+`Window::render_to_image` exists in normal builds on every platform (`D244`). They are **not**
 workspace members: they replace the registry crates through `[patch.crates-io]` in the root
 `Cargo.toml`, a table the Studio workspace repeats. The same rules as below apply — every change
 carries a `kubiq-vendor:` comment, `vendor/patches/` holds the diff against the registry copy, and

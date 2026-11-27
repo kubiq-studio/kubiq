@@ -1124,7 +1124,7 @@ notification) is in the picture. A translucent window background is flattened on
 window background. The picture is encoded PNG and opened as `capture-{n}.png` — the same tab an
 image on the clipboard opens, dirty from the start. A web page shown in the window is a native
 view the frame does not contain: on macOS each one is snapshotted and pasted over its place; on
-Windows a window showing one is captured by the operating system instead (`G477`). The operating
+Windows a window showing one is captured by the operating system instead (`G483`). The operating
 system's capture is also what a failed render falls back to: one frame off the window's display,
 cropped to the window, with the platform's consent prompt (macOS, Wayland) on first use. Nothing
 crosses the bus.
