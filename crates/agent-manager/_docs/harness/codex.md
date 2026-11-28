@@ -1025,3 +1025,20 @@ is in `workspace-write` mode.
 - Rules (execpolicy) — <https://developers.openai.com/codex/rules>
 - Approvals & security — <https://developers.openai.com/codex/agent-approvals-security>
 - Slash commands — <https://developers.openai.com/codex/cli/slash-commands>
+
+## Listing past sessions
+
+`Codex::list_sessions(config_home, cwd)` walks `<home>/sessions/YYYY/MM/DD/rollout-*.jsonl`. The
+home is `config_home`, else `$CODEX_HOME`, else `~/.codex`. A rollout counts when its first line is
+a `session_meta` whose `payload.cwd` is `cwd` or below it. Rows come newest first. The parser skips
+a line that is not JSON.
+
+- `id` and `cwd` are `session_meta.payload.id` and `.cwd`.
+- `title` is the `message` of the first `event_msg` with payload type `user_message`. A rollout
+  with no such message gives no row.
+- `model` is the last `turn_context.payload.model`.
+- `context_tokens` and `context_window` are `info.last_token_usage.input_tokens` and
+  `info.model_context_window` of the last `token_count` event.
+- `updated_at_ms` is the `timestamp` of the last line, else the file mtime.
+
+The `codex-acp` variant reads the same store.

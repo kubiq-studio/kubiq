@@ -61,6 +61,7 @@ pub mod config;
 pub mod credentials;
 pub mod harness;
 pub mod harness_agents;
+pub mod history;
 pub mod home;
 pub mod io;
 pub mod isolate;

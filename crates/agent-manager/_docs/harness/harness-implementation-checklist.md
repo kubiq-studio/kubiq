@@ -213,6 +213,17 @@ no-op here — a fidelity gap, not a user mistake").
       implement the method — the trait default (`bail!` naming the harness)
       is the correct behavior until real data exists.
 
+## 6a. `list_sessions()` — past conversations
+
+- [ ] Read the harness's own session store and return one `history::HarnessSession` per
+      resumable conversation in `cwd` or below it, newest first. Honor `config_home` as
+      `session_transcripts` does.
+- [ ] Tolerate a line that is not JSON. Leave a field `None` when the store does not state it.
+- [ ] A harness that speaks ACP and has no readable store can call
+      `io::acp_client::list_sessions(child, cwd)` with a spawned child. It lists only when the
+      agent advertises `sessionCapabilities.list`.
+- [ ] Without either, keep the default empty list.
+
 ## 6b. `quota()` — how much of the plan is left
 
 - [ ] Read the provider's own documentation (and, for an undocumented endpoint,

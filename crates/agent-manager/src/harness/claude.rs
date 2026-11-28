@@ -450,6 +450,59 @@ impl Harness for Claude {
         Some(found)
     }
 
+    /// Every `<home>/projects/<slug>/*.jsonl` of a project dir run in `cwd` or below it, read
+    /// by [`read_session`]. The dirs scanned are the cwd's own slug and every slug that starts
+    /// with it and a `-`; a session in one of those counts only when the `cwd` it records is
+    /// `cwd` or below it. Newest first.
+    fn list_sessions(
+        &self,
+        config_home: Option<&Path>,
+        cwd: &Path,
+    ) -> Result<Vec<crate::history::HarnessSession>> {
+        let Some(root) = config_home
+            .map(Path::to_path_buf)
+            .or_else(default_config_dir)
+        else {
+            return Ok(Vec::new());
+        };
+        let slug = project_slug(cwd);
+        let below = format!("{slug}-");
+        let Ok(projects) = std::fs::read_dir(root.join("projects")) else {
+            return Ok(Vec::new());
+        };
+        let mut found = Vec::new();
+        for project in projects.flatten() {
+            let name = project.file_name().to_string_lossy().into_owned();
+            let exact = name == slug;
+            if !exact && !name.starts_with(&below) {
+                continue;
+            }
+            let Ok(files) = std::fs::read_dir(project.path()) else {
+                continue;
+            };
+            for file in files.flatten() {
+                let path = file.path();
+                if path.extension().is_none_or(|ext| ext != "jsonl") {
+                    continue;
+                }
+                let Some(mut session) = read_session(&path) else {
+                    continue;
+                };
+                if session.cwd.as_os_str().is_empty() {
+                    if !exact {
+                        continue;
+                    }
+                    session.cwd = cwd.to_path_buf();
+                } else if !session.cwd.starts_with(cwd) {
+                    continue;
+                }
+                found.push(session);
+            }
+        }
+        found.sort_by_key(|s| std::cmp::Reverse(s.updated_at_ms));
+        Ok(found)
+    }
+
     /// Live model list via headless stream-json + the `/model` slash command.
     ///
     /// Claude Code has no dedicated list/JSON CLI. The preferred path (see
@@ -782,6 +835,130 @@ impl Harness for Claude {
 /// sets it (a native run inherits it — see `Claude::launch`), else `~/.claude`.
 fn default_config_dir() -> Option<std::path::PathBuf> {
     super::env_dir_or_home("CLAUDE_CONFIG_DIR", ".claude")
+}
+
+/// One Claude Code transcript as a [`crate::history::HarnessSession`], read line by line. A
+/// line that is not JSON is skipped. `None` for a subagent file (every entry `isSidechain`), a
+/// file with no user prompt and a file that cannot be read.
+///
+/// - `id`: the file stem.
+/// - `cwd`: the first `cwd` field of an entry.
+/// - `title`: the last `{"type":"summary","summary"}` line, else the first user prompt.
+/// - `model`, `context_tokens`: the last assistant entry's `message.model` and
+///   `message.usage` (`input_tokens` + `cache_read_input_tokens` + `cache_creation_input_tokens`).
+/// - `context_window`: Claude Code states none in a transcript. A context of more than 200 000
+///   tokens means the 1M window, else a `claude-` model gets 200 000.
+/// - `updated_at_ms`: the last `timestamp`, else the file's mtime.
+fn read_session(path: &Path) -> Option<crate::history::HarnessSession> {
+    use std::io::BufRead;
+    let id = path.file_stem()?.to_string_lossy().into_owned();
+    let file = std::fs::File::open(path).ok()?;
+    let mut session = crate::history::HarnessSession {
+        id,
+        ..Default::default()
+    };
+    let (mut summary, mut prompt) = (None::<String>, None::<String>);
+    let (mut main_entries, mut last_ts) = (0usize, None::<i64>);
+    for line in std::io::BufReader::new(file).lines() {
+        let Ok(line) = line else { break };
+        let Ok(entry) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let kind = entry.get("type").and_then(Value::as_str).unwrap_or("");
+        if kind == "summary" {
+            if let Some(text) = entry.get("summary").and_then(Value::as_str) {
+                summary = Some(text.to_string());
+            }
+            continue;
+        }
+        if entry.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        main_entries += 1;
+        if session.cwd.as_os_str().is_empty()
+            && let Some(dir) = entry.get("cwd").and_then(Value::as_str)
+        {
+            session.cwd = PathBuf::from(dir);
+        }
+        if let Some(ms) = entry
+            .get("timestamp")
+            .and_then(Value::as_str)
+            .and_then(crate::history::parse_rfc3339_ms)
+        {
+            last_ts = Some(ms);
+        }
+        match kind {
+            "user" if prompt.is_none() => prompt = user_prompt(&entry),
+            "assistant" => {
+                let message = entry.get("message");
+                if let Some(model) = message
+                    .and_then(|m| m.get("model"))
+                    .and_then(Value::as_str)
+                    .filter(|m| !m.starts_with('<'))
+                {
+                    session.model = Some(model.to_string());
+                    if let Some(usage) = message.and_then(|m| m.get("usage")) {
+                        let sum: u64 = [
+                            "input_tokens",
+                            "cache_read_input_tokens",
+                            "cache_creation_input_tokens",
+                        ]
+                        .iter()
+                        .filter_map(|k| usage.get(k).and_then(Value::as_u64))
+                        .sum();
+                        session.context_tokens = Some(sum);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let prompt = prompt?;
+    if main_entries == 0 {
+        return None;
+    }
+    session.title = Some(crate::history::one_line(
+        summary.as_deref().unwrap_or(&prompt),
+        120,
+    ))
+    .filter(|t| !t.is_empty());
+    session.updated_at_ms = last_ts.unwrap_or_else(|| crate::history::mtime_ms(path));
+    if session
+        .model
+        .as_deref()
+        .is_some_and(|m| m.starts_with("claude-"))
+    {
+        session.context_window = Some(if session.context_tokens.unwrap_or(0) > 200_000 {
+            1_000_000
+        } else {
+            200_000
+        });
+    }
+    Some(session)
+}
+
+/// The text of a real user prompt in a `user` entry, or `None` for a meta entry, a tool result
+/// and a slash-command or system wrapper.
+fn user_prompt(entry: &Value) -> Option<String> {
+    if entry.get("isMeta").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let content = entry.get("message")?.get("content")?;
+    let text = match content {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+            .filter_map(|b| b.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join(" "),
+        _ => return None,
+    };
+    let text = text.trim();
+    let wrapped = ["<command-", "<local-command", "<system-reminder", "Caveat:"]
+        .iter()
+        .any(|p| text.starts_with(p));
+    (!text.is_empty() && !wrapped).then(|| text.to_string())
 }
 
 /// The directory name Claude Code files a cwd's transcripts under in `projects/`: the path
@@ -1440,6 +1617,53 @@ mod tests {
         assert_eq!(found("sess-c"), Some(vec![elsewhere.join("sess-c.jsonl")]));
         assert_eq!(found("sess-z"), Some(Vec::new()));
         assert_eq!(found("../projects"), Some(Vec::new()));
+    }
+
+    /// `list_sessions` reads the cwd's project dir and the dirs below it, skips subagent and
+    /// empty files, and orders newest first.
+    #[test]
+    fn list_sessions_reads_titles_models_and_context() {
+        let home = tempfile::TempDir::new().unwrap();
+        let cwd = Path::new("/tmp/proj");
+        let dir = home.path().join("projects/-tmp-proj");
+        let sub = home.path().join("projects/-tmp-proj-sub");
+        let other = home.path().join("projects/-tmp-projx");
+        for d in [&dir, &sub, &other] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let old = concat!(
+            r#"{"type":"user","cwd":"/tmp/proj","timestamp":"2026-01-01T00:00:00.000Z","message":{"role":"user","content":"<command-name>/clear</command-name>"}}"#, "\n",
+            r#"{"type":"user","isMeta":true,"message":{"content":"meta"}}"#, "\n",
+            "not json\n",
+            r#"{"type":"user","cwd":"/tmp/proj","timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"fix   the\nbug"}]}}"#, "\n",
+            r#"{"type":"assistant","timestamp":"2026-01-01T00:00:02.000Z","message":{"model":"claude-opus-4","usage":{"input_tokens":3,"cache_read_input_tokens":100,"cache_creation_input_tokens":7,"output_tokens":9}}}"#, "\n",
+        );
+        std::fs::write(dir.join("old.jsonl"), old).unwrap();
+        let new = concat!(
+            r#"{"type":"user","cwd":"/tmp/proj/sub","timestamp":"2026-02-01T00:00:00.000Z","message":{"content":"second"}}"#, "\n",
+            r#"{"type":"summary","summary":"A summary","leafUuid":"x"}"#, "\n",
+        );
+        std::fs::write(sub.join("new.jsonl"), new).unwrap();
+        let side = r#"{"type":"user","isSidechain":true,"cwd":"/tmp/proj","message":{"content":"agent"}}"#;
+        std::fs::write(dir.join("agent-1.jsonl"), side).unwrap();
+        std::fs::write(dir.join("empty.jsonl"), "{\"type\":\"summary\",\"summary\":\"s\"}\n").unwrap();
+        std::fs::write(
+            other.join("x.jsonl"),
+            r#"{"type":"user","cwd":"/tmp/projx","message":{"content":"no"}}"#,
+        )
+        .unwrap();
+
+        let found = Claude::new().list_sessions(Some(home.path()), cwd).unwrap();
+        let ids: Vec<_> = found.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["new", "old"]);
+        assert_eq!(found[0].title.as_deref(), Some("A summary"));
+        assert_eq!(found[0].cwd, Path::new("/tmp/proj/sub"));
+        let old = &found[1];
+        assert_eq!(old.title.as_deref(), Some("fix the bug"));
+        assert_eq!(old.model.as_deref(), Some("claude-opus-4"));
+        assert_eq!(old.context_tokens, Some(110));
+        assert_eq!(old.context_window, Some(200_000));
+        assert_eq!(old.updated_at_ms, 1_767_225_602_000);
     }
 
     /// A native run: no `CLAUDE_CONFIG_DIR` in the launch, every per-run file passed by flag

@@ -490,12 +490,21 @@ impl AcpBridge {
     /// http or sse server the agent's `initialize` did not advertise is dropped with a warning;
     /// see [`wire_mcp_servers`].
     pub fn with_mcp_servers(
-        mut child: Child,
+        child: Child,
         cwd: &Path,
         resume: Option<&str>,
         model: Option<&str>,
         mcp_servers: &[McpServer],
     ) -> crate::Result<Self> {
+        let (mut bridge, cwd) = Self::open(child, cwd)?;
+        bridge.handshake(&cwd, resume, model, mcp_servers)?;
+        Ok(bridge)
+    }
+
+    /// Start the reader and writer threads on `child`'s pipes, with no request sent yet. Gives
+    /// the bridge and the absolute `cwd` as a string. A bridge dropped from here tears the child
+    /// down as [`Drop`] does.
+    fn open(mut child: Child, cwd: &Path) -> crate::Result<(Self, String)> {
         let stdin = child
             .stdin
             .take()
@@ -533,7 +542,7 @@ impl AcpBridge {
         let reader_shared = Arc::clone(&shared);
         let reader = std::thread::spawn(move || read_loop(stdout, reader_shared));
 
-        let mut bridge = Self {
+        let bridge = Self {
             child,
             events: rx,
             reader: Some(reader),
@@ -542,10 +551,7 @@ impl AcpBridge {
             agent_capabilities: Value::Null,
             capabilities: AcpCapabilities::default(),
         };
-
-        bridge.handshake(&cwd, resume, model, mcp_servers)?;
-
-        Ok(bridge)
+        Ok((bridge, cwd))
     }
 
     /// `initialize` → `session/new` (or `session/load`), recording the agent's
@@ -776,6 +782,91 @@ impl AcpBridge {
 pub fn probe_config(child: Child, cwd: &Path) -> crate::Result<Vec<ConfigOption>> {
     let bridge = AcpBridge::new(child, cwd, None, None)?;
     Ok(bridge.handshake_config())
+}
+
+/// How long [`list_sessions`] may take in all, the child's start-up included.
+const LIST_SESSIONS_TIMEOUT: Duration = Duration::from_secs(10);
+/// The most `session/list` pages [`list_sessions`] follows.
+const LIST_SESSIONS_MAX_PAGES: usize = 20;
+
+/// The conversations an ACP agent holds, asked with `session/list` for `cwd`.
+///
+/// Sends `initialize` and then `session/list`, and nothing else: no session opens and no model
+/// is called. Gives an empty list when the agent does not advertise
+/// `agentCapabilities.sessionCapabilities.list`. Follows `nextCursor` up to a fixed page limit.
+/// The whole exchange has a hard limit of [`LIST_SESSIONS_TIMEOUT`], and the child is torn down
+/// on return, whatever the result. The caller composes the launch and spawns the child, as for
+/// [`probe_config`]. `model`, `context_tokens` and `context_window` stay empty: ACP lists none.
+pub fn list_sessions(
+    child: Child,
+    cwd: &Path,
+) -> crate::Result<Vec<crate::history::HarnessSession>> {
+    let deadline = Instant::now() + LIST_SESSIONS_TIMEOUT;
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let (bridge, _) = AcpBridge::open(child, cwd)?;
+    let init = rpc_request(&bridge.shared, "initialize", initialize_params(), left())?;
+    if !advertises_session_list(&init) {
+        return Ok(Vec::new());
+    }
+    let cwd_text = bridge.shared.root.display().to_string();
+    let mut sessions = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..LIST_SESSIONS_MAX_PAGES {
+        let mut params = json!({"cwd": cwd_text});
+        if let Some(cursor) = &cursor {
+            params["cursor"] = json!(cursor);
+        }
+        let page = rpc_request(&bridge.shared, "session/list", params, left())?;
+        sessions.extend(parse_session_list(&page));
+        cursor = page
+            .get("nextCursor")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+            .map(str::to_string);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    sessions.sort_by_key(|s| std::cmp::Reverse(s.updated_at_ms));
+    Ok(sessions)
+}
+
+/// Whether `initialize`'s result advertises `session/list`.
+fn advertises_session_list(init: &Value) -> bool {
+    init.pointer("/agentCapabilities/sessionCapabilities/list")
+        .is_some_and(|v| !v.is_null() && *v != json!(false))
+}
+
+/// The sessions of one `session/list` page. An entry with no `sessionId` is skipped.
+fn parse_session_list(page: &Value) -> Vec<crate::history::HarnessSession> {
+    let Some(entries) = page.get("sessions").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let id = entry.get("sessionId")?.as_str()?.to_string();
+            Some(crate::history::HarnessSession {
+                id,
+                cwd: entry
+                    .get("cwd")
+                    .and_then(Value::as_str)
+                    .map(Into::into)
+                    .unwrap_or_default(),
+                title: entry
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(|t| crate::history::one_line(t, 120))
+                    .filter(|t| !t.is_empty()),
+                updated_at_ms: entry
+                    .get("updatedAt")
+                    .and_then(Value::as_str)
+                    .and_then(crate::history::parse_rfc3339_ms)
+                    .unwrap_or(0),
+                ..Default::default()
+            })
+        })
+        .collect()
 }
 
 /// Whether `option` is a reasoning-level picker. ACP's own category is
