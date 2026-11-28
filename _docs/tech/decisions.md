@@ -6064,16 +6064,17 @@ one composes WebKit snapshots on macOS and falls back to the OS route elsewhere 
 A Mermaid file offers a fourth layout, `Interactive`, where the user drags the nodes. It opens in
 the Excalidraw web tenant with `format: "mermaid"` on the `Open` frame. The page converts the source
 with `@excalidraw/mermaid-to-excalidraw`, which the vendor mirror holds. A session with a
-format is read-only, so a drag never reaches the buffer. `D44` stays: `merman` still draws every
-Preview, and this layout adds interaction and no second renderer.
+format is read-only, so a drag never reaches the buffer. `D44` stays. `merman` draws every
+Preview. This layout adds interaction and no second renderer.
 
 **Why:** a native draggable canvas over `merman` has no good source. Its `layout_json` gives boxes
-and polylines but no shapes or labels, and an edge needs a new route each time a node moves.
-Excalidraw binds an arrow to its shapes, so the arrows follow. `D104` draws the line:
-rendering is the interface's work and interaction belongs to somebody else's editor.
+and polylines but no shapes or labels. An edge also needs a new route each time a node moves.
+Excalidraw binds an arrow to its shapes, so the arrows follow. `D104` draws the line.
+The interface does the rendering. Somebody else's editor does the interaction.
 
-**Cost:** the layout depends on the vendor bundle and on the converter's coverage. A family it
-cannot take apart draws as one image. Positions are lost when the source changes (`G486`).
+**Cost:** the layout depends on the vendor bundle and on the coverage of the converter. The
+converter cannot take apart some families, and those draw as one image. Positions are lost when the
+source changes (`G486`).
 
 ## Related docs
 

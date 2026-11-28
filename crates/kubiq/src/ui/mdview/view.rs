@@ -695,7 +695,7 @@ impl MdView {
         // Splice, not reset: every row outside `rows` keeps its measured height. Unconditional —
         // the list's row count has to agree with the block table.
         self.list.splice(rows.clone(), count);
-        // A changed row outside the splice is the same block at a shifted index; remeasure it.
+        // A changed row outside the splice is the same block at a shifted index. Remeasure it.
         for row in changed {
             let row = if row < rows.start {
                 row

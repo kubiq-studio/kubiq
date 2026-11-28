@@ -913,7 +913,7 @@ fn table(
             "md-tool-width",
             // Lucide's up-down chevrons on their side: the width.
             Icon::new(IconName::ChevronsUpDown).rotate(gpui::radians(std::f32::consts::FRAC_PI_2)),
-            format!("Table width: {}", width.label()),
+            format!("Change table width ({})", width.label()),
         )
         .into_iter()
         .chain(m.source_tool(at, false, "table"))
@@ -1125,7 +1125,7 @@ impl Grid {
         };
         let wanted = wanted_widths(m, head, rows, columns, sample);
         if mode == TableWidth::Fit {
-            // Every column at the width its text wants, on one line; the frame scrolls the rest.
+            // Every column takes the width its text wants, on one line. The frame scrolls the rest.
             return Grid {
                 columns: wanted
                     .iter()

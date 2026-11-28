@@ -164,7 +164,7 @@
     var dirty = false;
     var idle = null;
     var root = ReactDOM.createRoot(rootEl);
-    // `"mermaid"` once an `open` frame says the document is Mermaid source; the page is then
+    // `"mermaid"` once an `open` frame says the document is Mermaid source. The page is then
     // read-only. `null` is the editing mode.
     var format = null;
     // Whether an `open` frame has arrived. Until it has, the format is unknown, so no Save
@@ -237,7 +237,7 @@
     /// The baseline moves with it, so the change that has just been written is not sent a second
     /// time by the idle timer that was already running.
     function save() {
-      if (format) return; // the source is the document; a drag is not an edit
+      if (format) return; // the source is the document, so a drag is not an edit
       if (idle) {
         clearTimeout(idle);
         idle = null;
@@ -250,7 +250,7 @@
     }
 
     function changed() {
-      if (format) return; // read-only: nothing goes back
+      if (format) return; // read-only, so nothing goes back
       if (baseline === null) return; // still loading the scene
       if (!dirty) {
         var doc = serialise();
@@ -316,7 +316,7 @@
       var mine = ++generation;
       var source = text || "";
       if (!source.trim()) {
-        showProblem(mine, "The Mermaid file is empty.");
+        showProblem(mine, "The Mermaid file is empty. Add a diagram to it.");
         return;
       }
       import("@excalidraw/mermaid-to-excalidraw")
@@ -356,7 +356,7 @@
           if (mine !== generation) return;
           showProblem(
             mine,
-            "The Mermaid source could not be converted.\n\n" +
+            "The converter failed on the Mermaid source. Check the syntax, then try again.\n\n" +
               (err && err.message ? err.message : String(err)),
           );
         });

@@ -535,13 +535,15 @@ the Excalidraw component in a read-only mode, in the same panel as Excalidraw's 
 converts the source into Excalidraw elements with the converter of the vendor bundle. It draws them
 without roughness and in the Normal font, in the theme of the Excalidraw setting. A dragged node
 keeps its arrows bound. Interactive is never the default position, and no other viewer offers it.
-It reads the buffer and never writes it. The panel has no Save button and the dirty dot never
-lights. A truncated or unversioned file still opens in Interactive. While the tab is in
-Interactive, the interface checks the buffer every 250 ms and converts it again when it differs from
-the text last sent, after an edit in Split or a reload from disk. The positions reset on each conversion
-(`G486`). A source that does not convert clears the canvas and shows "The Mermaid source could not
-be converted." with the converter's error. A family the converter cannot take apart draws as one
-image that does not drag. A Mermaid fence in a Markdown view has no Interactive mode (`G489`).
+A Mermaid fence in a Markdown view has no Interactive mode (`G489`).
+
+Interactive reads the buffer and never writes it. The panel has no Save button, and the dirty dot
+never lights. A truncated or unversioned file opens in Interactive. While the tab is in
+Interactive, the interface checks the buffer every 250 ms. It converts the source again when the
+buffer differs from the text last sent, for example after an edit in Split or a reload from disk.
+The positions reset on each conversion (`G486`). A source that does not convert clears the canvas.
+The panel then shows "The converter failed on the Mermaid source. Check the syntax, then try again." and the error of the converter.
+The converter cannot take apart some families, and those draw as one image that does not drag.
 
 **A drawn diagram is cached twice: in the window, and in the project's workarea.** The key is the
 source's hash, the palette, and a marker for the renderer's version — the palette because the
@@ -591,7 +593,7 @@ gets depends on its kind.
 |---|---|---|---|
 | Expand | `Maximize` | Code, table, drawn Mermaid, image, Excalidraw | Opens the zoom for the block |
 | Show source | `FileText` | Table, Mermaid, Excalidraw | Draws the block's source as a selectable code view, and a second click goes back |
-| Table width | `ChevronsUpDown`, rotated | Table | Cycles Full, Constrained and Fit content |
+| Change table width | `ChevronsUpDown`, rotated | Table | Cycles Full, Constrained and Fit content. The tooltip names the current mode, such as "Change table width (Full)" |
 | Copy image | `Copy` | Drawn Mermaid, image | Puts the picture on the clipboard |
 
 **Expand opens the zoom that suits the block.** Code, tables and Excalidraw scenes open the MdView
@@ -601,30 +603,30 @@ expands as its source.
 
 **Show source and table width are per block and per view.** `MdView.block_ui` holds both, keyed by
 the block's source offset, and every reparse clears it. A table's source is the exact slice of the
-document the table was parsed from, with CRLF line endings drawn as LF. A Mermaid diagram that is still drawing or has failed carries
-only Show source.
+document the table was parsed from, with CRLF line endings drawn as LF. A Mermaid diagram that is
+drawing or has failed carries only Show source (`G485`).
 
 **A table has three width modes** (`Grid::measure` in `ui/mdview/blocks.rs`). Full is the default
-and fills the row, with columns that share it by weight. A table that wants more than the row scrolls sideways.
-Constrained makes the columns share the row by weight and wraps every cell, so the table never
-scrolls. Fit content gives each column its natural width on one line, does not stretch the table to
-the row, and scrolls sideways when the table is wider than the view. Full and Constrained measure the
-header and the first 32 rows. Fit content measures every row. A cell clips what does not fit its
-column, such as a URL wider than a Constrained column.
+and fills the row. The columns share the row by weight. A table that needs more than the row
+scrolls sideways. Constrained makes the columns share the row by weight and wraps every cell, so the
+table never scrolls. Fit content gives each column its natural width on one line. It does not
+stretch the table to the row. It scrolls sideways when the table is wider than the view. Full and
+Constrained measure the header and the first 32 rows. Fit content measures every row. A cell clips
+text that does not fit its column, such as a URL wider than a Constrained column.
 
-**Copy image reads the pixels the view already holds.** For a Markdown image it takes the bytes from
-GPUI's loaded image cache and encodes them to PNG. It reads nothing from disk. While the image is not
-loaded, the buttons do nothing. An Excalidraw scene has no Copy image, because it is a live scene with
-no bitmap. A Mermaid diagram is SVG, so Copy image rasterises it to PNG at twice its size off the UI
-thread (`app::copy_image`, through `kubiq_archify::svg::svg_to_png`). The picture zoom's Copy image
-uses the same path.
+**Copy image reads the pixels that the view holds.** For a Markdown image, it takes the bytes from
+the image cache of GPUI and encodes them to PNG. It reads nothing from disk. Until the image loads,
+the buttons do nothing. An Excalidraw scene has no Copy image, because it is a live scene with no
+bitmap (`G484`). A Mermaid diagram is SVG. Copy image rasterises it to PNG at twice its size, off
+the UI thread (`app::copy_image`, through `kubiq_archify::svg::svg_to_png`). The Copy image button of
+the picture zoom uses the same path.
 
 **A code fence and a table in a Markdown view expand to a full-window dialog** (`ui/mdview/zoom.rs`).
-A click on Expand raises the block again, un-capped by the reading measure, in a body that scrolls both
-ways over the view. Esc, the × and a press on the scrim close it, and the dialog holds the keyboard
-while it is up, so the view handles its Esc itself. Copy all puts the whole content on the clipboard.
-A table copies as tab- and newline-separated text, which a spreadsheet pastes as a grid. The dialog
-draws no scrollbars, and its text selects like the page's.
+A click on Expand raises the block again, without the cap of the reading measure, in a body that
+scrolls both ways over the view. Esc, the × and a press on the scrim close it. The dialog holds the
+keyboard while it is up, so the view handles its Esc itself. Copy all puts the whole content on the
+clipboard. A table copies as text with tabs and newlines, which a spreadsheet pastes as a grid. The
+dialog draws no scrollbars, and its text selects like the text of the page.
 
 **Text in a Markdown view selects one block at a time** (`ui/mdview/selection.rs`). A drag that starts
 in a paragraph, a heading, a list, a quote, a footnote, a code fence or a table cell selects inside
