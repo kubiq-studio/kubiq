@@ -277,6 +277,9 @@ struct Coordinator {
     /// keyed on the harness binary's own version string. `Arc` because the discovery thread
     /// cannot borrow `&self` — the same constraint that made model discovery a free function.
     catalogue: Arc<FileHarnessCache>,
+    /// Kubiq's track of the harness conversations it ran, joined into every
+    /// [`Message::HarnessHistory`]. `Arc` because the naming and listing threads use it too.
+    history: Arc<crate::history::HistoryTracks>,
     /// The thread that reads and writes a project's files. Nothing in the file family touches disk
     /// on this thread: a cold `read_dir` here would stall every pane's keystrokes behind it.
     files: Files,
@@ -1320,6 +1323,7 @@ impl Coordinator {
         let updates = crate::updates::Updater::start(root.path.clone(), host.mailbox(To::Everyone));
         let feedback =
             crate::feedback::Feedback::start(Arc::clone(&settings), host.mailbox(To::Everyone));
+        let history = Arc::new(crate::history::HistoryTracks::open(&root.path));
 
         Self {
             host,
@@ -1340,6 +1344,7 @@ impl Coordinator {
             shared_workarea,
             agents,
             catalogue,
+            history,
             files: Files::start(),
             kb,
             db,
@@ -4306,6 +4311,29 @@ impl Coordinator {
             } => {
                 self.revive_conversation(client, source, agent_id, project_id, session_id, remote);
             }
+            Message::ListHarnessHistory { project_id } => {
+                self.history_job(client, project_id);
+            }
+            Message::ResumeHarnessSession {
+                agent_id,
+                project_id,
+                session_id,
+                rel_path,
+                agent_type,
+                account,
+                harness_session_id,
+            } => {
+                self.resume_harness_session(
+                    client,
+                    agent_id,
+                    project_id,
+                    session_id,
+                    rel_path,
+                    agent_type,
+                    account,
+                    harness_session_id,
+                );
+            }
 
             // ── the search family ───────────────────────────────────
             // Two arms. The walk runs on the search worker, not here; this thread only resolves
@@ -5077,6 +5105,12 @@ impl Coordinator {
             dir = %composed.dir.display(),
             "conversation started"
         );
+        // A continued session is already named, so `remember_sessions` sees no new id and writes
+        // nothing. The library's record learns the token here instead, now the run has written it,
+        // so a revive after a restart resumes the same session.
+        if let Some(id) = pending.resume.as_deref().filter(|_| !pending.fork) {
+            self.agents.remember_session(agent_id, id);
+        }
         // A stale reference in the definition this run resolved does not stop it launching (see
         // `Composed::problems`) — it still has to reach the person who set the definition up, as a
         // dismissable entry in the bell rather than nothing at all.
@@ -5329,6 +5363,7 @@ impl Coordinator {
         }
         // The title, never the handle: `name` stays the mechanical one it was minted with.
         self.publish_conversation_flags(agent_id, |agent| agent.title = Some(name));
+        self.track_conversation(agent_id);
     }
 
     /// Answer every permission this conversation asks for, or stop.
@@ -5808,6 +5843,7 @@ impl Coordinator {
             pending.next_seq = last_seq + 1;
         }
         self.remember_conversation(agent_id);
+        self.track_conversation(agent_id);
         self.host.send(
             To::Client(client),
             Message::ConversationUnloaded { agent_id },
@@ -5846,6 +5882,7 @@ impl Coordinator {
             pending.next_seq = last_seq + 1;
         }
         self.remember_conversation(agent_id);
+        self.track_conversation(agent_id);
         self.host.send(
             To::Client(client),
             Message::ConversationUnloaded { agent_id },
@@ -5939,6 +5976,171 @@ impl Coordinator {
             // The agent has already gone; its last messages are in flight behind it.
             None => false,
         }
+    }
+
+    /// Answer [`Message::ListHarnessHistory`] on a one-off thread.
+    ///
+    /// The listing reads many files, and an ACP harness may start its agent to answer, so none of
+    /// it runs here. This thread only names the stores to ask: every available harness that
+    /// converses, in the user's own home and in each account's home. A drone-served project's
+    /// folder is on the far machine, so no store here holds its conversations, and the answer
+    /// is empty.
+    fn history_job(&mut self, client: ClientId, project_id: ProjectId) {
+        let mailbox = self.host.mailbox(To::Client(client));
+        let root = match self.projects.record(project_id) {
+            Some(record) if record.runs_on.is_none() => PathBuf::from(&record.path),
+            _ => {
+                mailbox.send(Message::HarnessHistory {
+                    project_id,
+                    entries: Vec::new(),
+                });
+                return;
+            }
+        };
+        let harnesses: Vec<String> = self
+            .agents
+            .types()
+            .into_iter()
+            .filter(|offered| offered.available && offered.chat)
+            .map(|offered| offered.id)
+            .collect();
+        let accounts: Vec<String> = self
+            .agents
+            .accounts()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|account| account.id)
+            .collect();
+        let sources = crate::history::sources(&harnesses, &accounts, &self.agents.home_store());
+        let tracks = self.history.clone();
+        let spawned = thread::Builder::new()
+            .name(format!("harness-history-{project_id}"))
+            .spawn(move || {
+                let entries = crate::history::list(&sources, &root, &tracks.rows());
+                mailbox.send(Message::HarnessHistory {
+                    project_id,
+                    entries,
+                });
+            });
+        if let Err(error) = spawned {
+            tracing::warn!("the harness history thread did not start: {error}");
+        }
+    }
+
+    /// Start a live agent that continues a harness conversation from the history listing.
+    ///
+    /// The launch is a [`Self::start_conversation`] with no definition and no picks, then the
+    /// recipe's `resume` is set to the harness's own session id and the harness is launched as a
+    /// revive launches it. The account picks the config home (`run_config`, `D194`), and the cwd is
+    /// the project root plus `rel_path`, so the harness finds its own store. An ACP harness loads
+    /// the session with `session/load`. The title comes from Kubiq's track when it has one.
+    #[allow(clippy::too_many_arguments)]
+    fn resume_harness_session(
+        &mut self,
+        client: ClientId,
+        agent_id: AgentId,
+        project_id: ProjectId,
+        session_id: SessionId,
+        rel_path: Option<String>,
+        agent_type: String,
+        account: Option<String>,
+        harness_session_id: String,
+    ) {
+        if harness_session_id.trim().is_empty() {
+            self.refuse_conversation(client, agent_id, "no harness session to resume".to_string());
+            return;
+        }
+        let tracked = self.history.get(&agent_type, &harness_session_id);
+        self.start_conversation(
+            client,
+            agent_id,
+            project_id,
+            session_id,
+            rel_path,
+            agent_type,
+            account,
+            None,
+            None,
+            tracked.as_ref().and_then(|row| row.track.thinking.clone()),
+            tracked.as_ref().and_then(|row| row.track.mode.clone()),
+            Vec::new(),
+            Vec::new(),
+            None,
+            Vec::new(),
+            Vec::new(),
+            None,
+        );
+        // `start_conversation` refuses on its own terms and says so.
+        if !self.pending_conversations.contains_key(&agent_id) {
+            return;
+        }
+        if let Some(pending) = self.pending_conversations.get_mut(&agent_id) {
+            pending.resume = Some(harness_session_id);
+            pending.fork = false;
+            // The window holds none of this transcript: the history the harness replays draws it.
+            pending.redraw = true;
+        }
+        if let Some(row) = tracked.filter(|row| row.title.is_some()) {
+            if let Some(pending) = self.pending_conversations.get_mut(&agent_id) {
+                pending.named = true;
+            }
+            let sessions = self.sessions();
+            if let Some(mut record) = conversation_record::load(&sessions, agent_id) {
+                record.title = row.title.clone();
+                record.summary = row.track.summary.clone();
+                conversation_record::save(&sessions, agent_id, &record);
+            }
+            self.publish_conversation_flags(agent_id, |agent| {
+                agent.title = row.title;
+                agent.summary = row.track.summary;
+            });
+        }
+        self.track_conversation(agent_id);
+        // A one-shot harness launches with its next prompt, which carries the resume.
+        self.resume_conversation(client, agent_id);
+    }
+
+    /// Write one conversation's facts onto Kubiq's harness history track, once its harness has
+    /// named its session. Called when the session id arrives, on a rename, on a harness title,
+    /// on a resume from the history and when the harness process goes — the moments a title,
+    /// summary or model can have changed. The naming thread writes its own answer.
+    fn track_conversation(&self, agent_id: AgentId) {
+        let Some(pending) = self.pending_conversations.get(&agent_id) else {
+            return;
+        };
+        let Some(id) = pending.resume.clone() else {
+            return;
+        };
+        let row = conversation_record::load(&self.sessions(), agent_id);
+        let live = self
+            .work
+            .lock()
+            .live_agent_mut(pending.project_id, agent_id)
+            .map(|agent| (agent.title.clone(), agent.summary.clone(), agent.model.clone()));
+        let (live_title, live_summary, live_model) = live.unwrap_or_default();
+        let title = live_title.or_else(|| row.as_ref().and_then(|row| row.title.clone()));
+        let summary = live_summary.or_else(|| row.as_ref().and_then(|row| row.summary.clone()));
+        let model = Some(live_model)
+            .filter(|model| !model.is_empty())
+            .or_else(|| pending.chosen_model.clone().filter(|model| !model.is_empty()));
+        self.history.update(&pending.agent_type, &id, now_ms(), |track| {
+            track.account = pending.account.clone();
+            track.project_id = Some(pending.project_id);
+            track.cwd = pending.cwd.clone();
+            if title.is_some() {
+                track.title = title;
+            }
+            if model.is_some() {
+                track.model = model;
+            }
+            track.track.agent_id = Some(agent_id);
+            track.track.definition = pending.definition.clone();
+            if summary.is_some() {
+                track.track.summary = summary;
+            }
+            track.track.thinking = pending.chosen_thinking.clone();
+            track.track.mode = pending.chosen_mode.clone();
+        });
     }
 
     /// Where the durable conversation rows live.
@@ -6060,6 +6262,7 @@ impl Coordinator {
                 pending.resume = Some(id);
                 pending.fork = false;
             }
+            self.track_conversation(agent_id);
         }
     }
 
@@ -6141,6 +6344,7 @@ impl Coordinator {
                 conversation_record::save(&sessions, agent_id, &row);
             }
             self.publish_conversation_flags(agent_id, |agent| agent.title = Some(title));
+            self.track_conversation(agent_id);
         }
     }
 
@@ -6178,6 +6382,12 @@ impl Coordinator {
         // a rebuild: everything else on the row is the coordinator's, and this thread has none of
         // it. [`Self::remember_conversation`] carries the title over for the same reason.
         let sessions = self.sessions();
+        // The harness history row the naming lands on too, when the harness has named its session.
+        let tracks = self.history.clone();
+        let track_key = self
+            .pending_conversations
+            .get(&agent_id)
+            .and_then(|pending| Some((pending.agent_type.clone(), pending.resume.clone()?)));
 
         let spawned = thread::Builder::new()
             .name(format!("name-{agent_id}"))
@@ -6192,6 +6402,12 @@ impl Coordinator {
                                 row.title = Some(title.clone());
                                 row.summary = summary.clone();
                                 conversation_record::save(&sessions, agent_id, &row);
+                            }
+                            if let Some((agent_type, id)) = &track_key {
+                                tracks.update(agent_type, id, now_ms(), |row| {
+                                    row.title = Some(title.clone());
+                                    row.track.summary = summary.clone();
+                                });
                             }
                             publish_live_agent(
                                 &work,
@@ -6292,6 +6508,7 @@ impl Coordinator {
             "a one-shot harness finished its turn; the conversation stays"
         );
         self.remember_conversation(agent_id);
+        self.track_conversation(agent_id);
         // The harness behind the parked call has gone, so nothing can answer it now.
         self.close_asks(agent_id, AskClosed::Gone);
         if let Some((client, _)) = self.conversation_owners.get(&agent_id).copied() {
@@ -6320,6 +6537,8 @@ impl Coordinator {
             tracing::info!("agent {agent_id} ending: {reason:?}");
             conversation.stop(false);
         }
+        // The last facts onto the harness history track, which outlives this conversation.
+        self.track_conversation(agent_id);
         // A pending agent has no `Conversation` and no run directory yet — closed here, this
         // already covers "closed before it ever launched" without a second path.
         self.pending_conversations.remove(&agent_id);
