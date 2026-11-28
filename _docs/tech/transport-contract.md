@@ -1686,11 +1686,15 @@ converses. It asks for the user's own home, and for each account's home that exi
 (`<config root>/harness-homes/<account>/<harness>`, `D194`). The cwd is the project root. The host
 drops duplicates by harness and harness session id, sorts newest first, and keeps at most 200
 entries. A drone-served project gets an empty list. Each entry joins Kubiq's own track,
-`<config root>/harness-history.json` (`crates/kubiq-host/src/history.rs`). When a row exists, the
-entry carries it as `kubiq`, takes Kubiq's title, and takes Kubiq's model when the harness states
-none. The list holds only sessions that the harness store still holds.
-`ResumeHarnessSession` is a `StartConversation` with no definition and no picks. The track's
-thinking level and mode are the only picks it restores. The host then sets the recipe's resume to
+the project's file `<config root>/harness-history/<project id>.json`
+(`crates/kubiq-host/src/history.rs`). When a row exists, the entry carries it as `kubiq`, takes
+Kubiq's title, and takes Kubiq's model when the harness states none. `HistoryTrack` carries the
+agent, the definition, the summary, the thinking level, the mode, the MCP servers, the skills and
+the policies. The list holds only sessions that the harness store still holds.
+`ResumeHarnessSession` is a `StartConversation` with the options the track row kept: the
+definition, the model, the thinking level, the mode, the MCP servers, the skills, the policies and
+the grants. The grants are host-side only. With no row, it has no definition and no picks. The
+account is the message's. The host then sets the recipe's resume to
 `harness_session_id` and launches as a revive does. The cwd is the project root plus `rel_path`, and
 the account selects the config home, so the harness finds its own store. An ACP harness loads the
 session with `session/load`.

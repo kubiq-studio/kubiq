@@ -2030,6 +2030,9 @@ impl Coordinator {
                 // The index goes with it. Its directory sits under the project's own, which
                 // Forget removes, so what is left to do is close the handle holding it open.
                 self.index.submit(crate::index::Job::Drop(project_id));
+                // The harness history track sits under the config root, not the project's
+                // directory, so it goes on its own.
+                self.history.forget(project_id);
                 self.answer(client, replies);
             }
             Message::UpdateProject {
@@ -6016,7 +6019,7 @@ impl Coordinator {
         let spawned = thread::Builder::new()
             .name(format!("harness-history-{project_id}"))
             .spawn(move || {
-                let entries = crate::history::list(&sources, &root, &tracks.rows());
+                let entries = crate::history::list(&sources, &root, &tracks.rows(project_id));
                 mailbox.send(Message::HarnessHistory {
                     project_id,
                     entries,
@@ -6029,9 +6032,10 @@ impl Coordinator {
 
     /// Start a live agent that continues a harness conversation from the history listing.
     ///
-    /// The launch is a [`Self::start_conversation`] with no definition and no picks, then the
-    /// recipe's `resume` is set to the harness's own session id and the harness is launched as a
-    /// revive launches it. The account picks the config home (`run_config`, `D194`), and the cwd is
+    /// The launch is a [`Self::start_conversation`] with the options Kubiq's track kept for the
+    /// original run: definition, model, thinking level, mode, MCP servers, skills, grants and
+    /// policies. With no track row, it has no definition and no picks. Then the recipe's `resume`
+    /// is set to the harness's own session id and the harness is launched as a revive launches it. The account picks the config home (`run_config`, `D194`), and the cwd is
     /// the project root plus `rel_path`, so the harness finds its own store. An ACP harness loads
     /// the session with `session/load`. The title comes from Kubiq's track when it has one.
     #[allow(clippy::too_many_arguments)]
@@ -6050,25 +6054,29 @@ impl Coordinator {
             self.refuse_conversation(client, agent_id, "no harness session to resume".to_string());
             return;
         }
-        let tracked = self.history.get(&agent_type, &harness_session_id);
+        let tracked = self
+            .history
+            .get(project_id, &agent_type, &harness_session_id);
+        // The original launch's options, so the resumed run is composed the same way. The
+        // account is the message's: the home the session was found in.
+        let (definition, model, thinking, mode, mcps, skills, grants, policies) = tracked
+            .clone()
+            .map(|row| {
+                (
+                    row.track.definition,
+                    row.model.filter(|model| !model.is_empty()),
+                    row.track.thinking,
+                    row.track.mode,
+                    row.track.mcps,
+                    row.track.skills,
+                    row.grants,
+                    row.track.policies,
+                )
+            })
+            .unwrap_or_default();
         self.start_conversation(
-            client,
-            agent_id,
-            project_id,
-            session_id,
-            rel_path,
-            agent_type,
-            account,
-            None,
-            None,
-            tracked.as_ref().and_then(|row| row.track.thinking.clone()),
-            tracked.as_ref().and_then(|row| row.track.mode.clone()),
-            Vec::new(),
-            Vec::new(),
-            None,
-            Vec::new(),
-            Vec::new(),
-            None,
+            client, agent_id, project_id, session_id, rel_path, agent_type, account, definition,
+            model, thinking, mode, mcps, skills, None, grants, policies, None,
         );
         // `start_conversation` refuses on its own terms and says so.
         if !self.pending_conversations.contains_key(&agent_id) {
@@ -6103,7 +6111,9 @@ impl Coordinator {
     /// Write one conversation's facts onto Kubiq's harness history track, once its harness has
     /// named its session. Called when the session id arrives, on a rename, on a harness title,
     /// on a resume from the history and when the harness process goes — the moments a title,
-    /// summary or model can have changed. The naming thread writes its own answer.
+    /// summary or model can have changed. The row also keeps the pending recipe's launch options,
+    /// which a resume from the history launches with again. The naming thread writes its own
+    /// answer.
     fn track_conversation(&self, agent_id: AgentId) {
         let Some(pending) = self.pending_conversations.get(&agent_id) else {
             return;
@@ -6130,11 +6140,25 @@ impl Coordinator {
         let model = Some(live_model)
             .filter(|model| !model.is_empty())
             .or_else(|| chosen.filter(|model| !model.is_empty()));
-        self.history
-            .update(&pending.agent_type, &id, now_ms(), |track| {
+        // The `kubiq-remote` server belongs to a remote binding, which a resume does not restore.
+        let mcps: Vec<String> = pending
+            .mcps
+            .iter()
+            .filter(|mcp| mcp.as_str() != crate::mcp::catalogue::KUBIQ_REMOTE)
+            .cloned()
+            .collect();
+        self.history.update(
+            pending.project_id,
+            &pending.agent_type,
+            &id,
+            now_ms(),
+            |track| {
                 track.account = pending.account.clone();
-                track.project_id = Some(pending.project_id);
                 track.cwd = pending.cwd.clone();
+                track.track.mcps = mcps;
+                track.track.skills = pending.skills.clone();
+                track.track.policies = pending.policies.clone();
+                track.grants = pending.extra_rw.clone();
                 if title.is_some() {
                     track.title = title;
                 }
@@ -6148,7 +6172,8 @@ impl Coordinator {
                 }
                 track.track.thinking = pending.chosen_thinking.clone();
                 track.track.mode = pending.chosen_mode.clone();
-            });
+            },
+        );
     }
 
     /// Where the durable conversation rows live.
@@ -6395,7 +6420,13 @@ impl Coordinator {
         let track_key = self
             .pending_conversations
             .get(&agent_id)
-            .and_then(|pending| Some((pending.agent_type.clone(), pending.resume.clone()?)));
+            .and_then(|pending| {
+                Some((
+                    pending.project_id,
+                    pending.agent_type.clone(),
+                    pending.resume.clone()?,
+                ))
+            });
 
         let spawned = thread::Builder::new()
             .name(format!("name-{agent_id}"))
@@ -6411,8 +6442,8 @@ impl Coordinator {
                                 row.summary = summary.clone();
                                 conversation_record::save(&sessions, agent_id, &row);
                             }
-                            if let Some((agent_type, id)) = &track_key {
-                                tracks.update(agent_type, id, now_ms(), |row| {
+                            if let Some((project, agent_type, id)) = &track_key {
+                                tracks.update(*project, agent_type, id, now_ms(), |row| {
                                     row.title = Some(title.clone());
                                     row.track.summary = summary.clone();
                                 });
@@ -10809,11 +10840,20 @@ mod tests {
         let held = tempfile::TempDir::new().unwrap();
         let folder = held.path().canonicalize().unwrap();
         let project_id = add_test_project(&mut coordinator, &folder);
-        coordinator.history.update("claude-code", "hs-9", 1, |row| {
-            row.title = Some("Kept title".to_string());
-            row.track.summary = Some("five words of summary".to_string());
-            row.track.mode = Some("plan".to_string());
-        });
+        coordinator
+            .history
+            .update(project_id, "claude-code", "hs-9", 1, |row| {
+                row.title = Some("Kept title".to_string());
+                row.model = Some("opus".to_string());
+                row.track.summary = Some("five words of summary".to_string());
+                row.track.definition = Some("reviewer".to_string());
+                row.track.thinking = Some("high".to_string());
+                row.track.mode = Some("plan".to_string());
+                row.track.mcps = vec!["github".to_string()];
+                row.track.skills = vec!["review".to_string()];
+                row.track.policies = vec!["offline".to_string()];
+                row.grants = vec!["/shared".to_string()];
+            });
 
         // The seeded `Conversation` is still live, so the launch at the end is a no-op.
         coordinator.resume_harness_session(
@@ -10841,17 +10881,30 @@ mod tests {
         assert_eq!(pending.cwd, folder);
         assert_eq!(pending.account.as_deref(), Some("work"));
         assert_eq!(pending.chosen_mode.as_deref(), Some("plan"));
-        assert_eq!(pending.definition, None);
+        assert_eq!(pending.chosen_thinking.as_deref(), Some("high"));
+        assert_eq!(pending.chosen_model.as_deref(), Some("opus"));
+        assert_eq!(pending.definition.as_deref(), Some("reviewer"));
+        assert_eq!(pending.mcps, vec!["github".to_string()]);
+        assert_eq!(pending.skills, vec!["review".to_string()]);
+        assert_eq!(pending.policies, vec!["offline".to_string()]);
+        assert_eq!(pending.extra_rw, vec!["/shared".to_string()]);
         let title = coordinator
             .work
             .lock()
             .live_agent_mut(project_id, agent_id)
             .and_then(|agent| agent.title.clone());
         assert_eq!(title.as_deref(), Some("Kept title"));
-        let row = coordinator.history.get("claude-code", "hs-9").unwrap();
+        let row = coordinator
+            .history
+            .get(project_id, "claude-code", "hs-9")
+            .unwrap();
         assert_eq!(row.track.agent_id, Some(agent_id));
+        assert_eq!(row.project_id, Some(project_id));
         assert_eq!(row.account.as_deref(), Some("work"));
         assert_eq!(row.cwd, folder);
+        assert_eq!(row.track.definition.as_deref(), Some("reviewer"));
+        assert_eq!(row.track.mcps, vec!["github".to_string()]);
+        assert_eq!(row.grants, vec!["/shared".to_string()]);
 
         coordinator
             .conversations

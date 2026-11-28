@@ -123,14 +123,22 @@ the replayed transcript and lets the rest of the handshake through.
 **A conversation the harness kept can be resumed from the new agent dialog.** Here "session" is the
 library's sense. `ListHarnessHistory` asks every available harness's own store, through
 `Harness::list_sessions`, in the user's own home and in each account's home. The host joins Kubiq's
-own track, `<config root>/harness-history.json`, keyed by harness and harness session id
-(`crates/kubiq-host/src/history.rs`). The track holds what the harness store lacks: the agent, the
-definition, the title and summary, the model, the thinking level and the mode. The host writes a row
-when a conversation's harness names its session, on a rename, on a harness title, on the naming
-pass, and when the harness process goes. No collector removes a row when its conversation ends.
-`ResumeHarnessSession` starts the conversation through `start_conversation`, sets
-`PendingConversation::resume` and `redraw`, and launches it as a revive does, so the harness replays
-the history. The launch also writes the token into the library's record, so a revive after a
+own track, keyed by harness and harness session id (`crates/kubiq-host/src/history.rs`). The track
+is one file for each project, `<config root>/harness-history/<project id>.json`. It sits in the
+config root, so nothing lands in the user's repository. The host reads a project's file when it
+first needs it, and keeps at most 500 rows for each project. The track holds what the harness store
+lacks: the agent, the title and summary, and the launch options. The launch options are the
+definition, the model, the thinking level, the mode, the MCP servers, the skills, the policies and
+the grants. The grants stay in the host and do not cross the wire. The host writes a row when a
+conversation's harness names its session, on a rename, on a harness title, on the naming pass, and
+when the harness process goes. It takes the launch options from the pending recipe. No collector
+removes a row when its conversation ends. `ForgetProject` deletes the project's file. An earlier
+Kubiq wrote one file, `<config root>/harness-history.json`. The host splits it by project once, on
+open, and removes it when every project's file is written. A row with no project is dropped.
+`ResumeHarnessSession` starts the conversation through `start_conversation` with the row's launch
+options and the message's account. The account is the home the session was found in. The host then
+sets `PendingConversation::resume` and `redraw`, and launches it as a revive does, so the harness
+replays the history. The launch also writes the token into the library's record, so a revive after a
 restart continues the same session.
 
 **The row carries every flag that is Kubiq's rather than the harness's**, and persistence is one of

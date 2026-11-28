@@ -70,7 +70,9 @@ project's own folder — `D30` — with one exception the person creating a proj
 ├── updates.toml             the self-updater's choices: channel, auto check, auto download
 ├── updates/<version>/       a downloaded, verified update and the helper's staging — safe to delete
 ├── usage.db                 what the agents spent — not a cache: losing it loses history
-├── harness-history.json     Kubiq's track of the harness conversations it ran — kept after they end
+├── harness-history/<project>.json   Kubiq's track of the harness conversations it ran in that
+│                            project, with their launch options — kept after they end, deleted
+│                            when the project is forgotten
 ├── cache/
 │   └── harness-models.toml  each harness's model + reasoning-level answers, keyed on its own
 │                            version string — a cache, not a catalogue: safe to delete
