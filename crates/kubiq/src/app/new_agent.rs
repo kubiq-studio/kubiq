@@ -808,13 +808,43 @@ impl AppState {
         let project_id = self.new_agent_target_project(cx)?;
         let entries = self.projects.get(&project_id)?.history.as_ref()?;
         let needle = self.picker_search.read(cx).value().trim().to_lowercase();
+        let harness = self
+            .workbench
+            .new_agent
+            .as_ref()
+            .and_then(|form| form.history_harness.as_deref());
         Some(
             entries
                 .iter()
+                .filter(|entry| harness.is_none_or(|id| entry.agent_type == id))
                 .filter(|entry| needle.is_empty() || history_matches(self, entry, &needle))
                 .cloned()
                 .collect(),
         )
+    }
+
+    /// The harnesses the project's conversations on disk belong to, in first-seen order. The
+    /// Resume tab draws one pill for each, whatever the text filter says.
+    pub fn harness_history_types(&self, cx: &App) -> Vec<String> {
+        let mut types: Vec<String> = Vec::new();
+        let entries = self
+            .new_agent_target_project(cx)
+            .and_then(|id| self.projects.get(&id))
+            .and_then(|open| open.history.as_ref());
+        for entry in entries.into_iter().flatten() {
+            if !types.contains(&entry.agent_type) {
+                types.push(entry.agent_type.clone());
+            }
+        }
+        types
+    }
+
+    /// Narrow the Resume tab to one harness, or to all of them with `None`.
+    pub fn set_history_harness(&mut self, harness: Option<String>, cx: &mut Context<Self>) {
+        if let Some(form) = self.workbench.new_agent.as_mut() {
+            form.history_harness = harness;
+        }
+        cx.notify();
     }
 
     /// Resume the `index`th row of [`Self::harness_history_shown`]. The id is minted here, as a

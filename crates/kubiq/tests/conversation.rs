@@ -984,7 +984,8 @@ fn the_permission_dialog_reads_the_call_and_escape_closes_it_unanswered(cx: &mut
     let fixture = Fixture::open(cx);
     let id = AgentId::generate();
     fixture.started(an_agent(id), cx);
-    let command = "cd /tmp && \\\n  for f in *.log; do\n    grep -c error \"$f\"\n  done\n".repeat(4);
+    let command =
+        "cd /tmp && \\\n  for f in *.log; do\n    grep -c error \"$f\"\n  done\n".repeat(4);
     fixture.update(id, 1, a_tool_call("bash-1", &command, None), cx);
     fixture.update(id, 2, a_permission_request("r-1", "bash-1"), cx);
 
@@ -3052,7 +3053,15 @@ fn the_resume_tab_lists_history_and_resumes_one(cx: &mut TestAppContext) {
         To::Everyone,
         Message::HarnessHistory {
             project_id: fixture.project,
-            entries: vec![entry],
+            entries: vec![
+                entry.clone(),
+                HistoryEntry {
+                    agent_type: "codex".to_string(),
+                    harness_session_id: "sess-2".to_string(),
+                    kubiq: None,
+                    ..entry
+                },
+            ],
         },
     );
     cx.run_until_parked();
@@ -3060,16 +3069,44 @@ fn the_resume_tab_lists_history_and_resumes_one(cx: &mut TestAppContext) {
         .state
         .read_with(cx, |state, cx| state.harness_history_shown(cx))
         .expect("the answer is folded in");
+    assert_eq!(shown.len(), 2);
+    assert_eq!(
+        fixture
+            .state
+            .read_with(cx, |state, cx| state.harness_history_types(cx)),
+        vec!["claude-code".to_string(), "codex".to_string()]
+    );
+
+    // The harness filter narrows the rows, and a click means the row under it.
+    fixture.state.update(cx, |state, cx| {
+        state.set_history_harness(Some("codex".to_string()), cx)
+    });
+    let shown = fixture
+        .state
+        .read_with(cx, |state, cx| state.harness_history_shown(cx))
+        .expect("still answered");
     assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].harness_session_id, "sess-2");
+    fixture.state.update(cx, |state, cx| {
+        state.set_history_harness(Some("claude-code".to_string()), cx)
+    });
+    let shown = fixture
+        .state
+        .read_with(cx, |state, cx| state.harness_history_shown(cx))
+        .expect("still answered");
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].harness_session_id, "sess-1");
 
     let agent_id = fixture
         .state
         .update(cx, |state, cx| state.resume_harness_at(0, cx))
         .expect("a resume answers the id it minted");
     cx.run_until_parked();
-    assert!(fixture
-        .state
-        .read_with(cx, |state, _| state.new_agent_form().is_none()));
+    assert!(
+        fixture
+            .state
+            .read_with(cx, |state, _| state.new_agent_form().is_none())
+    );
     let sent = fixture.said().into_iter().any(|message| {
         matches!(
             message,

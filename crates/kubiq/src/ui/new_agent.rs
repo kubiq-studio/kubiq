@@ -1266,7 +1266,11 @@ fn tab_strip(current: NewAgentTab, cx: &mut Context<AppState>) -> AnyElement {
 /// The Resume tab: a filter field, then one row per harness conversation kept on disk. Rows and
 /// clicks read one list, `AppState::harness_history_shown`, so a click means the row under it.
 fn resume_list(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
-    let focused = app.picker_search.read(cx).focus_handle(cx).is_focused(window);
+    let focused = app
+        .picker_search
+        .read(cx)
+        .focus_handle(cx)
+        .is_focused(window);
     let small = theme::font(theme::Family::Chrome, theme::Role::Micro);
     let note = |text: &str| {
         div()
@@ -1313,8 +1317,7 @@ fn resume_list(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) 
                         .flex_1()
                         .px_2()
                         .child(
-                            gpui_component::input::Input::new(&app.picker_search)
-                                .appearance(false),
+                            gpui_component::input::Input::new(&app.picker_search).appearance(false),
                         ),
                 )
                 .child(ghost_button(
@@ -1324,12 +1327,73 @@ fn resume_list(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) 
                     cx.listener(|this, _, _, cx| this.request_harness_history(cx)),
                 )),
         )
+        .child(harness_pills(app, cx))
         .child(body)
         .into_any_element()
 }
 
-/// One conversation: title, then harness, model, age, context and account on a second line, and
-/// Kubiq's summary on a third when Kubiq ran it.
+/// The harness filter: `All`, then one pill for each harness the conversations on disk belong to.
+/// Drawn only when there is more than one harness to choose between.
+fn harness_pills(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+    let types = app.harness_history_types(cx);
+    if types.len() < 2 {
+        return div().into_any_element();
+    }
+    let current = app
+        .workbench
+        .new_agent
+        .as_ref()
+        .and_then(|form| form.history_harness.clone());
+    let all = choice_pill(
+        "new-agent-resume-harness-all",
+        "All",
+        current.is_none(),
+        cx.listener(|this, _, _, cx| this.set_history_harness(None, cx)),
+    )
+    .into_any_element();
+    let pills = types.into_iter().map(|id| {
+        let label = harness_label(app, &id).to_string();
+        let active = current.as_deref() == Some(id.as_str());
+        choice_pill(
+            ElementId::Name(format!("new-agent-resume-harness-{id}").into()),
+            label,
+            active,
+            cx.listener(move |this, _, _, cx| this.set_history_harness(Some(id.clone()), cx)),
+        )
+        .into_any_element()
+    });
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_1()
+        .child(all)
+        .children(pills)
+        .into_any_element()
+}
+
+/// What Kubiq kept of a conversation's options, on one line: the definition name, then a count of
+/// each of MCP servers, skills and policies that is not empty. `None` when Kubiq did not run it.
+fn preserved_options(track: &kubiq_proto::history::HistoryTrack) -> Option<String> {
+    let count = |n: usize, one: &str, many: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        n => Some(format!("{n} {many}")),
+    };
+    let mut parts: Vec<String> = track
+        .definition
+        .clone()
+        .filter(|it| !it.is_empty())
+        .into_iter()
+        .collect();
+    parts.extend(count(track.mcps.len(), "MCP", "MCPs"));
+    parts.extend(count(track.skills.len(), "skill", "skills"));
+    parts.extend(count(track.policies.len(), "policy", "policies"));
+    (!parts.is_empty()).then(|| parts.join(" \u{b7} "))
+}
+
+/// One conversation: title, then harness, model, age, context and account on a second line, the
+/// options Kubiq kept on a third and Kubiq's summary on a fourth when Kubiq ran it.
 fn resume_row(
     app: &AppState,
     entry: &kubiq_proto::history::HistoryEntry,
@@ -1337,10 +1401,14 @@ fn resume_row(
     now: chrono::DateTime<chrono::Utc>,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
-    let title = entry.title.clone().filter(|it| !it.trim().is_empty()).unwrap_or_else(|| {
-        let id = &entry.harness_session_id;
-        id.chars().take(8).collect::<String>()
-    });
+    let title = entry
+        .title
+        .clone()
+        .filter(|it| !it.trim().is_empty())
+        .unwrap_or_else(|| {
+            let id = &entry.harness_session_id;
+            id.chars().take(8).collect::<String>()
+        });
     let tokens = |n: u64| match n {
         1000.. => format!("{}k", n / 1000),
         n => n.to_string(),
@@ -1372,14 +1440,27 @@ fn resume_row(
                 .child("Kubiq"),
         );
     }
-    let mut lines = div().flex().flex_col().flex_1().min_w(px(0.)).gap_0p5().child(head).child(
-        elided(
+    let mut lines = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w(px(0.))
+        .gap_0p5()
+        .child(head)
+        .child(elided(
             eid("new-agent-resume-meta", index),
             parts.join(" \u{b7} "),
             theme::text_muted(),
             small,
-        ),
-    );
+        ));
+    if let Some(options) = entry.kubiq.as_ref().and_then(preserved_options) {
+        lines = lines.child(elided(
+            eid("new-agent-resume-options", index),
+            options,
+            theme::text_muted(),
+            small,
+        ));
+    }
     if let Some(summary) = entry
         .kubiq
         .as_ref()

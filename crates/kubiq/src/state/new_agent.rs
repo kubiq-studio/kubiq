@@ -41,7 +41,11 @@ pub enum NewAgentTab {
 
 impl NewAgentTab {
     pub fn all() -> [NewAgentTab; 3] {
-        [NewAgentTab::Agents, NewAgentTab::Harness, NewAgentTab::Resume]
+        [
+            NewAgentTab::Agents,
+            NewAgentTab::Harness,
+            NewAgentTab::Resume,
+        ]
     }
 
     pub fn label(self) -> &'static str {
@@ -230,6 +234,10 @@ pub struct NewAgentForm {
     /// rebuilds [`Self::mcps`] from the new answer and then ticks these again
     /// ([`Self::tick_opened_mcps`]).
     pub opened_mcps: Vec<String>,
+    /// The harness the Resume tab is narrowed to, by agent type id. `None` is every harness.
+    /// Dropped with the form's other answers whenever the tab changes, so entering the tab starts
+    /// at `None`.
+    pub history_harness: Option<String>,
 }
 
 /// How the New agent modal is asked to open — `AppState::open_new_agent`'s one argument.
@@ -381,6 +389,7 @@ impl NewAgentForm {
             prompt_suffix: String::new(),
             tag_filter: Vec::new(),
             opened_mcps: Vec::new(),
+            history_harness: None,
         }
     }
 
@@ -824,13 +833,22 @@ mod tests {
     #[test]
     fn done_adds_a_typed_path_and_stays_open_on_a_bad_one() {
         let mut form = NewAgentForm::new(Purpose::Start);
-        assert!(form.finish_grants("  /data/typed  "), "a typed path is added, then Done closes");
+        assert!(
+            form.finish_grants("  /data/typed  "),
+            "a typed path is added, then Done closes"
+        );
         assert_eq!(form.grants.len(), 1);
         assert_eq!(form.grants[0].path, "/data/typed");
-        assert!(!form.finish_grants("relative/dir"), "a refused path keeps the dialog open");
+        assert!(
+            !form.finish_grants("relative/dir"),
+            "a refused path keeps the dialog open"
+        );
         assert!(form.grant_invalid);
         assert_eq!(form.grants.len(), 1);
-        assert!(form.finish_grants("  "), "an empty field clears the error and closes");
+        assert!(
+            form.finish_grants("  "),
+            "an empty field clears the error and closes"
+        );
         assert!(!form.grant_invalid);
     }
 
