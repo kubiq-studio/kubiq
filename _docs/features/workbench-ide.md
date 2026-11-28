@@ -7,7 +7,7 @@ summary: The rail's IDE mode — the project's file explorer and its right-click
 read_when: you are changing the explorer tree, the editor tabs, what a file panel draws, which viewer draws it, how a diagram is rendered or cached, capturing the window, editing a picture, or saving a file
 updated: 2026-11-28
 verified: 2026-11-28
-code_anchors: [crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/app/explorer.rs, crates/kubiq/src/state/explorer/mod.rs, crates/kubiq/src/state/explorer/tree.rs, crates/kubiq/src/state/explorer/rows.rs, crates/kubiq/src/state/explorer/menu.rs, crates/kubiq/tests/explorer.rs, crates/kubiq/tests/files_changed.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/editor.rs, crates/kubiq/src/state/editor.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/app/mark.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/markdown.rs, crates/kubiq/src/ui/mdview/view.rs, crates/kubiq/src/ui/mdview/search.rs, crates/kubiq/src/ui/mdview/minimap.rs, crates/kubiq/src/ui/mdview/outline.rs, crates/kubiq/src/ui/mdview/blockedit.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/viewer/diagram.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/src/ui/viewer/viewport.rs, crates/kubiq/src/ui/viewer/image.rs, crates/kubiq/src/ui/viewer/image_edit.rs, crates/kubiq/src/ui/viewer/web.rs, crates/kubiq/src/app/capture.rs, crates/kubiq/src/app/tour.rs, crates/kubiq/src/app/feedback.rs, crates/kubiq/src/state/feedback.rs, crates/kubiq/src/ui/feedback.rs, crates/kubiq/src/app/image_edit.rs, crates/kubiq/src/state/image_edit.rs, crates/kubiq/tests/image_gestures.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/state/diagrams.rs, crates/kubiq/src/state/viewport.rs, crates/kubiq/src/state/scene.rs, crates/kubiq-draw/src/model.rs, crates/kubiq-draw/src/excalidraw.rs, crates/kubiq-draw/src/drawio.rs, crates/kubiq/tests/diagrams.rs, crates/kubiq/tests/viewport.rs, crates/kubiq/tests/scene.rs, crates/kubiq/tests/viewer_kind.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/state/web_panel.rs, crates/kubiq/src/ext/viewer.rs, crates/kubiq/tests/viewer_container.rs]
+code_anchors: [crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/app/explorer.rs, crates/kubiq/src/state/explorer/mod.rs, crates/kubiq/src/state/explorer/tree.rs, crates/kubiq/src/state/explorer/rows.rs, crates/kubiq/src/state/explorer/menu.rs, crates/kubiq/tests/explorer.rs, crates/kubiq/tests/files_changed.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/editor.rs, crates/kubiq/src/state/editor.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/app/mark.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/markdown.rs, crates/kubiq/src/ui/mdview/view.rs, crates/kubiq/src/ui/mdview/search.rs, crates/kubiq/src/ui/mdview/minimap.rs, crates/kubiq/src/ui/mdview/outline.rs, crates/kubiq/src/ui/mdview/blockedit.rs, crates/kubiq/src/ui/mdview/blocks.rs, crates/kubiq/src/ui/mdview/prose.rs, crates/kubiq/src/ui/mdview/selection.rs, crates/kubiq/src/ui/mdview/zoom.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/viewer/diagram.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/src/ui/viewer/viewport.rs, crates/kubiq/src/ui/viewer/image.rs, crates/kubiq/src/ui/viewer/image_edit.rs, crates/kubiq/src/ui/viewer/web.rs, crates/kubiq/src/app/capture.rs, crates/kubiq/src/app/tour.rs, crates/kubiq/src/app/feedback.rs, crates/kubiq/src/state/feedback.rs, crates/kubiq/src/ui/feedback.rs, crates/kubiq/src/app/image_edit.rs, crates/kubiq/src/state/image_edit.rs, crates/kubiq/tests/image_gestures.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/state/diagrams.rs, crates/kubiq/src/state/viewport.rs, crates/kubiq/src/state/scene.rs, crates/kubiq-draw/src/model.rs, crates/kubiq-draw/src/excalidraw.rs, crates/kubiq-draw/src/drawio.rs, crates/kubiq/tests/diagrams.rs, crates/kubiq/tests/viewport.rs, crates/kubiq/tests/scene.rs, crates/kubiq/tests/viewer_kind.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/state/web_panel.rs, crates/kubiq/src/ext/viewer.rs, crates/kubiq/tests/viewer_container.rs]
 depends_on: [feat-workbench, tech-ui]
 review_cycle: monthly
 ---
@@ -454,7 +454,7 @@ of the frame rather than sitting flush against it. A table or a fenced code bloc
 paragraph's own left edge and may grow toward the far margin (the column's breakout) rather than
 spilling past the pane when it is wider than the measure. A table's columns are measured from the
 runs each cell draws, code spans in their monospace face, and no column is narrower than its
-content; a table wider than its frame scrolls sideways inside it (`ui/mdview/blocks.rs`). Inline code draws in
+content. A table has three width modes, set from its toolbar (below). Inline code draws in
 a more contrasted chip-like background. Line height
 follows the width
 preset (tighter at Readable, looser at Full) and a separate density toggle — Comfortable, the
@@ -558,29 +558,56 @@ markdown view publishes the column it laid out at last frame (`MdView::publish_f
 `ui/viewer` before the view draws), and re-measures its picture rows when a diagram lands
 (`AppState::diagram_drawn` → `MdView::remeasure_fences`).
 
-**A Mermaid fence, and a standalone Markdown image, carry a corner zoom button** (T-185) — a small
-`Maximize` icon, top-right, that raises `ui::viewer::zoom_modal::render` near-fullscreen with pan,
-zoom (the same `state::viewport::Viewport` camera a panel already draws on, under its own key so it
-does not fight the inline picture's) and a Copy-to-clipboard button
-(`gpui::ClipboardItem::new_image`). `WorkbenchState::image_zoom` carries which picture, one at a
-time on `state::overlay::Layer::ImageZoom`'s rung — above the plan surface, since a fence inside
-its own rendered markdown can raise the same button. The button is built through `window.root`
+**A drawn Mermaid fence and a standalone Markdown image open the picture zoom** (T-185) — Expand in
+the block's toolbar raises `ui::viewer::zoom_modal::render` near-fullscreen with pan, zoom (the same
+`state::viewport::Viewport` camera a panel already draws on, under its own key so it does not fight
+the inline picture's) and a Copy image button (`gpui::ClipboardItem::new_image`).
+`WorkbenchState::image_zoom` carries which picture, one at a time on
+`state::overlay::Layer::ImageZoom`'s rung — above the plan surface, since a fence inside its own
+rendered markdown can raise the same button. The toolbar builds the button through `window.root`
 rather than `cx.listener`, because a fence's block renderer is handed only a `Window` and an `App`.
 A standalone image is a paragraph holding nothing else — `markdown::ImageBlock` — intercepted through the
 same `MarkdownExtensions::block_parser`/`block_renderer` hook a fence already used, so it can carry
-the same measure cap; it resizes but **carries no zoom button**, because there is no decoded pixel
-size in hand at parse time to seed the modal's camera with, unlike a diagram's own renderer output.
-**An Excalidraw fence resizes but carries no zoom button either** — it is vector shapes painted
-straight into the panel, not one picture a modal or a clipboard button could hand off whole; only a
-Mermaid fence's `Arc<Image>` and a standalone image's `img(url)` are reachable today.
+the same measure cap.
+
+**A block's toolbar is a row of icon buttons at its top-right corner, shown on hover**
+(`zoom::toolbar()` in `ui/mdview/zoom.rs`, filled by `ui/mdview/blocks.rs`). Which buttons a block
+gets depends on its kind.
+
+| Button | Icon | Blocks | What it does |
+|---|---|---|---|
+| Expand | `Maximize` | Code, table, drawn Mermaid, image, Excalidraw | Opens the zoom for the block |
+| Show source | `FileText` | Table, Mermaid, Excalidraw | Draws the block's source as a selectable code view, and a second click goes back |
+| Table width | `ChevronsUpDown`, rotated | Table | Cycles Full, Constrained and Fit content |
+| Copy image | `Copy` | Drawn Mermaid, image | Puts the picture on the clipboard |
+
+**Expand opens the zoom that suits the block.** Code, tables and Excalidraw scenes open the MdView
+dialog below. A scene is drawn to the dialog's width. A Mermaid diagram and an image open the picture
+zoom above. The dialog shows the form the block shows at that moment, so a table in source form
+expands as its source.
+
+**Show source and table width are per block and per view.** `MdView.block_ui` holds both, keyed by
+the block's source offset, and every reparse clears it. A table's source is the exact slice of the
+document the table was parsed from. A Mermaid diagram that is still drawing or has failed carries
+only Show source.
+
+**A table has three width modes** (`Grid::measure` in `ui/mdview/blocks.rs`). Full is the default
+and fills the row, with columns that share it by weight. A table that wants more than the row scrolls sideways.
+Constrained makes the columns share the row by weight and wraps every cell, so the table never
+scrolls. Fit content gives each column its natural width on one line, does not stretch the table to
+the row, and scrolls sideways when the table is wider than the view.
+
+**Copy image reads the pixels the view already holds.** For a Markdown image it takes the bytes from
+GPUI's loaded image cache and encodes them to PNG. It reads nothing from disk. While the image is not
+loaded, the buttons do nothing. An Excalidraw scene has no Copy image, because it is a live scene with
+no bitmap.
 
 **A code fence and a table in a Markdown view expand to a full-window dialog** (`ui/mdview/zoom.rs`).
-A button in the block's top-right corner shows on hover, and a click raises the block again, un-capped
-by the reading measure, in a body that scrolls both ways over the view. Esc, the × and a press on the
-scrim close it, and the dialog holds the keyboard while it is up, so the view handles its Esc itself.
-Copy all puts the whole content on the clipboard; a table copies as tab- and newline-separated text,
-which a spreadsheet pastes as a grid. The dialog draws no scrollbars, and its text selects like the
-page's.
+A click on Expand raises the block again, un-capped by the reading measure, in a body that scrolls both
+ways over the view. Esc, the × and a press on the scrim close it, and the dialog holds the keyboard
+while it is up, so the view handles its Esc itself. Copy all puts the whole content on the clipboard.
+A table copies as tab- and newline-separated text, which a spreadsheet pastes as a grid. The dialog
+draws no scrollbars, and its text selects like the page's.
 
 **Text in a Markdown view selects one block at a time** (`ui/mdview/selection.rs`). A drag that starts
 in a paragraph, a heading, a list, a quote, a footnote, a code fence or a table cell selects inside
