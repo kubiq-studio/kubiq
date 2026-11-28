@@ -2554,6 +2554,10 @@ impl AppState {
             // back now so a background tab's refresh lands where the user left it rather than at
             // the top. Nothing to restore for a tab that was never reloaded.
             let restore = file.take_restore();
+            // A reload carries a restore, so only the first arrival may choose the layout.
+            if restore.is_none() {
+                file.open_blank_in_source(&text);
+            }
             file.attach(
                 buffer.clone(),
                 text,

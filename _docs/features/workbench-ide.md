@@ -412,7 +412,9 @@ both. A new markdown file opens in Preview or Source as the Editor setting says,
 **unless the file is already annotated, in which case it opens in Preview whatever the setting
 says** (T-124): a sidecar beside the file is what says so, read off the explorer's own tree
 (`AppState::markdown_open()`), because asking the host would index the document and write that
-sidecar as a side effect. A folder nobody has listed yet takes the setting;
+sidecar as a side effect. A markdown file that is empty or holds only whitespace opens in Source
+whatever the setting says. The check runs on the first arrival of the bytes only
+(`OpenFile::open_blank_in_source`), so a reload never moves the tab. A folder nobody has listed yet takes the setting;
 Mermaid, Excalidraw and draw.io still open in Preview. Already-open tabs keep the layout they were
 left in.
 

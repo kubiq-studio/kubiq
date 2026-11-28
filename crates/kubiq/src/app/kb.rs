@@ -285,6 +285,9 @@ impl AppState {
             .get_mut(&project_id)
             .and_then(|open| open.kb.doc_mut(&tab))
         {
+            if doc.is_loading() {
+                doc.open_blank_in_source(&text);
+            }
             doc.attach(buffer, text, contents.truncated, contents.version, change);
             super::editor::attach_md_view(doc, config, cx);
         }

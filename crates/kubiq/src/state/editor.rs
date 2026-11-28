@@ -954,6 +954,15 @@ impl OpenFile {
         }
     }
 
+    /// A markdown file with nothing in it opens in the source, whatever `markdown_open` says: an
+    /// empty preview has nothing to show and the user came to type. Called on the first arrival of
+    /// the bytes only, so a reload never moves a tab the user switched.
+    pub fn open_blank_in_source(&mut self, text: &str) {
+        if self.viewer == ViewerKind::Markdown && text.trim().is_empty() {
+            self.set_layout(ViewLayout::Source);
+        }
+    }
+
     /// Give the file the buffer its bytes arrived in.
     pub fn attach(
         &mut self,
@@ -1618,6 +1627,19 @@ fn extension(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blank_markdown_opens_in_source() {
+        for (text, want) in [
+            ("", ViewLayout::Source),
+            (" \t\n\n ", ViewLayout::Source),
+            ("# hi", ViewLayout::Preview),
+        ] {
+            let mut file = OpenFile::opening("a.md", Subject::File, ViewLayout::Preview);
+            file.open_blank_in_source(text);
+            assert_eq!(file.layout, want, "{text:?}");
+        }
+    }
 
     #[test]
     fn language_detection_for_data_and_config_formats() {
