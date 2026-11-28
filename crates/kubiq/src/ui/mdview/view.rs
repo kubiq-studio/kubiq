@@ -676,11 +676,38 @@ impl MdView {
             sync::fraction_in_row(f32::from(top.offset_in_item), row_height),
         );
 
+        // The rows a toolbar setting changed, off the old table: the settings are forgotten below,
+        // so these rows draw their default form again and their measured heights are stale.
+        let changed: Vec<usize> = self
+            .block_ui
+            .iter()
+            .filter(|(_, ui)| **ui != BlockUi::default())
+            .filter_map(|(at, _)| {
+                self.doc
+                    .blocks
+                    .iter()
+                    .position(|block| block.range.contains(at))
+            })
+            .collect();
+
         let delta = self.doc.reparse(&source);
         let (rows, count) = sync::splice_range(delta);
         // Splice, not reset: every row outside `rows` keeps its measured height. Unconditional —
         // the list's row count has to agree with the block table.
-        self.list.splice(rows, count);
+        self.list.splice(rows.clone(), count);
+        // A changed row outside the splice is the same block at a shifted index; remeasure it.
+        for row in changed {
+            let row = if row < rows.start {
+                row
+            } else if row >= rows.end {
+                row - rows.len() + count
+            } else {
+                continue;
+            };
+            if row < self.doc.blocks.len() {
+                self.list.remeasure_items(row..row + 1);
+            }
+        }
 
         // The anchor rewrite is a scroll, so it is behind the link's guard.
         if let Some(carried) = sync::carry_anchor(anchor, delta, self.doc.blocks.len())

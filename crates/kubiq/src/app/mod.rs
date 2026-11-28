@@ -1492,6 +1492,7 @@ mod explorer;
 mod feedback;
 mod updates;
 pub use catalog::CatalogInputs;
+pub use clipboard::copy_image;
 pub use explorer::{MIN_QUERY, relative_to_root};
 pub use projects::Holds;
 pub use size::size_name_valid;

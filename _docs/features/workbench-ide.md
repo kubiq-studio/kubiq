@@ -561,7 +561,7 @@ markdown view publishes the column it laid out at last frame (`MdView::publish_f
 **A drawn Mermaid fence and a standalone Markdown image open the picture zoom** (T-185) — Expand in
 the block's toolbar raises `ui::viewer::zoom_modal::render` near-fullscreen with pan, zoom (the same
 `state::viewport::Viewport` camera a panel already draws on, under its own key so it does not fight
-the inline picture's) and a Copy image button (`gpui::ClipboardItem::new_image`).
+the inline picture's) and a Copy image button (`app::copy_image`).
 `WorkbenchState::image_zoom` carries which picture, one at a time on
 `state::overlay::Layer::ImageZoom`'s rung — above the plan surface, since a fence inside its own
 rendered markdown can raise the same button. The toolbar builds the button through `window.root`
@@ -588,19 +588,23 @@ expands as its source.
 
 **Show source and table width are per block and per view.** `MdView.block_ui` holds both, keyed by
 the block's source offset, and every reparse clears it. A table's source is the exact slice of the
-document the table was parsed from. A Mermaid diagram that is still drawing or has failed carries
+document the table was parsed from, with CRLF line endings drawn as LF. A Mermaid diagram that is still drawing or has failed carries
 only Show source.
 
 **A table has three width modes** (`Grid::measure` in `ui/mdview/blocks.rs`). Full is the default
 and fills the row, with columns that share it by weight. A table that wants more than the row scrolls sideways.
 Constrained makes the columns share the row by weight and wraps every cell, so the table never
 scrolls. Fit content gives each column its natural width on one line, does not stretch the table to
-the row, and scrolls sideways when the table is wider than the view.
+the row, and scrolls sideways when the table is wider than the view. Full and Constrained measure the
+header and the first 32 rows. Fit content measures every row. A cell clips what does not fit its
+column, such as a URL wider than a Constrained column.
 
 **Copy image reads the pixels the view already holds.** For a Markdown image it takes the bytes from
 GPUI's loaded image cache and encodes them to PNG. It reads nothing from disk. While the image is not
 loaded, the buttons do nothing. An Excalidraw scene has no Copy image, because it is a live scene with
-no bitmap.
+no bitmap. A Mermaid diagram is SVG, so Copy image rasterises it to PNG at twice its size off the UI
+thread (`app::copy_image`, through `kubiq_archify::svg::svg_to_png`). The picture zoom's Copy image
+uses the same path.
 
 **A code fence and a table in a Markdown view expand to a full-window dialog** (`ui/mdview/zoom.rs`).
 A click on Expand raises the block again, un-capped by the reading measure, in a body that scrolls both

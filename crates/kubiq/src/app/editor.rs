@@ -410,10 +410,11 @@ impl AppState {
         cx.notify();
     }
 
-    /// The zoom modal's own Copy button: the picture's bytes, straight to the platform clipboard.
+    /// The zoom modal's own Copy button: the picture to the platform clipboard, an SVG diagram
+    /// rasterised to PNG first (`clipboard::copy_image`).
     pub fn copy_zoomed_image(&mut self, cx: &mut Context<Self>) {
         if let Some(zoom) = &self.workbench.image_zoom {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_image(&zoom.image));
+            super::clipboard::copy_image(&zoom.image, cx);
         }
     }
 

@@ -728,7 +728,7 @@ fn diagram_block(picture: fences::Picture, m: &Metrics, capped: bool, at: usize)
                     "md-tool-copy",
                     IconName::Copy,
                     "Copy image",
-                    move |_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_image(&copied)),
+                    move |_, cx| crate::app::copy_image(&copied, cx),
                 ));
                 let target = image.clone();
                 tools.push(Tool::expand(move |window, cx| {
@@ -755,7 +755,7 @@ fn image(dest: &str, alt: &str, m: &Metrics, capped: bool, at: usize) -> AnyElem
             "Copy image",
             move |_, cx| {
                 if let Some(picture) = markdown::loaded_image(&url, &name, cx) {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_image(&picture.image));
+                    crate::app::copy_image(&picture.image, cx);
                 }
             },
         ));
@@ -1002,6 +1002,10 @@ fn table_row(
                 .when(grid.fixed.is_some() && !spec.wraps, |this| {
                     this.whitespace_nowrap()
                 })
+                // The safety net: a word wider than its column (a URL under Constrained), or a
+                // line wider than the measure saw, is clipped at the cell's edge rather than drawn
+                // over its neighbour.
+                .overflow_hidden()
                 .px_2()
                 .py_1()
                 .text_size(px(size))
@@ -1113,7 +1117,13 @@ impl Grid {
         columns: usize,
         mode: TableWidth,
     ) -> Grid {
-        let wanted = wanted_widths(m, head, rows, columns);
+        // Fit content draws every cell on one line at its column's width, so it measures every
+        // row: a wider cell below the sample would have nowhere to go.
+        let sample = match mode {
+            TableWidth::Fit => rows.len(),
+            _ => SAMPLED_ROWS,
+        };
+        let wanted = wanted_widths(m, head, rows, columns, sample);
         if mode == TableWidth::Fit {
             // Every column at the width its text wants, on one line; the frame scrolls the rest.
             return Grid {
@@ -1194,7 +1204,15 @@ impl Grid {
 /// Shaped rather than counted (item 16): `chars().count()` gives a column of Chinese text half the
 /// width it needs, an emoji a third, and proportional digits something between — and the error is
 /// a factor, not a rounding. The text system already shapes this text to draw it.
-fn wanted_widths(m: &Metrics, head: &[Cell], rows: &[Vec<Cell>], columns: usize) -> Vec<f32> {
+///
+/// `sample` is how many body rows are shaped: [`SAMPLED_ROWS`], or all of them for Fit content.
+fn wanted_widths(
+    m: &Metrics,
+    head: &[Cell],
+    rows: &[Vec<Cell>],
+    columns: usize,
+    sample: usize,
+) -> Vec<f32> {
     /// A cell's chrome: `px_2` on each side at the default rem, plus the column's divider.
     const CHROME: f32 = 2.0 * 8.0 + 1.0;
 
@@ -1213,7 +1231,7 @@ fn wanted_widths(m: &Metrics, head: &[Cell], rows: &[Vec<Cell>], columns: usize)
         }
     };
     note(head, true);
-    for row in rows.iter().take(SAMPLED_ROWS) {
+    for row in rows.iter().take(sample) {
         note(row, false);
     }
     wanted

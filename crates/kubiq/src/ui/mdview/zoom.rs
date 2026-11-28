@@ -111,12 +111,13 @@ pub enum Zoom {
     Scene { source: String },
 }
 
-/// A block's markdown source: its exact slice of the document, less the trailing line ending.
+/// A block's markdown source: its exact slice of the document, less the trailing line ending, with
+/// a CRLF document's line endings as `\n` — what the code view draws.
 pub fn source_of(src: &str, block: &Block) -> String {
     src.get(block.range.clone())
         .unwrap_or_default()
         .trim_end()
-        .to_string()
+        .replace("\r\n", "\n")
 }
 
 impl Zoom {
