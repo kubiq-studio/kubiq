@@ -28,7 +28,8 @@ use crate::web_export::bridge;
 /// names itself here; one that does not is never asked.
 fn tenant_name(viewer: ViewerKind) -> &'static str {
     match viewer {
-        ViewerKind::Excalidraw => "Excalidraw",
+        // Mermaid's `Interactive` position runs in the Excalidraw tenant.
+        ViewerKind::Excalidraw | ViewerKind::Mermaid => "Excalidraw",
         ViewerKind::Drawio => "draw.io",
         _ => "the editor",
     }

@@ -399,7 +399,7 @@ flight (the watcher's echo of that save brings the re-read).
 body offers the positions that viewer's kind names — `ViewerKind::layouts()` — and only those: the
 buffer has nothing to toggle to and an image has no source, so neither draws a strip at all. Markdown offers Source, Split, Preview and Annotation —
 the fourth is the annotated-document surface, and no other viewer has a document handle to point it
-at (T-124); Mermaid offers Source, Preview and Split; Excalidraw and draw.io offer Editor and Preview only,
+at (T-124); Mermaid offers Source, Preview, Split and Interactive; Excalidraw and draw.io offer Editor and Preview only,
 because their source is JSON or XML nobody edits by hand and Editor is where each format's own
 component does that instead. Split
 shows the file's own buffer, not a copy of it, so switching costs nothing and loses no undo history.
@@ -529,6 +529,18 @@ superlinear and a large graph has been measured at two seconds, which would be t
 keystrokes in every pane. A diagram a frame found it needed is queued while the frame is built,
 handed to the background executor once it is done, and lands as an update on the next frame after
 that. Until then the panel says it is drawing, and the window stays live.
+
+**A Mermaid file has a fourth position, Interactive, where the user drags the nodes** (`D245`). It is
+the Excalidraw component in a read-only mode, in the same panel as Excalidraw's Editor. The page
+converts the source into Excalidraw elements with the converter of the vendor bundle. It draws them
+without roughness and in the Normal font, in the theme of the Excalidraw setting. A dragged node
+keeps its arrows bound. Interactive is never the default position, and no other viewer offers it.
+It reads the buffer and never writes it. The panel has no Save button and the dirty dot never
+lights. The interface checks the buffer every 250 ms and converts it again when it differs from the
+text last sent, after an edit in Split or a reload from disk. The positions reset on each conversion
+(`G486`). A source that does not convert clears the canvas and shows "The Mermaid source could not
+be converted." with the converter's error. A family the converter cannot take apart draws as one
+image that does not drag. A Mermaid fence in a Markdown view has no Interactive mode (`G489`).
 
 **A drawn diagram is cached twice: in the window, and in the project's workarea.** The key is the
 source's hash, the palette, and a marker for the renderer's version — the palette because the

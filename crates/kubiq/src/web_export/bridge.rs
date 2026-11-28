@@ -32,21 +32,45 @@ pub const DRAWIO_APP: &str = "drawio";
 /// The bundle-backed tenant a viewer opens `Edit` into, or `None` for a viewer with no web panel
 /// at all. The one place a `ViewerKind` becomes an `app` id — everything downstream of `Edit`
 /// (the bundle fetch, the session, the bridge routing) is keyed by the string this returns.
+///
+/// Mermaid's `Interactive` position is the Excalidraw tenant in a read-only mode, not a tenant of
+/// its own: the converter it needs is already in the Excalidraw bundle, so one origin, one bundle
+/// and one chrome page serve both.
 pub fn web_app(kind: ViewerKind) -> Option<&'static str> {
     match kind {
-        ViewerKind::Excalidraw => Some(EXCALIDRAW_APP),
+        ViewerKind::Excalidraw | ViewerKind::Mermaid => Some(EXCALIDRAW_APP),
         ViewerKind::Drawio => Some(DRAWIO_APP),
         _ => None,
     }
 }
 
+/// The source format a viewer hands its tenant to convert, or `None` when the document is the
+/// tenant's own format. A session with a format is read-only: the chrome draws what it converted
+/// and sends nothing back, and the interface drops any `Dirty`, `Changed` or `Save` it gets.
+pub fn web_format(kind: ViewerKind) -> Option<&'static str> {
+    match kind {
+        ViewerKind::Mermaid => Some(MERMAID_FORMAT),
+        _ => None,
+    }
+}
+
+/// The `format` of an `Open` frame that carries Mermaid source for the Excalidraw tenant.
+pub const MERMAID_FORMAT: &str = "mermaid";
+
 /// Interface -> web. Serialised by [`to_value`] and queued with `web_export::send`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToWeb {
-    /// The document to mount, and the window's palette as the component's own theme.
-    Open { document: String, palette: String },
-    /// The document changed underneath the panel; remount it.
+    /// The document to mount, and the window's palette as the component's own theme. `format`
+    /// names a source to convert ([`web_format`]); absent, the document is the tenant's own.
+    Open {
+        document: String,
+        palette: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        format: Option<&'static str>,
+    },
+    /// The document changed underneath the panel; remount it. A read-only session gets one each
+    /// time the buffer moves away from what it was last sent.
     Reload { document: String },
     /// The window's palette changed.
     Palette { palette: String },

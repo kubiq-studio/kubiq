@@ -86,7 +86,7 @@ changing the policy itself, as `D108` and `D109` did for editing and for the lay
 | `Message::{EnsureWebBundle, WebBundlePending, WebBundleReady, WebBundleFailed}` — every one carries a plain `app: String` | a `Bundle` const in `web_assets/mod.rs`, and its entry in `WebAssets::new`'s vec |
 | the coordinator's `EnsureWebBundle` arm — it dispatches by string inside `ensure` | `assets/web/<app>/{index.html,app.js}` and their `build.rs` rows |
 | `ui/web_view.rs` — keyed by tab, mark-and-sweep, platform-gated | a `ViewerKind` variant and its extension |
-| `ToWeb`/`FromWeb` — document, palette, save, error, shared by every tenant | a new frame, *only* if the protocol genuinely differs — draw.io's `Preview { svg }` is the one so far, for the Preview position of a format with no native painter |
+| `ToWeb`/`FromWeb` — document, palette, save, error, shared by every tenant | a new frame, *only* if the protocol genuinely differs — draw.io's `Preview { svg }` is the one so far, for the Preview position of a format with no native painter. A `format` on `Open` (`web_format`) makes a session read-only: Mermaid's `Interactive` layout runs in the Excalidraw tenant (`D245`) |
 
 **A bundle-backed tenant reaches an already-generalised path.** `WebPanels::bundles` is a
 `HashMap<String, BundleState>` keyed by app id, and `web_editable`, `ensure_web_session`,

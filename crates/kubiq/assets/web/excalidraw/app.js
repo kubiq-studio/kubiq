@@ -14,6 +14,13 @@
 //      the stylesheet must be loaded from inside the mirror and not copied);
 //   6. dynamically import React, react-dom/client and the entry point, and mount.
 //
+// A second, read-only mode serves Mermaid's `Interactive` position. An `open` frame with
+// `format: "mermaid"` carries Mermaid source, not a scene: the page converts it with the
+// `@excalidraw/mermaid-to-excalidraw` package that is already in this bundle, draws the result
+// with a clean look (no roughness, a normal font) and lets the user drag it about. Nothing goes
+// back: no `dirty`, no `changed`, no `save`, no Save button. A `reload` converts the new source
+// and the positions reset. A source that does not convert is a plain message over the canvas.
+//
 // There is no service worker. There is one module worker — Excalidraw's font subsetting, built
 // from `import.meta.url`, so it is same-origin and `default-src 'self'` already permits it; it is
 // wrapped upstream in a try/catch with a main-thread fallback. Nothing here constructs a worker.
@@ -52,6 +59,18 @@
     failure.hidden = false;
     failure.textContent = "Excalidraw could not start.\n\n" + message;
     post({ type: "error", message: String(message) });
+  }
+
+  /// A message over the canvas that the page itself can take back, unlike `fail`: the Mermaid
+  /// mode shows a source that does not convert here, and the next source that does clears it.
+  function notice(message) {
+    if (message) {
+      failure.textContent = message;
+      failure.hidden = false;
+    } else {
+      failure.hidden = true;
+      failure.textContent = "";
+    }
   }
 
   // --- Scene comparison -------------------------------------------------------------------
@@ -145,6 +164,11 @@
     var dirty = false;
     var idle = null;
     var root = ReactDOM.createRoot(rootEl);
+    // `"mermaid"` once an `open` frame says the document is Mermaid source; the page is then
+    // read-only. `null` is the editing mode.
+    var format = null;
+    // Bumped on each Mermaid conversion, so a slow one that lands after a newer one is dropped.
+    var generation = 0;
 
     function draw() {
       root.render(
@@ -156,7 +180,9 @@
           onChange: changed,
           // The panel's own header is above this page, not in it, so the one action that has to
           // be reachable from inside the drawing gets a button of its own beside the toolbar.
+          // The Mermaid mode saves nothing, so it has no button.
           renderTopRightUI: function () {
+            if (format) return null;
             return React.createElement(
               "button",
               {
@@ -202,6 +228,7 @@
     /// The baseline moves with it, so the change that has just been written is not sent a second
     /// time by the idle timer that was already running.
     function save() {
+      if (format) return; // the source is the document; a drag is not an edit
       if (idle) {
         clearTimeout(idle);
         idle = null;
@@ -214,6 +241,7 @@
     }
 
     function changed() {
+      if (format) return; // read-only: nothing goes back
       if (baseline === null) return; // still loading the scene
       if (!dirty) {
         var doc = serialise();
@@ -225,7 +253,79 @@
       idle = setTimeout(flush, IDLE_MS);
     }
 
+    // --- Mermaid mode ------------------------------------------------------------------------
+
+    /// The font the converted text is set in: Excalidraw's "Normal" face, which this bundle
+    /// carries under `fonts/`, or the system sans-serif where an older build has no such entry.
+    function plainFont() {
+      var families = Excal.FONT_FAMILY || {};
+      return families.Nunito || families.Helvetica || undefined;
+    }
+
+    /// The clean look, set on the skeleton before it is converted, so text is measured in the
+    /// font it is drawn in and every shape and arrow is drawn without the hand-drawn jitter.
+    function plainSkeleton(element) {
+      var font = plainFont();
+      var out = Object.assign({}, element, { roughness: 0 });
+      if (font !== undefined) {
+        if (out.type === "text") out.fontFamily = font;
+        if (out.label) out.label = Object.assign({}, out.label, { fontFamily: font });
+      }
+      return out;
+    }
+
+    function loadMermaid(text) {
+      var mine = ++generation;
+      var source = text || "";
+      if (!source.trim()) {
+        api.updateScene({ elements: [] });
+        notice("The Mermaid file is empty.");
+        return;
+      }
+      import("@excalidraw/mermaid-to-excalidraw")
+        .then(function (mod) {
+          var convert = mod.parseMermaidToExcalidraw || (mod.default || {}).parseMermaidToExcalidraw;
+          if (!convert) throw new Error("the converter exports no parseMermaidToExcalidraw");
+          // Excalidraw's own Mermaid dialog retries with double quotes made single, because the
+          // parser refuses some double-quoted labels. Do the same, so both convert the same set.
+          // The first error is the one reported: it names the source as the user wrote it.
+          return convert(source).catch(function (first) {
+            return convert(source.replace(/"/g, "'")).catch(function () {
+              throw first;
+            });
+          });
+        })
+        .then(function (result) {
+          if (mine !== generation) return;
+          var skeleton = (result.elements || []).map(plainSkeleton);
+          var elements = Excal.convertToExcalidrawElements(skeleton, { regenerateIds: true });
+          notice(null);
+          api.updateScene({
+            elements: elements,
+            appState: { currentItemRoughness: 0, currentItemFontFamily: plainFont() },
+          });
+          // A diagram family the converter cannot take apart comes back as one image element and
+          // its file: drawn, but not draggable piece by piece.
+          if (result.files && Object.keys(result.files).length) {
+            api.addFiles(Object.values(result.files));
+          }
+          api.scrollToContent(elements, { fitToContent: true });
+        })
+        .catch(function (err) {
+          if (mine !== generation) return;
+          api.updateScene({ elements: [] });
+          notice(
+            "The Mermaid source could not be converted.\n\n" +
+              (err && err.message ? err.message : String(err)),
+          );
+        });
+    }
+
     function load(text) {
+      if (format) {
+        loadMermaid(text);
+        return;
+      }
       var parsed;
       try {
         parsed = text && text.trim() ? JSON.parse(text) : {};
@@ -258,10 +358,11 @@
       if (!frame || typeof frame.type !== "string") return;
       switch (frame.type) {
         case "open":
-          if (frame.palette) {
-            theme = frame.palette === "dark" ? "dark" : "light";
-            draw();
-          }
+          // The format is settled here, before the first draw, so the Save button never shows
+          // in the read-only mode.
+          format = frame.format === "mermaid" ? "mermaid" : null;
+          if (frame.palette) theme = frame.palette === "dark" ? "dark" : "light";
+          draw();
           load(frame.document);
           break;
         case "reload":

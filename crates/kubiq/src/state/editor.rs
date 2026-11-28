@@ -344,6 +344,8 @@ impl ViewerKind {
     /// annotated-document surface — the same one the plan dialog hosts — pointed at this file
     /// through `crate::state::plan::file_document`, and no other viewer has a document handle to
     /// point it at.
+    /// **Mermaid's fourth position is [`ViewLayout::Interactive`]**: the diagram converted into an
+    /// Excalidraw canvas whose nodes can be dragged. It reads the source and never writes it.
     pub fn layouts(self) -> &'static [ViewLayout] {
         match self {
             ViewerKind::Excalidraw | ViewerKind::Drawio => &[ViewLayout::Edit, ViewLayout::Preview],
@@ -353,7 +355,12 @@ impl ViewerKind {
                 ViewLayout::Preview,
                 ViewLayout::Annotation,
             ],
-            ViewerKind::Mermaid => &[ViewLayout::Source, ViewLayout::Preview, ViewLayout::Split],
+            ViewerKind::Mermaid => &[
+                ViewLayout::Source,
+                ViewLayout::Preview,
+                ViewLayout::Split,
+                ViewLayout::Interactive,
+            ],
             ViewerKind::Editor | ViewerKind::Image => &[],
             // What the spec declares; an id nothing is registered under offers nothing.
             ViewerKind::Contributed(_) => {
@@ -426,6 +433,11 @@ pub enum ViewLayout {
     /// `DocumentHandle`, and a markdown file in the project's tree is the only one a tab can mint
     /// (`crate::state::plan::file_document`).
     Annotation,
+    /// The source converted into a web component the user can move things around in, hosted in
+    /// the panel. Mermaid's fourth position: the Excalidraw tenant draws the diagram, its nodes
+    /// drag and their arrows follow. **It reads the buffer and never writes it** — the source is
+    /// the document, so a drag is not an edit and is gone when the source changes.
+    Interactive,
 }
 
 impl ViewLayout {
@@ -437,19 +449,27 @@ impl ViewLayout {
             ViewLayout::Split => "Split",
             ViewLayout::Edit => "Editor",
             ViewLayout::Annotation => "Annotation",
+            ViewLayout::Interactive => "Interactive",
         }
     }
 
     /// Every variant, for a test that has to cover them all. **Not what a header draws** —
     /// which positions a viewer offers is [`ViewerKind::layouts`], and the two sets differ.
-    pub fn all() -> [ViewLayout; 5] {
+    pub fn all() -> [ViewLayout; 6] {
         [
             ViewLayout::Source,
             ViewLayout::Preview,
             ViewLayout::Split,
             ViewLayout::Edit,
             ViewLayout::Annotation,
+            ViewLayout::Interactive,
         ]
+    }
+
+    /// Whether this position is drawn by a web panel: `Edit` writes back into the buffer,
+    /// `Interactive` only reads it.
+    pub fn hosts_web(self) -> bool {
+        matches!(self, ViewLayout::Edit | ViewLayout::Interactive)
     }
 
     /// Whether this position is the annotated-document surface. Its own question rather than a

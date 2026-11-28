@@ -125,6 +125,19 @@ pub struct WebPanelSession {
     pub palette: String,
     /// What the chrome last said it could not do. Shown on the header; the buffer is untouched.
     pub error: Option<String>,
+    /// The source format the chrome converts (`bridge::web_format`). `Some` makes the session
+    /// read-only: nothing it posts reaches the buffer.
+    pub format: Option<&'static str>,
+    /// What a read-only session was last sent, so a buffer that moves away from it is sent again
+    /// as a `Reload`. Always `None` for a session that edits.
+    pub shown: Option<String>,
+}
+
+impl WebPanelSession {
+    /// Whether this session only reads its buffer.
+    pub fn read_only(&self) -> bool {
+        self.format.is_some()
+    }
 }
 
 /// Every web panel this window has open, and the bundle each tenant needs.

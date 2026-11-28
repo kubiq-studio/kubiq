@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Every open question, known gap and deferred item across the project, in one register.
 read_when: you are planning the next piece of work, or you hit something unresolved and need somewhere to put it
-updated: 2026-11-27
+updated: 2026-11-28
 verified: 2026-10-09
 review_cycle: monthly
 ---
@@ -446,6 +446,10 @@ change what Kubiq does (here), or where a document lives (there)?
 | G483 | A window capture with a webview on screen has no picture of the page on Windows: WebView2 has no snapshot wired (`ui/web_view.rs`, `SCREENSHOT` is macOS only), so `shoot_window` takes the operating system's route for that capture — screen-recording consent where the platform asks, and whatever sits over the window. A WebView2 `CapturePreview` composed like the macOS snapshot closes it. | [`features/workbench.md`](./features/workbench.md), [`features/workbench-ide.md`](./features/workbench-ide.md) |
 | G484 | An Excalidraw fence in an `MdView` has no Copy image. A scene is a live drawing painted into the block, so no bitmap exists to put on the clipboard (`ui/mdview/blocks.rs`, `diagram_block()`). Closing it is rasterising the scene on demand | [`features/workbench-ide.md`](./features/workbench-ide.md) |
 | G485 | A Mermaid fence that is still drawing or has failed carries only Show source. Expand and Copy image appear when the picture lands, so a reader cannot open or copy a diagram that did not render (`ui/mdview/blocks.rs`, `diagram_block()`) | [`features/workbench-ide.md`](./features/workbench-ide.md) |
+| G486 | Interactive Mermaid positions are not persisted. A dragged node returns to its laid-out place when the source changes, the tab reloads or the layout changes (`web_export/bridge.rs`, `assets/web/excalidraw/app.js`) | [`features/workbench-ide.md`](./features/workbench-ide.md) |
+| G487 | The Excalidraw Save button can show briefly in an Interactive Mermaid panel before the `Open` frame sets the read-only mode (`assets/web/excalidraw/app.js`) | [`features/workbench-ide.md`](./features/workbench-ide.md), [`wip/web-panel-phase6.md`](./wip/web-panel-phase6.md) |
+| G488 | The Mermaid converter under the Excalidraw CSP is not verified at run time. The CSP has no `unsafe-eval`, and mermaid.js may need it (`assets/web/excalidraw/app.js`) | [`features/workbench-ide.md`](./features/workbench-ide.md), [`wip/web-panel-phase6.md`](./wip/web-panel-phase6.md) |
+| G489 | A Mermaid fence in a Markdown view has no Interactive mode. Only a Mermaid file offers it (`ui/mdview/blocks.rs`, `diagram_block()`) | [`features/workbench-ide.md`](./features/workbench-ide.md) |
 | G473 | isol8's cage overlay can change a run's policy. `ISOL8_CAGE` and a project's `.isol8/cage.toml` can overlay a run with layers the Policies list and the run's picks do not name, so a confined run may hold more than its definition and defaults say. | [`tech/agent-manager.md`](./tech/agent-manager.md), [`features/workbench-agents.md`](./features/workbench-agents.md) |
 
 

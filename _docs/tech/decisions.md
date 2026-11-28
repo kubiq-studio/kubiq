@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-11-27
+updated: 2026-11-28
 verified: 2026-10-08
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -6058,6 +6058,22 @@ the test platform into the binary.
 **Cost:** a GPUI bump reapplies the patches by hand (`vendor/patches/`), and the Studio workspace
 carries the same `[patch]` table. A webview is a native view outside the scene, so a window showing
 one composes WebKit snapshots on macOS and falls back to the OS route elsewhere (`G483`).
+
+### D245 — Interactive Mermaid reuses the Excalidraw tenant and its vendored converter
+
+A Mermaid file offers a fourth layout, `Interactive`, where the user drags the nodes. It opens in
+the Excalidraw web tenant with `format: "mermaid"` on the `Open` frame. The page converts the source
+with `@excalidraw/mermaid-to-excalidraw`, which the vendor mirror holds. A session with a
+format is read-only, so a drag never reaches the buffer. `D44` stays: `merman` still draws every
+Preview, and this layout adds interaction and no second renderer.
+
+**Why:** a native draggable canvas over `merman` has no good source. Its `layout_json` gives boxes
+and polylines but no shapes or labels, and an edge needs a new route each time a node moves.
+Excalidraw binds an arrow to its shapes, so the arrows follow. `D104` draws the line:
+rendering is the interface's work and interaction belongs to somebody else's editor.
+
+**Cost:** the layout depends on the vendor bundle and on the converter's coverage. A family it
+cannot take apart draws as one image. Positions are lost when the source changes (`G486`).
 
 ## Related docs
 

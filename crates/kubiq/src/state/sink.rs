@@ -1395,10 +1395,7 @@ impl SinkState {
     pub fn set_layout(&mut self, doc: &SinkDoc, layout: ViewLayout) {
         // The fixture page hosts no web session and no document handle, so `Edit` and `Annotation`
         // are not among its positions however a caller arrives at them.
-        if doc.viewer().has_preview()
-            && layout != ViewLayout::Edit
-            && layout != ViewLayout::Annotation
-        {
+        if doc.viewer().has_preview() && !layout.hosts_web() && layout != ViewLayout::Annotation {
             self.layouts.insert(doc.key, layout);
         }
     }

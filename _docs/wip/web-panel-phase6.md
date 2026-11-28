@@ -5,7 +5,7 @@ kind: wip
 status: current
 summary: Phase 6 of the web-panel proposal as built — the container moves from an external browser into the window through `gpui-wry` on macOS and Windows, `Edit` becomes a fourth `ViewLayout` (reversing phase 5's call), a mark-and-sweep module keeps the child webview clipped to its own dock tab, sessions are settled every render rather than on a click, saving reaches the file through the existing `⌘S` path with a new `Save` bridge frame, and the explorer gains a `New Excalidraw` row. Every platform without `gpui-wry`'s finished Unix path keeps phase 5's external browser. A later addition, draw.io, is the second tenant on this same axis — it offers the same `[Edit, Preview]` layouts, the explorer gains a matching `New draw.io` row, and a new `Preview { svg }` bridge frame gives its Preview position a picture for a format the interface has no native renderer for.
 read_when: you are touching the embedded webview, the mark-and-sweep in `ui/web_view.rs`, the `Editor` `ViewLayout`, the web panel's save path, or the explorer's `New Excalidraw` row
-updated: 2026-09-17
+updated: 2026-11-28
 verified: 2026-10-06
 code_anchors: [crates/kubiq/Cargo.toml, crates/kubiq-app/Cargo.toml, crates/kubiq/src/state/editor.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/ui/viewer/web.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/app/editor.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/web_export/bridge.rs, crates/kubiq/src/app/explorer.rs, crates/kubiq/src/state/explorer/mod.rs, crates/kubiq/src/state/explorer/menu.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/diagrams.rs, crates/kubiq/src/ui/viewer/diagram.rs, crates/kubiq-host/src/files/mod.rs, crates/kubiq-host/tests/files.rs]
 depends_on: [wip-web-panel-phase2, wip-web-panel-phase3, wip-web-panel-phase45, feat-workbench, tech-decisions]
@@ -158,6 +158,16 @@ preview survives a restart without the panel being reopened. `app/web_panel.rs` 
 `ViewerKind::Drawio` tab. Nothing in the interface *renders* a `.drawio` file — a document never
 opened in `Edit` reads "Open the editor once to draw this." rather than a picture, since exporting
 one is the editor's own act and nothing else in Kubiq can perform it.
+
+## Mermaid's Interactive layout is the Excalidraw tenant, read-only
+
+`ViewLayout::Interactive` is Mermaid's fourth position, and `ViewLayout::hosts_web()` is true for
+`Edit` and `Interactive`. `bridge::web_app(Mermaid)` is the Excalidraw app id, so one origin, one
+bundle and one chrome page serve both. `bridge::web_format(Mermaid)` is `"mermaid"`, and
+`ToWeb::Open` carries it as `format`. A session with a format is read-only (`WebPanelSession::
+read_only()`). The page sends no `Dirty`, `Changed` or `Save` frame and draws no Save button. The
+interface drops any such frame. The drain loop sends `ToWeb::Reload` when the buffer differs from
+`WebPanelSession::shown`. A parse error shows a notice over the canvas. `D245` gives the reason.
 
 ## A `New Excalidraw` row on the explorer, and `New draw.io` beside it
 

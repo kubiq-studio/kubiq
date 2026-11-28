@@ -11,6 +11,10 @@
 //!              ◀── Save { document }                 written, then saved down the normal path
 //! ```
 //!
+//! **Mermaid's `Interactive` position is the same cycle, read-only.** `Open` carries the source
+//! with `format: "mermaid"`; the chrome converts it and sends nothing back. When the buffer moves
+//! away from what was sent, the drain loop sends a `Reload` and the chrome converts it again.
+//!
 //! **The whole trick is `Changed`.** It is `EditorState::set_value` on the buffer `FileBody::Text`
 //! already holds — the same buffer the dirty dot, `⌘S`, save-as and `D37`'s version check are all
 //! already attached to. There is no new save path and no new transport message: `Save` is the
@@ -130,9 +134,7 @@ impl AppState {
                     .open
                     .iter()
                     .chain(open.kb.docs.iter())
-                    .filter(|file| {
-                        file.layout == crate::state::editor::ViewLayout::Edit && file.savable()
-                    })
+                    .filter(|file| file.layout.hosts_web() && file.savable())
                     .map(|file| file.key())
                     .collect()
             })
@@ -224,6 +226,9 @@ impl AppState {
         let Some(root) = self.web_panels.bundle(app).path().cloned() else {
             return;
         };
+        let format = self
+            .web_doc(key, cx)
+            .and_then(|file| bridge::web_format(file.viewer));
         let session = match web_export::open_session(app) {
             Ok(session) => session,
             Err(err) => {
@@ -264,6 +269,8 @@ impl AppState {
                 ready: false,
                 palette: self.web_palette(app),
                 error: None,
+                format,
+                shown: None,
             },
         );
         self.drain_web_frames_loop(cx);
@@ -396,6 +403,20 @@ impl AppState {
                 }
             }
 
+            // A read-only session draws the buffer, so a buffer that moved — an edit in the
+            // source half of `Split`, a reload from disk — is sent again and converted afresh.
+            if let Some(document) = self.web_reload(&key, cx) {
+                web_export::send(
+                    &token,
+                    bridge::to_value(&bridge::ToWeb::Reload {
+                        document: document.clone(),
+                    }),
+                );
+                if let Some(session) = self.web_panels.sessions.get_mut(&key) {
+                    session.shown = Some(document);
+                }
+            }
+
             for frame in web_export::receive(&token) {
                 // An unknown variant decodes to nothing; `decode_from_web` has already logged it.
                 let Some(decoded) = bridge::decode_from_web(&frame) else {
@@ -408,6 +429,18 @@ impl AppState {
         if notify {
             cx.notify();
         }
+    }
+
+    /// The buffer of a ready read-only session, when it differs from what the session was last
+    /// sent. `None` for a session that edits: its chrome owns the document, not the buffer.
+    fn web_reload(&self, key: &str, cx: &gpui::App) -> Option<String> {
+        let session = self
+            .web_panels
+            .sessions
+            .get(key)
+            .filter(|session| session.ready && session.read_only())?;
+        let document = self.web_doc(key, cx)?.buffer()?.read(cx).value();
+        (session.shown.as_deref() != Some(document.as_ref())).then(|| document.to_string())
     }
 
     /// One decoded frame. Answers whether the window needs redrawing.
@@ -436,12 +469,33 @@ impl AppState {
                 session.ready = true;
                 session.error = None;
                 session.palette = palette.clone();
+                let format = session.format;
+                if session.read_only() {
+                    session.shown = Some(document.clone());
+                }
                 let token = session.token.clone();
                 web_export::send(
                     &token,
-                    bridge::to_value(&bridge::ToWeb::Open { document, palette }),
+                    bridge::to_value(&bridge::ToWeb::Open {
+                        document,
+                        palette,
+                        format,
+                    }),
                 );
                 true
+            }
+            // A read-only session never writes its buffer. Its chrome sends none of these; a frame
+            // that claims to is dropped rather than trusted.
+            bridge::FromWeb::Dirty
+            | bridge::FromWeb::Changed { .. }
+            | bridge::FromWeb::Save { .. }
+                if self
+                    .web_panels
+                    .sessions
+                    .get(key)
+                    .is_some_and(|session| session.read_only()) =>
+            {
+                false
             }
             bridge::FromWeb::Dirty => {
                 // The dot lights now rather than after the debounce. The web side only reports a
