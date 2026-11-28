@@ -280,6 +280,7 @@ mod tests {
             bridge::to_value(&ToWeb::Open {
                 document: "{}".to_string(),
                 palette: "dark".to_string(),
+                format: None,
             }),
         );
         let polled: serde_json::Value = serde_json::from_str(

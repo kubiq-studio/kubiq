@@ -19,6 +19,7 @@
 //! Ported from the markdown-viewer spike's `DocTab` + `AppState::reparse_tab` (mission T-298).
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -45,7 +46,7 @@ use super::search::Find;
 use super::selection::Selection;
 use super::structure::{Outline, Target};
 use super::sync::{self, BlockPoint, Half, ScrollLink};
-use super::zoom::{self, Zoom, ZoomHandler};
+use super::zoom::{self, Action, BlockUi, ToolHandler, Zoom};
 use crate::app::AppState;
 use crate::state::document::RowDecor;
 use crate::theme;
@@ -111,8 +112,11 @@ pub struct MdView {
     pub(super) focus: FocusHandle,
     /// The reader's text selection, one block deep (`selection.rs`).
     selection: Selection,
-    /// The code fence or table open in the full-window dialog (`zoom.rs`).
+    /// The block open in the full-window dialog (`zoom.rs`).
     zoom: Option<Zoom>,
+    /// What the reader set from each block's toolbar, by the block's source offset. Forgotten on
+    /// every reparse: the offsets move with an edit.
+    block_ui: HashMap<usize, BlockUi>,
     /// The debounce's generation: a timer whose value is no longer current was overtaken by a
     /// later keystroke and parses nothing. No timer to cancel, so none can outlive the view.
     reparse_at: Cell<u64>,
@@ -189,6 +193,7 @@ impl MdView {
             focus: cx.focus_handle(),
             selection,
             zoom: None,
+            block_ui: HashMap::new(),
             reparse_at: Cell::new(0),
             flashes: Vec::new(),
             _watch_source: watch_source,
@@ -671,11 +676,38 @@ impl MdView {
             sync::fraction_in_row(f32::from(top.offset_in_item), row_height),
         );
 
+        // The rows a toolbar setting changed, off the old table: the settings are forgotten below,
+        // so these rows draw their default form again and their measured heights are stale.
+        let changed: Vec<usize> = self
+            .block_ui
+            .iter()
+            .filter(|(_, ui)| **ui != BlockUi::default())
+            .filter_map(|(at, _)| {
+                self.doc
+                    .blocks
+                    .iter()
+                    .position(|block| block.range.contains(at))
+            })
+            .collect();
+
         let delta = self.doc.reparse(&source);
         let (rows, count) = sync::splice_range(delta);
         // Splice, not reset: every row outside `rows` keeps its measured height. Unconditional —
         // the list's row count has to agree with the block table.
-        self.list.splice(rows, count);
+        self.list.splice(rows.clone(), count);
+        // A changed row outside the splice is the same block at a shifted index. Remeasure it.
+        for row in changed {
+            let row = if row < rows.start {
+                row
+            } else if row >= rows.end {
+                row - rows.len() + count
+            } else {
+                continue;
+            };
+            if row < self.doc.blocks.len() {
+                self.list.remeasure_items(row..row + 1);
+            }
+        }
 
         // The anchor rewrite is a scroll, so it is behind the link's guard.
         if let Some(carried) = sync::carry_anchor(anchor, delta, self.doc.blocks.len())
@@ -686,6 +718,7 @@ impl MdView {
         }
 
         self.selected_block = self.selected_block.filter(|ix| *ix < self.doc.blocks.len());
+        self.block_ui.clear();
         // A row menu names a row of the old table; the decor waits for the host's next push.
         self.menu = None;
         // The ranges shifted: a selection over the old text would copy the wrong words. The
@@ -719,17 +752,43 @@ impl MdView {
         Metrics::measure(window, &self.config, width, viewport_height, min_margin)
     }
 
-    /// What a block's expand button does: open the dialog over this view.
-    fn zoom_handler(cx: &mut Context<Self>) -> ZoomHandler {
+    /// What a block toolbar's view-side buttons do: open the dialog over this view, or change what
+    /// the block shows.
+    fn tool_handler(cx: &mut Context<Self>) -> ToolHandler {
         let view = cx.entity().downgrade();
-        Rc::new(move |at, window, cx| {
-            view.update(cx, |this, cx| {
-                if let Some(zoom) = Zoom::find(&this.doc.blocks, at) {
-                    this.open_zoom(zoom, window, cx);
+        Rc::new(move |at, action, window, cx| {
+            view.update(cx, |this, cx| match action {
+                Action::Expand => {
+                    if let Some(zoom) = Zoom::find(&this.doc, at, &this.block_ui) {
+                        this.open_zoom(zoom, window, cx);
+                    }
                 }
+                Action::Source => this.change_block(at, |ui| ui.source = !ui.source, cx),
+                Action::Width => this.change_block(at, |ui| ui.width = ui.width.next(), cx),
             })
             .ok();
         })
+    }
+
+    /// Change what the block at source offset `at` shows, and remeasure the row that holds it.
+    fn change_block(
+        &mut self,
+        at: usize,
+        change: impl FnOnce(&mut BlockUi),
+        cx: &mut Context<Self>,
+    ) {
+        change(self.block_ui.entry(at).or_default());
+        // The selection's keys are the block's elements, which the change replaces.
+        self.selection.clear();
+        if let Some(row) = self
+            .doc
+            .blocks
+            .iter()
+            .position(|block| block.range.contains(&at))
+        {
+            self.list.remeasure_items(row..row + 1);
+        }
+        cx.notify();
     }
 
     /// Open the dialog on `zoom`. The view takes the keyboard focus, so Esc and Cmd+C reach it.
@@ -812,7 +871,7 @@ impl Render for MdView {
             .metrics(window, width)
             .with_link_handler(Self::link_handler(cx))
             .with_selection(self.selection.clone())
-            .with_zoom_handler(Self::zoom_handler(cx));
+            .with_tools(Self::tool_handler(cx), Rc::new(self.block_ui.clone()));
         self.column.set(metrics.column);
 
         // Reflow: a resize invalidates every cached row height, and only this comparison knows.

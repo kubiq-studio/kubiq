@@ -17,8 +17,9 @@ use gpui::AnyElement;
 use kubiq_md::{Block, BlockKind, Document};
 
 use crate::app::AppState;
+use crate::state::zoom::ImageZoom;
 use crate::ui::viewer::markdown::{ImageBlock, render_image_block};
-use crate::ui::viewer::{diagram, scene};
+use crate::ui::viewer::{diagram, diagram_frame, scene};
 
 /// Which renderer a fence's info string names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,14 +54,31 @@ pub fn is_crlf(source: &str) -> bool {
     source.contains("\r\n")
 }
 
+/// A diagram fence as the block draws it.
+pub struct Picture {
+    pub element: AnyElement,
+    pub format: Format,
+    /// What the picture zoom shows and Copy image takes — a drawn Mermaid diagram only. A scene
+    /// is painted, not held as an image.
+    pub image: Option<ImageZoom>,
+}
+
 /// The picture a fenced code block draws as, or `None` for a fence that is just code. `source` is
 /// the whole document's, for its line endings.
-pub fn fence(language: Option<&str>, body: &str, source: &str) -> Option<AnyElement> {
+pub fn fence(language: Option<&str>, body: &str, source: &str) -> Option<Picture> {
     let format = Format::of(language)?;
     let key = fence_key(body, is_crlf(source));
-    Some(match format {
-        Format::Mermaid => diagram::drawn(&key),
-        Format::Excalidraw => scene::render(&key),
+    let (element, image) = match format {
+        Format::Mermaid => match diagram::drawn_bare(&key) {
+            (picture, Some(image)) => (diagram_frame(&key, picture), Some(image)),
+            (other, None) => (other, None),
+        },
+        Format::Excalidraw => (scene::render(&key), None),
+    };
+    Some(Picture {
+        element,
+        format,
+        image,
     })
 }
 

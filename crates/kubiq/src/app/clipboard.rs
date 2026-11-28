@@ -409,6 +409,36 @@ pub fn clipboard_image_item(png: Vec<u8>) -> ClipboardItem {
     ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, png))
 }
 
+/// How much larger than its own size an SVG picture is rasterised for the clipboard — the same
+/// scale the Archify viewer's "Copy as PNG" uses.
+const SVG_COPY_SCALE: f32 = 2.0;
+
+/// Put a picture on the clipboard as an image every target can paste.
+///
+/// A raster image goes as it is. An SVG (a drawn Mermaid diagram) is rasterised to PNG first,
+/// because many targets take no SVG image entry. The rasterising loads the system fonts, so it
+/// runs off the UI thread and the clipboard is written when it lands. An SVG that does not
+/// rasterise goes as it is.
+pub fn copy_image(image: &Image, cx: &mut App) {
+    if image.format != ImageFormat::Svg {
+        cx.write_to_clipboard(ClipboardItem::new_image(image));
+        return;
+    }
+    let image = image.clone();
+    let task = cx.background_executor().spawn(async move {
+        std::str::from_utf8(&image.bytes)
+            .ok()
+            .and_then(|svg| kubiq_archify::svg::svg_to_png(svg, SVG_COPY_SCALE).ok())
+            .map(clipboard_image_item)
+            .unwrap_or_else(|| ClipboardItem::new_image(&image))
+    });
+    cx.spawn(async move |cx| {
+        let item = task.await;
+        cx.update(|cx| cx.write_to_clipboard(item));
+    })
+    .detach();
+}
+
 /// The name the next untitled picture takes: numbered past whatever is already open, with the
 /// extension the viewer and the save-as suggestion both read.
 pub fn next_capture_name(open: &EditorPaneState) -> String {

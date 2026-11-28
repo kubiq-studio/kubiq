@@ -392,8 +392,9 @@ fn drawn(
     match file.layout {
         ViewLayout::Source => warned(app, file, buf(), cx),
         ViewLayout::Preview => preview(),
-        // Only Excalidraw and Drawio offer it, and only they have a component to host.
-        ViewLayout::Edit => web::render(app, file, cx),
+        // Only Excalidraw and Drawio offer `Edit`, and only Mermaid offers `Interactive`: each is
+        // the web component the viewer hosts.
+        ViewLayout::Edit | ViewLayout::Interactive => web::render(app, file, cx),
         // Only Markdown offers it, and only a file in the project's tree has a document handle.
         ViewLayout::Annotation => annotation(app, file, cx),
         // A markdown view scroll-links itself to the buffer beside it, by block index

@@ -1193,10 +1193,14 @@ the documents in its row.
 | `crates/kubiq/src/ui/mark.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md), [`ui-and-design.md`](./ui-and-design.md) |
 | `crates/kubiq/src/ui/mdview/annotation.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md) |
 | `crates/kubiq/src/ui/mdview/blockedit.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |
+| `crates/kubiq/src/ui/mdview/blocks.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |
 | `crates/kubiq/src/ui/mdview/minimap.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |
 | `crates/kubiq/src/ui/mdview/outline.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |
+| `crates/kubiq/src/ui/mdview/prose.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |
 | `crates/kubiq/src/ui/mdview/search.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |
+| `crates/kubiq/src/ui/mdview/selection.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |
 | `crates/kubiq/src/ui/mdview/view.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |
+| `crates/kubiq/src/ui/mdview/zoom.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |
 | `crates/kubiq/src/ui/menus.rs` | [`features/panes-and-terminals.md`](../features/panes-and-terminals.md), [`features/workbench.md`](../features/workbench.md) |
 | `crates/kubiq/src/ui/mission/full.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md) |
 | `crates/kubiq/src/ui/mission/menu.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md) |
@@ -1422,17 +1426,13 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq/src/ui/kit/panel.rs` |
 | `crates/kubiq/src/ui/kit/quota.rs` |
 | `crates/kubiq/src/ui/kit/slider.rs` |
-| `crates/kubiq/src/ui/mdview/blocks.rs` |
 | `crates/kubiq/src/ui/mdview/events.rs` |
 | `crates/kubiq/src/ui/mdview/fences.rs` |
 | `crates/kubiq/src/ui/mdview/highlight.rs` |
 | `crates/kubiq/src/ui/mdview/inline.rs` |
 | `crates/kubiq/src/ui/mdview/mod.rs` |
-| `crates/kubiq/src/ui/mdview/prose.rs` |
-| `crates/kubiq/src/ui/mdview/selection.rs` |
 | `crates/kubiq/src/ui/mdview/structure.rs` |
 | `crates/kubiq/src/ui/mdview/sync.rs` |
-| `crates/kubiq/src/ui/mdview/zoom.rs` |
 | `crates/kubiq/src/ui/sink/messages.rs` |
 | `crates/kubiq/src/ui/themes.rs` |
 | `crates/kubiq/src/ui/viewer/zoom_modal.rs` |

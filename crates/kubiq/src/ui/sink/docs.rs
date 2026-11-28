@@ -96,7 +96,10 @@ fn body(app: &AppState, doc: &'static SinkDoc, cx: &mut Context<AppState>) -> An
     match app.sink.layout(doc) {
         // The fixture page hosts no web session and no document handle, so its toggle never offers
         // `Edit` or `Annotation`.
-        ViewLayout::Source | ViewLayout::Edit | ViewLayout::Annotation => buffer(state),
+        ViewLayout::Source
+        | ViewLayout::Edit
+        | ViewLayout::Interactive
+        | ViewLayout::Annotation => buffer(state),
         ViewLayout::Preview => drawn(),
         ViewLayout::Split => div()
             .flex()

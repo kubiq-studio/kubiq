@@ -28,7 +28,8 @@ use crate::web_export::bridge;
 /// names itself here; one that does not is never asked.
 fn tenant_name(viewer: ViewerKind) -> &'static str {
     match viewer {
-        ViewerKind::Excalidraw => "Excalidraw",
+        // Mermaid's `Interactive` position runs in the Excalidraw tenant.
+        ViewerKind::Excalidraw | ViewerKind::Mermaid => "Excalidraw",
         ViewerKind::Drawio => "draw.io",
         _ => "the editor",
     }
@@ -54,10 +55,12 @@ pub fn render(app: &AppState, file: &OpenFile, _cx: &mut Context<AppState>) -> A
     // was switched into `Editor`. Nothing can be drawn in the panel, so it says where the drawing
     // went rather than leaving an empty box to interpret.
     if !web_view::SUPPORTED {
-        return super::note(
-            "Editing opens in your browser on this platform.",
-            theme::text_faint(),
-        );
+        let text = if bridge::web_format(file.viewer).is_some() {
+            "The interactive view opens in your browser on this platform."
+        } else {
+            "Editing opens in your browser on this platform."
+        };
+        return super::note(text, theme::text_faint());
     }
 
     match session.filter(|session| session.ready) {
