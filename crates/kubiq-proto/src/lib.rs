@@ -68,6 +68,7 @@ pub mod update;
 pub mod files;
 pub mod git;
 pub mod help;
+pub mod history;
 pub mod ids;
 pub mod kb;
 pub mod log;

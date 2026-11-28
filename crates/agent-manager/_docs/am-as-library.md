@@ -278,6 +278,13 @@ FS impl: `session::FsSessionStore`/`FsSessionRecorder`, writing
   server backed by it and rewrites the entry to a normal inline MCP before
   handing the spec to the harness. See `src/mcp/mod.rs` and
   [architecture.md](./architecture.md).
+- **`Harness::list_sessions(config_home, cwd)`** — the resumable conversations a harness
+  kept on disk, as `history::HarnessSession` rows (`id`, `cwd`, `title`, `model`,
+  `updated_at_ms`, `context_tokens`, `context_window`), run in `cwd` or below it, newest first.
+  `config_home` is as in `session_transcripts`. Claude Code and Codex read their own stores. A
+  registry ACP agent asks `session/list` through `io::acp_client::list_sessions`, which needs the
+  agent to advertise `sessionCapabilities.list`, stops after 10 seconds and kills the child. The
+  `id` is the token `RunSpec::resume` takes. The default is an empty list.
 - **`io::IoBridge`** — structured I/O: drive the agent by sending
   `AgentInput` and receive neutral `AgentEvent`s instead of a raw tty. The
   trait is `Send` because `next_event` **blocks** — an embedder puts the

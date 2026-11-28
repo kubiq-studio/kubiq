@@ -7,7 +7,10 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div};
+use gpui::{
+    AnyElement, Context, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, Window, div,
+};
 use gpui_component::IconName;
 use kubiq_proto::work::AgentId;
 
@@ -51,21 +54,35 @@ pub fn bound_agent(
         })
         .unwrap_or_default();
     let name = bound
-        .and_then(|b| agents.iter().find(|(id, _)| *id == b).map(|(_, n)| n.clone()))
-        .unwrap_or_else(|| if bound.is_some() { "agent".into() } else { "No agent".into() });
+        .and_then(|b| {
+            agents
+                .iter()
+                .find(|(id, _)| *id == b)
+                .map(|(_, n)| n.clone())
+        })
+        .unwrap_or_else(|| {
+            if bound.is_some() {
+                "agent".into()
+            } else {
+                "No agent".into()
+            }
+        });
     let entity = cx.entity();
     let toggle = on_toggle.clone();
     let chip = kit::ghost_button(
         eid(id, "bound"),
         Some(IconName::Bot),
         format!("Bound: {name}"),
-        move |_, window, cx| handler(&entity, {
-            let toggle = toggle.clone();
-            move |this, window, cx| toggle(this, window, cx)
-        })(window, cx),
+        move |_, window, cx| {
+            handler(&entity, {
+                let toggle = toggle.clone();
+                move |this, window, cx| toggle(this, window, cx)
+            })(window, cx)
+        },
     )
     .tooltip(|window, cx| {
-        gpui_component::tooltip::Tooltip::new("The agent told about this document's events").build(window, cx)
+        gpui_component::tooltip::Tooltip::new("The agent told about this document's events")
+            .build(window, cx)
     })
     .into_any_element();
     if !expanded {
@@ -76,10 +93,17 @@ pub fn bound_agent(
         let pick = on_pick.clone();
         let entity = cx.entity();
         rows.push(
-            kit::choice_pill(eid(id, agent), label, Some(agent) == bound, move |_, window, cx| {
-                let pick = pick.clone();
-                handler(&entity, move |this, _window, cx| pick(this, Some(agent), cx))(window, cx)
-            })
+            kit::choice_pill(
+                eid(id, agent),
+                label,
+                Some(agent) == bound,
+                move |_, window, cx| {
+                    let pick = pick.clone();
+                    handler(&entity, move |this, _window, cx| {
+                        pick(this, Some(agent), cx)
+                    })(window, cx)
+                },
+            )
             .into_any_element(),
         );
     }
@@ -97,14 +121,19 @@ pub fn bound_agent(
     let entity = cx.entity();
     let pick = on_pick.clone();
     rows.push(
-        kit::ghost_button(eid(id, "new"), Some(IconName::Plus), "New agent…", move |_, window, cx| {
-            let pick = pick.clone();
-            handler(&entity, move |this, window, cx| {
-                // Bound once the dialog starts it (`take_pending`).
-                cx.default_global::<PendingBind>().0 = Some(pick.clone());
-                this.open_new_agent(Default::default(), window, cx);
-            })(window, cx)
-        })
+        kit::ghost_button(
+            eid(id, "new"),
+            Some(IconName::Plus),
+            "New agent…",
+            move |_, window, cx| {
+                let pick = pick.clone();
+                handler(&entity, move |this, window, cx| {
+                    // Bound once the dialog starts it (`take_pending`).
+                    cx.default_global::<PendingBind>().0 = Some(pick.clone());
+                    this.open_new_agent(Default::default(), window, cx);
+                })(window, cx)
+            },
+        )
         .into_any_element(),
     );
     div()

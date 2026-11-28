@@ -2803,11 +2803,7 @@ pub fn permission_dialog(
 /// `text` as one markdown code block, its fence longer than any backtick run inside it so nothing
 /// in the text can close it early.
 fn fenced(text: &str) -> String {
-    let longest = text
-        .split(|c| c != '`')
-        .map(str::len)
-        .max()
-        .unwrap_or(0);
+    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     let fence = "`".repeat(longest.max(2) + 1);
     format!("{fence}text\n{text}\n{fence}")
 }

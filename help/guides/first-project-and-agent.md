@@ -31,6 +31,8 @@ One harness installed on your machine, such as Claude Code, and signed in the wa
 
 6. Press **Start**. A chat tab named for the harness opens on the right, and the agent begins. It reads your files, runs commands and edits, each as a card in the transcript. When it needs an answer from you, a prompt appears on the call it concerns; answer it with its buttons.
 
+To continue an old conversation, open the **Resume conversation** tab of the same dialog. It lists the conversations your harnesses saved on disk. Click one to resume it in a new chat tab. Type in the field to filter the list. When the list holds more than one harness, a row of buttons under the field narrows it to one harness. A conversation that Kubiq started shows the agent and the MCP servers, skills and policies it ran with. A resume starts it again with the same options.
+
 ![The agent's chat tab beside the explorer, with its tool calls, its summary of what changed and the explorer marking the two edited files](../img/guides/first-project-and-agent-3.png)
 
 7. When the transcript settles on **Idle**, look at the explorer: files the agent edited carry **M** and new ones **U**, in the colour of their state. Type a follow-up in **Ask me…** to keep going, or move on to [Review and commit](guides-review-and-commit) to read the changes.

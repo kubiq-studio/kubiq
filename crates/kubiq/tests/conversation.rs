@@ -984,7 +984,8 @@ fn the_permission_dialog_reads_the_call_and_escape_closes_it_unanswered(cx: &mut
     let fixture = Fixture::open(cx);
     let id = AgentId::generate();
     fixture.started(an_agent(id), cx);
-    let command = "cd /tmp && \\\n  for f in *.log; do\n    grep -c error \"$f\"\n  done\n".repeat(4);
+    let command =
+        "cd /tmp && \\\n  for f in *.log; do\n    grep -c error \"$f\"\n  done\n".repeat(4);
     fixture.update(id, 1, a_tool_call("bash-1", &command, None), cx);
     fixture.update(id, 2, a_permission_request("r-1", "bash-1"), cx);
 
@@ -3001,4 +3002,127 @@ fn the_periodic_relayout_is_asked_only_after_the_rows_changed() {
         "then none until something changes"
     );
     assert!(!scroll.take_force());
+}
+
+/// The Resume tab asks the host for the conversations on disk, folds the answer into the project,
+/// and a click on a row sends `ResumeHarnessSession` with the entry's own fields and closes the
+/// dialog.
+#[gpui::test]
+fn the_resume_tab_lists_history_and_resumes_one(cx: &mut TestAppContext) {
+    use kubiq_proto::history::{HistoryEntry, HistoryTrack};
+    let fixture = Fixture::open(cx);
+    cx.run_until_parked();
+    let _ = fixture.said();
+
+    fixture
+        .window
+        .update(cx, |_, window, cx| {
+            fixture.state.update(cx, |state, cx| {
+                state.open_new_agent(Default::default(), window, cx);
+                state.set_new_agent_tab(kubiq::state::new_agent::NewAgentTab::Resume, window, cx)
+            })
+        })
+        .expect("the window is open");
+    cx.run_until_parked();
+    assert!(
+        fixture.said().into_iter().any(|message| {
+            matches!(message, Message::ListHarnessHistory { project_id } if project_id == fixture.project)
+        }),
+        "entering the tab must ask for the history"
+    );
+    assert!(
+        fixture
+            .state
+            .read_with(cx, |state, cx| state.harness_history_shown(cx).is_none()),
+        "nothing is shown until the host answers"
+    );
+
+    let entry = HistoryEntry {
+        agent_type: "claude-code".to_string(),
+        harness_session_id: "sess-1".to_string(),
+        account: Some("work".to_string()),
+        rel_path: Some("crates".to_string()),
+        title: Some("Fix the bug".to_string()),
+        model: Some("opus".to_string()),
+        updated_at: Utc::now(),
+        context_tokens: Some(84_000),
+        context_window: Some(200_000),
+        kubiq: Some(HistoryTrack::default()),
+    };
+    fixture.host.send(
+        To::Everyone,
+        Message::HarnessHistory {
+            project_id: fixture.project,
+            entries: vec![
+                entry.clone(),
+                HistoryEntry {
+                    agent_type: "codex".to_string(),
+                    harness_session_id: "sess-2".to_string(),
+                    kubiq: None,
+                    ..entry
+                },
+            ],
+        },
+    );
+    cx.run_until_parked();
+    let shown = fixture
+        .state
+        .read_with(cx, |state, cx| state.harness_history_shown(cx))
+        .expect("the answer is folded in");
+    assert_eq!(shown.len(), 2);
+    assert_eq!(
+        fixture
+            .state
+            .read_with(cx, |state, cx| state.harness_history_types(cx)),
+        vec!["claude-code".to_string(), "codex".to_string()]
+    );
+
+    // The harness filter narrows the rows, and a click means the row under it.
+    fixture.state.update(cx, |state, cx| {
+        state.set_history_harness(Some("codex".to_string()), cx)
+    });
+    let shown = fixture
+        .state
+        .read_with(cx, |state, cx| state.harness_history_shown(cx))
+        .expect("still answered");
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].harness_session_id, "sess-2");
+    fixture.state.update(cx, |state, cx| {
+        state.set_history_harness(Some("claude-code".to_string()), cx)
+    });
+    let shown = fixture
+        .state
+        .read_with(cx, |state, cx| state.harness_history_shown(cx))
+        .expect("still answered");
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].harness_session_id, "sess-1");
+
+    let agent_id = fixture
+        .state
+        .update(cx, |state, cx| state.resume_harness_at(0, cx))
+        .expect("a resume answers the id it minted");
+    cx.run_until_parked();
+    assert!(
+        fixture
+            .state
+            .read_with(cx, |state, _| state.new_agent_form().is_none())
+    );
+    let sent = fixture.said().into_iter().any(|message| {
+        matches!(
+            message,
+            Message::ResumeHarnessSession {
+                agent_id: id,
+                agent_type,
+                account: Some(account),
+                harness_session_id,
+                rel_path: Some(rel_path),
+                ..
+            } if id == agent_id
+                && agent_type == "claude-code"
+                && account == "work"
+                && harness_session_id == "sess-1"
+                && rel_path == "crates"
+        )
+    });
+    assert!(sent, "the resume carries the entry's fields");
 }

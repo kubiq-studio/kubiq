@@ -82,23 +82,28 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         )
         .when(!ready, |button| button.opacity(0.5)),
     );
-    let footer = footer_row(
-        app,
-        actions
-            .child(
-                primary_button(
-                    "new-agent-start",
-                    None,
-                    "Start",
-                    cx.listener(|this, _, _, cx| {
-                        this.start_new_agent(cx);
-                    }),
+    let footer = if form.tab == NewAgentTab::Resume {
+        // Nothing here is started: a click on a row resumes it, so the start controls stay out.
+        div().into_any_element()
+    } else {
+        footer_row(
+            app,
+            actions
+                .child(
+                    primary_button(
+                        "new-agent-start",
+                        None,
+                        "Start",
+                        cx.listener(|this, _, _, cx| {
+                            this.start_new_agent(cx);
+                        }),
+                    )
+                    .when(!ready, |button| button.opacity(0.5)),
                 )
-                .when(!ready, |button| button.opacity(0.5)),
-            )
-            .into_any_element(),
-        cx,
-    );
+                .into_any_element(),
+            cx,
+        )
+    };
 
     let modal = modal(
         "new-agent",
@@ -737,6 +742,11 @@ pub fn body(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> 
         rows = rows.child(tab_strip(form.tab, cx));
     }
 
+    // The Resume tab asks nothing about a new start: it lists what is on disk.
+    if tabbed && form.tab == NewAgentTab::Resume {
+        return rows.child(resume_list(app, window, cx)).into_any_element();
+    }
+
     // 1 ─ what is being started. The one row that is always live, and the one the rest of the
     // form is downstream of — so it is drawn as a question of its own rather than as the first of
     // a column: its label above it, the control the full width of the body, and a gap under it
@@ -1250,6 +1260,232 @@ fn tab_strip(current: NewAgentTab, cx: &mut Context<AppState>) -> AnyElement {
             )
             .into_any_element()
         }))
+        .into_any_element()
+}
+
+/// The Resume tab: a filter field, then one row per harness conversation kept on disk. Rows and
+/// clicks read one list, `AppState::harness_history_shown`, so a click means the row under it.
+fn resume_list(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+    let focused = app
+        .picker_search
+        .read(cx)
+        .focus_handle(cx)
+        .is_focused(window);
+    let small = theme::font(theme::Family::Chrome, theme::Role::Micro);
+    let note = |text: &str| {
+        div()
+            .py_2()
+            .text_size(small)
+            .text_color(theme::text_faint())
+            .child(text.to_string())
+            .into_any_element()
+    };
+
+    let body: AnyElement = match app.harness_history_shown(cx) {
+        None => note("Loading conversations\u{2026}"),
+        Some(entries) if entries.is_empty() => note("No conversations to resume."),
+        Some(entries) => {
+            let now = chrono::Utc::now();
+            div()
+                .id("new-agent-resume-rows")
+                .flex()
+                .flex_col()
+                .max_h(px(360.))
+                .overflow_y_scroll()
+                .children(
+                    entries
+                        .iter()
+                        .enumerate()
+                        .map(|(index, entry)| resume_row(app, entry, index, now, cx)),
+                )
+                .into_any_element()
+        }
+    };
+
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    field(theme::border(), focused)
+                        .h(px(30.))
+                        .flex_1()
+                        .px_2()
+                        .child(
+                            gpui_component::input::Input::new(&app.picker_search).appearance(false),
+                        ),
+                )
+                .child(ghost_button(
+                    "new-agent-resume-refresh",
+                    None,
+                    "Refresh",
+                    cx.listener(|this, _, _, cx| this.request_harness_history(cx)),
+                )),
+        )
+        .child(harness_pills(app, cx))
+        .child(body)
+        .into_any_element()
+}
+
+/// The harness filter: `All`, then one pill for each harness the conversations on disk belong to.
+/// Drawn only when there is more than one harness to choose between.
+fn harness_pills(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+    let types = app.harness_history_types(cx);
+    if types.len() < 2 {
+        return div().into_any_element();
+    }
+    let current = app
+        .workbench
+        .new_agent
+        .as_ref()
+        .and_then(|form| form.history_harness.clone());
+    let all = choice_pill(
+        "new-agent-resume-harness-all",
+        "All",
+        current.is_none(),
+        cx.listener(|this, _, _, cx| this.set_history_harness(None, cx)),
+    )
+    .into_any_element();
+    let pills = types.into_iter().map(|id| {
+        let label = harness_label(app, &id).to_string();
+        let active = current.as_deref() == Some(id.as_str());
+        choice_pill(
+            ElementId::Name(format!("new-agent-resume-harness-{id}").into()),
+            label,
+            active,
+            cx.listener(move |this, _, _, cx| this.set_history_harness(Some(id.clone()), cx)),
+        )
+        .into_any_element()
+    });
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_1()
+        .child(all)
+        .children(pills)
+        .into_any_element()
+}
+
+/// What Kubiq kept of a conversation's options, on one line: the definition name, then a count of
+/// each of MCP servers, skills and policies that is not empty. `None` when Kubiq did not run it.
+fn preserved_options(track: &kubiq_proto::history::HistoryTrack) -> Option<String> {
+    let count = |n: usize, one: &str, many: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        n => Some(format!("{n} {many}")),
+    };
+    let mut parts: Vec<String> = track
+        .definition
+        .clone()
+        .filter(|it| !it.is_empty())
+        .into_iter()
+        .collect();
+    parts.extend(count(track.mcps.len(), "MCP", "MCPs"));
+    parts.extend(count(track.skills.len(), "skill", "skills"));
+    parts.extend(count(track.policies.len(), "policy", "policies"));
+    (!parts.is_empty()).then(|| parts.join(" \u{b7} "))
+}
+
+/// One conversation: title, then harness, model, age, context and account on a second line, the
+/// options Kubiq kept on a third and Kubiq's summary on a fourth when Kubiq ran it.
+fn resume_row(
+    app: &AppState,
+    entry: &kubiq_proto::history::HistoryEntry,
+    index: usize,
+    now: chrono::DateTime<chrono::Utc>,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let title = entry
+        .title
+        .clone()
+        .filter(|it| !it.trim().is_empty())
+        .unwrap_or_else(|| {
+            let id = &entry.harness_session_id;
+            id.chars().take(8).collect::<String>()
+        });
+    let tokens = |n: u64| match n {
+        1000.. => format!("{}k", n / 1000),
+        n => n.to_string(),
+    };
+    let context = match (entry.context_tokens, entry.context_window) {
+        (Some(used), Some(window)) => Some(format!("{} / {}", tokens(used), tokens(window))),
+        (Some(used), None) => Some(tokens(used)),
+        _ => None,
+    };
+    let mut parts = vec![harness_label(app, &entry.agent_type).to_string()];
+    parts.extend(entry.model.clone().filter(|it| !it.is_empty()));
+    parts.push(crate::state::when::relative(entry.updated_at, now));
+    parts.extend(context);
+    parts.extend(entry.account.clone().filter(|it| !it.is_empty()));
+    let small = theme::font(theme::Family::Chrome, theme::Role::Micro);
+
+    let mut head = div().flex().items_center().gap_2().child(elided(
+        eid("new-agent-resume-title", index),
+        title,
+        theme::text(),
+        theme::font(theme::Family::Chrome, theme::Role::Body),
+    ));
+    if entry.kubiq.is_some() {
+        head = head.child(
+            div()
+                .flex_none()
+                .text_size(small)
+                .text_color(theme::accent())
+                .child("Kubiq"),
+        );
+    }
+    let mut lines = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w(px(0.))
+        .gap_0p5()
+        .child(head)
+        .child(elided(
+            eid("new-agent-resume-meta", index),
+            parts.join(" \u{b7} "),
+            theme::text_muted(),
+            small,
+        ));
+    if let Some(options) = entry.kubiq.as_ref().and_then(preserved_options) {
+        lines = lines.child(elided(
+            eid("new-agent-resume-options", index),
+            options,
+            theme::text_muted(),
+            small,
+        ));
+    }
+    if let Some(summary) = entry
+        .kubiq
+        .as_ref()
+        .and_then(|it| it.summary.clone())
+        .filter(|it| !it.is_empty())
+    {
+        lines = lines.child(elided(
+            eid("new-agent-resume-summary", index),
+            summary,
+            theme::text_faint(),
+            small,
+        ));
+    }
+
+    div()
+        .id(eid("new-agent-resume", index))
+        .px_2()
+        .py_1p5()
+        .flex()
+        .cursor_pointer()
+        .hover(|this| this.bg(theme::hover()))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.resume_harness_at(index, cx);
+        }))
+        .child(lines)
         .into_any_element()
 }
 

@@ -22,7 +22,13 @@ impl AppState {
     /// Run a cell; `advance` moves the selection to the next cell (adding one at the end).
     pub fn notebook_run(&mut self, key: &Key, cell: &str, cx: &mut Context<Self>) {
         let run = NotebookRunId::generate();
-        self.notebook_send(key, NotebookRequest::Execute { run, cell: cell.to_string() });
+        self.notebook_send(
+            key,
+            NotebookRequest::Execute {
+                run,
+                cell: cell.to_string(),
+            },
+        );
         cx.notify();
     }
 
@@ -32,10 +38,22 @@ impl AppState {
     }
 
     /// Insert a cell of `kind` at `index` and select it.
-    pub fn notebook_insert(&mut self, key: &Key, index: usize, kind: CellKind, source: String, cx: &mut Context<Self>) {
+    pub fn notebook_insert(
+        &mut self,
+        key: &Key,
+        index: usize,
+        kind: CellKind,
+        source: String,
+        cx: &mut Context<Self>,
+    ) {
         self.notebook_edit(
             key,
-            vec![CellOp::Insert { index, id: None, kind, source }],
+            vec![CellOp::Insert {
+                index,
+                id: None,
+                kind,
+                source,
+            }],
             cx,
         );
         if let Some(tab) = notebooks(cx).tabs.get_mut(key) {
@@ -46,9 +64,17 @@ impl AppState {
 
     /// The window was told something about a notebook. Answers with the message when it is not
     /// this family's.
-    pub(super) fn receive_notebook(&mut self, message: Message, cx: &mut Context<Self>) -> Option<Message> {
+    pub(super) fn receive_notebook(
+        &mut self,
+        message: Message,
+        cx: &mut Context<Self>,
+    ) -> Option<Message> {
         match message {
-            Message::NotebookEvent { project_id, path, event } => {
+            Message::NotebookEvent {
+                project_id,
+                path,
+                event,
+            } => {
                 if let Some(tab) = notebooks(cx).tabs.get_mut(&(project_id, path)) {
                     tab.apply(*event);
                     cx.notify();

@@ -646,8 +646,8 @@ mod tests {
     /// premultiplied one gets the other half from the background.
     #[test]
     fn flatten_composes_premultiplied_over_the_background() {
-        let mut img = RgbaImage::from_raw(3, 1, vec![10, 20, 30, 255, 0, 0, 0, 0, 100, 0, 0, 128])
-            .unwrap();
+        let mut img =
+            RgbaImage::from_raw(3, 1, vec![10, 20, 30, 255, 0, 0, 0, 0, 100, 0, 0, 128]).unwrap();
         flatten(
             &mut img,
             gpui::Rgba {

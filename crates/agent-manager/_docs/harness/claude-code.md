@@ -1072,3 +1072,27 @@ The renderer **does not** own `~/.claude.json` (OAuth tokens) and
 - Agent Skills open standard — <https://agentskills.io>
 
 [Commands reference]: https://docs.claude.com/en/docs/claude-code/commands
+
+## Listing past sessions
+
+`Claude::list_sessions(config_home, cwd)` reads `<config dir>/projects/*/*.jsonl` and returns
+`history::HarnessSession` rows, newest first. The config dir is `config_home`, else
+`$CLAUDE_CONFIG_DIR`, else `~/.claude`. The method scans the project dir of `slug(cwd)` and every
+dir whose name starts with `<slug>-`. A session from a dir other than the exact one counts only
+when the `cwd` field in its entries is `cwd` or below it.
+
+The parser reads each file line by line and skips a line that is not JSON.
+
+- `id` is the file stem.
+- `cwd` is the first `cwd` field of an entry.
+- `title` is the last `{"type":"summary","summary"}` line, else the first real user prompt.
+  A real prompt is not `isMeta`, not a tool result and not a `<command-…>`, `<local-command…>`,
+  `<system-reminder` or `Caveat:` wrapper. The title is one line of at most 120 characters.
+- `model` and `context_tokens` come from the last assistant entry: `message.model` and
+  `message.usage` (`input_tokens` + `cache_read_input_tokens` + `cache_creation_input_tokens`).
+- `context_window` is a guess, because a transcript states no window. It is 1 000 000 when the
+  context exceeds 200 000 tokens, else 200 000 for a `claude-` model.
+- `updated_at_ms` is the last `timestamp`, else the file mtime.
+
+A file with only `isSidechain` entries (a subagent) or with no user prompt gives no row. The
+`claude-code-acp` variant reads the same store.

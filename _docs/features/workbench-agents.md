@@ -127,6 +127,24 @@ to run on is drawn faint, with `<id> not startable: <cause>` on hover
 this one start can override them; until it is pressed those rows are not drawn, because the
 definition has already answered them.
 
+**Resume conversation** is the third tab. It lists the harness conversations kept on disk for the
+project, newest first: Claude Code, Codex and ACP agents (`Message::ListHarnessHistory`, answered
+by `Message::HarnessHistory`, held per project in `OpenProject::history`). Opening the tab asks the
+host, and **Refresh** asks again. The tab says `Loading conversations…` until the answer lands and
+`No conversations to resume.` when it is empty. A filter field narrows the rows by title, harness,
+model, account, summary and session id. A row of pills under the field filters by harness: `All`,
+then one pill for each harness found in the list, named from the agent-type catalogue (else by
+its id). The row is drawn only when the list holds two or more harnesses. The pill choice
+(`NewAgentForm::history_harness`) combines with the text filter and resets when the tab is
+entered. A row shows the title (else the first characters of the session id), then the harness,
+model, age, context size (`84k / 200k`, or `84k` when the window is unknown) and account. A
+`Kubiq` mark appears when Kubiq ran the conversation. Then a line shows the options Kubiq kept:
+the definition name and a count of MCP servers, skills and policies, when not empty
+(`Reviewer · 2 MCPs · 1 policy`). The naming pass's summary closes the row. A click sends `Message::ResumeHarnessSession` with the entry's harness, account,
+folder and session id, and the window mints the `AgentId` as a start does. The dialog closes and
+keeps its chat aim, so the host's `ConversationStarted` opens the tab as for any start. The tab has
+no Start buttons, and a start narrowed to tags does not offer it.
+
 **A caller can narrow the dialog.** `AppState::open_new_agent` takes a `NewAgentOpen { tags,
 autostart, initial_prompt }`. `tags` keeps only the definitions carrying at least one of them and
 hides the Harness tab. `autostart` starts at once, without drawing the dialog, when a target

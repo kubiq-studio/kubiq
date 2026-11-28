@@ -2519,6 +2519,17 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> Option<Message> {
         match message {
+            // The harness conversations on disk, for the New agent dialog's Resume tab. Kept per
+            // project and replaced whole.
+            Message::HarnessHistory {
+                project_id,
+                entries,
+            } => {
+                if let Some(open) = self.projects.get_mut(&project_id) {
+                    open.history = Some(entries);
+                }
+                cx.notify();
+            }
             Message::ConversationStarted {
                 project_id,
                 agent,

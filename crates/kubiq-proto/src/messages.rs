@@ -3516,8 +3516,38 @@ pub enum Message {
         #[serde(default)]
         remote: Option<String>,
     },
+    /// List the harness conversations kept on disk for this project — every harness, every
+    /// account home and the user's own. Answered by [`Message::HarnessHistory`].
+    ListHarnessHistory {
+        project_id: ProjectId,
+    },
+    /// Start a live agent that continues a harness conversation from [`Message::HarnessHistory`].
+    ///
+    /// The launch is a [`Message::StartConversation`] with the harness's own resume token set, so
+    /// the reply is the same [`Message::ConversationStarted`]. A separate message rather than a
+    /// field because a resume takes its account and folder from the history entry, not from the
+    /// pickers.
+    ResumeHarnessSession {
+        /// Minted by the window, as [`Message::StartConversation`] mints one.
+        agent_id: AgentId,
+        project_id: ProjectId,
+        session_id: SessionId,
+        /// Where in the project it runs, absent for its root. From [`crate::history::HistoryEntry::rel_path`].
+        rel_path: Option<String>,
+        /// The library's harness id.
+        agent_type: String,
+        /// The account whose home holds the harness session. `None` is the user's own home.
+        account: Option<String>,
+        /// The harness's own session id, from [`crate::history::HistoryEntry::harness_session_id`].
+        harness_session_id: String,
+    },
 
     // ── Conversation family: host → UI ──────────────────────────────
+    /// The answer to [`Message::ListHarnessHistory`], newest first.
+    HarnessHistory {
+        project_id: ProjectId,
+        entries: Vec<crate::history::HistoryEntry>,
+    },
     /// The agent exists. Its record joins the project's work, so the sidebar and the graph find it
     /// exactly as they find any other.
     ConversationStarted {
@@ -4115,6 +4145,9 @@ impl Message {
             | Message::ArmCellGate { project_id, .. }
             | Message::StartConversation { project_id, .. }
             | Message::ReviveConversation { project_id, .. }
+            | Message::ListHarnessHistory { project_id }
+            | Message::ResumeHarnessSession { project_id, .. }
+            | Message::HarnessHistory { project_id, .. }
             | Message::ConversationStarted { project_id, .. }
             | Message::SearchProject { project_id, .. }
             | Message::CancelSearch { project_id, .. }

@@ -146,6 +146,89 @@ impl Codex {
     }
 }
 
+/// One Codex rollout file as a [`crate::history::HarnessSession`], read line by line. `None`
+/// when the file has no `session_meta` first, when its cwd is not `cwd` or below it, and when
+/// it holds no user message. A line that is not JSON is skipped.
+///
+/// - `id`, `cwd`: `session_meta.payload.id` and `.cwd`.
+/// - `title`: the first `event_msg` of payload type `user_message`, its `message`.
+/// - `model`: the last `turn_context.payload.model`.
+/// - `context_tokens`, `context_window`: the last `token_count` event's
+///   `info.last_token_usage.input_tokens` and `info.model_context_window`.
+/// - `updated_at_ms`: the last line's `timestamp`, else the file's mtime.
+fn read_rollout(path: &Path, cwd: &Path) -> Option<crate::history::HarnessSession> {
+    use std::io::BufRead;
+    let file = std::fs::File::open(path).ok()?;
+    let mut lines = std::io::BufReader::new(file).lines();
+    let first: serde_json::Value = serde_json::from_str(&lines.next()?.ok()?).ok()?;
+    if first.get("type").and_then(|t| t.as_str()) != Some("session_meta") {
+        return None;
+    }
+    let meta = first.get("payload")?;
+    let session_cwd = PathBuf::from(meta.get("cwd")?.as_str()?);
+    if !session_cwd.starts_with(cwd) {
+        return None;
+    }
+    let mut session = crate::history::HarnessSession {
+        id: meta.get("id")?.as_str()?.to_string(),
+        cwd: session_cwd,
+        ..Default::default()
+    };
+    let stamp = |v: &serde_json::Value| {
+        v.get("timestamp")
+            .and_then(|t| t.as_str())
+            .and_then(crate::history::parse_rfc3339_ms)
+    };
+    let mut last_ts = stamp(&first);
+    let mut prompt = None::<String>;
+    for line in lines {
+        let Ok(line) = line else { break };
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        last_ts = stamp(&entry).or(last_ts);
+        let Some(payload) = entry.get("payload") else {
+            continue;
+        };
+        match entry.get("type").and_then(|t| t.as_str()) {
+            Some("turn_context") => {
+                if let Some(model) = payload.get("model").and_then(|m| m.as_str()) {
+                    session.model = Some(model.to_string());
+                }
+            }
+            Some("event_msg") => match payload.get("type").and_then(|t| t.as_str()) {
+                Some("user_message") if prompt.is_none() => {
+                    prompt = payload
+                        .get("message")
+                        .and_then(|m| m.as_str())
+                        .map(|m| crate::history::one_line(m, 120))
+                        .filter(|m| !m.is_empty());
+                }
+                Some("token_count") => {
+                    let info = payload.get("info");
+                    if let Some(used) = info
+                        .and_then(|i| i.pointer("/last_token_usage/input_tokens"))
+                        .and_then(|n| n.as_u64())
+                    {
+                        session.context_tokens = Some(used);
+                    }
+                    if let Some(size) = info
+                        .and_then(|i| i.get("model_context_window"))
+                        .and_then(|n| n.as_u64())
+                    {
+                        session.context_window = Some(size);
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    session.title = Some(prompt?);
+    session.updated_at_ms = last_ts.unwrap_or_else(|| crate::history::mtime_ms(path));
+    Some(session)
+}
+
 impl Harness for Codex {
     fn id(&self) -> crate::spec::HarnessId {
         if self.acp { "codex-acp" } else { "codex" }.to_string()
@@ -321,6 +404,40 @@ impl Harness for Codex {
     /// MCP servers go over the wire instead.
     fn shares_home(&self) -> bool {
         true
+    }
+
+    /// Every `<home>/sessions/YYYY/MM/DD/rollout-*.jsonl` whose `session_meta.payload.cwd` is
+    /// `cwd` or below it, read by [`read_rollout`]. The home is `config_home`, else
+    /// `$CODEX_HOME`, else `~/.codex`. Newest first.
+    fn list_sessions(
+        &self,
+        config_home: Option<&Path>,
+        cwd: &Path,
+    ) -> Result<Vec<crate::history::HarnessSession>> {
+        let Some(root) = config_home
+            .map(Path::to_path_buf)
+            .or_else(|| super::env_dir_or_home("CODEX_HOME", ".codex"))
+        else {
+            return Ok(Vec::new());
+        };
+        let mut found = Vec::new();
+        for entry in walkdir::WalkDir::new(root.join("sessions"))
+            .max_depth(4)
+            .into_iter()
+            .flatten()
+        {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy();
+            if entry.file_type().is_file()
+                && name.starts_with("rollout-")
+                && name.ends_with(".jsonl")
+                && let Some(session) = read_rollout(path, cwd)
+            {
+                found.push(session);
+            }
+        }
+        found.sort_by_key(|s| std::cmp::Reverse(s.updated_at_ms));
+        Ok(found)
     }
 
     /// `$CODEX_HOME`, else `~/.codex`: the whole tree, `auth.json` included.
@@ -1713,6 +1830,36 @@ mod tests {
             launch.env,
             vec![("CODEX_HOME".to_string(), home.path().display().to_string())]
         );
+    }
+
+    /// `list_sessions` walks `sessions/Y/M/D`, filters by cwd and reads the last token count.
+    #[test]
+    fn list_sessions_reads_rollouts_below_the_cwd() {
+        let home = tempfile::TempDir::new().unwrap();
+        let day = home.path().join("sessions/2026/01/02");
+        std::fs::create_dir_all(&day).unwrap();
+        let rollout = |id: &str, cwd: &str, msg: &str| {
+            [
+                format!(r#"{{"timestamp":"2026-01-02T00:00:00.000Z","type":"session_meta","payload":{{"id":"{id}","cwd":"{cwd}","timestamp":"2026-01-02T00:00:00.000Z"}}}}"#),
+                r#"{"timestamp":"2026-01-02T00:00:01.000Z","type":"turn_context","payload":{"model":"gpt-5"}}"#.to_string(),
+                "garbage".to_string(),
+                format!(r#"{{"timestamp":"2026-01-02T00:00:02.000Z","type":"event_msg","payload":{{"type":"user_message","message":"{msg}"}}}}"#),
+                r#"{"timestamp":"2026-01-02T00:00:03.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":1234,"output_tokens":5},"model_context_window":272000}}}"#.to_string(),
+            ]
+            .join("\n")
+        };
+        std::fs::write(day.join("rollout-a.jsonl"), rollout("id-a", "/tmp/p/sub", "hello")).unwrap();
+        std::fs::write(day.join("rollout-b.jsonl"), rollout("id-b", "/tmp/other", "no")).unwrap();
+        std::fs::write(day.join("notes.jsonl"), "{}").unwrap();
+
+        let found = Codex::new().list_sessions(Some(home.path()), Path::new("/tmp/p")).unwrap();
+        assert_eq!(found.len(), 1);
+        let s = &found[0];
+        assert_eq!((s.id.as_str(), s.title.as_deref()), ("id-a", Some("hello")));
+        assert_eq!(s.cwd, Path::new("/tmp/p/sub"));
+        assert_eq!(s.model.as_deref(), Some("gpt-5"));
+        assert_eq!((s.context_tokens, s.context_window), (Some(1234), Some(272_000)));
+        assert_eq!(s.updated_at_ms, 1_767_312_003_000);
     }
 
     #[test]

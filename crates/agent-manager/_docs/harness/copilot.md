@@ -1321,6 +1321,31 @@ A coordinator materialises skills into `<workdir>/.github/skills/<name>/SKILL.md
     VS Code / Copilot CLI). A renderer should query the target at
     render time and emit accordingly.
 
+## Listing past sessions
+
+`Copilot::list_sessions(config_home, cwd)` reads `<home>/session-state/<id>/`. The home is
+`config_home`, else `$COPILOT_HOME`, else `~/.copilot`. A directory counts when its cwd is `cwd`
+or below. Rows come newest first. The parser skips a line of `events.jsonl` that is not JSON.
+
+- `cwd` is `workspace.yaml` `cwd`, else `session.start` `data.context.cwd`.
+- `id` is `workspace.yaml` `id`, else the directory name.
+- `title` is `workspace.yaml` `name`, else `summary`, else the first `user.message`
+  `data.content`. The YAML reader takes top-level keys and `|` or `>` blocks.
+- `model` is the last `session.model_change` `data.newModel`, else `session.start`
+  `data.selectedModel`, else `session.shutdown` `data.currentModel`.
+- `updated_at_ms` is `workspace.yaml` `updated_at`, else the mtime of `events.jsonl`.
+- `context_tokens` and `context_window` are `None`. The store states no per-turn context size.
+
+The flat legacy files (`<id>.jsonl`, `history-session-state/*.json`) are not read.
+
+Verification status: the layout and the `workspace.yaml` keys (`id`, `cwd`, `summary`, `name`,
+`created_at`, `updated_at`) come from third-party write-ups and from GitHub's Copilot CLI
+configuration directory reference. The `session.start`, `session.shutdown` and `modelMetrics`
+event names are from the same write-ups. The model event field names (`newModel`, `selectedModel`,
+`currentModel`) and `user.message` `data.content` are best guesses. The session host had no network
+access to those pages and no `copilot` binary. [`open-points.md`](../open-points.md) §12 keeps this open until a real session
+directory is compared.
+
 ## Sources
 
 - Adding repository custom instructions —

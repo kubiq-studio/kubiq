@@ -126,6 +126,7 @@ pub mod git;
 pub mod harness_agents;
 pub mod health;
 pub mod help;
+pub mod history;
 pub mod host_meta;
 pub mod host_path;
 #[cfg(feature = "index")]

@@ -1107,6 +1107,31 @@ opencode keeps every session in one database, not a file per session, so
      deterministic output.
    - Only touch the keys you manage; leave foreign keys alone.
 
+## Listing past sessions
+
+`Opencode::list_sessions(config_home, cwd)` lists the sessions run in `cwd` or below, newest first.
+The data home is `config_home`, else `$XDG_DATA_HOME`, else `~/.local/share`. It reads two sources.
+
+1. The legacy JSON store, `<data>/opencode/storage/session/<projectID>/<sessionID>.json`. A file
+   counts when it has no `parentID` and its `directory` is `cwd` or below. `title` is `title` and
+   `updated_at_ms` is `time.updated`. `model` and `context_tokens` come from the last assistant
+   message (by `time.created`) in `storage/message/<sessionID>/*.json`. They are `modelID` and the
+   sum of `tokens.input`, `output`, `reasoning`, `cache.read` and `cache.write`.
+2. `opencode session list --format json`, run in `cwd` with `XDG_DATA_HOME=<config_home>` when a
+   home is given. A ten-second timeout applies. A missing binary or a failure gives no rows and no
+   error. It adds the sessions the files do not hold. Its rows carry `id`, `title`, `updated` and
+   `directory` only, so they have no model and no tokens.
+
+Current opencode builds keep sessions in SQLite (`<data>/opencode/opencode.db`), and the table
+names changed between versions (`session`, `session_v2`). Kubiq does not open the database. The
+CLI is the stable way to read it. `context_window` is always `None`.
+
+Verification status: the JSON store layout and the SQLite move come from third-party write-ups of
+the `sst/opencode` source (`packages/opencode/src/session`, `storage`). The session host in this
+build had no network access to the upstream repository and no `opencode` binary. The CLI flags and
+the JSON row keys are not confirmed against a binary. [`open-points.md`](../open-points.md) §12 keeps this open until someone
+runs the command and compares.
+
 ## Sources
 
 - Index — <https://opencode.ai/docs/>

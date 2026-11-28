@@ -216,10 +216,16 @@ impl Tab {
                 self.run_ids.insert(run, cell.clone());
                 self.runs.insert(cell, (RunState::Queued, who));
             }
-            NotebookEvent::Done { run, cell, count, status } => {
+            NotebookEvent::Done {
+                run,
+                cell,
+                count,
+                status,
+            } => {
                 self.run_ids.remove(&run);
                 let who = self.runs.get(&cell).and_then(|r| r.1.clone());
-                self.runs.insert(cell.clone(), (RunState::from(status), who));
+                self.runs
+                    .insert(cell.clone(), (RunState::from(status), who));
                 if let Some(c) = self.cells.iter_mut().find(|c| c.id == cell)
                     && status != RunStatus::Aborted
                 {
@@ -230,13 +236,21 @@ impl Tab {
                     self.prompt_field = None;
                 }
             }
-            NotebookEvent::InputRequest { run, cell, prompt, password } => {
+            NotebookEvent::InputRequest {
+                run,
+                cell,
+                prompt,
+                password,
+            } => {
                 self.prompt = Some((run, cell, prompt, password));
                 self.prompt_field = None;
             }
             NotebookEvent::RunRequested { run, agent, cells } => {
                 for (cell, _) in &cells {
-                    self.runs.insert(cell.clone(), (RunState::Waiting, Some(format!("agent:{agent}"))));
+                    self.runs.insert(
+                        cell.clone(),
+                        (RunState::Waiting, Some(format!("agent:{agent}"))),
+                    );
                 }
                 self.questions.push((run, agent, cells));
             }
@@ -244,7 +258,11 @@ impl Tab {
                 if let Some(at) = self.questions.iter().position(|q| q.0 == run) {
                     let (_, _, cells) = self.questions.remove(at);
                     for (cell, _) in cells {
-                        if self.runs.get(&cell).is_some_and(|r| r.0 == RunState::Waiting) {
+                        if self
+                            .runs
+                            .get(&cell)
+                            .is_some_and(|r| r.0 == RunState::Waiting)
+                        {
                             self.runs.remove(&cell);
                         }
                     }
@@ -266,7 +284,9 @@ impl Tab {
     /// What the row of `cell` shows about running it.
     pub fn run_state(&self, cell: &CellView) -> RunState {
         match self.runs.get(&cell.id).map(|r| r.0) {
-            Some(RunState::Queued) if self.run_ids.values().any(|c| c == &cell.id) => RunState::Queued,
+            Some(RunState::Queued) if self.run_ids.values().any(|c| c == &cell.id) => {
+                RunState::Queued
+            }
             Some(state) if state != RunState::Ok => state,
             _ if cell.stale => RunState::Stale,
             Some(state) => state,

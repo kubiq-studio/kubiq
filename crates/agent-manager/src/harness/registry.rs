@@ -275,6 +275,20 @@ impl Harness for RegistryHarness {
         Ok(self.version.clone())
     }
 
+    /// Over ACP `session/list` ([`crate::io::acp_client::list_sessions`]), when the agent
+    /// advertises it. A registry agent has no config home of its own, so `config_home` is not
+    /// read: the agent holds its sessions where it likes.
+    fn list_sessions(
+        &self,
+        _config_home: Option<&Path>,
+        cwd: &Path,
+    ) -> Result<Vec<crate::history::HarnessSession>> {
+        let mut spec = RunSpec::new(self.id.clone(), cwd.to_path_buf());
+        spec.io = IoModes::Structured;
+        let child = crate::io::spawn_piped(&self.launch(&spec)?, cwd)?;
+        crate::io::acp_client::list_sessions(child, cwd)
+    }
+
     fn structured_bridge(
         &self,
         provisioned: &crate::provision::Provisioned,

@@ -18,11 +18,11 @@ use kubiq_proto::work::Bucket;
 use gpui_component::Icon;
 
 use crate::app::AppState;
+use crate::state::dock::PanelKind;
 use crate::state::editor::ViewerKind;
 use crate::state::navigator::subsequence;
 use crate::state::ui_id;
 use crate::state::vim::VimMode;
-use crate::state::dock::PanelKind;
 use crate::state::{MenuId, RailMode};
 use crate::theme;
 use crate::ui::board::status_colour;
@@ -438,5 +438,8 @@ fn caret_item(app: &AppState, cx: &App) -> Option<impl IntoElement> {
         let position = buffer.read(cx).cursor_position();
         (position.line + 1, position.character + 1)
     };
-    Some(mono(format!("Ln {line}, Col {column}"), theme::text_muted()))
+    Some(mono(
+        format!("Ln {line}, Col {column}"),
+        theme::text_muted(),
+    ))
 }

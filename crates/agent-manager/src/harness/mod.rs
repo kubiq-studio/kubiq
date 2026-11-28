@@ -596,6 +596,16 @@ pub trait Harness {
     ) -> Option<Vec<PathBuf>> {
         None
     }
+    /// The conversations this harness kept in a config home that can be resumed, for runs in
+    /// `cwd` or below it, newest first. `config_home` is as in [`Self::session_transcripts`]:
+    /// `None` is the user's own. Default: empty — this harness cannot list its store yet.
+    fn list_sessions(
+        &self,
+        _config_home: Option<&Path>,
+        _cwd: &Path,
+    ) -> Result<Vec<crate::history::HarnessSession>> {
+        Ok(Vec::new())
+    }
     /// User-editable JSON template files merged into `dir` on every run —
     /// see [`apply_templates`]. Default: none. Overridden by harnesses with
     /// preference-style defaults that should live in an editable file under

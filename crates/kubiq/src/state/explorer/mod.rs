@@ -372,7 +372,9 @@ impl ExplorerAction {
             ExplorerAction::NewFolder => "New folder",
             ExplorerAction::NewExcalidraw => "New Excalidraw",
             ExplorerAction::NewDrawio => "New draw.io",
-            ExplorerAction::NewTemplate(n) => templates::templates().get(n).map_or("New", |t| t.label),
+            ExplorerAction::NewTemplate(n) => {
+                templates::templates().get(n).map_or("New", |t| t.label)
+            }
             ExplorerAction::NewMenu => "New \u{25b8}",
             ExplorerAction::Copy => "Copy",
             ExplorerAction::Cut => "Cut",
@@ -699,8 +701,8 @@ pub struct FilterSnap {
 mod filter;
 mod keys;
 mod menu;
-pub mod templates;
 mod rows;
+pub mod templates;
 mod tree;
 
 pub use menu::menu_entries;
