@@ -24,7 +24,9 @@ pub const FLAT_LIMIT: usize = 4;
 
 fn notebook() -> Vec<u8> {
     // nbformat 4.5, one empty code cell, no kernelspec: the resolver picks the kernel.
-    kubiq_notebook::Notebook::new_empty(0x6b75_6269_71).serialize().into_bytes()
+    kubiq_notebook::Notebook::new_empty(0x6b75_6269_71)
+        .serialize()
+        .into_bytes()
 }
 
 fn runbook() -> Vec<u8> {
@@ -74,9 +76,15 @@ mod tests {
 
     #[test]
     fn names_skip_taken_ones() {
-        assert_eq!(unique_name("Untitled", "ipynb", |_| false), "Untitled.ipynb");
+        assert_eq!(
+            unique_name("Untitled", "ipynb", |_| false),
+            "Untitled.ipynb"
+        );
         let taken = ["Untitled.ipynb", "Untitled 2.ipynb"];
-        assert_eq!(unique_name("Untitled", "ipynb", |n| taken.contains(&n)), "Untitled 3.ipynb");
+        assert_eq!(
+            unique_name("Untitled", "ipynb", |n| taken.contains(&n)),
+            "Untitled 3.ipynb"
+        );
     }
 
     #[test]

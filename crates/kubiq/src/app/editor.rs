@@ -1069,7 +1069,9 @@ impl AppState {
         };
         // A notebook is the host's document, not this tab's buffer (the buffer may be a capped,
         // stale read): the host writes it.
-        if file.viewer == crate::state::editor::ViewerKind::Contributed(crate::ext::ids::NOTEBOOK_VIEWER) {
+        if file.viewer
+            == crate::state::editor::ViewerKind::Contributed(crate::ext::ids::NOTEBOOK_VIEWER)
+        {
             let key = (project, file.path.clone());
             self.save_notebook(&key, window, cx);
             return;
@@ -1995,7 +1997,9 @@ impl AppState {
             return;
         };
         // A notebook is the host's document: `save_file`'s own branch says why.
-        if file.viewer == crate::state::editor::ViewerKind::Contributed(crate::ext::ids::NOTEBOOK_VIEWER) {
+        if file.viewer
+            == crate::state::editor::ViewerKind::Contributed(crate::ext::ids::NOTEBOOK_VIEWER)
+        {
             let key = file.key();
             self.save_file(&key, window, cx);
             return;

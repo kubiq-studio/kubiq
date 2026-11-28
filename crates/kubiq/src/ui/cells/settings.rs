@@ -25,7 +25,13 @@ pub fn register(reg: &mut Registry<SettingsSectionSpec>) {
             gate: SectionGate::Always,
             tier: crate::ext::settings::Tier::Stable,
             keywords: &[
-                "notebook", "jupyter", "kernel", "runbook", "cells", "outputs", "agent policy",
+                "notebook",
+                "jupyter",
+                "kernel",
+                "runbook",
+                "cells",
+                "outputs",
+                "agent policy",
             ],
             count: None,
             on_show: None,
@@ -109,36 +115,50 @@ fn render(ctx: &SectionCtx<'_>, window: &Window, cx: &mut Context<AppState>) -> 
 
 /// The runbook's rows (`CellsSettings::runbook`). They reach the host with each run
 /// (`RunOptions`); a document's own `timeout=` wins over the default timeout.
-pub fn runbook_rows(ctx: &SectionCtx<'_>, _window: &Window, cx: &mut Context<AppState>) -> Vec<AnyElement> {
+pub fn runbook_rows(
+    ctx: &SectionCtx<'_>,
+    _window: &Window,
+    cx: &mut Context<AppState>,
+) -> Vec<AnyElement> {
     let runbook = ctx.app.cells_settings().runbook.clone();
-    let caps: Vec<AnyElement> = [("Default (16 MiB)", None), ("4 MiB", Some(4)), ("64 MiB", Some(64)), ("256 MiB", Some(256))]
-        .into_iter()
-        .map(|(label, value)| {
-            choice_pill(
-                eid("cells-rb-cap", label),
-                label,
-                runbook.log_cap_mib == value,
-                cx.listener(move |app, _, _window, cx| {
-                    app.update_cells_settings(|s| s.runbook.log_cap_mib = value, cx);
-                }),
-            )
-            .into_any_element()
-        })
-        .collect();
-    let timeouts: Vec<AnyElement> = [("None", None), ("1 min", Some(60)), ("10 min", Some(600)), ("1 h", Some(3600))]
-        .into_iter()
-        .map(|(label, value)| {
-            choice_pill(
-                eid("cells-rb-timeout", label),
-                label,
-                runbook.timeout_secs == value,
-                cx.listener(move |app, _, _window, cx| {
-                    app.update_cells_settings(|s| s.runbook.timeout_secs = value, cx);
-                }),
-            )
-            .into_any_element()
-        })
-        .collect();
+    let caps: Vec<AnyElement> = [
+        ("Default (16 MiB)", None),
+        ("4 MiB", Some(4)),
+        ("64 MiB", Some(64)),
+        ("256 MiB", Some(256)),
+    ]
+    .into_iter()
+    .map(|(label, value)| {
+        choice_pill(
+            eid("cells-rb-cap", label),
+            label,
+            runbook.log_cap_mib == value,
+            cx.listener(move |app, _, _window, cx| {
+                app.update_cells_settings(|s| s.runbook.log_cap_mib = value, cx);
+            }),
+        )
+        .into_any_element()
+    })
+    .collect();
+    let timeouts: Vec<AnyElement> = [
+        ("None", None),
+        ("1 min", Some(60)),
+        ("10 min", Some(600)),
+        ("1 h", Some(3600)),
+    ]
+    .into_iter()
+    .map(|(label, value)| {
+        choice_pill(
+            eid("cells-rb-timeout", label),
+            label,
+            runbook.timeout_secs == value,
+            cx.listener(move |app, _, _window, cx| {
+                app.update_cells_settings(|s| s.runbook.timeout_secs = value, cx);
+            }),
+        )
+        .into_any_element()
+    })
+    .collect();
     vec![
         setting_row(
             "Runbook log cap",

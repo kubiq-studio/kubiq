@@ -6,8 +6,9 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Global, ImageFormat, InteractiveElement as _, StatefulInteractiveElement as _, IntoElement, MouseButton, ObjectFit,
-    ParentElement as _, Styled as _, StyledImage as _, div, img, px,
+    AnyElement, App, Global, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
+    ObjectFit, ParentElement as _, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    div, img, px,
 };
 use gpui_component::IconName;
 use gpui_component::text::TextView;
@@ -99,11 +100,20 @@ fn zoom_button(id: String, title: String, facts: String, text: String) -> AnyEle
 
 /// Terminal text (already cleaned), selectable and copyable, with its zoom. `tone` colours it
 /// (`theme::danger()` for stderr and tracebacks).
-pub fn text_block(id: String, title: String, facts: String, text: String, tone: gpui::Rgba) -> AnyElement {
+pub fn text_block(
+    id: String,
+    title: String,
+    facts: String,
+    text: String,
+    tone: gpui::Rgba,
+) -> AnyElement {
     let cap = inline_lines();
     let shown: String = if text.lines().count() > cap {
         let mut s: String = text.lines().take(cap).collect::<Vec<_>>().join("\n");
-        s.push_str(&format!("\n… {} more lines: zoom to read all", text.lines().count() - cap));
+        s.push_str(&format!(
+            "\n… {} more lines: zoom to read all",
+            text.lines().count() - cap
+        ));
         s
     } else {
         text.clone()
@@ -117,9 +127,12 @@ pub fn text_block(id: String, title: String, facts: String, text: String, tone: 
         .text_color(tone)
         .cursor_text()
         .child(
-            TextView::markdown(gpui::ElementId::Name(format!("{id}-text").into()), fenced(&shown))
-                .selectable(true)
-                .text_size(theme::font(Family::Content, Role::Body)),
+            TextView::markdown(
+                gpui::ElementId::Name(format!("{id}-text").into()),
+                fenced(&shown),
+            )
+            .selectable(true)
+            .text_size(theme::font(Family::Content, Role::Body)),
         )
         .child(zoom_button(id, title, facts, text))
         .into_any_element()
@@ -139,13 +152,22 @@ pub fn markdown_block(id: String, source: String) -> AnyElement {
 }
 
 /// An image, at most `max_height` tall inline; a click zooms it to fit the window.
-pub fn image_block(id: String, title: String, image: Arc<gpui::Image>, max_height: f32) -> AnyElement {
+pub fn image_block(
+    id: String,
+    title: String,
+    image: Arc<gpui::Image>,
+    max_height: f32,
+) -> AnyElement {
     let zoomed = image.clone();
     div()
         .id(gpui::ElementId::Name(id.into()))
         .cursor_pointer()
         .max_h(px(max_height))
-        .child(img(image).max_h(px(max_height)).object_fit(ObjectFit::ScaleDown))
+        .child(
+            img(image)
+                .max_h(px(max_height))
+                .object_fit(ObjectFit::ScaleDown),
+        )
         .on_click(move |_, _, cx| {
             super::zoom::open_image(cx, title.clone(), "image".into(), zoomed.clone());
         })
@@ -161,7 +183,13 @@ pub fn placeholder(id: String, mimes: &[&str], plain: Option<&str>) -> AnyElemen
             .child(format!("[{}] — not drawn natively", mimes.join(", "))),
     );
     if let Some(plain) = plain {
-        col = col.child(text_block(id, "Output".into(), mimes.join(", "), plain.to_string(), theme::text()));
+        col = col.child(text_block(
+            id,
+            "Output".into(),
+            mimes.join(", "),
+            plain.to_string(),
+            theme::text(),
+        ));
     }
     col.into_any_element()
 }

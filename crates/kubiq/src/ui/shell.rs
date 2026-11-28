@@ -512,9 +512,12 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 .map(|_| crate::ui::acp_capabilities::dialog(app, window, cx)),
         )
         // A permission request read in full, with the same answers as the inline prompt.
-        .children(app.permission_dialog_target().map(|(agent, pending, call)| {
-            crate::ui::conversation::permission_dialog(agent, pending, call, window, cx)
-        }))
+        .children(
+            app.permission_dialog_target()
+                .map(|(agent, pending, call)| {
+                    crate::ui::conversation::permission_dialog(agent, pending, call, window, cx)
+                }),
+        )
         // The file question a gesture in the explorer or a save on an untitled buffer asked —
         // painted here rather than from either, because both raise the same one.
         .children(

@@ -10,8 +10,9 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, Global, InteractiveElement as _,
-    IntoElement, ObjectFit, ParentElement as _, Styled as _, StyledImage as _, Window, div, img, px,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, Global,
+    InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Styled as _,
+    StyledImage as _, Window, div, img, px,
 };
 use gpui_component::IconName;
 use gpui_component::input::{Editor, EditorState};
@@ -43,7 +44,13 @@ struct Zoom {
 impl Global for Zoom {}
 
 /// Open `text` read-only. `facts` is the header's second line (`cell 3 · stdout · 1 204 lines`).
-pub fn open_text(cx: &mut App, title: String, facts: String, text: String, language: Option<&'static str>) {
+pub fn open_text(
+    cx: &mut App,
+    title: String,
+    facts: String,
+    text: String,
+    language: Option<&'static str>,
+) {
     cx.default_global::<Zoom>().open = Some(Open {
         title,
         facts,
@@ -102,8 +109,10 @@ pub fn overlay(window: &mut Window, cx: &mut Context<AppState>) -> Option<AnyEle
         editor.update(cx, |state, cx| state.set_readonly(true, cx));
         let focus = gpui::Focusable::focus_handle(editor.read(cx), cx);
         window.focus(&focus, cx);
-        if let Some(Open { body: Body::Text { editor: slot, .. }, .. }) =
-            &mut cx.default_global::<Zoom>().open
+        if let Some(Open {
+            body: Body::Text { editor: slot, .. },
+            ..
+        }) = &mut cx.default_global::<Zoom>().open
         {
             *slot = Some(editor);
         }
@@ -128,7 +137,11 @@ pub fn overlay(window: &mut Window, cx: &mut Context<AppState>) -> Option<AnyEle
             .flex()
             .items_center()
             .justify_center()
-            .child(img(image.clone()).size_full().object_fit(ObjectFit::Contain))
+            .child(
+                img(image.clone())
+                    .size_full()
+                    .object_fit(ObjectFit::Contain),
+            )
             .into_any_element(),
     };
     let body = div()
@@ -147,9 +160,15 @@ pub fn overlay(window: &mut Window, cx: &mut Context<AppState>) -> Option<AnyEle
         .child(body)
         .into_any_element();
     let actions = copy_text.map(|text| {
-        kit::icon_button_tip("cells-zoom-copy", IconName::Copy, "Copy all", true, move |_, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-        })
+        kit::icon_button_tip(
+            "cells-zoom-copy",
+            IconName::Copy,
+            "Copy all",
+            true,
+            move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            },
+        )
         .into_any_element()
     });
     let footer = div()
