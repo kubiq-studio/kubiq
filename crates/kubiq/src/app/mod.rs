@@ -1541,6 +1541,7 @@ mod stats;
 mod tasksrc;
 mod themes;
 pub use themes::theme_name_valid;
+mod tour;
 pub mod tunnels;
 #[cfg(unix)]
 pub mod unix_connect;
@@ -1993,6 +1994,8 @@ fn open_window(project: Option<ProjectId>, adopt: bool, paths: Vec<PathBuf>, cx:
                     .update(cx, |state, cx| state.ask_before_closing(false, cx))
                     .unwrap_or(true)
             });
+            // `KUBIQ_TOUR`: the screenshot tour, a dev aid (`tour.rs`).
+            tour::start(view.downgrade(), window, cx);
             cx.new(|cx| gpui_component::Root::new(view, window, cx).bg(crate::theme::app_bg()))
         },
     );

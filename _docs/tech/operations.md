@@ -5,8 +5,8 @@ kind: tech
 status: current
 summary: Prerequisites, the complete command reference, what a first build costs, the checks a change has to pass before it lands, and the runbook for a tool an agent cannot run.
 read_when: you are setting the project up, running or testing it, adding a command, or an agent reports that it cannot run a tool
-updated: 2026-10-09
-verified: 2026-10-13
+updated: 2026-11-28
+verified: 2026-11-28
 code_anchors: [Justfile, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/src/io/structured.rs, _tools/docs.py, _tools/dump.py, _tools/icns.py, _tools/webassets.py, _tools/drone.py, _tools/helpbundle.py, _tools/licenses.py, _tools/Info.plist, _devops/scripts/bundle-version.sh, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/handoff.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-app/build.rs, crates/kubiq-app/res/kubiq-app.rc, .github/workflows/create-release.yml, .github/workflows/release-macos.yml, .github/workflows/release-windows.yml, .github/workflows/release-linux.yml, _devops/scripts/channel-manifest.py, _devops/windows/kubiq.iss]
 depends_on: [tech-structure]
 review_cycle: monthly
@@ -379,7 +379,7 @@ repository commits one pointing at `_data/config`, which is ignored by git, so r
 checkout never touches the catalogue a user works with all day. A malformed one is an error rather
 than a fallback, and the status bar says when the root is not the default.
 
-Four variables affect a run:
+Six variables affect a run:
 
 | Variable | Effect |
 |---|---|
@@ -387,6 +387,8 @@ Four variables affect a run:
 | `CARGO_TARGET_DIR` | Redirects build output, useful when disk is tight |
 | `KUBIQ_CONFIG_DIR` | The config root, below `--config-root` and above a `kubiq.toml` |
 | `KUBIQ_VERSION` | The bundle version baked into the binary. Set it to pin a build to a known string; left unset, the Justfile computes one |
+| `KUBIQ_TOUR` | A directory. The first window walks every screen and writes `<nn>-<name>.png` there (`app/tour.rs`). It needs a GPU device |
+| `KUBIQ_TOUR_QUIT` | Set to `1` to quit when the tour ends |
 
 `KUBIQ_VERSION` is exported near the top of the Justfile as `` `_devops/scripts/bundle-version.sh` ``,
 so every recipe's cargo invocations carry it into `option_env!("KUBIQ_VERSION")` at compile time —

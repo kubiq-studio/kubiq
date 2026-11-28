@@ -612,6 +612,7 @@ crates/kubiq/src/
 │   ├── clone.rs
 │   ├── stats.rs
 │   ├── capture.rs
+│   ├── tour.rs        the `KUBIQ_TOUR` screenshot tour
 │   ├── clipboard.rs
 │   ├── host_browse.rs
 │   ├── hosts.rs
