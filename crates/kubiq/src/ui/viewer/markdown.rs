@@ -550,8 +550,8 @@ fn extensions() -> &'static MarkdownExtensions {
 /// fenced diagram already carries that from the renderer that drew it. A plain image does not:
 /// GPUI decodes it lazily behind the same `img(url)` element the library's own inline image already
 /// draws, and there is no width or height in hand at parse time to publish one with. So this block
-/// gets the resize half of T-185 and not the modal — reading its decoded size back out to raise one
-/// is a card of its own.
+/// gets the resize half of T-185 and not the modal here. The markdown view's block toolbar raises
+/// the modal on click, once the picture is decoded, through [`loaded_image`].
 pub(crate) fn render_image_block(block: &ImageBlock) -> AnyElement {
     let mut picture = img(image_source(&block.url)).flex_none();
     if let Some(measure) = super::diagram::current_measure() {
@@ -565,6 +565,48 @@ pub(crate) fn render_image_block(block: &ImageBlock) -> AnyElement {
         .py_1()
         .child(picture)
         .into_any_element()
+}
+
+/// The picture a standalone image block shows, as the zoom modal and the clipboard take it — or
+/// `None` while GPUI has not loaded it, or could not.
+///
+/// **Read back from GPUI's own asset cache**, under the same key the `img` element above loaded it
+/// with, so nothing is fetched or read a second time and no path is opened here. The cache holds
+/// the decoded frame as BGRA; this swaps it back and encodes PNG, which is what the clipboard and
+/// the modal's `img` take. The size is the decoded one, which is what the modal's camera needs.
+pub(crate) fn loaded_image(
+    url: &str,
+    title: &str,
+    cx: &mut gpui::App,
+) -> Option<crate::state::zoom::ImageZoom> {
+    let ImageSource::Resource(resource) = image_source(url) else {
+        return None;
+    };
+    let decoded = cx.fetch_asset::<gpui::ImgResourceLoader>(&resource)?.ok()?;
+    let size = decoded.size(0);
+    let (width, height) = (
+        u32::try_from(size.width.0).ok()?,
+        u32::try_from(size.height.0).ok()?,
+    );
+    let mut pixels = decoded.as_bytes(0)?.to_vec();
+    for pixel in pixels.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    let frame = ::image::RgbaImage::from_raw(width, height, pixels)?;
+    let mut png = Vec::new();
+    frame
+        .write_to(
+            &mut std::io::Cursor::new(&mut png),
+            ::image::ImageFormat::Png,
+        )
+        .ok()?;
+    Some(crate::state::zoom::ImageZoom {
+        key: format!("md-image::{url}"),
+        title: title.to_string(),
+        image: std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png)),
+        width: width as f32,
+        height: height as f32,
+    })
 }
 
 /// The fenced blocks a document holds that a diagram renderer draws.

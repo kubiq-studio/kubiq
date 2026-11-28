@@ -122,10 +122,7 @@ pub(crate) fn zoom_button(id: gpui::ElementId, target: ImageZoom) -> AnyElement 
         IconName::Maximize,
         false,
         move |_: &ClickEvent, window: &mut Window, cx: &mut gpui::App| {
-            if let Some(Some(app)) = window.root::<AppState>() {
-                let target = target.clone();
-                app.update(cx, |this, cx| this.open_image_zoom(target, cx));
-            }
+            open(target.clone(), window, cx)
         },
     )
     .tooltip(|window, cx| {
@@ -135,4 +132,13 @@ pub(crate) fn zoom_button(id: gpui::ElementId, target: ImageZoom) -> AnyElement 
         .build(window, cx)
     })
     .into_any_element()
+}
+
+/// Raise the modal on `target` from a place handed only a `Window` and an `App` — a corner button,
+/// or the markdown view's block toolbar. Reached through the window's root, as [`zoom_button`]
+/// explains.
+pub(crate) fn open(target: ImageZoom, window: &mut Window, cx: &mut gpui::App) {
+    if let Some(Some(app)) = window.root::<AppState>() {
+        app.update(cx, |this, cx| this.open_image_zoom(target, cx));
+    }
 }

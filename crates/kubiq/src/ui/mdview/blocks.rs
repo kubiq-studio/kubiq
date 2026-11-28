@@ -37,8 +37,9 @@ use super::inline::{self, Base};
 use super::prose::{LinkHandler, Prose};
 use super::search::{self, Find};
 use super::selection::Selection;
-use super::zoom::{self, Zoom, ZoomHandler};
+use super::zoom::{self, Action, BlockUi, BlockUiMap, TableWidth, Tool, ToolHandler, Zoom};
 use crate::theme::{self, Family, MdDensity, Role};
+use crate::ui::viewer::{diagram, markdown, scene, zoom_modal};
 
 /// The page's side margin, in em (§14.1's "min margin", 2–3em) — the same 2.5 the TextView
 /// preview's `theme::md_min_margin` holds.
@@ -97,8 +98,10 @@ pub struct Metrics {
     pub on_link: Option<LinkHandler>,
     /// The view's text selection, shared by every row (`selection.rs`).
     pub selection: Selection,
-    /// What a click on a code fence's or table's expand button does. `None` draws no button.
-    pub on_zoom: Option<ZoomHandler>,
+    /// What a click on a block toolbar's button does (`zoom.rs`). `None` draws no toolbar.
+    pub on_tool: Option<ToolHandler>,
+    /// What the reader set on each block from its toolbar, by source offset.
+    pub ui: BlockUiMap,
     /// The window's text system, carried so a row can shape text while it renders.
     ///
     /// A table's column widths are measured from the glyphs the cells actually draw, and [`row`]
@@ -236,7 +239,8 @@ impl Metrics {
             line_spacing: config.reading.line_spacing,
             on_link: None,
             selection: Selection::default(),
-            on_zoom: None,
+            on_tool: None,
+            ui: BlockUiMap::default(),
             text,
         }
     }
@@ -247,10 +251,57 @@ impl Metrics {
         self
     }
 
-    /// The same metrics, with expand buttons that answer a click.
-    pub fn with_zoom_handler(mut self, on_zoom: ZoomHandler) -> Metrics {
-        self.on_zoom = Some(on_zoom);
+    /// The same metrics, with block toolbars that answer a click and draw the blocks as `ui` says.
+    pub fn with_tools(mut self, on_tool: ToolHandler, ui: BlockUiMap) -> Metrics {
+        self.on_tool = Some(on_tool);
+        self.ui = ui;
         self
+    }
+
+    /// What the reader set on the block at source offset `at`.
+    fn block_ui(&self, at: usize) -> BlockUi {
+        self.ui.get(&at).copied().unwrap_or_default()
+    }
+
+    /// A toolbar button the view answers, or `None` when there is no toolbar.
+    fn tool(
+        &self,
+        at: usize,
+        action: Action,
+        id: &'static str,
+        icon: impl Into<Icon>,
+        tip: impl Into<SharedString>,
+    ) -> Option<Tool> {
+        let on_tool = self.on_tool.clone()?;
+        Some(Tool::new(id, icon, tip, move |window, cx| {
+            on_tool(at, action, window, cx)
+        }))
+    }
+
+    /// The Expand button, answered by the view.
+    fn expand_tool(&self, at: usize) -> Option<Tool> {
+        let on_tool = self.on_tool.clone()?;
+        Some(Tool::expand(move |window, cx| {
+            on_tool(at, Action::Expand, window, cx)
+        }))
+    }
+
+    /// The Source toggle. `showing` is set while the block shows its source; `rendered` names what
+    /// a click goes back to.
+    fn source_tool(&self, at: usize, showing: bool, rendered: &str) -> Option<Tool> {
+        let tip = if showing {
+            format!("Show {rendered}")
+        } else {
+            "Show source".to_string()
+        };
+        self.tool(
+            at,
+            Action::Source,
+            "md-tool-source",
+            IconName::FileText,
+            tip,
+        )
+        .map(|tool| tool.active(showing))
     }
 
     /// The same metrics, with links that answer a click.
@@ -434,9 +485,7 @@ fn content(block: &Block, m: &Metrics, src: &str, capped: bool) -> AnyElement {
     match &block.kind {
         BlockKind::Heading { level, .. } => heading(block, *level, m, capped),
         BlockKind::Paragraph => paragraph(block, m, capped),
-        BlockKind::Image { dest, alt, .. } => wide(m, capped)
-            .child(fences::image(dest, alt))
-            .into_any_element(),
+        BlockKind::Image { dest, alt, .. } => image(dest, alt, m, capped, at),
         BlockKind::List {
             ordered,
             start,
@@ -444,9 +493,21 @@ fn content(block: &Block, m: &Metrics, src: &str, capped: bool) -> AnyElement {
             items,
         } => list(*ordered, *start, *tight, items, m, src, capped),
         BlockKind::Code { language, body, .. } => {
-            match fences::fence(language.as_deref(), body, src) {
-                Some(picture) => wide(m, capped).child(picture).into_any_element(),
-                None => code(language.as_deref(), body, m, capped, at),
+            let diagram = fences::Format::of(language.as_deref()).is_some();
+            let showing_source = diagram && m.block_ui(at).source;
+            let picture = if showing_source {
+                None
+            } else {
+                fences::fence(language.as_deref(), body, src)
+            };
+            match picture {
+                Some(picture) => diagram_block(picture, m, capped, at),
+                None => {
+                    let toggle = diagram
+                        .then(|| m.source_tool(at, true, "diagram"))
+                        .flatten();
+                    code(language.as_deref(), body, m, capped, at, toggle)
+                }
             }
         }
         BlockKind::Quote { admonition, blocks } => quote(*admonition, blocks, m, src, capped),
@@ -454,7 +515,16 @@ fn content(block: &Block, m: &Metrics, src: &str, capped: bool) -> AnyElement {
             alignments,
             head,
             rows,
-        } => table(alignments, head, rows, m, capped, at),
+        } => {
+            let ui = m.block_ui(at);
+            if ui.source {
+                let source = zoom::source_of(src, block);
+                let toggle = m.source_tool(at, true, "table");
+                code(Some("markdown"), &source, m, capped, at, toggle)
+            } else {
+                table(alignments, head, rows, m, capped, at, ui.width)
+            }
+        }
         BlockKind::ThematicBreak => thematic_break(m, capped),
         BlockKind::FrontMatter { style, body } => front_matter_body(*style, body, m, capped),
         BlockKind::Html { body } => html(body, m, capped),
@@ -586,7 +656,17 @@ fn text(
 /// - `restrict_scroll_to_axis` keeps the page scrolling. Without it GPUI folds a vertical wheel
 ///   delta onto x for an x-only scroller, so a tick over a code fence would slide the code
 ///   sideways instead of moving the document: vertical stays the list's job.
-fn code(language: Option<&str>, body: &str, m: &Metrics, capped: bool, at: usize) -> AnyElement {
+///
+/// `toggle` is the Source toggle of a table or a diagram drawn as its source here; the toolbar
+/// carries it before Expand.
+fn code(
+    language: Option<&str>,
+    body: &str,
+    m: &Metrics,
+    capped: bool,
+    at: usize,
+    toggle: Option<Tool>,
+) -> AnyElement {
     let size = m.body * 0.9;
     let text = SharedString::from(body.trim_end_matches('\n').to_string());
     let key = (at, 0);
@@ -617,7 +697,7 @@ fn code(language: Option<&str>, body: &str, m: &Metrics, capped: bool, at: usize
             .into_any_element()
     });
 
-    zoom::expandable(
+    zoom::toolbar(
         wide(m, capped)
             .flex()
             .flex_col()
@@ -625,12 +705,68 @@ fn code(language: Option<&str>, body: &str, m: &Metrics, capped: bool, at: usize
             .border_1()
             .border_color(theme::border()),
         at,
-        m.on_zoom.as_ref(),
+        toggle.into_iter().chain(m.expand_tool(at)).collect(),
         label
             .into_iter()
             .chain([scroll.child(styled).into_any_element()]),
     )
     .into_any_element()
+}
+
+/// A diagram fence drawn as its picture, with its toolbar: Show source, then Copy image and Expand.
+///
+/// A drawn Mermaid diagram is an image, so Expand opens the picture zoom (pan, zoom, Copy image)
+/// and Copy image takes it directly. A scene is painted, not held as an image: its Expand opens
+/// the view's own dialog, and it has no Copy image. A diagram that has not drawn has neither.
+fn diagram_block(picture: fences::Picture, m: &Metrics, capped: bool, at: usize) -> AnyElement {
+    let mut tools: Vec<Tool> = m.source_tool(at, false, "diagram").into_iter().collect();
+    if m.on_tool.is_some() {
+        match (&picture.image, picture.format) {
+            (Some(image), _) => {
+                let copied = image.image.clone();
+                tools.push(Tool::new(
+                    "md-tool-copy",
+                    IconName::Copy,
+                    "Copy image",
+                    move |_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_image(&copied)),
+                ));
+                let target = image.clone();
+                tools.push(Tool::expand(move |window, cx| {
+                    zoom_modal::open(target.clone(), window, cx)
+                }));
+            }
+            (None, fences::Format::Excalidraw) => tools.extend(m.expand_tool(at)),
+            (None, fences::Format::Mermaid) => {}
+        }
+    }
+    zoom::toolbar(wide(m, capped), at, tools, [picture.element]).into_any_element()
+}
+
+/// A standalone image, with Copy image and Expand. Both read the picture GPUI already loaded for
+/// the block ([`markdown::loaded_image`]) at the click, and do nothing while it has not loaded.
+fn image(dest: &str, alt: &str, m: &Metrics, capped: bool, at: usize) -> AnyElement {
+    let mut tools = Vec::new();
+    if m.on_tool.is_some() {
+        let title = if alt.trim().is_empty() { "Image" } else { alt }.to_string();
+        let (url, name) = (dest.to_string(), title.clone());
+        tools.push(Tool::new(
+            "md-tool-copy",
+            IconName::Copy,
+            "Copy image",
+            move |_, cx| {
+                if let Some(picture) = markdown::loaded_image(&url, &name, cx) {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_image(&picture.image));
+                }
+            },
+        ));
+        let url = dest.to_string();
+        tools.push(Tool::expand(move |window, cx| {
+            if let Some(picture) = markdown::loaded_image(&url, &title, cx) {
+                zoom_modal::open(picture, window, cx);
+            }
+        }));
+    }
+    zoom::toolbar(wide(m, capped), at, tools, [fences::image(dest, alt)]).into_any_element()
 }
 
 /// A list. Nesting needs no special case: a nested list is a `List` block inside an item's
@@ -760,6 +896,7 @@ fn table(
     m: &Metrics,
     capped: bool,
     at: usize,
+    width: TableWidth,
 ) -> AnyElement {
     let columns = alignments
         .len()
@@ -768,17 +905,38 @@ fn table(
     if columns == 0 {
         return div().into_any_element();
     }
-    let grid = Grid::measure(m, head, rows, columns);
+    let grid = Grid::measure(m, head, rows, columns, width);
+    let tools = m
+        .tool(
+            at,
+            Action::Width,
+            "md-tool-width",
+            // Lucide's up-down chevrons on their side: the width.
+            Icon::new(IconName::ChevronsUpDown).rotate(gpui::radians(std::f32::consts::FRAC_PI_2)),
+            format!("Table width: {}", width.label()),
+        )
+        .into_iter()
+        .chain(m.source_tool(at, false, "table"))
+        .chain(m.expand_tool(at))
+        .collect();
 
-    zoom::expandable(
+    zoom::toolbar(
         wide(m, capped)
             .flex()
             .flex_col()
             .overflow_hidden()
             .border_1()
-            .border_color(theme::border()),
+            .border_color(theme::border())
+            // Fit content: the frame is as wide as the columns, up to the row, rather than the row.
+            .when_some(
+                grid.fixed.filter(|_| width == TableWidth::Fit),
+                |this, total| {
+                    this.w(px(total + 2.0))
+                        .when(!capped, |this| this.max_w_full())
+                },
+            ),
         at,
-        m.on_zoom.as_ref(),
+        tools,
         [
             // The scroll container sits inside the border, so the frame stays put and the grid
             // slides within it. Horizontal only, and axis-restricted, for the reasons [`code`]
@@ -899,11 +1057,21 @@ pub fn zoom_body(zoom: &Zoom, m: &Metrics, width: f32) -> AnyElement {
             alignments,
             head,
             rows,
+            width: mode,
         } => {
             let mut inner = m.clone();
             inner.breakout = width;
-            inner.on_zoom = None;
-            table(alignments, head, rows, &inner, false, ZOOM_AT)
+            inner.on_tool = None;
+            table(alignments, head, rows, &inner, false, ZOOM_AT, *mode)
+        }
+        // The scene again, capped at the dialog's width rather than the page's measure. Never
+        // blown up past its own size (`diagram::scale_to_measure`).
+        Zoom::Scene { source } => {
+            let page = diagram::current_measure();
+            diagram::publish_measure(Some(width));
+            let drawn = scene::render(source);
+            diagram::publish_measure(page);
+            div().p_3().child(drawn).into_any_element()
         }
     }
 }
@@ -938,14 +1106,50 @@ struct Grid {
 const SAMPLED_ROWS: usize = 32;
 
 impl Grid {
-    fn measure(m: &Metrics, head: &[Cell], rows: &[Vec<Cell>], columns: usize) -> Grid {
+    fn measure(
+        m: &Metrics,
+        head: &[Cell],
+        rows: &[Vec<Cell>],
+        columns: usize,
+        mode: TableWidth,
+    ) -> Grid {
         let wanted = wanted_widths(m, head, rows, columns);
+        if mode == TableWidth::Fit {
+            // Every column at the width its text wants, on one line; the frame scrolls the rest.
+            return Grid {
+                columns: wanted
+                    .iter()
+                    .map(|&width| Column {
+                        fraction: 0.0,
+                        width,
+                        wraps: false,
+                    })
+                    .collect(),
+                fixed: Some(wanted.iter().sum()),
+            };
+        }
         // A column never grows past the row: past that its text would have nowhere to go but over
         // its neighbour, so the column takes the row's width and wraps.
         // Less the frame's own border, which the scroll container sits inside.
         let available = (m.breakout - 2.0).max(1.0);
         let capped: Vec<f32> = wanted.iter().map(|w| w.min(available)).collect();
         let total: f32 = capped.iter().sum();
+
+        if total > available && mode == TableWidth::Constrained {
+            // Constrained: the columns share the row by weight however much they want, and every
+            // cell wraps inside its share. Nothing scrolls.
+            return Grid {
+                columns: column_weights(&capped)
+                    .into_iter()
+                    .map(|fraction| Column {
+                        fraction,
+                        width: 0.0,
+                        wraps: true,
+                    })
+                    .collect(),
+                fixed: None,
+            };
+        }
 
         if total <= available {
             // Every column gets at least what it wants, and the slack is shared by weight: a

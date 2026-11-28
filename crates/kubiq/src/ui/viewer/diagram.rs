@@ -80,10 +80,22 @@ fn surface(
 /// sites**: the same cache and the same background render the panel uses, so a document with
 /// several fences fills in as each of them lands.
 pub fn drawn(source: &str) -> AnyElement {
+    match drawn_bare(source) {
+        (picture, Some(target)) => {
+            super::diagram_frame(source, super::with_zoom_button(picture, target))
+        }
+        (other, None) => other,
+    }
+}
+
+/// [`drawn`] without the corner zoom button and the scroll frame: the picture alone, and what the
+/// zoom modal would show for it when it is drawn. For a caller that puts its own buttons on the
+/// block — the markdown view's toolbar (`ui/mdview/zoom.rs`).
+pub fn drawn_bare(source: &str) -> (AnyElement, Option<ImageZoom>) {
     match RESOLVED.with_borrow(|resolved| resolved.get(source).cloned()) {
         Some(entry) => draw(entry, source),
         // A fence the document did not resolve, which is the frame before it did.
-        None => super::note("\u{2026}", theme::text_faint()),
+        None => (super::note("\u{2026}", theme::text_faint()), None),
     }
 }
 
@@ -132,10 +144,12 @@ pub(crate) fn scale_to_measure(width: f32, height: f32, max: Option<f32>) -> (f3
 }
 
 /// One diagram, in whichever of its three states it is in. Used by a fence, which has no camera.
-fn draw(entry: DiagramEntry, source: &str) -> AnyElement {
+/// A drawn one comes back as the bare picture, with the record the zoom modal opens on; the
+/// caller adds the frame and the button.
+fn draw(entry: DiagramEntry, source: &str) -> (AnyElement, Option<ImageZoom>) {
     match entry {
         // A viewer whose picture has not arrived draws an empty body until it does.
-        DiagramEntry::Pending => super::note("Drawing\u{2026}", theme::text_faint()),
+        DiagramEntry::Pending => (super::note("Drawing\u{2026}", theme::text_faint()), None),
         // Drawn at the size the renderer measured — the SVG's own viewBox — scaled down to the
         // document's reading measure when it is wider than that (T-185): stretching a diagram
         // past its own size is still never done, only shrinking one down that overruns the
@@ -153,18 +167,14 @@ fn draw(entry: DiagramEntry, source: &str) -> AnyElement {
                 width: picture.width,
                 height: picture.height,
             };
-            super::diagram_frame(
-                source,
-                super::with_zoom_button(
-                    img(ImageSource::Image(picture.image))
-                        .flex_none()
-                        .w(px(width))
-                        .h(px(height)),
-                    target,
-                ),
-            )
+            let picture = img(ImageSource::Image(picture.image))
+                .flex_none()
+                .w(px(width))
+                .h(px(height))
+                .into_any_element();
+            (picture, Some(target))
         }
-        DiagramEntry::Failed(reason) => failed(&reason, source),
+        DiagramEntry::Failed(reason) => (failed(&reason, source), None),
     }
 }
 
