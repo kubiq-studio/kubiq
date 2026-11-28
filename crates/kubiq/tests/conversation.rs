@@ -3002,3 +3002,90 @@ fn the_periodic_relayout_is_asked_only_after_the_rows_changed() {
     );
     assert!(!scroll.take_force());
 }
+
+/// The Resume tab asks the host for the conversations on disk, folds the answer into the project,
+/// and a click on a row sends `ResumeHarnessSession` with the entry's own fields and closes the
+/// dialog.
+#[gpui::test]
+fn the_resume_tab_lists_history_and_resumes_one(cx: &mut TestAppContext) {
+    use kubiq_proto::history::{HistoryEntry, HistoryTrack};
+    let fixture = Fixture::open(cx);
+    cx.run_until_parked();
+    let _ = fixture.said();
+
+    fixture
+        .window
+        .update(cx, |_, window, cx| {
+            fixture.state.update(cx, |state, cx| {
+                state.open_new_agent(Default::default(), window, cx);
+                state.set_new_agent_tab(kubiq::state::new_agent::NewAgentTab::Resume, window, cx)
+            })
+        })
+        .expect("the window is open");
+    cx.run_until_parked();
+    assert!(
+        fixture.said().into_iter().any(|message| {
+            matches!(message, Message::ListHarnessHistory { project_id } if project_id == fixture.project)
+        }),
+        "entering the tab must ask for the history"
+    );
+    assert!(
+        fixture
+            .state
+            .read_with(cx, |state, cx| state.harness_history_shown(cx).is_none()),
+        "nothing is shown until the host answers"
+    );
+
+    let entry = HistoryEntry {
+        agent_type: "claude-code".to_string(),
+        harness_session_id: "sess-1".to_string(),
+        account: Some("work".to_string()),
+        rel_path: Some("crates".to_string()),
+        title: Some("Fix the bug".to_string()),
+        model: Some("opus".to_string()),
+        updated_at: Utc::now(),
+        context_tokens: Some(84_000),
+        context_window: Some(200_000),
+        kubiq: Some(HistoryTrack::default()),
+    };
+    fixture.host.send(
+        To::Everyone,
+        Message::HarnessHistory {
+            project_id: fixture.project,
+            entries: vec![entry],
+        },
+    );
+    cx.run_until_parked();
+    let shown = fixture
+        .state
+        .read_with(cx, |state, cx| state.harness_history_shown(cx))
+        .expect("the answer is folded in");
+    assert_eq!(shown.len(), 1);
+
+    let agent_id = fixture
+        .state
+        .update(cx, |state, cx| state.resume_harness_at(0, cx))
+        .expect("a resume answers the id it minted");
+    cx.run_until_parked();
+    assert!(fixture
+        .state
+        .read_with(cx, |state, _| state.new_agent_form().is_none()));
+    let sent = fixture.said().into_iter().any(|message| {
+        matches!(
+            message,
+            Message::ResumeHarnessSession {
+                agent_id: id,
+                agent_type,
+                account: Some(account),
+                harness_session_id,
+                rel_path: Some(rel_path),
+                ..
+            } if id == agent_id
+                && agent_type == "claude-code"
+                && account == "work"
+                && harness_session_id == "sess-1"
+                && rel_path == "crates"
+        )
+    });
+    assert!(sent, "the resume carries the entry's fields");
+}

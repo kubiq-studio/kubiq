@@ -722,7 +722,10 @@ impl AppState {
             return;
         };
         // A form narrowed to tags offers definitions only: there is no Harness tab to move to.
-        if form.tab == tab || (!form.tag_filter.is_empty() && tab == NewAgentTab::Harness) {
+        if form.tab == tab
+            || (!form.tag_filter.is_empty()
+                && matches!(tab, NewAgentTab::Harness | NewAgentTab::Resume))
+        {
             return;
         }
         let tag_filter = std::mem::take(&mut form.tag_filter);
@@ -760,7 +763,84 @@ impl AppState {
         self.set_new_agent_prompt("", window, cx);
         self.set_new_agent_description("", window, cx);
         self.close_new_agent_list(window, cx);
+        // The Resume tab lists what is on disk, so entering it asks the host, and its filter
+        // field takes the keyboard from the prompt field the tab hides.
+        if tab == NewAgentTab::Resume {
+            let search = self.picker_search.clone();
+            search.update(cx, |state, cx| {
+                state.set_value("", window, cx);
+                state.focus(window, cx);
+            });
+            self.request_harness_history(cx);
+        }
         cx.notify();
+    }
+
+    /// The project the New agent dialog is aimed at, the way a start resolves it: the Teams
+    /// override while this window still holds it, else the window's own project.
+    fn new_agent_target_project(&self, cx: &App) -> Option<ProjectId> {
+        self.new_agent_project
+            .filter(|id| self.projects.contains_key(id))
+            .or_else(|| self.project(cx))
+    }
+
+    /// Ask the host for the harness conversations kept on disk. The old list is dropped so the
+    /// tab says it is loading, which is also what the refresh control means.
+    pub fn request_harness_history(&mut self, cx: &mut Context<Self>) {
+        let Some(project_id) = self.new_agent_target_project(cx) else {
+            return;
+        };
+        if let Some(open) = self.projects.get_mut(&project_id) {
+            open.history = None;
+        }
+        self.bus.send(Message::ListHarnessHistory { project_id });
+        cx.notify();
+    }
+
+    /// What the Resume tab draws: the project's conversations on disk that match the filter field
+    /// (title, harness, model, account, session id), in the host's order. `None` while the host has
+    /// not answered. The rows and their click actions both read this one list, so a click means
+    /// the row under it.
+    pub fn harness_history_shown(
+        &self,
+        cx: &App,
+    ) -> Option<Vec<kubiq_proto::history::HistoryEntry>> {
+        let project_id = self.new_agent_target_project(cx)?;
+        let entries = self.projects.get(&project_id)?.history.as_ref()?;
+        let needle = self.picker_search.read(cx).value().trim().to_lowercase();
+        Some(
+            entries
+                .iter()
+                .filter(|entry| needle.is_empty() || history_matches(self, entry, &needle))
+                .cloned()
+                .collect(),
+        )
+    }
+
+    /// Resume the `index`th row of [`Self::harness_history_shown`]. The id is minted here, as a
+    /// start mints it, and the dialog closes with the chat aim kept: the host answers with the
+    /// same `ConversationStarted`, which opens the tab the aim names.
+    pub fn resume_harness_at(&mut self, index: usize, cx: &mut Context<Self>) -> Option<AgentId> {
+        let entry = self.harness_history_shown(cx)?.into_iter().nth(index)?;
+        let project_id = self.new_agent_target_project(cx)?;
+        if self.bus.is_pinned_unserved(project_id) {
+            self.show_remote_not_attached(cx);
+            return None;
+        }
+        let agent_id = AgentId::generate();
+        self.bus.send(Message::ResumeHarnessSession {
+            agent_id,
+            project_id,
+            session_id: self.session,
+            rel_path: entry.rel_path.clone(),
+            agent_type: entry.agent_type.clone(),
+            account: entry.account.clone(),
+            harness_session_id: entry.harness_session_id.clone(),
+        });
+        self.new_agent_project = None;
+        self.workbench.new_agent = None;
+        cx.notify();
+        Some(agent_id)
     }
 
     /// The Agents tab's `Customize`: draw the harness, model and effort the chosen definition
@@ -1462,6 +1542,31 @@ impl AppState {
         self.new_agent_project = project;
         self.open_new_agent(NewAgentOpen::default(), window, cx);
     }
+}
+
+/// Whether one history row matches the lowercase filter text, on the words the row shows.
+fn history_matches(
+    app: &AppState,
+    entry: &kubiq_proto::history::HistoryEntry,
+    needle: &str,
+) -> bool {
+    let harness = app
+        .workbench
+        .agent_types
+        .iter()
+        .find(|info| info.id == entry.agent_type)
+        .map_or(entry.agent_type.as_str(), |info| info.label.as_str());
+    [
+        entry.title.as_deref(),
+        entry.model.as_deref(),
+        entry.account.as_deref(),
+        entry.kubiq.as_ref().and_then(|it| it.summary.as_deref()),
+        Some(harness),
+        Some(entry.harness_session_id.as_str()),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|text| text.to_lowercase().contains(needle))
 }
 
 /// What an agent assigned to `task` is called: the task's key (`T-320`), else its title cut short

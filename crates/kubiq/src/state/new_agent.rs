@@ -34,17 +34,21 @@ pub enum NewAgentTab {
     /// A harness signed into an identity, and every question a bare start answers itself. No
     /// definition is on offer here: that is the other tab.
     Harness,
+    /// The harness conversations kept on disk, one row each. It starts nothing new: a click
+    /// resumes the conversation (`Message::ResumeHarnessSession`).
+    Resume,
 }
 
 impl NewAgentTab {
-    pub fn all() -> [NewAgentTab; 2] {
-        [NewAgentTab::Agents, NewAgentTab::Harness]
+    pub fn all() -> [NewAgentTab; 3] {
+        [NewAgentTab::Agents, NewAgentTab::Harness, NewAgentTab::Resume]
     }
 
     pub fn label(self) -> &'static str {
         match self {
             NewAgentTab::Agents => "Agents",
             NewAgentTab::Harness => "Harness",
+            NewAgentTab::Resume => "Resume conversation",
         }
     }
 }

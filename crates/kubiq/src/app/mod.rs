@@ -383,6 +383,10 @@ pub struct OpenProject {
     /// host last stated them — replaced whole by `UntrustedProjectSettings`, empty when all are
     /// trusted.
     pub untrusted: Vec<kubiq_proto::projects::UntrustedItem>,
+    /// The harness conversations kept on disk for this project, newest first, as the host last
+    /// listed them. `None` until `HarnessHistory` answers: the Resume tab of the New agent dialog
+    /// draws that as loading.
+    pub history: Option<Vec<kubiq_proto::history::HistoryEntry>>,
     /// The last real annotation count this window was told for a project file, by its
     /// project-relative path — `true` for at least one, `false` for none — kept after the
     /// annotation surface closes rather than only while `workbench.plan` names the document.
@@ -543,6 +547,7 @@ impl OpenProject {
             board: BoardState::default(),
             missions: HashMap::new(),
             untrusted: Vec::new(),
+            history: None,
             annotation_hints: HashMap::new(),
             mission_view: MissionView::default(),
             mission_history: HashMap::new(),
