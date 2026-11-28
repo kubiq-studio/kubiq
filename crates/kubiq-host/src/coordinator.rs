@@ -6116,31 +6116,39 @@ impl Coordinator {
             .work
             .lock()
             .live_agent_mut(pending.project_id, agent_id)
-            .map(|agent| (agent.title.clone(), agent.summary.clone(), agent.model.clone()));
+            .map(|agent| {
+                (
+                    agent.title.clone(),
+                    agent.summary.clone(),
+                    agent.model.clone(),
+                )
+            });
         let (live_title, live_summary, live_model) = live.unwrap_or_default();
         let title = live_title.or_else(|| row.as_ref().and_then(|row| row.title.clone()));
         let summary = live_summary.or_else(|| row.as_ref().and_then(|row| row.summary.clone()));
+        let chosen = pending.chosen_model.clone();
         let model = Some(live_model)
             .filter(|model| !model.is_empty())
-            .or_else(|| pending.chosen_model.clone().filter(|model| !model.is_empty()));
-        self.history.update(&pending.agent_type, &id, now_ms(), |track| {
-            track.account = pending.account.clone();
-            track.project_id = Some(pending.project_id);
-            track.cwd = pending.cwd.clone();
-            if title.is_some() {
-                track.title = title;
-            }
-            if model.is_some() {
-                track.model = model;
-            }
-            track.track.agent_id = Some(agent_id);
-            track.track.definition = pending.definition.clone();
-            if summary.is_some() {
-                track.track.summary = summary;
-            }
-            track.track.thinking = pending.chosen_thinking.clone();
-            track.track.mode = pending.chosen_mode.clone();
-        });
+            .or_else(|| chosen.filter(|model| !model.is_empty()));
+        self.history
+            .update(&pending.agent_type, &id, now_ms(), |track| {
+                track.account = pending.account.clone();
+                track.project_id = Some(pending.project_id);
+                track.cwd = pending.cwd.clone();
+                if title.is_some() {
+                    track.title = title;
+                }
+                if model.is_some() {
+                    track.model = model;
+                }
+                track.track.agent_id = Some(agent_id);
+                track.track.definition = pending.definition.clone();
+                if summary.is_some() {
+                    track.track.summary = summary;
+                }
+                track.track.thinking = pending.chosen_thinking.clone();
+                track.track.mode = pending.chosen_mode.clone();
+            });
     }
 
     /// Where the durable conversation rows live.
@@ -10783,6 +10791,67 @@ mod tests {
             !pending.fork,
             "a re-attach continues its session, never forks it"
         );
+
+        coordinator
+            .conversations
+            .remove(&agent_id)
+            .unwrap()
+            .stop(true);
+    }
+
+    /// A resume from the harness history starts the conversation with the harness's own session
+    /// id as the recipe's resume, in the project root, under the entry's account, and takes the
+    /// title, summary and mode Kubiq's track kept. The track row then names the new agent.
+    #[test]
+    fn a_harness_history_resume_sets_the_token_and_restores_the_track() {
+        let (mut coordinator, client) = test_coordinator();
+        let (agent_id, _seeded) = seed_live_conversation(&mut coordinator, &client, 0);
+        let held = tempfile::TempDir::new().unwrap();
+        let folder = held.path().canonicalize().unwrap();
+        let project_id = add_test_project(&mut coordinator, &folder);
+        coordinator.history.update("claude-code", "hs-9", 1, |row| {
+            row.title = Some("Kept title".to_string());
+            row.track.summary = Some("five words of summary".to_string());
+            row.track.mode = Some("plan".to_string());
+        });
+
+        // The seeded `Conversation` is still live, so the launch at the end is a no-op.
+        coordinator.resume_harness_session(
+            client.id(),
+            agent_id,
+            project_id,
+            SessionId::generate(),
+            None,
+            "claude-code".to_string(),
+            Some("work".to_string()),
+            "hs-9".to_string(),
+        );
+
+        let said = drain_all(&client);
+        assert!(
+            said.iter()
+                .any(|message| matches!(message, Message::ConversationStarted { .. })),
+            "the resumed conversation was registered: {said:?}"
+        );
+        let pending = &coordinator.pending_conversations[&agent_id];
+        assert_eq!(pending.resume.as_deref(), Some("hs-9"));
+        assert!(!pending.fork);
+        assert!(pending.redraw);
+        assert!(pending.named);
+        assert_eq!(pending.cwd, folder);
+        assert_eq!(pending.account.as_deref(), Some("work"));
+        assert_eq!(pending.chosen_mode.as_deref(), Some("plan"));
+        assert_eq!(pending.definition, None);
+        let title = coordinator
+            .work
+            .lock()
+            .live_agent_mut(project_id, agent_id)
+            .and_then(|agent| agent.title.clone());
+        assert_eq!(title.as_deref(), Some("Kept title"));
+        let row = coordinator.history.get("claude-code", "hs-9").unwrap();
+        assert_eq!(row.track.agent_id, Some(agent_id));
+        assert_eq!(row.account.as_deref(), Some("work"));
+        assert_eq!(row.cwd, folder);
 
         coordinator
             .conversations

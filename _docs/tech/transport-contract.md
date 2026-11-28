@@ -5,7 +5,7 @@ kind: tech
 status: draft
 summary: The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, browser, remote-tool, connector, repository, task-source, assist, notification, web asset, drone-mode and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant.
 read_when: you are adding, changing or removing a message, or wiring either half to the bus
-updated: 2026-11-14
+updated: 2026-11-28
 verified: 2026-11-10
 code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/drone_modes.rs]
 depends_on: [tech-architecture]
@@ -1627,6 +1627,9 @@ is what multiplexes several of them down one channel.
 | `SetConversationDebugDump` | UI → host | `agent_id`, `debug_dump` | `AgentChanged` |
 | `RenameConversation` | UI → host | `agent_id`, `name` | `AgentChanged` |
 | `ReviveConversation` | UI → host | `source`, `agent_id`, `project_id`, `session_id`, `remote` (`serde(default)`: the drone serving the project; `None` keeps the live recipe's binding) | `ConversationStarted` or `ConversationError` |
+| `ListHarnessHistory` | UI → host | `project_id` | `HarnessHistory` |
+| `ResumeHarnessSession` | UI → host | `agent_id`, `project_id`, `session_id`, `rel_path`, `agent_type`, `account`, `harness_session_id` | `ConversationStarted` or `ConversationError` |
+| `HarnessHistory` | host → UI | `project_id`, `entries` (`Vec<history::HistoryEntry>`, newest first) | — |
 | `ConversationStarted` | host → UI | `project_id`, `agent`, `session`, `accepts_input` | — |
 | `ConversationUpdate` | host → UI | `agent_id`, `seq`, `update` | — |
 | `ConversationEnded` | host → UI | `agent_id`, `stop_reason` | — |
@@ -1674,6 +1677,23 @@ session id, so the two share every turn up to that point and diverge from the ne
 source is untouched — not stopped, not unloaded, not modified. Nothing about the fork is
 harness-specific, because copying a directory is something the filesystem does; that is what one
 message rather than two buys.
+
+**`ListHarnessHistory` reads the harnesses' own stores, and `ResumeHarnessSession` continues one
+of their conversations.** Here "session" is the library's sense: a resumable harness conversation.
+The host answers the list on a one-off thread, because the stores are many files and an ACP harness
+may start its agent to answer. It asks `Harness::list_sessions` of every available harness that
+converses. It asks for the user's own home, and for each account's home that exists
+(`<config root>/harness-homes/<account>/<harness>`, `D194`). The cwd is the project root. The host
+drops duplicates by harness and harness session id, sorts newest first, and keeps at most 200
+entries. A drone-served project gets an empty list. Each entry joins Kubiq's own track,
+`<config root>/harness-history.json` (`crates/kubiq-host/src/history.rs`). When a row exists, the
+entry carries it as `kubiq`, takes Kubiq's title, and takes Kubiq's model when the harness states
+none. The list holds only sessions that the harness store still holds.
+`ResumeHarnessSession` is a `StartConversation` with no definition and no picks. The track's
+thinking level and mode are the only picks it restores. The host then sets the recipe's resume to
+`harness_session_id` and launches as a revive does. The cwd is the project root plus `rel_path`, and
+the account selects the config home, so the harness finds its own store. An ACP harness loads the
+session with `session/load`.
 
 **`SetConversationPersistent` is not a `SetAgentConfig`.** That message carries the harness's own
 config options under ids the harness advertised, and the host forwards them without knowing what

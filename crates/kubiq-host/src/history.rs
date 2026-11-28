@@ -142,7 +142,9 @@ impl HistoryTracks {
     pub fn get(&self, agent_type: &str, harness_session_id: &str) -> Option<TrackRow> {
         self.lock()
             .iter()
-            .find(|row| row.agent_type == agent_type && row.harness_session_id == harness_session_id)
+            .find(|row| {
+                row.agent_type == agent_type && row.harness_session_id == harness_session_id
+            })
             .cloned()
     }
 
@@ -159,9 +161,9 @@ impl HistoryTracks {
             return;
         }
         let mut rows = self.lock();
-        let at = rows
-            .iter()
-            .position(|row| row.agent_type == agent_type && row.harness_session_id == harness_session_id);
+        let at = rows.iter().position(|row| {
+            row.agent_type == agent_type && row.harness_session_id == harness_session_id
+        });
         let mut row = match at {
             Some(at) => rows.remove(at),
             None => TrackRow::new(agent_type, harness_session_id),
@@ -193,7 +195,9 @@ impl HistoryTracks {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<TrackRow>> {
-        self.rows.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.rows
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -272,7 +276,8 @@ pub fn join(
         .into_iter()
         .filter_map(|(agent_type, account, session)| {
             let rel = session.cwd.strip_prefix(root).ok()?;
-            let rel_path = (!rel.as_os_str().is_empty()).then(|| rel.to_string_lossy().into_owned());
+            let rel_path =
+                (!rel.as_os_str().is_empty()).then(|| rel.to_string_lossy().into_owned());
             let mut entry = HistoryEntry {
                 agent_type,
                 harness_session_id: session.id,
@@ -297,9 +302,10 @@ pub fn join(
             Some(entry)
         })
         .collect();
-    entries.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    entries.sort_by_key(|entry| std::cmp::Reverse(entry.updated_at));
     let mut seen = HashSet::new();
-    entries.retain(|entry| seen.insert((entry.agent_type.clone(), entry.harness_session_id.clone())));
+    entries
+        .retain(|entry| seen.insert((entry.agent_type.clone(), entry.harness_session_id.clone())));
     entries.truncate(LIST_CAP);
     entries
 }
@@ -329,9 +335,17 @@ mod tests {
         row.track.summary = Some("five words".to_string());
         let found = vec![
             ("claude-code".to_string(), None, session("a", root, 1_000)),
-            ("claude-code".to_string(), Some("work".to_string()), session("b", &root.join("sub/dir"), 3_000)),
+            (
+                "claude-code".to_string(),
+                Some("work".to_string()),
+                session("b", &root.join("sub/dir"), 3_000),
+            ),
             ("claude-code".to_string(), None, session("b", root, 2_000)),
-            ("codex".to_string(), None, session("c", Path::new("/elsewhere"), 4_000)),
+            (
+                "codex".to_string(),
+                None,
+                session("c", Path::new("/elsewhere"), 4_000),
+            ),
         ];
         let entries = join(found, root, &[row]);
         assert_eq!(entries.len(), 2);
@@ -342,7 +356,10 @@ mod tests {
         assert_eq!(entries[0].model.as_deref(), Some("opus"));
         assert_eq!(entries[0].updated_at.timestamp_millis(), 3_000);
         assert_eq!(
-            entries[0].kubiq.as_ref().and_then(|track| track.summary.as_deref()),
+            entries[0]
+                .kubiq
+                .as_ref()
+                .and_then(|track| track.summary.as_deref()),
             Some("five words")
         );
         assert_eq!(entries[1].harness_session_id, "a");
@@ -355,9 +372,15 @@ mod tests {
     fn the_track_survives_a_reopen_and_moves_a_corrupt_file_aside() {
         let dir = tempfile::tempdir().unwrap();
         let tracks = HistoryTracks::open(dir.path());
-        tracks.update("codex", "s1", 5, |row| row.title = Some("first".to_string()));
-        tracks.update("codex", "s1", 6, |row| row.track.mode = Some("auto".to_string()));
-        tracks.update("codex", "", 7, |row| row.title = Some("ignored".to_string()));
+        tracks.update("codex", "s1", 5, |row| {
+            row.title = Some("first".to_string())
+        });
+        tracks.update("codex", "s1", 6, |row| {
+            row.track.mode = Some("auto".to_string())
+        });
+        tracks.update("codex", "", 7, |row| {
+            row.title = Some("ignored".to_string())
+        });
         let reopened = HistoryTracks::open(dir.path());
         let row = reopened.get("codex", "s1").unwrap();
         assert_eq!(row.title.as_deref(), Some("first"));

@@ -115,6 +115,7 @@ Four traits in `store/mod.rs`, and two concrete types beside them:
 | `FileHarnessCache` (`store/harness.rs`) | A *cache*, not a catalogue: missing, corrupt or too-new loads as empty and the next probe rewrites it |
 | `browser_history` (`store/browser_history.rs`) | A project's browsing history at `local/browser-history.json`, behind the worker in `browser.rs`: a file that will not parse is preserved aside, one from a newer Kubiq is read as empty and never overwritten |
 | `Usage` (`store/usage.rs`) | A database, because it accumulates and is unbounded — `D78` |
+| `HistoryTracks` (`history.rs`) | Kubiq's track of the harness conversations it ran, at `<config root>/harness-history.json`, keyed by harness and harness session id. Not collected when a conversation ends. A file that will not parse is preserved aside. One from a newer Kubiq is read and never overwritten |
 
 `StoreError` has four shapes, and the distinctions are load-bearing: `Io`, `Parse { preserved_as }`
 (the file has already been moved aside), `UnknownVersion { found, supported }` (**not** corruption —
