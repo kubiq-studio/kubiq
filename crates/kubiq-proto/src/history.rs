@@ -64,4 +64,13 @@ pub struct HistoryTrack {
     pub thinking: Option<String>,
     #[serde(default)]
     pub mode: Option<String>,
+    /// The MCP servers, skills and sandbox policies the conversation ran with, as
+    /// [`crate::messages::Message::StartConversation`] names them. A resume launches with them
+    /// again.
+    #[serde(default)]
+    pub mcps: Vec<String>,
+    #[serde(default)]
+    pub skills: Vec<String>,
+    #[serde(default)]
+    pub policies: Vec<String>,
 }
