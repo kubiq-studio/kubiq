@@ -165,9 +165,14 @@ one is the editor's own act and nothing else in Kubiq can perform it.
 `Edit` and `Interactive`. `bridge::web_app(Mermaid)` is the Excalidraw app id, so one origin, one
 bundle and one chrome page serve both. `bridge::web_format(Mermaid)` is `"mermaid"`, and
 `ToWeb::Open` carries it as `format`. A session with a format is read-only (`WebPanelSession::
-read_only()`). The page sends no `Dirty`, `Changed` or `Save` frame and draws no Save button. The
-interface drops any such frame. The drain loop sends `ToWeb::Reload` when the buffer differs from
-`WebPanelSession::shown`. A parse error shows a notice over the canvas. `D245` gives the reason.
+read_only()`). The page sends no `Dirty`, `Changed` or `Save` frame. It draws no Save button
+until an `Open` frame arrives, and none at all in the read-only mode. The interface drops any such
+frame. A read-only session needs only a buffer, not a savable one. `ensure_web_session` closes a
+session whose app or format no longer matches the tab's viewer, so a session never serves the other
+mode. The drain loop sends `ToWeb::Reload` only while the tab is in `Interactive`, when the buffer's
+rope differs from `WebPanelSession::shown`. A parse error shows a notice over the canvas. A canvas
+that holds the image of an unsupported family is mounted again before the next conversion, because
+Excalidraw's API cannot remove a file. `D245` gives the reason.
 
 ## A `New Excalidraw` row on the explorer, and `New draw.io` beside it
 

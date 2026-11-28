@@ -536,8 +536,9 @@ converts the source into Excalidraw elements with the converter of the vendor bu
 without roughness and in the Normal font, in the theme of the Excalidraw setting. A dragged node
 keeps its arrows bound. Interactive is never the default position, and no other viewer offers it.
 It reads the buffer and never writes it. The panel has no Save button and the dirty dot never
-lights. The interface checks the buffer every 250 ms and converts it again when it differs from the
-text last sent, after an edit in Split or a reload from disk. The positions reset on each conversion
+lights. A truncated or unversioned file still opens in Interactive. While the tab is in
+Interactive, the interface checks the buffer every 250 ms and converts it again when it differs from
+the text last sent, after an edit in Split or a reload from disk. The positions reset on each conversion
 (`G486`). A source that does not convert clears the canvas and shows "The Mermaid source could not
 be converted." with the converter's error. A family the converter cannot take apart draws as one
 image that does not drag. A Mermaid fence in a Markdown view has no Interactive mode (`G489`).

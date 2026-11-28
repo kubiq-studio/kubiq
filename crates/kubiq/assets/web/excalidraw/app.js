@@ -167,12 +167,20 @@
     // `"mermaid"` once an `open` frame says the document is Mermaid source; the page is then
     // read-only. `null` is the editing mode.
     var format = null;
+    // Whether an `open` frame has arrived. Until it has, the format is unknown, so no Save
+    // button is drawn: it would flash in the read-only mode.
+    var opened = false;
     // Bumped on each Mermaid conversion, so a slow one that lands after a newer one is dropped.
     var generation = 0;
+    // The component's React key. Bumped to mount a fresh canvas — see `freshCanvas`.
+    var epoch = 0;
+    // Whether the canvas holds files a Mermaid conversion added.
+    var holdsFiles = false;
 
     function draw() {
       root.render(
         React.createElement(Excal.Excalidraw, {
+          key: epoch,
           theme: theme,
           excalidrawAPI: function (value) {
             api = value;
@@ -180,9 +188,10 @@
           onChange: changed,
           // The panel's own header is above this page, not in it, so the one action that has to
           // be reachable from inside the drawing gets a button of its own beside the toolbar.
-          // The Mermaid mode saves nothing, so it has no button.
+          // The Mermaid mode saves nothing, so it has no button, and neither has a page that
+          // does not yet know its mode.
           renderTopRightUI: function () {
-            if (format) return null;
+            if (!opened || format) return null;
             return React.createElement(
               "button",
               {
@@ -274,12 +283,40 @@
       return out;
     }
 
+    /// Run `then` on a canvas that holds no files. Excalidraw's API can add a file but never
+    /// remove one, so the image of each unsupported diagram would pile up across reloads. A
+    /// canvas that holds any is mounted afresh under a new key, and `then` waits for its API.
+    /// A call that arrives while a remount is still under way waits for the same API.
+    function freshCanvas(then) {
+      if (holdsFiles) {
+        holdsFiles = false;
+        epoch += 1;
+        api = null;
+        draw();
+      }
+      (function wait() {
+        if (!api) {
+          setTimeout(wait, 50);
+          return;
+        }
+        then();
+      })();
+    }
+
+    /// An empty canvas with a message over it.
+    function showProblem(mine, message) {
+      freshCanvas(function () {
+        if (mine !== generation) return;
+        api.updateScene({ elements: [] });
+        notice(message);
+      });
+    }
+
     function loadMermaid(text) {
       var mine = ++generation;
       var source = text || "";
       if (!source.trim()) {
-        api.updateScene({ elements: [] });
-        notice("The Mermaid file is empty.");
+        showProblem(mine, "The Mermaid file is empty.");
         return;
       }
       import("@excalidraw/mermaid-to-excalidraw")
@@ -299,22 +336,26 @@
           if (mine !== generation) return;
           var skeleton = (result.elements || []).map(plainSkeleton);
           var elements = Excal.convertToExcalidrawElements(skeleton, { regenerateIds: true });
-          notice(null);
-          api.updateScene({
-            elements: elements,
-            appState: { currentItemRoughness: 0, currentItemFontFamily: plainFont() },
+          freshCanvas(function () {
+            if (mine !== generation) return;
+            notice(null);
+            api.updateScene({
+              elements: elements,
+              appState: { currentItemRoughness: 0, currentItemFontFamily: plainFont() },
+            });
+            // A diagram family the converter cannot take apart comes back as one image element
+            // and its file: drawn, but not draggable piece by piece.
+            if (result.files && Object.keys(result.files).length) {
+              api.addFiles(Object.values(result.files));
+              holdsFiles = true;
+            }
+            api.scrollToContent(elements, { fitToContent: true });
           });
-          // A diagram family the converter cannot take apart comes back as one image element and
-          // its file: drawn, but not draggable piece by piece.
-          if (result.files && Object.keys(result.files).length) {
-            api.addFiles(Object.values(result.files));
-          }
-          api.scrollToContent(elements, { fitToContent: true });
         })
         .catch(function (err) {
           if (mine !== generation) return;
-          api.updateScene({ elements: [] });
-          notice(
+          showProblem(
+            mine,
             "The Mermaid source could not be converted.\n\n" +
               (err && err.message ? err.message : String(err)),
           );
@@ -361,6 +402,7 @@
           // The format is settled here, before the first draw, so the Save button never shows
           // in the read-only mode.
           format = frame.format === "mermaid" ? "mermaid" : null;
+          opened = true;
           if (frame.palette) theme = frame.palette === "dark" ? "dark" : "light";
           draw();
           load(frame.document);

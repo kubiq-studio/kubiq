@@ -107,10 +107,10 @@ impl AppState {
     /// Being editable is a property of the file — a document of a bundle-backed viewer kind whose
     /// buffer is whole and carries a version — and being *available* is a property of the bundle,
     /// which is a separate question the header asks
-    /// [`crate::state::web_panel::BundleState::unavailable`].
+    /// [`crate::state::web_panel::BundleState::unavailable`]. A read-only format needs only a
+    /// buffer to read: see [`web_hostable`].
     pub fn web_editable(&self, key: &str, cx: &gpui::App) -> bool {
-        self.web_doc(key, cx)
-            .is_some_and(|file| bridge::web_app(file.viewer).is_some() && file.savable())
+        self.web_doc(key, cx).is_some_and(web_hostable)
     }
 
     /// Every tab this window is drawing in the `Editor` layout, made to have a live session and
@@ -134,7 +134,7 @@ impl AppState {
                     .open
                     .iter()
                     .chain(open.kb.docs.iter())
-                    .filter(|file| file.layout.hosts_web() && file.savable())
+                    .filter(|file| file.layout.hosts_web() && web_hostable(file))
                     .map(|file| file.key())
                     .collect()
             })
@@ -150,16 +150,27 @@ impl AppState {
     ///
     /// Idempotent in both directions — a tab that already has a session is left alone, and asking
     /// for a bundle already in flight joins that fetch rather than starting a second.
+    ///
+    /// A session opened for another viewer is closed first. A tab can change viewer under its
+    /// session (`AppState::set_viewer_kind`), and an editing session must never serve a read-only
+    /// view, nor the reverse.
     fn ensure_web_session(&mut self, key: &str, cx: &mut Context<Self>) {
-        if self.web_panels.sessions.contains_key(key) || !self.web_editable(key, cx) {
+        if !self.web_editable(key, cx) {
             return;
         }
-        let Some(app) = self
+        let Some((app, format)) = self
             .web_doc(key, cx)
-            .and_then(|file| bridge::web_app(file.viewer))
+            .and_then(|file| Some((bridge::web_app(file.viewer)?, bridge::web_format(file.viewer))))
         else {
             return;
         };
+        if let Some(session) = self.web_panels.sessions.get(key) {
+            if session.app == app && session.format == format {
+                return;
+            }
+            tracing::info!("web panel: {key} changed viewer; its session closes");
+            self.close_web_session(key);
+        }
 
         match self.web_panels.bundle(app) {
             BundleState::Ready { .. } => self.open_web_session(key, app, cx),
@@ -433,14 +444,22 @@ impl AppState {
 
     /// The buffer of a ready read-only session, when it differs from what the session was last
     /// sent. `None` for a session that edits: its chrome owns the document, not the buffer.
+    ///
+    /// Asked only while the tab is in `Interactive`: a hidden session catches up when it is shown
+    /// again. The comparison reads the buffer's rope in place, so a buffer that has not moved
+    /// costs no copy.
     fn web_reload(&self, key: &str, cx: &gpui::App) -> Option<String> {
         let session = self
             .web_panels
             .sessions
             .get(key)
             .filter(|session| session.ready && session.read_only())?;
-        let document = self.web_doc(key, cx)?.buffer()?.read(cx).value();
-        (session.shown.as_deref() != Some(document.as_ref())).then(|| document.to_string())
+        let file = self
+            .web_doc(key, cx)
+            .filter(|file| file.layout == crate::state::editor::ViewLayout::Interactive)?;
+        let text = file.buffer()?.read(cx).text();
+        let same = session.shown.as_deref().is_some_and(|shown| *text == shown);
+        (!same).then(|| text.to_string())
     }
 
     /// One decoded frame. Answers whether the window needs redrawing.
@@ -638,6 +657,17 @@ impl AppState {
                 self.save_file(&key, window, cx);
             }
         }
+    }
+}
+
+/// Whether a web panel can be opened over this file. An editing tenant writes the buffer back, so
+/// it needs a whole, versioned buffer (`OpenFile::savable`). A read-only format only reads it, so
+/// any buffer will do — a truncated or unversioned Mermaid file still draws.
+fn web_hostable(file: &crate::state::OpenFile) -> bool {
+    match bridge::web_app(file.viewer) {
+        None => false,
+        Some(_) if bridge::web_format(file.viewer).is_some() => file.buffer().is_some(),
+        Some(_) => file.savable(),
     }
 }
 
