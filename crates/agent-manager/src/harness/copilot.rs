@@ -296,6 +296,30 @@ impl Harness for Copilot {
             .collect()
     }
 
+    /// Every `<home>/session-state/<id>/` run in `cwd` or below, read by [`read_session_dir`],
+    /// newest first. The home is `config_home`, else `$COPILOT_HOME`, else `~/.copilot`.
+    fn list_sessions(
+        &self,
+        config_home: Option<&Path>,
+        cwd: &Path,
+    ) -> Result<Vec<crate::history::HarnessSession>> {
+        let Some(home) = config_home
+            .map(Path::to_path_buf)
+            .or_else(|| super::env_dir_or_home("COPILOT_HOME", ".copilot"))
+        else {
+            return Ok(Vec::new());
+        };
+        let mut found: Vec<_> = std::fs::read_dir(home.join("session-state"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().is_dir())
+            .filter_map(|e| read_session_dir(&e.path(), cwd))
+            .collect();
+        found.sort_by_key(|s| std::cmp::Reverse(s.updated_at_ms));
+        Ok(found)
+    }
+
     /// A run against the account's shared `COPILOT_HOME` (`D194`), whose `config.json` holds the
     /// login and the user's settings together — so nothing here writes it, and nothing per-run
     /// lands in `home`:
@@ -381,6 +405,120 @@ impl Harness for Copilot {
             provisioned.model.as_deref(),
         )?))
     }
+}
+
+/// The top-level `key: value` pairs of a `workspace.yaml`. A value may be quoted, or a `|` or `>`
+/// block, whose indented lines join with spaces. Nested keys and comments are ignored.
+fn parse_workspace_yaml(text: &str) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
+        if line.starts_with([' ', '\t', '#']) {
+            continue;
+        }
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let mut value = value.trim().to_string();
+        if value.starts_with(['|', '>']) {
+            value.clear();
+            while let Some(next) = lines.peek() {
+                if !next.starts_with([' ', '\t']) && !next.trim().is_empty() {
+                    break;
+                }
+                value.push(' ');
+                value.push_str(next.trim());
+                lines.next();
+            }
+        } else if value.len() >= 2
+            && (value.starts_with('"') && value.ends_with('"')
+                || value.starts_with('\'') && value.ends_with('\''))
+        {
+            value = value[1..value.len() - 1].to_string();
+        }
+        map.insert(key.trim().to_string(), value.trim().to_string());
+    }
+    map
+}
+
+/// One `session-state/<id>/` directory as a [`crate::history::HarnessSession`]. `None` when the
+/// session has no cwd, or its cwd is not `cwd` or below. A line of `events.jsonl` that is not
+/// JSON is skipped.
+///
+/// - `cwd`: `workspace.yaml` `cwd`, else `session.start` `data.context.cwd`.
+/// - `id`: `workspace.yaml` `id`, else the directory name.
+/// - `title`: `workspace.yaml` `name`, else `summary`, else the first `user.message` `data.content`.
+/// - `model`: the last `session.model_change` `data.newModel`, else `session.start`
+///   `data.selectedModel`, else `session.shutdown` `data.currentModel`.
+/// - `updated_at_ms`: `workspace.yaml` `updated_at`, else the mtime of `events.jsonl`.
+///
+/// The store states no context size per turn, so `context_tokens` and `context_window` stay `None`.
+fn read_session_dir(dir: &Path, cwd: &Path) -> Option<crate::history::HarnessSession> {
+    use std::io::BufRead;
+    let yaml = std::fs::read_to_string(dir.join("workspace.yaml"))
+        .map(|t| parse_workspace_yaml(&t))
+        .unwrap_or_default();
+    let events = dir.join("events.jsonl");
+    let mut session_cwd = yaml.get("cwd").filter(|c| !c.is_empty()).map(PathBuf::from);
+    let mut start_model = None::<String>;
+    let mut change_model = None::<String>;
+    let mut end_model = None::<String>;
+    let mut prompt = None::<String>;
+    if let Ok(file) = std::fs::File::open(&events) {
+        for line in std::io::BufReader::new(file).lines() {
+            let Ok(line) = line else { break };
+            let Ok(event) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            let text = |p: &str| event.pointer(p).and_then(Value::as_str).map(str::to_string);
+            match event.get("type").and_then(Value::as_str) {
+                Some("session.start") => {
+                    if session_cwd.is_none() {
+                        session_cwd = text("/data/context/cwd").map(PathBuf::from);
+                    }
+                    start_model = text("/data/selectedModel");
+                }
+                Some("session.model_change") => {
+                    change_model = text("/data/newModel").or(change_model);
+                }
+                Some("session.shutdown") => end_model = text("/data/currentModel"),
+                Some("user.message") if prompt.is_none() => {
+                    prompt = text("/data/content")
+                        .map(|c| crate::history::one_line(&c, 120))
+                        .filter(|c| !c.is_empty());
+                }
+                _ => {}
+            }
+        }
+    }
+    let session_cwd = session_cwd?;
+    if !session_cwd.starts_with(cwd) {
+        return None;
+    }
+    let id = yaml
+        .get("id")
+        .filter(|i| !i.is_empty())
+        .cloned()
+        .or_else(|| dir.file_name().map(|n| n.to_string_lossy().into_owned()))?;
+    let title = ["name", "summary"]
+        .iter()
+        .filter_map(|k| yaml.get(*k))
+        .map(|t| crate::history::one_line(t, 120))
+        .find(|t| !t.is_empty())
+        .or(prompt);
+    let updated_at_ms = yaml
+        .get("updated_at")
+        .and_then(|t| crate::history::parse_rfc3339_ms(t))
+        .unwrap_or_else(|| crate::history::mtime_ms(&events));
+    Some(crate::history::HarnessSession {
+        id,
+        cwd: session_cwd,
+        title,
+        model: change_model.or(start_model).or(end_model),
+        updated_at_ms,
+        context_tokens: None,
+        context_window: None,
+    })
 }
 
 /// Render one [`McpServer`] into the JSON shape `mcp-config.json`'s
@@ -987,6 +1125,54 @@ mod tests {
         assert!(!skills.join(".am-stage").exists());
         assert!(!skills.join(".am-old").exists());
         assert!(!scratch.path().join("skills").exists());
+    }
+
+    #[test]
+    fn list_sessions_reads_session_state_below_the_cwd() {
+        let home = tempfile::TempDir::new().unwrap();
+        let state = home.path().join("session-state");
+        let put = |id: &str, name: &str, text: &str| {
+            let d = state.join(id);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join(name), text).unwrap();
+        };
+        put(
+            "s1",
+            "workspace.yaml",
+            "id: s1\ncwd: /w/proj/sub\nsummary: |\n  Fix the\n  bug\ncreated_at: 2026-01-01T00:00:00.000Z\nupdated_at: 1970-01-01T00:00:02.000Z\n",
+        );
+        put(
+            "s1",
+            "events.jsonl",
+            concat!(
+                "{\"type\":\"session.start\",\"data\":{\"selectedModel\":\"gpt-a\"}}\n",
+                "garbage\n",
+                "{\"type\":\"session.model_change\",\"data\":{\"newModel\":\"gpt-b\"}}\n",
+            ),
+        );
+        // No workspace.yaml: cwd and prompt come from the events.
+        put(
+            "s2",
+            "events.jsonl",
+            concat!(
+                "{\"type\":\"session.start\",\"data\":{\"context\":{\"cwd\":\"/w/proj\"}}}\n",
+                "{\"type\":\"user.message\",\"data\":{\"content\":\"hello\\nthere\"}}\n",
+            ),
+        );
+        put("s3", "workspace.yaml", "id: s3\ncwd: /elsewhere\n");
+
+        let got = Copilot::new()
+            .list_sessions(Some(home.path()), Path::new("/w/proj"))
+            .unwrap();
+        assert_eq!(got.len(), 2);
+        let s1 = got.iter().find(|s| s.id == "s1").unwrap();
+        assert_eq!(s1.title.as_deref(), Some("Fix the bug"));
+        assert_eq!(s1.model.as_deref(), Some("gpt-b"));
+        assert_eq!(s1.updated_at_ms, 2000);
+        let s2 = got.iter().find(|s| s.id == "s2").unwrap();
+        assert_eq!(s2.title.as_deref(), Some("hello there"));
+        assert_eq!(s2.cwd, PathBuf::from("/w/proj"));
+        assert!(got[0].updated_at_ms >= got[1].updated_at_ms);
     }
 
     #[test]

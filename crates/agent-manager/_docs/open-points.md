@@ -204,3 +204,19 @@ edit's ask (or absence of one) plus the `result`'s `permission_denials`. If `upd
 turns out to be ignored, stop offering `AllowAlways` rather than offer one that only allows once.
 For the interrupt, run one live turn that starts a long tool call, write the interrupt, and record
 the latency and the `result` line.
+
+## 12. Session listing for opencode and Copilot — formats unconfirmed
+
+`Harness::list_sessions` for opencode and Copilot CLI reads stores whose shape comes from
+third-party write-ups, not from a binary or the upstream source.
+
+- **opencode.** The JSON store keys, the `opencode session list --format json` flags and row keys,
+  and whether the command lists every project are unconfirmed. Newer builds keep sessions in SQLite
+  (`opencode.db`), which the library does not read. On those builds the listing depends on the
+  command.
+- **Copilot.** The `workspace.yaml` keys and the `events.jsonl` event and field names for the model
+  and the first prompt are unconfirmed.
+
+**What to check / do next.** Run each harness once, then compare a real session directory and the
+command output with [`harness/opencode.md`](./harness/opencode.md) and
+[`harness/copilot.md`](./harness/copilot.md) §"Listing past sessions".

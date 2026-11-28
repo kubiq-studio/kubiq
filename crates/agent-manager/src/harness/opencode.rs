@@ -159,6 +159,33 @@ impl Harness for Opencode {
         .collect()
     }
 
+    /// The sessions of the data home (`config_home`, else `$XDG_DATA_HOME`, else
+    /// `~/.local/share`) run in `cwd` or below, newest first. The legacy JSON store is read by
+    /// [`read_store`]. `opencode session list --format json` adds what the files do not hold,
+    /// read by [`parse_cli_list`]. A missing binary or a failing command is not an error.
+    fn list_sessions(
+        &self,
+        config_home: Option<&Path>,
+        cwd: &Path,
+    ) -> Result<Vec<crate::history::HarnessSession>> {
+        let Some(data) = config_home
+            .map(Path::to_path_buf)
+            .or_else(|| super::env_dir_or_home("XDG_DATA_HOME", ".local/share"))
+        else {
+            return Ok(Vec::new());
+        };
+        let mut found = read_store(&data.join("opencode").join("storage"), cwd);
+        if let Some(json) = run_session_list(config_home, cwd) {
+            for session in parse_cli_list(&json, cwd) {
+                if !found.iter().any(|s| s.id == session.id) {
+                    found.push(session);
+                }
+            }
+        }
+        found.sort_by_key(|s| std::cmp::Reverse(s.updated_at_ms));
+        Ok(found)
+    }
+
     /// A run against the account's shared data home (`D194`): `XDG_DATA_HOME=<home>`, where
     /// opencode keeps `opencode/auth.json` and its session store and refreshes the login itself.
     /// Nothing per-run is written into `home`; `opencode.json` (MCP, instructions, permissions),
@@ -210,6 +237,170 @@ impl Harness for Opencode {
             provisioned.model.as_deref(),
         )?))
     }
+}
+
+/// Read the JSON file store `<storage>/session/<projectID>/<id>.json`. A session counts when it
+/// has no `parentID` and its `directory` is `cwd` or below. A file that is not JSON is skipped.
+///
+/// - `title` is `title`, `updated_at_ms` is `time.updated`.
+/// - `model`, `context_tokens`: the last assistant message in `<storage>/message/<id>/*.json`
+///   (by `time.created`), its `modelID` and the sum of `tokens.input`, `output`, `reasoning`,
+///   `cache.read` and `cache.write`.
+fn read_store(storage: &Path, cwd: &Path) -> Vec<crate::history::HarnessSession> {
+    let mut out = Vec::new();
+    for entry in walkdir::WalkDir::new(storage.join("session"))
+        .min_depth(2)
+        .max_depth(2)
+        .into_iter()
+        .flatten()
+    {
+        let path = entry.path();
+        if !entry.file_type().is_file() || path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        let Some(info) = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        else {
+            continue;
+        };
+        if info.get("parentID").is_some_and(|p| !p.is_null()) {
+            continue;
+        }
+        let (Some(id), Some(dir)) = (
+            info.get("id").and_then(Value::as_str),
+            info.get("directory").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        let dir = PathBuf::from(dir);
+        if !dir.starts_with(cwd) {
+            continue;
+        }
+        let mut session = crate::history::HarnessSession {
+            id: id.to_string(),
+            cwd: dir,
+            title: info
+                .get("title")
+                .and_then(Value::as_str)
+                .map(|t| crate::history::one_line(t, 120))
+                .filter(|t| !t.is_empty()),
+            updated_at_ms: info
+                .pointer("/time/updated")
+                .and_then(Value::as_i64)
+                .unwrap_or_else(|| crate::history::mtime_ms(path)),
+            ..Default::default()
+        };
+        read_last_assistant(&storage.join("message").join(id), &mut session);
+        out.push(session);
+    }
+    out
+}
+
+/// Fill `model` and `context_tokens` of `session` from the last assistant message in `dir`.
+fn read_last_assistant(dir: &Path, session: &mut crate::history::HarnessSession) {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let last = read
+        .flatten()
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .filter_map(|t| serde_json::from_str::<Value>(&t).ok())
+        .filter(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))
+        .max_by_key(|m| m.pointer("/time/created").and_then(Value::as_i64).unwrap_or(0));
+    let Some(message) = last else {
+        return;
+    };
+    session.model = message
+        .get("modelID")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    if let Some(tokens) = message.get("tokens") {
+        let n = |p: &str| tokens.pointer(p).and_then(Value::as_u64);
+        let parts = [
+            n("/input"),
+            n("/output"),
+            n("/reasoning"),
+            n("/cache/read"),
+            n("/cache/write"),
+        ];
+        if parts.iter().any(Option::is_some) {
+            session.context_tokens = Some(parts.iter().flatten().sum());
+        }
+    }
+}
+
+/// Run `opencode session list --format json` in `cwd`, with `XDG_DATA_HOME` set to `config_home`
+/// when there is one. `None` when the binary is missing, fails or runs past ten seconds.
+fn run_session_list(config_home: Option<&Path>, cwd: &Path) -> Option<String> {
+    use std::io::Read;
+    use std::process::Stdio;
+    let mut cmd = std::process::Command::new("opencode");
+    cmd.args(["session", "list", "--format", "json"])
+        .current_dir(if cwd.is_dir() {
+            cwd.to_path_buf()
+        } else {
+            super::shared::probe_cwd()
+        })
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    if let Some(home) = config_home {
+        cmd.env("XDG_DATA_HOME", home);
+    }
+    #[cfg(windows)]
+    super::shared::no_window(&mut cmd);
+    let mut child = cmd.spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        stdout.read_to_string(&mut text).ok().map(|_| text)
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let status = loop {
+        match child.try_wait().ok()? {
+            Some(status) => break status,
+            None if std::time::Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(25)),
+        }
+    };
+    let text = reader.join().ok()??;
+    status.success().then_some(text)
+}
+
+/// The array `opencode session list --format json` prints: objects with `id`, `title`,
+/// `updated` (Unix milliseconds), `directory` and, in some versions, `parentID`. Rows with a
+/// parent, or a directory outside `cwd`, are dropped. The command states no model or tokens.
+fn parse_cli_list(json: &str, cwd: &Path) -> Vec<crate::history::HarnessSession> {
+    let Ok(Value::Array(rows)) = serde_json::from_str::<Value>(json) else {
+        return Vec::new();
+    };
+    rows.iter()
+        .filter(|r| r.get("parentID").is_none_or(Value::is_null))
+        .filter_map(|r| {
+            let dir = PathBuf::from(r.get("directory")?.as_str()?);
+            dir.starts_with(cwd).then(|| crate::history::HarnessSession {
+                id: r.get("id").and_then(Value::as_str).unwrap_or_default().to_string(),
+                cwd: dir,
+                title: r
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(|t| crate::history::one_line(t, 120))
+                    .filter(|t| !t.is_empty()),
+                updated_at_ms: r
+                    .get("updated")
+                    .and_then(Value::as_i64)
+                    .or_else(|| r.pointer("/time/updated").and_then(Value::as_i64))
+                    .unwrap_or(0),
+                ..Default::default()
+            })
+        })
+        .filter(|s| !s.id.is_empty())
+        .collect()
 }
 
 /// Write a run's config tier into `dir`: `opencode.json` (always, even with zero MCP servers),
@@ -968,6 +1159,64 @@ opencode/gpt-5
             .expect("opencode/gpt-5 present");
         assert_eq!(gpt5.levels.len(), 3);
         assert!(gpt5.levels.iter().any(|l| l.value == "high"));
+    }
+
+    #[test]
+    fn read_store_reads_root_sessions_below_cwd() {
+        let storage = tempfile::TempDir::new().unwrap();
+        let s = storage.path();
+        let put = |rel: &str, text: &str| {
+            let p = s.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        put(
+            "session/p1/ses_a.json",
+            r#"{"id":"ses_a","title":"Fix  the\nbug","directory":"/w/proj/sub","time":{"created":1,"updated":5000}}"#,
+        );
+        put(
+            "session/p1/ses_child.json",
+            r#"{"id":"ses_child","parentID":"ses_a","directory":"/w/proj","time":{"updated":9}}"#,
+        );
+        put(
+            "session/p1/ses_out.json",
+            r#"{"id":"ses_out","directory":"/elsewhere","time":{"updated":9}}"#,
+        );
+        put("session/p1/bad.json", "not json");
+        put(
+            "message/ses_a/m1.json",
+            r#"{"role":"assistant","modelID":"old","time":{"created":1},"tokens":{"input":1}}"#,
+        );
+        put(
+            "message/ses_a/m2.json",
+            r#"{"role":"assistant","modelID":"claude-x","time":{"created":2},
+                "tokens":{"input":10,"output":5,"reasoning":1,"cache":{"read":100,"write":4}}}"#,
+        );
+        put("message/ses_a/m3.json", r#"{"role":"user","time":{"created":3}}"#);
+
+        let got = read_store(s, Path::new("/w/proj"));
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].id, "ses_a");
+        assert_eq!(got[0].title.as_deref(), Some("Fix the bug"));
+        assert_eq!(got[0].updated_at_ms, 5000);
+        assert_eq!(got[0].model.as_deref(), Some("claude-x"));
+        assert_eq!(got[0].context_tokens, Some(120));
+        assert_eq!(got[0].cwd, PathBuf::from("/w/proj/sub"));
+    }
+
+    #[test]
+    fn parse_cli_list_filters_and_tolerates_garbage() {
+        let json = r#"[
+          {"id":"a","title":"T","updated":42,"directory":"/w/proj"},
+          {"id":"b","updated":1,"directory":"/w/proj","parentID":"a"},
+          {"id":"c","updated":1,"directory":"/other"},
+          {"title":"no id","directory":"/w/proj"}
+        ]"#;
+        let got = parse_cli_list(json, Path::new("/w/proj"));
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].id, "a");
+        assert_eq!(got[0].updated_at_ms, 42);
+        assert!(parse_cli_list("oops", Path::new("/w")).is_empty());
     }
 
     #[test]
