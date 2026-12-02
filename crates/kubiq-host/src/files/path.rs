@@ -34,9 +34,9 @@ pub fn resolve(root: &Path, rel_path: &str) -> Result<PathBuf, FileError> {
 /// The same for a path being written.
 ///
 /// The **parent** must exist and be contained, because a write creates the leaf and cannot
-/// canonicalise it; the leaf must not be a symlink, since a write through a link is a write
-/// wherever the link points; and no folder is ever created to make the path valid. A write that
-/// names a version says the file is already on disk, so a folder of its own missing is a fact
+/// canonicalise it; a leaf that is a symlink resolves to its target, which must be inside the
+/// root, so the write lands on the target and the link survives; and no folder is ever created to
+/// make the path valid. A write that names a version says the file is already on disk, so a folder of its own missing is a fact
 /// about the world the interface's tab no longer matches — inventing one would hide that.
 /// [`resolve_for_create`] is the one door that makes folders, and only a creation takes it.
 pub fn resolve_for_write(root: &Path, rel_path: &str) -> Result<PathBuf, FileError> {
@@ -54,15 +54,20 @@ pub fn resolve_for_write(root: &Path, rel_path: &str) -> Result<PathBuf, FileErr
     };
 
     let target = parent.join(leaf);
-    // The leaf itself is only checked for being a link, because it does not have to exist. A link
-    // is refused whatever it points at: following one would put the containment check on the wrong
-    // path, and replacing one silently would be worse still.
+    // The leaf itself does not have to exist, so it is only looked at when it is a link. A link is
+    // followed to its target, and the target must be inside the root like any other path: the
+    // write lands on the target, so the link stays a link. A link that leads outside the root, or
+    // nowhere, is refused.
     if let Ok(link) = std::fs::symlink_metadata(&target)
         && link.file_type().is_symlink()
     {
-        return Err(FileError::Refused(
-            "that name is a symlink, and a write is never followed through one".to_string(),
-        ));
+        return match std::fs::canonicalize(&target) {
+            Ok(real) => contain(&root, real),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(FileError::Refused(
+                "that name is a broken symlink, and its target does not exist".to_string(),
+            )),
+            Err(error) => Err(FileError::Failed(error.to_string())),
+        };
     }
     Ok(target)
 }

@@ -253,7 +253,8 @@ fn draws_view(layout: ViewLayout) -> bool {
 /// The markdown view's read-only / editable switch: on, a double-click on a block opens the block
 /// editor in its place. Offered where the view is drawn.
 fn edit_chip(file: &OpenFile, cx: &mut Context<AppState>) -> Option<AnyElement> {
-    if !draws_view(file.layout) {
+    // A read-only buffer shows pictures, not the file's bytes: no edit may reach it.
+    if !draws_view(file.layout) || file.read_only.is_some() {
         return None;
     }
     let md = file.md.clone()?;
@@ -275,14 +276,43 @@ fn body(
     match &file.body {
         FileBody::Loading => note("Reading\u{2026}", theme::text_faint()),
         FileBody::Failed(reason) => note(reason.clone(), theme::danger()),
-        FileBody::Binary => note("Not text \u{b7} nothing to show", theme::text_faint()),
+        FileBody::Binary => note(
+            "Binary content \u{b7} not valid UTF-8 \u{b7} nothing to show",
+            theme::text_faint(),
+        ),
         FileBody::Diff(diff) => diff::render(diff, file.layout),
         FileBody::Bytes(bytes) => image::render(bytes, &file.path),
         FileBody::ImageEdit(_) => image_edit::render(app, file, cx),
-        FileBody::Text { state, .. } => match file.viewer {
-            ViewerKind::Contributed(id) => contributed(app, file, state, id, window, cx),
-            _ => drawn(app, file, state, cx),
-        },
+        FileBody::Text { state, .. } => {
+            let inner = match file.viewer {
+                ViewerKind::Contributed(id) => contributed(app, file, state, id, window, cx),
+                _ => drawn(app, file, state, cx),
+            };
+            match file.read_only {
+                // The notice says why nothing can be typed or saved here.
+                Some(reason) => div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .min_h(px(0.))
+                    .child(
+                        div()
+                            .px_3()
+                            .py_1()
+                            .child(mono(reason, theme::warning())),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_h(px(0.))
+                            .child(inner),
+                    )
+                    .into_any_element(),
+                None => inner,
+            }
+        }
     }
 }
 

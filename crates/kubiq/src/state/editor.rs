@@ -776,6 +776,9 @@ pub struct OpenFile {
     /// A re-read is in flight whose answer is **merged into the live buffer** rather than replacing
     /// it — a tab that [`Self::follows_disk`] (`D208`).
     pub follow: bool,
+    /// Why the buffer cannot be saved, when it shows text that is not the file's bytes — control
+    /// characters drawn as pictures. The buffer is read-only and the reason is its notice.
+    pub read_only: Option<&'static str>,
     /// A save the host refused because the file moved under it: it goes again once the re-read
     /// has been merged in.
     pub resave: bool,
@@ -848,6 +851,7 @@ impl OpenFile {
             _md_events: None,
             restore: None,
             follow: false,
+            read_only: None,
             resave: false,
             autosave_gen: 0,
         }
@@ -1000,6 +1004,7 @@ impl OpenFile {
         };
         self.save = SaveState::Idle;
         self.dirty = false;
+        self.read_only = None;
         // A view over the buffer this one replaces would draw the old text.
         self.unwatch();
         self._change = Some(change);
@@ -1210,6 +1215,9 @@ impl OpenFile {
     /// write naming no version is refused anyway — a guest file carries a version exactly like a
     /// project one, computed by `read_guest_file` on the same "absent only when truncated" rule.
     pub fn savable(&self) -> bool {
+        if self.read_only.is_some() {
+            return false;
+        }
         match &self.body {
             FileBody::Text {
                 truncated: false,
@@ -1239,6 +1247,9 @@ impl OpenFile {
     /// would be, on the same truncated/version checks below — `save_file` is what sends its write
     /// as `Message::WriteHostFile` instead of `Message::WriteProjectFile`.
     pub fn save_refusal(&self) -> Option<&'static str> {
+        if let Some(reason) = self.read_only {
+            return Some(reason);
+        }
         match &self.body {
             FileBody::Text {
                 truncated: true, ..
@@ -1396,6 +1407,7 @@ impl OpenFile {
             && !self.guest
             && !self.untitled
             && self.doc.is_none()
+            && self.read_only.is_none()
             && matches!(
                 self.body,
                 FileBody::Text {
@@ -1644,9 +1656,51 @@ fn extension(path: &str) -> String {
     }
 }
 
+/// Decode bytes that are valid UTF-8 apart from control characters, and draw each C0 control
+/// character except tab, line feed and carriage return as its Unicode control picture (U+2400
+/// plus the byte, so NUL shows as `␀`).
+///
+/// Answers `None` when the bytes are not UTF-8. A read cut short by the size ceiling may end inside
+/// a sequence, so an incomplete sequence at the very end is dropped when `truncated` is set.
+pub fn control_pictures(bytes: &[u8], truncated: bool) -> Option<String> {
+    let text = match std::str::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(error) if truncated && error.error_len().is_none() => {
+            std::str::from_utf8(&bytes[..error.valid_up_to()]).ok()?
+        }
+        Err(_) => return None,
+    };
+    Some(
+        text.chars()
+        .map(|c| match c {
+            '\t' | '\n' | '\r' => c,
+            // `c` is below 0x20, so adding it to U+2400 is always a valid control picture.
+            c if (c as u32) < 0x20 => char::from_u32(0x2400 + c as u32).unwrap_or(c),
+            c => c,
+        })
+        .collect(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn control_characters_become_pictures() {
+        let got = control_pictures(b"\nBV;\0\0\x01\tx\r\n", false).unwrap();
+        assert_eq!(got, "\nBV;\u{2400}\u{2400}\u{2401}\tx\r\n");
+    }
+
+    #[test]
+    fn bytes_that_are_not_utf8_have_no_pictures() {
+        assert!(control_pictures(&[b'a', 0, 0xff, 0xfe], false).is_none());
+        // Cut inside a sequence: fine when the read was truncated, not otherwise.
+        let cut = [b'a', 0, 0xe2, 0x82];
+        assert!(control_pictures(&cut, false).is_none());
+        let got = control_pictures(&cut, true).unwrap();
+        assert_eq!(got, "a\u{2400}");
+    }
 
     #[test]
     fn blank_markdown_opens_in_source() {

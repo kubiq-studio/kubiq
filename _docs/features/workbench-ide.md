@@ -223,7 +223,15 @@ was the path that went.
 
 **A row the host will not follow is drawn and does nothing.** A symlink leading out of the project or
 nowhere, a socket, a device, a pipe: the row appears, faint, and takes no click. Drawing it is the
-point — a tree with rows missing is a tree that lies about what is in the folder.
+point — a tree with rows missing is a tree that lies about what is in the folder. A symlink to a
+file or folder inside the project is not such a row: it opens, expands and saves through to its
+target, and the link stays a link.
+
+**A file that cannot open as text says why in the tab.** A read that fails shows the host's reason.
+Bytes that are not valid UTF-8 and hold a NUL show `Binary content · not valid UTF-8`. Bytes that are
+valid UTF-8 but hold a NUL open as text with each C0 control character, except tab, line feed and
+carriage return, drawn as its control picture (`␀` for NUL). That buffer is read-only, a notice above
+it says why, and a save is refused with the same reason, because the picture is not the byte.
 
 **The explorer holds project-relative paths and nothing else.** No absolute path is kept in the
 tree, for the same reason no file descriptor is: the folder the tree describes is the host's, and

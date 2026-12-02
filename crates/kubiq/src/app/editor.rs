@@ -2449,19 +2449,33 @@ impl AppState {
             return;
         }
 
-        if contents.is_binary {
-            if let Some(open) = self.projects.get_mut(&project)
-                && let Some(file) = open.editor.find_mut(&path)
-            {
-                file.set_binary();
+        // A NUL makes the host call the bytes binary. When they are still valid UTF-8, they are
+        // text with control characters in it: shown as pictures, in a buffer nobody can save,
+        // because the picture is not the byte.
+        let mut read_only = None;
+        let text = if contents.is_binary {
+            match crate::state::editor::control_pictures(&contents.bytes, contents.truncated) {
+                Some(shown) => {
+                    read_only = Some(
+                        "read-only: the file holds control characters, shown as pictures, and saving would change its bytes",
+                    );
+                    shown
+                }
+                None => {
+                    if let Some(open) = self.projects.get_mut(&project)
+                        && let Some(file) = open.editor.find_mut(&path)
+                    {
+                        file.set_binary();
+                    }
+                    cx.notify();
+                    return;
+                }
             }
-            cx.notify();
-            return;
-        }
-
-        // Bytes are the host's, and decoding is the interface's: a file that is not valid UTF-8 is
-        // still text somebody wants to read.
-        let text = String::from_utf8_lossy(&contents.bytes).into_owned();
+        } else {
+            // Bytes are the host's, and decoding is the interface's: a file that is not valid
+            // UTF-8 is still text somebody wants to read.
+            String::from_utf8_lossy(&contents.bytes).into_owned()
+        };
         // The head of the text is a contributed viewer's second chance at a path its extension
         // did not settle (`D204`), and it is asked before the buffer is built so the buffer is
         // built in the language that viewer forces. The tab's own language, not the extension's:
@@ -2501,6 +2515,9 @@ impl AppState {
                     ..Default::default()
                 })
                 .default_value(text.clone());
+            if read_only.is_some() {
+                state.set_readonly(true, cx);
+            }
             if held {
                 state.lsp_mut().completion_provider =
                     Some(std::rc::Rc::new(ui::editor::SlashCommands));
@@ -2570,6 +2587,7 @@ impl AppState {
                 contents.version,
                 change,
             );
+            file.read_only = read_only;
             attach_md_view(file, config, cx);
             if let Some((selection, scroll)) = restore {
                 buffer.update(cx, |state, cx| {
@@ -2735,7 +2753,12 @@ impl AppState {
             return;
         };
         let file = &mut open.editor.open[at];
-        if !file.follows_disk() || !file.dirty() || file.is_saving() || file.follow {
+        if !file.follows_disk()
+            || !file.savable()
+            || !file.dirty()
+            || file.is_saving()
+            || file.follow
+        {
             return;
         }
         let Some(text) = file

@@ -49,9 +49,9 @@ else → `Failed`.
 parent.
 
 - `resolve` — must exist; canonicalise; contain.
-- `resolve_for_write` — the *parent* must exist and be contained; the leaf must not be a symlink
-  (following one puts the containment check on the wrong path, replacing one silently is worse);
-  no folder is created to make the path valid.
+- `resolve_for_write` — the *parent* must exist and be contained; a leaf that is a symlink is
+  resolved and its target must be contained, so a save writes the target and the link stays a link
+  (a link to nowhere or out of the root is refused); no folder is created to make the path valid.
 - `resolve_inside` — `resolve`, refusing an empty `rel_path`, so the project's own folder can never
   be an argument to a delete or a move.
 - `child(parent_rel, name)` — the only construction of a `rel_path`.

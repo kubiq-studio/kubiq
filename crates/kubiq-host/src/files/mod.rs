@@ -255,7 +255,20 @@ pub fn contents(
     rel_path: &str,
     max_bytes: Option<u64>,
 ) -> Result<FileContents, FileError> {
-    let file = path::resolve(root, rel_path)?;
+    let file = match path::resolve(root, rel_path) {
+        Ok(file) => file,
+        // A name that is a link to nowhere is not a file that went away: say what it is. The
+        // components were checked by `resolve` before it reported the target missing.
+        Err(FileError::Missing)
+            if fs::symlink_metadata(root.join(rel_path))
+                .is_ok_and(|link| link.file_type().is_symlink()) =>
+        {
+            return Err(FileError::Failed(
+                "broken symlink: its target does not exist".to_string(),
+            ));
+        }
+        Err(error) => return Err(error),
+    };
 
     // Stat before opening, and require a regular file. A read on a directory fails with `EISDIR`
     // on Linux but can *succeed* on macOS, and a FIFO or a device would block this thread forever
@@ -397,9 +410,9 @@ pub fn save(
 /// itself rather than going through this family, `D54`). [`save`]'s containment —
 /// [`path::resolve_for_write`], bounding the write to a project's root — has nothing to bound
 /// against here, so this keeps the narrowest guard that still lets a legitimate save through
-/// instead: the target must already exist as a regular file, it must not be a symlink (the same
-/// refusal [`path::resolve_for_write`] gives a project write, so a save never silently replaces a
-/// link with a plain file), and its version must match `expected` exactly. There is no creation
+/// instead: the target must already exist as a regular file, a symlink is written through to its
+/// target (so a save never replaces a link with a plain file), and its version must match
+/// `expected` exactly. There is no creation
 /// door and no `overwrite` flag — unlike [`save`], `expected` is not optional, because without a
 /// root there is nothing this call could safely be allowed to bring into existence: every write
 /// here is an overwrite of a file the interface already read, never the creation of one it was
@@ -409,14 +422,19 @@ pub fn write_host_file(
     bytes: &[u8],
     expected: FileVersion,
 ) -> Result<FileVersion, FileError> {
-    let target = crate::host_path::request_path(path);
+    let mut target = crate::host_path::request_path(path);
 
+    // A link is written through to its target, so the link stays a link. There is no root to
+    // contain it: the interface read the same target when it opened the tab.
     if let Ok(link) = fs::symlink_metadata(&target)
         && link.file_type().is_symlink()
     {
-        return Err(FileError::Refused(
-            "that name is a symlink, and a write is never followed through one".to_string(),
-        ));
+        target = fs::canonicalize(&target).map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => FileError::Refused(
+                "that name is a broken symlink, and its target does not exist".to_string(),
+            ),
+            _ => from_io(error),
+        })?;
     }
 
     let stat = fs::metadata(&target).map_err(from_io)?;
@@ -451,7 +469,8 @@ fn host_write_answer(path: &str, bytes: &[u8], expected: FileVersion) -> Message
 }
 
 /// Create or replace the file at `path` atomically, with no version check: the target is whatever
-/// the user picked in a save dialog. A directory or a symlink is refused, as in [`write_host_file`].
+/// the user picked in a save dialog. A directory is refused. A symlink is refused too: unlike
+/// [`write_host_file`], this call has no version to show the user read that target.
 pub fn save_host_file_as(path: &str, bytes: &[u8]) -> Result<(), FileError> {
     let target = crate::host_path::request_path(path);
     let mode = match fs::symlink_metadata(&target) {

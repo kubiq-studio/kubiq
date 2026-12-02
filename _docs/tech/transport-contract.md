@@ -520,9 +520,9 @@ somebody else's change and needs `Conflict` to say so. `expected` is not optiona
 creation door and no `overwrite` flag — every `WriteHostFile` is refused unless it lands on exactly
 the file whose version this names, checked again by `files::write_host_file` (`crates/kubiq-host/src/files/mod.rs`)
 against a fresh stat rather than trusted from the read. The target must already be a regular file
-and must not be a symlink — the same refusal `files::path::resolve_for_write` gives a project write
-through a link — so this never silently turns a link into a plain file, even though there is no
-project root here for the link to have escaped.
+regular file. A symlink is written through to its target, as `files::path::resolve_for_write` does
+for a project write, so the link stays a link. There is no project root here, so the target is not
+contained. A link to nowhere is refused.
 
 ## The file family
 
@@ -584,7 +584,12 @@ comes back `truncated` rather than quietly short.
 **Contents cross as bytes**, on the same discipline that keeps terminal bytes uninterpreted: a read
 cut short at the ceiling can sever a multi-byte sequence, a binary file has no text at all, and which
 encoding to draw is the interface's decision. `is_binary` is the host reporting a NUL byte near the
-start, not a verdict on encoding.
+start, not a verdict on encoding. The interface opens such bytes as read-only text when they are
+valid UTF-8, and shows each C0 control character as its control picture (`U+2400` plus the byte).
+
+A project file that is a symlink resolves to its target, and the target must be inside the root.
+A read or a write goes to the target, so the link stays a link. A link to nowhere answers
+`FileError::Failed("broken symlink: …")` on a read and `Refused` on a write.
 
 **A save names the version it read.** `expected` is the `FileVersion` that came back with the
 contents, and a mismatch is refused as `Conflict` with the file untouched — which is what stops a

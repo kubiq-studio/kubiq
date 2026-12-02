@@ -491,6 +491,38 @@ fn a_save_never_writes_through_a_symlink_out_of_the_root() {
     assert_eq!(fs::read(&victim).unwrap(), b"untouched\n");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_save_through_a_symlink_inside_the_root_writes_the_target_and_keeps_the_link() {
+    let dir = project();
+    let target = dir.path().join("real.txt");
+    fs::write(&target, b"one\n").unwrap();
+    let link = dir.path().join("link.txt");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+
+    let read = files::contents(dir.path(), "link.txt", None).unwrap();
+    assert_eq!(read.bytes, b"one\n");
+    files::save(dir.path(), "link.txt", b"two\n", read.version, false).unwrap();
+
+    assert_eq!(fs::read(&target).unwrap(), b"two\n");
+    assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_broken_symlink_is_read_as_a_broken_link_and_never_written() {
+    let dir = project();
+    std::os::unix::fs::symlink(dir.path().join("nowhere"), dir.path().join("dead")).unwrap();
+
+    match files::contents(dir.path(), "dead", None).unwrap_err() {
+        FileError::Failed(reason) => assert!(reason.contains("broken symlink"), "{reason}"),
+        other => panic!("answered {other:?}"),
+    }
+    let error = files::save(dir.path(), "dead", b"x", None, true).unwrap_err();
+    assert!(refused(&error), "answered {error:?}");
+    assert!(!dir.path().join("nowhere").exists());
+}
+
 #[test]
 fn a_save_into_a_folder_that_went_away_is_refused() {
     let dir = TempDir::new().unwrap();
@@ -986,7 +1018,7 @@ fn a_host_write_onto_a_directory_is_the_wrong_kind() {
 }
 
 #[test]
-fn a_host_write_never_writes_through_a_symlink() {
+fn a_host_write_goes_through_a_symlink_and_keeps_the_link() {
     let dir = TempDir::new().unwrap();
     let victim = dir.path().join("victim");
     fs::write(&victim, b"untouched\n").unwrap();
@@ -997,10 +1029,9 @@ fn a_host_write_never_writes_through_a_symlink() {
     std::os::windows::fs::symlink_file(&victim, &link).unwrap();
     let expected = stat_version(&victim);
 
-    let error =
-        files::write_host_file(&link.to_string_lossy(), b"clobbered\n", expected).unwrap_err();
-    assert!(matches!(error, FileError::Refused(_)), "answered {error:?}");
-    assert_eq!(fs::read(&victim).unwrap(), b"untouched\n");
+    files::write_host_file(&link.to_string_lossy(), b"through\n", expected).unwrap();
+    assert_eq!(fs::read(&victim).unwrap(), b"through\n");
+    assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
 }
 
 // The executable bit is a Unix idea; keeping it across a host write is tested where it exists.
