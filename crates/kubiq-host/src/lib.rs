@@ -36,6 +36,8 @@
 //!   addressed to one window, and the derived snapshot; the mission is its parent task and keeps
 //!   no record of its own (behind `harness`)
 //! - `reply`: what a service wants said, before the coordinator addresses it
+//! - `history`: the harness conversations on disk, and Kubiq's track of the ones it ran (behind
+//!   `harness`)
 //! - `coordinator`: the run loop that starts harnesses, supervises them, and answers the bus
 //!   (behind `full`)
 //! - `pty`: pseudo-terminal streams, the one place a descriptor or a process is held
@@ -126,6 +128,7 @@ pub mod git;
 pub mod harness_agents;
 pub mod health;
 pub mod help;
+#[cfg(feature = "harness")]
 pub mod history;
 pub mod host_meta;
 pub mod host_path;
