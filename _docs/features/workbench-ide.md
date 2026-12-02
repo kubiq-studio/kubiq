@@ -221,17 +221,21 @@ be brought in is reported in the log, since it has no row to be marked on.
 tab at or under the old path; a delete closes them. The explorer's remembered copy is forgotten if it
 was the path that went.
 
-**A row the host will not follow is drawn and does nothing.** A symlink leading out of the project or
-nowhere, a socket, a device, a pipe: the row appears, faint, and takes no click. Drawing it is the
-point — a tree with rows missing is a tree that lies about what is in the folder. A symlink to a
-file or folder inside the project is not such a row: it opens, expands and saves through to its
-target, and the link stays a link.
+**A row the host will not follow is drawn and does nothing.** A symlink to a folder outside the
+project, a symlink to nowhere, a socket, a device, a pipe: the row appears, faint, and takes no
+click. Drawing it is the point — a tree with rows missing is a tree that lies about what is in the
+folder. A symlink to a file opens and saves through to its target, inside the project or outside
+it, and the link stays a link. A symlink to a folder inside the project expands like a folder. A
+broken link shows `broken symlink: its target does not exist` if it is opened.
 
 **A file that cannot open as text says why in the tab.** A read that fails shows the host's reason.
 Bytes that are not valid UTF-8 and hold a NUL show `Binary content · not valid UTF-8`. Bytes that are
-valid UTF-8 but hold a NUL open as text with each C0 control character, except tab, line feed and
-carriage return, drawn as its control picture (`␀` for NUL). That buffer is read-only, a notice above
-it says why, and a save is refused with the same reason, because the picture is not the byte.
+valid UTF-8 and hold a C0 control character, except tab, line feed and carriage return, open as
+editable text with each control character drawn as its control picture (`␀` for NUL). A notice
+above the buffer says the symbols are saved as bytes. Every save, the autosave included, maps the
+pictures `U+2400` to `U+241F` back to the bytes, so the round trip is lossless. A file that already
+holds a picture character cannot be mapped back without doubt. It opens read-only, with a notice
+that says why, and a save is refused with the same reason.
 
 **The explorer holds project-relative paths and nothing else.** No absolute path is kept in the
 tree, for the same reason no file descriptor is: the folder the tree describes is the host's, and

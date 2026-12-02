@@ -60,28 +60,31 @@ fn an_absolute_rel_path_is_refused() {
 // worker's, and it is exercised here, where links are cheap.
 #[cfg(unix)]
 #[test]
-fn a_symlink_out_of_the_root_is_listed_and_never_followed() {
+fn a_file_link_out_of_the_root_opens_and_a_folder_link_is_never_followed() {
     let dir = project();
     let outside = TempDir::new().unwrap();
-    fs::write(outside.path().join("secret"), b"not yours\n").unwrap();
+    fs::write(outside.path().join("secret"), b"shared\n").unwrap();
     fs::create_dir(outside.path().join("elsewhere")).unwrap();
 
     std::os::unix::fs::symlink(outside.path().join("secret"), dir.path().join("to-file")).unwrap();
     std::os::unix::fs::symlink(outside.path().join("elsewhere"), dir.path().join("to-dir"))
         .unwrap();
 
-    // Drawn, because a row the interface never sees is a tree that lies…
+    // Both are drawn, because a row the interface never sees is a tree that lies. The file link
+    // is a file, since the user can open it. The folder link is not followed.
     let listing = &files::listing(dir.path(), "", 1).unwrap()[0];
-    for name in ["to-file", "to-dir"] {
+    let kind = |name: &str| {
         let entry = listing.entries.iter().find(|e| e.name == name).unwrap();
-        assert_eq!(entry.kind, EntryKind::Other, "{name} was {entry:?}");
         assert!(entry.symlink);
-    }
+        entry.kind
+    };
+    assert_eq!(kind("to-file"), EntryKind::File);
+    assert_eq!(kind("to-dir"), EntryKind::Other);
 
-    // …and refused when it is asked for.
-    assert!(refused(
-        &files::contents(dir.path(), "to-file", None).unwrap_err()
-    ));
+    assert_eq!(
+        files::contents(dir.path(), "to-file", None).unwrap().bytes,
+        b"shared\n"
+    );
     assert!(refused(
         &files::listing(dir.path(), "to-dir", 1).unwrap_err()
     ));
@@ -479,16 +482,27 @@ fn a_save_keeps_the_file_executable() {
 // Same per-platform symlink setup as the listing tests above.
 #[cfg(unix)]
 #[test]
-fn a_save_never_writes_through_a_symlink_out_of_the_root() {
+fn only_the_save_of_an_open_file_writes_through_a_symlink_out_of_the_root() {
     let dir = project();
     let outside = TempDir::new().unwrap();
     let victim = outside.path().join("victim");
     fs::write(&victim, b"untouched\n").unwrap();
-    std::os::unix::fs::symlink(&victim, dir.path().join("link")).unwrap();
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&victim, &link).unwrap();
 
+    // A creation, an overwrite and a path operation never leave the root.
     let error = files::save(dir.path(), "link", b"clobbered\n", None, false).unwrap_err();
     assert!(refused(&error), "answered {error:?}");
+    let error = files::save(dir.path(), "link", b"clobbered\n", None, true).unwrap_err();
+    assert!(refused(&error), "answered {error:?}");
+    assert!(refused(&path::resolve_for_write(dir.path(), "link").unwrap_err()));
     assert_eq!(fs::read(&victim).unwrap(), b"untouched\n");
+
+    // The save of a file that was read through the link follows it, and the link stays.
+    let read = files::contents(dir.path(), "link", None).unwrap();
+    files::save(dir.path(), "link", b"saved\n", read.version, false).unwrap();
+    assert_eq!(fs::read(&victim).unwrap(), b"saved\n");
+    assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
 }
 
 #[cfg(unix)]

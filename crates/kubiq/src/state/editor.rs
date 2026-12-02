@@ -779,6 +779,9 @@ pub struct OpenFile {
     /// Why the buffer cannot be saved, when it shows text that is not the file's bytes — control
     /// characters drawn as pictures. The buffer is read-only and the reason is its notice.
     pub read_only: Option<&'static str>,
+    /// The buffer draws control characters as pictures, and a save maps them back to bytes
+    /// ([`OpenFile::file_bytes`]). The buffer is editable.
+    pub pictured: bool,
     /// A save the host refused because the file moved under it: it goes again once the re-read
     /// has been merged in.
     pub resave: bool,
@@ -852,6 +855,7 @@ impl OpenFile {
             restore: None,
             follow: false,
             read_only: None,
+            pictured: false,
             resave: false,
             autosave_gen: 0,
         }
@@ -1005,6 +1009,7 @@ impl OpenFile {
         self.save = SaveState::Idle;
         self.dirty = false;
         self.read_only = None;
+        self.pictured = false;
         // A view over the buffer this one replaces would draw the old text.
         self.unwatch();
         self._change = Some(change);
@@ -1232,6 +1237,15 @@ impl OpenFile {
         }
     }
 
+    /// The bytes a save of `text`, this tab's buffer, writes. A buffer that draws control
+    /// characters as pictures writes the control bytes back. Every text save goes through here.
+    pub fn file_bytes(&self, text: String) -> Vec<u8> {
+        match self.pictured {
+            true => restore_controls(&text).into_bytes(),
+            false => text.into_bytes(),
+        }
+    }
+
     /// Why a save on this tab would not be honest, when it would not.
     ///
     /// [`Self::savable`] answers the same question as a bool, for the surfaces that only need to
@@ -1408,6 +1422,7 @@ impl OpenFile {
             && !self.untitled
             && self.doc.is_none()
             && self.read_only.is_none()
+            && !self.pictured
             && matches!(
                 self.body,
                 FileBody::Text {
@@ -1662,7 +1677,7 @@ fn extension(path: &str) -> String {
 ///
 /// Answers `None` when the bytes are not UTF-8. A read cut short by the size ceiling may end inside
 /// a sequence, so an incomplete sequence at the very end is dropped when `truncated` is set.
-pub fn control_pictures(bytes: &[u8], truncated: bool) -> Option<String> {
+pub fn control_pictures(bytes: &[u8], truncated: bool) -> Option<Pictured> {
     let text = match std::str::from_utf8(bytes) {
         Ok(text) => text,
         Err(error) if truncated && error.error_len().is_none() => {
@@ -1670,16 +1685,54 @@ pub fn control_pictures(bytes: &[u8], truncated: bool) -> Option<String> {
         }
         Err(_) => return None,
     };
-    Some(
-        text.chars()
-        .map(|c| match c {
-            '\t' | '\n' | '\r' => c,
+    let mut shown = Pictured {
+        text: String::with_capacity(text.len()),
+        controls: false,
+        ambiguous: false,
+    };
+    for c in text.chars() {
+        if is_control(c) {
+            shown.controls = true;
             // `c` is below 0x20, so adding it to U+2400 is always a valid control picture.
-            c if (c as u32) < 0x20 => char::from_u32(0x2400 + c as u32).unwrap_or(c),
-            c => c,
+            shown.text.push(char::from_u32(0x2400 + c as u32).unwrap_or(c));
+        } else {
+            // A picture already in the file cannot be told from one this function drew.
+            shown.ambiguous |= is_picture(c);
+            shown.text.push(c);
+        }
+    }
+    Some(shown)
+}
+
+/// The text of a buffer that draws control characters as pictures.
+pub struct Pictured {
+    pub text: String,
+    /// The bytes held at least one control character, so `text` differs from them.
+    pub controls: bool,
+    /// The bytes held a picture character themselves, so mapping the pictures back is ambiguous.
+    pub ambiguous: bool,
+}
+
+/// A C0 control character that is drawn as a picture: every one except tab, line feed and
+/// carriage return, which are layout.
+fn is_control(c: char) -> bool {
+    (c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r')
+}
+
+/// A picture [`control_pictures`] draws, and [`restore_controls`] turns back into a byte.
+fn is_picture(c: char) -> bool {
+    matches!(c as u32, 0x2400..=0x241F) && !matches!(c as u32, 0x2409 | 0x240A | 0x240D)
+}
+
+/// The reverse of [`control_pictures`]: each picture character becomes its control byte, so a
+/// buffer drawn with pictures saves the bytes it was read from.
+pub fn restore_controls(text: &str) -> String {
+    text.chars()
+        .map(|c| match is_picture(c) {
+            true => char::from_u32(c as u32 - 0x2400).unwrap_or(c),
+            false => c,
         })
-        .collect(),
-    )
+        .collect()
 }
 
 #[cfg(test)]
@@ -1689,7 +1742,31 @@ mod tests {
     #[test]
     fn control_characters_become_pictures() {
         let got = control_pictures(b"\nBV;\0\0\x01\tx\r\n", false).unwrap();
-        assert_eq!(got, "\nBV;\u{2400}\u{2400}\u{2401}\tx\r\n");
+        assert_eq!(got.text, "\nBV;\u{2400}\u{2400}\u{2401}\tx\r\n");
+        assert!(got.controls && !got.ambiguous);
+        // Layout characters are not pictured, and text without controls is left alone.
+        let plain = control_pictures("a\tb\r\nc é".as_bytes(), false).unwrap();
+        assert!(!plain.controls && !plain.ambiguous);
+    }
+
+    #[test]
+    fn pictures_map_back_to_the_bytes_they_were_read_from() {
+        let mut bytes: Vec<u8> = (0u8..0x20).collect();
+        bytes.extend_from_slice("\0 text é \x1b[0m\n".as_bytes());
+        let shown = control_pictures(&bytes, false).unwrap();
+        assert!(shown.controls && !shown.ambiguous);
+        assert_eq!(restore_controls(&shown.text).into_bytes(), bytes);
+        // Typing a picture into the buffer saves its byte.
+        assert_eq!(restore_controls("a\u{2400}b"), "a\0b");
+    }
+
+    #[test]
+    fn a_file_holding_pictures_already_is_ambiguous() {
+        let got = control_pictures("a\0 \u{2400}".as_bytes(), false).unwrap();
+        assert!(got.controls && got.ambiguous);
+        // A picture of a layout character is not one this module draws.
+        let layout = control_pictures("\0 \u{240a}".as_bytes(), false).unwrap();
+        assert!(!layout.ambiguous);
     }
 
     #[test]
@@ -1699,7 +1776,7 @@ mod tests {
         let cut = [b'a', 0, 0xe2, 0x82];
         assert!(control_pictures(&cut, false).is_none());
         let got = control_pictures(&cut, true).unwrap();
-        assert_eq!(got, "a\u{2400}");
+        assert_eq!(got.text, "a\u{2400}");
     }
 
     #[test]

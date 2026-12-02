@@ -46,7 +46,9 @@ Your change updates the documents it touched, in the same commit. `just docs-tou
   sufficient alone: a textual check is defeated by a symlink, a canonicalising one by a root that
   does not exist yet. Three entry points — `resolve` (must exist), `resolve_for_write` (parent must
   exist and be contained, a symlink leaf resolves to a contained target and the write lands there,
-  no parent is ever created), `resolve_inside`
+  no parent is ever created), `resolve_for_open` and `resolve_for_save` (the only two doors where a
+  leaf symlink to a file may lead outside: the read of an opened file and its versioned save),
+  `resolve_inside`
   (refuses the project's own root, so `remove_dir_all` can never take the project).
   `path::child` is the **only** way a `rel_path` is ever constructed, so nothing on disk leaks into
   a message.
@@ -61,9 +63,11 @@ Your change updates the documents it touched, in the same commit. `just docs-tou
   listing, on a read, on a diff, on a file's hits, on a whole search, on a watch batch, on a
   candidate set. A tree with rows missing is a tree that lies.
 - **Contents cross as bytes.** The host decodes nothing, on the same discipline that keeps a VT
-  parser out of the host. `is_binary` is "a NUL in the first 8 KB", not a verdict on encoding. The interface opens binary
-  bytes that are valid UTF-8 as a read-only buffer with control pictures
-  (`state::editor::control_pictures`, `OpenFile::read_only`).
+  parser out of the host. `is_binary` is "a NUL in the first 8 KB", not a verdict on encoding. The interface opens bytes that are
+  valid UTF-8 with C0 controls as an editable buffer with control pictures
+  (`state::editor::control_pictures`, `OpenFile::pictured`). Every text save goes through
+  `OpenFile::file_bytes`, which maps the pictures back. A file that holds picture characters
+  already opens read-only (`OpenFile::read_only`).
 - **A save names the version it read**, and a truncated read carries no version — which is what
   makes a truncated buffer unsavable *mechanically* rather than by the interface remembering.
 - **The index selects candidate files; it never produces hits** (`D75`). Anything that has the

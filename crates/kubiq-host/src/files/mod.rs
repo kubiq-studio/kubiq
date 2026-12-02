@@ -222,14 +222,20 @@ fn classify(root: &Path, found: &fs::DirEntry, name: String, rel_path: String) -
     let symlink = file_type.is_some_and(|t| t.is_symlink());
 
     let (kind, size) = if symlink {
-        // Resolving through `path` is what refuses a link out of the root, so a link the host will
-        // not follow is drawn as something it will not open either.
-        match path::resolve(root, &rel_path)
-            .and_then(|target| fs::metadata(target).map_err(from_io))
-        {
+        // Resolving through `path` is what refuses a folder link out of the root, so a link the
+        // host will not follow is drawn as something it will not open either. A link to a *file*
+        // may lead outside: the user can open and save it, and the link stays a link.
+        let stat = |resolved: Result<PathBuf, FileError>| {
+            resolved.and_then(|target| fs::metadata(target).map_err(from_io))
+        };
+        match stat(path::resolve(root, &rel_path)) {
             Ok(target) if target.is_dir() => (EntryKind::Dir, None),
             Ok(target) if target.is_file() => (EntryKind::File, Some(target.len())),
-            Ok(_) | Err(_) => (EntryKind::Other, None),
+            Ok(_) => (EntryKind::Other, None),
+            Err(_) => match stat(path::resolve_for_open(root, &rel_path)) {
+                Ok(target) if target.is_file() => (EntryKind::File, Some(target.len())),
+                _ => (EntryKind::Other, None),
+            },
         }
     } else {
         match file_type {
@@ -255,7 +261,7 @@ pub fn contents(
     rel_path: &str,
     max_bytes: Option<u64>,
 ) -> Result<FileContents, FileError> {
-    let file = match path::resolve(root, rel_path) {
+    let file = match path::resolve_for_open(root, rel_path) {
         Ok(file) => file,
         // A name that is a link to nowhere is not a file that went away: say what it is. The
         // components were checked by `resolve` before it reported the target missing.
@@ -369,6 +375,8 @@ pub fn save(
     // not there, because for them a missing folder is exactly the staleness this guard is for.
     let file = match (expected, overwrite) {
         (None, false) => path::resolve_for_create(root, rel_path)?,
+        // The save of a file that is open: its link may lead outside the root.
+        (Some(_), false) => path::resolve_for_save(root, rel_path)?,
         _ => path::resolve_for_write(root, rel_path)?,
     };
     let current = match fs::metadata(&file) {

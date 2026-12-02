@@ -31,15 +31,43 @@ pub fn resolve(root: &Path, rel_path: &str) -> Result<PathBuf, FileError> {
     contain(&root, target)
 }
 
+/// The same as [`resolve`], for a file the user opened: a **leaf** that is a symlink may lead
+/// outside the root. Every folder on the way must still be inside the root, and a broken link is
+/// not found. Only a read of one file takes this door, never a listing or a path operation.
+pub fn resolve_for_open(root: &Path, rel_path: &str) -> Result<PathBuf, FileError> {
+    let parts = components(rel_path)?;
+    let (Some(parent), Some(leaf)) = (parts.parent(), parts.file_name()) else {
+        return resolve(root, rel_path);
+    };
+    let root = canonical(root)?;
+    let target = contain(&root, canonical(&root.join(parent))?)?.join(leaf);
+    match std::fs::symlink_metadata(&target) {
+        Ok(link) if link.file_type().is_symlink() => canonical(&target),
+        _ => resolve(&root, rel_path),
+    }
+}
+
 /// The same for a path being written.
 ///
 /// The **parent** must exist and be contained, because a write creates the leaf and cannot
 /// canonicalise it; a leaf that is a symlink resolves to its target, which must be inside the
 /// root, so the write lands on the target and the link survives; and no folder is ever created to
-/// make the path valid. A write that names a version says the file is already on disk, so a folder of its own missing is a fact
-/// about the world the interface's tab no longer matches — inventing one would hide that.
-/// [`resolve_for_create`] is the one door that makes folders, and only a creation takes it.
+/// make the path valid. A write that names a version says the file is already on disk, so a
+/// folder of its own missing is a fact about the world the interface's tab no longer matches —
+/// inventing one would hide that. [`resolve_for_create`] is the one door that makes folders, and
+/// only a creation takes it. [`resolve_for_save`] is the one door where the link may lead outside.
 pub fn resolve_for_write(root: &Path, rel_path: &str) -> Result<PathBuf, FileError> {
+    write_target(root, rel_path, false)
+}
+
+/// The same as [`resolve_for_write`], for the save of a file that is already open: a leaf that is
+/// a symlink may lead outside the root, because the user opened that target through the link. The
+/// write lands on the target and the link stays a link. A broken link is refused.
+pub fn resolve_for_save(root: &Path, rel_path: &str) -> Result<PathBuf, FileError> {
+    write_target(root, rel_path, true)
+}
+
+fn write_target(root: &Path, rel_path: &str, outward: bool) -> Result<PathBuf, FileError> {
     let parts = components(rel_path)?;
     let Some(leaf) = parts.file_name().map(|name| name.to_owned()) else {
         return Err(FileError::Refused(
@@ -55,13 +83,14 @@ pub fn resolve_for_write(root: &Path, rel_path: &str) -> Result<PathBuf, FileErr
 
     let target = parent.join(leaf);
     // The leaf itself does not have to exist, so it is only looked at when it is a link. A link is
-    // followed to its target, and the target must be inside the root like any other path: the
-    // write lands on the target, so the link stays a link. A link that leads outside the root, or
-    // nowhere, is refused.
+    // followed to its target, and the target must be inside the root like any other path unless
+    // the caller is a save of an open file: the write lands on the target, so the link stays a
+    // link. A link that leads outside the root (for any other write), or nowhere, is refused.
     if let Ok(link) = std::fs::symlink_metadata(&target)
         && link.file_type().is_symlink()
     {
         return match std::fs::canonicalize(&target) {
+            Ok(real) if outward => Ok(real),
             Ok(real) => contain(&root, real),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(FileError::Refused(
                 "that name is a broken symlink, and its target does not exist".to_string(),

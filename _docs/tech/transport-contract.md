@@ -567,7 +567,8 @@ subtree instead of patching names; `repository` means the git directory moved �
 
 **The interface holds project-relative paths only.** A `rel_path` is forward-slashed, has no leading
 slash and no `..`, and is empty for the project's root. The host resolves it against the record's
-root, and one that escapes the root after every symlink is resolved is refused. This is the
+root, and one that escapes the root after every symlink is resolved is refused. The one exception
+is a leaf that is a symlink to a file, which is read and saved through (see the file family). This is the
 file-level form of the rule that the UI never assumes the pseudo-terminal is local, and it is the
 seam a remote drone slots into: a project id and a relative path do not say which machine answered.
 
@@ -584,12 +585,17 @@ comes back `truncated` rather than quietly short.
 **Contents cross as bytes**, on the same discipline that keeps terminal bytes uninterpreted: a read
 cut short at the ceiling can sever a multi-byte sequence, a binary file has no text at all, and which
 encoding to draw is the interface's decision. `is_binary` is the host reporting a NUL byte near the
-start, not a verdict on encoding. The interface opens such bytes as read-only text when they are
-valid UTF-8, and shows each C0 control character as its control picture (`U+2400` plus the byte).
+start, not a verdict on encoding. The interface opens bytes that are valid UTF-8 as text, and shows
+each C0 control character, except tab, line feed and carriage return, as its control picture
+(`U+2400` plus the byte). A save maps the pictures back to bytes.
 
-A project file that is a symlink resolves to its target, and the target must be inside the root.
-A read or a write goes to the target, so the link stays a link. A link to nowhere answers
-`FileError::Failed("broken symlink: …")` on a read and `Refused` on a write.
+A project file that is a symlink to a file resolves to its target, and the target may be outside
+the root (`files::path::resolve_for_open`). A read goes to the target. The save of an open file
+(`WriteProjectFile` with `expected`) goes to the target too (`resolve_for_save`), so the link stays
+a link. No other write follows a link out of the root: a creation, an overwrite, a path operation, a
+knowledge-base write and a plan export keep `resolve_for_write`, which follows only a link that
+stays inside. A symlink to a folder outside the root is not followed by a listing. A link to nowhere
+answers `FileError::Failed("broken symlink: …")` on a read and `Refused` on a write.
 
 **A save names the version it read.** `expected` is the `FileVersion` that came back with the
 contents, and a mismatch is refused as `Conflict` with the file untouched — which is what stops a
@@ -2165,7 +2171,8 @@ Fifteen enums travel inside those records. `ProjectHealth` is `Ok`, `Missing`, `
 `Unreadable` with the reason. `FileError` is `Refused`, `Missing`, `WrongKind`, `Denied`, `Conflict`
 or `Failed`, and the file family's section says what each one asks the interface to do.
 
-`EntryKind` is `Dir`, `File`, or `Other` — a symlink leading out of the project or nowhere, a socket,
+`EntryKind` is `Dir`, `File`, or `Other` — a symlink to a folder outside the project, a symlink to
+nowhere, a socket,
 a device, a pipe. `Other` is **drawn and refused**: the row appears, because a tree with rows missing
 is a tree that lies, and a `ProjectTree` or a `ReadProjectFile` naming it comes back `WrongKind`.
 `size` is present only for a regular file, and it is the only way the interface can know how large

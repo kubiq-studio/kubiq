@@ -50,8 +50,12 @@ parent.
 
 - `resolve` — must exist; canonicalise; contain.
 - `resolve_for_write` — the *parent* must exist and be contained; a leaf that is a symlink is
-  resolved and its target must be contained, so a save writes the target and the link stays a link
-  (a link to nowhere or out of the root is refused); no folder is created to make the path valid.
+  resolved and its target must be contained, so a write goes to the target and the link stays a
+  link (a link to nowhere or out of the root is refused); no folder is created to make the path
+  valid.
+- `resolve_for_open` and `resolve_for_save` — the two doors where a leaf symlink to a file may lead
+  outside the root: the read of an opened file, and the versioned save of it (`save` with
+  `expected`). The parent folders stay contained. Nothing else may take them.
 - `resolve_inside` — `resolve`, refusing an empty `rel_path`, so the project's own folder can never
   be an argument to a delete or a move.
 - `child(parent_rel, name)` — the only construction of a `rel_path`.
@@ -250,8 +254,8 @@ project's health for a file failure — a `Missing` or `Denied` is the interface
 
 ### Records
 
-- `EntryKind::{Dir, File, Other}` — a symlink is classified by what it points at, and only when
-  that is inside the root. `Other` is drawn (faint, unclickable) because a row the interface never
+- `EntryKind::{Dir, File, Other}` — a symlink is classified by what it points at. A folder is
+  followed only inside the root, a file anywhere. `Other` is drawn (faint, unclickable) because a row the interface never
   sees is a tree that lies.
 - `DirEntry { name, rel_path, kind, size, symlink }` — `size` is what lets the interface warn
   before opening something large; it cannot learn it any other way.

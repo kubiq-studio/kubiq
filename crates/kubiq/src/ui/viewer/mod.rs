@@ -288,9 +288,17 @@ fn body(
                 ViewerKind::Contributed(id) => contributed(app, file, state, id, window, cx),
                 _ => drawn(app, file, state, cx),
             };
-            match file.read_only {
-                // The notice says why nothing can be typed or saved here.
-                Some(reason) => div()
+            let notice = match (file.read_only, file.pictured) {
+                // Why nothing can be typed or saved here.
+                (Some(reason), _) => Some((reason, theme::warning())),
+                (None, true) => Some((
+                    "Control characters are shown as symbols and are saved as bytes",
+                    theme::info(),
+                )),
+                (None, false) => None,
+            };
+            match notice {
+                Some((reason, colour)) => div()
                     .flex()
                     .flex_col()
                     .flex_1()
@@ -300,7 +308,7 @@ fn body(
                         div()
                             .px_3()
                             .py_1()
-                            .child(mono(reason, theme::warning())),
+                            .child(mono(reason, colour)),
                     )
                     .child(
                         div()

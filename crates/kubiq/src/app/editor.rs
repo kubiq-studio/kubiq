@@ -1104,12 +1104,13 @@ impl AppState {
         };
         let text = buffer.read(cx).value().to_string();
         let (path, expected, guest) = (file.path.clone(), file.version(), file.guest);
+        let bytes = file.file_bytes(text.clone());
         if let Some(open) = self.projects.get_mut(&project)
             && let Some(file) = open.editor.find_mut(&path)
         {
-            file.mark_saving(text.clone());
+            file.mark_saving(text);
         }
-        self.send_file_write(project, guest, path, text.into_bytes(), expected);
+        self.send_file_write(project, guest, path, bytes, expected);
         cx.notify();
     }
 
@@ -2027,13 +2028,14 @@ impl AppState {
         };
         let text = buffer.read(cx).value().to_string();
         let (path, expected, guest) = (file.path.clone(), file.version(), file.guest);
+        let bytes = file.file_bytes(text.clone());
 
         if let Some(open) = self.projects.get_mut(&project)
             && let Some(file) = open.editor.find_mut(&path)
         {
-            file.mark_saving(text.clone());
+            file.mark_saving(text);
         }
-        self.send_file_write(project, guest, path, text.into_bytes(), expected);
+        self.send_file_write(project, guest, path, bytes, expected);
         cx.notify();
     }
 
@@ -2449,32 +2451,45 @@ impl AppState {
             return;
         }
 
-        // A NUL makes the host call the bytes binary. When they are still valid UTF-8, they are
-        // text with control characters in it: shown as pictures, in a buffer nobody can save,
-        // because the picture is not the byte.
+        // Bytes that are valid UTF-8 apart from C0 control characters are text: each control
+        // character is drawn as its picture, and a save maps the pictures back to the bytes. A
+        // file that already holds picture characters cannot be mapped back without doubt, so its
+        // buffer is read-only. The scan is skipped for the common file with no control byte.
         let mut read_only = None;
-        let text = if contents.is_binary {
-            match crate::state::editor::control_pictures(&contents.bytes, contents.truncated) {
-                Some(shown) => {
-                    read_only = Some(
-                        "read-only: the file holds control characters, shown as pictures, and saving would change its bytes",
-                    );
-                    shown
-                }
-                None => {
-                    if let Some(open) = self.projects.get_mut(&project)
-                        && let Some(file) = open.editor.find_mut(&path)
-                    {
-                        file.set_binary();
+        let mut pictured = false;
+        let has_controls = contents
+            .bytes
+            .iter()
+            .any(|b| *b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r'));
+        let shown = has_controls
+            .then(|| crate::state::editor::control_pictures(&contents.bytes, contents.truncated))
+            .flatten()
+            .filter(|shown| shown.controls);
+        let text = match shown {
+            Some(shown) => {
+                match shown.ambiguous {
+                    true => {
+                        read_only = Some(
+                            "read-only: the file holds control characters and symbol characters (U+2400 to U+241F), so the symbols could not be saved back to bytes",
+                        )
                     }
-                    cx.notify();
-                    return;
+                    false => pictured = true,
                 }
+                shown.text
             }
-        } else {
+            // A NUL and no UTF-8: the bytes are binary, and the tab says so.
+            None if contents.is_binary => {
+                if let Some(open) = self.projects.get_mut(&project)
+                    && let Some(file) = open.editor.find_mut(&path)
+                {
+                    file.set_binary();
+                }
+                cx.notify();
+                return;
+            }
             // Bytes are the host's, and decoding is the interface's: a file that is not valid
             // UTF-8 is still text somebody wants to read.
-            String::from_utf8_lossy(&contents.bytes).into_owned()
+            None => String::from_utf8_lossy(&contents.bytes).into_owned(),
         };
         // The head of the text is a contributed viewer's second chance at a path its extension
         // did not settle (`D204`), and it is asked before the buffer is built so the buffer is
@@ -2588,6 +2603,7 @@ impl AppState {
                 change,
             );
             file.read_only = read_only;
+            file.pictured = pictured;
             attach_md_view(file, config, cx);
             if let Some((selection, scroll)) = restore {
                 buffer.update(cx, |state, cx| {
@@ -2768,8 +2784,9 @@ impl AppState {
             return;
         };
         let (path, expected) = (file.path.clone(), file.version());
-        file.mark_saving(text.clone());
-        self.send_file_write(project, false, path, text.into_bytes(), expected);
+        let bytes = file.file_bytes(text.clone());
+        file.mark_saving(text);
+        self.send_file_write(project, false, path, bytes, expected);
         cx.notify();
     }
 
@@ -2833,7 +2850,7 @@ fn save_payload(file: &OpenFile, cx: &App) -> (Option<Vec<u8>>, String) {
             .buffer()
             .map(|buffer| buffer.read(cx).value().to_string())
         {
-            Some(text) => (Some(text.clone().into_bytes()), text),
+            Some(text) => (Some(file.file_bytes(text.clone())), text),
             None => (None, String::new()),
         },
         _ => (None, String::new()),
