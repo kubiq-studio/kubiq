@@ -337,6 +337,22 @@ pub fn is_selection_copy_chord(keystroke: &Keystroke, enabled: bool) -> bool {
         && !keystroke.modifiers.platform
 }
 
+/// Whether this build copies a mouse selection to the clipboard as the button comes up.
+///
+/// Windows only, where the console has always done it. macOS and Linux copy only on the copy
+/// chord, so a selection made to read or to point at something does not replace the clipboard.
+pub const COPY_ON_SELECT: bool = cfg!(target_os = "windows");
+
+/// Whether a keystroke that writes bytes to the harness also brings the viewport back to the
+/// bottom.
+///
+/// The caller asks only for a keystroke that produced bytes, after the copy and paste chords
+/// have taken theirs. A chord with the platform modifier (`Cmd` on macOS) is the application's,
+/// so it leaves the viewport where the user scrolled it.
+pub fn snaps_to_bottom(keystroke: &Keystroke) -> bool {
+    !keystroke.modifiers.platform
+}
+
 /// Bracketed-paste wrapper (`\x1b[200~` … `\x1b[201~`).
 pub fn bracketed_paste(text: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len() + 12);
@@ -624,6 +640,19 @@ mod tests {
         assert!(is_paste_shortcut(&ctrl_v));
         #[cfg(not(windows))]
         assert!(!is_paste_shortcut(&ctrl_v));
+    }
+
+    /// Typing snaps the viewport to the bottom; a platform-modifier chord does not.
+    #[test]
+    fn typing_snaps_to_bottom() {
+        for key in ["enter", "backspace", "ctrl-c", "alt-b", "up", "shift-tab"] {
+            let keystroke = Keystroke::parse(key).unwrap();
+            assert!(snaps_to_bottom(&keystroke), "{key} snaps to the bottom");
+        }
+        for key in ["cmd-enter", "cmd-left", "cmd-k"] {
+            let keystroke = Keystroke::parse(key).unwrap();
+            assert!(!snaps_to_bottom(&keystroke), "{key} keeps the viewport");
+        }
     }
 
     /// Windows' `Ctrl+C`: only the bare chord, and only where the platform switch says so.

@@ -29,5 +29,10 @@ divergence from upstream is:
   text-input handler everywhere (macOS `NSTextInputClient`, Windows `WM_CHAR`/IME, Linux
   forwarded key text/IME); emitting it on the keystroke path as well types every character
   twice, which is what Windows and Linux panes did.
+- `src/input.rs` + `src/view.rs` — a mouse selection is copied on release only on Windows
+  (`COPY_ON_SELECT`). macOS and Linux copy on the copy chord alone.
+- `src/input.rs` + `src/view.rs` — a keystroke that writes bytes to the harness, committed text
+  and the text paste scroll a scrolled-back viewport to the bottom first (`snaps_to_bottom`,
+  `TerminalView::scroll_to_bottom`). A platform-modifier chord does not.
 
 Keep that list accurate: it is what a future rebase onto upstream has to reapply.

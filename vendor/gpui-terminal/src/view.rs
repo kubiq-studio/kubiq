@@ -51,8 +51,8 @@ use crate::clipboard::{Clipboard, osc52_load_reply};
 use crate::colors::ColorPalette;
 use crate::event::{GpuiEventProxy, TerminalEvent};
 use crate::input::{
-    CTRL_C_COPIES_SELECTION, is_copy_shortcut, is_paste_shortcut, is_selection_copy_chord,
-    keystroke_to_bytes, paste_bytes, quote_path,
+    COPY_ON_SELECT, CTRL_C_COPIES_SELECTION, is_copy_shortcut, is_paste_shortcut,
+    is_selection_copy_chord, keystroke_to_bytes, paste_bytes, quote_path, snaps_to_bottom,
 };
 use crate::links::url_at;
 use crate::mouse::{
@@ -867,11 +867,15 @@ impl TerminalView {
         }
 
         if is_paste_shortcut(&event.keystroke) {
+            self.scroll_to_bottom(cx);
             self.paste_from_clipboard();
             return;
         }
 
         if let Some(bytes) = keystroke_to_bytes(&event.keystroke, self.state.mode()) {
+            if snaps_to_bottom(&event.keystroke) {
+                self.scroll_to_bottom(cx);
+            }
             self.write_pty(&bytes);
             // An Option chord types a character on macOS layouts, so the text-input system
             // would insert that on top of the meta sequence just written. Claiming the event
@@ -906,6 +910,22 @@ impl TerminalView {
             Err(error) => {
                 tracing::warn!(%error, "terminal paste: the clipboard held nothing this could read");
             }
+        }
+    }
+
+    /// Bring a scrolled-back viewport to the bottom, where the harness's cursor is.
+    ///
+    /// Called before typed input goes to the harness, so the user sees what they type.
+    fn scroll_to_bottom(&self, cx: &mut Context<Self>) {
+        let scrolled = self.state.with_term_mut(|term| {
+            let scrolled = term.grid().display_offset() != 0;
+            if scrolled {
+                term.scroll_display(Scroll::Bottom);
+            }
+            scrolled
+        });
+        if scrolled {
+            cx.notify();
         }
     }
 
@@ -1065,10 +1085,12 @@ impl TerminalView {
             return;
         }
 
-        if let Some(text) = self
-            .state
-            .with_term(|term| term.selection_to_string())
-            .filter(|t| !t.is_empty())
+        // Copy on select is the Windows console's convention. Elsewhere the copy chord copies.
+        if COPY_ON_SELECT
+            && let Some(text) = self
+                .state
+                .with_term(|term| term.selection_to_string())
+                .filter(|t| !t.is_empty())
             && let Ok(mut clipboard) = Clipboard::new()
         {
             let _ = clipboard.copy(&text);
@@ -1257,6 +1279,7 @@ impl TerminalView {
     fn ime_commit(&mut self, text: &str, cx: &mut Context<Self>) {
         self.marked_text = None;
         if !text.is_empty() {
+            self.scroll_to_bottom(cx);
             self.write_pty(text.as_bytes());
         }
         cx.notify();

@@ -6,7 +6,7 @@ status: draft
 summary: What a pane shows, how exactly one of them holds focus, how a resize reaches the harness, and how a pane is moved around the window's dock.
 read_when: you are changing where a pane sits, pane focus, resize, pane chrome, or how terminal bytes reach the screen
 updated: 2026-10-12
-verified: 2026-10-12
+verified: 2026-11-29
 code_anchors: [crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/settings.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/app/editor.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/state/workbench.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/new_pane_menu.rs, crates/kubiq/src/ui/menus.rs, crates/kubiq/src/ui/hidden_agents_menu.rs, crates/kubiq/src/ui/tab_menu.rs, crates/kubiq/src/ui/tools.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-host/tests/coordinator.rs, crates/kubiq-host/src/pty/mod.rs, crates/kubiq-host/src/shells.rs, vendor/gpui-terminal/src/view.rs, vendor/gpui-terminal/src/render.rs, vendor/gpui-terminal/src/input.rs, vendor/gpui-terminal/src/mouse.rs, vendor/gpui-terminal/src/clipboard.rs, vendor/gpui-terminal/src/event.rs, vendor/gpui-terminal/src/terminal.rs, crates/kubiq-host/src/runners/mod.rs]
 depends_on: [tech-transport]
 review_cycle: monthly
@@ -182,6 +182,13 @@ unless they are one of: platform copy (`Cmd+C` on Mac, `Ctrl+Shift+C` elsewhere)
 selection is consumed and does nothing. Tab and Shift+Tab reach
 the harness: the emulator's `Terminal` key context suppresses the window's focus-cycle bindings.
 
+**Typing brings a scrolled-back pane to the bottom.** A keystroke that writes bytes to the harness
+first scrolls the viewport to the bottom, so the user sees the prompt they type into. Committed
+text and the text paste do the same. `input::snaps_to_bottom` is the rule: a chord with the
+platform modifier (`Cmd` on macOS) leaves the viewport where it is. The copy chord takes its key
+before this point, so copying a scrolled-back selection does not move the viewport. Pure modifier
+presses write no bytes and do not scroll either.
+
 **A paste is bracketed only when the program asked for it.** Bracketing is a request: a program
 sets DECSET 2004 so it can tell pasted text from typing, and one that never asked has no parser for
 `\x1b[200~` — wrapping its paste hands it the markers as input. `input::paste_bytes` brackets when
@@ -223,9 +230,11 @@ characters never reach the input handler at all.
 
 **The pointer is the emulator's when the harness has asked for it.** A harness that enables SGR
 mouse reporting owns clicks, drags and the wheel. When reporting is off, a click-drag selects
-text (double-click a word, triple-click a line), release copies the selection, and a click with no
+text (double-click a word, triple-click a line), and a click with no
 drag on an OSC 8 or `http(s)://` URL opens it. The wheel in the alternate screen becomes arrows; in
-the normal screen it moves the pane through scrollback. An OS file drop always pastes quoted
+the normal screen it moves the pane through scrollback. On Windows the release copies the
+selection, as the console does (`input::COPY_ON_SELECT`). On macOS and Linux only the copy chord
+copies, so a selection does not replace the clipboard. An OS file drop always pastes quoted
 absolute paths as bracketed paste, including while mouse reporting is on; the vendored
 terminal's path quoting uses single quotes on Unix and double quotes on Windows
 (`"C:\Program Files\x"`), and leaves a plain path bare.
