@@ -793,7 +793,8 @@ impl AppState {
         let Some(project_id) = self.project(cx) else {
             return;
         };
-        let text = self.search_query.read(cx).value().trim().to_string();
+        let typed = self.search_query.read(cx).value().to_string();
+        let text = typed.trim().to_string();
         // An empty query is not a search and not an error — nothing is sent and what is drawn
         // stays as it was.
         if text.is_empty() {
@@ -802,6 +803,8 @@ impl AppState {
         let Some(open) = self.projects.get_mut(&project_id) else {
             return;
         };
+        // A submitted query is the project's query, whether or not the field announced the edit.
+        open.search.text = typed;
 
         if let Some(active) = open.search.active.as_ref() {
             self.bus.send(Message::CancelSearch {

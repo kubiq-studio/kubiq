@@ -620,3 +620,108 @@ fn a_reveal_survives_an_arrangement_that_predates_it(cx: &mut TestAppContext) {
         "the restore keeps the bottom region shut: the panel is put back, the edge is not opened"
     );
 }
+
+impl Fixture {
+    /// A second project held by the same window, with the first left on screen.
+    fn hold_a_second(&self, cx: &mut TestAppContext) -> ProjectId {
+        let snapshot = a_project();
+        let second = snapshot.record.id;
+        cx.update(|cx| {
+            let registry = cx.global_mut::<WindowRegistry>();
+            let window = registry.windows.first().expect("the fixture's window").id;
+            registry.apply(snapshot);
+            registry.open_in(window, second);
+        });
+        cx.run_until_parked();
+        self.activate(self.project, cx);
+        second
+    }
+
+    /// Point the window at a project it holds, and let a frame draw.
+    fn activate(&self, project: ProjectId, cx: &mut TestAppContext) {
+        self.window
+            .update(cx, |_, _, cx| {
+                self.state
+                    .update(cx, |state, cx| state.activate_project(project, cx));
+            })
+            .expect("the window is open");
+        cx.run_until_parked();
+        cx.run_until_parked();
+    }
+
+    /// The text in the one query field.
+    fn field(&self, cx: &mut TestAppContext) -> String {
+        self.state
+            .read_with(cx, |state, cx| state.search_query.read(cx).value().to_string())
+    }
+
+    /// The paths in the on-screen project's results.
+    fn result_paths(&self, cx: &mut TestAppContext) -> Vec<String> {
+        self.state.read_with(cx, |state, cx| {
+            state
+                .search_state(cx)
+                .map(|s| s.results.iter().map(|r| r.rel_path.clone()).collect())
+                .unwrap_or_default()
+        })
+    }
+
+    /// The host answers a search with one file's hit.
+    fn hit(&self, project: ProjectId, search_id: SearchId, path: &str, cx: &mut TestAppContext) {
+        self.host.send(
+            To::Everyone,
+            Message::SearchMatches {
+                project_id: project,
+                search_id,
+                batch: Batch::Files(vec![FileHit {
+                    rel_path: path.to_string(),
+                    lines: vec![LineHit {
+                        line: 1,
+                        text: "needle".to_string(),
+                        ranges: vec![(0, 6)],
+                    }],
+                    truncated: false,
+                }]),
+            },
+        );
+        cx.run_until_parked();
+    }
+}
+
+/// The query, the results and the options belong to the project, not to the window.
+#[gpui::test]
+fn each_project_keeps_its_own_search(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let (a, b) = (fixture.project, fixture.hold_a_second(cx));
+    let _ = fixture.said();
+
+    fixture.search("alpha", cx);
+    let first = searches(fixture.said());
+    assert_eq!(first.len(), 1);
+    fixture.hit(a, first[0].0, "a.rs", cx);
+    assert_eq!(fixture.result_paths(cx), ["a.rs"]);
+
+    // B has never searched: an empty field and no results.
+    fixture.activate(b, cx);
+    assert_eq!(fixture.field(cx), "", "B starts with an empty query");
+    assert!(fixture.result_paths(cx).is_empty(), "A's hits are not B's");
+
+    // B's own query runs for B.
+    fixture.search("beta", cx);
+    let second = searches(fixture.said());
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].1.text, "beta");
+    fixture.hit(b, second[0].0, "b.rs", cx);
+    assert_eq!(fixture.result_paths(cx), ["b.rs"]);
+
+    // Back in A: its query and results are restored.
+    fixture.activate(a, cx);
+    assert_eq!(fixture.field(cx), "alpha");
+    assert_eq!(fixture.result_paths(cx), ["a.rs"]);
+
+    // A reply for B, which is off screen, lands in B and not in A.
+    fixture.hit(b, second[0].0, "b2.rs", cx);
+    assert_eq!(fixture.result_paths(cx), ["a.rs"], "A did not take B's hit");
+    fixture.activate(b, cx);
+    assert_eq!(fixture.field(cx), "beta");
+    assert_eq!(fixture.result_paths(cx), ["b.rs", "b2.rs"]);
+}
