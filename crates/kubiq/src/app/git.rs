@@ -793,14 +793,17 @@ impl AppState {
         let Some(project_id) = self.project(cx) else {
             return;
         };
-        let text = self.search.query.read(cx).value().trim().to_string();
+        let text = self.search_query.read(cx).value().trim().to_string();
         // An empty query is not a search and not an error — nothing is sent and what is drawn
         // stays as it was.
         if text.is_empty() {
             return;
         }
+        let Some(open) = self.projects.get_mut(&project_id) else {
+            return;
+        };
 
-        if let Some(active) = self.search.active.as_ref() {
+        if let Some(active) = open.search.active.as_ref() {
             self.bus.send(Message::CancelSearch {
                 project_id: active.project_id,
                 search_id: active.search_id,
@@ -809,13 +812,13 @@ impl AppState {
 
         let query = kubiq_proto::search::Query {
             text,
-            case_sensitive: self.search.case_sensitive,
-            whole_word: self.search.whole_word,
-            regex: self.search.regex,
+            case_sensitive: open.search.case_sensitive,
+            whole_word: open.search.whole_word,
+            regex: open.search.regex,
         };
-        self.search.reset();
+        open.search.reset();
         let search_id = SearchId::generate();
-        self.search.active = Some(ActiveSearch {
+        open.search.active = Some(ActiveSearch {
             search_id,
             project_id,
         });
@@ -848,8 +851,11 @@ impl AppState {
             return;
         }
         self.set_rail_mode(RailMode::IDE, cx);
-        let query = self.search.query.clone();
+        let query = self.search_query.clone();
         query.update(cx, |state, cx| state.set_value(&text, window, cx));
+        if let Some(open) = self.open_project_mut(cx) {
+            open.search.text = text.clone();
+        }
         self.reveal_search(window, cx);
         self.run_project_search(window, cx);
         let command_input = self.command_input.clone();
@@ -859,18 +865,42 @@ impl AppState {
     /// The three query options. A flip applies to the next search, never re-running this one:
     /// re-searching under the pointer would throw away the list the user is working through.
     pub fn toggle_search_case(&mut self, cx: &mut Context<Self>) {
-        self.search.case_sensitive = !self.search.case_sensitive;
+        if let Some(open) = self.open_project_mut(cx) {
+            open.search.case_sensitive = !open.search.case_sensitive;
+        }
         cx.notify();
     }
 
     pub fn toggle_search_whole_word(&mut self, cx: &mut Context<Self>) {
-        self.search.whole_word = !self.search.whole_word;
+        if let Some(open) = self.open_project_mut(cx) {
+            open.search.whole_word = !open.search.whole_word;
+        }
         cx.notify();
     }
 
     pub fn toggle_search_regex(&mut self, cx: &mut Context<Self>) {
-        self.search.regex = !self.search.regex;
+        if let Some(open) = self.open_project_mut(cx) {
+            open.search.regex = !open.search.regex;
+        }
         cx.notify();
+    }
+
+    /// Write the project on screen's query text into the window's one query field, unless the
+    /// field is being typed into. Runs where a window is on hand, like `sync_file_filter_field`.
+    pub fn sync_search_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let field = self.search_query.clone();
+        // A switch writes the field even under focus. Ordinary frames never fight typing.
+        let forced = std::mem::take(&mut self.refill_search);
+        if !forced && field.read(cx).focus_handle(cx).is_focused(window) {
+            return;
+        }
+        let wanted = self
+            .search_state(cx)
+            .map(|s| s.text.clone())
+            .unwrap_or_default();
+        if field.read(cx).value().as_ref() != wanted.as_str() {
+            field.update(cx, |state, cx| state.set_value(wanted, window, cx));
+        }
     }
 
     /// Point the diff pane at a changed path, and ask the host for the comparison. Nothing is sent

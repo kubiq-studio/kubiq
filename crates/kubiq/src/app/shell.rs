@@ -305,6 +305,7 @@ impl AppState {
         // entities are the window's, but the text in them is about the project on screen.
         self.form_filled = None;
         self.refill_fields = true;
+        self.refill_search = true;
         // The composers are the window's and the drafts are the project's, so the entering
         // project's text has to be written into them.
         self.refill_columns = true;
@@ -344,10 +345,8 @@ impl AppState {
             self.queue_mode_furniture(view.rail_mode);
         }
         self.reset_furniture = true;
-        // The search results go with the panel the sweep above takes out: they are one project's
-        // hits, and the next project is not the one they are about. A mode switch inside one
-        // project keeps them, which is why this is here and not in `sweep_furniture`.
-        self.search.reset();
+        // The search query and results are the project's own (`OpenProject::search`), so nothing is
+        // reset here. `sync_search_field` writes the query into the window's field.
         self.sync_file_panels(project);
         self.sync_chat_panels(project);
         self.sync_board_panels(project);
@@ -383,6 +382,11 @@ impl AppState {
     pub fn open_project_mut(&mut self, cx: &App) -> Option<&mut OpenProject> {
         let id = self.project(cx)?;
         self.projects.get_mut(&id)
+    }
+
+    /// The search state of the project on screen.
+    pub fn search_state(&self, cx: &App) -> Option<&SearchState> {
+        self.open_project(cx).map(|open| &open.search)
     }
 
     /// What the window holds for one named project, which is not necessarily the one on screen: a
@@ -1859,7 +1863,7 @@ impl AppState {
         // The query field takes the keyboard, because typing a query is the only thing revealing
         // the panel is for. A panel that opens with the caret left where it was reads as nothing
         // having happened, which is how the gesture looked while the binding was being lost.
-        let field = self.search.query.read(cx).focus_handle(cx);
+        let field = self.search_query.read(cx).focus_handle(cx);
         window.focus(&field, cx);
         cx.notify();
     }
@@ -1975,6 +1979,7 @@ impl Render for AppState {
         // from the frame after the project swings in. Cheap when nothing changed, and it never
         // fights a query being typed.
         self.sync_file_filter_field(window, cx);
+        self.sync_search_field(window, cx);
         self.sync_git_fields(window, cx);
         self.sync_settings_fields(window, cx);
         self.sync_catalog_fields(window, cx);

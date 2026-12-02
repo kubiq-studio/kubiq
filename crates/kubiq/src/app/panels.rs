@@ -751,6 +751,9 @@ impl AppState {
         // rearrangement down as the user's. Which regions are on screen is read here and forced
         // back below, because adding to a region no blob named makes one, and a made one is open.
         let open_before = self.regions_open(cx);
+        // The tab each group displays now is the one the saved arrangement named. A leftover
+        // joins a group as its displayed tab, so the selection is put back after the adds.
+        let shown = dock::displayed(&dock, cx);
         for (kind, panel) in panels {
             if kept.contains_key(&kind) {
                 continue;
@@ -808,6 +811,7 @@ impl AppState {
             }
         }
         self.panels = kept;
+        dock::reselect(&dock, &shown, window, cx);
         // The regions the restore settled on, put back where an add made one.
         let (left, bottom, right) = open_before;
         self.dock.update(cx, |dock, cx| {

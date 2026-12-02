@@ -184,9 +184,11 @@ as a new root.
 
 ## `state/search.rs` + `ui/search.rs`
 
-`SearchState { query: Entity<InputState>, case_sensitive, whole_word, regex, active:
+`SearchState { text, case_sensitive, whole_word, regex, active:
 Option<ActiveSearch>, results: Vec<FileResult>, files_seen, total_hits, truncated, finished,
 error }`. `ActiveSearch { search_id, project_id }` is the whole supersede mechanism on this side.
+One `SearchState` lives in each `OpenProject`. The query field is `AppState::search_query`, one for
+the window, synced from `text` by `sync_search_field`.
 
 `app/git.rs` (where the project-search mutators live) — `run_project_search` trims the field, does
 nothing on an empty query (not a search and not an error), cancels the previous `ActiveSearch`,

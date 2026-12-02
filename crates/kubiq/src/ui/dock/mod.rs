@@ -1279,6 +1279,67 @@ pub fn reveal(
     });
 }
 
+/// The panel each tab group displays, across the whole arrangement.
+///
+/// Taken after a restore and before leftovers are added, so [`reselect`] can put the selection
+/// the saved layout named back where an added tab took it.
+pub fn displayed(dock: &Entity<DockArea>, cx: &App) -> Vec<PanelId> {
+    let dock = dock.read(cx);
+    let mut shown = Vec::new();
+    for region in [Region::Centre, Region::Left, Region::Right, Region::Bottom] {
+        let Some(tree) = dock.layout(placement_of(region)) else {
+            continue;
+        };
+        for id in tree.panels() {
+            let Some(node) = tree.find_panel_node(id) else {
+                continue;
+            };
+            if let Some(PaneRef::Tabs { panels, active_ix }) = tree.find_node(node).map(|n| n.kind())
+                && let Some(active) = panels.get(active_ix)
+                && !shown.contains(active)
+            {
+                shown.push(*active);
+            }
+        }
+    }
+    shown
+}
+
+/// Make each panel in `shown` the one its group displays again, leaving the strip's order alone.
+/// The same reinsert-at-the-same-index move [`reveal`] uses.
+pub fn reselect(dock: &Entity<DockArea>, shown: &[PanelId], window: &mut Window, cx: &mut App) {
+    dock.update(cx, |dock, cx| {
+        for id in shown {
+            let found = [Region::Centre, Region::Left, Region::Right, Region::Bottom]
+                .into_iter()
+                .find_map(|region| {
+                    let tree = dock.layout(placement_of(region))?;
+                    let node = tree.find_panel_node(*id)?;
+                    match tree.find_node(node)?.kind() {
+                        PaneRef::Tabs { panels, active_ix } => panels
+                            .iter()
+                            .position(|panel| panel == id)
+                            .filter(|ix| *ix != active_ix)
+                            .map(|ix| (node, ix)),
+                        _ => None,
+                    }
+                });
+            if let Some((node, ix)) = found {
+                dock.move_panel(
+                    *id,
+                    InsertTarget::Tabs {
+                        node,
+                        ix: Some(ix),
+                        activate: true,
+                    },
+                    window,
+                    cx,
+                );
+            }
+        }
+    });
+}
+
 /// Take a panel out of the dock for good. Only a terminal and a file ever leave — every other panel
 /// is hidden instead, which is what keeps its place in the tree.
 pub fn remove(
@@ -1472,7 +1533,11 @@ fn rebuild(
         PanelInfo::Tabs { active_index } => {
             let mut layout = DockLayout::tabs();
             let mut count = 0;
-            for child in &state.children {
+            // The saved index counts every saved leaf, the dropped ones too. The selection is
+            // the first kept tab at or after it, counted among the kept ones only: a dropped
+            // terminal before the selected tab must not move the selection onto its neighbour.
+            let mut active = None;
+            for (saved_ix, child) in state.children.iter().enumerate() {
                 // A leaf this build cannot rebuild — a terminal, always — is dropped.
                 let Some(kind) = leaf(child) else {
                     continue;
@@ -1483,9 +1548,12 @@ fn rebuild(
                     continue;
                 };
                 layout = layout.panel_view(WorkbenchPanel::handle(&built), cx);
+                if active.is_none() && saved_ix >= *active_index {
+                    active = Some(count);
+                }
                 count += 1;
             }
-            (count > 0).then(|| layout.active_index((*active_index).min(count - 1)))
+            (count > 0).then(|| layout.active_index(active.unwrap_or(count - 1)))
         }
         // A bare leaf where a container belongs is read as a group of one, so a hand-edited file
         // cannot lose a panel.

@@ -16,16 +16,18 @@ use kubiq_proto::search::SearchError;
 
 use crate::app::AppState;
 use crate::state::editor::{Subject, tab_key};
+use crate::state::SearchState;
 use crate::state::nav::{Destination, Locus, View};
 use crate::theme;
 use crate::ui::empty::empty_panel;
 use crate::ui::kit::{filter_bar, mono, panel, row_height};
 
 pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> AnyElement {
-    let query_input = Input::new(&app.search.query).appearance(false);
+    let empty = SearchState::default();
+    let search = app.search_state(cx).unwrap_or(&empty);
+    let query_input = Input::new(&app.search_query).appearance(false);
     let focused = app
-        .search
-        .query
+        .search_query
         .read(cx)
         .focus_handle(cx)
         .is_focused(_window);
@@ -38,37 +40,37 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
         .child(glyph_toggle(
             "search-case",
             "Aa",
-            app.search.case_sensitive,
+            search.case_sensitive,
             cx.listener(|this, _, _, cx| this.toggle_search_case(cx)),
         ))
         .child(glyph_toggle(
             "search-word",
             "W",
-            app.search.whole_word,
+            search.whole_word,
             cx.listener(|this, _, _, cx| this.toggle_search_whole_word(cx)),
         ))
         .child(glyph_toggle(
             "search-regex",
             ".*",
-            app.search.regex,
+            search.regex,
             cx.listener(|this, _, _, cx| this.toggle_search_regex(cx)),
         ));
 
-    let results_body = if app.search.results.is_empty() {
-        if app.search.active.is_some() {
+    let results_body = if search.results.is_empty() {
+        if search.active.is_some() {
             loading()
         } else {
             empty_panel("Type a query to search").into_any_element()
         }
     } else {
-        results(app, cx)
+        results(app, search, cx)
     };
 
     panel()
         // No header: the dock's tab already says "Search" and the field already carries the icon.
         .child(filter_bar(query_input, options, focused))
         .child(results_body)
-        .child(status_bar(app))
+        .child(status_bar(search))
         .into_any_element()
 }
 
@@ -119,7 +121,7 @@ fn hit_dest(project: ProjectId, path: &str, line: Option<u32>) -> Destination {
     }
 }
 
-fn results(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+fn results(app: &AppState, search: &SearchState, cx: &mut Context<AppState>) -> AnyElement {
     let mut rows: Vec<AnyElement> = Vec::new();
     let mut drawn = 0usize;
     // Every row needs it and it cannot change mid-list; with no project open there is nowhere for
@@ -132,7 +134,7 @@ fn results(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     let font = f32::from(theme::font(theme::Family::Content, theme::Role::Dense));
     let row = row_height(font);
 
-    for file in &app.search.results {
+    for file in &search.results {
         if drawn >= SHOWN_HITS {
             break;
         }
@@ -317,9 +319,9 @@ fn loading() -> AnyElement {
         .into_any_element()
 }
 
-fn status_bar(app: &AppState) -> AnyElement {
+fn status_bar(search: &SearchState) -> AnyElement {
     // What stopped the search takes the line; the results it had are still drawn above it.
-    if let Some(error) = &app.search.error {
+    if let Some(error) = &search.error {
         let said = match error {
             SearchError::Root => "the project's folder has gone".to_string(),
             SearchError::BadQuery(why) => format!("bad query: {why}"),
@@ -329,28 +331,28 @@ fn status_bar(app: &AppState) -> AnyElement {
         return status_line(mono(said, theme::danger()));
     }
 
-    let status = if app.search.results.is_empty() {
+    let status = if search.results.is_empty() {
         String::new()
-    } else if app.search.finished {
+    } else if search.finished {
         format!(
             "{} files \u{b7} {} hits",
-            app.search.files_seen, app.search.total_hits
+            search.files_seen, search.total_hits
         )
     } else {
         format!(
             "{} files seen \u{b7} {} hits\u{2026}",
-            app.search.files_seen, app.search.total_hits
+            search.files_seen, search.total_hits
         )
     };
 
-    let truncation = if app.search.truncated {
+    let truncation = if search.truncated {
         " \u{b7} truncated"
     } else {
         ""
     };
 
     // What the panel drew, when it drew less than the search found.
-    let shown = if app.search.total_hits > SHOWN_HITS {
+    let shown = if search.total_hits > SHOWN_HITS {
         format!(" \u{b7} shown first {SHOWN_HITS}")
     } else {
         String::new()

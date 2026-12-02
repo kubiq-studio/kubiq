@@ -246,17 +246,14 @@ impl AppState {
 
         // A search over a project this window no longer holds has nowhere to draw: it goes with
         // the project's other state, and the worker is told so it stops walking.
-        if let Some(active) = self
-            .search
-            .active
-            .as_ref()
-            .filter(|a| a.project_id == project)
+        if let Some(open) = self.projects.get_mut(&project)
+            && let Some(active) = open.search.active.as_ref()
         {
             self.bus.send(Message::CancelSearch {
                 project_id: active.project_id,
                 search_id: active.search_id,
             });
-            self.search.reset();
+            open.search.reset();
         }
         let id = self.window_id;
         // Read before the close, while the registry still answers for this project: `close` only

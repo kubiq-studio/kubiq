@@ -347,6 +347,9 @@ pub struct OpenProject {
     /// The knowledge base's sources and the document on screen, the documents half of the tree
     /// beside `explorer`.
     pub kb: KbState,
+    /// The search panel's query text, options and results. Per project, so a switch brings back
+    /// this project's own hits and a search that is still running lands here.
+    pub search: SearchState,
     /// The project's databases: its saved connections, the structure tree, and the table and SQL
     /// tabs open over them. See [`crate::state::db`].
     pub db: crate::state::db::DbState,
@@ -537,6 +540,7 @@ impl OpenProject {
             explorer: ExplorerState::empty(),
             editor: EditorPaneState::empty(),
             kb: KbState::default(),
+            search: SearchState::default(),
             db: crate::state::db::DbState::default(),
             browser: crate::state::browser::BrowserState::default(),
             work: WorkProjection::empty(),
@@ -870,8 +874,6 @@ pub struct AppState {
     pub notifications: NotificationsState,
     /// What the log console is showing. The records themselves belong to the process-wide sink.
     pub logs: LogState,
-    /// The project search panel's state: query, options, results.
-    pub search: SearchState,
     /// The suggestion this window is waiting on, if any. One at a time, and the only thing that
     /// tells an answer to the request in flight from one to a request abandoned since — see
     /// [`AppState::receive_assist`].
@@ -1460,6 +1462,9 @@ pub struct AppState {
     form_filled: Option<TaskId>,
     /// A project switch owes the window's own fields the entered project's text.
     refill_fields: bool,
+    /// A project switch owes the search field the entered project's query, even if the field has
+    /// focus: a switch is an explicit act, and the focus rule only protects typing.
+    refill_search: bool,
     /// The agents screen's composers owe themselves a placeholder and a draft: the columns changed,
     /// or a column's tab did, and which agent a composer is addressed at is what its placeholder
     /// says. Drained in `render` for the reason `refill_fields` is.

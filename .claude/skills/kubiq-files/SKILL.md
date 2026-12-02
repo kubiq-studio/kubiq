@@ -45,7 +45,8 @@ Your change updates the documents it touched, in the same commit. `just docs-tou
   every symlink is resolved and the result must still be inside the root. Neither check is
   sufficient alone: a textual check is defeated by a symlink, a canonicalising one by a root that
   does not exist yet. Three entry points — `resolve` (must exist), `resolve_for_write` (parent must
-  exist and be contained, leaf must not be a symlink, no parent is ever created), `resolve_inside`
+  exist and be contained, a symlink leaf resolves to a contained target and the write lands there,
+  no parent is ever created), `resolve_inside`
   (refuses the project's own root, so `remove_dir_all` can never take the project).
   `path::child` is the **only** way a `rel_path` is ever constructed, so nothing on disk leaks into
   a message.
@@ -60,7 +61,9 @@ Your change updates the documents it touched, in the same commit. `just docs-tou
   listing, on a read, on a diff, on a file's hits, on a whole search, on a watch batch, on a
   candidate set. A tree with rows missing is a tree that lies.
 - **Contents cross as bytes.** The host decodes nothing, on the same discipline that keeps a VT
-  parser out of the host. `is_binary` is "a NUL in the first 8 KB", not a verdict on encoding.
+  parser out of the host. `is_binary` is "a NUL in the first 8 KB", not a verdict on encoding. The interface opens binary
+  bytes that are valid UTF-8 as a read-only buffer with control pictures
+  (`state::editor::control_pictures`, `OpenFile::read_only`).
 - **A save names the version it read**, and a truncated read carries no version — which is what
   makes a truncated buffer unsavable *mechanically* rather than by the interface remembering.
 - **The index selects candidate files; it never produces hits** (`D75`). Anything that has the
@@ -122,7 +125,9 @@ to see from the top.
 
 **A search is superseded by discarding its id, on both sides.** The UI mints the `SearchId` before
 the first message hits the wire and holds it on `SearchState::active`; `app/wire.rs::receive_search`
-drops every reply that does not name *both* the active `search_id` and `project_id`. The host keeps
+drops every reply that does not name *both* the active `search_id` and `project_id`. The
+`SearchState` is per project (`OpenProject::search`), and `live_search` finds the one a reply names,
+shown or not. The host keeps
 `active_searches: HashMap<ProjectId, (SearchId, Arc<AtomicBool>)>` — one live search per project —
 and a new `SearchProject` sets the old one's flag, which the parallel walker checks between files
 and the sink between matched lines. The same flag doubles as "this search is over", which is how

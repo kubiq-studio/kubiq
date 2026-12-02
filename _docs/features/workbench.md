@@ -2068,9 +2068,26 @@ reaches this one down the same path as a local change. `enter_project()` is wher
 furniture reaches the window — the rail mode it was left in and that mode's arrangement — and it
 starts no pane, which is why a window opening on nothing starts no harness. It also sets
 `reset_furniture`, consumed at the top of `settle_layout()`: the two panels that are the window's
-own rather than any project's — `Logs` and `Search` — are taken out of the tree and `SearchState`
-is reset before the incoming arrangement installs, and `collapse_empty_regions()` puts away the
-region they just vacated when the entering project has no saved layout to fill it back in.
+own rather than any project's — `Logs` and `Search` — are taken out of the tree before the
+incoming arrangement installs, and `collapse_empty_regions()` puts away the region they just
+vacated when the entering project has no saved layout to fill it back in.
+
+**A mode and a project keep their tab order and their selected tab.** The saved arrangement of
+each mode of each project holds both: the order of the tabs in every group and the tab each group
+displays. Two things used to lose them on a return, and both are fixed in the restore. First,
+the saved selection is an index over every saved tab, and the restore drops some tabs (a terminal
+or a chat tab the window does not hold), so `rebuild()` now counts the index over the kept tabs
+only. Second, a panel the saved arrangement does not name is added to its home region and joins a
+group as the displayed tab. `settle_layout()` now reads the displayed tab of each group with
+`dock::displayed()` before the adds and puts it back with `dock::reselect()` after them. The
+order of the tabs is never changed by either step.
+
+**The search is per project.** Each `OpenProject` holds its own `SearchState`: the query text, the
+three options and the results. The query field is one entity for the window, and
+`sync_search_field()` writes the project's text into it on the frame after a switch. A project
+that never searched shows an empty field and no panel. Switching back restores its query and
+results. A reply from the host lands in the project it names, shown or not. The state is not saved
+to disk.
 
 Accessors read through the active project and tolerate its absence: `open_project()`, `explorer()`,
 `editor()`, `work()`, `agents()`, `teams()`, `board()`, `panes()` and `focused_pane()` each answer

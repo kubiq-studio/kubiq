@@ -925,14 +925,16 @@ impl AppState {
                 .collect::<Vec<_>>(),
         );
 
+        let empty_search = crate::state::SearchState::default();
+        let panel_search = self.search_state(cx).unwrap_or(&empty_search);
         let search = json!({
-            "query": self.search.query.read(cx).value().to_string(),
-            "kind": if self.search.regex { "regex" } else { "literal" },
-            "caseSensitive": self.search.case_sensitive,
-            "finished": self.search.finished,
-            "truncated": self.search.truncated,
-            "totalHits": self.search.total_hits,
-            "results": self.search.results.iter().map(|file| json!({
+            "query": self.search_query.read(cx).value().to_string(),
+            "kind": if panel_search.regex { "regex" } else { "literal" },
+            "caseSensitive": panel_search.case_sensitive,
+            "finished": panel_search.finished,
+            "truncated": panel_search.truncated,
+            "totalHits": panel_search.total_hits,
+            "results": panel_search.results.iter().map(|file| json!({
                 "path": file.rel_path,
                 "hits": file.hits.iter().map(|hit| json!({
                     "line": hit.line,

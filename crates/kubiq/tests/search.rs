@@ -71,7 +71,7 @@ impl Fixture {
         self.window
             .update(cx, |_, window, cx| {
                 self.state.update(cx, |state, cx| {
-                    let input = state.search.query.clone();
+                    let input = state.search_query.clone();
                     input.update(cx, |field, cx| {
                         field.set_value(text, window, cx);
                         cx.emit(InputEvent::PressEnter {
@@ -153,10 +153,9 @@ fn submitting_a_query_asks_the_host_to_search(cx: &mut TestAppContext) {
     assert!(!asked[0].1.whole_word);
     assert!(!asked[0].1.regex);
     assert_eq!(
-        fixture.state.read_with(cx, |state, _| state
-            .search
-            .active
-            .as_ref()
+        fixture.state.read_with(cx, |state, cx| state
+            .search_state(cx)
+            .and_then(|s| s.active.as_ref())
             .map(|a| a.search_id)),
         Some(asked[0].0),
         "the window holds the id it minted"
@@ -177,7 +176,9 @@ fn an_empty_query_is_not_a_search(cx: &mut TestAppContext) {
     assert!(
         fixture
             .state
-            .read_with(cx, |state, _| state.search.active.is_none()),
+            .read_with(cx, |state, cx| state
+                .search_state(cx)
+                .is_some_and(|s| s.active.is_none())),
         "and nothing is in flight"
     );
 }
@@ -254,7 +255,9 @@ fn a_reply_naming_another_search_is_discarded(cx: &mut TestAppContext) {
     assert!(
         fixture
             .state
-            .read_with(cx, |state, _| state.search.results.is_empty()),
+            .read_with(cx, |state, cx| state
+                .search_state(cx)
+                .is_some_and(|s| s.results.is_empty())),
         "a batch the window is not holding draws nothing"
     );
 }
@@ -334,8 +337,7 @@ fn the_header_field_starts_a_search_and_switches_to_the_ide(cx: &mut TestAppCont
     );
     assert_eq!(
         fixture.state.read_with(cx, |state, cx| state
-            .search
-            .query
+            .search_query
             .read(cx)
             .value()
             .to_string()),
@@ -432,8 +434,7 @@ fn revealing_the_search_panel_puts_it_on_screen(cx: &mut TestAppContext) {
             .update(cx, |_, window, cx| {
                 fixture.state.read_with(cx, |state, cx| {
                     state
-                        .search
-                        .query
+                        .search_query
                         .read(cx)
                         .focus_handle(cx)
                         .is_focused(window)

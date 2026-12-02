@@ -1029,9 +1029,17 @@ impl AppState {
         subscriptions.push(cx.subscribe_in(
             &search_query,
             window,
-            |this, _input, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = event {
-                    this.run_project_search(window, cx);
+            |this, input, event: &InputEvent, window, cx| {
+                match event {
+                    // The text is the project's: keep it, so a switch away and back restores it.
+                    InputEvent::Change => {
+                        let text = input.read(cx).value().to_string();
+                        if let Some(open) = this.open_project_mut(cx) {
+                            open.search.text = text;
+                        }
+                    }
+                    InputEvent::PressEnter { .. } => this.run_project_search(window, cx),
+                    _ => {}
                 }
             },
         ));
@@ -1908,7 +1916,6 @@ impl AppState {
             browser_auth_asks: Vec::new(),
             browser_claim_keyboard: false,
             logs: LogState::default(),
-            search: SearchState::new(search_query.clone()),
             suggest: None,
             task_naming: None,
             adopt_on_list: false,
@@ -2099,6 +2106,7 @@ impl AppState {
             git_scroll: UniformListScrollHandle::new(),
             form_filled: None,
             refill_fields: false,
+            refill_search: false,
             refill_columns: false,
             fill_project_form: false,
             refill_ask_fields: false,

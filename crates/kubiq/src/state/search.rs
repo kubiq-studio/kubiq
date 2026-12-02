@@ -1,14 +1,16 @@
 //! The search panel's state: the query, its options, and the results so far.
 
-use gpui::Entity;
-use gpui_component::input::InputState;
 use kubiq_proto::ids::{ProjectId, SearchId};
 use kubiq_proto::search::{LineHit, SearchError};
 
-/// A search panel's state, owned by [`crate::app::AppState`].
+/// One project's search state, owned by [`crate::app::OpenProject`].
+///
+/// The query field is the window's, one entity in [`crate::app::AppState`]. The text in it is the
+/// project's, so a switch writes this `text` into the field.
+#[derive(Default)]
 pub struct SearchState {
-    /// The query input field.
-    pub query: Entity<InputState>,
+    /// What the query field holds for this project.
+    pub text: String,
     pub case_sensitive: bool,
     pub whole_word: bool,
     pub regex: bool,
@@ -42,23 +44,7 @@ pub struct FileResult {
 }
 
 impl SearchState {
-    pub fn new(query: Entity<InputState>) -> Self {
-        Self {
-            query,
-            case_sensitive: false,
-            whole_word: false,
-            regex: false,
-            active: None,
-            results: Vec::new(),
-            files_seen: 0,
-            total_hits: 0,
-            truncated: false,
-            finished: false,
-            error: None,
-        }
-    }
-
-    /// Clear results and reset for a new search.
+    /// Clear results and reset for a new search. The text and the options stay.
     pub fn reset(&mut self) {
         self.active = None;
         self.results.clear();

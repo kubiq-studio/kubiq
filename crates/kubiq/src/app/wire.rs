@@ -3502,6 +3502,21 @@ impl AppState {
         None
     }
 
+    /// The search state of a project this window holds, when it is waiting on that search id.
+    /// Any other reply is stale: a superseded search, or a project since closed.
+    fn live_search(
+        &mut self,
+        project_id: ProjectId,
+        search_id: kubiq_proto::ids::SearchId,
+    ) -> Option<&mut crate::state::SearchState> {
+        let search = &mut self.projects.get_mut(&project_id)?.search;
+        search
+            .active
+            .as_ref()
+            .is_some_and(|a| a.search_id == search_id)
+            .then_some(search)
+    }
+
     /// The search family.
     ///
     /// Answers with the message when it belongs to another family.
@@ -3517,19 +3532,12 @@ impl AppState {
                 search_id,
                 batch,
             } => {
-                let dominated = self
-                    .search
-                    .active
-                    .as_ref()
-                    .is_some_and(|a| a.search_id == search_id && a.project_id == project_id);
-                if !dominated {
-                    return None;
-                }
+                // The answer lands in the project it was asked for, shown or not.
+                let search = self.live_search(project_id, search_id)?;
                 if let kubiq_proto::search::Batch::Files(file_hits) = batch {
                     for hit in file_hits {
-                        self.search.total_hits += hit.lines.len();
-                        if let Some(existing) = self
-                            .search
+                        search.total_hits += hit.lines.len();
+                        if let Some(existing) = search
                             .results
                             .iter_mut()
                             .find(|r| r.rel_path == hit.rel_path)
@@ -3537,8 +3545,8 @@ impl AppState {
                             existing.hits.extend(hit.lines);
                             existing.truncated |= hit.truncated;
                         } else {
-                            self.search.truncated |= hit.truncated;
-                            self.search.results.push(crate::state::search::FileResult {
+                            search.truncated |= hit.truncated;
+                            search.results.push(crate::state::search::FileResult {
                                 rel_path: hit.rel_path,
                                 hits: hit.lines,
                                 truncated: hit.truncated,
@@ -3554,15 +3562,8 @@ impl AppState {
                 search_id,
                 files_seen,
             } => {
-                let dominated = self
-                    .search
-                    .active
-                    .as_ref()
-                    .is_some_and(|a| a.search_id == search_id && a.project_id == project_id);
-                if !dominated {
-                    return None;
-                }
-                self.search.files_seen = files_seen;
+                let search = self.live_search(project_id, search_id)?;
+                search.files_seen = files_seen;
                 cx.notify();
             }
 
@@ -3572,17 +3573,10 @@ impl AppState {
                 searched: _,
                 truncated,
             } => {
-                let dominated = self
-                    .search
-                    .active
-                    .as_ref()
-                    .is_some_and(|a| a.search_id == search_id && a.project_id == project_id);
-                if !dominated {
-                    return None;
-                }
-                self.search.truncated |= truncated;
-                self.search.finished = true;
-                self.search.active = None;
+                let search = self.live_search(project_id, search_id)?;
+                search.truncated |= truncated;
+                search.finished = true;
+                search.active = None;
                 cx.notify();
             }
 
@@ -3591,17 +3585,10 @@ impl AppState {
                 search_id,
                 error,
             } => {
-                let dominated = self
-                    .search
-                    .active
-                    .as_ref()
-                    .is_some_and(|a| a.search_id == search_id && a.project_id == project_id);
-                if !dominated {
-                    return None;
-                }
-                self.search.error = Some(error);
-                self.search.finished = true;
-                self.search.active = None;
+                let search = self.live_search(project_id, search_id)?;
+                search.error = Some(error);
+                search.finished = true;
+                search.active = None;
                 cx.notify();
             }
 
