@@ -72,6 +72,15 @@ impl AppState {
         // answer is the same for every start, so it is asked once per opening of the form and kept
         // on the window.
         self.bus.send(Message::ListMcps);
+        // The Resume tab's conversations, asked now so the tab shows them when it is entered.
+        if self
+            .workbench
+            .new_agent
+            .as_ref()
+            .is_some_and(|form| form.tag_filter.is_empty())
+        {
+            self.fetch_harness_history(cx);
+        }
         // The skills and catalog servers the two checklists offer, from both layers.
         self.ask_catalog_for_form(cx);
         let resolved = self.last_start_target(cx);
@@ -763,15 +772,16 @@ impl AppState {
         self.set_new_agent_prompt("", window, cx);
         self.set_new_agent_description("", window, cx);
         self.close_new_agent_list(window, cx);
-        // The Resume tab lists what is on disk, so entering it asks the host, and its filter
-        // field takes the keyboard from the prompt field the tab hides.
+        // The Resume tab lists what is on disk. Entering it shows the list asked for when the
+        // dialog opened and asks the host again, and its filter field takes the keyboard from the
+        // prompt field the tab hides.
         if tab == NewAgentTab::Resume {
             let search = self.picker_search.clone();
             search.update(cx, |state, cx| {
                 state.set_value("", window, cx);
                 state.focus(window, cx);
             });
-            self.request_harness_history(cx);
+            self.fetch_harness_history(cx);
         }
         cx.notify();
     }
@@ -795,6 +805,14 @@ impl AppState {
         }
         self.bus.send(Message::ListHarnessHistory { project_id });
         cx.notify();
+    }
+
+    /// Ask the host for the harness conversations kept on disk, and keep the old list on screen
+    /// until the answer replaces it.
+    fn fetch_harness_history(&mut self, cx: &mut Context<Self>) {
+        if let Some(project_id) = self.new_agent_target_project(cx) {
+            self.bus.send(Message::ListHarnessHistory { project_id });
+        }
     }
 
     /// What the Resume tab draws: the project's conversations on disk that match the filter field
