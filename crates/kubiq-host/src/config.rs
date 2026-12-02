@@ -54,23 +54,10 @@ impl ConfigRoot {
 /// The file a bootstrap is read from, walking up.
 pub const BOOTSTRAP: &str = "kubiq.toml";
 
-/// The pre-rename (`ubiq`) bootstrap file name, still honoured where `kubiq.toml` is absent.
-const LEGACY_BOOTSTRAP: &str = "ubiq.toml";
-
-/// `dir/name`, unless only the pre-rename `dir/legacy` exists — then that one. The one place the
-/// `ubiq` -> `kubiq` rename keeps working for existing installs: the user config dir, a project's
-/// `.kubiq/`, a bootstrap file. Nothing is moved or created; a fresh path is always the new name.
-pub fn prefer_legacy(dir: &Path, name: &str, legacy: &str) -> PathBuf {
-    let new = dir.join(name);
-    let old = dir.join(legacy);
-    if !new.exists() && old.exists() { old } else { new }
-}
-
 /// `~/.config/kubiq` on every platform, matching the convention the harness library already sets
-/// (or the legacy `~/.config/ubiq` when only that exists).
 pub fn default_config_root() -> Option<PathBuf> {
     directories::BaseDirs::new()
-        .map(|base| prefer_legacy(&base.home_dir().join(".config"), "kubiq", "ubiq"))
+        .map(|base| base.home_dir().join(".config").join("kubiq"))
 }
 
 /// The nearest `kubiq.toml`, walking up from `cwd`.
@@ -81,7 +68,7 @@ pub fn default_config_root() -> Option<PathBuf> {
 pub fn discover_bootstrap(cwd: &Path) -> Option<PathBuf> {
     let mut current = Some(cwd.to_path_buf());
     while let Some(dir) = current {
-        let candidate = prefer_legacy(&dir, BOOTSTRAP, LEGACY_BOOTSTRAP);
+        let candidate = dir.join(BOOTSTRAP);
         if candidate.is_file() {
             return Some(candidate);
         }

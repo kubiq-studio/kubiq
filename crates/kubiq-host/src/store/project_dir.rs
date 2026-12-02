@@ -40,12 +40,9 @@ use crate::atomic::write_atomic;
 /// The folder a project-managed project keeps its data in, inside the project's own directory.
 pub const IN_PROJECT_DIR: &str = ".kubiq";
 
-/// The pre-rename folder name, still used where a project has it and no `.kubiq/`.
-pub const LEGACY_IN_PROJECT_DIR: &str = ".ubiq";
-
-/// `project_path/.kubiq`, or the legacy `.ubiq` when that is the only one on disk.
+/// `project_path/.kubiq`.
 pub fn in_project_dir_of(project_path: &Path) -> PathBuf {
-    crate::config::prefer_legacy(project_path, IN_PROJECT_DIR, LEGACY_IN_PROJECT_DIR)
+    project_path.join(IN_PROJECT_DIR)
 }
 
 /// The in-project copy of what the catalogue holds about this project.
