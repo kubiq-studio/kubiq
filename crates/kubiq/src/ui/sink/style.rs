@@ -435,6 +435,18 @@ fn controls(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
                 ))
                 .into_any_element(),
         ),
+        labelled(
+            "loading",
+            div()
+                .flex()
+                .gap_4()
+                .child(crate::ui::kit::loading("sink-loading", None))
+                .child(crate::ui::kit::loading(
+                    "sink-loading-label",
+                    Some("Loading\u{2026}"),
+                ))
+                .into_any_element(),
+        ),
         // A settings row's verbs in their canonical order, then the two variations a list may
         // ask for: a reworded tooltip and a verb that is not available right now.
         labelled(

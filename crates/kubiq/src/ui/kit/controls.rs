@@ -80,6 +80,34 @@ pub fn pulse_animation(duration: Duration) -> Animation {
         .with_max_fps(PULSE_FPS)
 }
 
+/// The loading indicator: a small spinning dial, with an optional label beside it. **The one
+/// component to show while the UI waits for data.** Give it a stable `id`. Colour comes from the
+/// theme: the dial is the accent, the label is faint text.
+pub fn loading(id: impl Into<ElementId>, label: Option<&str>) -> Div {
+    let id = id.into();
+    let dial = Icon::new(IconName::LoaderCircle)
+        .with_size(Size::Small)
+        .text_color(theme::accent())
+        .with_animation(
+            id,
+            Animation::new(Duration::from_millis(900)).repeat(),
+            |icon, delta| icon.transform(gpui::Transformation::rotate(gpui::percentage(delta))),
+        );
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(dial)
+        .when_some(label, |this, text| {
+            this.child(
+                div()
+                    .text_size(theme::font(Family::Chrome, Role::Micro))
+                    .text_color(theme::text_faint())
+                    .child(SharedString::from(text.to_string())),
+            )
+        })
+}
+
 /// A 7px state dot with the soft ring that makes it readable against any surface.
 ///
 /// A `Div` rather than `impl IntoElement`, because a caller that animates it — the lifecycle dot

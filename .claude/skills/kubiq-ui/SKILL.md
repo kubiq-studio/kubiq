@@ -71,6 +71,9 @@ message in `crates/kubiq-proto/src/messages.rs`. `just ui` enforces it.
   one, `.enabled(false)` greys one out. Order: lifecycle (Connect/Disconnect · Show/Hide ·
   Start/Stop · Refresh · Check) · Test/StopTest · Terminal · Copy · Forget · Edit · Rename · Clone ·
   Delete. A list's Add is an icon+label `primary_button` at the right of its `list_header`.
+- **When the UI waits for data, show `kit::loading(id, Some("Loading …"))`.** It is the one
+  spinner: a small accent dial with an optional faint label. Never write a second spinner or a
+  bare "Loading" text note. First user: the Resume tab of the new-agent dialog.
 - **A settings page that manages records is a list page with a drill-in editor** (see below). Never
   an editor inline in a list, never a modal over the settings overlay.
 

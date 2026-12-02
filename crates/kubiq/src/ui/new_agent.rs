@@ -33,7 +33,7 @@ use crate::theme;
 use crate::ui::kit::menu::{MENU_ANCHOR_UP, MODAL_MENU_LAYER};
 use crate::ui::kit::{
     Picker, PickerStyle, check_box, choice_pill, elided, field, ghost_button, hint_row, label_hint,
-    modal, modal_note, primary_button, prompt_modal, removable_tag, section_label, slab,
+    loading, modal, modal_note, primary_button, prompt_modal, removable_tag, section_label, slab,
     toggle_pill,
 };
 use crate::ui::{eid, handler, indexed};
@@ -1282,7 +1282,13 @@ fn resume_list(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) 
     };
 
     let body: AnyElement = match app.harness_history_shown(cx) {
-        None => note("Loading conversations\u{2026}"),
+        None => div()
+            .py_2()
+            .child(loading(
+                "new-agent-resume-loading",
+                Some("Loading conversations\u{2026}"),
+            ))
+            .into_any_element(),
         Some(entries) if entries.is_empty() => note("No conversations to resume."),
         Some(entries) => {
             let now = chrono::Utc::now();
