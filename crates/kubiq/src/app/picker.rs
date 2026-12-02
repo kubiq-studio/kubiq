@@ -153,10 +153,12 @@ impl AppState {
                 let sized = picker.picked_with_sizes();
                 self.attach_files(agent, slot, &sized, window, cx);
             }
-            // A typed `@` is answered in the text: every pick becomes its own `@path`, space
-            // separated, spelled in at the remembered caret.
-            PickerOwner::ComposerMention { slot, at, .. } => {
-                self.insert_mentions(slot, at, &picked, window, cx);
+            // A typed `@` is answered like the `+` button: the picks become tags and the `@` that
+            // raised the picker is taken out of the text.
+            PickerOwner::ComposerMention { agent, slot, at } => {
+                let sized = picker.picked_with_sizes();
+                self.take_typed_at(slot, at, window, cx);
+                self.attach_files(agent, slot, &sized, window, cx);
             }
             // The host this folder came from lives in `host_browse`, not in the owner itself — see
             // `state::file_picker::PickerOwner::HostProject`'s own doc.
@@ -264,7 +266,7 @@ impl AppState {
         self.raise_composer_picker_at(agent, slot, None, window, cx);
     }
 
-    /// `at` is `Some` when a typed `@` raised it: the answer is then text at that offset.
+    /// `at` is `Some` when a typed `@` raised it: a commit then also removes that `@` from the field.
     fn raise_composer_picker_at(
         &mut self,
         agent: AgentId,
@@ -470,12 +472,12 @@ impl AppState {
         }
     }
 
-    /// A word-start `@` was typed into a composer: take it back out and raise the attach picker.
+    /// A word-start `@` was typed into a composer: raise the attach picker for it.
     ///
-    /// The `@` is consumed. The picker has no query to carry it into, and what comes back is a tag
-    /// that becomes `@path` at send time, so a kept `@` would be a stray character in the prompt
-    /// whether the picker is answered or dismissed. With no project open the picker does not open
-    /// and the `@` stays, so it can still be typed.
+    /// The field is not touched here. The `@` stays in the text while the picker is open, so a
+    /// dismissed picker leaves what the user typed. A commit takes the `@` out and attaches the
+    /// picks as tags, exactly like the `+` button: see [`Self::take_typed_at`]. With no project
+    /// open the picker does not open and the `@` stays.
     pub fn open_picker_from_at(
         &mut self,
         agent: AgentId,
@@ -487,57 +489,27 @@ impl AppState {
         let has_tree = self.explorer(cx).is_some_and(|explorer| {
             !crate::state::file_picker::forest_from_explorer(&explorer.root).is_empty()
         });
-        let Some(input) = self.column_inputs.get(slot).cloned() else {
-            return;
-        };
-        if !has_tree {
-            return;
-        }
-        let text = input.read(cx).value().to_string();
-        if text.as_bytes().get(at) != Some(&b'@') {
+        if !has_tree || !self.column_inputs.get(slot).is_some_and(|input| {
+            input.read(cx).value().as_bytes().get(at) == Some(&b'@')
+        }) {
             return;
         }
-        let mut stripped = text.clone();
-        stripped.remove(at);
-        let before = &text[..at];
-        let line = before.matches('\n').count() as u32;
-        let character = before
-            .rsplit('\n')
-            .next()
-            .map_or(0, |tail| tail.encode_utf16().count()) as u32;
-        input.update(cx, |state, cx| {
-            state.set_value(stripped, window, cx);
-            state.set_cursor_position(
-                gpui_component::input::Position { line, character },
-                window,
-                cx,
-            );
-        });
         self.raise_composer_picker_at(agent, slot, Some(at), window, cx);
     }
 
-    /// Spell `picked` into the composer at byte offset `at` as `@path ` mentions and leave the
-    /// caret after them. `at` is where the typed `@` was taken out; it is clamped to the text as it
-    /// is now, so a field edited meanwhile cannot make the splice panic.
-    fn insert_mentions(
-        &mut self,
-        slot: usize,
-        at: usize,
-        picked: &[String],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Take the typed `@` out of the composer at byte offset `at` and put the caret there.
+    /// Nothing changes when the byte at `at` is no longer an `@`, so a field edited while the
+    /// picker was open loses nothing else.
+    fn take_typed_at(&mut self, slot: usize, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(input) = self.column_inputs.get(slot).cloned() else {
             return;
         };
         let mut text = input.read(cx).value().to_string();
-        let mut at = at.min(text.len());
-        while !text.is_char_boundary(at) {
-            at -= 1;
+        if text.as_bytes().get(at) != Some(&b'@') {
+            return;
         }
-        let mentions: String = picked.iter().map(|path| format!("@{path} ")).collect();
-        text.insert_str(at, &mentions);
-        let before = &text[..at + mentions.len()];
+        text.remove(at);
+        let before = &text[..at];
         let line = before.matches('\n').count() as u32;
         let character = before
             .rsplit('\n')
@@ -550,7 +522,6 @@ impl AppState {
                 window,
                 cx,
             );
-            state.focus(window, cx);
         });
     }
 

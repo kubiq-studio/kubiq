@@ -103,8 +103,8 @@ pub enum PickerOwner {
         agent: AgentId,
         slot: usize,
     },
-    /// The same composer, asked by a typed `@`: the answer is spelled into the field as
-    /// `@path` mentions at byte offset `at` (where the `@` was), not hung on it as tags.
+    /// The same composer, asked by a typed `@`: the answer is tags, as for `Composer`, and a
+    /// commit also removes the `@` at byte offset `at` from the field. A dismissal keeps it.
     ComposerMention {
         agent: AgentId,
         slot: usize,

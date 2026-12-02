@@ -366,9 +366,9 @@ name; its tooltip shows the project-relative path and the size.
 
 **Typing `@` at the start of the field or after whitespace raises the same picker** (`app/picker.rs`
 `at_trigger`, `open_picker_from_at`, called from the composer's `Change` subscription in `app/boot.rs`), but
-the answer is **text, not tags**: the `@` is taken out and its offset remembered (`PickerOwner::ComposerMention`),
-and a commit spells every pick there as `@path ` (project-relative, space-separated, e.g. `@src/a.rs @src/b.rs `),
-leaving the caret after them and focus back in the field. Cancelling inserts nothing. `foo@bar` does not
+the answer is **tags, exactly as for the `+` button**: the `@` stays in the field while the picker is open and
+its offset is remembered (`PickerOwner::ComposerMention`). A commit takes the `@` out (`take_typed_at`), attaches
+the picks and puts focus back in the field. Cancelling leaves the `@` in the text. `foo@bar` does not
 trigger. With no project tree the `@` stays. The field grows with its text up to
 `COMPOSER_ROWS_MAX_DEFAULT` (16) rows, then scrolls; the bottom block is bottom-anchored, so it grows upward.
 
