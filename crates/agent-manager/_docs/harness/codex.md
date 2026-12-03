@@ -285,6 +285,19 @@ separate `sse` field):
 - `tools.<tool>.approval_mode` — per-tool override
 - `oauth_resource` (string, RFC 8707), `scopes` (array)
 
+### How `am` writes a remote server's headers
+
+`am` treats every header value of a remote server as a secret. It writes
+`env_http_headers`, never `http_headers`. Each header maps to a variable
+named `AM_MCP_<ID>_<HEADER>`: the server id and the header name in upper
+case, with each character that is not ASCII alphanumeric replaced by `_`.
+The launch sets that variable to the value in the child's environment
+(`mcp_header_env_vars` in `src/harness/codex.rs`). The value is not in a `-c`
+override, so `ps` does not show it. It is not in a `config.toml` either. This
+covers `Authorization: Bearer <token>` for a loopback MCP server.
+`bearer_token_env_var` is not used: it covers only the `Authorization` header.
+Two server ids that differ only in punctuation share a variable name.
+
 ### Tool-call timeout
 
 **Documented default: 60 s**, from `tool_timeout_sec` above — the bound on one

@@ -289,8 +289,8 @@ FS impl: `session::FsSessionStore`/`FsSessionRecorder`, writing
   calls `McpSecurity::authorize` with the same rules, and mints tokens with
   `mcp::security::new_token`. `mcp::server::start_with` takes a policy
   directly. Every harness that takes an http MCP server carries the header:
-  Claude Code, Codex (`http_headers`), opencode, Copilot, Grok and an ACP
-  `session/new`.
+  Claude Code, Codex (`env_http_headers`, the value in the launch environment
+  and never in argv), opencode, Copilot, Grok and an ACP `session/new`.
 - **`Harness::list_sessions(config_home, cwd)`** — the resumable conversations a harness
   kept on disk, as `history::HarnessSession` rows (`id`, `cwd`, `title`, `model`,
   `updated_at_ms`, `context_tokens`, `context_window`), run in `cwd` or below it, newest first.

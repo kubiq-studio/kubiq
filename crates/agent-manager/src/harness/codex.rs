@@ -117,6 +117,10 @@ impl Codex {
         if let Some(home) = config_home {
             env.push(("CODEX_HOME".to_string(), home.display().to_string()));
         }
+        // The values of remote MCP servers' headers, which the config names by variable
+        // (`env_http_headers`) rather than carrying in argv or on disk. Set for every run with
+        // such a server. A `codex-acp` run sends its servers over the wire and reads none of them.
+        env.extend(mcp_header_env_vars(&spec.mcps));
         if let Some(account) = &spec.account {
             // Codex has no separate auth-token env var (unlike Claude's
             // ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN split): both
@@ -573,9 +577,15 @@ fn thread_open(provisioned: &crate::provision::Provisioned) -> crate::io::codex:
 
 /// TOML shape for one `[mcp_servers.<id>]` table. Field presence
 /// distinguishes stdio (`command`/`args`/`env`) from streamable HTTP
-/// (`url`/`http_headers`) per codex.md "MCP servers" §Schema. Codex's only
+/// (`url`/`env_http_headers`) per codex.md "MCP servers" §Schema. Codex's only
 /// documented remote transport is streamable HTTP, so both [`McpTransport::Http`]
-/// and [`McpTransport::Sse`] map to `url` + `http_headers`.
+/// and [`McpTransport::Sse`] map to `url` + `env_http_headers`.
+///
+/// **Every header value is treated as a secret.** `env_http_headers` names an
+/// environment variable per header ([`mcp_header_env`]), and the launch sets
+/// that variable ([`mcp_header_env_vars`]). So a value such as
+/// `Authorization: Bearer <token>` never reaches argv (a `-c` override, where
+/// `ps` shows it) or the home's `config.toml`.
 #[derive(Debug, serde::Serialize)]
 struct McpServerToml {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -586,8 +596,49 @@ struct McpServerToml {
     env: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     url: Option<String>,
+    /// Header name → the environment variable that holds its value.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    http_headers: BTreeMap<String, String>,
+    env_http_headers: BTreeMap<String, String>,
+}
+
+/// The environment variable that carries header `header` of MCP server `id`:
+/// `AM_MCP_<ID>_<HEADER>`, each part upper-cased with every character that is
+/// not ASCII alphanumeric replaced by `_`. Deterministic, so the config and the
+/// launch agree with no state between them.
+fn mcp_header_env(id: &str, header: &str) -> String {
+    let clean = |part: &str| -> String {
+        part.chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_uppercase()
+                } else {
+                    '_'
+                }
+            })
+            .collect()
+    };
+    format!("AM_MCP_{}_{}", clean(id), clean(header))
+}
+
+/// `(variable, value)` for every header of every remote MCP server in `mcps`:
+/// what the launch puts in the child's environment for `env_http_headers`.
+fn mcp_header_env_vars(mcps: &[McpRef]) -> Vec<(String, String)> {
+    mcps.iter()
+        .filter_map(|mcp| match mcp {
+            McpRef::Catalog(server) | McpRef::Inline(server)
+                if server.transport != McpTransport::Stdio =>
+            {
+                Some(server)
+            }
+            _ => None,
+        })
+        .flat_map(|server| {
+            server
+                .headers
+                .iter()
+                .map(|(name, value)| (mcp_header_env(&server.id, name), value.clone()))
+        })
+        .collect()
 }
 
 /// Run `codex debug models --bundled` (JSON; the bundled list needs no network) and parse its
@@ -959,14 +1010,18 @@ fn mcp_server_toml(server: &McpServer) -> McpServerToml {
             args: server.args.clone(),
             env: server.env.clone(),
             url: None,
-            http_headers: BTreeMap::new(),
+            env_http_headers: BTreeMap::new(),
         },
         McpTransport::Http | McpTransport::Sse => McpServerToml {
             command: None,
             args: Vec::new(),
             env: BTreeMap::new(),
             url: server.url.clone(),
-            http_headers: server.headers.clone(),
+            env_http_headers: server
+                .headers
+                .keys()
+                .map(|name| (name.clone(), mcp_header_env(&server.id, name)))
+                .collect(),
         },
     }
 }
@@ -1791,6 +1846,43 @@ mod tests {
             .map(|w| w[1].as_str())
             .collect();
         toml::from_str(&doc.join("\n")).unwrap()
+    }
+
+    /// A remote server's header value is a secret: argv names only the variable, and the
+    /// launch's environment carries the value. The fixed-dir `config.toml` does the same.
+    #[test]
+    fn an_mcp_header_value_reaches_the_env_and_never_argv_or_config() {
+        let home = tempfile::TempDir::new().unwrap();
+        let scratch = tempfile::TempDir::new().unwrap();
+        let mut spec = home_spec(home.path(), scratch.path());
+        spec.mcps.push(McpRef::Inline(McpServer {
+            id: "kubiq-tasks".to_string(),
+            transport: McpTransport::Http,
+            command: None,
+            args: vec![],
+            env: BTreeMap::new(),
+            url: Some("http://127.0.0.1:1/mcps/a/kubiq-tasks".to_string()),
+            headers: [("Authorization".to_string(), "Bearer s3cret".to_string())].into(),
+        }));
+        let var = "AM_MCP_KUBIQ_TASKS_AUTHORIZATION";
+
+        let launch = Codex::new()
+            .provision_home(&spec, Some(home.path()), scratch.path())
+            .unwrap();
+        assert!(launch.args.iter().all(|arg| !arg.contains("s3cret")));
+        let doc = overrides_as_toml(&launch.args);
+        let headers = &doc["mcp_servers"]["kubiq-tasks"]["env_http_headers"];
+        assert_eq!(headers["Authorization"].as_str(), Some(var));
+        assert!(
+            launch
+                .env
+                .iter()
+                .any(|(name, value)| name == var && value == "Bearer s3cret")
+        );
+
+        let toml = build_config_toml(&spec).unwrap();
+        assert!(!toml.contains("s3cret"), "{toml}");
+        assert!(toml.contains(var), "{toml}");
     }
 
     #[test]

@@ -6099,8 +6099,9 @@ is predictable. The `Host` and `Origin` checks stop the browser. The token stops
 that does not hold it.
 
 **Cost:** the token is written into each harness's MCP configuration under the config root, so a
-local process that can read that file can call the server. Codex's native run passes it on the
-command line in a `-c` override, where `ps` shows it. A raw ACP frame at `trace` level contains it.
+local process that can read that file can call the server. Codex is the exception: its config names
+an environment variable (`env_http_headers`), and the launch environment holds the token, so it
+is in neither argv nor a file. A raw ACP frame at `trace` level contains it.
 A client that sends an `Origin` header is refused.
 
 ## Related docs
