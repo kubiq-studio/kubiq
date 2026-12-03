@@ -68,7 +68,10 @@ pub struct Skill {
 }
 
 /// An MCP server configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// `Debug` is written by hand: `headers` can carry `Authorization: Bearer <token>`, so a header's
+/// value never reaches a log line. Its name does.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpServer {
     /// Stable identifier (e.g. `browser`, `github`).
     #[serde(default)]
@@ -99,6 +102,25 @@ pub struct McpServer {
     pub headers: std::collections::BTreeMap<String, String>,
 }
 
+impl std::fmt::Debug for McpServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let headers: std::collections::BTreeMap<&str, &str> = self
+            .headers
+            .keys()
+            .map(|name| (name.as_str(), "<redacted>"))
+            .collect();
+        f.debug_struct("McpServer")
+            .field("id", &self.id)
+            .field("transport", &self.transport)
+            .field("command", &self.command)
+            .field("args", &self.args)
+            .field("env", &self.env)
+            .field("url", &self.url)
+            .field("headers", &headers)
+            .finish()
+    }
+}
+
 /// Supported MCP transports.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
@@ -120,4 +142,26 @@ pub struct Agent {
 
     /// Path to the agent definition file.
     pub path: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_keeps_header_names_and_hides_their_values() {
+        let server = McpServer {
+            id: "kubiq".to_string(),
+            transport: McpTransport::Http,
+            command: None,
+            args: Vec::new(),
+            env: Default::default(),
+            url: Some("http://127.0.0.1:1/mcp".to_string()),
+            headers: [("Authorization".to_string(), "Bearer s3cret".to_string())].into(),
+        };
+        let shown = format!("{server:?}");
+        assert!(shown.contains("Authorization"), "{shown}");
+        assert!(shown.contains("http://127.0.0.1:1/mcp"), "{shown}");
+        assert!(!shown.contains("s3cret"), "{shown}");
+    }
 }

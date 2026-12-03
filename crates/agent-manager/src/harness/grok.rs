@@ -844,6 +844,7 @@ mod tests {
         spec.mcps.push(McpRef::InProcess(InProcessMcpHandle {
             name: "in-proc".to_string(),
             service: Arc::new(NoopService),
+            security: Default::default(),
         }));
 
         let grok = Grok::new();

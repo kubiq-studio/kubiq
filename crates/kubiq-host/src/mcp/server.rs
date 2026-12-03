@@ -12,10 +12,22 @@
 //! ```
 //!
 //! **Stateless, deliberately.** No session id, no `GET` stream, nothing remembered between two
-//! requests, and no authentication beyond the loopback interface and an unguessable ULID in the
-//! path. A session layer would be state to lose when the harness reconnects, and the only thing it
-//! would buy is a second place for the agent's identity to live — the URL already carries it, on
+//! requests. A session layer would be state to lose when the harness reconnects, and the only thing
+//! it would buy is a second place for the agent's identity to live — the URL already carries it, on
 //! every call, and the harness was handed that URL by the run Kubiq composed.
+//!
+//! **The URL names the agent. A bearer token proves it.** A ULID in the path is not a secret: the
+//! generator is monotonic, so the next one is predictable. Every request must carry
+//! `Authorization: Bearer <token>`, where the token is the one [`Registry::token`] minted for that
+//! agent when its run was composed. The listener also applies the library's default
+//! [`McpSecurity`]: the `Host` header must name this loopback port, and a request with an `Origin`
+//! is refused. That stops a web page in a local browser, by a plain `POST` or by DNS rebinding.
+//!
+//! **The checks run before anything is looked up.** First `Host` and `Origin`: a failure is a bare
+//! **403**. Then the path's shape. Then the token for the path's key: a missing or wrong token is a
+//! bare **401**, and so is a key nobody registered. The caller without a token cannot tell a live
+//! agent id from a dead one. A refusal is logged at `debug`, so a flood of them does not flood the
+//! log.
 //!
 //! **One response may be an event stream, and that costs none of the above.** A parked
 //! `ask_user_question` (retired, `D210`) whose client asked for progress notifications was answered as `text/event-
@@ -25,8 +37,9 @@
 //! server→client *request* direction, which `elicitation/create` would need, is what this still
 //! cannot do: that needs the standing stream and the session id above (`G360`).
 //!
-//! An address that resolves to nobody — an agent that has retired, a server this build does not
-//! offer, a path of the wrong shape — is a plain **404**, not a JSON-RPC error. The distinction is
+//! A path of the wrong shape, or an authenticated address that resolves to nobody — a server this
+//! build does not offer, an agent whose facts are not registered — is a plain **404**, not a
+//! JSON-RPC error. A retired agent's token goes with its row, so its stale URL gets a 401. The distinction is
 //! the one the transport makes everywhere: a JSON-RPC error means "this server heard you and
 //! refused"; there is no server at that address to hear.
 
@@ -35,16 +48,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use agent_manager::mcp::{McpSecurity, Reject, RequestHeaders};
 use kubiq_proto::ask::{ASK_PARK_SECS, ASK_TIMEOUT_SECS};
 use kubiq_proto::bus::Voice;
+use serde_json::{Value, json};
 
 use super::catalogue::{self, ServerSpec};
 use super::registry::{AgentFacts, Registry};
 use super::{
     ArchifyReach, AskReach, BrowserReach, HelpReach, KbReach, MissionReach, PlanReach, RemoteReach,
-    ServiceReach,
-    SqlReach, WorkAccess,
+    ServiceReach, SqlReach, WorkAccess,
 };
 
 /// How often the serving thread wakes to check whether it should stop. Bounds shutdown latency
@@ -133,6 +146,7 @@ pub fn start(
         .spawn(move || {
             serve(
                 http,
+                port,
                 registry,
                 voice,
                 work,
@@ -168,6 +182,7 @@ pub fn start(
 #[allow(clippy::too_many_arguments)]
 fn serve(
     http: tiny_http::Server,
+    port: u16,
     registry: Registry,
     voice: Voice,
     work: Option<WorkAccess>,
@@ -187,6 +202,7 @@ fn serve(
         match http.recv_timeout(POLL_INTERVAL) {
             Ok(Some(request)) => handle(
                 request,
+                port,
                 &registry,
                 &voice,
                 work.as_ref(),
@@ -212,6 +228,7 @@ fn serve(
 #[allow(clippy::too_many_arguments)]
 fn handle(
     mut request: tiny_http::Request,
+    port: u16,
     registry: &Registry,
     voice: &Voice,
     work: Option<&WorkAccess>,
@@ -226,10 +243,23 @@ fn handle(
     remote: Option<&RemoteReach>,
     services: &[ServiceReach],
 ) {
+    // Host and Origin first: a browser learns nothing, not even whether the path has a shape.
+    if let Err(reject) = check_caller(&request, port) {
+        tracing::debug!("an MCP request was refused: {reject}");
+        let _ = request.respond(tiny_http::Response::empty(reject.status()));
+        return;
+    }
     let Some((key, server)) = route(request.url()) else {
         let _ = request.respond(not_found());
         return;
     };
+    // The token before any lookup: an unknown key is a 401 like a wrong token, so a caller
+    // without a token cannot tell which agent ids are live.
+    if let Err(reject) = check_token(&request, registry, &key) {
+        tracing::debug!(agent = %key, mcp = %server, "an MCP request was refused: {reject}");
+        let _ = request.respond(tiny_http::Response::empty(reject.status()));
+        return;
+    }
     let Some(spec) = catalogue::server(&server) else {
         let _ = request.respond(not_found());
         return;
@@ -607,6 +637,32 @@ fn parse_error(message: &str) -> Value {
     })
 }
 
+/// Check `request` against the library's default [`McpSecurity`] and the token minted for `key`.
+/// A key with no token was never composed into a run, so nothing can prove it: that is a 401.
+fn headers(request: &tiny_http::Request) -> RequestHeaders<'_> {
+    RequestHeaders::from_pairs(
+        request
+            .headers()
+            .iter()
+            .map(|h| (h.field.as_str().as_str(), h.value.as_str())),
+    )
+}
+
+/// The `Host` and `Origin` checks of the library's default [`McpSecurity`], with no token.
+fn check_caller(request: &tiny_http::Request, port: u16) -> Result<(), Reject> {
+    McpSecurity::default().authorize(None, port, &headers(request))
+}
+
+/// The bearer token minted for `key`. A key with no token is refused as a wrong token, so the
+/// answer does not tell an unknown key from a live one.
+fn check_token(request: &tiny_http::Request, registry: &Registry, key: &str) -> Result<(), Reject> {
+    let Some(token) = registry.issued_token(key) else {
+        return Err(Reject::WrongToken);
+    };
+    // Host and Origin passed in `check_caller`, so only the token is checked here.
+    McpSecurity::open().authorize(Some(&token), 0, &headers(request))
+}
+
 fn not_found() -> tiny_http::Response<std::io::Cursor<Vec<u8>>> {
     tiny_http::Response::from_data(Vec::new()).with_status_code(404)
 }
@@ -874,6 +930,20 @@ mod tests {
 
     const KEY: &str = "01JBTESTAGENTIDULID000000";
 
+    /// The bearer token every test agent is given, so every request can carry it.
+    const TOKEN: &str = "test-token";
+
+    /// Register `facts` and give its key [`TOKEN`], as composing its run would.
+    fn enrol(registry: &Registry, facts: AgentFacts) {
+        registry.set_token(&facts.key, TOKEN);
+        registry.register(facts);
+    }
+
+    /// A `POST` that carries [`TOKEN`], as an injected harness does.
+    fn authed(url: &str) -> ureq::Request {
+        ureq::post(url).set("Authorization", &format!("Bearer {TOKEN}"))
+    }
+
     fn facts() -> AgentFacts {
         AgentFacts {
             mission: None,
@@ -903,7 +973,7 @@ mod tests {
     fn running() -> (Serving, bus::Hub, bus::HostEnd) {
         let (hub, host) = bus::hub();
         let registry = Registry::new();
-        registry.register(facts());
+        enrol(&registry, facts());
         let serving = start(
             registry,
             host.voice(),
@@ -926,7 +996,7 @@ mod tests {
     fn running_with_work() -> (Serving, bus::Hub, bus::HostEnd) {
         let (hub, host) = bus::hub();
         let registry = Registry::new();
-        registry.register(facts());
+        enrol(&registry, facts());
         let work = crate::work::Handle::new(crate::work::Work::open(Box::new(
             crate::store::memory::MemoryTaskStore::new(),
         )));
@@ -968,7 +1038,7 @@ mod tests {
     ) {
         let (hub, host) = bus::hub();
         let registry = Registry::new();
-        registry.register(facts());
+        enrol(&registry, facts());
         let project: kubiq_proto::ids::ProjectId = facts().project.id.parse().unwrap();
         let work = crate::work::Handle::new(crate::work::Work::open(Box::new(
             crate::store::memory::MemoryTaskStore::new(),
@@ -1022,7 +1092,7 @@ mod tests {
     }
 
     fn post(url: &str, body: Value) -> Value {
-        ureq::post(url)
+        authed(url)
             .timeout(TIMEOUT)
             .send_string(&body.to_string())
             .expect("the request is answered")
@@ -1119,18 +1189,64 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_agent_is_a_404() {
+    fn an_unknown_agent_is_a_401_like_a_wrong_token() {
         let (serving, _hub, _host) = running();
-        let response = ureq::post(&url(&serving, "01JNOBODY0000000000000000", "project-info"))
+        let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}).to_string();
+        let nobody = url(&serving, "01JNOBODY0000000000000000", "project-info");
+        let response = authed(&nobody).timeout(TIMEOUT).send_string(&init);
+        assert_eq!(status(response), 401);
+        // Without a token, a live agent and an unknown one answer alike.
+        let live = ureq::post(&url(&serving, KEY, "project-info"))
+            .timeout(TIMEOUT)
+            .send_string(&init);
+        let dead = ureq::post(&nobody).timeout(TIMEOUT).send_string(&init);
+        assert_eq!((status(live), status(dead)), (401, 401));
+    }
+
+    /// A token minted for a run whose facts are not registered yet opens nothing: a 404.
+    #[test]
+    fn an_authenticated_request_for_unregistered_facts_is_a_404() {
+        let (hub, host) = bus::hub();
+        let registry = Registry::new();
+        registry.set_token(KEY, TOKEN);
+        let serving = start(
+            registry,
+            host.voice(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Vec::new(),
+        )
+        .expect("the listener binds");
+        let response = authed(&url(&serving, KEY, "project-info"))
             .timeout(TIMEOUT)
             .send_string(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}).to_string());
         assert_eq!(status(response), 404);
+        drop(hub);
+    }
+
+    /// A browser is refused before the path is read, so even a malformed path is a 403.
+    #[test]
+    fn a_foreign_origin_is_403_before_the_path_is_read() {
+        let (serving, _hub, _host) = running();
+        let response = ureq::post(&format!("{}/elsewhere", serving.base_url()))
+            .set("Origin", "https://evil.example")
+            .timeout(TIMEOUT)
+            .send_string("{}");
+        assert_eq!(status(response), 403);
     }
 
     #[test]
     fn an_unknown_server_and_a_bogus_path_are_both_404() {
         let (serving, _hub, _host) = running();
-        let unknown = ureq::post(&url(&serving, KEY, "no-such-server"))
+        let unknown = authed(&url(&serving, KEY, "no-such-server"))
             .timeout(TIMEOUT)
             .send_string("{}");
         assert_eq!(status(unknown), 404);
@@ -1142,11 +1258,75 @@ mod tests {
             "/elsewhere/a/b",
             "/mcps/a/b/c",
         ] {
-            let response = ureq::post(&format!("{}{path}", serving.base_url()))
+            let response = authed(&format!("{}{path}", serving.base_url()))
                 .timeout(TIMEOUT)
                 .send_string("{}");
             assert_eq!(status(response), 404, "path {path}");
         }
+    }
+
+    /// The ULID in the path names the agent but proves nothing: without its token the request is
+    /// a 401, and a request a browser could send — a foreign `Host` or any `Origin` — is a 403.
+    #[test]
+    fn a_request_without_the_agents_token_or_from_a_browser_is_refused() {
+        let (serving, _hub, _host) = running();
+        let url = url(&serving, KEY, "project-info");
+        let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}).to_string();
+
+        let missing = ureq::post(&url).timeout(TIMEOUT).send_string(&init);
+        assert_eq!(status(missing), 401);
+        let wrong = ureq::post(&url)
+            .set("Authorization", "Bearer not-the-token")
+            .timeout(TIMEOUT)
+            .send_string(&init);
+        assert_eq!(status(wrong), 401);
+        let origin = authed(&url)
+            .set("Origin", "https://evil.example")
+            .timeout(TIMEOUT)
+            .send_string(&init);
+        assert_eq!(status(origin), 403);
+        let rebound = authed(&url)
+            .set("Host", &format!("evil.example:{}", serving.port()))
+            .timeout(TIMEOUT)
+            .send_string(&init);
+        assert_eq!(status(rebound), 403);
+        let good = authed(&url).timeout(TIMEOUT).send_string(&init);
+        assert_eq!(status(good), 200);
+    }
+
+    /// One agent's token does not open another's address.
+    #[test]
+    fn a_token_opens_only_its_own_agents_address() {
+        let (hub, host) = bus::hub();
+        let registry = Registry::new();
+        enrol(&registry, facts());
+        let other = kubiq_proto::work::AgentId::generate().to_string();
+        registry.register(AgentFacts {
+            key: other.clone(),
+            ..facts()
+        });
+        registry.set_token(&other, "another-token");
+        let serving = start(
+            registry,
+            host.voice(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Vec::new(),
+        )
+        .expect("the listener binds");
+        let response = authed(&url(&serving, &other, "project-info"))
+            .timeout(TIMEOUT)
+            .send_string(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}).to_string());
+        assert_eq!(status(response), 401);
+        drop(hub);
     }
 
     #[test]
@@ -1181,7 +1361,7 @@ mod tests {
         );
         assert_eq!(response["error"]["code"], -32601);
 
-        let notified = ureq::post(&url)
+        let notified = authed(&url)
             .timeout(TIMEOUT)
             .send_string(
                 &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string(),
@@ -1679,7 +1859,7 @@ mod tests {
         let registry = Registry::new();
         let mut agent = facts();
         agent.project.path = root.to_string_lossy().to_string();
-        registry.register(agent.clone());
+        enrol(&registry, agent.clone());
         let project: kubiq_proto::ids::ProjectId = agent.project.id.parse().unwrap();
         let work = crate::work::Handle::new(crate::work::Work::open(Box::new(
             crate::store::memory::MemoryTaskStore::new(),
@@ -1804,7 +1984,7 @@ mod tests {
         let mut agent = facts();
         agent.key = me.to_string();
         agent.project.path = root.to_string_lossy().to_string();
-        registry.register(agent.clone());
+        enrol(&registry, agent.clone());
         let project: kubiq_proto::ids::ProjectId = agent.project.id.parse().unwrap();
         let work = crate::work::Handle::new(crate::work::Work::open(Box::new(
             crate::store::memory::MemoryTaskStore::new(),
@@ -2036,7 +2216,7 @@ mod tests {
     #[test]
     fn a_body_that_will_not_parse_is_a_parse_error() {
         let (serving, _hub, _host) = running();
-        let response = ureq::post(&url(&serving, KEY, "project-info"))
+        let response = authed(&url(&serving, KEY, "project-info"))
             .timeout(TIMEOUT)
             .send_string("not json")
             .expect("the request is answered");
@@ -2077,7 +2257,7 @@ mod tests {
 
         let (hub, host) = bus::hub();
         let registry = Registry::new();
-        registry.register(facts());
+        enrol(&registry, facts());
 
         let root = tempfile::TempDir::new().unwrap();
         let docs = tempfile::TempDir::new().unwrap();
@@ -2443,7 +2623,11 @@ mod tests {
     #[test]
     fn a_kb_tool_without_a_knowledge_base_fails_in_band() {
         let (serving, _hub, _host) = running();
-        let response = call(&url(&serving, KEY, "kubiq-kb"), "list_kb_sources", json!({}));
+        let response = call(
+            &url(&serving, KEY, "kubiq-kb"),
+            "list_kb_sources",
+            json!({}),
+        );
         assert_eq!(response["result"]["isError"], true);
         assert!(
             response["result"]["content"][0]["text"]
@@ -2461,10 +2645,13 @@ mod tests {
         let (hub, host) = bus::hub();
         let asking = kubiq_proto::work::AgentId::generate();
         let registry = Registry::new();
-        registry.register(AgentFacts {
-            key: asking.to_string(),
-            ..facts()
-        });
+        enrol(
+            &registry,
+            AgentFacts {
+                key: asking.to_string(),
+                ..facts()
+            },
+        );
         let asks = Arc::new(crate::ask::Asks::new());
         let armed = Arc::new(crate::armed::Armed::new());
         let serving = start(

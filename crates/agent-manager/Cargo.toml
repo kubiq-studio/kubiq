@@ -76,6 +76,11 @@ serde_json = "1"
 serde_yaml = "0.9"
 toml = "1"
 
+# The bearer token of a loopback MCP server (`mcp::security`). Core, not optional: an
+# embedder that runs its own MCP listener mints tokens with it in lib mode too. Already in the
+# graph through other crates, so it adds no new crate.
+getrandom = "0.3"
+
 # Filesystem / paths
 directories = "6"
 walkdir = "2"

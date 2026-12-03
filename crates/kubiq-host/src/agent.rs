@@ -2108,10 +2108,12 @@ impl Agents {
 
         // Kubiq's own servers, inline rather than from the catalog: there is no file behind them
         // to name, only a port this process bound at startup. The run's own key rides in the
-        // path, which is the whole of how the listener knows which agent is calling — nothing
-        // else about the request identifies it (`crate::mcp`).
+        // path, which says which agent is calling. The bearer token minted for that key proves
+        // it: the listener refuses a request that does not carry it (`crate::mcp::server`).
         match &self.mcp_base {
             Some(base) => {
+                let authorization = (!injected.is_empty())
+                    .then(|| agent_manager::mcp::security::bearer(&self.mcp_agents.token(key)));
                 for name in &injected {
                     spec.mcps.push(McpRef::Inline(McpServer {
                         id: name.clone(),
@@ -2120,7 +2122,10 @@ impl Agents {
                         args: Vec::new(),
                         env: BTreeMap::new(),
                         url: Some(format!("{base}/mcps/{key}/{name}")),
-                        headers: BTreeMap::new(),
+                        headers: authorization
+                            .iter()
+                            .map(|value| ("Authorization".to_string(), value.clone()))
+                            .collect(),
                     }));
                 }
             }

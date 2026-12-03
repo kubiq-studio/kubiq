@@ -8,7 +8,13 @@
 //! else gets a JSON-RPC "method not found" error. Sessions, SSE streaming,
 //! and other transport-level MCP features are out of scope — every request
 //! is handled fully before the next is read (one request at a time).
+//!
+//! Every request passes [`McpSecurity::authorize`] before its body is read.
+//! The default policy issues a fresh bearer token for each server, checks the
+//! `Host` header and refuses every `Origin`. A refused request gets a bare 401
+//! or 403, not a JSON-RPC error.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
@@ -17,6 +23,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::McpService;
+use super::security::{self, McpSecurity, RequestHeaders};
 use crate::Result;
 
 /// How often the serving thread wakes up to check whether it should stop.
@@ -29,6 +36,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// dropping it stops the serving thread and joins it.
 pub struct InProcessServer {
     port: u16,
+    token: Option<String>,
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
@@ -37,6 +45,20 @@ impl InProcessServer {
     /// The `http://127.0.0.1:<port>/mcp` URL harnesses should be pointed at.
     pub fn url(&self) -> String {
         format!("http://127.0.0.1:{}/mcp", self.port)
+    }
+
+    /// The bearer token this server expects, or `None` when its policy turned the token off.
+    pub fn token(&self) -> Option<&str> {
+        self.token.as_deref()
+    }
+
+    /// The HTTP headers a client must send: `Authorization: Bearer <token>`, or none when the
+    /// token is off. `provision()` puts these in the injected server entry.
+    pub fn headers(&self) -> BTreeMap<String, String> {
+        self.token
+            .iter()
+            .map(|token| ("Authorization".to_string(), security::bearer(token)))
+            .collect()
     }
 }
 
@@ -60,9 +82,16 @@ impl Drop for InProcessServer {
     }
 }
 
-/// Start hosting `service` on a fresh loopback port; returns once the port
-/// is bound and the serving thread is running.
+/// Start hosting `service` on a fresh loopback port under the default
+/// [`McpSecurity`]; returns once the port is bound and the serving thread is
+/// running.
 pub fn start(service: Arc<dyn McpService>) -> Result<InProcessServer> {
+    start_with(service, McpSecurity::default())
+}
+
+/// [`start`] under the policy `security`. The token is issued here, once per
+/// server: [`InProcessServer::token`] reads it back.
+pub fn start_with(service: Arc<dyn McpService>, security: McpSecurity) -> Result<InProcessServer> {
     let http_server = tiny_http::Server::http("127.0.0.1:0")
         .map_err(|err| anyhow::anyhow!("failed to bind in-process MCP server: {err}"))?;
     let port = http_server
@@ -71,33 +100,67 @@ pub fn start(service: Arc<dyn McpService>) -> Result<InProcessServer> {
         .ok_or_else(|| anyhow::anyhow!("in-process MCP server has no IP listen address"))?
         .port();
 
+    let token = security.issue_token();
+    let guard = Guard {
+        security,
+        token: token.clone(),
+        port,
+    };
     let stop = Arc::new(AtomicBool::new(false));
     let stop_thread = Arc::clone(&stop);
-    let handle = std::thread::spawn(move || serve(http_server, service, stop_thread));
+    let handle = std::thread::spawn(move || serve(http_server, service, guard, stop_thread));
 
     Ok(InProcessServer {
         port,
+        token,
         stop,
         handle: Some(handle),
     })
 }
 
+/// What the serving thread checks each request against.
+struct Guard {
+    security: McpSecurity,
+    token: Option<String>,
+    port: u16,
+}
+
 /// The serving loop: poll for a request with a bounded timeout (so `Drop`
 /// can stop us promptly) and handle it fully before looping.
-fn serve(http_server: tiny_http::Server, service: Arc<dyn McpService>, stop: Arc<AtomicBool>) {
+fn serve(
+    http_server: tiny_http::Server,
+    service: Arc<dyn McpService>,
+    guard: Guard,
+    stop: Arc<AtomicBool>,
+) {
     while !stop.load(Ordering::SeqCst) {
         match http_server.recv_timeout(POLL_INTERVAL) {
-            Ok(Some(request)) => handle_request(request, &service),
+            Ok(Some(request)) => handle_request(request, &service, &guard),
             Ok(None) => continue, // timed out, re-check `stop`
             Err(_) => break,      // listener gone; nothing more we can do
         }
     }
 }
 
-/// Handle one HTTP request end to end: read the JSON-RPC body, dispatch, and
-/// respond. Never panics on malformed input — worst case is a JSON-RPC
-/// parse-error response.
-fn handle_request(mut request: tiny_http::Request, service: &Arc<dyn McpService>) {
+/// Handle one HTTP request end to end: check who sent it, read the JSON-RPC
+/// body, dispatch, and respond. Never panics on malformed input — worst case
+/// is a JSON-RPC parse-error response.
+fn handle_request(mut request: tiny_http::Request, service: &Arc<dyn McpService>, guard: &Guard) {
+    let headers = RequestHeaders::from_pairs(
+        request
+            .headers()
+            .iter()
+            .map(|h| (h.field.as_str().as_str(), h.value.as_str())),
+    );
+    if let Err(reject) = guard
+        .security
+        .authorize(guard.token.as_deref(), guard.port, &headers)
+    {
+        tracing::debug!("in-process MCP request refused: {reject}");
+        let _ = request.respond(tiny_http::Response::empty(reject.status()));
+        return;
+    }
+
     let mut body = String::new();
     if let Err(err) = request.as_reader().read_to_string(&mut body) {
         let _ = request.respond(json_response(&parse_error(&err.to_string())));
@@ -227,11 +290,20 @@ mod tests {
         }
     }
 
-    fn post(url: &str, body: Value) -> Value {
-        ureq::post(url)
+    /// A `POST` to `server` that carries its bearer token, as a provisioned harness does.
+    fn request(server: &InProcessServer) -> ureq::RequestBuilder<ureq::typestate::WithBody> {
+        let mut builder = ureq::post(server.url());
+        for (name, value) in server.headers() {
+            builder = builder.header(name, value);
+        }
+        builder
             .config()
             .timeout_global(Some(Duration::from_secs(5)))
             .build()
+    }
+
+    fn post(server: &InProcessServer, body: Value) -> Value {
+        request(server)
             .send(body.to_string())
             .expect("request should succeed")
             .body_mut()
@@ -242,16 +314,14 @@ mod tests {
     #[test]
     fn initialize_tools_list_and_tools_call_round_trip() {
         let server = start(Arc::new(EchoService)).unwrap();
-        let url = server.url();
-
         let init = post(
-            &url,
+            &server,
             json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
         );
         assert_eq!(init["result"]["serverInfo"]["name"], "agent-manager-inproc");
 
         let list = post(
-            &url,
+            &server,
             json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         );
         let tools = list["result"]["tools"].as_array().unwrap();
@@ -260,7 +330,7 @@ mod tests {
         assert_eq!(tools[0]["inputSchema"]["type"], "object");
 
         let call = post(
-            &url,
+            &server,
             json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "echo", "arguments": {"x": 1}}}),
         );
         assert_eq!(call["result"]["isError"], false);
@@ -272,7 +342,7 @@ mod tests {
     fn tools_call_on_unknown_tool_is_an_in_band_error_not_a_json_rpc_error() {
         let server = start(Arc::new(EchoService)).unwrap();
         let call = post(
-            &server.url(),
+            &server,
             json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "nope", "arguments": {}}}),
         );
         assert!(call.get("error").is_none());
@@ -289,7 +359,7 @@ mod tests {
     fn unknown_method_is_a_json_rpc_error() {
         let server = start(Arc::new(EchoService)).unwrap();
         let resp = post(
-            &server.url(),
+            &server,
             json!({"jsonrpc": "2.0", "id": 1, "method": "nope/nope"}),
         );
         assert_eq!(resp["error"]["code"], -32601);
@@ -298,10 +368,7 @@ mod tests {
     #[test]
     fn notification_gets_a_bare_202_with_no_body() {
         let server = start(Arc::new(EchoService)).unwrap();
-        let mut resp = ureq::post(&server.url())
-            .config()
-            .timeout_global(Some(Duration::from_secs(5)))
-            .build()
+        let mut resp = request(&server)
             .send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string())
             .expect("request should succeed");
         assert_eq!(resp.status().as_u16(), 202);
@@ -311,21 +378,67 @@ mod tests {
     #[test]
     fn malformed_body_gets_a_parse_error_not_a_panic() {
         let server = start(Arc::new(EchoService)).unwrap();
-        let mut resp = ureq::post(&server.url())
-            .config()
-            .timeout_global(Some(Duration::from_secs(5)))
-            .build()
+        let mut resp = request(&server)
             .send("not json")
             .expect("request should succeed");
         let value: Value = resp.body_mut().read_json().unwrap();
         assert_eq!(value["error"]["code"], -32700);
     }
 
+    /// The HTTP status of a `POST` the client built, whether it succeeded or not.
+    fn status(builder: ureq::RequestBuilder<ureq::typestate::WithBody>) -> u16 {
+        let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}).to_string();
+        builder
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .send(init)
+            .expect("the server answers")
+            .status()
+            .as_u16()
+    }
+
+    #[test]
+    fn a_request_without_the_token_or_from_a_browser_is_refused() {
+        let server = start(Arc::new(EchoService)).unwrap();
+        assert_eq!(server.token().map(str::len), Some(64));
+
+        assert_eq!(status(ureq::post(server.url())), 401);
+        assert_eq!(
+            status(ureq::post(server.url()).header("Authorization", "Bearer nope")),
+            401
+        );
+        assert_eq!(
+            status(request(&server).header("Origin", "https://evil.example")),
+            403
+        );
+        let port = server
+            .url()
+            .split(':')
+            .nth(2)
+            .unwrap()
+            .trim_end_matches("/mcp")
+            .to_string();
+        assert_eq!(
+            status(request(&server).header("Host", format!("evil.example:{port}"))),
+            403
+        );
+        assert_eq!(status(request(&server)), 200);
+    }
+
+    #[test]
+    fn an_open_policy_serves_without_a_token() {
+        let server = start_with(Arc::new(EchoService), McpSecurity::open()).unwrap();
+        assert!(server.token().is_none());
+        assert!(server.headers().is_empty());
+        assert_eq!(status(ureq::post(server.url())), 200);
+    }
+
     #[test]
     fn drop_stops_the_serving_thread_without_hanging() {
         let server = start(Arc::new(EchoService)).unwrap();
         let _ = post(
-            &server.url(),
+            &server,
             json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}),
         );
         // Dropping joins the serving thread; this test's own bounded

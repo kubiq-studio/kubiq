@@ -278,6 +278,19 @@ FS impl: `session::FsSessionStore`/`FsSessionRecorder`, writing
   server backed by it and rewrites the entry to a normal inline MCP before
   handing the spec to the harness. See `src/mcp/mod.rs` and
   [architecture.md](./architecture.md).
+- **`mcp::McpSecurity`** (core) — who may call a loopback MCP server.
+  `InProcessMcpHandle::security` sets it. The default issues a fresh 256-bit
+  bearer token per server, accepts only a `Host` of `127.0.0.1:<port>` or
+  `localhost:<port>`, and refuses every request with an `Origin`.
+  `provision` writes `Authorization: Bearer <token>` into the rewritten
+  entry's `headers`. `McpToken::Fixed` supplies the token and `McpToken::Off`
+  removes it. `allowed_origins` admits named origins. A refused request gets a
+  bare 403 (host, origin) or 401 (token). An embedder with its own listener
+  calls `McpSecurity::authorize` with the same rules, and mints tokens with
+  `mcp::security::new_token`. `mcp::server::start_with` takes a policy
+  directly. Every harness that takes an http MCP server carries the header:
+  Claude Code, Codex (`http_headers`), opencode, Copilot, Grok and an ACP
+  `session/new`.
 - **`Harness::list_sessions(config_home, cwd)`** — the resumable conversations a harness
   kept on disk, as `history::HarnessSession` rows (`id`, `cwd`, `title`, `model`,
   `updated_at_ms`, `context_tokens`, `context_window`), run in `cwd` or below it, newest first.

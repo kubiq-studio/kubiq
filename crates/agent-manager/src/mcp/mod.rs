@@ -13,9 +13,14 @@
 //!   a loopback HTTP MCP endpoint. `provision()` uses it to turn an
 //!   `McpRef::InProcess` into a normal `McpRef::Inline` http server before
 //!   handing the spec to the harness — see `_docs` for the mechanism.
+//! - [`security`] is core: the token, host and origin checks every loopback MCP listener
+//!   applies, this crate's own and an embedder's.
 
+pub mod security;
 #[cfg(feature = "inproc-mcp")]
 pub mod server;
+
+pub use security::{McpSecurity, McpToken, Reject, RequestHeaders};
 
 /// One tool an in-process [`McpService`] exposes, in the shape MCP's
 /// `tools/list` expects (`name`/`description`/`inputSchema`).

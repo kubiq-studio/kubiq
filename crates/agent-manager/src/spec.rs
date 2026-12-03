@@ -52,12 +52,16 @@ pub struct InProcessMcpHandle {
     pub name: String,
     /// The embedder-provided tool implementation.
     pub service: std::sync::Arc<dyn crate::mcp::McpService>,
+    /// Who may call the server. [`Default`] issues a fresh bearer token, checks the `Host` header
+    /// and refuses every `Origin`. `provision()` puts the token in the injected server's headers.
+    pub security: crate::mcp::McpSecurity,
 }
 
 impl std::fmt::Debug for InProcessMcpHandle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("InProcessMcpHandle")
             .field("name", &self.name)
+            .field("security", &self.security)
             .finish_non_exhaustive()
     }
 }

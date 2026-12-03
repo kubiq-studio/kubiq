@@ -10,6 +10,11 @@
 //! **Facts, never material.** An account is here by *id*, which is the account family's rule
 //! everywhere else and is not weakened by the fact that the reader is an agent Kubiq started
 //! itself: a tool call's answer is text a model may repeat anywhere.
+//!
+//! **The token is not a fact.** Each key also has a bearer token ([`Registry::token`]), minted
+//! from the OS random source when the run is composed and dropped with the row. It lives beside
+//! [`AgentFacts`], never in it, because the facts are handed to every tool and a tool's answer is
+//! text. The URL says who is calling. The token proves it.
 
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
@@ -77,7 +82,15 @@ pub struct ProjectFacts {
 ///
 /// Cloning shares the table — the coordinator keeps one clone and the listener thread another.
 #[derive(Clone, Default)]
-pub struct Registry(Arc<RwLock<HashMap<String, AgentFacts>>>);
+pub struct Registry(Arc<RwLock<Table>>);
+
+/// The facts by key, and the bearer token by key. Two maps, because a run is composed — and its
+/// token written into the harness's configuration — before a pane's facts are known.
+#[derive(Default)]
+struct Table {
+    facts: HashMap<String, AgentFacts>,
+    tokens: HashMap<String, String>,
+}
 
 impl Registry {
     pub fn new() -> Self {
@@ -85,22 +98,49 @@ impl Registry {
     }
 
     /// Remember an agent, from the launch that started it. Replaces whatever was there: a relaunch
-    /// of the same conversation is the same agent with fresher facts.
+    /// of the same conversation is the same agent with fresher facts. The token is untouched.
     pub fn register(&self, facts: AgentFacts) {
-        self.write().insert(facts.key.clone(), facts);
+        self.write().facts.insert(facts.key.clone(), facts);
     }
 
-    /// Forget one, from the retirement that ended it. A key that is not there is not an error —
-    /// every path that retires a run calls this, and only one of them launched it.
+    /// Forget one, from the retirement that ended it, token and all. A key that is not there is
+    /// not an error — every path that retires a run calls this, and only one of them launched it.
     pub fn forget(&self, key: &str) {
-        self.write().remove(key);
+        let mut table = self.write();
+        table.facts.remove(key);
+        table.tokens.remove(key);
+    }
+
+    /// The bearer token for `key`: minted on the first ask, the same one after, until
+    /// [`Self::forget`]. The run composer asks for it to write the `Authorization` header into
+    /// the injected servers.
+    pub fn token(&self, key: &str) -> String {
+        self.write()
+            .tokens
+            .entry(key.to_string())
+            .or_insert_with(agent_manager::mcp::security::new_token)
+            .clone()
+    }
+
+    /// The token the listener checks `key`'s requests against, without minting one. `None` for a
+    /// key no run was composed for, which is refused like a wrong token.
+    pub fn issued_token(&self, key: &str) -> Option<String> {
+        self.read().tokens.get(key).cloned()
+    }
+
+    /// Give `key` a known token, so a test can send it.
+    #[cfg(test)]
+    pub(crate) fn set_token(&self, key: &str, token: &str) {
+        self.write()
+            .tokens
+            .insert(key.to_string(), token.to_string());
     }
 
     /// Move an agent into a mission, or out of every one — the one field of [`AgentFacts`] that
     /// changes after a launch. A key nobody registered is ignored: a mock agent and a card with no
     /// harness behind it both assign like any other, and neither has a row here.
     pub fn set_mission(&self, key: &str, mission: Option<TaskId>) {
-        if let Some(facts) = self.write().get_mut(key) {
+        if let Some(facts) = self.write().facts.get_mut(key) {
             facts.mission = mission;
         }
     }
@@ -109,7 +149,7 @@ impl Registry {
     /// same terms as [`Self::set_mission`]: a conversation named before its harness launched has no
     /// row yet, and the launch reads the title off the live record when it registers one.
     pub fn set_name(&self, key: &str, name: &str) {
-        if let Some(facts) = self.write().get_mut(key) {
+        if let Some(facts) = self.write().facts.get_mut(key) {
             facts.name = name.to_string();
         }
     }
@@ -117,12 +157,12 @@ impl Registry {
     /// What is known about the agent a URL named, or `None` — which the listener turns into a 404,
     /// because a request naming nobody is not a protocol error, it is the wrong address.
     pub fn facts(&self, key: &str) -> Option<AgentFacts> {
-        self.read().get(key).cloned()
+        self.read().facts.get(key).cloned()
     }
 
     /// How many agents are registered. For tests and for the log line at startup.
     pub fn len(&self) -> usize {
-        self.read().len()
+        self.read().facts.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -132,13 +172,13 @@ impl Registry {
     /// A poisoned lock means a serving thread panicked mid-write. The table is a cache of facts,
     /// not an invariant anything else depends on, so it is taken back rather than propagated —
     /// refusing to answer forever because one request panicked once would be the worse failure.
-    fn read(&self) -> std::sync::RwLockReadGuard<'_, HashMap<String, AgentFacts>> {
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, Table> {
         self.0
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn write(&self) -> std::sync::RwLockWriteGuard<'_, HashMap<String, AgentFacts>> {
+    fn write(&self) -> std::sync::RwLockWriteGuard<'_, Table> {
         self.0
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -180,6 +220,20 @@ mod tests {
         // Forgetting twice is what the retire paths actually do.
         registry.forget("abc");
         assert!(registry.is_empty());
+    }
+
+    #[test]
+    fn a_token_is_minted_once_per_key_and_dropped_with_the_row() {
+        let registry = Registry::new();
+        assert!(registry.issued_token("abc").is_none());
+        let token = registry.token("abc");
+        assert_eq!(token.len(), 64);
+        assert_eq!(registry.token("abc"), token);
+        assert_ne!(registry.token("def"), token);
+        registry.register(facts("abc"));
+        assert_eq!(registry.issued_token("abc"), Some(token));
+        registry.forget("abc");
+        assert!(registry.issued_token("abc").is_none());
     }
 
     #[test]

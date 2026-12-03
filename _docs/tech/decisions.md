@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-11-28
+updated: 2026-12-03
 verified: 2026-10-08
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -2021,6 +2021,9 @@ ever starts, so a build with no agents running still holds one open port for as 
 does, and an address that resolves to nobody — a retired agent, an unknown server, a malformed path
 — must always be a plain 404 rather than a protocol error, because there is no session to have
 refused the call.
+
+**Amended by `D246`.** The URL names the agent, but it does not prove the caller. Each request also
+carries a bearer token minted for that agent, and the listener checks `Host` and `Origin`.
 
 ### D103 — Closing a terminal panel detaches its harness; only an explicit kill ends one
 
@@ -6075,6 +6078,30 @@ The interface does the rendering. Somebody else's editor does the interaction.
 **Cost:** the layout depends on the vendor bundle and on the coverage of the converter. The
 converter cannot take apart some families, and those draw as one image. Positions are lost when the
 source changes (`G486`).
+
+### D246 — A loopback MCP server checks a bearer token, the `Host` and the `Origin`
+
+Every loopback MCP listener applies one guard, `agent_manager::mcp::security`, before it reads a
+body. The `Host` header must name `127.0.0.1:<port>` or `localhost:<port>`. A request with an
+`Origin` is refused unless the policy allows that origin. The request must carry
+`Authorization: Bearer <token>`. A bad `Host` or `Origin` gets a bare 403. A missing or wrong token
+gets a bare 401. The library's in-process server issues a fresh 256-bit token per server by default
+(`McpSecurity`). An embedder can fix the token or turn it off. Kubiq's listener (`D102`) mints one
+token per agent in `crate::mcp::Registry`, drops it when the run retires, and writes it into the
+`headers` of every server a run is injected with. It checks `Host` and `Origin` before it reads
+the path, and the token before any lookup. An unknown agent key gets the 401 a wrong token gets,
+so a caller with no token cannot find which agents are live. A refusal is logged at `debug`.
+
+**Why:** a loopback port is not private. Any local process can connect to it. A web page can send a
+`text/plain` `POST` to it with no preflight, and DNS rebinding can aim a foreign host name at it.
+The path identity of `D102` is no secret: a ULID comes from a monotonic generator, so the next one
+is predictable. The `Host` and `Origin` checks stop the browser. The token stops a local process
+that does not hold it.
+
+**Cost:** the token is written into each harness's MCP configuration under the config root, so a
+local process that can read that file can call the server. Codex's native run passes it on the
+command line in a `-c` override, where `ps` shows it. A raw ACP frame at `trace` level contains it.
+A client that sends an `Origin` header is refused.
 
 ## Related docs
 

@@ -183,6 +183,7 @@ src/
 │   ├── acp_client.rs #   generic ACP v1 client bridge, any ACP harness  (core)
 │   └── agui.rs       #   AG-UI event adapter (stateless mapper)
 ├── mcp/              # in-process MCP hosting (feature: inproc-mcp)
+│   ├── security.rs   #   bearer token, Host and Origin guard (core)
 │   ├── mod.rs        #   McpService trait for embedders    (core, P2)
 │   └── server.rs     #   HTTP server for in-process MCPs   (feature: inproc-mcp, P2)
 ├── session.rs        # session history + metadata; ls/show/resume + transcript recording (P3 ✅)

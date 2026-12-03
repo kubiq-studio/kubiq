@@ -294,7 +294,8 @@ fn provision_shared_home(
 /// Start a loopback HTTP MCP server for each `McpRef::InProcess` in
 /// `spec.mcps`, and return a copy of `spec` with those entries replaced by
 /// `McpRef::Inline` http servers pointed at the new loopback URLs, plus the
-/// started servers (to be kept alive for the run).
+/// started servers (to be kept alive for the run). Each entry carries the
+/// `Authorization` header its server expects (`InProcessMcpHandle::security`).
 #[cfg(feature = "inproc-mcp")]
 fn host_inproc_mcps(spec: &RunSpec) -> Result<(RunSpec, Vec<crate::mcp::server::InProcessServer>)> {
     use crate::config::{McpServer, McpTransport};
@@ -305,7 +306,10 @@ fn host_inproc_mcps(spec: &RunSpec) -> Result<(RunSpec, Vec<crate::mcp::server::
     for mcp in &spec.mcps {
         match mcp {
             McpRef::InProcess(handle) => {
-                let server = crate::mcp::server::start(handle.service.clone())?;
+                let server = crate::mcp::server::start_with(
+                    handle.service.clone(),
+                    handle.security.clone(),
+                )?;
                 mcps.push(McpRef::Inline(McpServer {
                     id: handle.name.clone(),
                     transport: McpTransport::Http,
@@ -313,7 +317,8 @@ fn host_inproc_mcps(spec: &RunSpec) -> Result<(RunSpec, Vec<crate::mcp::server::
                     args: Vec::new(),
                     env: Default::default(),
                     url: Some(server.url()),
-                    headers: Default::default(),
+                    // `Authorization: Bearer <token>`, which the server checks on every request.
+                    headers: server.headers(),
                 }));
                 servers.push(server);
             }
@@ -815,6 +820,7 @@ mod tests {
         spec.mcps.push(McpRef::InProcess(InProcessMcpHandle {
             name: "stub-tool".to_string(),
             service: Arc::new(StubService),
+            security: Default::default(),
         }));
 
         let claude = Claude::new();
@@ -831,5 +837,12 @@ mod tests {
         let url = entry["url"].as_str().expect("url present");
         assert!(url.starts_with("http://127.0.0.1:"), "url was: {url}");
         assert!(url.ends_with("/mcp"), "url was: {url}");
+        let token = provisioned.inproc_servers[0]
+            .token()
+            .expect("a token by default");
+        assert_eq!(
+            entry["headers"]["Authorization"].as_str(),
+            Some(format!("Bearer {token}").as_str())
+        );
     }
 }

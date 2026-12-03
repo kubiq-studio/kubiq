@@ -18,9 +18,14 @@
 //! remembered between two requests — the path says who is calling on every call — which is what
 //! makes the whole of the lifecycle "register at launch, forget at retirement".
 //!
+//! **The path names the agent. A token proves it** (`D246`). Each run's injected servers carry
+//! `Authorization: Bearer <token>`, minted per agent by the registry. The listener checks it, and
+//! the library's `Host` and `Origin` rules, before it reads a body.
+//!
 //! - `catalogue`: which servers this build offers and what tools each answers — the one table the
 //!   settings panel, `tools/list` and the composer all read
-//! - `registry`: what the host knows about each running agent, keyed by the segment its URL carries
+//! - `registry`: what the host knows about each running agent, keyed by the segment its URL
+//!   carries, and the bearer token each agent's requests must present
 //! - `server`: the listener, the routing and the JSON-RPC
 //! - `tools`: what the built-in tools actually do
 //! - `tasks`: the `manage-kubiq-tasks` server, talking to [`crate::work::Work`] through a shared

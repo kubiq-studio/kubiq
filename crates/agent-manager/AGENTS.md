@@ -135,6 +135,7 @@ agent-manager/
     │   ├── acp.rs         #   ACP session/update projection — a rename, not a translation (core)
     │   └── agui.rs        #   AG-UI event adapter, a stateless mapper (core)
     ├── mcp/               # in-process MCP hosting (feature: inproc-mcp)
+    │   ├── security.rs    #   bearer token, Host and Origin guard for loopback MCP (core)
     │   ├── mod.rs         #   McpService trait for embedders (core, P2)
     │   └── server.rs      #   HTTP MCP server for in-process MCPs (feature: inproc-mcp, P2)
     ├── session.rs         # SessionStore/SessionRecorder traits + FsSessionStore; history + transcripts (core, P3)
