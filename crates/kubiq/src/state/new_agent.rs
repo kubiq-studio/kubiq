@@ -265,8 +265,29 @@ impl NewAgentForm {
 }
 
 /// Whether `path` is one a grant may name: absolute, or `~`-prefixed — what the host resolves.
+/// Absolute is either form, whatever this machine is, because the host can be remote: a POSIX
+/// root (`/`), a Windows drive (`D:\` or `D:/`) or a UNC share (`\\server\share`).
 pub fn is_grant_path(path: &str) -> bool {
-    path.starts_with('/') || path == "~" || path.starts_with("~/")
+    let bytes = path.as_bytes();
+    let drive = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/');
+    path.starts_with('/')
+        || path.starts_with(r"\\")
+        || drive
+        || path == "~"
+        || path.starts_with("~/")
+}
+
+/// `path` without its trailing separators, unless that leaves a root (`/`, `D:\`) less than whole.
+fn trim_grant_path(path: &str) -> &str {
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() || trimmed.ends_with(':') {
+        path
+    } else {
+        trimmed
+    }
 }
 
 /// The MCP servers a task assignment preselects — mirrors
@@ -478,9 +499,7 @@ impl NewAgentForm {
     /// Add one read-write folder, as typed. Accepts an absolute or `~`-prefixed path and returns
     /// whether it was taken; a path already held is taken once.
     pub fn add_grant(&mut self, path: &str) -> bool {
-        let path = path.trim();
-        let trimmed = path.trim_end_matches('/');
-        let path = if trimmed.is_empty() { path } else { trimmed };
+        let path = trim_grant_path(path.trim());
         if !is_grant_path(path) {
             return false;
         }
@@ -820,6 +839,16 @@ mod tests {
         assert!(!form.add_grant(""));
         assert_eq!(form.grants.len(), 2);
         assert_eq!(form.grants[0].path, "/data/shared");
+
+        let mut windows = NewAgentForm::new(Purpose::AgentDefinition);
+        assert!(windows.add_grant(r"D:\work\shared\"));
+        assert!(windows.add_grant("e:/data"));
+        assert!(windows.add_grant(r"\\server\share"));
+        assert!(windows.add_grant(r"C:\"));
+        assert!(!windows.add_grant(r"work\shared"));
+        assert!(!windows.add_grant("D:relative"));
+        let paths: Vec<_> = windows.grants.iter().map(|g| g.path.as_str()).collect();
+        assert_eq!(paths, [r"D:\work\shared", "e:/data", r"\\server\share", r"C:\"]);
         assert!(form.grants.iter().all(|grant| grant.write));
 
         let definition = form.as_definition("review".into());
