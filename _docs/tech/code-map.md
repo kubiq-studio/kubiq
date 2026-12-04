@@ -232,6 +232,7 @@ crates/kubiq-host/src/
 │   ├── just.rs
 │   ├── make.rs
 │   ├── mise.rs
+│   ├── npm.rs
 │   └── mod.rs
 ├── db/
 │   ├── jobs.rs
@@ -1367,6 +1368,7 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq-host/src/runners/just.rs` |
 | `crates/kubiq-host/src/runners/make.rs` |
 | `crates/kubiq-host/src/runners/mise.rs` |
+| `crates/kubiq-host/src/runners/npm.rs` |
 | `crates/kubiq-host/src/search/ceiling.rs` |
 | `crates/kubiq-host/src/search/fallback.rs` |
 | `crates/kubiq-host/src/search/mod.rs` |

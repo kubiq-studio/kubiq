@@ -659,7 +659,7 @@ The triangle runs only a tool the user wrote; a target the host discovered is re
 chevron. **The chevron opens the run picker, a filter field over every applicable tool** (`ui::run_tool_menu`,
 rows from `state::run_picker::rows`): *Favorites* first, then *Recent* (the last three runs, not
 starred), then the tools the user wrote — the project's before the machine's — and, past a rule, the
-targets the host found in the project's `justfile`, `Makefile` and `mise.toml`, the ones run before
+targets the host found in the project's `justfile`, `Makefile`, `mise.toml` and `package.json`, the ones run before
 first. No tool appears twice, and typing cuts every section by a subsequence match on the name.
 Each row leads with its origin's icon — the runner's, or Kubiq's own mark for a tool the user wrote —
 and ends with a star and the controls its state allows: Play for a tool with no live pane, Stop and

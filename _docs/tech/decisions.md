@@ -4928,7 +4928,7 @@ skill is a path on the host's disk, which a clone of the project on another mach
 
 ### D197 — A project's runner targets are discovered, cached and never stored, and the run chevron opens a picker
 
-A project's `justfile`, `Makefile` and `mise.toml` list what is worth running, and a user
+A project's `justfile`, `Makefile`, `mise.toml` and `package.json` list what is worth running, and a user
 who wrote a tool row per recipe would be keeping a second copy that drifts. The host reads them
 instead, and the interface offers them beside the rows the user wrote.
 

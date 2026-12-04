@@ -193,8 +193,8 @@ pub struct Contributions {
     /// Unconditional, unlike the two below: the host half is what a `--no-default-features` build
     /// keeps, and a headless Studio syncing a board is exactly the shape that must still work.
     pub task_providers: kubiq_host::tasksrc::Registry,
-    /// The runner sources a project's tools are discovered from — `just`, `make` and `mise` out of
-    /// the box. Handed to the coordinator before it starts, and **seeded with the base's own three**.
+    /// The runner sources a project's tools are discovered from — `just`, `make`, `mise` and `npm` out of
+    /// the box. Handed to the coordinator before it starts, and **seeded with the base's own four**.
     ///
     /// A host service like [`Self::task_providers`], so a `runners::Registry` and not a
     /// `kubiq::ext::Registry<Spec>`: a source is resolved by id and never drawn. `register`

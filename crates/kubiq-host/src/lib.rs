@@ -65,8 +65,8 @@
 //! - `tasksrc`: binding a project's board to a board somewhere else — the provider trait, the
 //!   binding and its link table, the `tasksrc.toml` sidecar, and Trello as the first provider
 //!   (the provider itself behind `listener`, since it makes HTTP requests)
-//! - `runners`: the targets a project's `justfile`, `Makefile` and `mise.toml` offer, served as
-//!   tools the user never wrote — the source trait, its registry, and the three base sources
+//! - `runners`: the targets a project's `justfile`, `Makefile`, `mise.toml` and `package.json` offer, served as
+//!   tools the user never wrote — the source trait, its registry, and the four base sources
 //! - `index`: the full-text index that speeds up content search (behind `index`)
 //! - `notifications`: telling the desktop about a notification (behind `desktop`)
 //! - `remote`, `links`: the rest of what `listener` gates

@@ -1,6 +1,6 @@
 //! Runner discovery: the targets a project's own task-runner files offer, served as tools.
 //!
-//! A `Makefile`, a `justfile` and a `mise.toml` each list things worth running. This module turns
+//! A `Makefile`, a `justfile`, a `mise.toml` and a `package.json` each list things worth running. This module turns
 //! them into [`ToolDef`]s the run menu can offer without the user writing a row for each — and
 //! without Kubiq storing one: a discovered tool is read again on every scan, its id is
 //! [`ToolId::derived`] from the runner and the target so it is the same id each time, and nothing
@@ -11,7 +11,7 @@
 //!   the wait; a missing CLI is an empty list, not an error.
 //! - [`Registry`]: a plain list of sources, filled at boot — the shape of
 //!   [`crate::tasksrc::Registry`], for the same reasons. It is the value
-//!   `kubiq_app::Contributions::runner_sources` carries: **seeded** with the base's three and
+//!   `kubiq_app::Contributions::runner_sources` carries: **seeded** with the base's four and
 //!   changed only by `register` (substitutes by id) and `remove`.
 //!
 //! The coordinator owns the cache and the scan scheduling (`Coordinator::scan_runners`); this
@@ -29,10 +29,12 @@ use kubiq_proto::tools::ToolDef;
 mod just;
 mod make;
 mod mise;
+mod npm;
 
 pub use just::Just;
 pub use make::Make;
 pub use mise::Mise;
+pub use npm::Npm;
 
 /// How long a runner CLI may take before its answer is given up on. A scan is on a worker thread,
 /// so this bounds how stale a project's list can be after a hung `mise`, not a stalled pane.
@@ -43,7 +45,7 @@ pub const CLI_TIMEOUT: Duration = Duration::from_secs(2);
 pub struct RunnerTarget {
     /// What the tab says and the menu lists — the target as the runner's file names it.
     pub name: String,
-    /// The program, bare: `just`, `make`, `mise`. Resolved on the login shell's `PATH` at run time,
+    /// The program, bare: `just`, `make`, `mise`, `npm`. Resolved on the login shell's `PATH` at run time,
     /// the way every tool row's is.
     pub command: String,
     /// What follows it: `build`, `run test`.
@@ -71,7 +73,7 @@ impl RunnerTarget {
 
 /// One task runner, resolved by [`RunnerSource::id`].
 pub trait RunnerSource: Send + Sync {
-    /// Stable id — `make`, `just`, `mise` — which is also the `runner` a listed row carries and the
+    /// Stable id — `make`, `just`, `mise`, `npm` — which is also the `runner` a listed row carries and the
     /// prefix of its derived [`ToolId`]. A second registration under it replaces this one.
     fn id(&self) -> &str;
 
@@ -99,12 +101,13 @@ impl Registry {
         Self::default()
     }
 
-    /// What this build ships: `just`, `make` and `mise`.
+    /// What this build ships: `just`, `make`, `mise` and `npm`.
     pub fn with_defaults() -> Self {
         let mut registry = Self::new();
         registry.register(Box::new(Just));
         registry.register(Box::new(Make));
         registry.register(Box::new(Mise));
+        registry.register(Box::new(Npm));
         registry
     }
 
@@ -240,19 +243,19 @@ mod tests {
     }
 
     #[test]
-    fn the_defaults_are_the_three_base_runners() {
-        assert_eq!(Registry::with_defaults().ids(), ["just", "make", "mise"]);
+    fn the_defaults_are_the_four_base_runners() {
+        assert_eq!(Registry::with_defaults().ids(), ["just", "make", "mise", "npm"]);
     }
 
     #[test]
     fn register_substitutes_by_id_and_remove_takes_one_away() {
         let mut registry = Registry::with_defaults();
         registry.register(Box::new(Fixed("make", &["a"])));
-        assert_eq!(registry.len(), 3);
+        assert_eq!(registry.len(), 4);
         assert_eq!(registry.discover(Path::new("."))[0].1.name, "a");
         assert!(registry.remove("just"));
         assert!(!registry.remove("just"));
-        assert_eq!(registry.len(), 2);
+        assert_eq!(registry.len(), 3);
     }
 
     #[test]
