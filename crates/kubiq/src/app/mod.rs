@@ -713,6 +713,22 @@ pub struct AppState {
     /// What a project left behind when it was closed here, so reopening it in the same session
     /// restores its furniture with no round trip and no debounce to race.
     parked: HashMap<ProjectId, prefs::ViewPrefs>,
+    /// The workspaces of each project, as the host last listed them, by owner id
+    /// (D254). Replaced whole by every `Workspaces`.
+    pub(crate) workspaces: HashMap<ProjectId, Vec<kubiq_proto::workspace::WorkspaceRow>>,
+    /// Roots this window keeps open but does not show: the workspace a switch left, so its
+    /// terminals and agents keep running. A root goes when its project leaves the window.
+    background_roots: HashSet<ProjectId>,
+    /// A workspace the host created for this window, to show once the catalogue knows it.
+    pending_workspace: Option<ProjectId>,
+    /// A task's **Create workspace** on its way to the host, and the host's refusal once it
+    /// answers with one (D252, by hand). Drawn in the task detail. The middle id is the owner the
+    /// `CreateWorkspace` went to: only that project's answer is for this create.
+    pub task_workspace: Option<(
+        TaskId,
+        ProjectId,
+        Option<kubiq_proto::workspace::WorkspaceRefusal>,
+    )>,
 
     /// The window span's own Teams view, beside the per-project ones in [`OpenProject::teams`].
     /// Two spans are two arrangements over two different sets of cards, so a shared view would
@@ -1286,6 +1302,10 @@ pub struct AppState {
     pub run_tool_input: Entity<InputState>,
     pub clone_url_input: Entity<InputState>,
     pub clone_name_input: Entity<InputState>,
+    /// The New workspace dialog's two fields: the branch name (or the ref, when detached) and the
+    /// base a new branch starts at.
+    pub workspace_name_input: Entity<InputState>,
+    pub workspace_base_input: Entity<InputState>,
     /// The feedback modal's two fields: what the report is called, and what it says. Mirrored
     /// into the form per keystroke, because what the send button does is decided by the title.
     pub feedback_title_input: Entity<InputState>,
@@ -1587,6 +1607,7 @@ pub mod unix_connect {
 mod vim;
 mod web_panel;
 mod wire;
+mod workspace;
 
 /// A comma-separated line as a list: trimmed, and without the empties a trailing comma leaves.
 pub fn comma_list(text: &str) -> Vec<String> {

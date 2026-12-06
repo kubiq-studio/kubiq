@@ -464,6 +464,103 @@ pub fn web_url(remote: &str) -> Option<String> {
     Some(format!("https://{host}/{path}"))
 }
 
+/// The provider's page that opens a pull request from `branch` into `base`, or `None` when the
+/// remote is not a page [`web_url`] knows.
+///
+/// GitLab, Bitbucket and Azure DevOps each have their own form. Every other host gets the
+/// `compare/<base>...<branch>` form, which GitHub, GitHub Enterprise, Gitea and Forgejo share.
+/// `base` absent leaves the target to the provider's default branch.
+pub fn pr_url(remote: &str, branch: &str, base: Option<&str>) -> Option<String> {
+    let page = web_url(remote)?;
+    let source = encode(branch);
+    let target = base.map(encode);
+    let host = page.trim_start_matches("https://").split('/').next()?;
+    let url = if host.contains("gitlab") {
+        let mut url = format!("{page}/-/merge_requests/new?merge_request[source_branch]={source}");
+        if let Some(target) = target {
+            url.push_str(&format!("&merge_request[target_branch]={target}"));
+        }
+        url
+    } else if host == "bitbucket.org" {
+        let mut url = format!("{page}/pull-requests/new?source={source}");
+        if let Some(target) = target {
+            url.push_str(&format!("&dest={target}"));
+        }
+        url
+    } else if host.ends_with("dev.azure.com") {
+        let mut url = format!("{page}/pullrequestcreate?sourceRef={source}");
+        if let Some(target) = target {
+            url.push_str(&format!("&targetRef={target}"));
+        }
+        url
+    } else {
+        match target {
+            Some(target) => format!("{page}/compare/{target}...{source}?expand=1"),
+            None => format!("{page}/compare/{source}?expand=1"),
+        }
+    };
+    Some(url)
+}
+
+/// Percent-encode a branch name for a URL. A `/` stays, because every provider reads it as part
+/// of the name.
+fn encode(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for byte in name.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod pr_url_tests {
+    use super::pr_url;
+
+    #[test]
+    fn each_provider_gets_its_own_form() {
+        for (remote, base, page) in [
+            (
+                "git@github.com:acme/app.git",
+                Some("main"),
+                "https://github.com/acme/app/compare/main...feat/x+y?expand=1",
+            ),
+            (
+                "git@github.com:acme/app.git",
+                None,
+                "https://github.com/acme/app/compare/feat/x+y?expand=1",
+            ),
+            (
+                "https://gitlab.com/group/app.git",
+                Some("main"),
+                "https://gitlab.com/group/app/-/merge_requests/new?merge_request[source_branch]=feat/x+y&merge_request[target_branch]=main",
+            ),
+            (
+                "git@bitbucket.org:acme/app.git",
+                Some("main"),
+                "https://bitbucket.org/acme/app/pull-requests/new?source=feat/x+y&dest=main",
+            ),
+            (
+                "https://dev.azure.com/org/proj/_git/app",
+                Some("main"),
+                "https://dev.azure.com/org/proj/_git/app/pullrequestcreate?sourceRef=feat/x+y&targetRef=main",
+            ),
+        ] {
+            let page = page.replace('+', "%2B");
+            assert_eq!(pr_url(remote, "feat/x+y", base), Some(page), "{remote}");
+        }
+    }
+
+    #[test]
+    fn a_remote_with_no_page_has_no_pull_request() {
+        assert_eq!(pr_url("/srv/repos/app.git", "feat", Some("main")), None);
+    }
+}
+
 #[cfg(test)]
 mod web_url_tests {
     use super::web_url;

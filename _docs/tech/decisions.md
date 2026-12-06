@@ -6248,6 +6248,103 @@ thread that reads an upstream stream for a client that went ends only at the ups
 or its read timeout. Kubiq's grant store is not the `am` CLI's, so a sign-in in one is not seen by the
 other.
 
+### D249 — A workspace is a folder plus a branch, owned by the project
+
+A project owns its workspaces. The main workspace is the project folder and is implicit. A linked
+workspace is a git worktree recorded on the project. Each workspace has a `ProjectId`-typed id. The
+main one carries the project's own id. So every message that roots on a folder (files, search, index,
+watch, git, panes, conversations, view state) follows the active workspace with no new field.
+"Workspace" is the user's word for folder plus branch. The word for one running agent is "agent".
+
+**Why:** the rooted families key on `ProjectId` plus a relative path. A second id type
+would touch every family. A project that never adds a workspace sees no difference.
+
+**Cost:** the wire still names a running agent `SpawnWorkspace` and `WorkspaceId` until a separate
+rename (`G504`).
+
+### D250 — Two keys: `root(id)` names a folder, `project_of(id)` names the data
+
+Everything that roots on a folder uses the workspace id. Everything under the project's data
+directory stays the project's: tasks, missions, plans, KB, DB, trust, settings, harness history
+tracks and task sources. The host rewrites a data message to the owner once, in
+`ProjectData::resolved`. The window splits `OpenProject` (one per root) from `ProjectShared` (one per
+project). Trust follows the project, and nothing new is asked in a linked workspace. Project-managed
+`.kubiq/` is read from the main workspace only, because a linked copy is branch content. The Git
+hand-off row warns when a branch changed it. Harness history lists per root and tracks per project.
+
+**Why:** a bare workspace id would open an empty data directory of its own.
+
+**Cost:** every reader of project-scoped state goes through `project_of`, and a window holds one
+shared state next to its roots.
+
+### D251 — Linked worktrees live beside the repository, and git decides who holds a branch
+
+A new worktree goes to `<repo-parent>/<repo-name>.worktrees/<branch-slug>`. A workspace has three
+entries: a new branch from a base, an existing branch and adoption from `git worktree list`. A branch
+that is checked out elsewhere is refused with git's reason. The dialog offers a new branch from its
+tip, a detached head at its tip, or a switch to the workspace that holds it. The Git screen's
+Checkout runs the same guard. Kubiq never forces. Remove is refused while anything runs there. It
+keeps the folder when it is not sure, keeps the branch by default and deletes a merged branch only
+on request. Merge-back is a hand-off row (ahead, behind, clean, Open in Git, Copy branch name), never
+a merge tool.
+
+**Why:** a folder outside the repository keeps the main tree clean and keeps indexes apart. Git
+enforces one checkout per branch, so Kubiq reports it instead of hiding it.
+
+**Cost:** each workspace is a full checkout with its own build output and index. The location is
+fixed (`G492`).
+
+### D252 — Missions, tasks and agents provision workspaces
+
+`MissionSettings::workspace` is `Main`, `PerMission` or `PerTask`. `LaunchRequest::root` names the
+folder a launch runs in. A task card can create or open its own workspace. A session's `WorkSession`
+is filled from the agent's workspace with no proto change. The `project-info` MCP server lists
+workspaces for an agent. Its `create_workspace` tool exists only behind `may_create_workspace`
+(default off) and never starts an agent. The New agent form has a Workspace row: an existing
+workspace or **New workspace…**, which the host creates before it starts the agent.
+
+**Why:** isolation is a choice per mission or task. Default `Main` keeps the old behaviour.
+
+**Cost:** an agent that may create workspaces can fill the disk. The default is off for that reason.
+
+### D253 — The git worker reads linked worktrees with `git2`
+
+Create, adopt, remove and prune run on the git worker through `git2`, with no `git` subprocess. The
+watch covers a linked worktree's admin dir and the common `refs/`, because its `HEAD` and index live
+outside its folder.
+
+**Why:** one git engine keeps one error model. `discover` opens a linked worktree.
+
+**Cost:** `git2`'s `worktree add` runs no checkout hooks and initialises no submodules. The dialog
+says so.
+
+### D254 — The workspace selector lives in the modes that root on a folder
+
+The IDE explorer header label is the dropdown. The Git screen lists worktrees under each repository
+in the Repositories section. The Agents column puts a workspace heading over its sessions. The status
+bar's branch item carries the workspace. The titlebar's project menu lists workspaces. A window has
+one active workspace per project. The rail marks a linked workspace with a branch mark.
+
+**Why:** a mode that does not root on a folder (Tasks, KB, DB) has nothing to select.
+
+**Cost:** a window shows one root per project, so background roots stay in their window (`G498`).
+
+### D255 — A confined run in a linked worktree gets the worktree's git data from the library
+
+`agent_manager::isolate::plan` detects a linked worktree at the run's `cwd` with plain file reads,
+and it checks that the `.git` file, `commondir` and the back-link agree and that `objects/`, `refs/`
+and `logs/` do not leave the common dir. It grants the admin dir, `objects/`, `refs/` and `logs/`
+read-write, and the common dir read-only. It never grants `hooks/`, `config` or the common dir
+itself. No switch turns this off. The caller names no git path. Submodules and `GIT_DIR` are not
+covered (`G505`).
+
+**Why:** without the grant, every `git commit` in a confined worktree fails. A write to `hooks/` or
+`config` would run code outside the sandbox the next time the user runs git in the main tree.
+
+**Cost:** inside the sandbox, `git pack-refs`, `git gc`, `git push -u` upstream recording and new
+worktrees fail. A run can still delete objects or rewrite another branch's ref, which is data loss
+and not code execution.
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

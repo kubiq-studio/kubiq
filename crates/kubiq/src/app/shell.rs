@@ -15,11 +15,13 @@ impl AppState {
             None => (Vec::new(), None),
         };
 
+        // A workspace the window switched away from stays open while its project is held here.
+        self.settle_background_roots(&held, cx);
         let gone: Vec<ProjectId> = self
             .projects
             .keys()
             .copied()
-            .filter(|id| !held.contains(id))
+            .filter(|id| !held.contains(id) && !self.kept_in_background(*id))
             .collect();
         for id in gone {
             self.drop_project(id, cx);
@@ -70,6 +72,8 @@ impl AppState {
             // project, answered with the whole set. It also creates the records for missions that
             // predate them, which is what makes a promoted task's panel have something to draw.
             self.bus.send(Message::ListMissions { project_id: id });
+            // The project's workspaces, for the explorer header, the status bar and the menus.
+            self.ask_workspaces(id, cx);
             // The overview is cheap and lands first; the working-tree walk follows on the same
             // worker, behind it, so the branch name is not stuck waiting for badges.
             let git_repo = self.git_repo_of(id);
@@ -1057,6 +1061,10 @@ impl AppState {
             (Layer::SshRemove, s.ssh_remove.is_some()),
             (Layer::DroneStop, s.drone_stop.is_some()),
             (Layer::Clone, w.clone_project.is_some()),
+            (
+                Layer::Workspace,
+                w.new_workspace.is_some() || w.remove_workspace.is_some(),
+            ),
             (Layer::TaskImport, self.tasksrc.import.is_some()),
             (
                 Layer::ChatFocus,
@@ -1337,6 +1345,10 @@ impl AppState {
         } else if self.workbench.chat_focus.is_some() {
             // Focus mode puts the chat back in its panel; the draft never left the pooled field.
             self.close_chat_focus(cx);
+        } else if self.workbench.remove_workspace.is_some() {
+            self.close_remove_workspace(cx);
+        } else if self.workbench.new_workspace.is_some() {
+            self.close_new_workspace(cx);
         } else if self.workbench.clone_project.is_some() {
             self.close_clone(cx);
         } else if self.workbench.all_projects.is_some() {
@@ -1456,6 +1468,7 @@ impl AppState {
         self.workbench.tab_menu = None;
         self.workbench.new_pane_menu = None;
         self.workbench.overflow_menu = None;
+        self.workbench.workspace_menu = None;
         self.workbench.remote_menu = None;
         self.workbench.new_project_menu = None;
         self.workbench.mission_menu = None;

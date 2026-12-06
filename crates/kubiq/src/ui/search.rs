@@ -15,8 +15,8 @@ use kubiq_proto::ids::ProjectId;
 use kubiq_proto::search::SearchError;
 
 use crate::app::AppState;
-use crate::state::editor::{Subject, tab_key};
 use crate::state::SearchState;
+use crate::state::editor::{Subject, tab_key};
 use crate::state::nav::{Destination, Locus, View};
 use crate::theme;
 use crate::ui::empty::empty_panel;

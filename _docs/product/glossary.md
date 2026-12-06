@@ -5,7 +5,7 @@ kind: product
 status: current
 summary: Plain definitions of the recurring terms — harness, agent type, session, workspace, panel, pane, dock, coordinator, bus, catalog — for anyone reading the rest of this documentation.
 read_when: you met a term in another document and are not certain what it names here
-updated: 2026-09-01
+updated: 2026-12-06
 verified: 2026-09-01
 review_cycle: quarterly
 ---
@@ -24,8 +24,8 @@ covers the program itself, not a particular run of it.
 ### Agent type
 
 A harness Kubiq knows how to launch: an identifier, the binary to execute, a human label, and the
-arguments passed on spawn. The set of agent types is what the user picks from when creating a
-workspace.
+arguments passed on spawn. The set of agent types is what the user picks from when starting an
+agent.
 
 ### Session
 
@@ -33,11 +33,19 @@ A named piece of work that groups the agents serving it, with a home folder and 
 session outlives any single agent inside it, and the user attaches to and detaches from it rather
 than opening and closing it.
 
+### Agent
+
+One running instance of one agent type inside a session: which agent type, which working directory,
+how big its terminal is, and whether the process is alive. A session holds many. Each owns exactly
+one pseudo-terminal and one child process. The wire still calls it a workspace (`SpawnWorkspace`,
+`WorkspaceId`) until a separate rename.
+
 ### Workspace
 
-One running instance of one agent inside a session: which agent type, which working directory, how
-big its terminal is, and whether the process is alive. A session holds many; each owns exactly one
-pseudo-terminal and one child process.
+A folder plus a branch of a project's repository. The main workspace is the project folder. A
+linked workspace is a git worktree beside it, on its own branch, with its own files, agents and
+terminals. The workspace menu switches between them.
+[`../features/workbench.md`](../features/workbench.md) owns the interface.
 
 ### Panel
 
@@ -47,9 +55,9 @@ the chat and the centre.
 
 ### Pane
 
-The terminal view of one workspace: a terminal emulator on screen, plus the chrome around it —
+The terminal view of one agent: a terminal emulator on screen, plus the chrome around it —
 title, status, borders. A pane is one kind of panel. Panes are what focus selects between. One
-workspace, one pane.
+agent, one pane.
 
 ### Focus
 
@@ -59,7 +67,7 @@ input at all. Every pane keeps drawing either way.
 
 ### Pane ID
 
-The identifier that ties a pane to its workspace, its pseudo-terminal, and every message about
+The identifier that ties a pane to its agent, its pseudo-terminal, and every message about
 either. Every message on the bus carries one.
 
 ### Group

@@ -27,8 +27,11 @@ use kubiq_proto::messages::{
 use crate::app::{AppState, DialogConfirm, SubmitSearch};
 use crate::state::Layer;
 use crate::state::navigator::subsequence;
-use crate::state::new_agent::{NewAgentForm, NewAgentTab, OpenList, Purpose, Target};
+use crate::state::new_agent::{
+    NewAgentForm, NewAgentTab, OpenList, Purpose, Target, WorkspaceChoices, WorkspacePick,
+};
 use crate::state::workbench::HarnessChoice;
+use crate::state::workspace::next_branch_name;
 use crate::theme;
 use crate::ui::kit::menu::{MENU_ANCHOR_UP, MODAL_MENU_LAYER};
 use crate::ui::kit::{
@@ -37,6 +40,7 @@ use crate::ui::kit::{
     toggle_pill,
 };
 use crate::ui::{eid, handler, indexed};
+use kubiq_proto::workspace::WorkspaceRefusal;
 
 /// How wide every control in the right-hand column is drawn. One width for all of them, so the
 /// column of pickers reads as a column rather than as a ragged edge.
@@ -52,6 +56,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
     // Only a bare harness is worth writing down: a start already pointed at a definition would be
     // saving that definition back over itself.
     let savable = matches!(form.target, Some(Target::Harness { .. }));
+    let new_workspace = form.workspace == Some(WorkspacePick::New);
 
     let mut actions = div()
         .flex()
@@ -80,7 +85,16 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 this.start_new_agent_in_terminal(cx);
             }),
         )
-        .when(!ready, |button| button.opacity(0.5)),
+        .when(!ready || new_workspace, |button| button.opacity(0.5))
+        // A terminal start cannot wait for the host to make a workspace and hear a refusal.
+        .when(new_workspace, |button| {
+            button.tooltip(|window, cx| {
+                gpui_component::tooltip::Tooltip::new(
+                    "New workspace starts as a chat only: pick an existing workspace",
+                )
+                .build(window, cx)
+            })
+        }),
     );
     let footer = if form.tab == NewAgentTab::Resume {
         // Nothing here is started: a click on a row resumes it, so the start controls stay out.
@@ -866,6 +880,12 @@ pub fn body(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> 
             })),
     );
 
+    // 1a ─ where it runs (D252): the window's active workspace, another one, or a new one the host
+    // makes first. Drawn only for a project that can have workspaces.
+    if let Some(choices) = app.new_agent_workspace_choices(cx) {
+        rows = rows.child(workspace_block(app, &view, &form, choices, window, cx));
+    }
+
     // 2 ─ the harness and the identity, as one control, because they are one question: the first
     // row offers them together and a definition is overridden the same way it was chosen. Drawn only
     // for a definition — a target that is a pair has already answered this.
@@ -1113,6 +1133,28 @@ pub fn body(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> 
                     .into_any_element(),
             )),
         );
+        rows = rows.child(
+            div().when(!live, |this| this.opacity(0.5)).child(hint_row(
+                "new-agent-may-create-workspace-hint",
+                "May create workspaces",
+                "Its runs may create a linked workspace through the project-info MCP server.",
+                div()
+                    .flex()
+                    .flex_none()
+                    .justify_end()
+                    .w(px(CONTROL_WIDTH))
+                    .child(check_box(
+                        "new-agent-may-create-workspace",
+                        form.may_create_workspace,
+                        cx.listener(move |this, _, _, cx| {
+                            if live {
+                                this.toggle_new_agent_may_create_workspace(cx);
+                            }
+                        }),
+                    ))
+                    .into_any_element(),
+            )),
+        );
 
         // 5c ─ the tags, then the off switch. Two tags are not only labels: `coordinator` and
         // `worker` each imply MCP servers the host re-adds on every save, so the checklist below
@@ -1290,6 +1332,173 @@ pub fn body(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> 
 /// The two tabs, as the row of choice pills every other set-of-one in the window is drawn as.
 /// Not a new primitive: a tab strip here is a choice between two answers, and `kit::choice_pill`
 /// is what that reads as.
+/// The Workspace row (D252) and, for **New workspace…**, the line under it: the branch, the base,
+/// and the host's refusal with its fix. The two fields are the New workspace dialog's own: the two
+/// are never up at once, and they ask the same two questions.
+fn workspace_block(
+    app: &AppState,
+    view: &Entity<AppState>,
+    form: &NewAgentForm,
+    choices: WorkspaceChoices,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let mut offered: Vec<(String, Option<WorkspacePick>)> = choices
+        .roots
+        .iter()
+        .map(|(label, id)| (label.clone(), Some(WorkspacePick::Root(*id))))
+        .collect();
+    offered.push((String::new(), None));
+    offered.push((
+        "New workspace\u{2026}".to_string(),
+        Some(WorkspacePick::New),
+    ));
+    let chosen = form
+        .workspace
+        .unwrap_or(WorkspacePick::Root(choices.active));
+    let waiting = form.workspace_waiting();
+    let row = picker_row(
+        app,
+        view,
+        form,
+        "new-agent-workspace",
+        "Workspace",
+        "Where the agent runs. A new workspace is a git worktree on a branch of its own, made \
+         before the agent starts.",
+        "Active workspace",
+        offered,
+        Some(chosen),
+        OpenList::Workspace,
+        !waiting,
+        window,
+        cx,
+        |this, pick, window, cx| this.pick_new_agent_workspace(pick, window, cx),
+    );
+    if chosen != WorkspacePick::New {
+        return row;
+    }
+
+    let branch = workspace_field("Branch", &app.workspace_name_input, window, cx);
+    let base = workspace_field("Base", &app.workspace_base_input, window, cx);
+    // The fix each refusal has: a branch name nothing takes, and, for a branch checked out in a
+    // Kubiq workspace, that workspace.
+    let mut fixes: Vec<AnyElement> = Vec::new();
+    if let Some(
+        WorkspaceRefusal::CheckedOutIn { branch: taken, .. }
+        | WorkspaceRefusal::BranchExists(taken),
+    ) = &form.workspace_error
+    {
+        let held: Vec<String> = app
+            .workspace_rows(choices.owner, cx)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|row| row.branch.clone())
+            .collect();
+        let next = next_branch_name(taken, |name| held.iter().any(|it| it == name));
+        let label = format!("Use {next}");
+        fixes.push(
+            ghost_button(
+                "new-agent-workspace-rename",
+                None,
+                label,
+                cx.listener(move |this, _, window, cx| {
+                    this.rename_new_agent_workspace_branch(next.clone(), window, cx)
+                }),
+            )
+            .into_any_element(),
+        );
+    }
+    if let Some(WorkspaceRefusal::CheckedOutIn {
+        workspace,
+        id: Some(id),
+        ..
+    }) = &form.workspace_error
+    {
+        let id = *id;
+        fixes.push(
+            ghost_button(
+                "new-agent-workspace-use",
+                None,
+                format!("Start in {workspace}"),
+                cx.listener(move |this, _, window, cx| {
+                    this.pick_new_agent_workspace(WorkspacePick::Root(id), window, cx)
+                }),
+            )
+            .into_any_element(),
+        );
+    }
+
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(row)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .pl_2()
+                .when(waiting, |this| this.opacity(0.5))
+                .child(branch)
+                .child(base),
+        )
+        .children(waiting.then(|| {
+            loading(
+                "new-agent-workspace-wait",
+                Some("Creating the workspace\u{2026}"),
+            )
+            .into_any_element()
+        }))
+        .children(form.workspace_error.as_ref().map(|error| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .pl_2()
+                        .text_size(theme::font(theme::Family::Chrome, theme::Role::Micro))
+                        .text_color(theme::danger())
+                        .child(error.to_string()),
+                )
+                .child(div().flex().items_center().gap_2().children(fixes))
+                .into_any_element()
+        }))
+        .into_any_element()
+}
+
+/// One labelled field of the New workspace line.
+fn workspace_field(
+    label: &'static str,
+    input: &Entity<gpui_component::input::InputState>,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    let focused = input.read(cx).focus_handle(cx).is_focused(window);
+    div()
+        .flex()
+        .flex_1()
+        .min_w(px(0.))
+        .items_center()
+        .gap_1p5()
+        .child(
+            div()
+                .text_size(theme::font(theme::Family::Chrome, theme::Role::Micro))
+                .text_color(theme::text_muted())
+                .child(label),
+        )
+        .child(
+            field(theme::border(), focused)
+                .h(px(26.))
+                .flex_1()
+                .min_w(px(0.))
+                .px_2()
+                .child(gpui_component::input::Input::new(input).appearance(false)),
+        )
+        .into_any_element()
+}
+
 fn tab_strip(current: NewAgentTab, cx: &mut Context<AppState>) -> AnyElement {
     div()
         .flex()

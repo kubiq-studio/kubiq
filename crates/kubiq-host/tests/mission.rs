@@ -1027,3 +1027,171 @@ fn abandon_cascades_to_the_review_tasks_and_unloads_the_worker() {
     assert_eq!(rig.status(check_id), Status::Abandoned);
     assert!(effects.unload.contains(&agent));
 }
+
+// ── workspaces (D252) ─────────────────────────────────────────────────────
+
+fn placed(workspace: kubiq_proto::mission::MissionWorkspace) -> MissionSettings {
+    MissionSettings {
+        workspace,
+        ..MissionSettings::default()
+    }
+}
+
+/// The one launch that waits for a workspace: its binding, branch, role and task.
+fn provision_of(
+    effects: &Effects,
+) -> (
+    kubiq_proto::workspace::WorkspaceBinding,
+    String,
+    LaunchRole,
+    TaskId,
+) {
+    assert!(effects.launches.is_empty(), "no launch goes out before its workspace");
+    assert_eq!(effects.provisions.len(), 1, "exactly one provision");
+    let provision = &effects.provisions[0];
+    match &provision.launch {
+        Message::MissionLaunch { request, .. } => {
+            assert_eq!(request.root, None, "the coordinator sets the root");
+            (
+                provision.binding,
+                provision.branch.clone(),
+                request.role,
+                request.task,
+            )
+        }
+        other => panic!("not a launch: {other:?}"),
+    }
+}
+
+#[test]
+fn a_per_mission_launch_waits_for_the_missions_workspace() {
+    use kubiq_proto::mission::MissionWorkspace;
+    use kubiq_proto::workspace::WorkspaceBinding;
+    let mut parent = mission_parent(Phase::Running, placed(MissionWorkspace::PerMission));
+    parent.title = "Ship the auth flow".into();
+    let mission = parent.id;
+    let task = child(&parent, "the work", Status::Ready);
+    let id = task.id;
+    let mut rig = Rig::with(vec![parent, task]);
+
+    let effects = rig.run(mission);
+    let (binding, branch, role, asked_for) = provision_of(&effects);
+    assert_eq!(binding, WorkspaceBinding::Mission(mission));
+    assert_eq!(branch, "kubiq/ship-the-auth-flow");
+    assert_eq!((role, asked_for), (LaunchRole::Worker, id));
+    assert!(rig.run(mission).provisions.is_empty(), "in flight, not asked twice");
+}
+
+#[test]
+fn a_per_task_worker_gets_its_tasks_workspace_and_a_reviewer_the_reviewed_one() {
+    use kubiq_proto::mission::MissionWorkspace;
+    use kubiq_proto::workspace::WorkspaceBinding;
+    let parent = mission_parent(
+        Phase::Running,
+        MissionSettings {
+            parallel: 2,
+            ..placed(MissionWorkspace::PerTask)
+        },
+    );
+    let mission = parent.id;
+    let mut work = child(&parent, "Fix login", Status::Ready);
+    work.key = Some("T-7".into());
+    let reviewed = child(&parent, "the done work", Status::InReview);
+    let check = review(&parent, &reviewed, false);
+    let (work_id, reviewed_id) = (work.id, reviewed.id);
+    let mut rig = Rig::with(vec![parent, work, reviewed, check]);
+
+    let effects = rig.run(mission);
+    assert!(effects.launches.is_empty());
+    let placed: Vec<_> = effects
+        .provisions
+        .iter()
+        .map(|p| (p.binding, p.branch.clone()))
+        .collect();
+    assert_eq!(placed.len(), 2);
+    assert!(placed.contains(&(WorkspaceBinding::Task(work_id), "kubiq/T-7-fix-login".into())));
+    let short = reviewed_id.to_string();
+    let short = short[short.len() - 6..].to_lowercase();
+    assert!(placed.contains(&(
+        WorkspaceBinding::Task(reviewed_id),
+        format!("kubiq/{short}-the-done-work")
+    )));
+}
+
+#[test]
+fn a_mission_whose_title_slugs_to_workspace_takes_a_short_id_in_its_branch() {
+    use kubiq_proto::mission::MissionWorkspace;
+    let mut parent = mission_parent(Phase::Running, placed(MissionWorkspace::PerMission));
+    parent.title = "???".into();
+    let mission = parent.id;
+    let task = child(&parent, "the work", Status::Ready);
+    let mut rig = Rig::with(vec![parent, task]);
+    let (_, branch, _, _) = provision_of(&rig.run(mission));
+    let short = mission.to_string();
+    let short = short[short.len() - 6..].to_lowercase();
+    assert_eq!(branch, format!("kubiq/workspace-{short}"));
+}
+
+#[test]
+fn a_provisioned_launch_is_pending_until_its_window_goes() {
+    use kubiq_proto::mission::MissionWorkspace;
+    let parent = mission_parent(Phase::Running, placed(MissionWorkspace::PerMission));
+    let mission = parent.id;
+    let task = child(&parent, "the work", Status::Ready);
+    let mut rig = Rig::with(vec![parent, task]);
+    let spawn = rig.run(mission).provisions[0].id;
+    assert!(rig.missions.launch_pending(spawn));
+    rig.missions.client_gone(rig.window);
+    assert!(!rig.missions.launch_pending(spawn), "an abandoned launch is not sent");
+}
+
+#[test]
+fn a_main_mission_launches_with_no_root_and_no_provision() {
+    let parent = mission_parent(Phase::Running, MissionSettings::default());
+    let mission = parent.id;
+    let task = child(&parent, "the work", Status::Ready);
+    let mut rig = Rig::with(vec![parent, task]);
+    let effects = rig.run(mission);
+    assert!(effects.provisions.is_empty());
+    match &effects.launches[0].1 {
+        Message::MissionLaunch { request, .. } => assert_eq!(request.root, None),
+        other => panic!("not a launch: {other:?}"),
+    }
+}
+
+#[test]
+fn a_workspace_that_could_not_be_made_is_a_failed_launch() {
+    use kubiq_proto::mission::MissionWorkspace;
+    let parent = mission_parent(Phase::Running, placed(MissionWorkspace::PerMission));
+    let mission = parent.id;
+    let task = child(&parent, "the work", Status::Ready);
+    let id = task.id;
+    let mut rig = Rig::with(vec![parent, task]);
+
+    let effects = rig.run(mission);
+    let spawn = effects.provisions[0].id;
+    let failed = {
+        let live = &rig.live;
+        let ctx = Ctx {
+            live: &|a| live.contains(&a),
+            client: Some(rig.window),
+        };
+        rig.missions.provision_failed(
+            rig.project,
+            mission,
+            spawn,
+            "A branch named kubiq/ship-it exists already.".into(),
+            &ctx,
+        )
+    };
+    assert!(failed.provisions.is_empty() && failed.launches.is_empty());
+    assert!(rig.events(id).contains(&RunEvent::LaunchFailed));
+    let text = rig
+        .task(id)
+        .comments
+        .iter()
+        .find(|c| c.event == Some(RunEvent::LaunchFailed))
+        .map(|c| c.text.clone())
+        .unwrap();
+    assert!(text.contains("kubiq/ship-it exists already"), "{text}");
+}

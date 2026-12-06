@@ -64,6 +64,10 @@ pub struct AgentFacts {
     /// `StartConversation.remote` — what every `kubiq-remote` call names, so the model never picks
     /// the machine (`D226`). `None` for an ordinary local agent, and always for a pane.
     pub remote: Option<String>,
+    /// Whether the definition it started from grants `create_workspace` (D252,
+    /// [`kubiq_proto::messages::AgentDefinition::may_create_workspace`]). False for a pane and
+    /// for a run with no definition.
+    pub may_create_workspace: bool,
 }
 
 /// The project half of the same snapshot, as `project_info` answers it.
@@ -78,6 +82,17 @@ pub struct ProjectFacts {
     /// The swatch index the interface drew it with. Passed through as the number it is: the host
     /// holds no palette and resolves no colour (`D2`).
     pub colour: usize,
+    /// The workspace the agent runs in (D252): its name, the project's for the
+    /// main one.
+    pub workspace: String,
+    /// The branch checked out there when the agent started. Empty for a detached head.
+    pub branch: String,
+    /// The ref a linked workspace was branched from.
+    pub base: Option<String>,
+    /// The main workspace: the project's own folder.
+    pub main: bool,
+    /// The task or mission a linked workspace is bound to, by id.
+    pub bound_to: Option<String>,
 }
 
 /// Every agent the MCP servers will answer for, by URL segment.

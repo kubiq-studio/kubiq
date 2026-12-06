@@ -120,6 +120,7 @@ fn a_project() -> ProjectSnapshot {
             definitions_use_global: true,
             definitions_allowed: Vec::new(),
             harness_agents: Default::default(),
+            workspaces: Vec::new(),
         },
         health: ProjectHealth::Ok,
         open_panes: 0,
@@ -174,11 +175,9 @@ fn an_empty_query_is_not_a_search(cx: &mut TestAppContext) {
         "whitespace is not a query"
     );
     assert!(
-        fixture
-            .state
-            .read_with(cx, |state, cx| state
-                .search_state(cx)
-                .is_some_and(|s| s.active.is_none())),
+        fixture.state.read_with(cx, |state, cx| state
+            .search_state(cx)
+            .is_some_and(|s| s.active.is_none())),
         "and nothing is in flight"
     );
 }
@@ -253,11 +252,9 @@ fn a_reply_naming_another_search_is_discarded(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     assert!(
-        fixture
-            .state
-            .read_with(cx, |state, cx| state
-                .search_state(cx)
-                .is_some_and(|s| s.results.is_empty())),
+        fixture.state.read_with(cx, |state, cx| state
+            .search_state(cx)
+            .is_some_and(|s| s.results.is_empty())),
         "a batch the window is not holding draws nothing"
     );
 }
@@ -651,8 +648,9 @@ impl Fixture {
 
     /// The text in the one query field.
     fn field(&self, cx: &mut TestAppContext) -> String {
-        self.state
-            .read_with(cx, |state, cx| state.search_query.read(cx).value().to_string())
+        self.state.read_with(cx, |state, cx| {
+            state.search_query.read(cx).value().to_string()
+        })
     }
 
     /// The paths in the on-screen project's results.

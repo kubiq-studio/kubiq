@@ -509,6 +509,24 @@ pub const SERVERS: &[ServerSpec] = &[
                 description: "This agent's own metadata: harness, account, model, mode and cwd.",
                 schema: r#"{"type": "object", "properties": {}}"#,
             },
+            ToolSpec {
+                name: "list_workspaces",
+                description: "Every workspace of this project: the main one and each linked worktree, with its branch, uncommitted changes, ahead/behind its base and what it is bound to.",
+                schema: r#"{"type": "object", "properties": {}}"#,
+            },
+            ToolSpec {
+                name: "create_workspace",
+                description: "Create a linked workspace (a git worktree) on a new branch. Returns its id and branch and starts nothing. Only for an agent whose definition grants it.",
+                schema: r#"{
+                    "type": "object",
+                    "properties": {
+                        "branch": {"type": "string", "description": "The new branch, e.g. feat/auth."},
+                        "base": {"type": "string", "description": "The ref to branch from. Default: the main workspace's branch."},
+                        "bind_task": {"type": "string", "description": "A task id to bind the workspace to. A task with a bound workspace answers that one."}
+                    },
+                    "required": ["branch"]
+                }"#,
+            },
         ],
     },
     ServerSpec {

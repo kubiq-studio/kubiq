@@ -1694,7 +1694,9 @@ pub fn control_pictures(bytes: &[u8], truncated: bool) -> Option<Pictured> {
         if is_control(c) {
             shown.controls = true;
             // `c` is below 0x20, so adding it to U+2400 is always a valid control picture.
-            shown.text.push(char::from_u32(0x2400 + c as u32).unwrap_or(c));
+            shown
+                .text
+                .push(char::from_u32(0x2400 + c as u32).unwrap_or(c));
         } else {
             // A picture already in the file cannot be told from one this function drew.
             shown.ambiguous |= is_picture(c);

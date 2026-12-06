@@ -326,6 +326,21 @@ pub fn repo_entries(
     selected: &str,
     project_name: &str,
 ) -> Vec<RepoEntry> {
+    let mut rows = repo_entries_all(root, nested, selected, project_name);
+    if rows.len() < 2 {
+        rows.clear();
+    }
+    rows
+}
+
+/// [`repo_entries`] with the single-repository row kept: the section is drawn for one repository
+/// too once the project has a linked workspace, whose rows go under it (D254).
+pub fn repo_entries_all(
+    root: Option<&RepoOverview>,
+    nested: &[GitNested],
+    selected: &str,
+    project_name: &str,
+) -> Vec<RepoEntry> {
     let figures = |counts: Option<GitCounts>, ahead: Option<u32>, behind: Option<u32>| {
         let counts = counts.unwrap_or(GitCounts {
             staged: 0,
@@ -365,9 +380,6 @@ pub fn repo_entries(
             ahead,
             behind,
         });
-    }
-    if rows.len() < 2 {
-        rows.clear();
     }
     rows
 }

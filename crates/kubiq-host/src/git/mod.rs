@@ -18,6 +18,7 @@ pub mod graph;
 pub mod history;
 pub mod nested;
 pub mod observe;
+pub mod worktree;
 pub mod write;
 
 pub use observe::{Observation, WorkingTree, observe};
@@ -56,6 +57,9 @@ pub enum Request {
     Write { op: GitWriteOp },
     /// Paths that differ between two revs. `from` absent is the empty tree.
     Changed { from: Option<String>, to: String },
+    /// A workspace operation (D249). It carries what it needs and answers through
+    /// its own reply, so it never touches the cached handles.
+    Workspace(Box<(worktree::Context, worktree::Op, worktree::Reply)>),
 }
 
 /// One request, addressed.
@@ -197,7 +201,8 @@ fn enqueue(
         | Request::Refs { .. }
         | Request::Log { .. }
         | Request::Write { .. }
-        | Request::Changed { .. } => cheap.push_back(job),
+        | Request::Changed { .. }
+        | Request::Workspace(_) => cheap.push_back(job),
         Request::Full => {
             let project_id = job.project_id;
             if fulls.insert(project_id, job).is_none() {
@@ -213,6 +218,10 @@ fn answer(state: &mut State, mut job: Job) {
     let project_id = job.project_id;
     let repo = job.repo.as_str();
     match request {
+        Request::Workspace(op) => {
+            let (ctx, op, reply) = *op;
+            worktree::run(ctx, op, reply);
+        }
         Request::Forget => {
             state.repos.retain(|(held, _), _| *held != project_id);
             state.generation.remove(&project_id);

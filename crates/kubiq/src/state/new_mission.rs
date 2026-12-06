@@ -9,7 +9,7 @@
 //! the initial plan as revision one and launching the planner. The dialog collects.
 
 use kubiq_proto::ids::TaskId;
-use kubiq_proto::mission::{Driver, InitialPlan, MissionSettings, NewMission};
+use kubiq_proto::mission::{Driver, InitialPlan, MissionSettings, MissionWorkspace, NewMission};
 
 /// Where the initial plan comes from: nothing, a file picked through the attachment picker, or
 /// text pasted straight in.
@@ -45,6 +45,11 @@ pub struct NewMissionForm {
     pub coordinator: Option<String>,
     pub parallel: usize,
     pub approve: bool,
+    /// Where the mission's agents run (D252). Sent only when [`Self::workspace_offered`].
+    pub workspace: MissionWorkspace,
+    /// Whether the project can have linked workspaces: a local git project. The Workspace row is
+    /// drawn only then, and a mission on any other project runs in the main workspace.
+    pub workspace_offered: bool,
     /// What is typed into the include-tasks picker's own filter field.
     pub task_query: String,
     pub planner_open: bool,
@@ -60,6 +65,33 @@ impl NewMissionForm {
         Self {
             parallel: 1,
             ..Self::default()
+        }
+    }
+
+    /// The dialog for a project that can have linked workspaces or not. One that can is offered
+    /// one workspace for the mission (D252).
+    pub fn for_project(workspace_offered: bool) -> Self {
+        Self {
+            workspace_offered,
+            workspace: match workspace_offered {
+                true => MissionWorkspace::PerMission,
+                false => MissionWorkspace::Main,
+            },
+            ..Self::new()
+        }
+    }
+
+    /// Whether one workspace per task may be picked: only when more than one worker runs at once.
+    pub fn per_task_allowed(&self) -> bool {
+        self.parallel > 1
+    }
+
+    /// The workspace setting the mission is saved with.
+    pub fn effective_workspace(&self) -> MissionWorkspace {
+        match self.workspace {
+            _ if !self.workspace_offered => MissionWorkspace::Main,
+            MissionWorkspace::PerTask if !self.per_task_allowed() => MissionWorkspace::PerMission,
+            workspace => workspace,
         }
     }
 
@@ -121,6 +153,7 @@ impl NewMissionForm {
                 parallel: self.parallel.max(1),
                 approve: self.approve,
                 coordinator: self.coordinator.clone(),
+                workspace: self.effective_workspace(),
                 ..MissionSettings::default()
             },
         }
@@ -139,6 +172,21 @@ mod tests {
         assert!(form.ready());
         form.title = "   ".to_string();
         assert!(!form.ready());
+    }
+
+    #[test]
+    fn per_task_needs_parallel_workers_and_a_git_project() {
+        let mut form = NewMissionForm::for_project(true);
+        assert_eq!(form.effective_workspace(), MissionWorkspace::PerMission);
+        form.workspace = MissionWorkspace::PerTask;
+        assert_eq!(form.effective_workspace(), MissionWorkspace::PerMission);
+        form.parallel = 2;
+        assert_eq!(form.effective_workspace(), MissionWorkspace::PerTask);
+        let plain = NewMissionForm::for_project(false);
+        assert_eq!(
+            plain.to_new_mission().settings.workspace,
+            MissionWorkspace::Main
+        );
     }
 
     #[test]

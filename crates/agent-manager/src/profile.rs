@@ -108,6 +108,10 @@ pub struct Profile {
     /// question, and for Kubiq it means "not offered anywhere a run is started from".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled: Option<bool>,
+    /// Whether a run of this profile may create a linked workspace through the embedder's own
+    /// tools. Recorded only, never read by the library, the same posture as `disabled`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub may_create_workspace: Option<bool>,
     /// What this profile is for, in prose. Recorded only, never read by the library — the
     /// embedder's business is what to do with it (Kubiq hands it to another agent through its own
     /// MCP surface), this crate only carries it through a save and an inheritance chain.
@@ -711,6 +715,9 @@ pub fn flatten(chain: &[Profile]) -> Profile {
         }
         if profile.disabled.is_some() {
             acc.disabled = profile.disabled;
+        }
+        if profile.may_create_workspace.is_some() {
+            acc.may_create_workspace = profile.may_create_workspace;
         }
         if profile.description.is_some() {
             acc.description = profile.description.clone();

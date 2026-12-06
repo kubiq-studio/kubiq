@@ -208,6 +208,7 @@ mod tests {
                 definitions_use_global: true,
                 definitions_allowed: Vec::new(),
                 harness_agents: Default::default(),
+                workspaces: Vec::new(),
                 storage: crate::projects::StorageMode::KubiqManaged,
             },
             health: ProjectHealth::Ok,

@@ -215,12 +215,15 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
 
     // The file name and kind belong to the IDE alone; Git, KB and the rest report no file.
     let is_ide = app.workbench.rail_mode == RailMode::IDE;
+    // The branch item opens the workspace menu (D254).
+    let branch = git_readout(app, cx).map(IntoElement::into_any_element);
+    let branch = branch.map(|readout| crate::ui::workspace::status_trigger(app, readout, cx));
     strip
         .children(is_ide.then(|| mono(where_it_is, theme::text_muted())))
         .children(is_ide.then(|| viewer_picker(app, window, cx)).flatten())
         .child(div().flex_1().min_w(px(0.)))
         .children(caret_item(app, cx))
-        .children(git_readout(app, cx))
+        .children(branch)
         .child(vim_chip(app, cx))
         .children(update_item(app, cx))
         .child(size_control(app, cx))

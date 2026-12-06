@@ -1442,15 +1442,20 @@ impl AppState {
     /// so `send` alone would ask `active`, which need not be where `SpawnWorkspace` lands. A list
     /// from a different host than the last ask is cleared first, never shown as this one's.
     pub(crate) fn ask_shells(&mut self, cx: &App) {
-        let host = match self.project(cx) {
-            Some(project_id) => self.bus.host_of_project(project_id),
-            None => self.bus.active(),
-        };
+        let host = self.shells_host(cx);
         if self.workbench.shells_from != Some(host) {
             self.workbench.shells.clear();
             self.workbench.shells_from = Some(host);
         }
         self.bus.send_to(host, Message::ListShells);
+    }
+
+    /// The host a new terminal starts on: the current project's, else the active host.
+    pub(crate) fn shells_host(&self, cx: &App) -> crate::app::HostRef {
+        match self.project(cx) {
+            Some(project_id) => self.bus.host_of_project(project_id),
+            None => self.bus.active(),
+        }
     }
 
     /// Open the titlebar's run picker, anchored where the chevron was clicked: a filter field with

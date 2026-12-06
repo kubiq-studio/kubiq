@@ -1294,7 +1294,8 @@ pub fn displayed(dock: &Entity<DockArea>, cx: &App) -> Vec<PanelId> {
             let Some(node) = tree.find_panel_node(id) else {
                 continue;
             };
-            if let Some(PaneRef::Tabs { panels, active_ix }) = tree.find_node(node).map(|n| n.kind())
+            if let Some(PaneRef::Tabs { panels, active_ix }) =
+                tree.find_node(node).map(|n| n.kind())
                 && let Some(active) = panels.get(active_ix)
                 && !shown.contains(active)
             {

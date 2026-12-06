@@ -25,8 +25,10 @@
 //! Nothing here draws and nothing here names a colour — an activity says what it *is*, and
 //! `ui::work` decides which token that reads in.
 
-use kubiq_proto::ids::{SessionId, TaskId};
-use kubiq_proto::work::{AgentId, Bucket, WorkAgent};
+use kubiq_proto::ids::{ProjectId, SessionId, TaskId};
+use kubiq_proto::projects::ProjectRecord;
+use kubiq_proto::work::{AgentId, Bucket, WorkAgent, WorkSession};
+use kubiq_proto::workspace::WorkspaceBinding;
 
 use super::work::WorkProjection;
 
@@ -147,6 +149,9 @@ pub struct AgentsView {
     /// The sessions the sidebar has shut. Absent is open, so a session that arrives after the
     /// screen was last looked at arrives expanded rather than hidden.
     pub collapsed: Vec<SessionId>,
+    /// The workspace headings the sidebar has shut, by [`WorkspaceGroup::key`]. Absent is open,
+    /// as for a session.
+    pub collapsed_workspaces: Vec<String>,
     /// The Missions section's rows (by the anchor task they are) expanded to their roster (M14).
     /// Absent is folded — the opposite default from a session, because the section sits above
     /// every one of them and a sidebar that opened every mission's roster on arrival would push
@@ -186,6 +191,7 @@ impl Default for AgentsView {
             columns: Vec::new(),
             focus: 0,
             collapsed: Vec::new(),
+            collapsed_workspaces: Vec::new(),
             mission_expanded: Vec::new(),
             show_closed_missions: false,
             drafts: vec![String::new(); COMPOSER_SLOTS],
@@ -527,6 +533,18 @@ impl AgentsView {
         }
     }
 
+    pub fn toggle_workspace(&mut self, key: &str) {
+        if let Some(ix) = self.collapsed_workspaces.iter().position(|it| it == key) {
+            self.collapsed_workspaces.remove(ix);
+        } else {
+            self.collapsed_workspaces.push(key.to_string());
+        }
+    }
+
+    pub fn is_workspace_collapsed(&self, key: &str) -> bool {
+        self.collapsed_workspaces.iter().any(|it| it == key)
+    }
+
     pub fn toggle_mission_row(&mut self, task_id: TaskId) {
         if let Some(ix) = self.mission_expanded.iter().position(|id| *id == task_id) {
             self.mission_expanded.remove(ix);
@@ -554,4 +572,105 @@ impl AgentsView {
     fn clamp_focus(&mut self) {
         self.focus = self.focus.min(self.columns.len().saturating_sub(1));
     }
+}
+
+/// One workspace heading of the agents sidebar (D254) and the sessions
+/// under it.
+#[derive(Debug, PartialEq)]
+pub struct WorkspaceGroup<'a> {
+    /// What the heading's fold is kept under: empty for the main workspace, else the workspace's
+    /// name.
+    pub key: String,
+    /// The root id, where the catalogue knows the workspace. A click on the heading switches to it.
+    pub id: Option<ProjectId>,
+    /// The branch the heading names.
+    pub branch: String,
+    /// The task or mission the workspace was made for.
+    pub binding: Option<WorkspaceBinding>,
+    pub sessions: Vec<&'a WorkSession>,
+}
+
+/// The sidebar's sessions grouped by workspace (D252, D254). A session of a linked workspace says so
+/// with `worktree`, and its `name` is the workspace's. The main workspace's group comes first, then
+/// the linked ones in the catalogue's order.
+///
+/// `None` while no linked workspace has a session in `sessions`: the sidebar then draws no
+/// heading, the look of a project with no workspaces. `main_branch` is the main workspace's branch
+/// where the window knows it.
+pub fn workspace_groups<'a>(
+    sessions: &[&'a WorkSession],
+    owner: Option<&ProjectRecord>,
+    main_branch: Option<&str>,
+) -> Option<Vec<WorkspaceGroup<'a>>> {
+    if !sessions.iter().any(|session| session.worktree) {
+        return None;
+    }
+    let mut groups: Vec<WorkspaceGroup<'a>> = Vec::new();
+    let main: Vec<&WorkSession> = sessions
+        .iter()
+        .copied()
+        .filter(|session| !session.worktree)
+        .collect();
+    if !main.is_empty() {
+        let branch = main_branch
+            .map(str::to_string)
+            .or_else(|| {
+                main.iter()
+                    .map(|session| session.branch.clone())
+                    .find(|branch| !branch.is_empty())
+            })
+            .unwrap_or_else(|| "main".to_string());
+        groups.push(WorkspaceGroup {
+            key: String::new(),
+            id: owner.map(|record| record.id),
+            branch,
+            binding: None,
+            sessions: main,
+        });
+    }
+    let first_linked = groups.len();
+    for session in sessions.iter().copied().filter(|session| session.worktree) {
+        let key = if session.name.is_empty() {
+            session.branch.clone()
+        } else {
+            session.name.clone()
+        };
+        if let Some(group) = groups[first_linked..]
+            .iter_mut()
+            .find(|group| group.key == key)
+        {
+            group.sessions.push(session);
+            continue;
+        }
+        let record = owner.and_then(|owner| {
+            owner.workspaces.iter().find(|ws| {
+                ws.name == session.name
+                    || (!session.branch.is_empty()
+                        && ws.branch.as_deref() == Some(session.branch.as_str()))
+            })
+        });
+        let branch = if session.branch.is_empty() {
+            record
+                .and_then(|ws| ws.branch.clone())
+                .unwrap_or_else(|| key.clone())
+        } else {
+            session.branch.clone()
+        };
+        groups.push(WorkspaceGroup {
+            key,
+            id: record.map(|ws| ws.id),
+            branch,
+            binding: record.and_then(|ws| ws.binding),
+            sessions: vec![session],
+        });
+    }
+    // The catalogue's order; a workspace it does not know yet goes last.
+    let rank = |group: &WorkspaceGroup| {
+        owner
+            .zip(group.id)
+            .and_then(|(owner, id)| owner.workspaces.iter().position(|ws| ws.id == id))
+            .unwrap_or(usize::MAX)
+    };
+    groups[first_linked..].sort_by_key(|group| rank(group));
+    Some(groups)
 }

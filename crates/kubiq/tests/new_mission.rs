@@ -111,6 +111,7 @@ fn a_project() -> ProjectSnapshot {
             definitions_use_global: true,
             definitions_allowed: Vec::new(),
             harness_agents: Default::default(),
+            workspaces: Vec::new(),
         },
         health: ProjectHealth::Ok,
         open_panes: 0,
@@ -231,4 +232,83 @@ fn a_plan_file_picked_from_the_project_is_sent_as_a_file(cx: &mut TestAppContext
             target: "wip/plan.md".to_string()
         }
     );
+}
+
+/// On a git project the dialog suggests one workspace for the mission (D252) and saves it. Per task
+/// is refused while one worker runs at a time.
+#[gpui::test]
+fn a_git_project_saves_one_workspace_for_the_mission(cx: &mut TestAppContext) {
+    use kubiq_proto::bus::To;
+    use kubiq_proto::git::{GitHead, RepoOverview};
+    use kubiq_proto::mission::MissionWorkspace;
+
+    let fixture = Fixture::open(cx);
+    fixture.host.send(
+        To::Everyone,
+        Message::GitOverview {
+            project_id: fixture.project,
+            repo: String::new(),
+            overview: Some(RepoOverview {
+                scoped_to: String::new(),
+                head: GitHead::Branch("main".to_string()),
+                upstream: None,
+                ahead: None,
+                behind: None,
+                operation: None,
+                counts: None,
+                is_bare: false,
+                generation: 1,
+                remotes: Vec::new(),
+                submodules: Vec::new(),
+            }),
+        },
+    );
+    cx.run_until_parked();
+    fixture.with(cx, |state, window, cx| state.open_new_mission(window, cx));
+    fixture.said();
+
+    fixture.with(cx, |state, _, cx| {
+        let form = state.workbench.new_mission.as_ref().expect("open");
+        assert!(
+            form.workspace_offered,
+            "a git project offers the Workspace row"
+        );
+        assert_eq!(form.workspace, MissionWorkspace::PerMission, "suggested");
+        state.set_new_mission_workspace(MissionWorkspace::PerTask, cx);
+        assert_eq!(
+            state
+                .workbench
+                .new_mission
+                .as_ref()
+                .expect("open")
+                .workspace,
+            MissionWorkspace::PerMission,
+            "per task needs Parallel above 1"
+        );
+        state.workbench.new_mission.as_mut().expect("open").title = "Ship v2".to_string();
+    });
+    fixture.with(cx, |state, _, cx| state.start_new_mission(cx));
+
+    let said = fixture.said();
+    let Some(Message::CreateMission { mission, .. }) = said.first() else {
+        panic!("not a CreateMission: {said:?}");
+    };
+    assert_eq!(mission.settings.workspace, MissionWorkspace::PerMission);
+}
+
+/// A project that is not a git repository draws no Workspace row and saves the main workspace.
+#[gpui::test]
+fn a_plain_folder_saves_the_main_workspace(cx: &mut TestAppContext) {
+    use kubiq_proto::mission::MissionWorkspace;
+
+    let fixture = Fixture::open(cx);
+    fixture.with(cx, |state, window, cx| state.open_new_mission(window, cx));
+    fixture.state.read_with(cx, |state, _| {
+        let form = state.workbench.new_mission.as_ref().expect("open");
+        assert!(!form.workspace_offered);
+        assert_eq!(
+            form.to_new_mission().settings.workspace,
+            MissionWorkspace::Main
+        );
+    });
 }

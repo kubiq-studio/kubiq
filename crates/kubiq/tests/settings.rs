@@ -244,6 +244,7 @@ fn a_project() -> ProjectSnapshot {
             definitions_use_global: true,
             definitions_allowed: Vec::new(),
             harness_agents: Default::default(),
+            workspaces: Vec::new(),
         },
         health: ProjectHealth::Ok,
         open_panes: 0,
@@ -968,6 +969,7 @@ fn drone_version_skew_compares_against_this_build() {
 /// A definition the host answered with, in the scope it was found in.
 fn a_definition(id: &str, project: Option<ProjectId>) -> kubiq_proto::messages::AgentDefinition {
     kubiq_proto::messages::AgentDefinition {
+        may_create_workspace: false,
         id: id.to_string(),
         description: None,
         agent_type: "claude-code".to_string(),
@@ -1113,6 +1115,7 @@ fn a_tagged_definition(
     tags: &[&str],
 ) -> kubiq_proto::messages::AgentDefinition {
     kubiq_proto::messages::AgentDefinition {
+        may_create_workspace: false,
         tags: tags.iter().map(|it| it.to_string()).collect(),
         ..a_definition(id, project)
     }
@@ -2264,6 +2267,25 @@ fn picking_the_harness_the_form_holds_leaves_every_other_answer_alone(cx: &mut T
             "while the agent prompt is not the harness's, so it stays"
         );
     });
+}
+
+/// The enable/disable toggle flips `disabled` and nothing else: the workspace grant stays.
+#[gpui::test]
+fn toggling_a_definition_keeps_its_workspace_grant(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.said();
+    let mut definition = a_definition("reviewer", None);
+    definition.may_create_workspace = true;
+    fixture.with(cx, |state, _, cx| {
+        state.toggle_definition_disabled(definition, cx)
+    });
+    let saved = fixture.said().into_iter().find_map(|m| match m {
+        Message::SaveAgentDefinition { definition, .. } => Some(definition),
+        _ => None,
+    });
+    let saved = saved.expect("the toggle saves the definition");
+    assert!(saved.disabled, "it is switched off");
+    assert!(saved.may_create_workspace, "and keeps its workspace grant");
 }
 
 /// A gated ACP sibling beside an installed native wire takes nothing away from `Add agent`.

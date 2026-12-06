@@ -958,6 +958,7 @@ impl Agents {
                     mission_assistant: record.mission_assistant,
                     tags: record.tags,
                     disabled: record.disabled.unwrap_or(false),
+                    may_create_workspace: record.may_create_workspace.unwrap_or(false),
                     grants: record
                         .extra_rw
                         .into_iter()
@@ -1070,6 +1071,16 @@ impl Agents {
             .and_then(|defaults| defaults.skills)
     }
 
+    /// Whether a definition grants `create_workspace` (D252), with its `extends` chain folded in
+    /// and scoped as [`Self::definition_mcps`] is. False for an id the store does not hold.
+    pub fn definition_may_create_workspace(&self, id: &str, project: Option<ProjectId>) -> bool {
+        let global = self.definition_store();
+        let scoped = project.map(|project| self.project_definition_store(project));
+        let store =
+            ScopedProfileStore::new(&global, scoped.as_ref().map(|it| it as &dyn ProfileStore));
+        flattened(&store, id).is_some_and(|record| record.may_create_workspace == Some(true))
+    }
+
     /// The named definition's `defaults` with its `extends` chain folded in, through the run's scope.
     #[cfg(test)]
     fn definition_defaults(&self, id: &str, project: Option<ProjectId>) -> Option<ProfileDefaults> {
@@ -1162,6 +1173,7 @@ impl Agents {
                 mission_assistant: definition.mission_assistant,
                 tags: definition.tags,
                 disabled: definition.disabled.then_some(true),
+                may_create_workspace: definition.may_create_workspace.then_some(true),
                 extra_rw: definition
                     .grants
                     .into_iter()
@@ -1360,6 +1372,7 @@ impl Agents {
             ),
         ] {
             self.save_definition(AgentDefinition {
+                may_create_workspace: false,
                 id: id.to_string(),
                 description: Some(description.to_string()),
                 agent_type: harness.clone(),
@@ -2977,6 +2990,7 @@ mod tests {
         let project = ProjectId::generate();
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 project: Some(project),
                 ..a_definition("taken2")
             })
@@ -3022,6 +3036,7 @@ mod tests {
         let other = ProjectId::generate();
 
         let info = |id: &str, project: Option<ProjectId>| AgentDefinition {
+            may_create_workspace: false,
             project,
             ..a_definition(id)
         };
@@ -3091,6 +3106,7 @@ mod tests {
         let other = ProjectId::generate();
 
         let info = |mcps: &[&str], project: Option<ProjectId>| AgentDefinition {
+            may_create_workspace: false,
             mcps: mcps.iter().map(|it| it.to_string()).collect(),
             project,
             ..a_definition("review")
@@ -3132,6 +3148,7 @@ mod tests {
             write: true,
         };
         let info = |paths: &[&str], project: Option<ProjectId>| AgentDefinition {
+            may_create_workspace: false,
             grants: paths.iter().map(|path| grant(path)).collect(),
             project,
             ..a_definition("review")
@@ -3175,6 +3192,7 @@ mod tests {
         let project = ProjectId::generate();
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 project: Some(project),
                 ..a_definition("review")
             })
@@ -3211,6 +3229,7 @@ mod tests {
         let project = ProjectId::generate();
         let folder = Path::new("/work/demo");
         let definition = AgentDefinition {
+            may_create_workspace: false,
             grants: ["/work/demo/target", "/data/a"]
                 .iter()
                 .map(|path| Grant {
@@ -3252,12 +3271,14 @@ mod tests {
 
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 skills: vec!["pdf".to_string(), "review".to_string()],
                 ..a_definition("wrote")
             })
             .unwrap();
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 skills: vec!["local".to_string()],
                 project: Some(project),
                 ..a_definition("wrote")
@@ -3316,6 +3337,7 @@ mod tests {
         link(Some(project), folder("project", "review", "PROJECT-REVIEW"));
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 skills: vec!["review".to_string()],
                 ..a_definition("setup")
             })
@@ -3409,6 +3431,7 @@ mod tests {
         }
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 skills: vec!["x".to_string()],
                 ..a_definition("parent")
             })
@@ -3504,6 +3527,7 @@ mod tests {
 
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 tags: vec![
                     TAG_COORDINATOR.to_string(),
                     TAG_WORKER.to_string(),
@@ -3539,6 +3563,7 @@ mod tests {
 
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 tags: vec![TAG_DOC.to_string()],
                 mcps: vec!["kubiq-help".to_string()],
                 ..a_definition("writer")
@@ -3558,6 +3583,7 @@ mod tests {
 
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 description: Some("Reviews pull requests against the style guide.".to_string()),
                 ..a_definition("reviewer")
             })
@@ -3587,12 +3613,36 @@ mod tests {
 
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 disabled: true,
                 ..a_definition("retired")
             })
             .unwrap();
 
         assert!(agents.definitions().unwrap()[0].disabled);
+    }
+
+    /// `may_create_workspace` is kept like `disabled`, and the run's MCP facts read it (D252).
+    #[test]
+    fn the_create_workspace_grant_is_kept_and_read() {
+        let root = tempfile::TempDir::new().unwrap();
+        let agents = with_a_harness(root.path());
+
+        agents
+            .save_definition(AgentDefinition {
+                may_create_workspace: true,
+                ..a_definition("builder")
+            })
+            .unwrap();
+        agents.save_definition(a_definition("plain")).unwrap();
+
+        let saved = agents.definitions().unwrap();
+        let of = |id: &str| saved.iter().find(|d| d.id == id).unwrap().may_create_workspace;
+        assert!(of("builder"));
+        assert!(!of("plain"));
+        assert!(agents.definition_may_create_workspace("builder", None));
+        assert!(!agents.definition_may_create_workspace("plain", None));
+        assert!(!agents.definition_may_create_workspace("nobody", None));
     }
 
     /// A clone is a copy under a new name in the same scope, and it never overwrites: the thing
@@ -3603,6 +3653,7 @@ mod tests {
         let agents = with_a_harness(root.path());
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 mcps: vec!["kubiq-kb".to_string()],
                 tags: vec![TAG_WORKER.to_string()],
                 ..a_definition("worker")
@@ -3753,6 +3804,7 @@ mod tests {
             .unwrap();
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 mode: Some("plan".to_string()),
                 ..worker
             })
@@ -3848,6 +3900,7 @@ mod tests {
 
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 disabled: true,
                 ..scoped[0].clone()
             })
@@ -3882,6 +3935,7 @@ mod tests {
 
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 project: Some(project),
                 prompt: Some("be brief".to_string()),
                 ..a_definition("mine")
@@ -3897,6 +3951,7 @@ mod tests {
 
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 project: Some(project),
                 agent_type: "codex".to_string(),
                 prompt: Some("be brief".to_string()),
@@ -3912,6 +3967,7 @@ mod tests {
 
     fn a_definition(id: &str) -> AgentDefinition {
         AgentDefinition {
+            may_create_workspace: false,
             id: id.to_string(),
             description: None,
             agent_type: "claude-code".to_string(),
@@ -4088,6 +4144,7 @@ mod tests {
         agents.policy_store().set_default("always", true).unwrap();
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 grants: vec![Grant {
                     path: at("from-definition"),
                     write: true,

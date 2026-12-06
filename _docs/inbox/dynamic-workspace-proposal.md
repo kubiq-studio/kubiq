@@ -811,7 +811,7 @@ The second half of the list is deliberately unexpected: goals nobody would build
 | 1 | PR cockpit (§1) | `connectors`, A2UI list, web diff, `agents`, `term` | Fits | — |
 | 2 | Database dashboard | `db`, chart in a web dock, `notify` | Fits after amendment | Refreshing every five minutes had no home: **`schedule`** (§7) |
 | 3 | Incident runbook | A2UI checklist, `term`, `agents`, `sqlite` timeline | Fits after amendment | An agent cannot read a terminal's raw VT bytes: **`term.snapshot()`** returns screen text from the interface's emulator (§7) |
-| 4 | Agent pipeline | `agents`, chat docks, A2UI board, `Usage` spend | Fits | Parallel implementers want a worktree each; `agents.start({ worktree })` follows `inbox/worktree-proposal.md` |
+| 4 | Agent pipeline | `agents`, chat docks, A2UI board, `Usage` spend | Fits | Parallel implementers want a worktree each; `agents.start({ worktree })` follows the workspace decisions `D249` to `D254` in `tech/decisions.md` |
 | 5 | Local dev cockpit | dev server, preview, log tail, `agents` | Fits after amendment | A dev server is not interactive: **`proc.spawn`** with streamed output (§7). A `web` dock cannot navigate to `localhost:3000`: **the browser dock** (§6.2) |
 | 6 | API playground | `http`, `secrets.ref`, `sqlite`, code view | Fits | — |
 | 7 | Release manager | `git`, `connectors`, `agents`, `ask` on publish | Fits | — |

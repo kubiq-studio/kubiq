@@ -745,11 +745,13 @@ mod tests {
                 session: None,
                 mission: None,
                 remote: None,
+                may_create_workspace: false,
                 project: ProjectFacts {
                     id: PROJECT.to_string(),
                     name: "P".to_string(),
                     path,
                     colour: 0,
+                    ..Default::default()
                 },
             };
             let reach = ArchifyReach {

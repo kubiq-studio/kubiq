@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The rail's Tasks mode — a column per status, a card per task, what a drag means, the labels and the filter that narrow it, missions — a parent task worked by a deterministic runner — and the children they spawn, the task panel that reports one task whole and edits it a field at a time, and the plan a mission opens as a tab.
 read_when: you are changing the tasks board — its columns, its cards, what a drag means, the task panel, a task's attachments or labels, a mission, or the plan surface and its annotations
-updated: 2026-11-01
+updated: 2026-12-06
 verified: 2026-11-10
 code_anchors: [crates/kubiq/src/state/board.rs, crates/kubiq/src/app/board.rs, crates/kubiq/src/ui/board/mod.rs, crates/kubiq/src/state/tasksrc.rs, crates/kubiq/src/app/tasksrc.rs, crates/kubiq/src/ui/tasksrc.rs, crates/kubiq/tests/tasksrc.rs, crates/kubiq/src/ui/board/detail.rs, crates/kubiq/src/ui/board/form.rs, crates/kubiq/tests/board.rs, crates/kubiq/src/state/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-host/src/store/file.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/plan/service.rs, crates/kubiq-host/src/plan/queue.rs, crates/kubiq-host/src/plan/blocks.rs, crates/kubiq-proto/src/blocks.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq/src/app/plan.rs, crates/kubiq/src/app/editor.rs, crates/kubiq/src/state/plan.rs, crates/kubiq/src/state/document.rs, crates/kubiq/src/ui/document.rs, crates/kubiq/src/ui/mdview/annotation.rs, crates/kubiq/tests/plan.rs, crates/kubiq/src/state/new_mission.rs, crates/kubiq/src/app/new_mission.rs, crates/kubiq/src/ui/new_mission.rs, crates/kubiq/src/state/mission.rs, crates/kubiq/src/app/mission.rs, crates/kubiq/src/ui/mission/mod.rs, crates/kubiq/src/ui/mission/panel.rs, crates/kubiq/src/ui/mission/full.rs, crates/kubiq/src/ui/mission/wbs.rs, crates/kubiq/src/ui/mission/settings.rs, crates/kubiq/src/ui/mission/menu.rs, crates/kubiq/src/ui/mission/note.rs, crates/kubiq/src/state/wbs.rs, crates/kubiq/src/app/wire.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mission/prompts.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/coordinator.rs]
 depends_on: [feat-workbench, tech-ui]
@@ -148,6 +148,16 @@ tasks, saves the initial plan as the plan's first revision (reading a picked fil
 dialog waits for nothing) and asks this window to start the planner, which is told to refine a given
 plan rather than write one. The button is labelled with the project's own word for a mission, the
 same reading the board's level chip already gives it.
+
+**The dialog asks where the mission's agents run** (`D252`). The **Workspace** row,
+under the driver, offers `Main` (the project folder), `Mission` (one linked workspace
+`kubiq/<mission-slug>` for the planner, the workers and the coordinator) and `Per task` (a linked
+workspace for each worker, bound to its task). A new mission on a git project opens on `Mission`.
+`Per task` is enabled only when `parallel` is above 1, and its tooltip says why while it is not. A
+`Parallel` back at 1 turns `Per task` into `Mission`. The row is not drawn for a project that is not
+a git repository or that a drone serves, and such a mission saves `Main`. The answer is saved as
+`MissionSettings::workspace`. The host creates the workspaces and names the root of each launch in
+`LaunchRequest::root`.
 
 **A card written as a description names itself.** A draft with a description and no title is
 created under a stand-in — the first line of that description, taken as plain text, cut to sixty
@@ -313,7 +323,12 @@ count and segment of the bar is a filter toggle** that opens the full view on it
 to that state. In **Breakdown** the middle shows the drafted task list and **Start mission** instead
 of Running and Next. A fixed **guidance composer** sits at the foot, with its *running* tick. The
 `⋯` menu offers *Pause / Resume*, *Replan*, *Open on board*, *Complete* and *Abandon*; every row is
-drawn, and one that means nothing in the current phase is dead with a tooltip saying why.
+drawn, and one that means nothing in the current phase is dead with a tooltip saying why. **A
+mission with a workspace shows it.** The stepper's line ends in a chip, `⎇ kubiq/<slug>`, for the
+workspace bound to the mission (`WorkspaceBinding::Mission`, read from the catalogue). A click
+switches the window to that workspace. In **Review** the panel draws the hand-off row of that
+workspace under the stepper: `<branch> · N ahead, M behind <base> · clean|K changes`, Copy branch
+name, Open in main and the `.kubiq/` warning. Merge-back is a hand-off, never a tool.
 
 **Every section opens and shuts on its own, and a mission remembers its own shape** (T-184).
 `kit::disclosure` draws each section's bar and `AppState::toggle_mission_section` flips
@@ -592,7 +607,18 @@ notice that says why the task is locked never does.
 be done rather than what it is, which is the last thing looked at and the first thing not yet
 decided — and neither drives anything live yet. A shape nobody chose is nothing, not `DIRECT`: `not
 set` is a pill in the row beside the three, the way handing a task to no session at all is a row in
-that picker rather than an absence the user has to find the way back to.
+that picker rather than an absence the user has to find the way back to. The session picker
+has the branch of the workspace bound to the task beside it, when the task has one.
+
+**A task can have a workspace of its own** (`D252`, by hand). A card ends its last line
+with **Create workspace** (`⎇+`, tooltip *Create workspace*). It sends `CreateWorkspace` for a new
+branch `kubiq/<key-or-short-id>-<slug(title)>`, bound to the task, and the window switches to the
+new workspace when the host answers. A task with a bound workspace shows its branch on a line of the
+card instead, and a click on it is **Open workspace**. The detail footer has the same two actions on
+a line of their own. A Create on its way shows a loading line, and the host's refusal shows under
+it. A task **in review** with a bound workspace shows the hand-off row there, with Open workspace
+under it. A named board, a mission parent, a done or abandoned task and a project that cannot have
+linked workspaces offer no Create.
 
 **The form edits everything about a task except where it has got to.** Its title, its description,
 its priority, its key, its level, its parent, its kind, its complexity, who it is assigned to, its
@@ -859,8 +885,8 @@ reaches only whoever asked. The window keeps what it is told in a per-project
 [`../tech/transport-contract.md`](../tech/transport-contract.md).
 
 **The runner's one request of a window is a launch.** The host posts `MissionLaunch`, addressed to
-one client, carrying a `LaunchRequest` (role, task, definition, MCP servers, prompt and, for a
-planner, the conversation to resume); the window starts or revives the conversation, assigns it,
+one client, carrying a `LaunchRequest` (role, task, definition, MCP servers, prompt, for a
+planner the conversation to resume, and the workspace `root` to start in); the window starts or revives the conversation, assigns it,
 prompts it and answers `MissionLaunched` naming the same `SpawnId`. `Message::MissionSchedule` is the
 host's own wake to the runner, named on the wire because it crosses the same coordinator inbox every
 other message does, though no window sends one.
@@ -1365,6 +1391,33 @@ reviewer carry `kubiq-mission` and `kubiq-doc` and are pointed at the tools. Eve
 memory — launches in flight, the window to address, failed launches, feedback waiting on a busy
 worker — is lost on a restart, and the first pass afterwards marks tasks with no live worker as gone.
 
+**A launch runs in the workspace `MissionSettings::workspace` names** (`D252`).
+`Missions::placement` picks a binding and a branch. `Main` picks none, and the launch goes out at
+once. `PerMission` binds every role to the mission, on `kubiq/<mission-slug>`. `PerTask` binds a
+worker to its task, on `kubiq/<task-key-or-id>-<slug>`, and a reviewer to the task it reviews. The
+planner, the coordinator and the mission reviewer of a `PerTask` mission run in the main workspace.
+`kubiq_proto::workspace::mission_branch` and `task_branch` make the names, and the window's
+**Create workspace** calls the same `task_branch`. The title part is the lowercase slug of the
+title, cut to 40 characters. A task without a key takes the last six characters of its id,
+lowercase. A mission title whose slug is `workspace` takes the last six characters of the
+mission's id too, so two such missions do not ask for one branch. A placed launch is a
+`mission::Provision` in `Effects::provisions`, and the coordinator sends it
+(`Coordinator::provision`). It takes the workspace already bound to the binding, or creates one
+through `CreateWorkspace`'s own path: the git thread, the record and the catalogue broadcast. A
+bound workspace with a remove queued, or whose folder is not a directory, is not taken, and a fresh
+one is made. A `PerTask` mission makes no mission branch, so its task workspaces branch from the
+main workspace's branch. A mission's create (`git::worktree::provision`) does not refuse a branch
+that exists. When no worktree holds the branch, it is checked out. When a worktree holds it, or its
+folder is taken, the name takes the lowest free `-2`, `-3`… suffix. Launches that need the same
+workspace while it is being made wait together, so one worktree is made. An agent's
+`create_workspace` with `bind_task` waits in the same place and gets the same workspace. The
+workspace exists before the launch goes out, and `LaunchRequest::root` names it. A launch the
+mission no longer waits for, because it was abandoned or its window went, is not sent. The
+workspace stays. A refused create is answered through `Missions::provision_failed` as a failed
+launch: a `LaunchFailed` comment, and under the coordinator driver a line in its inbox.
+A task-bound workspace serves its own task only, so a workspace with uncommitted changes never
+passes to another task.
+
 **The `kubiq-mission` server is the planner's, the coordinator's and the final reviewer's, and it
 is small.**
 `crates/kubiq-host/src/mcp/mission.rs`, catalogued as `mcp::catalogue::KUBIQ_MISSION`, offers
@@ -1403,6 +1456,7 @@ the mission's own.
 | A `MissionDeleted` names the task a `MissionView` is selected on | The selection clears. The snapshot leaves `OpenProject::missions`, so a panel or a full view still open for that task falls back to the "not held" empty page above rather than reporting a stale mission |
 | A mission action is asked outside the phase it belongs to, or **Approve plan** with an empty plan | `MissionError` with a sentence; nothing is written |
 | A launch fails — no definition tagged for the role, or the definition is gone | `MissionLaunched` carries `Failed`, the runner writes a `LaunchFailed` comment, and the task waits for **Start** or **Retry** rather than relaunching |
+| The workspace a launch needs cannot be made — its branch exists or is checked out elsewhere | Nothing launches. The runner writes a `LaunchFailed` comment naming the refusal, and the task waits for **Start** or **Retry** |
 | A worker exits, or is stopped, with its task still `in progress` | The task shows **⚠ worker gone** and **Retry**; nothing restarts on its own, and the same holds after a restart of the app |
 | A reviewer fails the same task twice in a row | The loop stops and the task shows in Needs you with **Confirm anyway** |
 | A mission parent is dragged to another column | The host refuses with `MissionError`: the phase moves through the mission's own controls |
