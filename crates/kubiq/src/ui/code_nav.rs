@@ -22,6 +22,7 @@ use kubiq_code::Role as Occurs;
 use crate::app::AppState;
 use crate::state::OpenFile;
 use crate::theme::{self, Family, Role};
+use crate::ui::editor::SymbolMarks;
 use crate::ui::kit::popover_at;
 
 /// Whether in-file navigation can answer for a file with this extension: a grammar with a
@@ -97,7 +98,9 @@ pub fn wrap(
     };
     let tab = key.clone();
     let caret = key.clone();
+    let marked = state.clone();
     div()
+        .id(gpui::ElementId::Name(key.clone().into()))
         .flex()
         .flex_col()
         .flex_1()
@@ -119,6 +122,12 @@ pub fn wrap(
                 }
             }),
         )
+        // The component clears its own hover when the pointer leaves, and tells no provider.
+        .on_hover(move |hovered: &bool, window, cx| {
+            if !*hovered {
+                SymbolMarks::pointer_left(&marked, window, cx);
+            }
+        })
         .on_action(
             cx.listener(move |this, _: &FindOccurrences, _, cx| this.code_nav_at_caret(&caret, cx)),
         )
@@ -157,7 +166,7 @@ fn popover(
         let marker = match (line.role, line.kind) {
             (Occurs::Definition, Some(kind)) => kind.sigil(),
             (Occurs::Definition, None) => "def",
-            (Occurs::Reference, _) => "",
+            (Occurs::Reference | Occurs::Text, _) => "",
         };
         rows.push(
             div()

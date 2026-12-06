@@ -13,6 +13,10 @@ use std::sync::{Mutex, OnceLock};
 
 use tree_sitter::{Language, Node, Parser, Query, QueryCursor, StreamingIterator, Tree};
 
+mod project;
+
+pub use project::{Supertypes, Symbol, classify, supertypes, symbols};
+
 /// The heading query `tree-sitter-md` does not ship. See the file's own comment.
 const MARKDOWN_TAGS: &str = include_str!("../queries/markdown/tags.scm");
 /// The function query `tree-sitter-bash` does not ship. See the file's own comment.
@@ -269,6 +273,11 @@ struct Raw {
     end: usize,
     /// The byte range of the name.
     name: Range<usize>,
+    /// The zero-based byte column of the name on its line.
+    col: u32,
+    /// The type a method belongs to when the tree states it outside the definition's parents:
+    /// Rust's `impl Foo { … }`, Go's `func (f *Foo) …`. See [`project::owner_of`].
+    owner: Option<String>,
 }
 
 /// Parses a buffer with a grammar. `None` when the grammar does not load or the parse gives up.
@@ -339,6 +348,8 @@ fn tagged(query: &Query, root: Node, text: &str, only: Option<&str>) -> Vec<Raw>
             start: node.start_byte(),
             end: node.end_byte(),
             name: name.node.byte_range(),
+            col: name.node.start_position().column as u32,
+            owner: project::owner_of(node, bytes),
         });
     }
     raws
@@ -350,6 +361,11 @@ fn tagged(query: &Query, root: Node, text: &str, only: Option<&str>) -> Vec<Raw>
 /// buffer that simply has none — all three are the same answer to a panel, which draws its empty
 /// page either way.
 pub fn extract(text: &str, ext: &str) -> Vec<Def> {
+    nested(text, ext).into_iter().map(|raw| raw.def).collect()
+}
+
+/// [`extract`] before the byte ranges are dropped: sorted, without duplicates, nested.
+fn nested(text: &str, ext: &str) -> Vec<Raw> {
     if text.len() > MAX_BYTES {
         return Vec::new();
     }
@@ -393,7 +409,7 @@ pub fn extract(text: &str, ext: &str) -> Vec<Def> {
         raws[index].def.depth = stack.len() as u32;
         stack.push(index);
     }
-    raws.into_iter().map(|raw| raw.def).collect()
+    raws
 }
 
 /// The definition a line falls in: the innermost one whose lines contain it.
@@ -590,6 +606,9 @@ pub fn symbol_at(text: &str, ext: &str, byte_offset: usize) -> Option<Token> {
 pub enum Role {
     Definition,
     Reference,
+    /// The name as text only: inside a comment or a string, or not an identifier node. Only
+    /// [`classify`] answers it.
+    Text,
 }
 
 /// One occurrence of a name, as a byte range.
@@ -731,7 +750,7 @@ pub fn nav_lines(
                     .iter()
                     .find(|d| d.line == line && d.name == name)
                     .map(|d| d.kind),
-                Role::Reference => None,
+                Role::Reference | Role::Text => None,
             };
             NavLine {
                 range: o.range.clone(),

@@ -2,7 +2,7 @@
 
 `crates/kubiq-host/src/lib.rs` is the index — its `//!` header lists every module with one line
 each. This file covers the ones this skill owns. `agent.rs` and `conversation.rs` belong to
-**kubiq-agents**; `remote.rs` to the hub/communication skill; `files/`, `search/`, `index/`,
+**kubiq-agents**; `remote.rs` to the hub/communication skill; `files/`, `search/`, `index/`, `nav/`,
 `connectors/`, `git/`, `repos/` and `assist/` to their own. `db/` (behind the `db` feature) is the
 database service: `mod.rs` `Db`, `store.rs`, `secrets.rs`, `session.rs`, `jobs.rs` — see
 `_docs/features/workbench-db.md`.
@@ -30,7 +30,7 @@ database service: `mod.rs` `Db`, `store.rs`, `secrets.rs`, `session.rs`, `jobs.r
 | `connectors`, `repos`, `agents`, `ai_providers`, `assist` | The service objects; each does its slow work on a thread of its own |
 | `db: Db` | The database service (`db` feature): a session thread per table or SQL tab, an admin thread for the connection list; the family's messages go to `Db::handle`, `client_gone` drops a window's sessions |
 | `catalogue: Arc<FileHarnessCache>` | The on-disk model/reasoning cache, keyed on the harness binary's version string (`D60`) |
-| `files`, `git`, `search`, `index` | Four worker threads, `start()`ed in `new()` and alive for the process |
+| `files`, `git`, `search`, `index`, `nav` | Worker threads, `start()`ed in `new()` and alive for the process. `nav` is two: lookups, and references searches |
 | `panes: HashMap<PaneId, Pty>` | The pseudo-terminals |
 | `owners: HashMap<PaneId, ClientId>` | **The whole routing table.** Everything a pane emits goes to its owner; nobody else may drive it |
 | `pane_projects: HashMap<PaneId, ProjectId>` | So a pane opening or closing changes the picker's count |
@@ -38,7 +38,7 @@ database service: `mod.rs` `Db`, `store.rs`, `secrets.rs`, `session.rs`, `jobs.r
 | `watchers: HashMap<(ClientId, ProjectId), Watcher>` | One filesystem watch per window per open project |
 | `conversations`, `conversation_owners`, `pending_conversations` | The agents skill's; the same two routing reasons as panes |
 | `logins: HashMap<PaneId, PendingLogin>` | Whether an account's sign-in worked (`D194`) is only answerable once its process exits — the pending entry carries the harness, the account and its home |
-| `active_searches`, `active_suggests` | `Arc<AtomicBool>` cancel flags, doubling as "this is over" — the worker sets the flag on its way out, and the next request reaps set entries |
+| `active_searches`, `active_suggests`, `active_navs` | `Arc<AtomicBool>` cancel flags, doubling as "this is over" — the worker sets the flag on its way out, and the next request reaps set entries |
 | `started: Instant` | Uptime, measured from the coordinator's thread rather than from `main` |
 | `agents_this_run: usize` | A counter, not a length: what it counts has gone |
 | `usage: Option<Arc<Usage>>` | `None` when the database would not open — an unwritable root costs token history, never the session |

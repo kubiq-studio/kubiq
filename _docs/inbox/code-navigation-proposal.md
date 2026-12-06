@@ -25,7 +25,7 @@ with no language server installed. **LSP is out of scope** (§9).
 | Outline | Left panel, flat list of definitions from each grammar's `TAGS_QUERY`, one-based line only, no nesting, no end line | `crates/kubiq/src/ui/outline.rs`, `PanelKind::Outline` |
 | Navigation | `AppState::navigate(Destination)` opens a file at a line | `crates/kubiq/src/app/nav.rs`, `crates/kubiq/src/state/nav.rs` |
 | Content search | Host search worker, trigram index narrows candidates (`D75`, `D76`), bottom Search panel | `crates/kubiq-host/src/search/`, `crates/kubiq/src/ui/search.rs` |
-| Symbol table | Not built. `full` index level behaves like `light` (`G156`) | [`wip/indexing.md`](../wip/indexing.md) |
+| Symbol table | Built on the host at `full`, read by the nav worker; no interface surface sends a nav message | `crates/kubiq-host/src/index/symbols.rs`, `crates/kubiq-host/src/nav/` |
 | LSP client | None | — |
 
 The proposal is mostly wiring: the gesture, the underline and the jump already exist in the
@@ -228,7 +228,7 @@ children; parameters and locals do not (they are T1 navigation targets, not stru
 |---|---|---|
 | **1** | `kubiq-code` crate with `outline` (+ nesting) and `symbol_at`; the nested Outline with follow-cursor and filter | `crates/kubiq-code/`, `crates/kubiq/src/ui/outline.rs` |
 | **2** | T1: vendored `locals.scm`, `resolve_local`; `DefinitionProvider` + `show_document` wired; Ctrl+click and the candidates popover within one file; in-buffer occurrences popover | `crates/kubiq/src/app/editor.rs`, `crates/kubiq/src/ui/viewer/mod.rs` |
-| **3** | T2: host `index/symbols` (fixes `G156`), the `Nav` family, cross-file definitions, receiver narrowing and the supertype records, find references with classification, the References panel, `ProjectSymbols` picker | `crates/kubiq-host/src/index/symbols.rs`, `crates/kubiq-host/src/nav/`, `crates/kubiq-proto/src/nav.rs`, `crates/kubiq/src/ui/references.rs` |
+| **3** | T2: host `index/symbols`, the `Nav` family, cross-file definitions, receiver narrowing and the supertype records, find references with classification, the References panel, `ProjectSymbols` picker | `crates/kubiq-host/src/index/symbols.rs`, `crates/kubiq-host/src/nav/`, `crates/kubiq-proto/src/nav.rs`, `crates/kubiq/src/ui/references.rs` |
 
 Each phase is usable on its own. Phase 2 already covers parameters and variables, which is what a
 reader of a single file wants most.

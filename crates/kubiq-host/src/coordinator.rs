@@ -21,7 +21,7 @@ use kubiq_proto::conversation::{
 };
 use kubiq_proto::files::{FileError, FileVersion};
 use kubiq_proto::ids::{
-    AskId, KbSourceId, PaneId, ProjectId, SearchId, SessionId, SshProfileId, SuggestId, ToolId,
+    AskId, KbSourceId, NavId, PaneId, ProjectId, SearchId, SessionId, SshProfileId, SuggestId, ToolId,
 };
 use kubiq_proto::messages::{AgentPicks, CatalogueModel, Message, Secret, TaskField, WorkspaceInfo};
 use kubiq_proto::notifications::{Family, NotificationRequest};
@@ -335,6 +335,12 @@ struct Coordinator {
     search: Search,
     /// The full-text index, one open per project that keeps one.
     index: crate::index::Index,
+    /// The threads that answer the nav family: definitions, references, symbol lists.
+    nav: crate::nav::Nav,
+    /// Every nav request still running, so `CancelNav` can stop it. The flag is the search
+    /// family's: a cancel request, and "this request is over" once the worker sets it. `nav_job`
+    /// reaps entries where it is already set.
+    active_navs: HashMap<NavId, Arc<AtomicBool>>,
     /// The thread that asks a provider how much of an account's plan is left. A probe is a
     /// blocking HTTPS call to an endpoint that rate-limits, so it never happens on this thread.
     quota: crate::quota::Quota,
@@ -1437,6 +1443,8 @@ impl Coordinator {
             updates,
             search: Search::start(),
             index: crate::index::Index::start(),
+            nav: crate::nav::Nav::start(),
+            active_navs: HashMap::new(),
             active_searches: HashMap::new(),
             assist,
             ai_providers,
@@ -4677,6 +4685,53 @@ impl Coordinator {
                 {
                     cancel.store(true, Ordering::Relaxed);
                     tracing::info!(search = %search_id, project = %project_id, "search cancelled");
+                }
+            }
+
+            // ── the nav family ──────────────────────────────────────
+            // Resolved here, answered on the nav threads. A request for a project the catalogue
+            // does not hold is answered empty at once.
+            Message::FindDefinition {
+                pane_id,
+                nav_id,
+                project_id,
+                path,
+                name,
+                kind_hint,
+                receiver,
+                qualifier,
+            } => {
+                let request = crate::nav::Request::Definition {
+                    path,
+                    name,
+                    kind_hint,
+                    receiver,
+                    qualifier,
+                };
+                self.nav_job(client, pane_id, nav_id, project_id, request);
+            }
+            Message::FindReferences {
+                pane_id,
+                nav_id,
+                project_id,
+                name,
+                text_matches,
+            } => {
+                let request = crate::nav::Request::References { name, text_matches };
+                self.nav_job(client, pane_id, nav_id, project_id, request);
+            }
+            Message::ProjectSymbols {
+                pane_id,
+                nav_id,
+                project_id,
+                query,
+            } => {
+                let request = crate::nav::Request::Symbols { query };
+                self.nav_job(client, pane_id, nav_id, project_id, request);
+            }
+            Message::CancelNav { pane_id: _, nav_id } => {
+                if let Some(cancel) = self.active_navs.remove(&nav_id) {
+                    cancel.store(true, Ordering::Relaxed);
                 }
             }
 
@@ -8891,12 +8946,14 @@ impl Coordinator {
         // has open is work nobody asked for. A second open finds it already there, and a level of
         // `none` builds nothing — the watch below still runs, because what a level decides is
         // what is kept and not what is noticed.
-        if self.index_level(project_id).keeps_text() {
+        let level = self.index_level(project_id);
+        if level.keeps_text() {
             self.index.submit(crate::index::Job::Build {
                 project_id,
                 root: root.clone(),
                 home: self.projects.index_dir(project_id),
                 excludes: excludes.clone(),
+                symbols: level.keeps_symbols(),
             });
         }
 
@@ -8953,6 +9010,7 @@ impl Coordinator {
             root: PathBuf::from(&record.path),
             home: self.projects.index_dir(project_id),
             excludes,
+            symbols: level.keeps_symbols(),
         });
     }
 
@@ -9266,6 +9324,42 @@ impl Coordinator {
             index: self.index.reader(project_id),
             cancel,
             reply_to: self.host.mailbox(To::Client(client)),
+        });
+    }
+
+    /// Hand one nav request to its thread, with the project's index and symbol table when it keeps
+    /// them. The reply goes to the window that asked.
+    fn nav_job(
+        &mut self,
+        client: ClientId,
+        pane_id: PaneId,
+        nav_id: NavId,
+        project_id: ProjectId,
+        request: crate::nav::Request,
+    ) {
+        self.active_navs
+            .retain(|_, over| !over.load(Ordering::Relaxed));
+        let Some(record) = self.projects.record(project_id) else {
+            self.host.send(
+                To::Client(client),
+                crate::nav::empty_answer(pane_id, nav_id, &request),
+            );
+            return;
+        };
+        let mut excludes = self.settings.host().search_excludes;
+        excludes.extend(record.search_excludes.iter().cloned());
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.active_navs.insert(nav_id, cancel.clone());
+        self.nav.submit(crate::nav::Job {
+            pane_id,
+            nav_id,
+            root: PathBuf::from(&record.path),
+            excludes,
+            index: self.index.reader(project_id),
+            table: self.index.symbols(project_id),
+            cancel,
+            reply_to: self.host.mailbox(To::Client(client)),
+            request,
         });
     }
 

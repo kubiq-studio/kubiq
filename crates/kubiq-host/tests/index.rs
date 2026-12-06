@@ -58,12 +58,81 @@ fn wait_for_candidates(reader: &kubiq_host::index::text::Reader, needle: &str, w
 }
 
 fn build(index: &Index, project_id: ProjectId, root: &Path, home: &Path) {
+    build_at(index, project_id, root, home, false);
+}
+
+/// [`build`], at `full` when `symbols` is set.
+fn build_at(index: &Index, project_id: ProjectId, root: &Path, home: &Path, symbols: bool) {
     index.submit(Job::Build {
         project_id,
         root: root.to_path_buf(),
         home: home.to_path_buf(),
         excludes: Vec::new(),
+        symbols,
     });
+}
+
+/// Wait until the project's symbol table holds exactly `want` definitions named `name`, by file.
+fn wait_for_symbol(index: &Index, project_id: ProjectId, name: &str, want: &[&str]) {
+    let deadline = Instant::now() + PATIENCE;
+    let mut last = Vec::new();
+    loop {
+        if let Some(table) = index.symbols(project_id) {
+            let found: Vec<String> = table
+                .read()
+                .unwrap()
+                .named(name)
+                .into_iter()
+                .map(|(path, _)| path)
+                .collect();
+            if found == want {
+                return;
+            }
+            last = found;
+        }
+        if Instant::now() >= deadline {
+            panic!("expected {name:?} in {want:?}, last saw {last:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn full_keeps_a_symbol_table_that_follows_changes_and_the_level() {
+    let dir = project();
+    fs::write(dir.path().join("a.rs"), "fn alpha() {}\n").unwrap();
+    let home = TempDir::new().unwrap();
+    let index = Index::start();
+    let project_id = ProjectId::generate();
+
+    // `light` keeps no table.
+    build(&index, project_id, dir.path(), home.path());
+    wait_for_reader(&index, project_id);
+    assert!(index.symbols(project_id).is_none());
+
+    // Moving to `full` builds one beside the open index.
+    build_at(&index, project_id, dir.path(), home.path(), true);
+    wait_for_symbol(&index, project_id, "alpha", &["a.rs"]);
+
+    // A change is parsed again: the old name goes and the new one comes.
+    fs::write(dir.path().join("a.rs"), "fn beta() {}\n").unwrap();
+    index.submit(Job::Changed {
+        project_id,
+        root: dir.path().to_path_buf(),
+        paths: vec!["a.rs".to_string()],
+        truncated: false,
+    });
+    wait_for_symbol(&index, project_id, "beta", &["a.rs"]);
+    wait_for_symbol(&index, project_id, "alpha", &[]);
+
+    // Back to `light` drops the table and keeps the full-text index.
+    build_at(&index, project_id, dir.path(), home.path(), false);
+    let deadline = Instant::now() + PATIENCE;
+    while index.symbols(project_id).is_some() {
+        assert!(Instant::now() < deadline, "the table was never dropped");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(index.reader(project_id).is_some());
 }
 
 #[test]

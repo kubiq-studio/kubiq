@@ -32,6 +32,8 @@
 //! - `update`: Kubiq updating itself — the channel, the settings, the status the host reports
 //! - `files`: one level of a project's tree, one file's bytes, and what a single path can fail at
 //! - `git`: a project's repository as the host has observed it — overview, working-tree map, errors
+//! - `nav`: code navigation — a definition, a symbol and an occurrence as the nav family carries
+//!   them
 //! - `mcp`: the MCP servers Kubiq itself offers a harness, and the tools each one answers
 //! - `merge`: the three-way text merge a document written by a person and an agent at once is
 //!   kept whole by — shared because the host merges an agent's write and the window merges a disk
@@ -76,6 +78,7 @@ pub mod mcp;
 pub mod merge;
 pub mod messages;
 pub mod mission;
+pub mod nav;
 pub mod notebook;
 pub mod notifications;
 pub mod plan;

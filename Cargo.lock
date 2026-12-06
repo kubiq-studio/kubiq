@@ -5581,6 +5581,7 @@ dependencies = [
  "keyring",
  "kubiq-archify",
  "kubiq-cells",
+ "kubiq-code",
  "kubiq-db",
  "kubiq-notebook",
  "kubiq-proto",

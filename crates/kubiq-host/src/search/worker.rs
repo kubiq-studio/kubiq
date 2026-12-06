@@ -322,16 +322,7 @@ fn candidates(job: &Job, start: &Path) -> Option<Vec<PathBuf>> {
 
     // The index knows nothing about this search's filter, so apply it here. `start` is the root
     // unless a subdirectory was asked for, and the overrides carry the include globs and excludes.
-    let over = {
-        let mut builder = ignore::overrides::OverrideBuilder::new(&job.root);
-        for pattern in &job.filter.patterns {
-            builder.add(pattern).ok()?;
-        }
-        for exclude in &job.excludes {
-            builder.add(&format!("!{exclude}")).ok()?;
-        }
-        builder.build().ok()?
-    };
+    let over = overrides(&job.root, &job.filter.patterns, &job.excludes)?;
 
     Some(
         paths
@@ -341,6 +332,24 @@ fn candidates(job: &Job, start: &Path) -> Option<Vec<PathBuf>> {
             .filter(|abs| allowed(&over, &job.root, abs))
             .collect(),
     )
+}
+
+/// The include globs and the excludes as one matcher, for [`allowed`]. `None` when a glob does
+/// not compile, which a caller answers by walking instead.
+#[cfg(feature = "index")]
+pub(crate) fn overrides(
+    root: &Path,
+    patterns: &[String],
+    excludes: &[String],
+) -> Option<ignore::overrides::Override> {
+    let mut builder = ignore::overrides::OverrideBuilder::new(root);
+    for pattern in patterns {
+        builder.add(pattern).ok()?;
+    }
+    for exclude in excludes {
+        builder.add(&format!("!{exclude}")).ok()?;
+    }
+    builder.build().ok()
 }
 
 /// Without `index` there is no shortcut to take: the caller always walks, exactly as it did
@@ -358,7 +367,7 @@ fn candidates(_job: &Job, _start: &Path) -> Option<Vec<PathBuf>> {
 /// asked about one at a time. Missing this is how an excluded folder's files come back the moment
 /// a project is indexed, and only then.
 #[cfg(feature = "index")]
-fn allowed(over: &ignore::overrides::Override, root: &Path, abs: &Path) -> bool {
+pub(crate) fn allowed(over: &ignore::overrides::Override, root: &Path, abs: &Path) -> bool {
     // The file itself. This is also where include globs are decided: `Override` answers "ignore"
     // for a file matching no whitelist glob when any whitelist glob exists.
     if over.matched(abs, false).is_ignore() {

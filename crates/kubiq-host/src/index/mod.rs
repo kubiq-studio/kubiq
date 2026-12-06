@@ -1,9 +1,11 @@
 //! The per-project index: what a project contains, kept so a question about it need not re-read
 //! every byte.
 //!
-//! Only the full-text half exists here. It answers *which files could match a query*, and never
-//! what matched — [`crate::search`] reads the candidates back and produces the hits, so the index
-//! is a shortcut into the existing search rather than a second one beside it (`D75`).
+//! Two halves. The full-text half answers *which files could match a query*, and never what
+//! matched — [`crate::search`] reads the candidates back and produces the hits, so the index is a
+//! shortcut into the existing search rather than a second one beside it (`D75`). The symbol half,
+//! kept only at the `full` level, is [`symbols::Table`]: the definitions each file declares, which
+//! [`crate::nav`] answers a go-to-definition from.
 //!
 //! One thread, one unbounded queue, and one open index per project, on the shape
 //! [`crate::search`] and [`crate::watch`] already proved. The thread owns every [`text::Text`],
@@ -15,12 +17,12 @@
 //! either sends a [`Job::Build`] or does not.
 
 pub mod ceiling;
+pub mod symbols;
 pub mod text;
 
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
 
 use kubiq_proto::ids::ProjectId;
@@ -34,7 +36,13 @@ pub struct Index {
     /// coordinator's own thread, and asking the index thread for it would put a request behind
     /// whatever build is in flight — which is exactly the wait this design exists to avoid.
     readers: Arc<Mutex<HashMap<ProjectId, text::Reader>>>,
+    /// Symbol tables, published by the worker once each is complete. The same reasoning as
+    /// `readers`: the nav worker takes a handle without queueing behind a build.
+    tables: Tables,
 }
+
+/// The published symbol tables, one per project indexed at `full`.
+type Tables = Arc<Mutex<HashMap<ProjectId, Arc<RwLock<symbols::Table>>>>>;
 
 /// What the index thread is asked to do.
 pub enum Job {
@@ -47,6 +55,9 @@ pub enum Job {
         home: PathBuf,
         /// Application-wide and per-project excludes, already merged by the coordinator.
         excludes: Vec<String>,
+        /// Keep a symbol table too — the `full` level. A second `Build` for an open project with
+        /// this changed builds or drops the table and leaves the full-text index alone.
+        symbols: bool,
     },
     /// Files changed under a project the watcher is watching.
     Changed {
@@ -67,14 +78,22 @@ impl Index {
     pub fn start() -> Self {
         let (jobs, queue) = flume::unbounded::<Job>();
         let readers: Arc<Mutex<HashMap<ProjectId, text::Reader>>> = Arc::default();
-        let published = readers.clone();
+        let tables: Tables = Arc::default();
+        let published = Published {
+            readers: readers.clone(),
+            tables: tables.clone(),
+        };
 
         thread::Builder::new()
             .name("kubiq-index".to_string())
             .spawn(move || worker(queue, published))
             .expect("the index thread");
 
-        Self { jobs, readers }
+        Self {
+            jobs,
+            readers,
+            tables,
+        }
     }
 
     /// Queue a job. Never blocks — the queue is unbounded.
@@ -102,6 +121,31 @@ impl Index {
     pub fn reader(&self, project_id: ProjectId) -> Option<text::Reader> {
         self.readers.lock().ok()?.get(&project_id).cloned()
     }
+
+    /// A project's symbol table, if it keeps one and the build has finished.
+    ///
+    /// `None` is the answer below `full`, and while a table builds. The nav worker then answers
+    /// from a whole-word search and a parse of the files it names.
+    pub fn symbols(&self, project_id: ProjectId) -> Option<Arc<RwLock<symbols::Table>>> {
+        self.tables.lock().ok()?.get(&project_id).cloned()
+    }
+}
+
+/// What the worker publishes for other threads to read.
+struct Published {
+    readers: Arc<Mutex<HashMap<ProjectId, text::Reader>>>,
+    tables: Tables,
+}
+
+impl Published {
+    fn table(&self, project_id: ProjectId, table: Option<Arc<RwLock<symbols::Table>>>) {
+        if let Ok(mut tables) = self.tables.lock() {
+            match table {
+                Some(table) => tables.insert(project_id, table),
+                None => tables.remove(&project_id),
+            };
+        }
+    }
 }
 
 /// One project's open index, and what it still owes a commit.
@@ -112,15 +156,17 @@ struct Open {
     /// Paths written since the last commit. Committing is the expensive part of an incremental
     /// update, and an editor saving a file produces a burst rather than one event.
     pending: usize,
+    /// The symbol table, at the `full` level only. The same handle is published.
+    table: Option<Arc<RwLock<symbols::Table>>>,
 }
 
-fn worker(queue: flume::Receiver<Job>, readers: Arc<Mutex<HashMap<ProjectId, text::Reader>>>) {
+fn worker(queue: flume::Receiver<Job>, published: Published) {
     let mut open: HashMap<ProjectId, Open> = HashMap::new();
 
     loop {
         match queue.recv_timeout(ceiling::COMMIT_QUIET) {
             Ok(job) => {
-                handle(job, &mut open, &readers);
+                handle(job, &mut open, &published);
                 // A burst that never goes quiet must still land, so a big change is not held back
                 // by the user continuing to work.
                 for entry in open.values_mut() {
@@ -142,31 +188,48 @@ fn worker(queue: flume::Receiver<Job>, readers: Arc<Mutex<HashMap<ProjectId, tex
     }
 }
 
-fn handle(
-    job: Job,
-    open: &mut HashMap<ProjectId, Open>,
-    readers: &Arc<Mutex<HashMap<ProjectId, text::Reader>>>,
-) {
+fn handle(job: Job, open: &mut HashMap<ProjectId, Open>, published: &Published) {
     match job {
         Job::Build {
             project_id,
             root,
             home,
             excludes,
+            symbols,
         } => {
-            if let Entry::Occupied(existing) = open.entry(project_id) {
+            if let Some(existing) = open.get_mut(&project_id) {
                 // Already open. A second Build is a level change or a reopen, not a reason to
-                // throw away an index that is already answering.
-                let _ = existing;
+                // throw away an index that is already answering. Only the symbol half follows the
+                // level: `light` and `full` differ by the table alone.
+                match (symbols, existing.table.is_some()) {
+                    (true, false) => {
+                        let table = Arc::new(RwLock::new(build_symbols(
+                            project_id,
+                            &existing.root,
+                            &existing.excludes,
+                        )));
+                        published.table(project_id, Some(table.clone()));
+                        existing.table = Some(table);
+                    }
+                    (false, true) => {
+                        published.table(project_id, None);
+                        existing.table = None;
+                    }
+                    _ => {}
+                }
                 return;
             }
             // A build is a whole walk anyway, so what is known of nested repositories is renewed.
             crate::search::walk::invalidate(&root);
             match build(project_id, &root, &home, &excludes) {
                 Ok(text) => {
-                    if let Ok(mut readers) = readers.lock() {
+                    if let Ok(mut readers) = published.readers.lock() {
                         readers.insert(project_id, text.reader());
                     }
+                    let table = symbols.then(|| {
+                        Arc::new(RwLock::new(build_symbols(project_id, &root, &excludes)))
+                    });
+                    published.table(project_id, table.clone());
                     open.insert(
                         project_id,
                         Open {
@@ -174,6 +237,7 @@ fn handle(
                             root,
                             excludes,
                             pending: 0,
+                            table,
                         },
                     );
                 }
@@ -207,20 +271,39 @@ fn handle(
                     fill(&mut entry.text, &root, &excludes);
                     entry.text.set_ready(true);
                 }
+                // The table is rebuilt the same way, and unpublished while it is: the nav worker
+                // falls back to the search for as long as that takes.
+                if entry.table.is_some() {
+                    published.table(project_id, None);
+                    let table = Arc::new(RwLock::new(build_symbols(
+                        project_id,
+                        &entry.root,
+                        &entry.excludes,
+                    )));
+                    published.table(project_id, Some(table.clone()));
+                    entry.table = Some(table);
+                }
                 entry.pending = 0;
                 return;
             }
             for rel in paths {
                 let abs = root.join(&rel);
-                entry.text.put(&rel, read_indexable(&abs).as_deref());
+                let body = read_indexable(&abs);
+                entry.text.put(&rel, body.as_deref());
+                if let Some(table) = &entry.table
+                    && let Ok(mut table) = table.write()
+                {
+                    table.put(&rel, body.as_deref());
+                }
                 entry.pending += 1;
             }
         }
 
         Job::Drop(project_id) => {
-            if let Ok(mut readers) = readers.lock() {
+            if let Ok(mut readers) = published.readers.lock() {
                 readers.remove(&project_id);
             }
+            published.table(project_id, None);
             open.remove(&project_id);
             // The directory goes with it. It is derived data, and a project nobody has open
             // should not be paying disk for an index nobody is asking.
@@ -280,19 +363,69 @@ fn build(
 /// The walk is [`crate::search::walk::builder`] — the same one content search runs, so the index
 /// and the search can never disagree about what a project's files are.
 fn fill(text: &mut text::Text, root: &std::path::Path, excludes: &[String]) {
+    let ready = walk_files(root, excludes, |rel, body| (rel, body));
+
+    for (written, (rel, body)) in ready.iter().enumerate() {
+        if written >= ceiling::FILES {
+            tracing::warn!(
+                ceiling = ceiling::FILES,
+                "the file ceiling was hit; the rest of the project is not indexed"
+            );
+            break;
+        }
+        text.put(&rel, Some(&body));
+    }
+
+    if let Err(error) = text.commit() {
+        tracing::warn!(%error, "the index could not be committed after a build");
+    }
+}
+
+/// A project's symbol table, from nothing. The parse runs on the walk's threads, so a cold build
+/// costs one parse of each file spread over the cores.
+fn build_symbols(
+    project_id: ProjectId,
+    root: &std::path::Path,
+    excludes: &[String],
+) -> symbols::Table {
+    let started = std::time::Instant::now();
+    let ready = walk_files(root, excludes, |rel, body| {
+        let parsed = symbols::FileSyms::of(&rel, &body);
+        (rel, parsed)
+    });
+    let mut table = symbols::Table::default();
+    for (rel, parsed) in ready.iter().take(ceiling::FILES) {
+        table.set(&rel, Some(parsed));
+    }
+    tracing::info!(
+        project = %project_id,
+        files = table.len(),
+        elapsed_ms = started.elapsed().as_millis(),
+        "the symbol table is built"
+    );
+    table
+}
+
+/// Walk the project and hand every file the rules allow to `each`, on the walk's own threads.
+///
+/// Read in parallel, consumed on the caller's thread: the reads are what the time goes on, and the
+/// writer is not shared. A bounded channel would deadlock against a walker that cannot yield, so
+/// the walk collects and the caller drains what this answers.
+fn walk_files<T: Send>(
+    root: &std::path::Path,
+    excludes: &[String],
+    each: impl Fn(String, String) -> T + Sync,
+) -> flume::Receiver<T> {
+    let (found, ready) = flume::unbounded::<T>();
     let walks = match crate::search::walk::walks(root, root, &[], excludes) {
         Ok(walks) => walks,
         Err(error) => {
             tracing::warn!(%error, "the index walk could not start");
-            return;
+            return ready;
         }
     };
-
-    // Read in parallel, write on this thread: the reads are what the time goes on, and the writer
-    // is not shared. A bounded channel would deadlock against a walker that cannot yield, so the
-    // walk collects and this drains it.
-    let (found, ready) = flume::unbounded::<(String, String)>();
     let root = root.to_path_buf();
+    let each = &each;
     for builder in walks {
         builder.build_parallel().run(|| {
             let found = found.clone();
@@ -312,28 +445,13 @@ fn fill(text: &mut text::Text, root: &std::path::Path, excludes: &[String]) {
                         .unwrap_or(entry.path())
                         .to_string_lossy()
                         .into_owned();
-                    let _ = found.send((rel, body));
+                    let _ = found.send(each(rel, body));
                 }
                 ignore::WalkState::Continue
             })
         });
     }
-    drop(found);
-
-    for (written, (rel, body)) in ready.iter().enumerate() {
-        if written >= ceiling::FILES {
-            tracing::warn!(
-                ceiling = ceiling::FILES,
-                "the file ceiling was hit; the rest of the project is not indexed"
-            );
-            break;
-        }
-        text.put(&rel, Some(&body));
-    }
-
-    if let Err(error) = text.commit() {
-        tracing::warn!(%error, "the index could not be committed after a build");
-    }
+    ready
 }
 
 /// A file's text, if it is one worth indexing. `None` covers gone, unreadable, too big and binary

@@ -6345,6 +6345,44 @@ covered (`G505`).
 worktrees fail. A run can still delete objects or rewrite another branch's ref, which is data loss
 and not code execution.
 
+### D256 — Code navigation is tree-sitter only
+
+Go to definition, find references and the symbol list answer from each grammar's tags and scope
+queries, through `crates/kubiq-code`. No language server runs. Cross-file definitions match by
+name, narrowed by a receiver type read from the syntax and ranked by proximity
+(`crates/kubiq-host/src/nav/lookup.rs`).
+
+**Why:** no install, every grammar Kubiq highlights, a remote host with no toolchain, and code that
+does not build all work the same way.
+
+**Cost:** a call on a receiver whose type the syntax does not show matches every definition with
+the name. Overloads, trait dispatch, macros and dependency symbols resolve partially or not at all
+(`G507`).
+
+### D257 — Code navigation is its own wire family
+
+`FindDefinition`, `FindReferences`, `ProjectSymbols` and their replies form the nav family, with a
+`NavId` per request and no supersede. They do not ride the search family.
+
+**Why:** the search family keeps one live search per project. A Ctrl+click on that family would
+cancel the search the user is reading.
+
+**Cost:** a second worker and a second set of messages beside a search that reads the same files
+the same way. `crates/kubiq-host/src/nav/files.rs` reuses the search's walk and filter rather than
+its messages.
+
+### D259 — One leaf crate owns symbol extraction
+
+`crates/kubiq-code` is the only place that turns text into symbols. The interface calls it for the
+Outline and in-file navigation, and the host calls it for the symbol table and for classifying a
+references search.
+
+**Why:** the Outline and the project table never disagree about what a definition is.
+
+**Cost:** the host compiles the tree-sitter grammars too, behind its `index` feature. The grammar
+versions must match the interface's, or each grammar compiles twice and fails at runtime with a
+`LanguageError`.
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

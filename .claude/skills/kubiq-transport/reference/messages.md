@@ -215,6 +215,13 @@ The one family whose vocabulary was borrowed rather than invented — the Agent 
 hits, no timer; `SearchProgress` every 100 files. Ceilings: `HITS_PER_FILE` 100,
 `FILES_WITH_HITS` 1 000, `TOTAL_HITS` 10 000.
 
+**Nav — code navigation, beside search** (`D257`). `FindDefinition`, `FindReferences`,
+`ProjectSymbols`, `CancelNav`; `DefinitionsFound`, `ReferencesBatch`, `ReferencesFinished`,
+`SymbolsListed`. Every variant carries the asking file panel's `pane_id` and an interface-minted
+`NavId`; the requests carry `project_id` too, which is what routes them. No supersede, no error
+variant: an unservable request answers empty. Records in `crates/kubiq-proto/src/nav.rs`. Answered
+by `crates/kubiq-host/src/nav/` on two threads; a drone answers empty.
+
 ### 10. Account — the identities a harness runs as
 
 `ListAccounts`/`Accounts`, `BeginHarnessLogin { agent_type, account }` (an account's sign-in,
@@ -341,7 +348,7 @@ Fifteen kinds, each a `#[serde(transparent)]` newtype over a `Ulid`, all minted 
 | `WorkspaceId` | host | Also `work::AgentId`, an alias — one thing until a workspace outlives its pane |
 | `TaskId`, `StepId`, `CommentId` | host | Written down, so they survive a restart |
 | `ProjectId` | host | Stable across rename, recolour and a move on disk |
-| `SearchId`, `ConnectId`, `CloneId`, `RepoQueryId`, `SuggestId` | interface | Stale-answer discipline: a reply naming an id nobody holds is discarded |
+| `SearchId`, `NavId`, `ConnectId`, `CloneId`, `RepoQueryId`, `SuggestId` | interface | Stale-answer discipline: a reply naming an id nobody holds is discarded |
 | `DbSessionId`, `DbQueryId`, `DbProbeId` | interface | One per table or SQL tab, per run (also what Stop cancels by), per Test — same discipline |
 | `BrowserReqId` | host | One per `kubiq-browser` call; the first reply naming it wins |
 | `DbConnId` | host | Minted on the first save; stable across a rename |

@@ -322,6 +322,40 @@ mod tests {
                     },
                 ))),
             },
+            Message::FindDefinition {
+                pane_id: PaneId::generate(),
+                nav_id: crate::ids::NavId::generate(),
+                project_id: ProjectId::generate(),
+                path: "src/main.ts".into(),
+                name: "bark".into(),
+                kind_hint: crate::nav::KindHint::Call,
+                receiver: Some("Dog".into()),
+                qualifier: None,
+            },
+            Message::DefinitionsFound {
+                pane_id: PaneId::generate(),
+                nav_id: crate::ids::NavId::generate(),
+                candidates: vec![crate::nav::NavTarget {
+                    path: "src/dog.ts".into(),
+                    line: 2,
+                    col: 2,
+                    name: "bark".into(),
+                    kind: crate::nav::SymbolKind::Method,
+                    container: Some("Animal".into()),
+                }],
+            },
+            Message::ReferencesBatch {
+                pane_id: PaneId::generate(),
+                nav_id: crate::ids::NavId::generate(),
+                hits: vec![crate::nav::NavHit {
+                    path: "src/main.ts".into(),
+                    line: 4,
+                    col: 2,
+                    range: (60, 64),
+                    line_text: "d.bark();".into(),
+                    role: crate::nav::NavRole::Reference,
+                }],
+            },
         ];
         for message in messages {
             let bytes = encode(&message).unwrap();

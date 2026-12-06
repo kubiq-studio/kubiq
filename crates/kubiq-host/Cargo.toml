@@ -47,6 +47,10 @@ num_cpus = "1"
 # which would otherwise drag `zstd-sys` and a C compile in to squeeze a stored path. `mmap` stays
 # because that is what an on-disk index is. Draws nothing; `just host` stays green. Behind `index`.
 tantivy = { version = "0.26", default-features = false, features = ["mmap"], optional = true }
+# The code engine: the symbol table the `full` index level keeps, and the parse code navigation
+# classifies a references search with. A leaf of tree-sitter grammars, the same versions the
+# interface already compiles, so no grammar is built twice. Draws nothing. Behind `index`.
+kubiq-code = { path = "../kubiq-code", optional = true }
 # Filesystem watch: one recursive handle per open project. Already in the workspace build graph
 # through `gpui-component`, so a direct edge here is a manifest line, not a new crate to vet.
 notify = "8"
@@ -175,8 +179,8 @@ hostname = "0.4"
 default = ["full"]
 # Version control: `git/`, `repos/`, and a project's diff.
 git = ["dep:git2", "dep:similar"]
-# The full-text index: `index/`.
-index = ["dep:tantivy"]
+# The full-text index and the symbol table: `index/`, and `nav/`, which answers from both.
+index = ["dep:tantivy", "dep:kubiq-code"]
 # The harness library and everything that drives a conversation through it: `agent`,
 # `conversation`, `conversation_record`, `gc`, `quota`, `mcp`, `assist`, `cli_shortcut`, `work`, and
 # the usage meter's SQLite store. It turns on the library's `remote` feature too, for the catalog's
@@ -291,6 +295,10 @@ required-features = ["index"]
 
 [[test]]
 name = "watch"
+required-features = ["index"]
+
+[[test]]
+name = "nav"
 required-features = ["index"]
 
 [[test]]

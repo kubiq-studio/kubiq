@@ -672,6 +672,47 @@ fn code_nav_scenes(fx: &mut Fx, tag: &str) {
     crop(&img, &format!("{tag}-nav-definitions-crop"), 300, 200, 1000, 560);
     state.update(&mut fx.cx, |s, cx| s.close_code_nav(cx));
     fx.cx.run_until_parked();
+
+    // The caret on a use of `dx`: every occurrence is marked, the definition a step stronger.
+    let caret = |fx: &mut Fx, at: usize| {
+        state.update(&mut fx.cx, |s, cx| {
+            let buffer = s.file(&key, cx).and_then(|f| f.buffer()).cloned().unwrap();
+            buffer.update(cx, |b, cx| b.set_selected_range(at..at, cx));
+        });
+        fx.cx.run_until_parked();
+        fx.cx.advance_clock(std::time::Duration::from_millis(200));
+        fx.cx.run_until_parked();
+    };
+    caret(fx, NAV_SRC.find("dx * dx").unwrap() + 1);
+    let img = fx.shot(&format!("{tag}-nav-highlight"));
+    crop(&img, &format!("{tag}-nav-highlight-crop"), 300, 200, 1000, 560);
+
+    // The pointer resting on `other`, with the caret on no name: that word only is marked.
+    caret(fx, 0);
+    let at = NAV_SRC.find("other.x").unwrap();
+    let point = state
+        .read_with(&fx.cx, |s, cx| {
+            let buffer = s.file(&key, cx).and_then(|f| f.buffer())?.read(cx);
+            buffer.range_to_bounds(&(at..at + 5)).map(|b| b.center())
+        })
+        .expect("the word is on screen");
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            w.dispatch_event(
+                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                    position: point,
+                    pressed_button: None,
+                    modifiers: gpui::Modifiers::default(),
+                }),
+                cx,
+            )
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+    fx.cx.advance_clock(std::time::Duration::from_millis(300));
+    fx.cx.run_until_parked();
+    let img = fx.shot(&format!("{tag}-nav-pointer"));
+    crop(&img, &format!("{tag}-nav-pointer-crop"), 300, 200, 1000, 560);
 }
 
 /// The ids [`seed_task_workspaces`] makes.

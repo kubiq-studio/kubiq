@@ -164,6 +164,13 @@ ulid_id! {
 }
 
 ulid_id! {
+    /// One code navigation request — a definition lookup, a references search or a symbol list —
+    /// from the request to its last reply. Minted by the interface, on [`SearchId`]'s discipline:
+    /// a reply naming a request the window no longer holds is discarded. `CancelNav` names it too.
+    NavId
+}
+
+ulid_id! {
     /// One connect flow, from `BeginConnect` to the single `ConnectCaptured` or `ConnectFailed`
     /// that ends it. Minted by the interface, on [`SearchId`]'s discipline: a stage naming an id
     /// the interface no longer holds is discarded rather than drawn, which is what keeps a modal

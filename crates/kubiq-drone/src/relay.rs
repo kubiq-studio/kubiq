@@ -1371,6 +1371,30 @@ fn refusal(message: &Message) -> Option<Message> {
             message: NOT_HERE.to_string(),
         },
 
+        // ── code navigation: a drone keeps no symbol table and parses nothing ──
+        // The family has no error variant, so the refusal is the empty answer.
+        FindDefinition {
+            pane_id, nav_id, ..
+        } => DefinitionsFound {
+            pane_id: *pane_id,
+            nav_id: *nav_id,
+            candidates: Vec::new(),
+        },
+        FindReferences {
+            pane_id, nav_id, ..
+        } => ReferencesFinished {
+            pane_id: *pane_id,
+            nav_id: *nav_id,
+            truncated: false,
+        },
+        ProjectSymbols {
+            pane_id, nav_id, ..
+        } => SymbolsListed {
+            pane_id: *pane_id,
+            nav_id: *nav_id,
+            symbols: Vec::new(),
+        },
+
         // Everything left is either something only a host says — an answer arriving at the wrong
         // end of the wire — or a family with no error variant to refuse with. The caller logs it.
         _ => return None,

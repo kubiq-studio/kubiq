@@ -2559,10 +2559,8 @@ impl AppState {
             }
             if navigable {
                 let hook = AppState::code_nav_show_document(app, cx.weak_entity());
-                let lsp = state.lsp_mut();
-                lsp.definition_provider =
-                    Some(std::rc::Rc::new(ui::editor::LocalDefinitions::new(ext)));
-                lsp.show_document = Some(hook);
+                ui::editor::SymbolMarks::install(&mut state, ext, cx);
+                state.lsp_mut().show_document = Some(hook);
             }
             state
         });

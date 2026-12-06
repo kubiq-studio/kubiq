@@ -9,16 +9,21 @@
 //! the two things its tab asks of the file it names: [`label`] and [`state_colour`]. The centre
 //! panel keeps only the page that says no file is open, which is what it is in IDE mode.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
+use std::rc::Rc;
+use std::time::Duration;
 
 use anyhow::Result;
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, Rgba, SharedString, Styled, Task, Window, div,
-    px,
+    AnyElement, App, AppContext as _, Context, IntoElement, ParentElement, Rgba, SharedString,
+    Styled, Task, Window, div, px,
 };
 use gpui_component::highlighter::{Language, LanguageConfig, LanguageRegistry};
-use gpui_component::input::{CompletionProvider, DefinitionProvider, Rope, RopeExt as _};
+use gpui_component::input::{
+    CompletionProvider, DefinitionProvider, EditorState, HoverProvider, RangeDecoration,
+    RangeDecorationCollection, RangeDecorationStyle, Rope, RopeExt as _,
+};
 use lsp_types::{
     CompletionContext, CompletionItem, CompletionResponse, CompletionTextEdit, InsertReplaceEdit,
     LocationLink,
@@ -296,21 +301,30 @@ impl LocalDefinitions {
 
     /// The name at `offset`, from the last answer when it still holds.
     fn resolve(&self, text: &Rope, offset: usize) -> Option<kubiq_code::Local> {
-        let mut last = self.last.borrow_mut();
-        if let Some(kept) = last.as_ref()
-            && kept.run.contains(&offset)
-            && kept.text == *text
-        {
-            return kept.local.clone();
+        if let Some(kept) = self.cached(text, offset) {
+            return kept;
         }
         let local = kubiq_code::resolve_local(&text.to_string(), &self.ext, offset)
             .filter(|local| on_name(local, offset).is_some());
-        *last = Some(Resolved {
+        self.keep(text, offset, local.clone());
+        local
+    }
+
+    /// The last answer, when it holds for `offset` in `text`. `Some(None)` is a kept "no name".
+    fn cached(&self, text: &Rope, offset: usize) -> Option<Option<kubiq_code::Local>> {
+        self.last
+            .borrow()
+            .as_ref()
+            .filter(|kept| kept.run.contains(&offset) && kept.text == *text)
+            .map(|kept| kept.local.clone())
+    }
+
+    fn keep(&self, text: &Rope, offset: usize, local: Option<kubiq_code::Local>) {
+        *self.last.borrow_mut() = Some(Resolved {
             text: text.clone(),
             run: name_run(text, offset),
-            local: local.clone(),
+            local,
         });
-        local
     }
 }
 
@@ -409,6 +423,161 @@ impl DefinitionProvider for LocalDefinitions {
             target_range: range(&target),
             target_selection_range: range(&target),
         }]))
+    }
+}
+
+/// How long the caret rests before its name is marked. A held arrow key or a burst of typing
+/// parses nothing until it stops.
+const CARET_MARK_DELAY: Duration = Duration::from_millis(100);
+
+/// Soft marks on a name the buffer can navigate to, so the reader sees what a `secondary`+click
+/// would do before making it.
+///
+/// - **The caret.** Every occurrence of the name at the caret takes [`theme::symbol_highlight`],
+///   and its definitions take [`theme::symbol_highlight_def`]. The marks follow the caret
+///   [`CARET_MARK_DELAY`] after it stops, and go when it leaves the name.
+/// - **The pointer.** The name under a resting pointer takes [`theme::symbol_highlight`], that
+///   word only. The component calls [`HoverProvider::hover`] after its own hover delay, with the
+///   pointer's offset. The provider answers no hover, so no popover opens: it only sets the mark.
+///   `secondary` held is the component's underline instead, and the mark stays under it.
+///
+/// Both are range decorations of the component, painted under the selection and the text. They
+/// follow edits by themselves. Both read the same [`LocalDefinitions`] answer the definition
+/// provider keeps, so a name the pointer or the caret rests on is parsed once. The caret parse
+/// runs off the window thread.
+pub struct SymbolMarks {
+    defs: Rc<LocalDefinitions>,
+    caret: RangeDecorationCollection,
+    pointer: RangeDecorationCollection,
+    /// The caret and text length the caret marks were last asked for. The buffer notifies on
+    /// every blink, and this keeps a blink from asking again.
+    seen: Cell<Option<(usize, usize)>>,
+    /// The range the pointer mark is on now.
+    hovered: RefCell<Option<Range<usize>>>,
+    /// The pending caret mark. Replacing it drops the one before.
+    task: RefCell<Task<()>>,
+    /// [`theme::symbol_highlight`] when the buffer last notified, to see a palette switch.
+    colour: Cell<Option<Rgba>>,
+}
+
+impl SymbolMarks {
+    /// Give a new code buffer in-file navigation: the definition provider, and the marks on the
+    /// caret's and the pointer's name. Called while the buffer is built.
+    pub fn install(state: &mut EditorState, ext: String, cx: &mut Context<EditorState>) {
+        let defs = Rc::new(LocalDefinitions::new(ext));
+        let marks = Rc::new(Self {
+            defs: defs.clone(),
+            caret: state.create_range_decorations_collection(Vec::new(), cx),
+            pointer: state.create_range_decorations_collection(Vec::new(), cx),
+            seen: Cell::new(None),
+            hovered: RefCell::new(None),
+            task: RefCell::new(Task::ready(())),
+            colour: Cell::new(None),
+        });
+        let lsp = state.lsp_mut();
+        lsp.definition_provider = Some(defs);
+        lsp.hover_provider = Some(marks.clone());
+        cx.observe_self(move |state, cx| marks.caret_moved(state, cx))
+            .detach();
+    }
+
+    /// Clear the pointer mark: the pointer left the buffer. The component tells no provider that,
+    /// so the buffer's wrapper calls this through the hover provider it installed.
+    pub fn pointer_left(buffer: &gpui::Entity<EditorState>, window: &mut Window, cx: &mut App) {
+        let Some(provider) = buffer.read(cx).lsp().hover_provider.clone() else {
+            return;
+        };
+        // An empty text holds no name, so the answer is no mark.
+        _ = provider.hover(&Rope::new(), 0, window, cx);
+    }
+
+    fn caret_moved(self: &Rc<Self>, state: &EditorState, cx: &mut Context<EditorState>) {
+        // A mark keeps the colour it was set with. After a palette switch, both are set again
+        // in the new one: the caret's through a new ask, the pointer's over its same range.
+        let colour = theme::symbol_highlight();
+        if self.colour.replace(Some(colour)) != Some(colour) {
+            self.seen.set(None);
+            let pointer = self.pointer.clone();
+            // Inside the buffer's own update, which the mark also updates.
+            cx.defer(move |cx| {
+                let marks = pointer.get_ranges(cx).into_iter();
+                pointer.set(marks.map(|range| fill(range, colour)).collect(), cx);
+            });
+        }
+        let text = state.text().clone();
+        let cursor = state.cursor();
+        if self.seen.replace(Some((cursor, text.len()))) == Some((cursor, text.len())) {
+            return;
+        }
+        let marks = self.clone();
+        let task = cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(CARET_MARK_DELAY).await;
+            let found =
+                match probe(&text, cursor, true).filter(|_| text.len() <= kubiq_code::MAX_BYTES) {
+                    None => None,
+                    Some(offset) => match marks.defs.cached(&text, offset) {
+                        Some(kept) => kept,
+                        None => {
+                            let (source, ext) = (text.to_string(), marks.defs.ext.clone());
+                            let local = cx
+                                .background_spawn(async move {
+                                    kubiq_code::resolve_local(&source, &ext, offset)
+                                })
+                                .await
+                                .filter(|local| on_name(local, offset).is_some());
+                            marks.defs.keep(&text, offset, local.clone());
+                            local
+                        }
+                    },
+                };
+            let decorations = found.map_or_else(Vec::new, |local| {
+                local
+                    .occurrences
+                    .iter()
+                    .map(|o| {
+                        let colour = match o.role {
+                            kubiq_code::Role::Definition => theme::symbol_highlight_def(),
+                            _ => theme::symbol_highlight(),
+                        };
+                        fill(o.range.clone(), colour)
+                    })
+                    .collect()
+            });
+            cx.update(|cx| marks.caret.set(decorations, cx));
+        });
+        *self.task.borrow_mut() = task;
+    }
+}
+
+/// A soft fill over `range`, under the selection and the text.
+fn fill(range: Range<usize>, colour: gpui::Rgba) -> RangeDecoration {
+    RangeDecoration::new(range)
+        .with_style(RangeDecorationStyle::Fill)
+        .with_color(colour.into())
+}
+
+impl HoverProvider for SymbolMarks {
+    /// The pointer rests on `offset`: mark the name there, or clear the mark. Never a hover.
+    fn hover(
+        &self,
+        text: &Rope,
+        offset: usize,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> Task<Result<Option<lsp_types::Hover>>> {
+        let range = probe(text, offset, false)
+            .filter(|_| text.len() <= kubiq_code::MAX_BYTES)
+            .and_then(|offset| on_name(&self.defs.resolve(text, offset)?, offset));
+        if *self.hovered.borrow() != range {
+            self.hovered.replace(range.clone());
+            let pointer = self.pointer.clone();
+            let decorations = range
+                .map(|range| vec![fill(range, theme::symbol_highlight())])
+                .unwrap_or_default();
+            // The component asks inside its own update of the buffer, which the mark also updates.
+            cx.defer(move |cx| pointer.set(decorations, cx));
+        }
+        Task::ready(Ok(None))
     }
 }
 

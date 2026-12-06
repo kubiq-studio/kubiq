@@ -140,6 +140,8 @@ pub mod links;
 pub mod mcp;
 #[cfg(feature = "harness")]
 pub mod mission;
+#[cfg(feature = "index")]
+pub mod nav;
 #[cfg(feature = "desktop")]
 pub mod notifications;
 pub mod plan;

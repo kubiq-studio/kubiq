@@ -1180,6 +1180,8 @@ candidate list is kept between the two calls. The gestures and keys:
 
 | Gesture | Result |
 |---|---|
+| The caret on a name | Marks every occurrence of the name: `symbol_highlight` behind each reference, `symbol_highlight_def` behind each definition |
+| Hover, no modifier | Marks the name under the pointer with `symbol_highlight`, that word only |
 | `secondary` + hover | Underlines a word that has a definition in the file (the component's own) |
 | `secondary` + click, `F12` | Go to definition. Several definitions: a popover of them. On the definition: the occurrences popover |
 | `secondary` + `shift` + click | The occurrences popover for the word under the pointer. On no such word: the selection extends, as with `shift` + click |
@@ -1198,6 +1200,24 @@ for `F12` and the context menu. Then a caret just after a name counts as on it. 
 nothing, before any copy of the text, for a buffer past `kubiq_code::MAX_BYTES` and for an offset
 that is not on a name character. It keeps its last answer with the text and the run of name
 characters it was made for. A move inside the same run, with the same text, uses that answer again.
+
+**A name that can be navigated is marked before it is clicked.** `ui::editor::SymbolMarks::install`
+gives a navigable buffer the definition provider and two of the component's range decoration
+collections, filled under the selection and the text. The marks follow edits by themselves. The
+caret marks follow `observe_self` on the buffer. A blink notifies the buffer too, so the marks ask
+again only when the caret or the text length changed. They wait 100 ms after the caret stops, then
+parse off the window thread, unless the provider's last answer holds for the name. A caret off any
+name clears them. The pointer mark comes from a `HoverProvider`. The component calls it after its
+own 150 ms hover delay, with the pointer's offset, and only without `secondary`. The provider
+answers no hover, so no popover opens. It sets the mark through `App::defer`, because the component
+asks from inside its own update of the buffer. The component tells no provider that the pointer
+left the buffer, so the wrapper's `on_hover` clears the mark then. Both marks use the provider's
+last answer and its `MAX_BYTES` guard. The colours are `theme::symbol_highlight` and
+`theme::symbol_highlight_def`, the body text at two fixed alphas, so every palette has them. A mark
+keeps the colour it was set with. So the observer compares the colour on each notify of the buffer,
+and after a palette switch sets both marks again in the new palette. A buffer that does not notify
+after the switch, such as one with no focus and no edit, keeps the old colour until it does. No hint text says which modifier does what: a popover on each resting
+pointer would cover the code the reader is looking at.
 
 The component's click handler reads `secondary` and ignores `shift`, so it would also jump on
 `secondary`+`shift`+click. `ui::code_nav::wrap` puts a capture-phase mouse-down handler on the
