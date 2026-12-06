@@ -1742,15 +1742,18 @@ pub fn restore_controls(text: &str) -> String {
 
 /// The in-file navigation popover: definitions to choose from, or the places a name occurs.
 ///
-/// One per window. It belongs to the tab `key` names and is drawn by that tab's buffer only, so a
-/// switch to another tab leaves it out of sight until it is dismissed.
+/// One per window. It belongs to the tab `key` of `project` and is drawn by that tab's buffer only.
+/// An edit, a scroll, a tab switch, a tab close or a project switch ends it.
 pub struct CodeNav {
+    pub project: ProjectId,
     pub key: String,
     pub title: String,
     pub rows: Vec<kubiq_code::NavLine>,
     pub selected: usize,
-    /// Where the popover hangs, in window coordinates: below the word it was asked for.
-    pub at: Point<Pixels>,
+    /// The word it was asked for, as a byte range. The popover hangs below it.
+    pub word: Range<usize>,
+    /// The buffer's scroll offset when it opened. The popover is not drawn at any other.
+    pub scroll: Point<Pixels>,
 }
 
 #[cfg(test)]

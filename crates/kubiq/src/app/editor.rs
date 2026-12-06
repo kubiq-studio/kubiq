@@ -828,6 +828,8 @@ impl AppState {
         if let Some(path) = open.editor.active_path() {
             open.explorer.selected = Some(path);
         }
+        let key = open.editor.active_file().map(|file| file.key());
+        self.drop_code_nav_if(|nav| Some(&nav.key) != key.as_ref());
         self.follow_active_file(cx);
         self.remember(project, cx);
         cx.notify();
@@ -867,6 +869,7 @@ impl AppState {
             return;
         };
         open.editor.close(at);
+        self.drop_code_nav_if(|nav| nav.key == key);
         // A web panel is a session over this buffer, so it goes with the buffer. The browser
         // window may still be on screen; nothing it posts is read from here on.
         self.close_web_session(key);
@@ -901,6 +904,7 @@ impl AppState {
         {
             open.explorer.selected = Some(path);
         }
+        self.drop_code_nav_if(|nav| nav.key != key);
         self.follow_active_file(cx);
         // A file panel becoming the displayed tab asks for the keyboard, which the frame grants
         // once it has a window and the file has a buffer — see [`Self::take_editor_focus`].
@@ -940,6 +944,7 @@ impl AppState {
         if let Some(open) = self.projects.get_mut(&project) {
             open.editor.close(at);
         }
+        self.drop_code_nav_if(|nav| nav.key == key);
         self.close_web_session(key);
         self.panels.remove(&PanelKind::File(key.to_string()));
         self.remember(project, cx);
@@ -2531,9 +2536,8 @@ impl AppState {
             .is_some_and(|file| file.doc.is_some());
         // A file in a language with a grammar gets in-file go to definition (`app/code_nav.rs`).
         let ext = kubiq_code::extension(&path);
-        let navigable = kubiq_code::grammar(&ext.to_ascii_lowercase()).is_some();
-        let nav_hook =
-            AppState::code_nav_show_document(self.this.clone(), tab_key(&path, Subject::File));
+        let navigable = ui::code_nav::navigable(&ext);
+        let app = self.this.clone();
         let buffer = cx.new(|cx| {
             let mut state = EditorState::new(window, cx)
                 .language(ui::editor::highlighter_language(language))
@@ -2554,10 +2558,11 @@ impl AppState {
                     Some(std::rc::Rc::new(ui::editor::SlashCommands));
             }
             if navigable {
+                let hook = AppState::code_nav_show_document(app, cx.weak_entity());
                 let lsp = state.lsp_mut();
                 lsp.definition_provider =
-                    Some(std::rc::Rc::new(ui::editor::LocalDefinitions { ext }));
-                lsp.show_document = Some(nav_hook);
+                    Some(std::rc::Rc::new(ui::editor::LocalDefinitions::new(ext)));
+                lsp.show_document = Some(hook);
             }
             state
         });
@@ -2572,6 +2577,8 @@ impl AppState {
                 if !matches!(event, InputEvent::Change) {
                     return;
                 }
+                // An edit moves the text the navigation popover lists.
+                this.drop_code_nav_if(|nav| nav.project == project);
                 let typed = buffer.read(cx).value().to_string();
                 if let Some(open) = this.projects.get_mut(&project) {
                     let key = tab_key(&watched, Subject::File);

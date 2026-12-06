@@ -630,6 +630,29 @@ fn code_nav_scenes(fx: &mut Fx, tag: &str) {
         .unwrap();
     fx.cx.run_until_parked();
 
+    // `secondary`+`shift`+click on a word far below the first line finds that word: the pointer is
+    // mapped through the lines as painted, scroll and gutter included.
+    let at = NAV_SRC.find("dx * dx").unwrap();
+    let point = state
+        .read_with(&fx.cx, |s, cx| {
+            let buffer = s.file(&key, cx).and_then(|f| f.buffer())?.read(cx);
+            buffer.range_to_bounds(&(at..at + 2)).map(|b| b.center())
+        })
+        .expect("the word is on screen");
+    let opened = fx
+        .cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| s.code_nav_click(&key, point, w, cx))
+        })
+        .unwrap();
+    assert!(opened, "the click opens the occurrences of `dx`");
+    let word = state.read_with(&fx.cx, |s, _| s.code_nav.as_ref().map(|n| n.word.clone()));
+    assert_eq!(word, Some(at..at + 2));
+    fx.cx.run_until_parked();
+    let img = fx.shot(&format!("{tag}-nav-click"));
+    crop(&img, &format!("{tag}-nav-click-crop"), 300, 200, 1000, 560);
+    state.update(&mut fx.cx, |s, cx| s.close_code_nav(cx));
+
     // Occurrences of `dx`, as shift-F12 opens them.
     let nav = |fx: &mut Fx, occurrences: bool| {
         state.update(&mut fx.cx, |s, cx| {

@@ -9,6 +9,9 @@
 //! the two things its tab asks of the file it names: [`label`] and [`state_colour`]. The centre
 //! panel keeps only the page that says no file is open, which is what it is in IDE mode.
 
+use std::cell::RefCell;
+use std::ops::Range;
+
 use anyhow::Result;
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, Rgba, SharedString, Styled, Task, Window, div,
@@ -262,8 +265,105 @@ const NAV_BUFFER: &str = "kubiq:buffer";
 /// So the answer is always one location or none. Several definitions, or a caret already on the
 /// definition, answer with a `kubiq:nav/…` target whose selection is the word itself, and
 /// `show_document` turns that into a popover.
+///
+/// **A pointer and a caret read an offset differently.** The component asks with the pointer while
+/// `secondary` is held, and its click jumps only when the click offset is inside the underlined
+/// range, end excluded. So a pointer offset counts only on a character of the name. A caret (`F12`,
+/// the context menu) asks without `secondary`, and a caret just after a name counts as on it.
+///
+/// The component asks on every pointer move. The last answer is kept with the text it was made
+/// from, so a move inside the same name, or inside the same run that named nothing, parses nothing.
 pub struct LocalDefinitions {
-    pub ext: String,
+    ext: String,
+    last: RefCell<Option<Resolved>>,
+}
+
+/// One answer of [`LocalDefinitions`], and the text and range it holds for.
+struct Resolved {
+    text: Rope,
+    /// The run of name characters the answer was made for. Any offset on it has the same answer.
+    run: Range<usize>,
+    local: Option<kubiq_code::Local>,
+}
+
+impl LocalDefinitions {
+    pub fn new(ext: String) -> Self {
+        Self {
+            ext,
+            last: RefCell::new(None),
+        }
+    }
+
+    /// The name at `offset`, from the last answer when it still holds.
+    fn resolve(&self, text: &Rope, offset: usize) -> Option<kubiq_code::Local> {
+        let mut last = self.last.borrow_mut();
+        if let Some(kept) = last.as_ref()
+            && kept.run.contains(&offset)
+            && kept.text == *text
+        {
+            return kept.local.clone();
+        }
+        let local = kubiq_code::resolve_local(&text.to_string(), &self.ext, offset)
+            .filter(|local| on_name(local, offset).is_some());
+        *last = Some(Resolved {
+            text: text.clone(),
+            run: name_run(text, offset),
+            local: local.clone(),
+        });
+        local
+    }
+}
+
+/// A character that can be part of a name in one of the grammars.
+fn name_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
+}
+
+/// The run of name characters around the character at `offset`. Empty for a character that is not
+/// part of a name.
+fn name_run(text: &Rope, offset: usize) -> Range<usize> {
+    let end = offset
+        + text
+            .chars_at(offset)
+            .take_while(|c| name_char(*c))
+            .map(char::len_utf8)
+            .sum::<usize>();
+    if end == offset {
+        return offset..offset;
+    }
+    let mut start = offset;
+    let mut back = text.chars_at(offset);
+    while let Some(c) = back.prev()
+        && name_char(c)
+    {
+        start -= c.len_utf8();
+    }
+    start..end
+}
+
+/// The occurrence of `local` whose characters include the one at `offset`.
+fn on_name(local: &kubiq_code::Local, offset: usize) -> Option<Range<usize>> {
+    local
+        .occurrences
+        .iter()
+        .map(|o| o.range.clone())
+        .find(|range| range.contains(&offset))
+}
+
+/// The offset to resolve: the character at `offset` when it is part of a name. A caret also reads
+/// the character before it, so a caret just after a name is on that name.
+fn probe(text: &Rope, offset: usize, caret: bool) -> Option<usize> {
+    if offset > text.len() || !text.is_char_boundary(offset) {
+        return None;
+    }
+    if text.chars_at(offset).next().is_some_and(name_char) {
+        return Some(offset);
+    }
+    let before = text
+        .chars_at(offset)
+        .prev()
+        .filter(|c| caret && name_char(*c))?;
+    Some(offset - before.len_utf8())
 }
 
 impl DefinitionProvider for LocalDefinitions {
@@ -271,17 +371,25 @@ impl DefinitionProvider for LocalDefinitions {
         &self,
         text: &Rope,
         offset: usize,
-        _window: &mut gpui::Window,
+        window: &mut gpui::Window,
         _cx: &mut gpui::App,
     ) -> Task<Result<Vec<LocationLink>>> {
-        let source = text.to_string();
-        let Some(local) = kubiq_code::resolve_local(&source, &self.ext, offset) else {
-            return Task::ready(Ok(Vec::new()));
+        let none = || Task::ready(Ok(Vec::new()));
+        // Checked before the text is copied: a buffer past the limit is never parsed.
+        if text.len() > kubiq_code::MAX_BYTES {
+            return none();
+        }
+        let caret = !window.modifiers().secondary();
+        let Some(offset) = probe(text, offset, caret) else {
+            return none();
         };
-        let Some(word) = local.occurrence_at(offset).map(|o| o.range.clone()) else {
-            return Task::ready(Ok(Vec::new()));
+        let Some(local) = self.resolve(text, offset) else {
+            return none();
         };
-        let range = |r: &std::ops::Range<usize>| {
+        let Some(word) = on_name(&local, offset) else {
+            return none();
+        };
+        let range = |r: &Range<usize>| {
             lsp_types::Range::new(
                 text.offset_to_position(r.start),
                 text.offset_to_position(r.end),
@@ -293,7 +401,7 @@ impl DefinitionProvider for LocalDefinitions {
             kubiq_code::Jump::Occurrences => (NAV_OCCURRENCES, word.clone()),
         };
         let Ok(target_uri) = uri.parse() else {
-            return Task::ready(Ok(Vec::new()));
+            return none();
         };
         Task::ready(Ok(vec![LocationLink {
             origin_selection_range: Some(range(&word)),
@@ -301,5 +409,41 @@ impl DefinitionProvider for LocalDefinitions {
             target_range: range(&target),
             target_selection_range: range(&target),
         }]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pointer_counts_only_on_a_character_of_the_name() {
+        let text = Rope::from("let dx = a(dx);");
+        let end = "let dx".len();
+        assert_eq!(probe(&text, 4, false), Some(4));
+        assert_eq!(probe(&text, end, false), None);
+        // A caret just after the name is on it.
+        assert_eq!(probe(&text, end, true), Some(end - 1));
+        assert_eq!(probe(&text, end + 1, true), None);
+    }
+
+    #[test]
+    fn a_run_is_the_name_characters_around_an_offset() {
+        let text = Rope::from("foo(bar_1, $x)");
+        assert_eq!(name_run(&text, 5), 4..9);
+        assert_eq!(name_run(&text, 11), 11..13);
+        assert_eq!(name_run(&text, 3), 3..3);
+    }
+
+    #[test]
+    fn a_move_inside_the_same_name_reuses_the_answer() {
+        let defs = LocalDefinitions::new("rs".to_string());
+        let text = Rope::from("fn main() {\n    let dx = 1;\n    dx + dx;\n}\n");
+        let use_at = text.to_string().rfind("dx").unwrap();
+        let first = defs.resolve(&text, use_at).expect("dx resolves");
+        assert_eq!(first.name, "dx");
+        let kept = defs.last.borrow().as_ref().map(|kept| kept.run.clone());
+        assert_eq!(kept, Some(use_at..use_at + 2));
+        assert_eq!(defs.resolve(&text, use_at + 1), Some(first));
     }
 }

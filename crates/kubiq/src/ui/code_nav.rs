@@ -2,10 +2,14 @@
 //! the popover of definitions or occurrences. The state is `AppState::code_nav`, and
 //! `app/code_nav.rs` fills it.
 //!
-//! Keys: `shift-f12` is bound for `CodeBuffer > Input`, so it reaches a code buffer only. The
-//! popover's `escape`, `up`, `down` and `enter` are bound for `CodeNav > Input`, and `CodeNav` is
-//! on the buffer's wrapper only while the popover is up for that tab. Both are registered after the
-//! component library's own `Input` bindings (`app::install_key_bindings`), so ours win the tie.
+//! Only a buffer whose extension [`navigable`] accepts gets the wrapper, and only such a buffer
+//! gets the definition provider (`app/editor.rs`). A text, JSON or Markdown buffer gets neither.
+//!
+//! Keys: `f12` and `shift-f12` are bound for `CodeBuffer > Input`, and `CodeBuffer` is on the
+//! wrapper only. The popover's `escape`, `up`, `down` and `enter` are bound for `CodeNav > Input`.
+//! `CodeNav` is on the wrapper only while the popover is drawn for that tab, which
+//! `AppState::code_nav_live` decides on each frame. Both are registered after the component
+//! library's own `Input` bindings (`app::install_key_bindings`), so ours win the tie.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -19,6 +23,13 @@ use crate::app::AppState;
 use crate::state::OpenFile;
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::popover_at;
+
+/// Whether in-file navigation can answer for a file with this extension: a grammar with a
+/// definitions query. Markdown has a grammar for its outline, and its headings are not names a
+/// reference can point at.
+pub fn navigable(ext: &str) -> bool {
+    !matches!(ext, "md" | "markdown") && kubiq_code::grammar(ext).is_some()
+}
 
 actions!(
     code_nav,
@@ -52,18 +63,38 @@ pub fn key_bindings() -> [KeyBinding; 6] {
 }
 
 /// A code buffer with its navigation around it: the key context, the action handlers, the
-/// `secondary`+`shift`+click and, when it is up for this tab, the popover.
+/// `secondary`+`shift`+click and, when it is up for this tab, the popover. A buffer that is not
+/// [`navigable`] comes back as it is.
 ///
-/// The click is caught in the capture phase and stopped there. The component's own click handler
-/// reads `secondary` and ignores `shift`, so it would otherwise jump as well.
+/// The click is caught in the capture phase, and it is stopped there only when it opened the
+/// popover. The component's own click handler reads `secondary` and ignores `shift`, so it would
+/// otherwise jump as well. A click that opened nothing goes on to the buffer, where `shift` extends
+/// the selection. `alt` is the component's multi-cursor modifier, and is left to it.
 pub fn wrap(
     app: &AppState,
     file: &OpenFile,
     buffer: AnyElement,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
+    let Some(state) = file
+        .buffer()
+        .filter(|_| navigable(&kubiq_code::extension(&file.path)))
+    else {
+        return buffer;
+    };
     let key = file.key();
-    let open = app.code_nav.as_ref().filter(|nav| nav.key == key);
+    // Hung below the word, or at the buffer's top left for a word that is not on screen. No wider
+    // than the buffer.
+    let open = {
+        let state = state.read(cx);
+        app.code_nav_live(&key, state, cx).map(|nav| {
+            let edge = state.input_bounds();
+            let at = state
+                .range_to_bounds(&nav.word)
+                .map_or(edge.origin, |word| word.bottom_left());
+            (nav, at, edge.size.width)
+        })
+    };
     let tab = key.clone();
     let caret = key.clone();
     div()
@@ -81,9 +112,10 @@ pub fn wrap(
                 if event.button == MouseButton::Left
                     && event.modifiers.secondary()
                     && event.modifiers.shift
+                    && !event.modifiers.alt
+                    && this.code_nav_click(&tab, event.position, window, cx)
                 {
                     cx.stop_propagation();
-                    this.code_nav_click(&tab, event.position, window, cx);
                 }
             }),
         )
@@ -98,11 +130,18 @@ pub fn wrap(
             this.code_nav_pick(index, window, cx)
         }))
         .child(buffer)
-        .when_some(open, |this, nav| this.child(popover(nav, cx)))
+        .when_some(open, |this, (nav, at, width)| {
+            this.child(popover(nav, at, width, cx))
+        })
         .into_any_element()
 }
 
-fn popover(nav: &crate::state::editor::CodeNav, cx: &mut Context<AppState>) -> AnyElement {
+fn popover(
+    nav: &crate::state::editor::CodeNav,
+    at: gpui::Point<gpui::Pixels>,
+    width: gpui::Pixels,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let mut rows = vec![
         div()
             .px_2()
@@ -174,9 +213,10 @@ fn popover(nav: &crate::state::editor::CodeNav, cx: &mut Context<AppState>) -> A
     }
     let dismiss = crate::ui::handler(&cx.entity(), |this, _, cx| this.close_code_nav(cx));
     popover_at(
-        nav.at,
+        at,
         "code-nav".into(),
-        px(280.),
+        px(280.).min(width),
+        width,
         Some(std::rc::Rc::new(dismiss)),
         rows,
     )

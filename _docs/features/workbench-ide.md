@@ -1163,40 +1163,66 @@ TypeScript use the ones their grammar crates export. The others are vendored fro
 under `crates/kubiq-code/queries/<lang>/locals.scm`. `queries/NOTICE` names the source commit and the
 Apache-2.0 licence, and each file lists its changes.
 
-**Navigation inside a file.** Each buffer in a language with a grammar gets a `DefinitionProvider`
-and a `show_document` hook (`app/editor.rs`, next to the completion provider). The provider is
-`ui::editor::LocalDefinitions`. It calls `resolve_local` on the buffer's text, unsaved edits
-included, and `Local::jump(offset)` chooses the answer. One definition gives one location in the
-same buffer, and the component moves the caret there and selects the name. Several definitions give
-one location with the URI `kubiq:nav/definitions`. A caret already on a definition gives
-`kubiq:nav/occurrences`. The selection of a `kubiq:nav/…` location is the word itself. No match gives
-no location, so the word gets no underline. The component takes the first location only, so the
-answer is always one location or none. `AppState::code_nav_show_document` (`app/code_nav.rs`) catches
-a `kubiq:nav/…` URI and opens a popover instead of a jump. The popover resolves the word again from
-the buffer, so no candidate list is kept between the two calls. The gestures and keys:
+**Navigation inside a file.** A buffer whose extension `ui::code_nav::navigable` accepts gets a
+`DefinitionProvider` and a `show_document` hook (`app/editor.rs`, next to the completion provider).
+`navigable` accepts an extension with a `kubiq_code` grammar, except Markdown. A text, JSON or
+Markdown buffer gets neither, and no wrapper. The provider is `ui::editor::LocalDefinitions`. It
+calls `resolve_local` on the buffer's text, unsaved edits included, and `Local::jump(offset)` chooses
+the answer. One definition gives one location in the same buffer, and the component moves the caret
+there and selects the name. Several definitions give one location with the URI
+`kubiq:nav/definitions`. A caret already on a definition gives `kubiq:nav/occurrences`. The selection
+of a `kubiq:nav/…` location is the word itself. No match gives no location, so the word gets no
+underline. The component takes the first location only, so the answer is always one location or
+none. `AppState::code_nav_show_document` (`app/code_nav.rs`) catches a `kubiq:nav/…` URI and opens a
+popover instead of a jump. The hook holds its buffer, not a tab key, and finds the tab when it runs,
+so a renamed tab still gets its popover. The popover resolves the word again from the buffer, so no
+candidate list is kept between the two calls. The gestures and keys:
 
 | Gesture | Result |
 |---|---|
 | `secondary` + hover | Underlines a word that has a definition in the file (the component's own) |
 | `secondary` + click, `F12` | Go to definition. Several definitions: a popover of them. On the definition: the occurrences popover |
-| `secondary` + `shift` + click | The occurrences popover for the word under the pointer |
-| `shift-F12` | The occurrences popover for the word at the caret |
+| `secondary` + `shift` + click | The occurrences popover for the word under the pointer. On no such word: the selection extends, as with `shift` + click |
+| `shift-F12` | The occurrences popover for the word at the caret. A caret off screen hangs it at the buffer's top left |
 | `up`, `down`, `enter`, a click | Move in the popover and go to a row. The row's range is selected in the same buffer |
 | `escape`, a click outside | Close the popover |
 
+**A pointer and a caret read an offset differently.** The component asks the provider with the
+pointer's offset while `secondary` is held. Its click jumps only when the click offset is inside the
+underlined range, end excluded. So the provider answers a pointer only on a character of the name,
+and the underline and the click agree. The component asks with the caret, and without `secondary`,
+for `F12` and the context menu. Then a caret just after a name counts as on it. The provider reads
+`window.modifiers()` to tell the two apart.
+
+**The provider parses once for each name.** The component asks it on every pointer move. It answers
+nothing, before any copy of the text, for a buffer past `kubiq_code::MAX_BYTES` and for an offset
+that is not on a name character. It keeps its last answer with the text and the run of name
+characters it was made for. A move inside the same run, with the same text, uses that answer again.
+
 The component's click handler reads `secondary` and ignores `shift`, so it would also jump on
 `secondary`+`shift`+click. `ui::code_nav::wrap` puts a capture-phase mouse-down handler on the
-buffer's wrapper (`ui/viewer/mod.rs`). It stops the event, so the component never sees it. It maps
-the pointer to a byte offset through the buffer's `character_index_for_point` (the input handler's
-UTF-16 index, turned into a byte offset by `offset_utf16_to_offset`) and focuses the buffer. The
-component ships `GoToDefinition` but binds no key, so `F12` is bound for `CodeBuffer > Input`.
-`shift-F12` is bound for the same context. The popover's keys are bound for `CodeNav > Input`, and
-the wrapper adds `CodeNav` to its key context only while the popover is up for its tab. The popover
-is `kit::popover_at`, hung below the word, with up to 20 rows: the line number, a marker for a
-definition (its kind's sigil, or `def`), and the line with the name marked. Its title says the count.
-`kubiq_code::nav_lines` builds the rows and `AppState::code_nav` holds them. Every jump is a new
-entry in the window's history (`History::jump`), so `ctrl--` returns to the spot before the jump.
-`settle_nav` alone keeps one entry per file and would fold the jump into it.
+buffer's wrapper (`ui/viewer/mod.rs`, for the editor and for a contributed viewer's buffer). It
+ignores a click with `alt`, which is the component's multi-cursor modifier. It maps the pointer to a
+byte offset, opens the popover, and stops the event only when the popover opened. A click that
+opened nothing goes on to the buffer. The component maps a pointer in private code, and its public
+`character_index_for_point` is an input method helper that ignores the line offsets and the scroll.
+So `offset_at` in `app/code_nav.rs` asks `range_to_bounds` where each caret position of the lines on
+screen is painted. That answer holds the scroll, the gutter, soft wrap and folds. Only the line
+under the pointer is walked character by character. The component ships `GoToDefinition` but binds
+no key, so `F12` is bound for `CodeBuffer > Input`. `shift-F12` is bound for the same context.
+
+The popover is `kit::popover_at`, hung below the word, no wider than the buffer, with up to 20 rows:
+the line number, a marker for a definition (its kind's sigil, or `def`), and the line with the name
+marked. Its title says the count. `kubiq_code::nav_lines` builds the rows and `AppState::code_nav`
+holds them, with the project, the tab key, the word's range and the buffer's scroll offset.
+`AppState::code_nav_live` draws the popover only for the same project, tab and scroll, and the
+anchor is computed on each frame from the word's range. The popover's keys are bound for
+`CodeNav > Input`, and the wrapper adds `CodeNav` to its key context only while the popover is live,
+so a stale popover binds no key. An edit in the project, a close of its tab, a switch to another tab
+and a switch to another project clear it. A `secondary`+`shift`+click or a `shift-F12` that finds no
+name also clears it. Every jump is a new entry in the window's history (`History::jump`), so `ctrl--`
+returns to the spot before the jump. `settle_nav` alone keeps one entry per file and would fold the
+jump into it.
 
 ## Failure
 

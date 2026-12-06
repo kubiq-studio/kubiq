@@ -336,18 +336,16 @@ fn contributed(
         buffer: state,
         layout: file.layout,
     };
+    // The buffer carries in-file navigation here too, as `drawn` draws it.
+    let buf = |cx: &mut Context<AppState>| crate::ui::code_nav::wrap(app, file, buffer(state), cx);
     match file.layout {
-        ViewLayout::Source => buffer(state),
+        ViewLayout::Source => buf(cx),
         ViewLayout::Split => div()
             .flex()
             .flex_1()
             .min_w(px(0.))
             .min_h(px(0.))
-            .child(
-                half(buffer(state))
-                    .border_r_1()
-                    .border_color(theme::border()),
-            )
+            .child(half(buf(cx)).border_r_1().border_color(theme::border()))
             .child(half((spec.render)(&ctx, window, cx)))
             .into_any_element(),
         _ => (spec.render)(&ctx, window, cx),
