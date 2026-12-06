@@ -47,6 +47,27 @@ file's import lines; same directory; same language family (`ts`/`tsx`/`js` are o
 rest. Kind filter: a call site (`@reference.call`) prefers functions and methods, a type position
 prefers classes and types.
 
+**T2 receiver narrowing.** Before ranking, T2 narrows the candidates by the receiver, with a light
+type inference taken from the syntax only:
+
+- **Declared types.** The UI sends the receiver's type with the request when the buffer declares
+  it: `Foo obj = …` (Java, C#), `let x: Foo` and `Foo::new()` (Rust), `x := Foo{}` and `var x Foo`
+  (Go), `const x: Foo` and `new Foo()` (TypeScript), `$x = new Foo()` (PHP), `x = Foo()` (Python).
+  A parameter's annotated type counts too.
+- **`self` / `this` / `$this`.** The receiver is the enclosing class, struct or `impl` target.
+- **Qualified names.** `Foo.bar`, `Foo::bar` and `Foo->bar` restrict the candidates to members of
+  `Foo`.
+- **Hierarchy.** The symbol table records each type's `extends`, `implements` and `impl Trait for`
+  targets by name. When `Foo` has no member `bar`, the lookup walks to `Foo`'s parents.
+- **Fallback.** When no receiver type is known, T2 falls back to the name match and the ranking
+  below.
+
+The rules live in one small file per language in `kubiq-code`
+(`queries/<lang>/receivers.scm`, plus a `supertypes` capture added to the tags extraction). The
+type is a name, not a resolved type: two classes with the same name in different modules both
+match, and the import ranking orders them. The narrowing works best for Java, C#, TypeScript, Go and
+Rust, where types are often written, and least for Python, JavaScript, PHP and Bash.
+
 **T2 at every index level.** At `full` the table answers directly. Below `full`, the host runs a
 whole-word search for the name (narrowed by the trigram index at `light`), then parses only the
 candidate files with `TAGS_QUERY`. Slower, same answer. This keeps the `wip/indexing.md` rule that
@@ -184,7 +205,7 @@ children; parameters and locals do not (they are T1 navigation targets, not stru
 |---|---|---|
 | **1** | `kubiq-code` crate with `outline` (+ nesting) and `symbol_at`; the nested Outline with follow-cursor and filter | `crates/kubiq-code/`, `crates/kubiq/src/ui/outline.rs` |
 | **2** | T1: vendored `locals.scm`, `resolve_local`; `DefinitionProvider` + `show_document` wired; Ctrl+click and the candidates popover within one file; in-buffer occurrences popover | `crates/kubiq/src/app/editor.rs`, `crates/kubiq/src/ui/viewer/mod.rs` |
-| **3** | T2: host `index/symbols` (fixes `G156`), the `Nav` family, cross-file definitions, find references with classification, the References panel, `ProjectSymbols` picker | `crates/kubiq-host/src/index/symbols.rs`, `crates/kubiq-host/src/nav/`, `crates/kubiq-proto/src/nav.rs`, `crates/kubiq/src/ui/references.rs` |
+| **3** | T2: host `index/symbols` (fixes `G156`), the `Nav` family, cross-file definitions, receiver narrowing and the supertype records, find references with classification, the References panel, `ProjectSymbols` picker | `crates/kubiq-host/src/index/symbols.rs`, `crates/kubiq-host/src/nav/`, `crates/kubiq-proto/src/nav.rs`, `crates/kubiq/src/ui/references.rs` |
 
 Each phase is usable on its own. Phase 2 already covers parameters and variables, which is what a
 reader of a single file wants most.
@@ -210,8 +231,9 @@ the provider traits Kubiq implements with tree-sitter. It does not mean a server
 
 Consequences, accepted:
 
-- A method called on a receiver (`obj.save()`) matches every `save` by name. Ties open the
-  candidates popover rather than jumping.
+- A method called on a receiver whose type the syntax does not show (`obj.save()` where `obj` comes
+  from a call) matches every `save` by name. Ties open the candidates popover rather than jumping.
+  Receiver narrowing (§2) removes this where the type is declared.
 - Find references for a common name (`get`, `id`, `new`) includes same-named symbols that are not
   the clicked one.
 - Overloads, interface and trait dispatch, macros, re-exports and dynamic calls resolve partially or
@@ -219,7 +241,8 @@ Consequences, accepted:
 - Symbols outside the project (standard library, dependencies) are not found.
 - No hover types, rename, diagnostics, call hierarchy or go to implementations.
 
-A future LSP integration is a separate proposal. The `Nav` messages do not reserve a field or a tier
+A future LSP integration is a separate proposal. So is reading precomputed SCIP indexes, the middle
+ground between this proposal and LSP (`G493`). The `Nav` messages do not reserve a field or a tier
 for it.
 
 ## 10. Settled questions
