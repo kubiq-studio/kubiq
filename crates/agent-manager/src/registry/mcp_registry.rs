@@ -307,6 +307,7 @@ fn map_remote(id: &str, r: &Remote) -> McpDraft {
             env: BTreeMap::new(),
             url: Some(r.url.clone()),
             headers,
+            oauth: None,
         },
         params,
     }
@@ -392,6 +393,7 @@ fn map_package(id: &str, p: &Package) -> Option<McpDraft> {
                 env: BTreeMap::new(),
                 url: Some(url),
                 headers: BTreeMap::new(),
+                oauth: None,
             },
             params: vec![],
         });
@@ -419,6 +421,7 @@ fn map_package(id: &str, p: &Package) -> Option<McpDraft> {
             env,
             url: None,
             headers: BTreeMap::new(),
+            oauth: None,
         },
         params,
     })

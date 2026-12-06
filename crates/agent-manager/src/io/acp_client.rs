@@ -4546,6 +4546,7 @@ mod tests {
             env: [("TOKEN_ENV".to_string(), "x".to_string())].into(),
             url: remote.then(|| format!("http://127.0.0.1:1/{id}")),
             headers: [("X-Run".to_string(), "r1".to_string())].into(),
+            oauth: None,
         }
     }
 

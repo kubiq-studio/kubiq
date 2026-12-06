@@ -6104,6 +6104,35 @@ an environment variable (`env_http_headers`), and the launch environment holds t
 is in neither argv nor a file. A raw ACP frame at `trace` level contains it.
 A client that sends an `Origin` header is refused.
 
+### D247 — agent-manager owns the MCP OAuth grant; the standalone transport is a stdio bridge
+
+A remote MCP server that needs OAuth is signed in to once, by `agent_manager::mcp::oauth` (feature
+`mcp-auth`), and never by a harness. Discovery follows the MCP specification of 2025-11-25: the
+`resource_metadata` of the 401 challenge, else the path-aware and then the root protected-resource
+metadata, then the authorization server metadata, OAuth before OpenID. The canonical `resource` of
+that metadata is the RFC 8707 `resource` and the store key, never the URL the user typed. The
+`issuer` must match and PKCE `S256` is required. The client is the configured `oauth.client_id`,
+else a client id metadata document, else dynamic registration, and it is stored with its exact
+redirect URI so a new sign-in uses it again. The `Grant` goes to a `GrantStore`.
+`SecretGrantStore` keeps it in the credentials store under the harness id `mcp`, named by the
+SHA-256 of the resource, with a lock file per grant, and refuses the plain-text engines unless the
+caller opts in. `fresh_token` refreshes under that lock before expiry, not after a 401. Every
+request has redirects off and a timeout, and no token reaches a log line or a `Debug` output. In the
+standalone tool, a harness reaches a signed-in server through `am mcp bridge <id>`, a stdio server
+that adds the token (`G491`). An embedder may hold the grant itself and proxy instead (`D248`).
+
+**Why:** each harness has its own MCP OAuth, or none. Each keeps its own tokens in its own files,
+and some write per-run URLs into a shared home. One grant in one store, refreshed in one place,
+gives every harness the same signed-in server. A harness that drives its own flow would
+open a browser per harness and per run, and would put a refresh token in files Kubiq does not own.
+
+**Cost:** the library holds an HTTP client, a loopback listener and refresh tokens for remote
+servers. A grant in the default `files` engine is refused, so the user must choose a secure engine
+or opt in to plain text. The crate's client id metadata document URL (`CIMD_CLIENT_ID`) must be
+published before an authorization server that prefers it can sign in with it. A harness gets the
+token only through the bridge or a proxy, so a server that is not rewritten to one still asks the
+harness to sign in.
+
 ### D248 — Kubiq proxies a signed-in MCP server on its own listener; a stdio relay serves the rest
 
 Kubiq holds every MCP OAuth grant on the host and gives no harness a token. The listener of `D102`

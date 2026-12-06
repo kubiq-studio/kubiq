@@ -319,6 +319,7 @@ fn host_inproc_mcps(spec: &RunSpec) -> Result<(RunSpec, Vec<crate::mcp::server::
                     url: Some(server.url()),
                     // `Authorization: Bearer <token>`, which the server checks on every request.
                     headers: server.headers(),
+                    oauth: None,
                 }));
                 servers.push(server);
             }
@@ -396,6 +397,7 @@ mod tests {
             env: Default::default(),
             url: Some(url.to_string()),
             headers: Default::default(),
+            oauth: None,
         })
     }
 

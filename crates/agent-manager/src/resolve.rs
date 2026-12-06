@@ -649,6 +649,7 @@ mod tests {
                 env: Default::default(),
                 url: None,
                 headers: Default::default(),
+                oauth: None,
             },
             expose: McpExpose::Tools,
             summary: None,

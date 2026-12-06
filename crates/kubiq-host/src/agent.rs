@@ -2126,6 +2126,7 @@ impl Agents {
                             .iter()
                             .map(|value| ("Authorization".to_string(), value.clone()))
                             .collect(),
+                        oauth: None,
                     }));
                 }
             }

@@ -12,7 +12,7 @@ use anyhow::{anyhow, bail};
 use serde_json::{Map, Value};
 
 use crate::Result;
-use crate::config::{McpServer, McpTransport};
+use crate::config::{McpOAuth, McpServer, McpTransport};
 
 /// Keys that wrap a map of servers, in the order they are tried.
 const WRAPPERS: &[&str] = &[
@@ -174,6 +174,40 @@ fn from_value(id: &str, v: &Value) -> Result<McpServer> {
         env,
         url,
         headers,
+        oauth: oauth(obj.get("oauth")),
+    })
+}
+
+/// The `oauth` block of a server, in any of the spellings harnesses use: `clientId` or
+/// `client_id`, `scopes` (a list) or `scope` (space-separated), and `callbackPort` or the port of
+/// a loopback `redirectUri`. A client secret is never kept: it belongs in the grant store.
+fn oauth(v: Option<&Value>) -> Option<McpOAuth> {
+    let o = v?.as_object()?;
+    let client_id = ["clientId", "client_id"]
+        .iter()
+        .find_map(|k| o.get(*k).and_then(Value::as_str))
+        .map(str::to_string);
+    let mut scopes = strings(o.get("scopes").unwrap_or(&Value::Null));
+    if scopes.is_empty()
+        && let Some(s) = o.get("scope").and_then(Value::as_str)
+    {
+        scopes = s.split_whitespace().map(str::to_string).collect();
+    }
+    let callback_port = ["callbackPort", "callback_port"]
+        .iter()
+        .find_map(|k| o.get(*k).and_then(Value::as_u64))
+        .and_then(|p| u16::try_from(p).ok())
+        .or_else(|| {
+            let uri = ["redirectUri", "redirect_uri"]
+                .iter()
+                .find_map(|k| o.get(*k).and_then(Value::as_str))?;
+            let authority = uri.split("://").nth(1)?.split('/').next()?;
+            authority.rsplit_once(':')?.1.parse().ok()
+        });
+    Some(McpOAuth {
+        client_id,
+        scopes,
+        callback_port,
     })
 }
 
@@ -275,6 +309,29 @@ mod tests {
             ));
             assert_eq!(s.transport, McpTransport::Http, "{t}");
         }
+    }
+
+    #[test]
+    fn an_oauth_block_is_kept_in_every_spelling() {
+        let s = one(
+            r#"{"mcpServers":{"r":{"url":"https://h/mcp","oauth":{"clientId":"c1","scopes":["a","b"],"callbackPort":8123,"clientSecret":"x"}}}}"#,
+        );
+        let o = s.oauth.unwrap();
+        assert_eq!(o.client_id.as_deref(), Some("c1"));
+        assert_eq!(o.scopes, ["a", "b"]);
+        assert_eq!(o.callback_port, Some(8123));
+        let s = one(
+            r#"{"mcpServers":{"r":{"url":"https://h/mcp","oauth":{"client_id":"c2","scope":"x y","redirectUri":"http://127.0.0.1:9001/callback"}}}}"#,
+        );
+        let o = s.oauth.unwrap();
+        assert_eq!(o.client_id.as_deref(), Some("c2"));
+        assert_eq!(o.scopes, ["x", "y"]);
+        assert_eq!(o.callback_port, Some(9001));
+        assert!(
+            one(r#"{"mcpServers":{"r":{"url":"https://h/mcp"}}}"#)
+                .oauth
+                .is_none()
+        );
     }
 
     #[test]

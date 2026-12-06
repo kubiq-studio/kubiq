@@ -1038,6 +1038,7 @@ cat > /dev/null"#;
             env: Default::default(),
             url: Some("http://127.0.0.1:1/run".to_string()),
             headers: Default::default(),
+            oauth: None,
         };
         let cases: [(Box<dyn Harness>, Option<&str>, usize); 4] = [
             (Box::new(Claude::new_acp()), None, 1),

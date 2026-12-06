@@ -15,7 +15,11 @@
 //!   handing the spec to the harness — see `_docs` for the mechanism.
 //! - [`security`] is core: the token, host and origin checks every loopback MCP listener
 //!   applies, this crate's own and an embedder's.
+//! - [`oauth`] (behind the `mcp-auth` feature) signs in to a remote MCP server that needs
+//!   OAuth, keeps the grant and refreshes it (`D247`).
 
+#[cfg(feature = "mcp-auth")]
+pub mod oauth;
 pub mod security;
 #[cfg(feature = "inproc-mcp")]
 pub mod server;

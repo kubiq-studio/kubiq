@@ -100,6 +100,29 @@ pub struct McpServer {
     /// HTTP headers for remote transports.
     #[serde(default)]
     pub headers: std::collections::BTreeMap<String, String>,
+
+    /// How a remote server that needs an OAuth sign-in is signed in to. `None` when the server
+    /// declares nothing: a stored grant still applies to it. The client secret is never here: it
+    /// lives in the grant store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth: Option<McpOAuth>,
+}
+
+/// The OAuth settings of one remote MCP server (`D247`). Every field is optional: discovery and
+/// dynamic client registration fill what is not given.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpOAuth {
+    /// A client id registered in advance with the authorization server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+
+    /// The scopes to ask for. Empty means the scopes the server advertises.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
+
+    /// A fixed loopback port for the redirect. `None` means a random port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callback_port: Option<u16>,
 }
 
 impl std::fmt::Debug for McpServer {
@@ -117,6 +140,7 @@ impl std::fmt::Debug for McpServer {
             .field("env", &self.env)
             .field("url", &self.url)
             .field("headers", &headers)
+            .field("oauth", &self.oauth)
             .finish()
     }
 }
@@ -158,6 +182,7 @@ mod tests {
             env: Default::default(),
             url: Some("http://127.0.0.1:1/mcp".to_string()),
             headers: [("Authorization".to_string(), "Bearer s3cret".to_string())].into(),
+            oauth: None,
         };
         let shown = format!("{server:?}");
         assert!(shown.contains("Authorization"), "{shown}");

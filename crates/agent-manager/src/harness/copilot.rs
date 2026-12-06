@@ -709,6 +709,7 @@ mod tests {
             env: BTreeMap::new(),
             url: None,
             headers: BTreeMap::new(),
+            oauth: None,
         }));
         spec.mcps.push(McpRef::Inline(McpServer {
             id: "docs".to_string(),
@@ -718,6 +719,7 @@ mod tests {
             env: BTreeMap::new(),
             url: Some("https://example.com/mcp/".to_string()),
             headers: BTreeMap::new(),
+            oauth: None,
         }));
 
         let copilot = Copilot::new();
@@ -1006,6 +1008,7 @@ mod tests {
             env: BTreeMap::new(),
             url: Some("https://example.com/mcp/run-1".to_string()),
             headers: BTreeMap::new(),
+            oauth: None,
         }));
         spec.initial = Some(Instructions {
             instructions: Some("REMEMBER ME".to_string()),

@@ -1,5 +1,5 @@
-//! `am mcp` subcommands: manage the MCP servers of a catalog layer, import pasted configs and
-//! search the official MCP registry.
+//! `am mcp` subcommands: manage the MCP servers of a catalog layer, import pasted configs,
+//! search the official MCP registry, and sign in to a remote server that needs OAuth (`D247`).
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -69,6 +69,28 @@ enum McpCommand {
         /// The server id.
         id: String,
     },
+    /// Sign in to a remote server that needs OAuth, and keep the grant.
+    Login {
+        /// The server id.
+        id: String,
+        /// Read the redirect URL from stdin instead of waiting on the loopback listener (for a
+        /// browser on another machine).
+        #[arg(long)]
+        paste: bool,
+        /// Accept a credentials engine that keeps secrets in plain text (`files`, `keychain`).
+        #[arg(long)]
+        insecure_store: bool,
+    },
+    /// Remove the stored grant of a server.
+    Logout {
+        /// The server id.
+        id: String,
+    },
+    /// Show the sign-in state of one remote server, or of every remote server of the layer.
+    Status {
+        /// The server id.
+        id: Option<String>,
+    },
     /// Search the official MCP registry.
     Search {
         /// Text to search for.
@@ -115,7 +137,130 @@ pub(super) fn run(args: &[String]) -> Result<()> {
             Ok(())
         }
         McpCommand::Search { query, limit } => cmd_search(&query, limit),
+        McpCommand::Login {
+            id,
+            paste,
+            insecure_store,
+        } => cmd_login(&store, &id, paste, insecure_store),
+        McpCommand::Logout { id } => cmd_logout(&store, &id),
+        McpCommand::Status { id } => cmd_status(&store, id.as_deref()),
     }
+}
+
+/// The settings `am` runs with: discovered from the working directory, else the defaults.
+fn settings() -> Result<crate::settings::Settings> {
+    let cwd = std::env::current_dir()?;
+    Ok(crate::settings::resolve(&cwd)?
+        .map(|(s, _)| s)
+        .unwrap_or_default())
+}
+
+/// The remote server `id` of the layer, and its URL.
+fn remote(store: &impl Registry, id: &str) -> Result<(McpServer, String)> {
+    let entry = store
+        .mcp(id)?
+        .ok_or_else(|| anyhow!("no MCP server '{id}' in this catalog layer"))?;
+    let url = match (entry.def.transport, &entry.def.url) {
+        (McpTransport::Http | McpTransport::Sse, Some(url)) => url.clone(),
+        _ => bail!("the MCP server '{id}' is not a remote server: it has no sign-in"),
+    };
+    Ok((entry.def, url))
+}
+
+/// Ask the system to open `url` in a browser. A failure is not an error: the URL is printed.
+fn open_browser(url: &str) {
+    let mut command = if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+    } else if cfg!(windows) {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", "start", ""]);
+        c
+    } else {
+        std::process::Command::new("xdg-open")
+    };
+    let _ = command
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+}
+
+fn cmd_login(store: &impl Registry, id: &str, paste: bool, insecure: bool) -> Result<()> {
+    use crate::mcp::oauth::{self, GrantStore, LoginOptions, SecretGrantStore};
+
+    let (server, url) = remote(store, id)?;
+    let grants = SecretGrantStore::from_settings(&settings()?, insecure)?;
+    let discovery = oauth::discover(&url, None)?;
+    let options = LoginOptions {
+        previous: grants.load(&discovery.resource)?,
+        ..LoginOptions::default()
+    };
+    let pending = oauth::begin(&server, &discovery, &options)?;
+    println!("Open this URL to sign in to '{id}':");
+    println!();
+    println!("  {}", pending.authorize_url());
+    println!();
+    let grant = if paste {
+        println!(
+            "Then paste here the URL the browser went to (it starts with {}):",
+            pending.redirect_uri()
+        );
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        pending.finish_with_redirect(line.trim())?
+    } else {
+        open_browser(pending.authorize_url());
+        println!("Waiting for the browser (5 minutes at most)...");
+        pending.wait(std::time::Duration::from_secs(300), &|| false)?
+    };
+    grants.save(&grant)?;
+    println!("signed in to MCP '{id}'");
+    Ok(())
+}
+
+fn cmd_logout(store: &impl Registry, id: &str) -> Result<()> {
+    use crate::mcp::oauth::{self, GrantStore, SecretGrantStore};
+
+    let (_, url) = remote(store, id)?;
+    let grants = SecretGrantStore::from_settings(&settings()?, true)?;
+    match oauth::find_grant(&grants, &url)? {
+        Some(grant) => {
+            grants.delete(&grant.resource)?;
+            println!("signed out of MCP '{id}'");
+        }
+        None => println!("MCP '{id}' has no stored sign-in"),
+    }
+    Ok(())
+}
+
+fn cmd_status(store: &impl Registry, id: Option<&str>) -> Result<()> {
+    use crate::mcp::oauth::{self, GrantState, SecretGrantStore};
+
+    let grants = SecretGrantStore::from_settings(&settings()?, true)?;
+    let servers: Vec<(String, String)> = match id {
+        Some(id) => vec![(id.to_string(), remote(store, id)?.1)],
+        None => store
+            .mcps()?
+            .into_iter()
+            .filter(|m| m.def.transport != McpTransport::Stdio)
+            .filter_map(|m| Some((m.id, m.def.url?)))
+            .collect(),
+    };
+    if servers.is_empty() {
+        println!("(no remote MCP servers)");
+    }
+    let now = oauth::now_ms();
+    for (id, url) in servers {
+        let state = oauth::find_grant(&grants, &url)?.map_or(GrantState::Missing, |g| g.state(now));
+        let word = match state {
+            GrantState::SignedIn => "signed in",
+            GrantState::Expired => "expired",
+            GrantState::Missing => "missing",
+        };
+        println!("  {id}  {word}  {url}");
+    }
+    Ok(())
 }
 
 /// Split `KEY=VALUE` (or `KEY: VALUE` when `colon`) at its first separator.
@@ -146,6 +291,7 @@ fn build_server(
         env: kv_map(env, false)?,
         url: None,
         headers: kv_map(headers, true)?,
+        oauth: None,
     };
     match url {
         Some(url) => {
@@ -354,5 +500,38 @@ mod tests {
         run(&args(&["--catalog", cat_s, "rm", "b"])).unwrap();
         run(&args(&["--catalog", cat_s, "ls"])).unwrap();
         assert!(run(&args(&["--catalog", cat_s, "rm", "b"])).is_err());
+    }
+
+    #[test]
+    fn login_logout_and_status_parse() {
+        let cmd = McpArgs::try_parse_from(["am-mcp", "login", "gh", "--paste", "--insecure-store"])
+            .unwrap();
+        assert!(matches!(
+            cmd.command,
+            McpCommand::Login {
+                paste: true,
+                insecure_store: true,
+                ..
+            }
+        ));
+        let cmd = McpArgs::try_parse_from(["am-mcp", "status"]).unwrap();
+        assert!(matches!(cmd.command, McpCommand::Status { id: None }));
+        let cmd = McpArgs::try_parse_from(["am-mcp", "logout", "gh"]).unwrap();
+        assert!(matches!(cmd.command, McpCommand::Logout { .. }));
+    }
+
+    #[test]
+    fn a_local_server_has_no_sign_in() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = crate::registry::FsRegistry::new(dir.path());
+        put(
+            &store,
+            build_server("l", None, false, &[], &[], vec!["x".into()]).unwrap(),
+            None,
+        )
+        .unwrap();
+        let e = remote(&store, "l").unwrap_err();
+        assert!(e.to_string().contains("not a remote server"), "{e}");
+        assert!(remote(&store, "nope").is_err());
     }
 }

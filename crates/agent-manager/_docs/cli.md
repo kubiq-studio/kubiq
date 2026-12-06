@@ -12,7 +12,7 @@ and otherwise treats the first positional as a **harness name** to wrap:
 am <harness> [am-flags] [-- harness-args…]     # wrap & run a harness
 am catalog   <ls|import|show|path> …            # manage the catalog
 am skill     <ls|link|add-dir|rm-dir|rm|sources|search|install> …   # manage skills of a catalog layer
-am mcp       <ls|add|import|rm|search> …        # manage MCP servers of a catalog layer
+am mcp       <ls|add|import|rm|search|login|logout|status> …  # manage MCP servers of a catalog layer
 am account   <ls|use|import|login|dump|check|renew|rename|delete> …  # manage accounts + credentials
 am profile   <ls|show|use|create|login> …       # manage profiles
 am session   <ls|show|resume> …                 # manage session history  (ls/show/resume landed)
@@ -258,7 +258,20 @@ am mcp add docs --url https://h/mcp [--sse] --header "Authorization: Bearer t"
 am mcp import claude.json [--id-prefix p-]   # any harness's format; `-` reads stdin; --id names one unnamed server
 am mcp rm fs
 am mcp search filesystem [--limit 10]        # official MCP registry
+am mcp login docs [--paste] [--insecure-store]   # OAuth sign-in to a remote server; keeps the grant
+am mcp logout docs                           # remove the stored grant
+am mcp status [docs]                         # signed in / expired / missing, per remote server
 ```
+
+`am mcp login <id>` signs in to a remote server that needs OAuth (`D247`, `mcp::oauth`). It
+discovers the authorization server, registers a client when the server has no `oauth.client_id`,
+prints the authorization URL and tries to open a browser. It then waits up to five minutes for the
+redirect on a loopback port. With `--paste` it opens no browser and reads the redirect URL from
+stdin instead, for a browser on another machine. The grant goes to the credentials store under the
+harness id `mcp`. The `files` and `keychain` engines keep secrets in plain text, so `login` refuses
+them unless `--insecure-store` is given; set `AM_CREDENTIALS_ENGINE=os` or `keyring` instead.
+`logout` and `status` read the store with no network request. A grant is found under the canonical
+resource of the server URL or a shorter path of it (`mcp::oauth::find_grant`).
 
 Git sources are cached in `cache/skill-sources` beside the global catalog root. Details in
 [`registry.md`](./registry.md).
