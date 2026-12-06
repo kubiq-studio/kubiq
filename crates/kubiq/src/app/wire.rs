@@ -3447,7 +3447,18 @@ impl AppState {
                     cx.notify();
                 }
             }
-            Message::McpAuthState { server, state } => self.apply_mcp_auth_state(server, state, cx),
+            // The scope is not read yet: the full UI fix keys the state by it.
+            Message::McpAuthState { server, state, .. } => {
+                self.apply_mcp_auth_state(server, state, cx)
+            }
+            Message::McpSignInFailed { flow, reason } => {
+                if let Some(signin) = &mut self.workbench.settings.mcp_signin
+                    && signin.flow == flow
+                {
+                    signin.error = Some(reason);
+                    cx.notify();
+                }
+            }
             Message::ConnectCaptured {
                 connect_id,
                 connection,

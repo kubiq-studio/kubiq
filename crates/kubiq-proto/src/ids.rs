@@ -172,7 +172,8 @@ ulid_id! {
 }
 
 ulid_id! {
-    /// One MCP sign-in flow, from `McpSignIn` to the `McpAuthState` for its server that ends it.
+    /// One MCP sign-in flow, from `McpSignIn` to the `McpAuthState` or `McpSignInFailed` that ends
+    /// it.
     /// Minted by the interface, on [`ConnectId`]'s discipline: a stage naming an id the interface
     /// no longer holds is discarded rather than drawn.
     McpSignInId

@@ -6181,28 +6181,57 @@ has a second route, `POST|GET|DELETE /proxy/<agent-key>/<server-id>`
 (`crates/kubiq-host/src/mcp/proxy.rs`). The composer writes the upstream of each pair into the
 `Registry`, which forgets it when the run retires. A request passes the `Host`, `Origin` and bearer
 checks of `D246`, but every refusal on a proxy path is a 403, never a 401. The route asks a
-`ProxyTarget` for a fresh token and forwards the request with redirects off and timeouts. It
-forwards `Mcp-Session-Id`, `MCP-Protocol-Version`, `Accept` and `Content-Type`. It drops the
+`ProxyTarget` for a fresh token and forwards the request with redirects off and timeouts. Both path
+segments are percent-encoded, and only `GET`, `POST` and `DELETE` are served: any other method is a
+405. It forwards `Mcp-Session-Id`, `MCP-Protocol-Version`, `Accept` and `Content-Type`. It drops the
 upstream's `WWW-Authenticate`, serves no `/.well-known/*` path, and relays an event stream one
-flushed chunk per event. An upstream 401 is retried once with a refreshed token. A grant that cannot
-be had is the JSON-RPC error `-32001`, and the target tells the windows with `McpAuthState`. The
-legacy SSE transport's `endpoint` event is rewritten to the route, same origin only. One agent key
-has at most `MAX_STREAMS` requests in flight. An ACP agent without `mcpCapabilities.http` gets a
-stdio server instead: the Kubiq executable run as `kubiq mcp-relay <url>`, with the bearer in
-`KUBIQ_MCP_RELAY_TOKEN` (`crates/kubiq-host/src/mcp/relay.rs`). An adapter states that capability
-only in its `initialize` answer, after the launch, so every structured ACP run gets the relay for a
-proxied server. The sign-in runs through the MCP sign-in family of the transport contract, on a
-worker thread (`crates/kubiq-host/src/mcp/sign_in.rs`).
+flushed chunk per event. An upstream 401 is retried once, with the grant refreshed because the
+upstream refused that token (agent-manager's `refresh_rejected`), so of many requests refused with
+one token only the first refreshes. A grant that cannot be had is the JSON-RPC error `-32001`, and
+the target tells the windows with `McpAuthState`, only when the state of the server changes.
+
+Two answers of the route are not 403s. The JSON-RPC error `-32001` comes with an HTTP 200 to a
+`POST`, so the harness reads it as the answer to its call and does not start a sign-in of its own; a
+`GET` or a `DELETE` gets it with a 403. A request beyond a budget is a 429. One agent key has at most
+`MAX_REQUESTS` `POST` and `DELETE` requests in flight, and at most `MAX_LISTENS` `GET` streams to
+each server. A quiet event stream gets an SSE comment every 15 s, so a client that went is noticed
+and its slot is given back, and a `GET` stream ends after 300 s with no byte from the upstream. A
+request body over 16 MiB is a 413, a JSON answer over it is a 502, and a stream ends at a line over
+1 MiB or an event over 16 MiB. The upstream is reached through the proxy of `HTTPS_PROXY`,
+`HTTP_PROXY` or `ALL_PROXY`, as the sign-in reaches it, except for a loopback host or a host in
+`NO_PROXY`. The legacy SSE transport's `endpoint` event is rewritten to the route, same origin only,
+and the route keeps the endpoints it issued to each pair: a `POST` to any other is a 404.
+
+An ACP agent without `mcpCapabilities.http` gets a stdio server instead: the Kubiq executable run as
+`kubiq mcp-relay <url>`, with the bearer in `KUBIQ_MCP_RELAY_TOKEN`
+(`crates/kubiq-host/src/mcp/relay.rs`). An adapter states that capability only in its `initialize`
+answer, after the launch, so every structured ACP run gets the relay for a proxied server. The relay
+posts every message in order until `notifications/initialized` is posted, so the handshake keeps its
+order and every later message carries the session. After that, each request goes on a thread of its
+own, and notifications keep their order. A request that gets no answer of its own gets a JSON-RPC
+error. The policy of a confined run grants read and execute on the Kubiq executable, so the relay can
+run there. The sign-in runs through the MCP sign-in family of the transport contract, on a worker
+thread (`crates/kubiq-host/src/mcp/sign_in.rs`). A flow's failure is `McpSignInFailed`, sent only
+while the flow is wanted. A pasted redirect with the `state` of another flow ends the flow with that
+failure. Only the window that started a flow can paste into it or cancel it. `McpAuthState` names
+the catalog layer of its server.
 
 The grants live in the connectors store under the `mcp:grant` namespace, keyed by the SHA-256 of the
 canonical resource. `Grants` (`crates/kubiq-host/src/mcp/auth.rs`) is agent-manager's `GrantStore`
 over that store, with an in-memory cache. Its lock is an in-memory gate per resource, because this
-host is the only writer of its store. The same gate serves a connector token, which is refreshed on
+host is the only writer of its store. A sign-out deletes under the gate, so a refresh in flight
+cannot store the grant again after it. The same gate serves a connector token, which is refreshed on
 use when it expires within 60 s and has a refresh token (`crates/kubiq-host/src/connectors/refresh.rs`).
+A connector delete holds that gate on a thread of its own. A refresh refused with `invalid_grant`
+drops the refresh token, so the connection reads `Expired` and is not refreshed again. A refreshed
+token that the store does not take is kept in memory and stored at the next use.
 `Grants::token` refreshes a grant before it expires, and again when the upstream refused the token.
-The composition runs on the coordinator's thread, so it reads the cache only. A remote server with an
-`oauth` block, or with a grant in the cache, goes through the route. A thread fills the cache from
-every catalog layer at start, after `ListCatalog` and after a catalog change.
+The composition runs on the coordinator's thread, so it reads memory only: the index of the
+resources with a grant and the server URL each grant serves, in `mcp-sign-ins.json` of the config
+root. The index holds no secret. The host reads it at start, before the coordinator takes a launch,
+and writes it when a grant is saved or deleted. A remote server with an `oauth` block, or with a
+grant in the index, goes through the route. A thread tells the windows the state of every remote
+server of every catalog layer at start, after `ListCatalog` and after a catalog change.
 
 **Why:** a 401 tells an MCP client to start its own OAuth flow, and each harness would then sign in
 on its own, per run, into files Kubiq does not own. A proxy on the existing listener needs no new
@@ -6213,8 +6242,10 @@ path for a harness that takes only stdio, and it reuses the same route and check
 stream. `tiny_http`'s own chunked writer buffers 8 KiB, so the route writes a streamed response by
 hand. The relay adds one process per server per ACP agent, also for an adapter that takes HTTP. A
 host on another machine cannot take a loopback callback, so its sign-in ends with a pasted redirect
-(`G490`). A server with a grant but no `oauth` block, in a layer the cache has not read, is composed
-without the route. Kubiq's grant store is not the `am` CLI's, so a sign-in in one is not seen by the
+(`G490`). A grant stored before the index existed enters it only when the host first reads that
+grant, so until then a server with that grant and no `oauth` block is composed without the route. The
+thread that reads an upstream stream for a client that went ends only at the upstream's next byte
+or its read timeout. Kubiq's grant store is not the `am` CLI's, so a sign-in in one is not seen by the
 other.
 
 ## Related docs

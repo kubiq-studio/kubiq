@@ -5,12 +5,14 @@
 //! the cancel. A sign-in discovers the server's authorization server, registers a client, sends
 //! the authorization URL to the asking window (which opens the browser), and waits for the
 //! loopback redirect or for the same URL pasted by the user. The grant goes into [`Grants`], and
-//! every window hears `McpAuthState` `SignedIn`. A failure is told to the asker as `Failed`. A
-//! cancelled flow says nothing and stores nothing.
+//! every window hears `McpAuthState` `SignedIn`. A failure is told to the asker as
+//! `McpSignInFailed` for the flow, and only while the flow is wanted. A cancelled flow says
+//! nothing and stores nothing. Only the window that started a flow can paste into it or cancel it.
 //!
 //! **A pasted redirect goes to the loopback listener.** `Pending::wait` holds the listener and the
 //! `state` check, so a pasted URL is sent to the listener's own redirect URI as a request from
-//! this process. One path checks both.
+//! this process. One path checks both. A paste is read first: one that is not a redirect of this
+//! flow, its `state` included, ends the flow with a failure instead of a request nobody answers.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -27,6 +29,7 @@ use kubiq_proto::mcp::{McpAuthStatus, McpSignInStage};
 use kubiq_proto::messages::{Message, Secret};
 
 use crate::catalog::Catalog;
+use crate::connectors::flow::decode;
 use crate::reply::Reply;
 
 use super::auth::{Grants, remote_url};
@@ -102,9 +105,10 @@ impl SignIns {
         })]
     }
 
-    /// Hand a waiting flow the redirect URL the user pasted.
-    pub fn paste(&mut self, flow: McpSignInId, redirect_url: Secret) {
-        match self.flows.get(&flow) {
+    /// Hand a waiting flow the redirect URL the user pasted. A flow that `client` did not start
+    /// ignores it.
+    pub fn paste(&mut self, client: ClientId, flow: McpSignInId, redirect_url: Secret) {
+        match self.flows.get(&flow).filter(|held| held.client == client) {
             Some(held) => {
                 if held.answers.try_send(Answer::Paste(redirect_url)).is_err() {
                     tracing::debug!("MCP sign-in {flow} is not waiting for a redirect");
@@ -114,9 +118,16 @@ impl SignIns {
         }
     }
 
-    /// Abandon a flow. Dropping the sender is the whole operation.
-    pub fn cancel(&mut self, flow: McpSignInId) {
-        self.flows.remove(&flow);
+    /// Abandon a flow. Dropping the sender is the whole operation. A flow that `client` did not
+    /// start is kept.
+    pub fn cancel(&mut self, client: ClientId, flow: McpSignInId) {
+        if self
+            .flows
+            .get(&flow)
+            .is_some_and(|held| held.client == client)
+        {
+            self.flows.remove(&flow);
+        }
     }
 
     /// A window went. Every flow it asked for goes with it.
@@ -143,10 +154,12 @@ impl SignIns {
             match outcome {
                 Ok(()) => everyone.send(Message::McpAuthState {
                     server,
+                    scope,
                     state: McpAuthStatus::Missing,
                 }),
                 Err(reason) => asker.send(Message::McpAuthState {
                     server,
+                    scope,
                     state: McpAuthStatus::Failed(reason),
                 }),
             };
@@ -189,12 +202,16 @@ impl Job {
 fn run(job: Job) {
     match sign_in(&job) {
         Ok(()) => {}
-        // Nobody waits to be told that a flow they abandoned has stopped.
+        // Nobody waits to be told that a flow they abandoned has stopped. A flow cancelled while
+        // it failed is abandoned too.
         Err(None) => tracing::debug!("MCP sign-in {} was abandoned", job.flow),
+        Err(Some(_)) if !job.wanted() => {
+            tracing::debug!("MCP sign-in {} was abandoned", job.flow);
+        }
         Err(Some(reason)) => {
-            job.asker.send(Message::McpAuthState {
-                server: job.server.clone(),
-                state: McpAuthStatus::Failed(reason),
+            job.asker.send(Message::McpSignInFailed {
+                flow: job.flow,
+                reason,
             });
         }
     }
@@ -228,6 +245,7 @@ fn sign_in(job: &Job) -> Result<(), Option<String>> {
     let pending =
         oauth::begin(&server, &discovery, &options).map_err(|error| format!("{error:#}"))?;
     let redirect = pending.redirect_uri().to_string();
+    let state = query_value(pending.authorize_url(), "state").unwrap_or_default();
     // The host never opens a browser. The URL travels, and the interface opens it.
     job.asker.send(Message::McpSignInAwaiting {
         flow: job.flow,
@@ -235,12 +253,19 @@ fn sign_in(job: &Job) -> Result<(), Option<String>> {
     });
 
     let cancelled = Cell::new(false);
+    let refused = Cell::new(None);
     let waited = pending.wait(PATIENCE, &|| match job.answers.try_recv() {
-        Ok(Answer::Paste(pasted)) => {
-            job.stage(McpSignInStage::Exchanging);
-            deliver(&redirect, pasted.expose());
-            false
-        }
+        Ok(Answer::Paste(pasted)) => match pasted_query(pasted.expose(), &state) {
+            Ok(query) => {
+                job.stage(McpSignInStage::Exchanging);
+                deliver(&redirect, query);
+                false
+            }
+            Err(reason) => {
+                refused.set(Some(reason));
+                true
+            }
+        },
         Err(flume::TryRecvError::Disconnected) => {
             cancelled.set(true);
             true
@@ -250,6 +275,9 @@ fn sign_in(job: &Job) -> Result<(), Option<String>> {
     if cancelled.get() {
         return Err(None);
     }
+    if let Some(reason) = refused.take() {
+        return Err(Some(reason));
+    }
     let grant = waited.map_err(|error| format!("{error:#}"))?;
     // The one check that matters: a grant that arrived after the user cancelled is discarded.
     if !job.wanted() {
@@ -258,6 +286,7 @@ fn sign_in(job: &Job) -> Result<(), Option<String>> {
     oauth::GrantStore::save(job.grants.as_ref(), &grant).map_err(|error| format!("{error:#}"))?;
     job.everyone.send(Message::McpAuthState {
         server: job.server.clone(),
+        scope: job.scope,
         state: McpAuthStatus::SignedIn,
     });
     Ok(())
@@ -273,13 +302,37 @@ fn lookup(catalog: &Catalog, scope: Option<ProjectId>, id: &str) -> Result<McpSe
     }
 }
 
-/// Send the query of a pasted redirect to the loopback listener at `redirect`, on a thread of its
-/// own: the listener answers only after the code exchange, and the wait that exchanges it runs on
-/// the caller's thread.
-fn deliver(redirect: &str, pasted: &str) {
+/// The value of the query parameter `name` of `url`, decoded.
+fn query_value(url: &str, name: &str) -> Option<String> {
+    let query = url.split_once('?')?.1.split('#').next().unwrap_or_default();
+    query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .find(|(key, _)| *key == name)
+        .map(|(_, value)| decode(value))
+}
+
+/// The query of a pasted redirect, when it is a redirect of the flow whose `state` is `state`: a
+/// URL with a query, the same `state`, and a `code` or an `error`. Otherwise the reason it is not.
+fn pasted_query(pasted: &str, state: &str) -> Result<String, String> {
+    const NOT_A_REDIRECT: &str = "the pasted text is not the address the browser was sent to";
     let pasted = pasted.trim();
-    let query = pasted.split_once('?').map_or(pasted, |(_, query)| query);
+    let (_, query) = pasted.split_once('?').ok_or(NOT_A_REDIRECT)?;
     let query = query.split('#').next().unwrap_or_default();
+    let with = |name: &str| query_value(&format!("?{query}"), name);
+    if with("code").is_none() && with("error").is_none() {
+        return Err(NOT_A_REDIRECT.to_string());
+    }
+    if state.is_empty() || with("state").as_deref() != Some(state) {
+        return Err("the pasted address belongs to another sign-in".to_string());
+    }
+    Ok(query.to_string())
+}
+
+/// Send `query`, the query of a pasted redirect, to the loopback listener at `redirect`, on a
+/// thread of its own: the listener answers only after the code exchange, and the wait that
+/// exchanges it runs on the caller's thread.
+fn deliver(redirect: &str, query: String) {
     let target = format!("{redirect}?{query}");
     let sent = std::thread::Builder::new()
         .name("kubiq-mcp-paste".to_string())

@@ -19,8 +19,9 @@
 //! [`credential_validity`] work here unmodified: it looks for a numeric `*expire*` field anywhere in
 //! a blob's JSON, so `expires_at` is found without either half knowing about the other.
 
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use agent_manager::Validity;
 use agent_manager::credentials::{
@@ -69,6 +70,10 @@ pub struct Store {
     /// The credentials being refreshed now: one refresh at a time for each
     /// ([`super::refresh::Flights`]).
     flights: Arc<Flights>,
+    /// Connector tokens refreshed but not stored, because the store refused the write. The
+    /// provider may have rotated the refresh token, so the new one is kept here and stored at the
+    /// next use ([`super::refresh::access_token`]).
+    unsaved: Mutex<HashMap<ConnectionId, Token>>,
 }
 
 impl Store {
@@ -84,7 +89,29 @@ impl Store {
             inner: secrets,
             usable: OnceLock::new(),
             flights: Arc::default(),
+            unsaved: Mutex::default(),
         }
+    }
+
+    /// The token of connection `id` that was refreshed and not stored, if any.
+    pub fn unsaved(&self, id: ConnectionId) -> Option<Token> {
+        self.unsaved
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&id)
+            .cloned()
+    }
+
+    /// Keep `token` as the unsaved token of connection `id`, or drop the one kept with `None`.
+    pub fn keep_unsaved(&self, id: ConnectionId, token: Option<Token>) {
+        let mut unsaved = self
+            .unsaved
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match token {
+            Some(token) => unsaved.insert(id, token),
+            None => unsaved.remove(&id),
+        };
     }
 
     /// Hold the refresh gate of one credential, named by `key`, until the [`Flight`] drops. Blocks
@@ -120,6 +147,7 @@ impl Store {
     }
 
     pub fn delete(&self, provider: ProviderId, id: ConnectionId) -> Result<(), String> {
+        self.keep_unsaved(id, None);
         self.inner
             .delete(&key(provider, id))
             .map_err(|error| error.to_string())

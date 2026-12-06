@@ -1518,6 +1518,12 @@ impl Agents {
         let mut options = IsolateOptions::new(self.root.join("isol8"));
         options.grant_toolchains(|name| self.environment.lookup(name));
         options.extra_ro.extend(self.environment.path_dirs());
+        // A confined ACP run reaches a remote MCP server through `kubiq mcp-relay`, which is this
+        // executable (`D248`). A read-only grant lets the run execute it. Landlock grants the
+        // folder that holds it.
+        if let Ok(exe) = std::env::current_exe() {
+            options.extra_ro.push(exe);
+        }
         for grant in self.environment.grants.iter().chain(&self.extra_grants) {
             let path = expand_home(&grant.path);
             if grant.write {
@@ -2120,7 +2126,8 @@ impl Agents {
 
         // A remote server that needs an OAuth sign-in goes through the listener's proxy route, so
         // the harness never holds the token and never starts a sign-in of its own (`D248`). Read
-        // from the grant cache only: this is the coordinator's thread. An ACP agent's servers go
+        // from the grant index only, which the host read at start: this is the coordinator's
+        // thread, so no keychain read and no gate. An ACP agent's servers go
         // through the stdio relay, because an adapter's HTTP support is known only after
         // `initialize`.
         if let (Some(base), Some(grants)) = (&self.mcp_base, &self.mcp_grants) {
@@ -2134,7 +2141,7 @@ impl Agents {
                 |server| {
                     server.oauth.is_some()
                         || crate::mcp::auth::remote_url(server)
-                            .is_some_and(|url| grants.cached(url).is_some())
+                            .is_some_and(|url| grants.known(url))
                 },
             );
         }

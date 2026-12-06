@@ -7,7 +7,7 @@ summary: Named authenticated identities at GitHub, GitLab, Gitea, Azure DevOps, 
 read_when: you are changing how Kubiq authenticates against an external service, where those tokens live, or how a browser-based login reaches the application
 updated: 2026-12-06
 verified: 2026-10-27
-code_anchors: [crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-host/src/connectors/mod.rs, crates/kubiq-host/src/connectors/flow.rs, crates/kubiq-host/src/connectors/tls.rs, crates/kubiq-host/src/connectors/providers.rs, crates/kubiq-host/src/connectors/store.rs, crates/kubiq-host/src/connectors/app.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-host/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/app/settings.rs]
+code_anchors: [crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-host/src/connectors/mod.rs, crates/kubiq-host/src/connectors/flow.rs, crates/kubiq-host/src/connectors/tls.rs, crates/kubiq-host/src/connectors/providers.rs, crates/kubiq-host/src/connectors/store.rs, crates/kubiq-host/src/connectors/refresh.rs, crates/kubiq-host/src/connectors/app.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-host/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/app/settings.rs]
 depends_on: [tech-transport, tech-agent-manager, feat-workbench]
 review_cycle: quarterly
 ---
@@ -135,7 +135,11 @@ broken. `Valid` means "not expired", not "will work".
 needs a token that expires within 60 seconds, and has a refresh token, refreshes it first. The new
 token replaces the stored one. Two calls that need the same token at the same time cause one
 refresh. A refresh that fails gives the old token to the call, and the connection reads `Expired`
-until the user reconnects it.
+until the user reconnects it. A refresh that the provider refuses with `invalid_grant` drops the
+refresh token, so the row reads `Expired` and no later call asks the provider again. A refreshed
+token that the keychain does not take is kept in memory, because the provider may have replaced
+the refresh token, and the next call stores it. Deleting a connection waits for a refresh in
+flight, on a thread of its own, so the refresh cannot store the token again.
 
 **The same store keeps the sign-in of a remote MCP server** (`D248`). The grant is filed in its own
 namespace, it is refreshed the same way, and the MCP sign-in family of the transport contract
@@ -194,6 +198,9 @@ family; see `D86` and
 task source call. It holds the store's `Flights` gate for the connection while it reads the token
 again and refreshes it, so a second caller waits and reads the result. The refresh posts to the
 provider's token endpoint as the application `connectors/app.rs` resolves, with the instance's pin.
+It reads `expires_in` as a number or as a string. `Connectors::delete` holds the same gate
+(`refresh::gate`) while it deletes the token, and the token a store refused waits in
+`Store::unsaved`.
 The MCP grants hold the same gate, keyed by resource, and `connectors/store.rs` files them under
 `mcp:grant` (`grant_key`). The MCP side of that is in `crates/kubiq-host/src/mcp/auth.rs`.
 
@@ -250,7 +257,8 @@ it does.
 - **The keychain refuses at use time.** The connection reads as having nothing stored, and the row
   offers to reconnect.
 - **A refresh is refused, or the provider does not answer.** The call uses the old token. A token
-  that expired fails at the provider, and the row reads `Expired`.
+  that expired fails at the provider, and the row reads `Expired`. A refusal with `invalid_grant`
+  also drops the refresh token, so the row reads `Expired` at once.
 
 ## Related docs
 

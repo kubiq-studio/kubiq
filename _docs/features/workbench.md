@@ -520,8 +520,8 @@ or `Reconnect` and `Sign out` (a grant exists). `Sign in` mints a `McpSignInId` 
 list on the layer that started it. The panel shows the stage from `McpSignInPending`. On
 `McpSignInAwaiting` the window opens the browser, because the host never does. The panel then shows
 the link, a `Paste the redirect URL` field with `Submit` (`McpSignInPaste`, for a host on another
-machine, `G490`) and `Cancel` (`McpSignInCancel`). A `Failed` state keeps the panel up with the
-reason and a `Close` button. An `Expired` or `Failed` state that no panel flow caused is a running
+machine, `G490`) and `Cancel` (`McpSignInCancel`). A `Failed` state, or a `McpSignInFailed` for
+the panel's flow, keeps the panel up with the reason and a `Close` button. An `Expired` or `Failed` state that no panel flow caused is a running
 agent's grant that stopped working: the window raises one `Agents` warning that names the server.
 The New agent form shows one warning line in its footer when a ticked MCP server is `Missing`,
 `Expired` or `Failed`.

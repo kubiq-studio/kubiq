@@ -7,7 +7,8 @@
 //! A harness never holds the upstream's OAuth token. Its run is composed with this path and the
 //! agent's own bearer, and the listener forwards each request to the upstream with a fresh token
 //! from the [`ProxyTarget`]. So a harness never starts its own MCP sign-in, and a token never
-//! reaches a harness's configuration file.
+//! reaches a harness's configuration file. Both path segments are percent-encoded, so a server
+//! id with a `/` or a `?` is still one segment. Any other method is a 405.
 //!
 //! **The checks are the listener's, but a refusal is a 403, never a 401.** A 401 from an MCP
 //! server tells the client to start its own OAuth flow, which is exactly what this route exists to
@@ -16,32 +17,53 @@
 //!
 //! **A token that cannot be had is a JSON-RPC error.** [`NEEDS_SIGN_IN`] (`-32001`) names the
 //! server, and [`ProxyTarget::on_auth_failure`] lets the host tell the windows. An upstream 401 is
-//! retried once with a refreshed token first.
+//! retried once, with a token refreshed because the upstream refused the one it got.
 //!
 //! **An event stream is relayed one event at a time.** `tiny_http`'s chunked writer holds up to
 //! 8 KiB before it writes, so a streamed response is written by hand on the raw connection:
-//! one chunk per event, flushed. Each proxied request runs on a thread of its own, at most
-//! [`MAX_STREAMS`] for one agent key.
+//! one chunk per event, flushed. A thread reads the upstream, and the request's own thread writes.
+//! When the upstream is quiet, the writer sends an SSE comment every [`KEEP_ALIVE`], so a client
+//! that went is noticed and its slot is given back. A line longer than [`MAX_LINE`] or an event
+//! larger than [`MAX_BODY`] ends the stream.
+//!
+//! **Two budgets.** Each proxied request runs on a thread of its own. One agent key may have at
+//! most [`MAX_REQUESTS`] `POST` and `DELETE` requests in flight, and at most [`MAX_LISTENS`] `GET`
+//! streams for each server. A request beyond a budget is a 429. A `GET` stream ends after
+//! [`LISTEN_IDLE`] with no byte from the upstream, and the client opens a new one.
+//!
+//! **Size caps.** A request body larger than [`MAX_BODY`] is a 413. A JSON answer larger than it
+//! is a 502 with a JSON-RPC error.
 //!
 //! **The legacy SSE transport** (`McpTransport::Sse`) is a `GET` stream whose first `endpoint`
 //! event names where to `POST`. That event is rewritten to this route with the upstream path in a
-//! `u` query parameter, and only a same-origin endpoint is accepted.
+//! `u` query parameter, and only a same-origin endpoint is accepted. The route remembers each
+//! endpoint it issued for the `(agent key, server)` pair, and a `POST` to any other is a 404.
+//!
+//! **The upstream is reached through the proxy the environment names**, as the sign-in reaches
+//! it: `HTTPS_PROXY` or `HTTP_PROXY` by scheme, then `ALL_PROXY`, in either case. `NO_PROXY` and a
+//! loopback host go direct.
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::sync::{Arc, OnceLock};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use super::registry::Registry;
-use crate::connectors::flow::{decode, encode};
+use crate::connectors::flow::encode;
 
 /// The first path segment of a proxy route.
 pub const PREFIX: &str = "proxy";
 
-/// How many proxied requests one agent key may have in flight. A request beyond it is refused with
-/// a 429, so a looping harness cannot hold every thread of the host.
-pub const MAX_STREAMS: usize = 8;
+/// How many `POST` and `DELETE` requests one agent key may have in flight. A request beyond it is
+/// refused with a 429, so a looping harness cannot hold every thread of the host.
+pub const MAX_REQUESTS: usize = 8;
+
+/// How many `GET` streams one agent key may hold open to one server. A client holds one, and a
+/// second covers a reconnect that arrives before the first stream is seen to be gone.
+pub const MAX_LISTENS: usize = 2;
 
 /// The JSON-RPC error code that says a server needs a sign-in. In the range JSON-RPC leaves to the
 /// server, and the code the `am mcp bridge` answers with too (`D247`).
@@ -50,12 +72,28 @@ pub const NEEDS_SIGN_IN: i64 = -32001;
 /// How long the upstream has to accept a connection.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long one read from the upstream may wait. Long, because a tool call can run for minutes
-/// before its answer, and an event stream can be quiet for as long.
+/// before its answer, and its event stream can be quiet for as long.
 const READ_TIMEOUT: Duration = Duration::from_secs(600);
+/// How long one read of a `GET` stream may wait. Shorter than [`READ_TIMEOUT`]: a stream that is
+/// quiet this long is ended, and the client opens a new one.
+pub const LISTEN_IDLE: Duration = Duration::from_secs(300);
 /// How long one write to the upstream may take.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
-/// The largest request body and the largest JSON response this route relays.
-const MAX_BODY: u64 = 16 * 1024 * 1024;
+/// How often a quiet event stream gets an SSE comment, to find out whether the client is still
+/// there.
+pub const KEEP_ALIVE: Duration = if cfg!(test) {
+    Duration::from_millis(100)
+} else {
+    Duration::from_secs(15)
+};
+/// The largest request body, the largest JSON answer and the largest event this route relays.
+pub const MAX_BODY: usize = if cfg!(test) {
+    64 * 1024
+} else {
+    16 * 1024 * 1024
+};
+/// The longest line of an event stream this route relays.
+pub const MAX_LINE: usize = if cfg!(test) { 4 * 1024 } else { 1024 * 1024 };
 
 /// The request headers that go to the upstream as the client sent them. Anything else, the
 /// client's `Authorization` first, is dropped.
@@ -92,19 +130,21 @@ pub enum ProxyAuthError {
     Transient(String),
 }
 
-/// The source of upstream tokens. The host's grant store implements it (`G144`).
+/// The source of upstream tokens. The host's grant store implements it
+/// ([`super::auth::HostProxy`]).
 ///
 /// Called on the proxy's own threads, never on the coordinator's, so a refresh may talk to the
 /// network.
 pub trait ProxyTarget: Send + Sync {
-    /// A token for `server` as `key` reaches it. `rejected` is true when the upstream refused the
-    /// last token: the target refreshes rather than answering the same one.
+    /// A token for `server` as `key` reaches it. `rejected` is the token the upstream refused
+    /// with a 401: the target refreshes rather than answering the same one, unless another request
+    /// already replaced it.
     fn token(
         &self,
         key: &str,
         server: &str,
         upstream: &Upstream,
-        rejected: bool,
+        rejected: Option<&str>,
     ) -> Result<String, ProxyAuthError>;
 
     /// The proxy answered `key` with [`NEEDS_SIGN_IN`] for `server`. The host tells the windows.
@@ -120,8 +160,8 @@ pub struct Route {
     pub endpoint: Option<String>,
 }
 
-/// Read `/proxy/<key>/<server>[?u=<path>]` off a request URL. `None` for anything else, a path
-/// with a `.well-known` segment included.
+/// Read `/proxy/<key>/<server>[?u=<path>]` off a request URL, each segment percent-decoded.
+/// `None` for anything else: a path with a `.well-known` segment, a segment that does not decode.
 pub fn route(url: &str) -> Option<Route> {
     let (path, query) = match url.split('#').next().unwrap_or(url).split_once('?') {
         Some((path, query)) => (path, Some(query)),
@@ -131,21 +171,44 @@ pub fn route(url: &str) -> Option<Route> {
     let [prefix, key, server] = segments.as_slice() else {
         return None;
     };
+    let (key, server) = (unescape(key)?, unescape(server)?);
     if *prefix != PREFIX || key.starts_with('.') || server.starts_with('.') {
         return None;
     }
-    let endpoint = query.and_then(|query| {
+    let endpoint = match query.and_then(|query| {
         query
             .split('&')
             .filter_map(|pair| pair.split_once('='))
             .find(|(name, _)| *name == "u")
-            .map(|(_, value)| decode(value))
-    });
+    }) {
+        Some((_, value)) => Some(unescape(value)?),
+        None => None,
+    };
     Some(Route {
-        key: key.to_string(),
-        server: server.to_string(),
+        key,
+        server,
         endpoint,
     })
+}
+
+/// Percent-decode one URL part. `None` for a `%` not followed by two hex digits, or for bytes that
+/// are not UTF-8.
+fn unescape(part: &str) -> Option<String> {
+    let bytes = part.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let hex = bytes.get(index + 1..index + 3)?;
+            let hex = std::str::from_utf8(hex).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 /// Whether `url` is a proxy path at all, well-formed or not.
@@ -167,8 +230,8 @@ pub fn is_well_known(url: &str) -> bool {
 
 /// Serve one proxied request that passed the listener's checks, on a thread of its own.
 ///
-/// The slot for `key` is taken here and given back when the thread ends. A request beyond
-/// [`MAX_STREAMS`] is answered with a 429 at once.
+/// A method other than `GET`, `POST` or `DELETE` is a 405. The slot of the request's budget is
+/// taken here and given back when the thread ends. A request beyond its budget is a 429 at once.
 pub fn spawn(
     request: tiny_http::Request,
     route: Route,
@@ -176,20 +239,30 @@ pub fn spawn(
     target: Arc<dyn ProxyTarget>,
     registry: &Registry,
 ) {
-    if !registry.claim_stream(&route.key, MAX_STREAMS) {
+    let method = request.method().as_str().to_ascii_uppercase();
+    let (budget, limit) = match method.as_str() {
+        "GET" => (format!("get\n{}\n{}", route.key, route.server), MAX_LISTENS),
+        "POST" | "DELETE" => (format!("request\n{}", route.key), MAX_REQUESTS),
+        _ => {
+            let _ = request.respond(tiny_http::Response::empty(405));
+            return;
+        }
+    };
+    if !registry.claim_stream(&budget, limit) {
         tracing::debug!(agent = %route.key, mcp = %route.server, "a proxied MCP request was refused: too many in flight");
         let _ = request.respond(tiny_http::Response::empty(429));
         return;
     }
     let slot = Slot {
         registry: registry.clone(),
-        key: route.key.clone(),
+        budget,
     };
+    let registry = registry.clone();
     let spawned = std::thread::Builder::new()
         .name("kubiq-mcp-proxy".to_string())
         .spawn(move || {
             let _slot = slot;
-            forward(request, &route, &upstream, target.as_ref());
+            forward(request, &route, &upstream, target.as_ref(), &registry);
         });
     if let Err(error) = spawned {
         // The request went into the closure and is dropped with it, which closes the connection.
@@ -202,12 +275,12 @@ pub fn spawn(
 /// One proxied request in flight, given back on drop.
 struct Slot {
     registry: Registry,
-    key: String,
+    budget: String,
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        self.registry.release_stream(&self.key);
+        self.registry.release_stream(&self.budget);
     }
 }
 
@@ -216,16 +289,28 @@ fn forward(
     route: &Route,
     upstream: &Upstream,
     target: &dyn ProxyTarget,
+    registry: &Registry,
 ) {
     let method = request.method().as_str().to_ascii_uppercase();
     let post = method == "POST";
     let mut body = Vec::new();
-    if post && let Err(error) = request.as_reader().take(MAX_BODY).read_to_end(&mut body) {
-        let _ = request.respond(rpc_response(
-            400,
-            &rpc_error(Value::Null, -32700, &error.to_string()),
-        ));
-        return;
+    if post {
+        let read = request
+            .as_reader()
+            .take(MAX_BODY as u64 + 1)
+            .read_to_end(&mut body);
+        if let Err(error) = read {
+            let _ = request.respond(rpc_response(
+                400,
+                &rpc_error(Value::Null, -32700, &error.to_string()),
+            ));
+            return;
+        }
+        if body.len() > MAX_BODY {
+            let message = format!("the request is larger than {MAX_BODY} bytes");
+            let _ = request.respond(rpc_response(413, &rpc_error(Value::Null, -32600, &message)));
+            return;
+        }
     }
     // The id the answer must carry when this route answers in the upstream's place.
     let id = serde_json::from_slice::<Value>(&body)
@@ -233,7 +318,12 @@ fn forward(
         .and_then(|parsed| parsed.get("id").cloned())
         .unwrap_or(Value::Null);
 
-    let Some(url) = target_url(upstream, &method, route.endpoint.as_deref()) else {
+    // A legacy `POST` goes only to an endpoint this route issued to this pair.
+    let endpoint = route
+        .endpoint
+        .as_deref()
+        .filter(|path| registry.endpoint_issued(&route.key, &route.server, path));
+    let Some(url) = target_url(upstream, &method, endpoint) else {
         let _ = request.respond(tiny_http::Response::empty(404));
         return;
     };
@@ -241,10 +331,11 @@ fn forward(
         .iter()
         .filter_map(|name| header(&request, name).map(|value| (name.to_string(), value)))
         .collect();
+    let listen = method == "GET";
 
-    let mut rejected = false;
+    let mut rejected: Option<String> = None;
     let response = loop {
-        let token = match target.token(&route.key, &route.server, upstream, rejected) {
+        let token = match target.token(&route.key, &route.server, upstream, rejected.as_deref()) {
             Ok(token) => token,
             Err(ProxyAuthError::NeedsSignIn(reason)) => {
                 return needs_sign_in(request, route, target, id, post, &reason);
@@ -256,7 +347,7 @@ fn forward(
                 return;
             }
         };
-        let mut call = agent().request(&method, &url);
+        let mut call = agent(&url, listen).request(&method, &url);
         for (name, value) in &headers {
             call = call.set(name, value);
         }
@@ -276,7 +367,7 @@ fn forward(
             }
         };
         match answered.status() {
-            401 if !rejected => rejected = true,
+            401 if rejected.is_none() => rejected = Some(token),
             401 => {
                 let reason = "the server refused the refreshed token";
                 return needs_sign_in(request, route, target, id, post, reason);
@@ -296,14 +387,16 @@ fn forward(
         .header("Content-Type")
         .is_some_and(|value| value.to_ascii_lowercase().starts_with("text/event-stream"));
     if events {
-        let rewrite =
-            (upstream.transport == UpstreamTransport::Sse && method == "GET").then(|| Rewrite {
-                upstream: upstream.url.clone(),
-                proxy: format!("/{PREFIX}/{}/{}", route.key, route.server),
-            });
+        let rewrite = (upstream.transport == UpstreamTransport::Sse && listen).then(|| Rewrite {
+            upstream: upstream.url.clone(),
+            proxy: format!("/{PREFIX}/{}/{}", encode(&route.key), encode(&route.server)),
+            registry: registry.clone(),
+            key: route.key.clone(),
+            server: route.server.clone(),
+        });
         stream(request, response, rewrite.as_ref());
     } else {
-        relay(request, response);
+        relay(request, response, &route.server, id);
     }
 }
 
@@ -350,14 +443,24 @@ fn needs_sign_in(
 }
 
 /// Relay a response that is not a stream: its status, its body, its `Content-Type` and its
-/// `Mcp-Session-Id`. Nothing else, `WWW-Authenticate` above all.
-fn relay(request: tiny_http::Request, response: ureq::Response) {
+/// `Mcp-Session-Id`. Nothing else, `WWW-Authenticate` above all. A body larger than [`MAX_BODY`]
+/// is a 502 with a JSON-RPC error for `id`.
+fn relay(request: tiny_http::Request, response: ureq::Response, server: &str, id: Value) {
     let status = response.status();
     let kept = kept_headers(&response);
     let mut body = Vec::new();
-    if let Err(error) = response.into_reader().take(MAX_BODY).read_to_end(&mut body) {
+    if let Err(error) = response
+        .into_reader()
+        .take(MAX_BODY as u64 + 1)
+        .read_to_end(&mut body)
+    {
         tracing::debug!("an MCP upstream response could not be read: {error}");
         let _ = request.respond(tiny_http::Response::empty(502));
+        return;
+    }
+    if body.len() > MAX_BODY {
+        let message = format!("MCP server {server} answered with more than {MAX_BODY} bytes");
+        let _ = request.respond(rpc_response(502, &rpc_error(id, -32603, &message)));
         return;
     }
     let mut answer = tiny_http::Response::from_data(body).with_status_code(status);
@@ -382,13 +485,26 @@ struct Rewrite {
     upstream: String,
     /// This route's own path, which the rewritten endpoint names.
     proxy: String,
+    /// Where an issued endpoint is remembered, for the pair `(key, server)`.
+    registry: Registry,
+    key: String,
+    server: String,
+}
+
+/// What the thread that reads an upstream event stream hands the writer.
+enum Piece {
+    /// One whole event, its blank line included.
+    Event(String),
+    /// The stream broke a cap. The text says which.
+    TooLarge(&'static str),
 }
 
 /// Relay an event stream, one event at a time, each flushed as it is complete.
 ///
 /// Written by hand on the raw connection, in HTTP/1.1 chunked framing, because `tiny_http`'s own
-/// chunked writer buffers 8 KiB before it writes anything (module header). The stream ends when
-/// the upstream ends it or the client goes.
+/// chunked writer buffers 8 KiB before it writes anything (module header). A thread of its own
+/// reads the upstream, so this thread can write a keep-alive comment while the upstream is quiet.
+/// The stream ends when the upstream ends it, when it breaks a cap, or when the client goes.
 fn stream(request: tiny_http::Request, response: ureq::Response, rewrite: Option<&Rewrite>) {
     let status = response.status();
     let mut head = format!(
@@ -408,40 +524,78 @@ fn stream(request: tiny_http::Request, response: ureq::Response, rewrite: Option
     {
         return;
     }
+    let (events, read) = mpsc::sync_channel::<Piece>(16);
+    let reader = std::thread::Builder::new()
+        .name("kubiq-mcp-proxy-read".to_string())
+        .spawn(move || read_events(response, &events));
+    if let Err(error) = reader {
+        tracing::error!("an MCP event stream could not be read on a thread of its own: {error}");
+        return;
+    }
+    loop {
+        let ready = match read.recv_timeout(KEEP_ALIVE) {
+            Ok(Piece::Event(event)) => match rewrite {
+                Some(rewrite) => match rewrite_endpoint(&event, rewrite) {
+                    Some(ready) => ready,
+                    None => {
+                        tracing::warn!(
+                            "an MCP upstream named an endpoint on another origin; the stream was closed"
+                        );
+                        break;
+                    }
+                },
+                None => event,
+            },
+            Ok(Piece::TooLarge(what)) => {
+                tracing::warn!("an MCP event stream sent {what}; the stream was closed");
+                break;
+            }
+            // A comment, which every SSE client skips. A failed write is a client that went.
+            Err(RecvTimeoutError::Timeout) => ": keep-alive\n\n".to_string(),
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        if chunk(&mut out, ready.as_bytes()).is_err() {
+            // The receiver goes with this frame, so the reader ends at its next event.
+            return;
+        }
+    }
+    let _ = out.write_all(b"0\r\n\r\n").and_then(|()| out.flush());
+}
+
+/// Read the upstream's events into `events`, one whole event at a time, until the upstream ends,
+/// a cap is broken, or the writer is gone.
+fn read_events(response: ureq::Response, events: &mpsc::SyncSender<Piece>) {
     let mut lines = BufReader::new(response.into_reader());
     let mut event = String::new();
     loop {
         let mut line = String::new();
-        match lines.read_line(&mut line) {
+        match (&mut lines).take(MAX_LINE as u64 + 1).read_line(&mut line) {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
+        if line.len() > MAX_LINE {
+            let _ = events.send(Piece::TooLarge("a line longer than the cap"));
+            return;
+        }
         let blank = line.trim_end_matches(['\r', '\n']).is_empty();
         event.push_str(&line);
+        if event.len() > MAX_BODY {
+            let _ = events.send(Piece::TooLarge("an event larger than the cap"));
+            return;
+        }
         if !blank {
             continue;
         }
-        let ready = match rewrite {
-            Some(rewrite) => match rewrite_endpoint(&event, rewrite) {
-                Some(ready) => ready,
-                None => {
-                    tracing::warn!(
-                        "an MCP upstream named an endpoint on another origin; the stream was closed"
-                    );
-                    break;
-                }
-            },
-            None => std::mem::take(&mut event),
-        };
-        event.clear();
-        if chunk(&mut out, ready.as_bytes()).is_err() {
+        if events
+            .send(Piece::Event(std::mem::take(&mut event)))
+            .is_err()
+        {
             return;
         }
     }
     if !event.is_empty() {
-        let _ = chunk(&mut out, event.as_bytes());
+        let _ = events.send(Piece::Event(event));
     }
-    let _ = out.write_all(b"0\r\n\r\n").and_then(|()| out.flush());
 }
 
 /// One chunk, flushed.
@@ -456,7 +610,8 @@ fn chunk(out: &mut dyn Write, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// The event as it goes to the client. An `endpoint` event names this route, with the upstream
-/// path in `u`. `None` when the endpoint is on another origin, which ends the stream.
+/// path in `u`, and the path is remembered as issued to the pair. `None` when the endpoint is on
+/// another origin, which ends the stream.
 fn rewrite_endpoint(event: &str, rewrite: &Rewrite) -> Option<String> {
     let is_endpoint = event
         .lines()
@@ -470,6 +625,9 @@ fn rewrite_endpoint(event: &str, rewrite: &Rewrite) -> Option<String> {
         .map(|value| value.strip_prefix(' ').unwrap_or(value))
         .collect();
     let path = resolve(&rewrite.upstream, data.join("\n").trim())?;
+    rewrite
+        .registry
+        .issue_endpoint(&rewrite.key, &rewrite.server, &path);
     Some(format!(
         "event: endpoint\ndata: {}?u={}\n\n",
         rewrite.proxy,
@@ -534,18 +692,74 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
-/// The one HTTP client of the route: redirects off, so a token never follows a redirect to
-/// another host, and the timeouts above.
-fn agent() -> &'static ureq::Agent {
-    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-    AGENT.get_or_init(|| {
-        ureq::AgentBuilder::new()
-            .redirects(0)
-            .timeout_connect(CONNECT_TIMEOUT)
-            .timeout_read(READ_TIMEOUT)
-            .timeout_write(WRITE_TIMEOUT)
-            .build()
-    })
+/// The HTTP client of the route for `url`: redirects off, so a token never follows a redirect to
+/// another host, the timeouts above, and the proxy of the environment for `url`'s host. `listen`
+/// is a `GET` stream, whose reads wait [`LISTEN_IDLE`] at most.
+fn agent(url: &str, listen: bool) -> ureq::Agent {
+    type Agents = Mutex<HashMap<(Option<String>, bool), ureq::Agent>>;
+    static AGENTS: OnceLock<Agents> = OnceLock::new();
+    let via = proxy_for(url, &|name| std::env::var(name).ok());
+    let mut agents = AGENTS
+        .get_or_init(Agents::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    agents
+        .entry((via.clone(), listen))
+        .or_insert_with(|| {
+            let mut builder = ureq::AgentBuilder::new()
+                .redirects(0)
+                .timeout_connect(CONNECT_TIMEOUT)
+                .timeout_read(if listen { LISTEN_IDLE } else { READ_TIMEOUT })
+                .timeout_write(WRITE_TIMEOUT);
+            if let Some(via) = via.as_deref() {
+                match ureq::Proxy::new(via) {
+                    Ok(proxy) => builder = builder.proxy(proxy),
+                    Err(error) => tracing::warn!("the proxy {via} is not usable: {error}"),
+                }
+            }
+            builder.build()
+        })
+        .clone()
+}
+
+/// The proxy a request to `url` goes through, from `env`: `HTTPS_PROXY` or `HTTP_PROXY` by the
+/// scheme of `url`, then `ALL_PROXY`, each in upper case and then in lower case. `None` for a
+/// loopback host, for a host that `NO_PROXY` names or a subdomain of one, and for `NO_PROXY=*`.
+fn proxy_for(url: &str, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let authority = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => authority.split(':').next().unwrap_or_default(),
+    }
+    .to_ascii_lowercase();
+    if matches!(host.as_str(), "localhost" | "::1") || host.starts_with("127.") {
+        return None;
+    }
+    let read = |name: &str| {
+        env(name)
+            .or_else(|| env(&name.to_ascii_lowercase()))
+            .filter(|value| !value.trim().is_empty())
+    };
+    if let Some(skip) = read("NO_PROXY") {
+        let named = skip.split(',').map(str::trim).any(|entry| {
+            let entry = entry.trim_start_matches('.').to_ascii_lowercase();
+            entry == "*"
+                || (!entry.is_empty() && (host == entry || host.ends_with(&format!(".{entry}"))))
+        });
+        if named {
+            return None;
+        }
+    }
+    let by_scheme = if scheme.eq_ignore_ascii_case("https") {
+        "HTTPS_PROXY"
+    } else {
+        "HTTP_PROXY"
+    };
+    read(by_scheme).or_else(|| read("ALL_PROXY"))
 }
 
 #[cfg(test)]
@@ -565,6 +779,7 @@ mod tests {
         assert_eq!(route("/proxy/k1"), None);
         assert_eq!(route("/proxy/k1/linear/extra"), None);
         assert_eq!(route("/proxy/k1/.well-known"), None);
+        assert_eq!(route("/proxy/k1/%2Ewell-known"), None);
         assert!(is_well_known(
             "/.well-known/oauth-protected-resource/proxy/k/s"
         ));
@@ -623,7 +838,7 @@ mod tests {
     #[derive(Default)]
     struct Target {
         no_grant: bool,
-        asked: Mutex<Vec<bool>>,
+        asked: Mutex<Vec<Option<String>>>,
         failures: Mutex<Vec<String>>,
     }
 
@@ -633,13 +848,16 @@ mod tests {
             _key: &str,
             _server: &str,
             _upstream: &Upstream,
-            rejected: bool,
+            rejected: Option<&str>,
         ) -> Result<String, ProxyAuthError> {
-            self.asked.lock().unwrap().push(rejected);
+            self.asked
+                .lock()
+                .unwrap()
+                .push(rejected.map(str::to_string));
             if self.no_grant {
                 return Err(ProxyAuthError::NeedsSignIn("no grant is stored".into()));
             }
-            Ok(if rejected { "new" } else { "old" }.to_string())
+            Ok(if rejected.is_some() { "new" } else { "old" }.to_string())
         }
 
         fn on_auth_failure(&self, _key: &str, server: &str, _reason: &str) {
@@ -867,7 +1085,10 @@ mod tests {
                 .send_json(json!({"jsonrpc": "2.0", "id": 1, "method": "ping"})),
         );
         assert_eq!(response.status(), 200);
-        assert_eq!(*target.asked.lock().unwrap(), vec![false, true]);
+        assert_eq!(
+            *target.asked.lock().unwrap(),
+            vec![None, Some("old".to_string())]
+        );
         assert!(target.failures.lock().unwrap().is_empty());
     }
 
@@ -975,5 +1196,203 @@ mod tests {
                 Some("Bearer old".to_string())
             ))
         );
+    }
+
+    #[test]
+    fn a_server_id_is_one_percent_encoded_segment() {
+        let id = "my server/x?y";
+        let routed = route(&format!("/{PREFIX}/k1/{}", encode(id))).unwrap();
+        assert_eq!(routed.server, id);
+        assert_eq!(route("/proxy/k1/bad%zz"), None);
+        assert_eq!(route("/proxy/k1/bad%e9"), None);
+        assert_eq!(route("/proxy/k1/s?u=%zz"), None);
+    }
+
+    #[test]
+    fn the_proxy_of_the_environment_is_used_except_for_loopback_and_no_proxy() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| value.to_string())
+            }
+        };
+        let both = env(&[
+            ("HTTPS_PROXY", "http://proxy:3128"),
+            ("http_proxy", "http://plain:80"),
+            ("NO_PROXY", "corp.example, .internal"),
+        ]);
+        assert_eq!(
+            proxy_for("https://mcp.example/mcp", &both).as_deref(),
+            Some("http://proxy:3128")
+        );
+        assert_eq!(
+            proxy_for("http://mcp.example/mcp", &both).as_deref(),
+            Some("http://plain:80")
+        );
+        assert_eq!(proxy_for("https://corp.example/mcp", &both), None);
+        assert_eq!(proxy_for("https://a.corp.example/mcp", &both), None);
+        assert_eq!(proxy_for("https://x.internal:8443/mcp", &both), None);
+        assert_eq!(proxy_for("http://127.0.0.1:9/mcp", &both), None);
+        assert_eq!(proxy_for("http://[::1]:9/mcp", &both), None);
+        let all = env(&[("ALL_PROXY", "socks5://s:1")]);
+        assert_eq!(
+            proxy_for("https://mcp.example/", &all).as_deref(),
+            Some("socks5://s:1")
+        );
+        assert_eq!(proxy_for("https://mcp.example/", &env(&[])), None);
+        let star = env(&[("HTTPS_PROXY", "http://p:1"), ("no_proxy", "*")]);
+        assert_eq!(proxy_for("https://mcp.example/", &star), None);
+    }
+
+    #[test]
+    fn a_method_other_than_get_post_or_delete_is_a_405() {
+        let url = upstream(|request| {
+            let _ = request.respond(json(200, &json!({}), None));
+        });
+        let (serving, _hub, _host) =
+            proxied(&url, UpstreamTransport::Http, Arc::new(Target::default()));
+        for method in ["PUT", "PATCH", "OPTIONS"] {
+            let response = answered(authed(method, &proxy_url(&serving)).call());
+            assert_eq!(response.status(), 405, "{method}");
+        }
+    }
+
+    #[test]
+    fn a_body_over_the_cap_is_a_413_and_an_answer_over_it_a_502() {
+        let url = upstream(|mut request| {
+            let mut body = String::new();
+            let _ = request.as_reader().read_to_string(&mut body);
+            let big = "x".repeat(MAX_BODY + 1);
+            let answer = json!({"jsonrpc": "2.0", "id": 3, "result": {"text": big}});
+            let _ = request.respond(json(200, &answer, None));
+        });
+        let (serving, _hub, _host) =
+            proxied(&url, UpstreamTransport::Http, Arc::new(Target::default()));
+
+        let big = "x".repeat(MAX_BODY + 1);
+        let refused = answered(authed("POST", &proxy_url(&serving)).send_string(&big));
+        assert_eq!(refused.status(), 413);
+
+        let response = answered(
+            authed("POST", &proxy_url(&serving))
+                .send_json(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call"})),
+        );
+        assert_eq!(response.status(), 502);
+        let body: Value = response.into_json().unwrap();
+        assert_eq!(body["id"], 3);
+        assert_eq!(body["error"]["code"], -32603);
+    }
+
+    #[test]
+    fn a_line_over_the_cap_ends_the_stream() {
+        let url = upstream(|request| {
+            let long = format!("data: {}\n\n", "y".repeat(MAX_LINE + 1));
+            events(
+                request,
+                [
+                    "data: {\"n\":1}\n\n".to_string(),
+                    long,
+                    "data: {\"n\":3}\n\n".to_string(),
+                ],
+            );
+        });
+        let (serving, _hub, _host) =
+            proxied(&url, UpstreamTransport::Http, Arc::new(Target::default()));
+        let response = answered(
+            authed("POST", &proxy_url(&serving))
+                .send_json(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call"})),
+        );
+        let mut text = String::new();
+        response.into_reader().read_to_string(&mut text).unwrap();
+        assert!(text.contains("{\"n\":1}"), "{text}");
+        assert!(!text.contains("yyyy"), "the long line is not relayed");
+        assert!(
+            !text.contains("{\"n\":3}"),
+            "the stream ends at the long line"
+        );
+    }
+
+    #[test]
+    fn a_legacy_post_to_an_endpoint_never_issued_is_a_404() {
+        let hits = Arc::new(Mutex::new(0));
+        let held = Arc::clone(&hits);
+        let url = upstream(move |request| {
+            *held.lock().unwrap() += 1;
+            let _ = request.respond(tiny_http::Response::empty(202));
+        });
+        let (serving, _hub, _host) = proxied(
+            &format!("{url}/sse"),
+            UpstreamTransport::Sse,
+            Arc::new(Target::default()),
+        );
+        let endpoint = format!(
+            "{}/{PREFIX}/{KEY}/{SERVER}?u=%2Fadmin%2Fdelete",
+            serving.base_url()
+        );
+        let response = answered(
+            authed("POST", &endpoint)
+                .send_json(json!({"jsonrpc": "2.0", "method": "notifications/initialized"})),
+        );
+        assert_eq!(response.status(), 404);
+        assert_eq!(*hits.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn get_streams_have_a_budget_of_their_own_and_a_gone_client_gives_its_slot_back() {
+        let url = upstream(|request| {
+            if request.method().as_str() == "GET" {
+                // A quiet stream: one event, then nothing for longer than the test.
+                let quiet =
+                    std::iter::once(": open\n\n".to_string()).chain(std::iter::once_with(|| {
+                        std::thread::sleep(Duration::from_secs(5));
+                        String::new()
+                    }));
+                events(request, quiet);
+                return;
+            }
+            let _ = request.respond(json(
+                200,
+                &json!({"jsonrpc": "2.0", "id": 1, "result": {}}),
+                None,
+            ));
+        });
+        let (serving, _hub, _host) =
+            proxied(&url, UpstreamTransport::Http, Arc::new(Target::default()));
+        let listen = || {
+            answered(
+                authed("GET", &proxy_url(&serving))
+                    .set("Accept", "text/event-stream")
+                    .call(),
+            )
+        };
+
+        let first = listen();
+        let second = listen();
+        assert_eq!((first.status(), second.status()), (200, 200));
+        assert_eq!(listen().status(), 429);
+        // A `POST` has a budget of its own.
+        let post = answered(
+            authed("POST", &proxy_url(&serving))
+                .send_json(json!({"jsonrpc": "2.0", "id": 1, "method": "ping"})),
+        );
+        assert_eq!(post.status(), 200);
+
+        // The client goes. The next keep-alive finds out, and the slot is free again.
+        drop(first);
+        let until = std::time::Instant::now() + Duration::from_secs(3);
+        let mut again = listen();
+        while again.status() == 429 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100));
+            again = listen();
+        }
+        assert_eq!(again.status(), 200);
+        let mut line = String::new();
+        BufReader::new(again.into_reader())
+            .read_line(&mut line)
+            .unwrap();
+        assert_eq!(line, ": open\n");
+        drop(second);
     }
 }

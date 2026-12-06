@@ -805,6 +805,7 @@ the documents in its row.
 | `crates/kubiq-host/src/connectors/flow.rs` | [`features/connectors.md`](../features/connectors.md) |
 | `crates/kubiq-host/src/connectors/mod.rs` | [`features/connectors.md`](../features/connectors.md) |
 | `crates/kubiq-host/src/connectors/providers.rs` | [`features/connectors.md`](../features/connectors.md) |
+| `crates/kubiq-host/src/connectors/refresh.rs` | [`features/connectors.md`](../features/connectors.md) |
 | `crates/kubiq-host/src/connectors/store.rs` | [`features/connectors.md`](../features/connectors.md), [`wip/db-explorer.md`](../wip/db-explorer.md) |
 | `crates/kubiq-host/src/connectors/tls.rs` | [`features/connectors.md`](../features/connectors.md) |
 | `crates/kubiq-host/src/conversation.rs` | [`features/sessions-and-workspaces.md`](../features/sessions-and-workspaces.md), [`inbox/subagent-status-dictionaries-and-hexagon.md`](../inbox/subagent-status-dictionaries-and-hexagon.md), [`agent-manager.md`](./agent-manager.md), [`transport-contract.md`](./transport-contract.md) |
@@ -847,6 +848,7 @@ the documents in its row.
 | `crates/kubiq-host/src/lib.rs` | [`architecture.md`](./architecture.md), [`project-structure.md`](./project-structure.md) |
 | `crates/kubiq-host/src/links.rs` | [`architecture.md`](./architecture.md) |
 | `crates/kubiq-host/src/mcp/ask.rs` | [`inbox/hitl-registered-dialogs.md`](../inbox/hitl-registered-dialogs.md), [`agent-manager.md`](./agent-manager.md), [`transport-contract.md`](./transport-contract.md) |
+| `crates/kubiq-host/src/mcp/auth.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/mcp/browser.rs` | [`architecture.md`](./architecture.md), [`project-structure.md`](./project-structure.md), [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/mcp/catalogue.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md), [`transport-contract.md`](./transport-contract.md), [`wip/drone.md`](../wip/drone.md) |
 | `crates/kubiq-host/src/mcp/help.rs` | [`wip/help.md`](../wip/help.md) |
@@ -861,6 +863,7 @@ the documents in its row.
 | `crates/kubiq-host/src/mcp/remote.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/mcp/runbook.rs` | [`features/workbench-cells.md`](../features/workbench-cells.md) |
 | `crates/kubiq-host/src/mcp/server.rs` | [`wip/drone.md`](../wip/drone.md) |
+| `crates/kubiq-host/src/mcp/sign_in.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/mcp/tasks.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md), [`architecture.md`](./architecture.md), [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/mcp/tools.rs` | [`wip/drone.md`](../wip/drone.md) |
 | `crates/kubiq-host/src/mission/mod.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md), [`transport-contract.md`](./transport-contract.md) |
@@ -1358,7 +1361,6 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq-host/src/atomic.rs` |
 | `crates/kubiq-host/src/config.rs` |
 | `crates/kubiq-host/src/connectors/http.rs` |
-| `crates/kubiq-host/src/connectors/refresh.rs` |
 | `crates/kubiq-host/src/db/tests.rs` |
 | `crates/kubiq-host/src/drone/mod.rs` |
 | `crates/kubiq-host/src/files/browse.rs` |
@@ -1371,8 +1373,6 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq-host/src/host_meta.rs` |
 | `crates/kubiq-host/src/host_path.rs` |
 | `crates/kubiq-host/src/mcp/archify.rs` |
-| `crates/kubiq-host/src/mcp/auth.rs` |
-| `crates/kubiq-host/src/mcp/sign_in.rs` |
 | `crates/kubiq-host/src/mcp/sql/blobs.rs` |
 | `crates/kubiq-host/src/mcp/sql/encode.rs` |
 | `crates/kubiq-host/src/mcp/sql/mod.rs` |

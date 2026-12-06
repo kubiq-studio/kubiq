@@ -1198,12 +1198,17 @@ impl Coordinator {
         let connectors = Connectors::new(settings.clone(), &root.path);
         let repos = Repos::new(settings.clone(), connectors.store());
         // The grants of remote MCP servers, in the connector family's store (`D248`). The proxy
-        // route spends them, the composition reads their cache, and a thread fills that cache now
-        // from every catalog layer this host knows, telling every window the states it finds.
-        let mcp_grants = Arc::new(crate::mcp::auth::Grants::new(connectors.store()));
+        // route spends them, and the composition reads their index, which is read here, before
+        // the coordinator takes a launch. A thread tells every window the state of every remote
+        // server in every catalog layer this host knows.
+        let mcp_grants = Arc::new(crate::mcp::auth::Grants::open(
+            connectors.store(),
+            &root.path,
+        ));
         mcp_agents.set_proxy_target(Arc::new(crate::mcp::auth::HostProxy::new(
             mcp_grants.clone(),
             mcp_agents.clone(),
+            Catalog::new(root.path.clone()),
             host.mailbox(To::Everyone),
             host.voice(),
         )));
@@ -1646,9 +1651,9 @@ impl Coordinator {
                 self.answer(client, replies);
             }
             McpSignInAsk::Paste { flow, redirect_url } => {
-                self.mcp_sign_ins.paste(flow, redirect_url);
+                self.mcp_sign_ins.paste(client, flow, redirect_url);
             }
-            McpSignInAsk::Cancel { flow } => self.mcp_sign_ins.cancel(flow),
+            McpSignInAsk::Cancel { flow } => self.mcp_sign_ins.cancel(client, flow),
             McpSignInAsk::SignOut { server, scope } => {
                 let (asker, everyone) = self.sinks(client);
                 self.mcp_sign_ins.sign_out(server, scope, asker, everyone);
@@ -2797,7 +2802,7 @@ impl Coordinator {
 
             // ── MCP sign-in family (`D248`) ──
             // A sign-in talks to a network, so it runs as a flow on a thread of its own. Every arm
-            // goes through one hook, `mcp_sign_in`, which the grant store fills in (`G144`).
+            // goes through one hook, `mcp_sign_in` ([`crate::mcp::sign_in`]).
             Message::McpSignIn {
                 flow,
                 server,

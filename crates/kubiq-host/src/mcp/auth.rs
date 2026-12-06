@@ -3,21 +3,28 @@
 //! - [`Grants`] is agent-manager's [`GrantStore`] over the connector family's secret store, under
 //!   its `mcp:grant` namespace, with an in-memory cache in front. Its lock is an in-memory
 //!   single-flight gate per resource, the one a connector refresh holds too
-//!   ([`crate::connectors::refresh`]): one host process is the only writer of this store.
+//!   ([`crate::connectors::refresh`]): one host process is the only writer of this store. A
+//!   sign-out takes the same gate, so a refresh in flight cannot store a grant again after it.
+//! - The **index** names each resource that has a grant and the server URL the grant serves, in
+//!   the file [`INDEX_FILE`] of the config root. It holds no secret. The host reads it once at start, before the coordinator
+//!   takes a launch, so a launch right after start knows which remote servers have a grant
+//!   without a keychain read.
 //! - [`HostProxy`] is the proxy route's [`ProxyTarget`]: a token from [`Grants::token`], refreshed
 //!   before expiry, and a window notice when a grant cannot be had.
 //! - [`route_through_proxy`] is the composition rewrite. It runs on the coordinator's thread, so it
-//!   reads the cache only: no network, no keychain, no lock that a refresh holds.
+//!   reads memory only: no network, no keychain, no lock that a refresh holds.
 //! - [`announce`] tells the windows the state of each remote server, on a thread of its own.
 //!
 //! The sign-in flow itself is [`super::sign_in`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
 use agent_manager::config::{McpServer, McpTransport};
 use agent_manager::mcp::oauth::{
-    self, AuthError, DEFAULT_SKEW, Grant, GrantLock, GrantState, GrantStore, resource_candidates,
+    self, AuthError, DEFAULT_SKEW, Grant, GrantLock, GrantState, GrantStore, canonical_resource,
+    resource_candidates,
 };
 use agent_manager::registry::Registry as _;
 use agent_manager::spec::McpRef;
@@ -29,24 +36,70 @@ use kubiq_proto::messages::Message;
 use kubiq_proto::notifications::{Family, NotificationRequest};
 
 use crate::catalog::Catalog;
+use crate::connectors::flow::encode;
 use crate::connectors::store::Store;
 
 use super::Registry;
 use super::proxy::{PREFIX, ProxyAuthError, ProxyTarget, Upstream, UpstreamTransport};
 
+/// The file of the config root that names the resources with a grant. See the module header.
+pub const INDEX_FILE: &str = "mcp-sign-ins.json";
+
 /// The grants of remote MCP servers: the connector store under `mcp:grant`, with a cache.
 pub struct Grants {
     store: Arc<Store>,
-    /// Every grant read or written by this process, by canonical resource. The one thing the
-    /// coordinator's thread reads ([`Self::cached`]).
+    /// Every grant read or written by this process, by canonical resource.
     cache: RwLock<HashMap<String, Grant>>,
+    /// Every resource with a grant, and the canonical server URL its grant serves, as the index
+    /// file and this process's writes know them. The one thing the coordinator's thread reads
+    /// ([`Self::known`]).
+    index: Mutex<BTreeMap<String, String>>,
+    /// The index file, or `None` to keep the index in memory only.
+    index_path: Option<PathBuf>,
+}
+
+/// The index file, as it is written.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct IndexFile {
+    /// The server URL each resource's grant serves, by resource.
+    grants: BTreeMap<String, String>,
 }
 
 impl Grants {
+    /// Grants with an index in memory only.
     pub fn new(store: Arc<Store>) -> Self {
         Self {
             store,
             cache: RwLock::default(),
+            index: Mutex::default(),
+            index_path: None,
+        }
+    }
+
+    /// Grants with the index file of the config root `root`, read now. The host calls this at
+    /// start, before the coordinator takes a launch. A file that is missing or not readable is an
+    /// empty index.
+    pub fn open(store: Arc<Store>, root: &Path) -> Self {
+        let path = root.join(INDEX_FILE);
+        let resources = match std::fs::read(&path) {
+            Ok(bytes) => match serde_json::from_slice::<IndexFile>(&bytes) {
+                Ok(file) => file.grants,
+                Err(error) => {
+                    tracing::warn!("{} is not readable: {error}", path.display());
+                    BTreeMap::new()
+                }
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+            Err(error) => {
+                tracing::warn!("{} is not readable: {error}", path.display());
+                BTreeMap::new()
+            }
+        };
+        Self {
+            store,
+            cache: RwLock::default(),
+            index: Mutex::new(resources),
+            index_path: Some(path),
         }
     }
 
@@ -55,8 +108,7 @@ impl Grants {
         &self.store
     }
 
-    /// The grant this process knows for the server at `url`, from memory only. The one read the
-    /// coordinator's thread makes.
+    /// The grant this process knows for the server at `url`, from memory only.
     pub fn cached(&self, url: &str) -> Option<Grant> {
         let cache = self
             .cache
@@ -64,7 +116,22 @@ impl Grants {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         resource_candidates(url)
             .iter()
-            .find_map(|resource| cache.get(resource).cloned())
+            .filter_map(|resource| cache.get(resource))
+            .find(|grant| grant.serves(url))
+            .cloned()
+    }
+
+    /// Whether a grant is stored for the server at `url`, as the index knows it. Memory only: the
+    /// one read the coordinator's thread makes.
+    pub fn known(&self, url: &str) -> bool {
+        let Ok(wanted) = canonical_resource(url) else {
+            return false;
+        };
+        self.index
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+            .any(|served| *served == wanted)
     }
 
     /// The grant stored for the server at `url`, read through the cache. A worker thread's call.
@@ -85,30 +152,67 @@ impl Grants {
     /// An access token for the server at `url`, valid for at least [`DEFAULT_SKEW`].
     ///
     /// Under the resource's gate it reads the grant again, so a second caller waits for the first
-    /// refresh and uses its result. `force` refreshes even a token that has not expired: the
-    /// upstream refused it.
-    pub fn token(&self, url: &str, force: bool) -> Result<String, AuthError> {
+    /// refresh and uses its result. `rejected` is the token the upstream refused: the grant is
+    /// refreshed whatever its expiry, unless another caller already replaced that token.
+    pub fn token(&self, url: &str, rejected: Option<&str>) -> Result<String, AuthError> {
         let resource = match self.find(url).map_err(|error| anyhow!(error))? {
             Some(grant) => grant.resource,
             None => return Err(AuthError::NoGrant),
         };
-        let _gate = self.lock(&resource)?;
-        let grant = self.load(&resource)?.ok_or(AuthError::NoGrant)?;
-        if !force && !grant.expires_within(oauth::now_ms(), DEFAULT_SKEW) {
-            return Ok(grant.access_token);
+        match rejected {
+            Some(rejected) => oauth::refresh_rejected(self, &resource, rejected),
+            None => oauth::fresh_token(self, &resource, DEFAULT_SKEW),
         }
-        let fresh = oauth::refresh(&grant)?;
-        self.save(&fresh)?;
-        Ok(fresh.access_token)
     }
 
-    /// Delete every grant stored for the server at `url`.
+    /// Delete every grant stored for the server at `url`, and no grant of another server. Each
+    /// resource is read and deleted under its gate, so a refresh in flight finishes first and
+    /// cannot store the grant again after.
     pub fn forget(&self, url: &str) -> Result<(), String> {
+        let failed = |error: anyhow::Error| format!("{error:#}");
         for resource in resource_candidates(url) {
-            self.delete(&resource)
-                .map_err(|error| format!("{error:#}"))?;
+            let _gate = self.lock(&resource).map_err(failed)?;
+            if self
+                .load(&resource)
+                .map_err(failed)?
+                .is_some_and(|grant| grant.serves(url))
+            {
+                self.delete(&resource).map_err(failed)?;
+            }
         }
         Ok(())
+    }
+
+    /// Put `grant` in the index, or with `None` take `resource` out, and write the file when that
+    /// changed the index.
+    fn index(&self, resource: &str, grant: Option<&Grant>) {
+        let served = grant.map(|grant| {
+            grant
+                .server_url
+                .as_deref()
+                .and_then(|url| canonical_resource(url).ok())
+                .unwrap_or_else(|| grant.resource.clone())
+        });
+        let mut index = self
+            .index
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let changed = match served {
+            Some(served) => index.insert(resource.to_string(), served.clone()) != Some(served),
+            None => index.remove(resource).is_some(),
+        };
+        let Some(path) = self.index_path.as_deref().filter(|_| changed) else {
+            return;
+        };
+        let file = IndexFile {
+            grants: index.clone(),
+        };
+        let written = serde_json::to_vec_pretty(&file)
+            .map_err(std::io::Error::other)
+            .and_then(|bytes| crate::atomic::write_atomic(path, &bytes));
+        if let Err(error) = written {
+            tracing::warn!("{} was not written: {error}", path.display());
+        }
     }
 }
 
@@ -128,6 +232,7 @@ impl GrantStore for Grants {
                 .write()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .insert(resource.to_string(), grant.clone());
+            self.index(resource, Some(grant));
         }
         Ok(grant)
     }
@@ -140,6 +245,7 @@ impl GrantStore for Grants {
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(grant.resource.clone(), grant.clone());
+        self.index(&grant.resource, Some(grant));
         Ok(())
     }
 
@@ -150,7 +256,9 @@ impl GrantStore for Grants {
             .remove(resource);
         self.store
             .delete_grant(resource)
-            .map_err(|error| anyhow!(error))
+            .map_err(|error| anyhow!(error))?;
+        self.index(resource, None);
+        Ok(())
     }
 
     fn lock(&self, resource: &str) -> agent_manager::Result<GrantLock> {
@@ -171,6 +279,8 @@ pub fn status(state: GrantState) -> McpAuthStatus {
 pub struct HostProxy {
     grants: Arc<Grants>,
     agents: Registry,
+    /// The catalog, to name the layer of a server in a state.
+    catalog: Catalog,
     /// Every window: an auth state is everyone's news.
     everyone: Mailbox,
     /// The coordinator's own inbox, where the notice for an agent is raised.
@@ -178,17 +288,41 @@ pub struct HostProxy {
     /// The `(agent key, server)` pairs already given a notice, so a harness that retries does not
     /// fill the bell. A token that works again clears its pair.
     told: Mutex<HashSet<(String, String)>>,
+    /// The last state this route sent for each `(server, scope)`, so a harness that retries does
+    /// not repeat the same broadcast. A token that works again clears the server.
+    sent: Mutex<HashMap<(String, Option<ProjectId>), McpAuthStatus>>,
 }
 
 impl HostProxy {
-    pub fn new(grants: Arc<Grants>, agents: Registry, everyone: Mailbox, voice: Voice) -> Self {
+    pub fn new(
+        grants: Arc<Grants>,
+        agents: Registry,
+        catalog: Catalog,
+        everyone: Mailbox,
+        voice: Voice,
+    ) -> Self {
         Self {
             grants,
             agents,
+            catalog,
             everyone,
             voice,
             told: Mutex::default(),
+            sent: Mutex::default(),
         }
+    }
+
+    /// The catalog layer that defines `server` for the agent `key`: its project's layer when that
+    /// layer has the id, else the application's.
+    fn scope_of(&self, key: &str, server: &str) -> Option<ProjectId> {
+        let project = self
+            .agents
+            .facts(key)?
+            .project
+            .id
+            .parse::<ProjectId>()
+            .ok()?;
+        matches!(self.catalog.layer(Some(project)).mcp(server), Ok(Some(_))).then_some(project)
     }
 }
 
@@ -198,7 +332,7 @@ impl ProxyTarget for HostProxy {
         key: &str,
         server: &str,
         upstream: &Upstream,
-        rejected: bool,
+        rejected: Option<&str>,
     ) -> Result<String, ProxyAuthError> {
         match self.grants.token(&upstream.url, rejected) {
             Ok(token) => {
@@ -208,6 +342,14 @@ impl ProxyTarget for HostProxy {
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
                 if !told.is_empty() {
                     told.remove(&(key.to_string(), server.to_string()));
+                }
+                drop(told);
+                let mut sent = self
+                    .sent
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if !sent.is_empty() {
+                    sent.retain(|(held, _), _| held != server);
                 }
                 Ok(token)
             }
@@ -226,15 +368,25 @@ impl ProxyTarget for HostProxy {
         let state = match self
             .agents
             .upstream(key, server)
-            .and_then(|upstream| self.grants.cached(&upstream.url))
+            .is_some_and(|upstream| self.grants.known(&upstream.url))
         {
-            Some(_) => McpAuthStatus::Expired,
-            None => McpAuthStatus::Missing,
+            true => McpAuthStatus::Expired,
+            false => McpAuthStatus::Missing,
         };
-        self.everyone.send(Message::McpAuthState {
-            server: server.to_string(),
-            state,
-        });
+        let scope = self.scope_of(key, server);
+        let changed = self
+            .sent
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert((server.to_string(), scope), state.clone())
+            .is_none_or(|before| before != state);
+        if changed {
+            self.everyone.send(Message::McpAuthState {
+                server: server.to_string(),
+                scope,
+                state,
+            });
+        }
         let first = self
             .told
             .lock()
@@ -295,7 +447,8 @@ pub fn route_through_proxy(
             McpTransport::Sse => UpstreamTransport::Sse,
             _ => UpstreamTransport::Http,
         };
-        let route = format!("{base}/{PREFIX}/{key}/{}", server.id);
+        // The id is percent-encoded, so an id with a `/` or a `?` is still one path segment.
+        let route = format!("{base}/{PREFIX}/{}/{}", encode(key), encode(&server.id));
         let token: &String = token.get_or_insert_with(|| agents.token(key));
         let replacement = if relay {
             match super::relay::relay_server(&server.id, &route, token) {
@@ -327,8 +480,8 @@ pub fn route_through_proxy(
 }
 
 /// Tell `to` the sign-in state of every remote server in the catalog layers `scopes` that has an
-/// `oauth` block or a stored grant, on a thread of its own. Reading the grants fills the cache the
-/// composition reads.
+/// `oauth` block or a stored grant, on a thread of its own. Each state names the layer of its
+/// server.
 pub fn announce(
     grants: Arc<Grants>,
     catalog: Catalog,
@@ -336,7 +489,6 @@ pub fn announce(
     to: Mailbox,
 ) {
     let run = move || {
-        let mut seen = HashSet::new();
         for scope in scopes {
             let Ok(entries) = catalog.layer(scope).mcps() else {
                 continue;
@@ -349,12 +501,11 @@ pub fn announce(
                 if entry.def.oauth.is_none() && state == McpAuthStatus::Missing {
                     continue;
                 }
-                if seen.insert((entry.id.clone(), url.to_string())) {
-                    to.send(Message::McpAuthState {
-                        server: entry.id,
-                        state,
-                    });
-                }
+                to.send(Message::McpAuthState {
+                    server: entry.id,
+                    scope,
+                    state,
+                });
             }
         }
     };

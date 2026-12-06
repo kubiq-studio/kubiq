@@ -38,7 +38,7 @@ pub struct McpInfo {
 }
 
 /// How far an MCP sign-in flow has got. Any number of these in `McpSignInPending`, then the flow
-/// ends with one `McpAuthState` for its server.
+/// ends with one `McpAuthState` `SignedIn` for its server or one `McpSignInFailed` for the flow.
 ///
 /// The stage that waits for the browser has a message of its own, `McpSignInAwaiting`, because it
 /// carries the URL the interface opens.

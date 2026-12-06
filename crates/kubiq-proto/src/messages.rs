@@ -1066,8 +1066,9 @@ pub enum Message {
     /// `server` is a catalog MCP id, looked up in the layer `scope` names (`None` is the
     /// application's layer). `flow` is minted by the interface, on [`ConnectId`]'s discipline.
     /// Answered with any number of [`Message::McpSignInPending`], one
-    /// [`Message::McpSignInAwaiting`], and then one [`Message::McpAuthState`] for the server:
-    /// `SignedIn` on success, `Failed` otherwise. The host never opens a browser.
+    /// [`Message::McpSignInAwaiting`], and then either [`Message::McpAuthState`] `SignedIn` for
+    /// the server, to every window, or [`Message::McpSignInFailed`] for the flow, to the asker.
+    /// A cancelled flow gets neither. The host never opens a browser.
     McpSignIn {
         flow: McpSignInId,
         server: String,
@@ -1087,12 +1088,15 @@ pub enum Message {
     },
     /// Finish a waiting sign-in with the URL the browser was redirected to, pasted by the user.
     /// The only path when the host runs on another machine (`G490`). The URL carries the
-    /// authorization code, so it crosses in a [`Secret`].
+    /// authorization code, so it crosses in a [`Secret`]. A URL that is not a redirect of this
+    /// flow, its `state` included, ends the flow with [`Message::McpSignInFailed`]. A flow that
+    /// another window started ignores it.
     McpSignInPaste {
         flow: McpSignInId,
         redirect_url: Secret,
     },
     /// Abandon a sign-in. Drops the loopback listener. Nothing is stored and nothing is answered.
+    /// Only the window that started the flow can cancel it.
     McpSignInCancel {
         flow: McpSignInId,
     },
@@ -1104,11 +1108,21 @@ pub enum Message {
     },
     /// The sign-in state of one remote MCP server, to every window.
     ///
-    /// Sent when a flow ends, after a sign-out, and when the proxy route finds that a running
-    /// agent's grant cannot be refreshed.
+    /// `scope` is the catalog layer of `server` (`None` is the application's layer), because a
+    /// project can define a server with the id of an application server. Sent when a flow
+    /// succeeds, after a sign-out, and when the proxy route finds that a running agent's grant
+    /// cannot be had. The proxy route sends it only when the state changes.
     McpAuthState {
         server: String,
+        #[serde(default)]
+        scope: Option<ProjectId>,
         state: McpAuthStatus,
+    },
+    /// The sign-in named by `flow` failed. The text says why. To the asker, and only while the flow
+    /// is wanted: a cancelled flow is never told.
+    McpSignInFailed {
+        flow: McpSignInId,
+        reason: String,
     },
 
     // ── Repository family: UI → host ────────────────────────────────

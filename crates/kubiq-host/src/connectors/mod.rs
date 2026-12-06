@@ -106,10 +106,23 @@ impl Connectors {
         else {
             return vec![error("no such connection")];
         };
-        if let Err(reason) = self.store.delete(record.provider, connection) {
-            // The record goes anyway: a connection whose token could not be removed is still a
-            // connection the user asked to be rid of, and leaving the row would strand it.
-            tracing::warn!("a connection's token was not deleted: {reason}");
+        // The token goes on a thread of its own, under the connection's refresh gate: a refresh
+        // in flight ([`refresh::access_token`]) finishes first and cannot store the token again
+        // after the delete, and this thread never waits for it or for the keychain.
+        let store = self.store.clone();
+        let deleted = std::thread::Builder::new()
+            .name("kubiq-connector-delete".to_string())
+            .spawn(move || {
+                let _gate = store.hold(&refresh::gate(connection));
+                if let Err(reason) = store.delete(record.provider, connection) {
+                    // The record goes anyway: a connection whose token could not be removed is
+                    // still a connection the user asked to be rid of, and leaving the row would
+                    // strand it.
+                    tracing::warn!("a connection's token was not deleted: {reason}");
+                }
+            });
+        if let Err(error) = deleted {
+            tracing::warn!("a connection's token was not deleted: {error}");
         }
         self.change(|host| {
             host.connections.retain(|held| held.id != connection);
