@@ -325,3 +325,5 @@ kubiq-proto = { path = "../kubiq-proto" }
 gpui = { package = "gpui-pre", version = "=0.3.8", features = ["test-support"] }
 # A throwaway workarea for the diagram cache's disk tier
 tempfile = "3"
+# tests/capture.rs: the headless wgpu renderer and the cosmic-text text system (`just shots`)
+gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.8", features = ["test-support"] }

@@ -172,8 +172,12 @@ the window in the picture (`D244`; GPUI is patched to offer it outside `test-sup
 `capture-{n}.png` in a tab) and what the feedback modal's *Take screenshot* attaches. Use it as the
 fast loop on a UI change: capture, look, adjust — in both palettes. A webview is a native view the
 scene lacks; on macOS it is pasted in from a WebKit snapshot, elsewhere the capture falls back to
-the operating system's (`G483`). From a shell with no window, a view can be drawn headless with
-`HeadlessAppContext` (gpui `test-support`) and saved the same way.
+the operating system's (`G483`). **From a shell with no display, run `just shots`**: it draws the
+real window headless (`HeadlessAppContext`, wgpu on Mesa's software Vulkan), dark and light, into
+`target/shots/`, and prepares a bare Linux container first (`_tools/headless-shots.sh`). The scene
+is `crates/kubiq/tests/capture.rs`: add host messages to `seed` and a `shot`/`crop` to `capture` to
+photograph the state you changed. Read the PNGs back to check the change. Operations:
+`_docs/tech/operations.md`.
 
 ## Verifying
 

@@ -205,6 +205,10 @@ codex-schema-diff *ARGS:
 docs-graph:
     uv run _tools/docs.py graph
 
+# Photograph the real window with no display (Linux, software Vulkan): PNGs in target/shots/
+shots *ARGS:
+    _tools/headless-shots.sh {{ARGS}}
+
 # Render a diagram: `just diagram _docs/design/wireframe-opus/02-session.excalidraw.yaml`
 diagram SOURCE:
     uv run _tools/excalidraw.py to-image -i {{SOURCE}} -o {{without_extension(SOURCE)}}.png --scale 2

@@ -5,8 +5,8 @@ kind: tech
 status: current
 summary: Prerequisites, the complete command reference, what a first build costs, the checks a change has to pass before it lands, and the runbook for a tool an agent cannot run.
 read_when: you are setting the project up, running or testing it, adding a command, or an agent reports that it cannot run a tool
-updated: 2026-11-28
-verified: 2026-11-28
+updated: 2026-12-06
+verified: 2026-12-06
 code_anchors: [Justfile, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/src/io/structured.rs, _tools/docs.py, _tools/dump.py, _tools/icns.py, _tools/webassets.py, _tools/drone.py, _tools/helpbundle.py, _tools/licenses.py, _tools/Info.plist, _devops/scripts/bundle-version.sh, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/handoff.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-app/build.rs, crates/kubiq-app/res/kubiq-app.rc, .github/workflows/create-release.yml, .github/workflows/release-macos.yml, .github/workflows/release-windows.yml, .github/workflows/release-linux.yml, _devops/scripts/channel-manifest.py, _devops/windows/kubiq.iss]
 depends_on: [tech-structure]
 review_cycle: monthly
@@ -154,6 +154,18 @@ sentence naming `just drone-build`, which is what a machine with no cross toolch
 | `just test` | Test the workspace with stdin closed |
 | `just slots-check` | Every extension container or item id in the base is a `const SlotId` in `crates/kubiq/src/ext/ids.rs` (`D178`) — a string literal anywhere else in `crates/kubiq/src` fails the check |
 | `just verify` | `check`, `clippy`, `test`, `host`, `relay`, `ui`, `apple`, `docs-lint`, `help-check`, `slots-check` — what a change has to pass |
+| `just shots [args]` | Photograph the real window on a machine with no display. Runs the `#[ignore]`d `crates/kubiq/tests/capture.rs` and writes PNGs to `target/shots/` (or `$KUBIQ_SHOTS`), dark and light, at scale 2 |
+
+**`just shots` is the screenshot loop for a headless machine** — a cloud container, a CI runner, an
+agent's sandbox. The test builds the app's own `Root` over an `AppState`, feeds it host messages
+through a fake bus, and draws it with GPUI's `HeadlessAppContext` through wgpu. On Linux,
+`_tools/headless-shots.sh` prepares two things a bare container lacks before it runs the test. It
+installs Mesa's software Vulkan driver (`mesa-vulkan-drivers`, lavapipe) when no lavapipe driver is
+present and it runs as root with `apt-get`, and it prints the install command otherwise. It also
+links `libX11-xcb.so` into `target/headless-libs/` when only `libX11-xcb.so.1` is installed, because
+GPUI links `-lX11-xcb`. The first run compiles GPUI. A run after that takes about 20 seconds. To
+photograph another state, add its host messages to `seed` and a `shot` or `crop` call to `capture`.
+It is tested on Linux only.
 
 `just test` closes stdin deliberately. The library's passthrough tests spawn real pseudo-terminals,
 and an interactive stdin makes them hang rather than fail, which is the worse of the two outcomes.
