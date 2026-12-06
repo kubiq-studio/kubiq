@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The rail's Agents mode — a row of parallel columns, each a transcript and a composer over one live conversation, tabs that group agents into a column, the bench of agents no column is showing, the sidebar that lists every conversation the window holds, the three-dots menu over a live agent, and the New agent form all three surfaces raise.
 read_when: you are changing the agents screen — its columns, its tabs, what a tab drag means, the bench, the sidebar, a column's composer or footer, or the New agent form
-updated: 2026-11-14
+updated: 2026-12-06
 verified: 2026-12-02
 code_anchors: [crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/agents.rs, crates/kubiq/src/app/agents.rs, crates/kubiq/src/state/new_agent.rs, crates/kubiq/src/app/new_agent.rs, crates/kubiq/src/ui/new_agent.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/tests/conversation.rs, crates/kubiq/src/ui/agents/mod.rs, crates/kubiq/src/ui/agents/sidebar.rs, crates/kubiq/src/ui/agents/column.rs, crates/kubiq/src/state/status.rs, crates/kubiq/src/ui/work.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/tests/agents.rs, crates/kubiq/src/app/mission.rs]
 depends_on: [feat-workbench, tech-ui, feat-chat]
@@ -249,6 +249,11 @@ a start sends them as `grants`; the mission launchers send none. A folder that d
 created when a confined run starts, and one that cannot be created is left out of that run with a
 log warning rather than failing it (`Agents::rw_folder_ready`). A conversation's launch folders
 and picked policies are written on its row, so a revive after a restart is confined with them.
+
+**The form's footer warns about a server that needs a sign-in.** One line appears when a ticked
+catalog MCP server is `Missing`, `Expired` or `Failed` in `settings.mcp_auth`. The state is looked
+up in the layer that defines the server: the project's when it holds the id, else the
+application's. The line names the servers and sends the user to Settings, MCP servers (`D248`).
 
 **Sandbox policies are picked from a checklist behind the Policies button, beside Extra folders.** The
 button reads `Policies`, and carries the pick count (`Policies · 2`). It is live only while isolation

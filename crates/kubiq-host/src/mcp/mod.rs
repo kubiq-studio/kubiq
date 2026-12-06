@@ -53,6 +53,9 @@
 //! - `remote`: the `kubiq-remote` server, an agent bound to a drone working on the far machine on
 //!   the browser's shape: each call says [`kubiq_proto::messages::Message::RemoteToolCall`], parks
 //!   on [`RemoteCalls`], and returns the drone's relayed result as compact text (`D226`)
+//! - `proxy`, `relay`, `auth`, `sign_in`: a remote MCP server that needs an OAuth sign-in (`D248`) —
+//!   the `/proxy/<agent>/<server>` route, the stdio relay for an ACP agent, the grants and the
+//!   composition rewrite, and the sign-in flow
 //!
 //! The boundary this sits inside is the ordinary one: nothing here draws. A notification a tool
 //! raised goes through [`kubiq_proto::bus::Voice`] as
@@ -62,6 +65,7 @@
 
 mod archify;
 mod ask;
+pub mod auth;
 mod browser;
 pub mod catalogue;
 mod help;
@@ -69,10 +73,13 @@ mod kb;
 mod mission;
 mod notebook;
 mod plan;
+pub mod proxy;
 pub mod registry;
+pub mod relay;
 pub mod remote;
 mod runbook;
 pub mod server;
+pub mod sign_in;
 #[cfg(feature = "db")]
 pub mod sql;
 mod tasks;

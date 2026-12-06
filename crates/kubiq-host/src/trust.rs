@@ -612,6 +612,7 @@ mod tests {
                 env: BTreeMap::new(),
                 url: None,
                 headers: BTreeMap::new(),
+                oauth: None,
             },
             expose: agent_manager::registry::McpExpose::Tools,
             summary: None,

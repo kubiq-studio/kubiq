@@ -14,6 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use agent_manager::Validity;
 use agent_manager::account::{Account, AccountStore, FsAccountStore};
@@ -332,6 +333,10 @@ pub struct Agents {
     /// [`park_agent`](Self::park_agent). Hooking the coordinator's arms one at a time would mean
     /// finding them all again the next time one is added.
     mcp_agents: crate::mcp::Registry,
+    /// The grants of remote MCP servers (`D248`). A run's remote server with an `oauth` block or a
+    /// cached grant is composed with the listener's proxy route. `None` composes every server as
+    /// the catalog names it.
+    mcp_grants: Option<Arc<crate::mcp::auth::Grants>>,
 }
 
 /// A run composed and ready to spawn: what to exec, where its configuration
@@ -551,6 +556,7 @@ impl Agents {
             commands: BTreeMap::new(),
             mcp_base: None,
             mcp_agents: crate::mcp::Registry::new(),
+            mcp_grants: None,
         }
     }
 
@@ -563,6 +569,12 @@ impl Agents {
     pub fn set_mcp(&mut self, base_url: String, agents: crate::mcp::Registry) {
         self.mcp_base = Some(base_url);
         self.mcp_agents = agents;
+    }
+
+    /// Compose remote MCP servers that need a sign-in through the proxy route, with `grants` as the
+    /// cache that says which servers have one (`D248`).
+    pub fn set_mcp_grants(&mut self, grants: Arc<crate::mcp::auth::Grants>) {
+        self.mcp_grants = Some(grants);
     }
 
     /// The table the listener answers from, for the coordinator to write an agent's facts into
@@ -1506,6 +1518,12 @@ impl Agents {
         let mut options = IsolateOptions::new(self.root.join("isol8"));
         options.grant_toolchains(|name| self.environment.lookup(name));
         options.extra_ro.extend(self.environment.path_dirs());
+        // A confined ACP run reaches a remote MCP server through `kubiq mcp-relay`, which is this
+        // executable (`D248`). A read-only grant lets the run execute it. Landlock grants the
+        // folder that holds it.
+        if let Ok(exe) = std::env::current_exe() {
+            options.extra_ro.push(exe);
+        }
         for grant in self.environment.grants.iter().chain(&self.extra_grants) {
             let path = expand_home(&grant.path);
             if grant.write {
@@ -2106,6 +2124,28 @@ impl Agents {
                 .permission_mode = Some(mode.to_string());
         }
 
+        // A remote server that needs an OAuth sign-in goes through the listener's proxy route, so
+        // the harness never holds the token and never starts a sign-in of its own (`D248`). Read
+        // from the grant index only, which the host read at start: this is the coordinator's
+        // thread, so no keychain read and no gate. An ACP agent's servers go
+        // through the stdio relay, because an adapter's HTTP support is known only after
+        // `initialize`.
+        if let (Some(base), Some(grants)) = (&self.mcp_base, &self.mcp_grants) {
+            let relay = structured && harness.io_support().acp;
+            crate::mcp::auth::route_through_proxy(
+                &mut spec.mcps,
+                key,
+                base,
+                relay,
+                &self.mcp_agents,
+                |server| {
+                    server.oauth.is_some()
+                        || crate::mcp::auth::remote_url(server)
+                            .is_some_and(|url| grants.known(url))
+                },
+            );
+        }
+
         // Kubiq's own servers, inline rather than from the catalog: there is no file behind them
         // to name, only a port this process bound at startup. The run's own key rides in the
         // path, which says which agent is calling. The bearer token minted for that key proves
@@ -2126,6 +2166,7 @@ impl Agents {
                             .iter()
                             .map(|value| ("Authorization".to_string(), value.clone()))
                             .collect(),
+                        oauth: None,
                     }));
                 }
             }

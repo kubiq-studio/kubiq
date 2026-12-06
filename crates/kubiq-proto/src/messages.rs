@@ -39,11 +39,11 @@ use crate::db::{
 use crate::help::HelpCatalog;
 use crate::ids::{
     AiProviderId, AnnotationId, AskId, BlockId, BrowserReqId, CloneId, CommentId, ConnectId, ConnectionId, DbConnId,
-    DbExportId, DbProbeId, DbQueryId, DbSessionId, KbSourceId, NotificationId, OauthAppId, PaneId, ProjectId, RepoQueryId, SearchId, SessionId, SpawnId,
+    DbExportId, DbProbeId, DbQueryId, DbSessionId, KbSourceId, McpSignInId, NotificationId, OauthAppId, PaneId, ProjectId, RepoQueryId, SearchId, SessionId, SpawnId,
     RemoteCallId, SshProfileId, StepId, SuggestId, TaskId, TaskSrcQueryId, ToolId,
 };
 use crate::kb::{KbSource, KbSourceState, KbSourceStatus};
-use crate::mcp::McpInfo;
+use crate::mcp::{McpAuthStatus, McpInfo, McpSignInStage};
 use crate::mission::{
     HistoryEntry, LaunchOutcome, LaunchRequest, MissionAction, MissionField, MissionSnapshot,
     MissionTaskAction, NewMission,
@@ -944,6 +944,17 @@ pub enum Message {
         connect_id: ConnectId,
         secret: Secret,
     },
+    /// Finish a [`ConnectStage::AwaitingCallback`] with the URL the browser was redirected to,
+    /// pasted by the user, instead of the loopback callback.
+    ///
+    /// This is the only way a browser flow finishes when the host runs on another machine: the
+    /// browser redirects to the loopback port of the machine it runs on, where nothing listens
+    /// (`G490`). The URL carries the authorization code, so it crosses in a [`Secret`]. The flow
+    /// checks its `state` exactly as it checks a callback's.
+    SubmitConnectRedirect {
+        connect_id: ConnectId,
+        url: Secret,
+    },
     /// Rename a connection. The label is the user's; the id is what everything else references, so
     /// nothing else changes. Answered with [`Message::Connections`] or [`Message::ConnectorError`].
     RenameConnection {
@@ -1047,6 +1058,71 @@ pub enum Message {
     /// Something in the connector family went wrong, outside any one flow.
     ConnectorError {
         error: String,
+    },
+
+    // ── MCP sign-in family: the OAuth grants of remote MCP servers (`D248`) ──
+    /// Sign in to the remote MCP server `server`, in a flow of its own.
+    ///
+    /// `server` is a catalog MCP id, looked up in the layer `scope` names (`None` is the
+    /// application's layer). `flow` is minted by the interface, on [`ConnectId`]'s discipline.
+    /// Answered with any number of [`Message::McpSignInPending`], one
+    /// [`Message::McpSignInAwaiting`], and then either [`Message::McpAuthState`] `SignedIn` for
+    /// the server, to every window, or [`Message::McpSignInFailed`] for the flow, to the asker.
+    /// A cancelled flow gets neither. The host never opens a browser.
+    McpSignIn {
+        flow: McpSignInId,
+        server: String,
+        #[serde(default)]
+        scope: Option<ProjectId>,
+    },
+    /// How far the sign-in named by `flow` has got. To the asker.
+    McpSignInPending {
+        flow: McpSignInId,
+        stage: McpSignInStage,
+    },
+    /// The sign-in waits for the browser. The interface opens `url`. The host waits for the
+    /// loopback callback, or for a [`Message::McpSignInPaste`].
+    McpSignInAwaiting {
+        flow: McpSignInId,
+        url: String,
+    },
+    /// Finish a waiting sign-in with the URL the browser was redirected to, pasted by the user.
+    /// The only path when the host runs on another machine (`G490`). The URL carries the
+    /// authorization code, so it crosses in a [`Secret`]. A URL that is not a redirect of this
+    /// flow, its `state` included, ends the flow with [`Message::McpSignInFailed`]. A flow that
+    /// another window started ignores it.
+    McpSignInPaste {
+        flow: McpSignInId,
+        redirect_url: Secret,
+    },
+    /// Abandon a sign-in. Drops the loopback listener. Nothing is stored and nothing is answered.
+    /// Only the window that started the flow can cancel it.
+    McpSignInCancel {
+        flow: McpSignInId,
+    },
+    /// Delete the stored grant of `server`. Answered with [`Message::McpAuthState`] `Missing`.
+    McpSignOut {
+        server: String,
+        #[serde(default)]
+        scope: Option<ProjectId>,
+    },
+    /// The sign-in state of one remote MCP server, to every window.
+    ///
+    /// `scope` is the catalog layer of `server` (`None` is the application's layer), because a
+    /// project can define a server with the id of an application server. Sent when a flow
+    /// succeeds, after a sign-out, and when the proxy route finds that a running agent's grant
+    /// cannot be had. The proxy route sends it only when the state changes.
+    McpAuthState {
+        server: String,
+        #[serde(default)]
+        scope: Option<ProjectId>,
+        state: McpAuthStatus,
+    },
+    /// The sign-in named by `flow` failed. The text says why. To the asker, and only while the flow
+    /// is wanted: a cancelled flow is never told.
+    McpSignInFailed {
+        flow: McpSignInId,
+        reason: String,
     },
 
     // ── Repository family: UI → host ────────────────────────────────

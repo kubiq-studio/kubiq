@@ -100,6 +100,16 @@ impl CatalogState {
         offered.extend(inherited);
         offered
     }
+
+    /// The layer that defines the server `id` for a start in `project`: the project's own layer
+    /// when it holds the id, else the application's (`None`).
+    pub fn mcp_scope(&self, project: Option<ProjectId>, id: &str) -> Option<ProjectId> {
+        project.filter(|it| {
+            self.projects
+                .get(it)
+                .is_some_and(|layer| layer.mcps.iter().any(|mcp| mcp.id == id))
+        })
+    }
 }
 
 /// The repository browser: search the configured sources, install a result into one layer.

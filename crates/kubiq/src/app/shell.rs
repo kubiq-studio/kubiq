@@ -1405,6 +1405,10 @@ impl AppState {
             // Only reached while the login is *not* running: a running one draws a live terminal
             // that takes the keyboard, and a bare Escape belongs to the harness inside it.
             self.close_harness_login(cx);
+        } else if settings.mcp_signin.is_some() {
+            // The MCP sign-in panel sits inline on the settings page. Escape cancels the flow
+            // first and leaves the page open.
+            self.close_mcp_sign_in(window, cx);
         } else if settings.open {
             self.close_settings(cx);
         } else if self.kb(cx).is_some_and(|kb| kb.password.is_some()) {

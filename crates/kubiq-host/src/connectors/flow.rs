@@ -50,6 +50,9 @@ pub enum Answer {
     /// The user vouched for a certificate. Carries the fingerprint back so the flow can check it is
     /// the one it offered.
     Certificate { origin: String, sha256: String },
+    /// The URL the browser was redirected to, pasted by the user. Finishes a browser flow in place
+    /// of the loopback callback (`G490`).
+    Redirect(Secret),
     /// Stop. Dropping the sender says the same thing, and is what a closed window does.
     Cancel,
 }
@@ -485,10 +488,12 @@ fn resolve(job: &Job) -> (Option<String>, app::ClientIdSource) {
     )
 }
 
-/// Wait for the one request this listener exists for.
+/// Wait for the one request this listener exists for, or for the same URL pasted by the user.
 ///
 /// `recv_timeout` is the deadline and the cancel check in one: every tick asks whether anybody is
-/// still waiting, and the listener is dropped the moment this returns.
+/// still waiting, and the listener is dropped the moment this returns. A pasted redirect
+/// ([`Answer::Redirect`]) is read on the same tick and gives the same query, so the `state` check
+/// after this applies to both paths.
 fn wait_for_callback(
     job: &Job,
     listener: &tiny_http::Server,
@@ -500,6 +505,12 @@ fn wait_for_callback(
         }
         if Instant::now() >= until {
             return Err(ConnectError::Expired.into());
+        }
+        match job.answers.try_recv() {
+            Ok(Answer::Redirect(url)) => return Ok(query(url.expose())),
+            Ok(Answer::Cancel) => return Err(Failure::Cancelled),
+            // A secret or a certificate answers nothing this stage asked.
+            Ok(_) | Err(_) => {}
         }
         match listener.recv_timeout(Duration::from_millis(250)) {
             Ok(Some(request)) => {
@@ -652,7 +663,9 @@ fn query(url: &str) -> HashMap<String, String> {
         .collect()
 }
 
-fn decode(value: &str) -> String {
+/// Percent-decoding for a query value, `+` as a space. Shared with the MCP proxy route, which reads
+/// an upstream path out of its own query.
+pub(crate) fn decode(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
@@ -673,4 +686,19 @@ fn decode(value: &str) -> String {
         index += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A pasted redirect gives the same query a loopback callback gives, so the `state` check reads
+    /// both the same way.
+    #[test]
+    fn a_pasted_redirect_reads_like_a_callback() {
+        let pasted = format!("{REDIRECT}?code=a%2Fb%3D&state=s-1");
+        let returned = query(&pasted);
+        assert_eq!(returned.get("code").map(String::as_str), Some("a/b="));
+        assert_eq!(returned.get("state").map(String::as_str), Some("s-1"));
+    }
 }

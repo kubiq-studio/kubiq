@@ -12,7 +12,7 @@ and otherwise treats the first positional as a **harness name** to wrap:
 am <harness> [am-flags] [-- harness-args…]     # wrap & run a harness
 am catalog   <ls|import|show|path> …            # manage the catalog
 am skill     <ls|link|add-dir|rm-dir|rm|sources|search|install> …   # manage skills of a catalog layer
-am mcp       <ls|add|import|rm|search> …        # manage MCP servers of a catalog layer
+am mcp       <ls|add|import|rm|search|login|logout|status> …  # manage MCP servers of a catalog layer
 am account   <ls|use|import|login|dump|check|renew|rename|delete> …  # manage accounts + credentials
 am profile   <ls|show|use|create|login> …       # manage profiles
 am session   <ls|show|resume> …                 # manage session history  (ls/show/resume landed)
@@ -258,7 +258,62 @@ am mcp add docs --url https://h/mcp [--sse] --header "Authorization: Bearer t"
 am mcp import claude.json [--id-prefix p-]   # any harness's format; `-` reads stdin; --id names one unnamed server
 am mcp rm fs
 am mcp search filesystem [--limit 10]        # official MCP registry
+am mcp login docs [--paste] [--insecure-store] [--client-secret-stdin] [--client-metadata-url <url>]
+                                             # OAuth sign-in to a remote server; keeps the grant
+am mcp logout docs                           # remove the stored grant
+am mcp status [docs]                         # signed in / expired / missing, per remote server
+am mcp bridge docs [--sse]                   # stdio <-> remote bridge with the grant (URL: AM_MCP_BRIDGE_URL or the catalog)
+am mcp relay docs --port <port>              # hidden: stdio <-> the bridge `am` hosts for a run
 ```
+
+`am mcp login <id>` signs in to a remote server that needs OAuth (`D247`, `mcp::oauth`). It
+discovers the authorization server, registers a client when the server has no `oauth.client_id`,
+prints the authorization URL and tries to open a browser. It then waits up to five minutes for the
+redirect on a loopback port. With `--paste` it opens no browser and reads the redirect URL from
+stdin instead, for a browser on another machine. The grant goes to the credentials store under the
+harness id `mcp`. The `files` and `keychain` engines keep secrets in plain text, so `login` refuses
+them unless `--insecure-store` is given. To keep a grant safe, set `AM_CREDENTIALS_ENGINE` to `os`
+or `keyring`. `logout` and `status` read the store with no network request. A grant is found under
+the canonical resource of the server URL or a shorter path of it, and it must name that exact
+server URL (`mcp::oauth::find_grant`, `Grant::serves`).
+
+The client of a sign-in is the configured `oauth.client_id`, else dynamic client registration.
+`--client-secret-stdin` reads the secret of that configured client from the first line of stdin
+(never from argv) and keeps it in the grant. `--client-metadata-url <https-url>` names a client id
+metadata document you publish. A sign-in uses it only when the authorization server accepts such
+documents. With no such URL, `am` uses no client id metadata document. An `oauth.redirect_uri`
+registered in advance (`http` on `localhost` or `127.0.0.1`) is sent as it is, and the loopback
+listener takes its port and path. Discovery refuses an authorization server whose metadata does not
+name PKCE `S256`, and an issuer or endpoint that is not `https` (loopback `http` is accepted).
+
+`am mcp bridge <id>` is a stdio MCP server that relays each JSON-RPC line to the remote server with
+`Authorization: Bearer <token>` from the stored grant (`mcp::oauth::bridge`). It refreshes the grant
+before expiry, and once more after a 401. It speaks streamable HTTP (JSON and SSE answers, the
+session and protocol headers, the GET stream, a `DELETE` of the session at stdin EOF) and the legacy
+SSE transport (`--sse`: POSTs go to the stream's `endpoint`, which must have the same origin). Each
+request goes on its own thread, so a slow call does not hold back the next message. A session that
+the server forgot (HTTP 404) starts again with the kept `initialize`, and the message is sent again.
+A request stream that ends early is resumed with `Last-Event-ID`. When there is no grant, the grant
+needs a new sign-in, or the server answers 403 `insufficient_scope`, the pending request gets the
+JSON-RPC error `-32001` with the text "run `am mcp login <id>`". With `AM_MCP_BRIDGE_URL` set it
+reads no catalog, and its headers come from `AM_MCP_BRIDGE_HEADERS` (a JSON object). Without it, it
+reads the server from the catalog layer. The URL never goes in argv, because it can hold a key. The
+log of `am` goes to stderr: stdout carries only JSON-RPC.
+
+`am <harness>` and `am session resume` host the bridge for the run in their own process
+(`mcp::oauth::relay::RelayHost`: a random loopback port and a random token). Before provisioning,
+they rewrite each remote server that has an `oauth` block, or a grant in the local store, into the
+stdio server `am mcp relay <id> --port <port>`, with the token in `AM_MCP_RELAY_TOKEN`. The server
+keeps its id. Its URL, its headers and the grant stay in the parent. The relay only copies stdio to
+the host, so a confined run (`--isolate`) gets no grant store and no refresh token. The policy of a
+confined run grants read and execute on the `am` executable for it. This holds for catalog servers
+and `--mcp-json` servers. The rewrite reads the store only: it makes no network request. So no
+harness starts its own MCP sign-in.
+
+Every harness launch has `127.0.0.1`, `localhost`, `::1` and `[::1]` in `NO_PROXY` and `no_proxy`.
+The entries already there are kept, and both names get the same value (`provision`,
+`Launch::bypass_proxy_for_loopback`). A name in `env_remove` drops only the inherited value: the
+loopback hosts stay.
 
 Git sources are cached in `cache/skill-sources` beside the global catalog root. Details in
 [`registry.md`](./registry.md).

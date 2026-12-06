@@ -23,13 +23,17 @@ default = ["frontend"]
 # spec/resolve/registry/harness/provision modules.
 frontend = ["cli", "tui"]
 # The clap CLI plus the runtime that launches a harness through a PTY.
-cli = ["dep:clap", "dep:tracing-subscriber", "pty", "keyring-store", "remote"]
+cli = ["dep:clap", "dep:tracing-subscriber", "pty", "keyring-store", "remote", "mcp-auth"]
 # Network clients of the catalog: the MCP registry search (`registry::mcp_registry`) and
 # HTTP-index skill sources. Off for lib mode, so the core builds without an HTTP stack;
 # git skill sources need no feature (they shell out to the `git` CLI).
 # Also the ACP registry's binary installs (`acp_registry::install_binary`), checked with `sha2`.
 remote = ["dep:ureq", "dep:sha2"]
 tui = ["dep:ratatui", "dep:crossterm"]
+# The OAuth sign-in of a remote MCP server (`mcp::oauth`, `D247`): discovery, client
+# registration, the loopback redirect, the grant store and the refresh. Pulled in by `cli`; an
+# embedder that refreshes grants itself enables it on top of `default-features = false`.
+mcp-auth = ["dep:ureq", "dep:sha2", "dep:tiny_http", "dep:base64", "dep:url"]
 # The passthrough runner: spawn the real harness in a PTY, forward the tty,
 # resize on SIGWINCH, and propagate its exit code. Pulled in by `cli`; kept
 # separate so the core (spec/resolve/registry/harness/provision) still builds
@@ -92,12 +96,20 @@ walkdir = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
 
-# Sync HTTP client for the `remote` feature (MCP registry search, HTTP-index skill sources).
+# Sync HTTP client for the `remote` feature (MCP registry search, HTTP-index skill sources) and
+# the `mcp-auth` feature (OAuth discovery, registration and token requests).
 ureq = { version = "3", default-features = false, features = ["rustls", "json"], optional = true }
-# Checksum of a downloaded ACP agent archive (`remote` feature).
+# Checksum of a downloaded ACP agent archive (`remote` feature), the PKCE challenge and the grant
+# store key (`mcp-auth` feature).
 sha2 = { version = "0.10", optional = true }
 
-# In-process MCP loopback HTTP server (optional — `inproc-mcp` feature).
+# The PKCE challenge and the `state` of an MCP OAuth sign-in, and the URLs it builds and reads
+# (`mcp-auth` feature). Both are already in the graph through other crates.
+base64 = { version = "0.22", optional = true }
+url = { version = "2", optional = true }
+
+# In-process MCP loopback HTTP server (optional — `inproc-mcp` feature), and the loopback
+# redirect listener of an MCP OAuth sign-in (`mcp-auth` feature).
 # Sync, no tokio — matches the crate's other optional runtime deps.
 tiny_http = { version = "0.12", optional = true }
 

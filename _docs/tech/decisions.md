@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-12-03
+updated: 2026-12-06
 verified: 2026-10-08
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -6103,6 +6103,150 @@ local process that can read that file can call the server. Codex is the exceptio
 an environment variable (`env_http_headers`), and the launch environment holds the token, so it
 is in neither argv nor a file. A raw ACP frame at `trace` level contains it.
 A client that sends an `Origin` header is refused.
+
+### D247 — agent-manager owns the MCP OAuth grant; the standalone transport is a stdio bridge
+
+A remote MCP server that needs OAuth is signed in to once, by `agent_manager::mcp::oauth` (feature
+`mcp-auth`), and never by a harness. Discovery follows the MCP specification of 2025-11-25: the
+`resource_metadata` of the 401 challenge, else the path-aware and then the root protected-resource
+metadata, then the authorization server metadata, OAuth before OpenID. The canonical `resource` of
+that metadata is the RFC 8707 `resource` and the store key, never the URL the user typed. The
+`issuer` must match. The metadata must name PKCE `S256` in `code_challenge_methods_supported`: a list
+that does not, or no list, is refused. The issuer and the authorization, token and registration
+endpoints must be `https`, or `http` on a loopback host. A network error on one metadata URL does
+not stop discovery: the next URL is tried. The client is the configured `oauth.client_id`
+(its secret comes from `am mcp login --client-secret-stdin` and is kept in the grant), else a client
+id metadata document only when the caller gives its URL (`LoginOptions::cimd_client_id`, `am mcp
+login --client-metadata-url`), else dynamic registration. It is stored with its exact redirect URI
+so a new sign-in uses it again. A configured `oauth.redirect_uri` (registered in advance, on
+`localhost` or `127.0.0.1`) is sent as it is, and the loopback listener takes its port and path. The
+redirect's `state` is checked before its `error`, so a page that sends an error with no state cannot
+end a sign-in. The `Grant` goes to a `GrantStore`. It names the canonical URL of the server it was
+issued for (`Grant::server_url`), and `find_grant` returns a grant only for that exact URL: two
+servers on one origin can share a resource, and one must never use the grant of the other. A
+refusal of a refresh that cannot change on a retry (`invalid_grant`, `invalid_request`,
+`invalid_target`, `unauthorized_client` and the like) needs a new sign-in, and `expires_in` is read
+as an integer, a decimal or a string.
+`SecretGrantStore` keeps it in the credentials store under the harness id `mcp`, named by the
+SHA-256 of the resource, with a lock file per grant, and refuses the plain-text engines unless the
+caller opts in. `fresh_token` refreshes under that lock before expiry, not after a 401. Every
+request has redirects off and a timeout, and no token reaches a log line or a `Debug` output.
+
+The bridge (`mcp::oauth::bridge`) adds the token to each message of a stdio MCP client and sends it
+to the server. It refreshes once after a 401, and answers a request that needs a sign-in with the
+JSON-RPC error `-32001`, so a harness never waits on it. `initialize` and
+`notifications/initialized` go in order. Each other request goes on its own thread, so a slow tool
+call never holds back a cancellation, a ping or a reply to a server request. On a 404 for its
+session, the bridge sends the kept `initialize` and `notifications/initialized` again, keeps their
+answers from the harness, and sends the message again. A request stream that ends before its answer
+is resumed with `Last-Event-ID` when its events had ids. The GET stream is opened again with a
+backoff, and an event with no data is not written. The `am` log goes to stderr, because stdout
+carries the JSON-RPC.
+
+In the standalone tool, the `am` that launches a run stays its parent, and it hosts the bridge for
+the run: `mcp::oauth::relay::RelayHost` listens on a random loopback port and runs the bridge for
+each connection that presents its random token. `am` rewrites each remote server with an `oauth`
+block or a stored grant into the stdio server `am mcp relay <id> --port <port>` before it provisions,
+from the local store and with no network request. The token goes in the server's own environment
+(`AM_MCP_RELAY_TOKEN`). The relay holds no grant, opens no store and sends no HTTP request: it
+copies bytes between stdio and the host. So a confined run never gets a refresh token or the
+credentials store, and the policy only grants read and execute on the `am` executable. One path
+serves confined and unconfined runs. `am mcp bridge <id>` still runs the bridge in one process,
+for a client that `am` does not launch, with the URL in `AM_MCP_BRIDGE_URL` and never in argv. Every
+harness launch has the loopback addresses in `NO_PROXY` and `no_proxy`, `[::1]` included, and a
+name in `env_remove` drops only the inherited value of that variable. An embedder may hold the grant
+itself and proxy instead (`D248`). No live run against a real OAuth MCP server is verified yet
+(`G491`).
+
+**Why:** each harness has its own MCP OAuth, or none. Each keeps its own tokens in its own files,
+and some write per-run URLs into a shared home. One grant in one store, refreshed in one place,
+gives every harness the same signed-in server. A harness that drives its own flow would
+open a browser per harness and per run, and would put a refresh token in files Kubiq does not own.
+
+**Cost:** the library holds an HTTP client, a loopback listener and refresh tokens for remote
+servers. A grant in the default `files` engine is refused, so the user must choose a secure engine
+or opt in to plain text. The crate publishes no client id metadata document, so an authorization
+server that offers only CIMD needs a configured client or a URL the user publishes. A harness gets the
+token only through the bridge or a proxy, so a server that is not rewritten to one still asks the
+harness to sign in. A grant stored before `server_url` existed serves only the URL equal to its
+resource, so such a sign-in can need to be made again. The relay token and port are written into
+the harness's MCP configuration, which is a shared home for grok and Copilot. They are worth
+nothing after the run, because the host lives only as long as the `am` process. A run that the
+`am` process does not stay parent of cannot use the relay.
+
+### D248 — Kubiq proxies a signed-in MCP server on its own listener; a stdio relay serves the rest
+
+Kubiq holds every MCP OAuth grant on the host and gives no harness a token. The listener of `D102`
+has a second route, `POST|GET|DELETE /proxy/<agent-key>/<server-id>`
+(`crates/kubiq-host/src/mcp/proxy.rs`). The composer writes the upstream of each pair into the
+`Registry`, which forgets it when the run retires. A request passes the `Host`, `Origin` and bearer
+checks of `D246`, but every refusal on a proxy path is a 403, never a 401. The route asks a
+`ProxyTarget` for a fresh token and forwards the request with redirects off and timeouts. Both path
+segments are percent-encoded, and only `GET`, `POST` and `DELETE` are served: any other method is a
+405. It forwards `Mcp-Session-Id`, `MCP-Protocol-Version`, `Accept` and `Content-Type`. It drops the
+upstream's `WWW-Authenticate`, serves no `/.well-known/*` path, and relays an event stream one
+flushed chunk per event. An upstream 401 is retried once, with the grant refreshed because the
+upstream refused that token (agent-manager's `refresh_rejected`), so of many requests refused with
+one token only the first refreshes. A grant that cannot be had is the JSON-RPC error `-32001`, and
+the target tells the windows with `McpAuthState`, only when the state of the server changes.
+
+Two answers of the route are not 403s. The JSON-RPC error `-32001` comes with an HTTP 200 to a
+`POST`, so the harness reads it as the answer to its call and does not start a sign-in of its own; a
+`GET` or a `DELETE` gets it with a 403. A request beyond a budget is a 429. One agent key has at most
+`MAX_REQUESTS` `POST` and `DELETE` requests in flight, and at most `MAX_LISTENS` `GET` streams to
+each server. A quiet event stream gets an SSE comment every 15 s, so a client that went is noticed
+and its slot is given back, and a `GET` stream ends after 300 s with no byte from the upstream. A
+request body over 16 MiB is a 413, a JSON answer over it is a 502, and a stream ends at a line over
+1 MiB or an event over 16 MiB. The upstream is reached through the proxy of `HTTPS_PROXY`,
+`HTTP_PROXY` or `ALL_PROXY`, as the sign-in reaches it, except for a loopback host or a host in
+`NO_PROXY`. The legacy SSE transport's `endpoint` event is rewritten to the route, same origin only,
+and the route keeps the endpoints it issued to each pair: a `POST` to any other is a 404.
+
+An ACP agent without `mcpCapabilities.http` gets a stdio server instead: the Kubiq executable run as
+`kubiq mcp-relay <url>`, with the bearer in `KUBIQ_MCP_RELAY_TOKEN`
+(`crates/kubiq-host/src/mcp/relay.rs`). An adapter states that capability only in its `initialize`
+answer, after the launch, so every structured ACP run gets the relay for a proxied server. The relay
+posts every message in order until `notifications/initialized` is posted, so the handshake keeps its
+order and every later message carries the session. After that, each request goes on a thread of its
+own, and notifications keep their order. A request that gets no answer of its own gets a JSON-RPC
+error. The policy of a confined run grants read and execute on the Kubiq executable, so the relay can
+run there. The sign-in runs through the MCP sign-in family of the transport contract, on a worker
+thread (`crates/kubiq-host/src/mcp/sign_in.rs`). A flow's failure is `McpSignInFailed`, sent only
+while the flow is wanted. A pasted redirect with the `state` of another flow ends the flow with that
+failure. Only the window that started a flow can paste into it or cancel it. `McpAuthState` names
+the catalog layer of its server.
+
+The grants live in the connectors store under the `mcp:grant` namespace, keyed by the SHA-256 of the
+canonical resource. `Grants` (`crates/kubiq-host/src/mcp/auth.rs`) is agent-manager's `GrantStore`
+over that store, with an in-memory cache. Its lock is an in-memory gate per resource, because this
+host is the only writer of its store. A sign-out deletes under the gate, so a refresh in flight
+cannot store the grant again after it. The same gate serves a connector token, which is refreshed on
+use when it expires within 60 s and has a refresh token (`crates/kubiq-host/src/connectors/refresh.rs`).
+A connector delete holds that gate on a thread of its own. A refresh refused with `invalid_grant`
+drops the refresh token, so the connection reads `Expired` and is not refreshed again. A refreshed
+token that the store does not take is kept in memory and stored at the next use.
+`Grants::token` refreshes a grant before it expires, and again when the upstream refused the token.
+The composition runs on the coordinator's thread, so it reads memory only: the index of the
+resources with a grant and the server URL each grant serves, in `mcp-sign-ins.json` of the config
+root. The index holds no secret. The host reads it at start, before the coordinator takes a launch,
+and writes it when a grant is saved or deleted. A remote server with an `oauth` block, or with a
+grant in the index, goes through the route. A thread tells the windows the state of every remote
+server of every catalog layer at start, after `ListCatalog` and after a catalog change.
+
+**Why:** a 401 tells an MCP client to start its own OAuth flow, and each harness would then sign in
+on its own, per run, into files Kubiq does not own. A proxy on the existing listener needs no new
+port and no new process, and the upstream token stays in the host's memory. The relay is the one
+path for a harness that takes only stdio, and it reuses the same route and checks.
+
+**Cost:** every request to a signed-in server crosses the host, and a host that stops ends every
+stream. `tiny_http`'s own chunked writer buffers 8 KiB, so the route writes a streamed response by
+hand. The relay adds one process per server per ACP agent, also for an adapter that takes HTTP. A
+host on another machine cannot take a loopback callback, so its sign-in ends with a pasted redirect
+(`G490`). A grant stored before the index existed enters it only when the host first reads that
+grant, so until then a server with that grant and no `oauth` block is composed without the route. The
+thread that reads an upstream stream for a client that went ends only at the upstream's next byte
+or its read timeout. Kubiq's grant store is not the `am` CLI's, so a sign-in in one is not seen by the
+other.
 
 ## Related docs
 

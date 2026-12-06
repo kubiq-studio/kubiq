@@ -1308,6 +1308,9 @@ pub struct AppState {
     // ponytail: this kit has no masked field, so a pasted token is on screen until the modal
     // closes. Add masking to `kit::field` if that ceiling ever matters.
     pub connect_secret_input: Entity<InputState>,
+    /// The "Paste the redirect URL" box of a sign-in waiting for its browser callback — a
+    /// connector's or an MCP server's (`G490`). Cleared when it is submitted or the flow ends.
+    pub connect_redirect_input: Entity<InputState>,
     /// The API-provider form's five typed fields: what the provider is called, the endpoint it
     /// lives at, the key, and the two model ids. Read at save time rather than mirrored per
     /// keystroke, for the reason `connect_instance_input` is.
@@ -2219,6 +2222,13 @@ fn absolute_path(root: &str, rel: &str) -> String {
     } else {
         joined
     }
+}
+
+/// Whether `url` is a web address: only `http` and `https` are handed to the system's opener.
+/// A sign-in URL comes from a remote server, and another scheme could start any local handler.
+pub(crate) fn is_web_url(url: &str) -> bool {
+    let url = url.trim_start().to_ascii_lowercase();
+    url.starts_with("http://") || url.starts_with("https://")
 }
 
 /// Open a URL in the system's default browser.

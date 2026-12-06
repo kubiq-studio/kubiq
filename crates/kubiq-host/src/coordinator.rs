@@ -94,6 +94,26 @@ type KbResolved = (
     Option<Arc<kb::vault::Key>>,
 );
 
+/// One MCP sign-in message, as [`Coordinator::mcp_sign_in`] takes it.
+enum McpSignInAsk {
+    Begin {
+        flow: kubiq_proto::ids::McpSignInId,
+        server: String,
+        scope: Option<ProjectId>,
+    },
+    Paste {
+        flow: kubiq_proto::ids::McpSignInId,
+        redirect_url: Secret,
+    },
+    Cancel {
+        flow: kubiq_proto::ids::McpSignInId,
+    },
+    SignOut {
+        server: String,
+        scope: Option<ProjectId>,
+    },
+}
+
 /// What one finished runner scan hands back to the coordinator's thread.
 struct Scanned {
     project_id: ProjectId,
@@ -238,6 +258,10 @@ struct Coordinator {
     /// on this thread; everything that touches a network runs as a flow of its own, for the same
     /// reason a search and a git status do.
     connectors: Connectors,
+    /// The grants of remote MCP servers (`D248`): shared with the proxy route and the agents.
+    mcp_grants: Arc<crate::mcp::auth::Grants>,
+    /// The MCP sign-in flows, each on a thread of its own (`D248`).
+    mcp_sign_ins: crate::mcp::sign_in::SignIns,
     /// Cloning a repository into a project, and the listings that find one. Holds a sender per
     /// clone and nothing else — every call it makes is on a thread of its own, for the same reason
     /// a connector flow is.
@@ -1142,7 +1166,7 @@ impl Coordinator {
         // A run directory outlives its pane only when Kubiq did not get to close it, and no pane
         // from a previous process is still running, so the sweep happens once here.
         let acp_voice = host.voice();
-        let agents = {
+        let mut agents = {
             let host = settings.host();
             let mut agents = Agents::new(root.path.clone(), host.isolate_agents);
             agents.set_policy(host.agent_home.clone(), host.extra_grants.clone());
@@ -1173,6 +1197,31 @@ impl Coordinator {
         }
         let connectors = Connectors::new(settings.clone(), &root.path);
         let repos = Repos::new(settings.clone(), connectors.store());
+        // The grants of remote MCP servers, in the connector family's store (`D248`). The proxy
+        // route spends them, and the composition reads their index, which is read here, before
+        // the coordinator takes a launch. A thread tells every window the state of every remote
+        // server in every catalog layer this host knows.
+        let mcp_grants = Arc::new(crate::mcp::auth::Grants::open(
+            connectors.store(),
+            &root.path,
+        ));
+        mcp_agents.set_proxy_target(Arc::new(crate::mcp::auth::HostProxy::new(
+            mcp_grants.clone(),
+            mcp_agents.clone(),
+            Catalog::new(root.path.clone()),
+            host.mailbox(To::Everyone),
+            host.voice(),
+        )));
+        agents.set_mcp_grants(mcp_grants.clone());
+        crate::mcp::auth::announce(
+            mcp_grants.clone(),
+            Catalog::new(root.path.clone()),
+            std::iter::once(None)
+                .chain(projects.records().iter().map(|record| Some(record.id)))
+                .collect(),
+            host.mailbox(To::Everyone),
+        );
+        let mcp_sign_ins = crate::mcp::sign_in::SignIns::new(mcp_grants.clone(), root.path.clone());
         // The task-source sync worker: the **third** holder of the work handle, after this thread
         // and the MCP listener, and for the same reason (`D120`). It polls each bound project's
         // board on that binding's own interval and writes what it pulls through `Work`, so a
@@ -1334,6 +1383,8 @@ impl Coordinator {
             missions,
             settings,
             connectors,
+            mcp_grants,
+            mcp_sign_ins,
             repos,
             tasksrc,
             tasksrc_service,
@@ -1584,6 +1635,43 @@ impl Coordinator {
         )
     }
 
+    /// The hook every MCP sign-in message goes through (`D248`). A sign-in and a sign-out run on
+    /// threads of their own ([`crate::mcp::sign_in`]); a paste and a cancel only reach a flow.
+    fn mcp_sign_in(&mut self, client: ClientId, ask: McpSignInAsk) {
+        match ask {
+            McpSignInAsk::Begin {
+                flow,
+                server,
+                scope,
+            } => {
+                let (asker, everyone) = self.sinks(client);
+                let replies = self
+                    .mcp_sign_ins
+                    .begin(client, flow, server, scope, asker, everyone);
+                self.answer(client, replies);
+            }
+            McpSignInAsk::Paste { flow, redirect_url } => {
+                self.mcp_sign_ins.paste(client, flow, redirect_url);
+            }
+            McpSignInAsk::Cancel { flow } => self.mcp_sign_ins.cancel(client, flow),
+            McpSignInAsk::SignOut { server, scope } => {
+                let (asker, everyone) = self.sinks(client);
+                self.mcp_sign_ins.sign_out(server, scope, asker, everyone);
+            }
+        }
+    }
+
+    /// Tell `to` the sign-in state of the remote MCP servers in `scope`'s catalog layer, from a
+    /// thread of its own (`D248`).
+    fn announce_mcp_auth(&self, scope: Option<ProjectId>, to: kubiq_proto::bus::Mailbox) {
+        crate::mcp::auth::announce(
+            self.mcp_grants.clone(),
+            Catalog::new(self.root.path.clone()),
+            vec![scope],
+            to,
+        );
+    }
+
     /// Say what the catalogue answered, to whoever it is for.
     fn answer(&self, client: ClientId, replies: Vec<Reply>) {
         for reply in replies {
@@ -1662,6 +1750,7 @@ impl Coordinator {
         // A flow whose window has gone has nobody left to answer its next question, and neither
         // has a clone: dropping its sender is what stops the transfer mid-fetch.
         self.connectors.client_gone(client);
+        self.mcp_sign_ins.client_gone(client);
         self.repos.client_gone(client);
         // A bundle fetch is not cancelled with the window that asked: another window may be
         // waiting on the same one, and the bytes are worth having whoever wanted them. This only
@@ -2442,7 +2531,12 @@ impl Coordinator {
                             error: format!("{error:#}"),
                         })
                 };
+                let listed = matches!(answer, Message::Catalog { .. });
                 self.host.send(To::Client(client), answer);
+                // The layer's remote servers carry a sign-in state the listing does not (`D248`).
+                if listed {
+                    self.announce_mcp_auth(scope, self.host.mailbox(To::Client(client)));
+                }
             }
             Message::AddSkill {
                 scope,
@@ -2648,6 +2742,10 @@ impl Coordinator {
                 let replies = self.connectors.answer(connect_id, Answer::Secret(secret));
                 self.answer(client, replies);
             }
+            Message::SubmitConnectRedirect { connect_id, url } => {
+                let replies = self.connectors.answer(connect_id, Answer::Redirect(url));
+                self.answer(client, replies);
+            }
             Message::TrustCertificate {
                 connect_id,
                 origin,
@@ -2700,6 +2798,28 @@ impl Coordinator {
             Message::ClearAppSecret { app } => {
                 let replies = self.connectors.clear_app_secret(app);
                 self.answer(client, replies);
+            }
+
+            // ── MCP sign-in family (`D248`) ──
+            // A sign-in talks to a network, so it runs as a flow on a thread of its own. Every arm
+            // goes through one hook, `mcp_sign_in` ([`crate::mcp::sign_in`]).
+            Message::McpSignIn {
+                flow,
+                server,
+                scope,
+            } => self.mcp_sign_in(client, McpSignInAsk::Begin { flow, server, scope }),
+            Message::McpSignInPaste { flow, redirect_url } => self.mcp_sign_in(
+                client,
+                McpSignInAsk::Paste {
+                    flow,
+                    redirect_url,
+                },
+            ),
+            Message::McpSignInCancel { flow } => {
+                self.mcp_sign_in(client, McpSignInAsk::Cancel { flow })
+            }
+            Message::McpSignOut { server, scope } => {
+                self.mcp_sign_in(client, McpSignInAsk::SignOut { server, scope })
             }
 
             // ── Repository family: cloning one into a project ──
@@ -7908,11 +8028,18 @@ impl Coordinator {
         let catalog = Catalog::new(self.root.path.clone());
         let asker = self.host.mailbox(To::Client(client));
         let everyone = self.host.mailbox(To::Everyone);
+        let grants = self.mcp_grants.clone();
         let run = move || match work(&catalog).and_then(|()| catalog.snapshot(scope)) {
-            Ok(layer) => everyone.send(layer),
-            Err(error) => asker.send(Message::CatalogError {
-                error: format!("{error:#}"),
-            }),
+            Ok(layer) => {
+                everyone.send(layer);
+                // A server added or changed may need a sign-in, or have one (`D248`).
+                crate::mcp::auth::announce(grants, catalog, vec![scope], everyone);
+            }
+            Err(error) => {
+                asker.send(Message::CatalogError {
+                    error: format!("{error:#}"),
+                });
+            }
         };
         if background {
             thread::Builder::new()

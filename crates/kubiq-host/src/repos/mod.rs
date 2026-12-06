@@ -209,9 +209,8 @@ fn identity(
                     .map(|held| held.sha256.clone())
             });
     Ok(Identity {
-        token: store
-            .token(record.provider, connection)
-            .map(|token| token.access_token),
+        // Refreshed first when it is about to expire (`crate::connectors::refresh`).
+        token: crate::connectors::refresh::access_token(settings, store, &record),
         provider: record.provider,
         instance: record.instance,
         account: record.account,

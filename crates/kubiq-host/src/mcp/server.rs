@@ -42,6 +42,10 @@
 //! JSON-RPC error. A retired agent's token goes with its row, so its stale URL gets a 401. The distinction is
 //! the one the transport makes everywhere: a JSON-RPC error means "this server heard you and
 //! refused"; there is no server at that address to hear.
+//!
+//! **A second route forwards rather than answers** (`D248`): `/proxy/<agent>/<server>` reaches a
+//! remote MCP server that needs a sign-in, with a token the harness never holds. Its refusals are
+//! 403s, never 401s, and no `/.well-known/*` path is served at all. [`super::proxy`] owns it.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -247,6 +251,16 @@ fn handle(
     if let Err(reject) = check_caller(&request, port) {
         tracing::debug!("an MCP request was refused: {reject}");
         let _ = request.respond(tiny_http::Response::empty(reject.status()));
+        return;
+    }
+    // OAuth metadata is never served or forwarded: a harness that finds none never starts a
+    // sign-in of its own (`D248`).
+    if super::proxy::is_well_known(request.url()) {
+        let _ = request.respond(not_found());
+        return;
+    }
+    if super::proxy::is_proxy_path(request.url()) {
+        serve_proxy(request, registry);
         return;
     }
     let Some((key, server)) = route(request.url()) else {
@@ -565,6 +579,28 @@ fn handle(
         }
     };
     let _ = request.respond(json_response(&response));
+}
+
+/// Serve a proxy path (`D248`, [`super::proxy`]). The order of the checks is the listener's, but
+/// a missing or wrong token is a 403: a 401 would start the harness's own OAuth flow.
+fn serve_proxy(request: tiny_http::Request, registry: &Registry) {
+    let Some(route) = super::proxy::route(request.url()) else {
+        let _ = request.respond(not_found());
+        return;
+    };
+    if let Err(reject) = check_token(&request, registry, &route.key) {
+        tracing::debug!(agent = %route.key, mcp = %route.server, "a proxied MCP request was refused: {reject}");
+        let _ = request.respond(tiny_http::Response::empty(403));
+        return;
+    }
+    let (Some(upstream), Some(target)) = (
+        registry.upstream(&route.key, &route.server),
+        registry.proxy_target(),
+    ) else {
+        let _ = request.respond(not_found());
+        return;
+    };
+    super::proxy::spawn(request, route, upstream, target, registry);
 }
 
 /// Read `/mcps/<agent>/<name>` off a request URL, ignoring any query string. Anything else — a

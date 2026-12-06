@@ -192,7 +192,10 @@ a real listing is known; adding it is one entry in `default_skill_sources`.
 plain or `{path, args, env}`), a bare `{id: server}` map, a single server object (id `""`), and
 Codex TOML `[mcp_servers.<id>]` (`http_headers` is `headers`). `type`: `stdio`/`local` -> stdio,
 `http`/`streamable-http`/`streamableHttp`/`remote` -> http, `sse` -> sse; missing -> stdio with a
-`command`, else http. JSON may carry `//` and `/* */` comments and trailing commas.
+`command`, else http. JSON may carry `//` and `/* */` comments and trailing commas. An `oauth`
+object is kept as `McpServer.oauth` (`McpOAuth`): `clientId` or `client_id`, `scopes` (a list) or
+`scope` (space-separated), and `callbackPort` or the port of a loopback `redirectUri`. A client
+secret in it is dropped: a secret belongs in the grant store, never in the catalog (`D247`).
 
 ## The MCP registry (`registry/mcp_registry.rs`, feature `remote`)
 

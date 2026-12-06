@@ -460,6 +460,9 @@ impl AppState {
             cx.new(|cx| InputState::new(window, cx).placeholder("Application id"));
         let connect_secret_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Paste the token\u{2026}"));
+        let connect_redirect_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("http://127.0.0.1:\u{2026}/callback?code=\u{2026}")
+        });
 
         // The API-provider form's typed fields. Seeded whenever the form opens — empty for a
         // provider being added, the record's own values when one is being edited — and the key box
@@ -752,6 +755,21 @@ impl AppState {
                 },
             ));
         }
+
+        // Enter in the paste field sends the redirect URL to whichever sign-in is waiting for it.
+        subscriptions.push(cx.subscribe_in(
+            &connect_redirect_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    if this.workbench.settings.connect.is_some() {
+                        this.submit_connect_redirect(window, cx);
+                    } else {
+                        this.submit_mcp_redirect(window, cx);
+                    }
+                }
+            },
+        ));
 
         subscriptions.push(cx.subscribe_in(
             &file_filter,
@@ -1669,6 +1687,7 @@ impl AppState {
             connect_instance_input.read(cx).focus_handle(cx),
             connect_client_id_input.read(cx).focus_handle(cx),
             connect_secret_input.read(cx).focus_handle(cx),
+            connect_redirect_input.read(cx).focus_handle(cx),
             ai_name_input.read(cx).focus_handle(cx),
             ai_base_url_input.read(cx).focus_handle(cx),
             ai_key_input.read(cx).focus_handle(cx),
@@ -2041,6 +2060,7 @@ impl AppState {
             connect_instance_input,
             connect_client_id_input,
             connect_secret_input,
+            connect_redirect_input,
             ai_name_input,
             ai_base_url_input,
             ai_key_input,

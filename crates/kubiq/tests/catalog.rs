@@ -407,3 +407,48 @@ fn the_catalog_modals_close_with_escape_one_layer_at_a_time(cx: &mut TestAppCont
         );
     });
 }
+
+#[gpui::test]
+fn a_sign_in_ends_only_on_its_own_grant_or_its_own_failure(cx: &mut TestAppContext) {
+    use kubiq_proto::ids::McpSignInId;
+    use kubiq_proto::mcp::McpAuthStatus;
+
+    let fixture = Fixture::open(cx);
+    let project = fixture.project;
+    fixture.with(cx, |state, _, cx| {
+        state.start_mcp_sign_in(Some(project), "docs".to_string(), cx)
+    });
+    let flow = fixture
+        .state
+        .read_with(cx, |state, _| state.workbench.settings.mcp_signin.as_ref().map(|it| it.flow))
+        .expect("the panel is up");
+
+    fixture.state.update(cx, |state, cx| {
+        // The application's server of the same id is another server.
+        state.apply_mcp_auth_state(None, "docs".to_string(), McpAuthStatus::SignedIn, cx);
+        // A sign-out of the same server is not the flow's end.
+        state.apply_mcp_auth_state(
+            Some(project),
+            "docs".to_string(),
+            McpAuthStatus::Missing,
+            cx,
+        );
+        state.apply_mcp_sign_in_failed(McpSignInId::generate(), "other".to_string(), cx);
+        let settings = &state.workbench.settings;
+        assert!(settings.mcp_signin.is_some(), "the panel stays up");
+        assert_eq!(settings.mcp_auth.len(), 2, "keyed by layer and id");
+
+        state.apply_mcp_sign_in_failed(flow, "refused".to_string(), cx);
+        let signin = state.workbench.settings.mcp_signin.as_ref().expect("still up");
+        assert_eq!(signin.error.as_deref(), Some("refused"));
+
+        // The grant of the panel's own server and layer ends it, a failed flow included.
+        state.apply_mcp_auth_state(
+            Some(project),
+            "docs".to_string(),
+            McpAuthStatus::SignedIn,
+            cx,
+        );
+        assert!(state.workbench.settings.mcp_signin.is_none());
+    });
+}

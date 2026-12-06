@@ -87,7 +87,9 @@ fn print_usage() {
     println!(
         "    am skill     <ls|link|add-dir|rm-dir|rm|sources|search|install> …  manage skills"
     );
-    println!("    am mcp       <ls|add|import|rm|search> …                manage MCP servers");
+    println!(
+        "    am mcp       <ls|add|import|rm|search|login|logout|status|bridge> …  manage MCP servers"
+    );
     println!("    am help | am --version");
     println!();
     println!("KNOWN HARNESSES:");

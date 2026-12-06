@@ -16,10 +16,12 @@
 //! [`AgentFacts`], never in it, because the facts are handed to every tool and a tool's answer is
 //! text. The URL says who is calling. The token proves it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, RwLock};
 
 use kubiq_proto::ids::TaskId;
+
+use super::proxy::{ProxyTarget, Upstream};
 
 /// Everything the built-in servers can say about one running agent.
 ///
@@ -86,11 +88,22 @@ pub struct Registry(Arc<RwLock<Table>>);
 
 /// The facts by key, and the bearer token by key. Two maps, because a run is composed — and its
 /// token written into the harness's configuration — before a pane's facts are known.
+///
+/// The proxy route (`D248`) adds four things: the upstream of each `(key, server)` pair, written
+/// when the run is composed, the legacy `POST` endpoints issued to each pair, the proxy requests
+/// in flight by budget, and the one [`ProxyTarget`] that answers the tokens.
 #[derive(Default)]
 struct Table {
     facts: HashMap<String, AgentFacts>,
     tokens: HashMap<String, String>,
+    upstreams: HashMap<String, HashMap<String, Upstream>>,
+    endpoints: HashMap<String, HashMap<String, VecDeque<String>>>,
+    streams: HashMap<String, usize>,
+    target: Option<Arc<dyn ProxyTarget>>,
 }
+
+/// How many legacy `POST` endpoints one `(key, server)` pair keeps. The oldest goes first.
+const MAX_ENDPOINTS: usize = 8;
 
 impl Registry {
     pub fn new() -> Self {
@@ -109,6 +122,84 @@ impl Registry {
         let mut table = self.write();
         table.facts.remove(key);
         table.tokens.remove(key);
+        table.upstreams.remove(key);
+        table.endpoints.remove(key);
+    }
+
+    /// Route `key`'s proxy path for `server` to `upstream` (`D248`). Written when the run is
+    /// composed, and dropped with the row by [`Self::forget`].
+    pub fn set_upstream(&self, key: &str, server: &str, upstream: Upstream) {
+        self.write()
+            .upstreams
+            .entry(key.to_string())
+            .or_default()
+            .insert(server.to_string(), upstream);
+    }
+
+    /// Where `key`'s proxy path for `server` goes, or `None` for a pair no run was composed with.
+    pub fn upstream(&self, key: &str, server: &str) -> Option<Upstream> {
+        self.read().upstreams.get(key)?.get(server).cloned()
+    }
+
+    /// Remember that the proxy route named `path` as the legacy `POST` endpoint of `key`'s
+    /// `server`. A pair keeps the last [`MAX_ENDPOINTS`].
+    pub(crate) fn issue_endpoint(&self, key: &str, server: &str, path: &str) {
+        let mut table = self.write();
+        let issued = table
+            .endpoints
+            .entry(key.to_string())
+            .or_default()
+            .entry(server.to_string())
+            .or_default();
+        if issued.iter().any(|held| held == path) {
+            return;
+        }
+        if issued.len() == MAX_ENDPOINTS {
+            issued.pop_front();
+        }
+        issued.push_back(path.to_string());
+    }
+
+    /// Whether the proxy route issued `path` as a legacy `POST` endpoint of `key`'s `server`.
+    pub(crate) fn endpoint_issued(&self, key: &str, server: &str, path: &str) -> bool {
+        self.read()
+            .endpoints
+            .get(key)
+            .and_then(|servers| servers.get(server))
+            .is_some_and(|issued| issued.iter().any(|held| held == path))
+    }
+
+    /// Set the one source of upstream tokens. Until it is set, every proxy path is a 404.
+    pub fn set_proxy_target(&self, target: Arc<dyn ProxyTarget>) {
+        self.write().target = Some(target);
+    }
+
+    /// The source of upstream tokens, when one is set.
+    pub fn proxy_target(&self) -> Option<Arc<dyn ProxyTarget>> {
+        self.read().target.clone()
+    }
+
+    /// Count one more proxy request in flight in the budget `key`, unless `limit` are already in
+    /// flight. The caller gives it back with [`Self::release_stream`].
+    pub(crate) fn claim_stream(&self, key: &str, limit: usize) -> bool {
+        let mut table = self.write();
+        let count = table.streams.entry(key.to_string()).or_default();
+        if *count >= limit {
+            return false;
+        }
+        *count += 1;
+        true
+    }
+
+    /// Give back a count taken by [`Self::claim_stream`].
+    pub(crate) fn release_stream(&self, key: &str) {
+        let mut table = self.write();
+        if let Some(count) = table.streams.get_mut(key) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                table.streams.remove(key);
+            }
+        }
     }
 
     /// The bearer token for `key`: minted on the first ask, the same one after, until

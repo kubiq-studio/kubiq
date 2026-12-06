@@ -135,6 +135,7 @@ name = "agent-manager"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "clap",
  "crossterm",
  "directories",
@@ -155,6 +156,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ureq 3.4.2",
+ "url",
  "walkdir",
  "win32job",
 ]
