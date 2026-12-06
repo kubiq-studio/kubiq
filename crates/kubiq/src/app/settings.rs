@@ -2372,8 +2372,8 @@ impl AppState {
     /// Record what the host said about one server's sign-in. It ends the panel's flow for that
     /// server: `Failed` keeps the panel up with the reason, anything else closes it.
     ///
-    /// A change to `Expired` or `Failed` that no panel flow caused is a running agent's grant that
-    /// stopped working, and raises one notification naming the server.
+    /// A running agent's grant that stops working is the host's to announce: it raises one
+    /// notification (`D248`), so this raises none.
     pub fn apply_mcp_auth_state(
         &mut self,
         server: String,
@@ -2395,21 +2395,7 @@ impl AppState {
                 _ => settings.mcp_signin = None,
             }
         }
-        let changed = settings.mcp_auth.get(&server) != Some(&state);
-        let text = match &state {
-            McpAuthStatus::Expired => Some(format!(
-                "MCP server {server}: the sign-in expired. Sign in again in the MCP servers settings."
-            )),
-            McpAuthStatus::Failed(reason) => Some(format!("MCP server {server}: {reason}")),
-            _ => None,
-        };
         settings.mcp_auth.insert(server, state);
-        if let Some(text) = text
-            && changed
-            && !own_flow
-        {
-            self.raise_notification(NotificationRequest::new(Level::Warning, Family::Agents, text));
-        }
         cx.notify();
     }
 
