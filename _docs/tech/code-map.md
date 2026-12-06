@@ -749,6 +749,7 @@ the documents in its row.
 | `crates/agent-manager/src/main.rs` | [`agent-manager.md`](./agent-manager.md) |
 | `crates/agent-manager/src/mcp/oauth/bridge.rs` | [`agent-manager.md`](./agent-manager.md) |
 | `crates/agent-manager/src/mcp/oauth/mod.rs` | [`agent-manager.md`](./agent-manager.md) |
+| `crates/agent-manager/src/mcp/oauth/relay.rs` | [`agent-manager.md`](./agent-manager.md) |
 | `crates/agent-manager/src/overlay.rs` | [`wip/claude-auth-problem.md`](../wip/claude-auth-problem.md) |
 | `crates/agent-manager/src/policy.rs` | [`agent-manager.md`](./agent-manager.md) |
 | `crates/agent-manager/src/profile.rs` | [`agent-manager.md`](./agent-manager.md), [`wip/agent-setup.md`](../wip/agent-setup.md) |

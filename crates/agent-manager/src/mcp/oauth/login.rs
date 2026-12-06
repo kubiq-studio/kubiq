@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use url::Url;
 
-use super::discover::Discovery;
+use super::discover::{Discovery, canonical_resource};
 use super::http::{self, Reply};
 use super::{AuthError, Grant, now_ms};
 use crate::Result;
@@ -21,8 +21,9 @@ const CALLBACK_PATH: &str = "/callback";
 /// The choices of one sign-in that are not in the server's configuration.
 #[derive(Clone, Default)]
 pub struct LoginOptions {
-    /// A fixed loopback port for the redirect. Outranks the server's `oauth.callback_port`.
-    /// `None` and no configured port means a random port (RFC 8252).
+    /// A fixed loopback port for the redirect. Outranks the server's `oauth.callback_port`, but
+    /// not its `oauth.redirect_uri`. `None` and no configured port means a random port
+    /// (RFC 8252).
     pub callback_port: Option<u16>,
     /// The HTTPS URL of a client id metadata document (CIMD) that the embedder publishes. A
     /// sign-in uses it as the client id only when it is given and the authorization server
@@ -67,6 +68,10 @@ pub struct Pending {
     listener: tiny_http::Server,
     authorize_url: String,
     redirect_uri: String,
+    /// The path the redirect arrives on.
+    callback_path: String,
+    /// The canonical URL of the server this sign-in is for.
+    server_url: String,
     state: String,
     verifier: String,
     client: Client,
@@ -102,10 +107,40 @@ fn redirect_uri_for(port: u16) -> String {
     format!("http://127.0.0.1:{port}{CALLBACK_PATH}")
 }
 
-/// The port of a loopback redirect URI, when it is one.
+/// The port of a loopback redirect URI of this module's own form, when it is one.
 fn loopback_port(redirect_uri: &str) -> Option<u16> {
     let url = Url::parse(redirect_uri).ok()?;
-    (url.host_str() == Some("127.0.0.1")).then(|| url.port())?
+    (url.host_str() == Some("127.0.0.1") && url.path() == CALLBACK_PATH).then(|| url.port())?
+}
+
+/// A redirect URI registered in advance (`oauth.redirect_uri`): the URI as it is, its port and
+/// its path.
+struct FixedRedirect {
+    uri: String,
+    port: u16,
+    path: String,
+}
+
+/// Check a configured redirect URI: `http`, on `localhost` or `127.0.0.1`, so the sign-in can
+/// take the redirect on its loopback listener.
+fn fixed_redirect(uri: &str) -> Result<FixedRedirect> {
+    let url =
+        Url::parse(uri).map_err(|e| anyhow!("oauth.redirect_uri '{uri}' is not a URL: {e}"))?;
+    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1"));
+    if url.scheme() != "http" || !loopback {
+        bail!(
+            "oauth.redirect_uri '{uri}' must be an http URL on localhost or 127.0.0.1: the sign-in \
+             takes the redirect on a loopback listener"
+        );
+    }
+    let port = url
+        .port_or_known_default()
+        .ok_or_else(|| anyhow!("oauth.redirect_uri '{uri}' has no port"))?;
+    Ok(FixedRedirect {
+        uri: uri.to_string(),
+        port,
+        path: url.path().to_string(),
+    })
 }
 
 fn bind(port: u16) -> Result<tiny_http::Server> {
@@ -156,9 +191,11 @@ fn register_dynamic(endpoint: &str, redirect_uri: &str, scope: &str) -> Result<C
 /// It chooses the client in this order: the configured `oauth.client_id`, the client of
 /// [`LoginOptions::previous`] when its redirect port can be bound again, the client id metadata
 /// document of [`LoginOptions::cimd_client_id`] when it is given and the authorization server
-/// accepts one, and dynamic client registration. It
-/// binds the loopback redirect listener and builds the authorization URL with PKCE `S256`, a
-/// random `state` and the canonical `resource`.
+/// accepts one, and dynamic client registration. It binds the loopback redirect listener and
+/// builds the authorization URL with PKCE `S256`, a random `state` and the canonical `resource`.
+///
+/// A configured `oauth.redirect_uri` is sent as it is, and the listener binds its port and
+/// waits on its path. Else the redirect URI is `http://127.0.0.1:<port>/callback`.
 pub fn begin(server: &McpServer, d: &Discovery, opts: &LoginOptions) -> Result<Pending> {
     let config = server.oauth.clone().unwrap_or_default();
     let scopes = if config.scopes.is_empty() {
@@ -167,7 +204,22 @@ pub fn begin(server: &McpServer, d: &Discovery, opts: &LoginOptions) -> Result<P
         config.scopes.clone()
     };
     let scope = scopes.join(" ");
-    let port = opts.callback_port.or(config.callback_port);
+    let fixed = config
+        .redirect_uri
+        .as_deref()
+        .map(fixed_redirect)
+        .transpose()?;
+    let port = fixed
+        .as_ref()
+        .map(|f| f.port)
+        .or(opts.callback_port)
+        .or(config.callback_port);
+    let redirect_of = |listener: &tiny_http::Server| -> Result<String> {
+        match &fixed {
+            Some(f) => Ok(f.uri.clone()),
+            None => Ok(redirect_uri_for(local_port(listener)?)),
+        }
+    };
 
     let reuse = opts.previous.as_ref().filter(|g| {
         g.issuer == d.issuer
@@ -189,7 +241,11 @@ pub fn begin(server: &McpServer, d: &Discovery, opts: &LoginOptions) -> Result<P
         };
         (listener, client, secret_in_body(d))
     } else if let Some((listener, grant)) = reuse.and_then(|g| {
-        let p = loopback_port(&g.redirect_uri)?;
+        let p = match &fixed {
+            Some(f) if f.uri == g.redirect_uri => f.port,
+            Some(_) => return None,
+            None => loopback_port(&g.redirect_uri)?,
+        };
         if port.is_some_and(|want| want != p) {
             return None;
         }
@@ -205,7 +261,7 @@ pub fn begin(server: &McpServer, d: &Discovery, opts: &LoginOptions) -> Result<P
         (listener, Client { id, secret: None }, false)
     } else if let Some(endpoint) = &d.registration_endpoint {
         let listener = bind(port.unwrap_or(0))?;
-        let redirect = redirect_uri_for(local_port(&listener)?);
+        let redirect = redirect_of(&listener)?;
         let client = register_dynamic(endpoint, &redirect, &scope)?;
         (listener, client, secret_in_body(d))
     } else {
@@ -222,7 +278,10 @@ pub fn begin(server: &McpServer, d: &Discovery, opts: &LoginOptions) -> Result<P
         );
     };
 
-    let redirect_uri = redirect_uri_for(local_port(&listener)?);
+    let redirect_uri = redirect_of(&listener)?;
+    let callback_path = fixed
+        .as_ref()
+        .map_or_else(|| CALLBACK_PATH.to_string(), |f| f.path.clone());
     let verifier = random_token(32)?;
     let state = random_token(16)?;
     let mut url = Url::parse(&d.authorization_endpoint)
@@ -244,6 +303,8 @@ pub fn begin(server: &McpServer, d: &Discovery, opts: &LoginOptions) -> Result<P
         listener,
         authorize_url: url.to_string(),
         redirect_uri,
+        callback_path,
+        server_url: canonical_resource(&d.server_url)?,
         state,
         verifier,
         client,
@@ -269,8 +330,8 @@ fn secret_in_body(d: &Discovery) -> bool {
     m.iter().any(|x| x == "client_secret_post") && !m.iter().any(|x| x == "client_secret_basic")
 }
 
-/// The `code` of a redirect URL (or its query alone), after the `state` check.
-fn code_from_redirect(query: &str, state: &str) -> Result<String> {
+/// The `code`, `state` and `error` of a redirect URL (or of its query alone).
+fn redirect_params(query: &str) -> (Option<String>, Option<String>, Option<String>) {
     let query = query.trim();
     let query = query
         .split_once('?')
@@ -289,11 +350,23 @@ fn code_from_redirect(query: &str, state: &str) -> Result<String> {
             _ => {}
         }
     }
-    if let Some(error) = error {
-        bail!("the authorization server refused the sign-in: {error}");
-    }
+    (code, got_state, error)
+}
+
+/// Whether a redirect URL (or its query alone) carries the `state` of this sign-in.
+fn state_matches(query: &str, state: &str) -> bool {
+    redirect_params(query).1.as_deref() == Some(state)
+}
+
+/// The `code` of a redirect URL (or its query alone). The `state` is checked first: a redirect
+/// with another state, an `error` included, does not belong to this sign-in.
+fn code_from_redirect(query: &str, state: &str) -> Result<String> {
+    let (code, got_state, error) = redirect_params(query);
     if got_state.as_deref() != Some(state) {
         bail!("the redirect does not belong to this sign-in (the state does not match)");
+    }
+    if let Some(error) = error {
+        bail!("the authorization server refused the sign-in: {error}");
     }
     code.ok_or_else(|| anyhow!("the redirect has no authorization code"))
 }
@@ -338,8 +411,14 @@ impl Pending {
             };
             let target = request.url().to_string();
             let (path, query) = target.split_once('?').unwrap_or((&target, ""));
-            if path != CALLBACK_PATH {
+            if path != self.callback_path {
                 let _ = request.respond(tiny_http::Response::empty(404));
+                continue;
+            }
+            // A request with another state is stray, an `error` included: any local page can
+            // send one, and it must not end the sign-in.
+            if !state_matches(query, &self.state) {
+                let _ = request.respond(html(FAILED_PAGE, 400));
                 continue;
             }
             match code_from_redirect(query, &self.state) {
@@ -353,14 +432,9 @@ impl Pending {
                     let _ = request.respond(html(page, 200));
                     return grant;
                 }
-                // A redirect with an error from the server ends the sign-in. A stray request
-                // with a wrong state does not.
-                Err(e) if query.contains("error=") => {
+                Err(e) => {
                     let _ = request.respond(html(FAILED_PAGE, 400));
                     return Err(e);
-                }
-                Err(_) => {
-                    let _ = request.respond(html(FAILED_PAGE, 400));
                 }
             }
         }
@@ -383,6 +457,7 @@ impl Pending {
         ];
         let base = Grant {
             resource: self.resource.clone(),
+            server_url: Some(self.server_url.clone()),
             issuer: self.issuer.clone(),
             token_endpoint: self.token_endpoint.clone(),
             client_id: self.client.id.clone(),
@@ -440,9 +515,14 @@ fn token_reply(reply: &Reply, mut base: Grant) -> Result<Grant, AuthError> {
         {
             let why = format!("{error} {description}").trim().to_string();
             return Err(match error.as_str() {
+                // Each of these is final for this grant: sending the same request again gives
+                // the same answer, so only a new sign-in helps.
                 "invalid_grant"
                 | "invalid_client"
+                | "invalid_request"
+                | "invalid_target"
                 | "unauthorized_client"
+                | "unsupported_grant_type"
                 | "invalid_scope"
                 | "insufficient_scope"
                 | "access_denied" => AuthError::ReauthRequired(why),
@@ -477,12 +557,28 @@ fn token_reply(reply: &Reply, mut base: Grant) -> Result<Grant, AuthError> {
     }
     base.expires_at_ms = v
         .get("expires_in")
-        .and_then(|e| e.as_i64().or_else(|| e.as_str()?.parse().ok()))
+        .and_then(expires_in_secs)
         .map(|secs| now_ms().saturating_add(secs.saturating_mul(1000)));
     if let Some(scope) = v.get("scope").and_then(Value::as_str) {
         base.scope = Some(scope.to_string());
     }
     Ok(base)
+}
+
+/// The `expires_in` of a token answer in whole seconds: a number, a decimal number or a string
+/// that holds one. Servers send all three.
+fn expires_in_secs(value: &Value) -> Option<i64> {
+    let secs = match value {
+        Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64))?,
+        Value::String(s) => {
+            let s = s.trim();
+            s.parse::<i64>()
+                .ok()
+                .or_else(|| s.parse::<f64>().ok().map(|f| f as i64))?
+        }
+        _ => return None,
+    };
+    (secs >= 0).then_some(secs)
 }
 
 /// Refresh `grant` at its token endpoint.
@@ -535,6 +631,101 @@ mod tests {
         assert!(code_from_redirect("code=abc&state=other", "s1").is_err());
         let e = code_from_redirect("error=access_denied&state=s1", "s1").unwrap_err();
         assert!(e.to_string().contains("access_denied"), "{e}");
+    }
+
+    #[test]
+    fn the_state_is_checked_before_the_error() {
+        // A local page can send an error with no state: it is stray, not a refusal.
+        let e = code_from_redirect("error=access_denied", "s1").unwrap_err();
+        assert!(e.to_string().contains("state"), "{e}");
+        assert!(!state_matches("error=access_denied&state=x", "s1"));
+        assert!(state_matches(
+            "http://127.0.0.1:1/cb?error=e&state=s1",
+            "s1"
+        ));
+    }
+
+    #[test]
+    fn a_stray_error_does_not_end_the_loopback_wait() {
+        let pending = Pending {
+            listener: bind(0).unwrap(),
+            authorize_url: String::new(),
+            redirect_uri: String::new(),
+            callback_path: CALLBACK_PATH.into(),
+            server_url: "https://mcp.example".into(),
+            state: "s1".into(),
+            verifier: "v".into(),
+            client: Client {
+                id: "c".into(),
+                secret: None,
+            },
+            secret_in_body: false,
+            resource: "https://mcp.example".into(),
+            issuer: "https://as.example".into(),
+            token_endpoint: "http://127.0.0.1:9/token".into(),
+        };
+        let base = format!(
+            "http://127.0.0.1:{}",
+            local_port(&pending.listener).unwrap()
+        );
+        let browser = std::thread::spawn(move || {
+            let stray = ureq::get(&format!("{base}/callback?error=access_denied")).call();
+            let real = ureq::get(&format!("{base}/callback?error=access_denied&state=s1")).call();
+            (stray.is_err(), real.is_err())
+        });
+        let e = pending
+            .wait(Duration::from_secs(10), &|| false)
+            .unwrap_err();
+        // The wait ended on the redirect with the right state, not on the stray one.
+        assert!(e.to_string().contains("refused the sign-in"), "{e}");
+        browser.join().unwrap();
+    }
+
+    #[test]
+    fn a_configured_redirect_uri_must_be_loopback_http() {
+        let f = fixed_redirect("http://localhost:8123/oauth/cb").unwrap();
+        assert_eq!((f.port, f.path.as_str()), (8123, "/oauth/cb"));
+        assert_eq!(fixed_redirect("http://127.0.0.1/cb").unwrap().port, 80);
+        assert!(fixed_redirect("https://localhost:8123/cb").is_err());
+        assert!(fixed_redirect("http://example.com:8123/cb").is_err());
+    }
+
+    #[test]
+    fn expires_in_is_read_as_a_number_a_decimal_or_a_string() {
+        assert_eq!(expires_in_secs(&json!(3600)), Some(3600));
+        assert_eq!(expires_in_secs(&json!(3599.9)), Some(3599));
+        assert_eq!(expires_in_secs(&json!("3600")), Some(3600));
+        assert_eq!(expires_in_secs(&json!(" 60.5 ")), Some(60));
+        assert_eq!(expires_in_secs(&json!(-1)), None);
+        assert_eq!(expires_in_secs(&json!(null)), None);
+    }
+
+    #[test]
+    fn a_final_refusal_of_a_refresh_needs_a_new_sign_in() {
+        let base = super::super::tests::grant("r");
+        for error in ["invalid_target", "invalid_request", "unauthorized_client"] {
+            let reply = Reply {
+                status: 400,
+                www_authenticate: None,
+                body: json!({ "error": error }).to_string(),
+            };
+            assert!(
+                matches!(
+                    token_reply(&reply, base.clone()),
+                    Err(AuthError::ReauthRequired(_))
+                ),
+                "{error}"
+            );
+        }
+        let reply = Reply {
+            status: 400,
+            www_authenticate: None,
+            body: r#"{"error":"temporarily_unavailable"}"#.into(),
+        };
+        assert!(matches!(
+            token_reply(&reply, base),
+            Err(AuthError::Transient(_))
+        ));
     }
 
     #[test]

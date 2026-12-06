@@ -123,6 +123,13 @@ pub struct McpOAuth {
     /// A fixed loopback port for the redirect. `None` means a random port.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callback_port: Option<u16>,
+
+    /// The exact redirect URI registered in advance with the authorization server, for example
+    /// `http://localhost:8123/oauth/callback`. Its host must be `localhost` or `127.0.0.1`. The
+    /// sign-in sends it as it is, and listens on `127.0.0.1` on its port for its path. It
+    /// outranks `callback_port`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirect_uri: Option<String>,
 }
 
 impl std::fmt::Debug for McpServer {

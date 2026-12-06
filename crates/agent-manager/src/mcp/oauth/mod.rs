@@ -23,6 +23,7 @@ pub mod bridge;
 mod discover;
 mod http;
 mod login;
+pub mod relay;
 mod store;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -45,6 +46,11 @@ pub const DEFAULT_SKEW: Duration = Duration::from_secs(60);
 pub struct Grant {
     /// The canonical resource of the MCP server. The store key comes from it.
     pub resource: String,
+    /// The canonical URL of the MCP server the sign-in was for. Two servers on one origin can
+    /// share a resource, so a lookup by URL ([`find_grant`]) must match this exactly. `None` in a
+    /// grant stored before the field existed: it then serves only the URL equal to `resource`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_url: Option<String>,
     /// The issuer of the authorization server.
     pub issuer: String,
     /// The token endpoint of the authorization server.
@@ -78,6 +84,7 @@ impl std::fmt::Debug for Grant {
         let hidden = |set: bool| if set { "<redacted>" } else { "<none>" };
         f.debug_struct("Grant")
             .field("resource", &self.resource)
+            .field("server_url", &self.server_url)
             .field("issuer", &self.issuer)
             .field("token_endpoint", &self.token_endpoint)
             .field("client_id", &self.client_id)
@@ -92,6 +99,19 @@ impl std::fmt::Debug for Grant {
 }
 
 impl Grant {
+    /// Whether this grant was issued for the MCP server at `server_url`: its own
+    /// [`Grant::server_url`] is the same canonical URL, or, in a grant that does not name one,
+    /// its resource is.
+    pub fn serves(&self, server_url: &str) -> bool {
+        let Ok(wanted) = canonical_resource(server_url) else {
+            return false;
+        };
+        match &self.server_url {
+            Some(own) => canonical_resource(own).is_ok_and(|own| own == wanted),
+            None => self.resource == wanted,
+        }
+    }
+
     /// Whether the access token expires within `skew` of `now_ms`. A grant with no expiry never
     /// does.
     pub fn expires_within(&self, now_ms: i64, skew: Duration) -> bool {
@@ -185,7 +205,8 @@ pub fn refresh_rejected(
 /// first: the canonical URL, then each shorter path down to the origin.
 ///
 /// The protected-resource metadata names the canonical resource, and it can be a prefix of the
-/// configured URL. This list lets a caller find a grant with no network request.
+/// configured URL. This list lets a caller find a grant with no network request. A grant found
+/// under one of them serves `server_url` only when [`Grant::serves`] says so.
 pub fn resource_candidates(server_url: &str) -> Vec<String> {
     let Ok(mut current) = canonical_resource(server_url) else {
         return Vec::new();
@@ -205,10 +226,13 @@ pub fn resource_candidates(server_url: &str) -> Vec<String> {
 }
 
 /// The grant stored for the MCP server at `server_url`, found with [`resource_candidates`] and
-/// no network request.
+/// no network request. A grant of another server on the same origin is never returned: the
+/// grant must [`Grant::serves`] `server_url`.
 pub fn find_grant(store: &dyn GrantStore, server_url: &str) -> crate::Result<Option<Grant>> {
     for resource in resource_candidates(server_url) {
-        if let Some(grant) = store.load(&resource)? {
+        if let Some(grant) = store.load(&resource)?
+            && grant.serves(server_url)
+        {
             return Ok(Some(grant));
         }
     }
@@ -230,6 +254,7 @@ mod tests {
     pub(super) fn grant(resource: &str) -> Grant {
         Grant {
             resource: resource.to_string(),
+            server_url: Some(resource.to_string()),
             issuer: "https://as.example".into(),
             token_endpoint: "https://as.example/token".into(),
             client_id: "c".into(),
@@ -258,6 +283,42 @@ mod tests {
             ["https://h.example"]
         );
         assert!(resource_candidates("not a url").is_empty());
+    }
+
+    #[test]
+    fn a_grant_serves_only_its_own_server_url() {
+        let mut g = grant("https://h.example");
+        g.server_url = Some("https://h.example/a/mcp".into());
+        assert!(g.serves("https://H.example/a/mcp/"));
+        assert!(!g.serves("https://h.example/b/mcp"));
+        assert!(!g.serves("https://h.example"));
+        // A grant stored before `server_url` existed serves the URL of its resource only.
+        g.server_url = None;
+        assert!(g.serves("https://h.example/"));
+        assert!(!g.serves("https://h.example/a/mcp"));
+    }
+
+    #[test]
+    fn find_grant_never_returns_the_grant_of_another_server_on_the_origin() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = SecretGrantStore::new(
+            Box::new(crate::credentials::MemorySecretStore::new()),
+            dir.path(),
+        );
+        // The resource is the origin, shared by two servers. Only `a` signed in.
+        let mut g = grant("https://h.example");
+        g.server_url = Some("https://h.example/a/mcp".into());
+        store.save(&g).unwrap();
+        assert!(
+            find_grant(&store, "https://h.example/a/mcp")
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            find_grant(&store, "https://h.example/b/mcp")
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

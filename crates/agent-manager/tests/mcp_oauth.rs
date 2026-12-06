@@ -224,3 +224,106 @@ fn no_grant_and_a_refused_refresh_are_told_apart() {
         Err(oauth::AuthError::NoGrant)
     ));
 }
+
+/// A resource server and an authorization server whose metadata `as_metadata` gives, for
+/// discovery alone. Returns the base URL.
+fn discovery_mock(as_metadata: impl Fn(&str) -> Value + Send + 'static) -> String {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let base = format!(
+        "http://127.0.0.1:{}",
+        server.server_addr().to_ip().unwrap().port()
+    );
+    let b = base.clone();
+    std::thread::spawn(move || {
+        for request in server.incoming_requests() {
+            let response = match request.url() {
+                "/.well-known/oauth-protected-resource/mcp" => json_response(
+                    200,
+                    &json!({"resource": format!("{b}/mcp"), "authorization_servers": [format!("{b}/as")]}),
+                ),
+                "/.well-known/oauth-authorization-server/as" => {
+                    json_response(200, &as_metadata(&b))
+                }
+                _ => json_response(404, &json!({})),
+            };
+            let _ = request.respond(response);
+        }
+    });
+    base
+}
+
+fn as_metadata(b: &str) -> Value {
+    json!({
+        "issuer": format!("{b}/as"),
+        "authorization_endpoint": format!("{b}/as/authorize"),
+        "token_endpoint": format!("{b}/as/token"),
+        "code_challenge_methods_supported": ["S256"],
+    })
+}
+
+#[test]
+fn a_network_error_on_one_metadata_url_falls_through_to_the_next() {
+    let base = discovery_mock(as_metadata);
+    // The challenge names metadata on a port where nothing listens: the path-aware URL of the
+    // server answers next.
+    let challenge = r#"Bearer resource_metadata="http://127.0.0.1:9/prm""#;
+    let d = discover(&format!("{base}/mcp"), Some(challenge)).unwrap();
+    assert_eq!(d.resource, format!("{base}/mcp"));
+    assert_eq!(d.token_endpoint, format!("{base}/as/token"));
+}
+
+#[test]
+fn metadata_that_does_not_name_s256_is_refused() {
+    let base = discovery_mock(|b| {
+        let mut v = as_metadata(b);
+        v.as_object_mut()
+            .unwrap()
+            .remove("code_challenge_methods_supported");
+        v
+    });
+    let e = discover(&format!("{base}/mcp"), Some("Bearer")).unwrap_err();
+    assert!(e.to_string().contains("S256"), "{e}");
+}
+
+#[test]
+fn an_endpoint_that_is_not_https_is_refused() {
+    let base = discovery_mock(|b| {
+        let mut v = as_metadata(b);
+        v["token_endpoint"] = json!("http://as.example/token");
+        v
+    });
+    let e = discover(&format!("{base}/mcp"), Some("Bearer")).unwrap_err();
+    assert!(e.to_string().contains("not an https URL"), "{e}");
+}
+
+#[test]
+fn a_sign_in_keeps_the_server_url_in_the_grant() {
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let base = mock(seen.clone());
+    let server = McpServer {
+        id: "mock".into(),
+        transport: McpTransport::Http,
+        command: None,
+        args: vec![],
+        env: Default::default(),
+        url: Some(format!("{base}/mcp/")),
+        headers: Default::default(),
+        oauth: None,
+    };
+    let d = discover(server.url.as_deref().unwrap(), None).unwrap();
+    let pending = oauth::begin(&server, &d, &LoginOptions::default()).unwrap();
+    let q = query(pending.authorize_url());
+    seen.lock().unwrap().challenge = Some(q["code_challenge"].clone());
+    let redirect = format!(
+        "{}?code=the-code&state={}",
+        pending.redirect_uri(),
+        q["state"]
+    );
+    let grant = pending.finish_with_redirect(&redirect).unwrap();
+    assert_eq!(
+        grant.server_url.as_deref(),
+        Some(format!("{base}/mcp").as_str())
+    );
+    assert!(grant.serves(&format!("{base}/mcp")));
+    assert!(!grant.serves(&format!("{base}/other")));
+}

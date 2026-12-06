@@ -157,6 +157,43 @@ pub(super) fn as_candidates(issuer: &Url) -> Vec<String> {
     ]
 }
 
+/// Whether the host of `url` is a loopback host: `localhost`, `127.0.0.1` or `::1`.
+fn is_loopback(url: &Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
+/// Refuse an authorization server URL that is not `https`. A loopback `http` URL is accepted:
+/// the traffic does not leave the machine (a local or test server).
+fn require_https(what: &str, value: &str) -> Result<()> {
+    let url = Url::parse(value).map_err(|e| anyhow!("the {what} '{value}' is not a URL: {e}"))?;
+    if url.scheme() == "https" || (url.scheme() == "http" && is_loopback(&url)) {
+        return Ok(());
+    }
+    bail!("the {what} '{value}' is not an https URL")
+}
+
+/// GET the first of `urls` that answers with a JSON object. A network error on one URL does not
+/// stop the walk: the next one is tried, and the last error is told when none answers.
+fn first_json(urls: &[String]) -> Result<Option<Value>> {
+    let mut last_error = None;
+    for url in urls {
+        match http::get_json(url) {
+            Ok(Some(found)) => return Ok(Some(found)),
+            Ok(None) => {}
+            Err(e) => last_error = Some(e),
+        }
+    }
+    match last_error {
+        Some(e) => Err(e),
+        None => Ok(None),
+    }
+}
+
 fn same_issuer(a: &str, b: &str) -> bool {
     a.trim_end_matches('/') == b.trim_end_matches('/')
 }
@@ -183,7 +220,8 @@ fn text(v: &Value, key: &str) -> Option<String> {
 /// specification of 2025-11-25: the `resource_metadata` of the challenge, else the path-aware
 /// and then the root protected-resource metadata; then the authorization server metadata, OAuth
 /// first and OpenID second. The `issuer` of the metadata must equal the authorization server
-/// URL, and the server must accept PKCE `S256`.
+/// URL, and the server must name PKCE `S256` in `code_challenge_methods_supported`. The issuer
+/// and every endpoint must be `https`, or `http` on a loopback host.
 pub fn discover(server_url: &str, www_authenticate: Option<&str>) -> Result<Discovery> {
     let server = Url::parse(server_url).map_err(|e| anyhow!("'{server_url}' is not a URL: {e}"))?;
     let header = match www_authenticate {
@@ -200,14 +238,7 @@ pub fn discover(server_url: &str, www_authenticate: Option<&str>) -> Result<Disc
         candidates.push(url.clone());
     }
     candidates.extend(prm_candidates(&server));
-    let mut prm = None;
-    for url in &candidates {
-        if let Some(found) = http::get_json(url)? {
-            prm = Some(found);
-            break;
-        }
-    }
-    let prm = prm.ok_or_else(|| {
+    let prm = first_json(&candidates)?.ok_or_else(|| {
         anyhow!("the MCP server {server_url} publishes no OAuth protected-resource metadata")
     })?;
 
@@ -229,16 +260,10 @@ pub fn discover(server_url: &str, www_authenticate: Option<&str>) -> Result<Disc
         .into_iter()
         .next()
         .ok_or_else(|| anyhow!("the MCP server {server_url} names no authorization server"))?;
+    require_https("authorization server", &issuer)?;
     let issuer_url = Url::parse(&issuer).map_err(|e| anyhow!("'{issuer}' is not a URL: {e}"))?;
 
-    let mut metadata = None;
-    for url in as_candidates(&issuer_url) {
-        if let Some(found) = http::get_json(&url)? {
-            metadata = Some(found);
-            break;
-        }
-    }
-    let metadata = metadata
+    let metadata = first_json(&as_candidates(&issuer_url))?
         .ok_or_else(|| anyhow!("the authorization server {issuer} publishes no metadata"))?;
     match text(&metadata, "issuer") {
         Some(named) if same_issuer(&named, &issuer) => {}
@@ -247,15 +272,26 @@ pub fn discover(server_url: &str, www_authenticate: Option<&str>) -> Result<Disc
         }
         None => bail!("the authorization server metadata of {issuer} names no issuer"),
     }
+    // MCP 2025-11-25: a client must refuse to go on when the metadata does not name S256, and
+    // also when it names no methods at all.
     let methods = strings(metadata.get("code_challenge_methods_supported"));
-    if !methods.is_empty() && !methods.iter().any(|m| m == "S256") {
-        bail!("the authorization server {issuer} does not accept PKCE S256");
+    if !methods.iter().any(|m| m == "S256") {
+        bail!(
+            "the authorization server {issuer} does not say that it accepts PKCE S256 \
+             (code_challenge_methods_supported)"
+        );
     }
     let authorization_endpoint = text(&metadata, "authorization_endpoint").ok_or_else(|| {
         anyhow!("the authorization server {issuer} names no authorization endpoint")
     })?;
+    require_https("authorization endpoint", &authorization_endpoint)?;
     let token_endpoint = text(&metadata, "token_endpoint")
         .ok_or_else(|| anyhow!("the authorization server {issuer} names no token endpoint"))?;
+    require_https("token endpoint", &token_endpoint)?;
+    let registration_endpoint = text(&metadata, "registration_endpoint");
+    if let Some(endpoint) = &registration_endpoint {
+        require_https("registration endpoint", endpoint)?;
+    }
 
     let scopes = match &challenge.scope {
         Some(scope) => scope.split_whitespace().map(str::to_string).collect(),
@@ -267,7 +303,7 @@ pub fn discover(server_url: &str, www_authenticate: Option<&str>) -> Result<Disc
         issuer,
         authorization_endpoint,
         token_endpoint,
-        registration_endpoint: text(&metadata, "registration_endpoint"),
+        registration_endpoint,
         cimd_supported: metadata
             .get("client_id_metadata_document_supported")
             .and_then(Value::as_bool)
@@ -298,6 +334,17 @@ mod tests {
             parse_www_authenticate("Basic realm=\"x\""),
             Challenge::default()
         );
+    }
+
+    #[test]
+    fn the_authorization_server_must_be_https_unless_loopback() {
+        assert!(require_https("x", "https://as.example/t").is_ok());
+        assert!(require_https("x", "http://127.0.0.1:8080/as").is_ok());
+        assert!(require_https("x", "http://localhost/as").is_ok());
+        assert!(require_https("x", "http://[::1]:9/as").is_ok());
+        let e = require_https("token endpoint", "http://as.example/token").unwrap_err();
+        assert!(e.to_string().contains("not an https URL"), "{e}");
+        assert!(require_https("x", "ftp://127.0.0.1/as").is_err());
     }
 
     #[test]

@@ -311,11 +311,22 @@ FS impl: `session::FsSessionStore`/`FsSessionRecorder`, writing
   authorization server accepts it, else dynamic registration. The crate
   publishes no such document of its own. `refresh_rejected(store, resource,
   token)` refreshes after a 401, whatever the expiry, unless another process
-  already replaced `token`. `bridge::run(server, store, stdin, stdout)` is the
-  stdio relay of `am mcp bridge`: it returns at stdin EOF, and answers a
-  request it cannot deliver with `bridge::NEEDS_SIGN_IN` (`-32001`) or
-  `bridge::UPSTREAM_FAILED` (`-32000`).
-- **`provision`** puts `127.0.0.1`, `localhost` and `::1` in `NO_PROXY` and
+  already replaced `token`. A `Grant` names the server URL it was issued for
+  (`server_url`), and `find_grant(store, url)` returns only a grant that
+  `serves(url)`: a grant of another server on the same origin never matches.
+  `McpOAuth::redirect_uri` is a redirect URI registered in advance, on
+  `localhost` or `127.0.0.1`, which `begin` sends as it is.
+  `bridge::run(server, store, input, output)` is the bridge of `am mcp
+  bridge`: it returns at the end of input, and answers a request it cannot
+  deliver with `bridge::NEEDS_SIGN_IN` (`-32001`) or `bridge::UPSTREAM_FAILED`
+  (`-32000`). Each request runs on its own thread, an expired session starts
+  again, and an SSE stream that ends early is resumed with `Last-Event-ID`.
+  `relay::RelayHost::start(servers, store)` runs that bridge for each loopback
+  TCP connection that presents its token (`port()`, `token()`), in the
+  process that holds the store. `relay::relay(port, server_id, token, input,
+  output)` is the other end, for a child that must not hold a grant, such as
+  a confined run: it copies bytes and makes no HTTP request.
+- **`provision`** puts `127.0.0.1`, `localhost`, `::1` and `[::1]` in `NO_PROXY` and
   `no_proxy` of every launch it returns, after the entries already there
   (`Launch::bypass_proxy_for_loopback`). A confined launch gets the same value,
   because the policy takes the launch environment as given.

@@ -6111,22 +6111,52 @@ A remote MCP server that needs OAuth is signed in to once, by `agent_manager::mc
 `resource_metadata` of the 401 challenge, else the path-aware and then the root protected-resource
 metadata, then the authorization server metadata, OAuth before OpenID. The canonical `resource` of
 that metadata is the RFC 8707 `resource` and the store key, never the URL the user typed. The
-`issuer` must match and PKCE `S256` is required. The client is the configured `oauth.client_id`
+`issuer` must match. The metadata must name PKCE `S256` in `code_challenge_methods_supported`: a list
+that does not, or no list, is refused. The issuer and the authorization, token and registration
+endpoints must be `https`, or `http` on a loopback host. A network error on one metadata URL does
+not stop discovery: the next URL is tried. The client is the configured `oauth.client_id`
 (its secret comes from `am mcp login --client-secret-stdin` and is kept in the grant), else a client
 id metadata document only when the caller gives its URL (`LoginOptions::cimd_client_id`, `am mcp
 login --client-metadata-url`), else dynamic registration. It is stored with its exact redirect URI
-so a new sign-in uses it again. The `Grant` goes to a `GrantStore`.
+so a new sign-in uses it again. A configured `oauth.redirect_uri` (registered in advance, on
+`localhost` or `127.0.0.1`) is sent as it is, and the loopback listener takes its port and path. The
+redirect's `state` is checked before its `error`, so a page that sends an error with no state cannot
+end a sign-in. The `Grant` goes to a `GrantStore`. It names the canonical URL of the server it was
+issued for (`Grant::server_url`), and `find_grant` returns a grant only for that exact URL: two
+servers on one origin can share a resource, and one must never use the grant of the other. A
+refusal of a refresh that cannot change on a retry (`invalid_grant`, `invalid_request`,
+`invalid_target`, `unauthorized_client` and the like) needs a new sign-in, and `expires_in` is read
+as an integer, a decimal or a string.
 `SecretGrantStore` keeps it in the credentials store under the harness id `mcp`, named by the
 SHA-256 of the resource, with a lock file per grant, and refuses the plain-text engines unless the
 caller opts in. `fresh_token` refreshes under that lock before expiry, not after a 401. Every
-request has redirects off and a timeout, and no token reaches a log line or a `Debug` output. In the
-standalone tool, a harness reaches a signed-in server through `am mcp bridge <id>`, a stdio server
-that adds the token (`mcp::oauth::bridge`). `am` rewrites each remote server with an `oauth` block
-or a stored grant into that bridge before it provisions, from the local store and with no network
-request. The bridge refreshes once after a 401, and answers a request that needs a sign-in with the
-JSON-RPC error `-32001`, so a harness never waits on it. Every harness launch has the loopback
-addresses in `NO_PROXY` and `no_proxy`. An embedder may hold the grant itself and proxy instead
-(`D248`). No live run against a real OAuth MCP server is verified yet (`G491`).
+request has redirects off and a timeout, and no token reaches a log line or a `Debug` output.
+
+The bridge (`mcp::oauth::bridge`) adds the token to each message of a stdio MCP client and sends it
+to the server. It refreshes once after a 401, and answers a request that needs a sign-in with the
+JSON-RPC error `-32001`, so a harness never waits on it. `initialize` and
+`notifications/initialized` go in order. Each other request goes on its own thread, so a slow tool
+call never holds back a cancellation, a ping or a reply to a server request. On a 404 for its
+session, the bridge sends the kept `initialize` and `notifications/initialized` again, keeps their
+answers from the harness, and sends the message again. A request stream that ends before its answer
+is resumed with `Last-Event-ID` when its events had ids. The GET stream is opened again with a
+backoff, and an event with no data is not written. The `am` log goes to stderr, because stdout
+carries the JSON-RPC.
+
+In the standalone tool, the `am` that launches a run stays its parent, and it hosts the bridge for
+the run: `mcp::oauth::relay::RelayHost` listens on a random loopback port and runs the bridge for
+each connection that presents its random token. `am` rewrites each remote server with an `oauth`
+block or a stored grant into the stdio server `am mcp relay <id> --port <port>` before it provisions,
+from the local store and with no network request. The token goes in the server's own environment
+(`AM_MCP_RELAY_TOKEN`). The relay holds no grant, opens no store and sends no HTTP request: it
+copies bytes between stdio and the host. So a confined run never gets a refresh token or the
+credentials store, and the policy only grants read and execute on the `am` executable. One path
+serves confined and unconfined runs. `am mcp bridge <id>` still runs the bridge in one process,
+for a client that `am` does not launch, with the URL in `AM_MCP_BRIDGE_URL` and never in argv. Every
+harness launch has the loopback addresses in `NO_PROXY` and `no_proxy`, `[::1]` included, and a
+name in `env_remove` drops only the inherited value of that variable. An embedder may hold the grant
+itself and proxy instead (`D248`). No live run against a real OAuth MCP server is verified yet
+(`G491`).
 
 **Why:** each harness has its own MCP OAuth, or none. Each keeps its own tokens in its own files,
 and some write per-run URLs into a shared home. One grant in one store, refreshed in one place,
@@ -6138,7 +6168,11 @@ servers. A grant in the default `files` engine is refused, so the user must choo
 or opt in to plain text. The crate publishes no client id metadata document, so an authorization
 server that offers only CIMD needs a configured client or a URL the user publishes. A harness gets the
 token only through the bridge or a proxy, so a server that is not rewritten to one still asks the
-harness to sign in.
+harness to sign in. A grant stored before `server_url` existed serves only the URL equal to its
+resource, so such a sign-in can need to be made again. The relay token and port are written into
+the harness's MCP configuration, which is a shared home for grok and Copilot. They are worth
+nothing after the run, because the host lives only as long as the `am` process. A run that the
+`am` process does not stay parent of cannot use the relay.
 
 ### D248 — Kubiq proxies a signed-in MCP server on its own listener; a stdio relay serves the rest
 

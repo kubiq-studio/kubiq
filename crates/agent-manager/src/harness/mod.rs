@@ -98,8 +98,10 @@ pub struct Launch {
     pub env_clear: bool,
 }
 
-/// The hosts every harness child reaches with no proxy: the loopback addresses.
-pub const LOOPBACK_NO_PROXY: [&str; 3] = ["127.0.0.1", "localhost", "::1"];
+/// The hosts every harness child reaches with no proxy: the loopback addresses. `::1` comes in
+/// two spellings, because some clients match the bracketed URL host and others the bare
+/// address.
+pub const LOOPBACK_NO_PROXY: [&str; 4] = ["127.0.0.1", "localhost", "::1", "[::1]"];
 
 impl Launch {
     /// Add [`LOOPBACK_NO_PROXY`] to `NO_PROXY` and `no_proxy` in `env`.
@@ -108,6 +110,9 @@ impl Launch {
     /// environment when the child inherits it), then each loopback host that is not there yet.
     /// A child that goes through an HTTP proxy then still reaches a loopback MCP server or
     /// OAuth redirect.
+    ///
+    /// A name in `env_remove` drops the inherited value only: the child still gets that name,
+    /// with the loopback hosts and the entries `env` gives. The loopback bypass is never removed.
     pub fn bypass_proxy_for_loopback(&mut self) {
         self.bypass_proxy_with(|name| std::env::var(name).ok());
     }
@@ -848,7 +853,7 @@ mod tests {
         launch.bypass_proxy_with(|name| {
             (name == "no_proxy").then(|| "corp.example, localhost".into())
         });
-        let both = "corp.example,localhost,127.0.0.1,::1";
+        let both = "corp.example,localhost,127.0.0.1,::1,[::1]";
         assert_eq!(no_proxy(&launch), [("NO_PROXY", both), ("no_proxy", both)]);
         // A second pass adds nothing.
         launch.bypass_proxy_with(|_| None);
@@ -865,7 +870,7 @@ mod tests {
         // `no_proxy` is not in `env`, so the inherited one joins.
         assert_eq!(
             no_proxy(&launch)[0].1,
-            "a.example,parent.example,127.0.0.1,localhost,::1"
+            "a.example,parent.example,127.0.0.1,localhost,::1,[::1]"
         );
 
         let mut confined = Launch {
@@ -873,7 +878,15 @@ mod tests {
             ..Launch::default()
         };
         confined.bypass_proxy_with(|_| Some("parent.example".into()));
-        assert_eq!(no_proxy(&confined)[0].1, "127.0.0.1,localhost,::1");
+        assert_eq!(no_proxy(&confined)[0].1, "127.0.0.1,localhost,::1,[::1]");
+
+        // A removed name loses the inherited value, not the loopback bypass.
+        let mut removed = Launch {
+            env_remove: vec!["NO_PROXY".into(), "no_proxy".into()],
+            ..Launch::default()
+        };
+        removed.bypass_proxy_with(|_| Some("parent.example".into()));
+        assert_eq!(no_proxy(&removed)[0].1, "127.0.0.1,localhost,::1,[::1]");
     }
 
     #[test]

@@ -179,8 +179,8 @@ fn from_value(id: &str, v: &Value) -> Result<McpServer> {
 }
 
 /// The `oauth` block of a server, in any of the spellings harnesses use: `clientId` or
-/// `client_id`, `scopes` (a list) or `scope` (space-separated), and `callbackPort` or the port of
-/// a loopback `redirectUri`. A client secret is never kept: it belongs in the grant store.
+/// `client_id`, `scopes` (a list) or `scope` (space-separated), `callbackPort`, and the whole
+/// `redirectUri`. A client secret is never kept: it belongs in the grant store.
 fn oauth(v: Option<&Value>) -> Option<McpOAuth> {
     let o = v?.as_object()?;
     let client_id = ["clientId", "client_id"]
@@ -196,18 +196,16 @@ fn oauth(v: Option<&Value>) -> Option<McpOAuth> {
     let callback_port = ["callbackPort", "callback_port"]
         .iter()
         .find_map(|k| o.get(*k).and_then(Value::as_u64))
-        .and_then(|p| u16::try_from(p).ok())
-        .or_else(|| {
-            let uri = ["redirectUri", "redirect_uri"]
-                .iter()
-                .find_map(|k| o.get(*k).and_then(Value::as_str))?;
-            let authority = uri.split("://").nth(1)?.split('/').next()?;
-            authority.rsplit_once(':')?.1.parse().ok()
-        });
+        .and_then(|p| u16::try_from(p).ok());
+    let redirect_uri = ["redirectUri", "redirect_uri"]
+        .iter()
+        .find_map(|k| o.get(*k).and_then(Value::as_str))
+        .map(str::to_string);
     Some(McpOAuth {
         client_id,
         scopes,
         callback_port,
+        redirect_uri,
     })
 }
 
@@ -326,7 +324,11 @@ mod tests {
         let o = s.oauth.unwrap();
         assert_eq!(o.client_id.as_deref(), Some("c2"));
         assert_eq!(o.scopes, ["x", "y"]);
-        assert_eq!(o.callback_port, Some(9001));
+        assert_eq!(o.callback_port, None);
+        assert_eq!(
+            o.redirect_uri.as_deref(),
+            Some("http://127.0.0.1:9001/callback")
+        );
         assert!(
             one(r#"{"mcpServers":{"r":{"url":"https://h/mcp"}}}"#)
                 .oauth
