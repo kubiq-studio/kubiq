@@ -235,15 +235,15 @@ reader of a single file wants most.
 
 ## 8. Decisions it would add
 
-- **`D249` — Navigation is tree-sitter only.** Navigation answers from scope and tags queries, with
+- **`D256` — Navigation is tree-sitter only.** Navigation answers from scope and tags queries, with
   no language server. Reason: zero install, every grammar Kubiq highlights, works on remote hosts
   with no toolchain, works on code that does not build.
-- **`D250` — Navigation is its own wire family.** `FindDefinition` and `FindReferences` do not ride
+- **`D257` — Navigation is its own wire family.** `FindDefinition` and `FindReferences` do not ride
   the search family, so an editor gesture never supersedes the user's content search.
-- **`D251` — `secondary`+click is definition, `secondary`+`shift`+click is occurrences.** One
+- **`D258` — `secondary`+click is definition, `secondary`+`shift`+click is occurrences.** One
   candidate jumps, several open a popover; occurrences always open a popover with a path to the
   References panel.
-- **`D252` — One leaf crate owns symbol extraction.** The interface (outline, T1) and the host
+- **`D259` — One leaf crate owns symbol extraction.** The interface (outline, T1) and the host
   (symbol table, classification) call the same `kubiq-code`, so the Outline and the project table
   never disagree about what a definition is.
 
@@ -265,7 +265,7 @@ Consequences, accepted:
 - No hover types, rename, diagnostics, call hierarchy or go to implementations.
 
 A future LSP integration is a separate proposal. So is reading precomputed SCIP indexes, the middle
-ground between this proposal and LSP (`G493`). The `Nav` messages do not reserve a field or a tier
+ground between this proposal and LSP (`G507`). The `Nav` messages do not reserve a field or a tier
 for it.
 
 ## 10. Settled questions
@@ -275,7 +275,7 @@ for it.
 | Does Ctrl+click wait for `G438`? | No. The gestures read `secondary()` now (§5) |
 | Which languages get locals queries in phase 2? | Java, C#, JavaScript, TypeScript, Go, Rust, Python, PHP, Bash (§2). Later: C, Lua, Swift, Kotlin, C++, Ruby, Elixir, Zig, Scala (§2 table) |
 | Are text matches (comments, strings) shown by default? | No. The `Text matches` toggle is off by default (§6) |
-| Do agents get navigation as MCP tools? | Not in this proposal. Filed as `G492` |
+| Do agents get navigation as MCP tools? | Not in this proposal. Filed as `G506` |
 | Does the proposal include LSP? | No. Excluded explicitly (§9) |
 
 ## Related docs
@@ -285,5 +285,5 @@ for it.
   navigation keys
 - [`../features/workbench.md`](../features/workbench.md) — the dock, its regions and panel kinds
 - [`../tech/transport-contract.md`](../tech/transport-contract.md) — where the `Nav` family would go
-- [`./debugger-proposal.md`](./debugger-proposal.md) — the host-worker-plus-MCP pattern `G492` would
+- [`./debugger-proposal.md`](./debugger-proposal.md) — the host-worker-plus-MCP pattern `G506` would
   follow
