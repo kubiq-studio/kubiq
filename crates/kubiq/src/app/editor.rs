@@ -1848,6 +1848,9 @@ impl AppState {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if token == this.outline_gen {
+                    if key != this.outline_key {
+                        this.outline_folded.clear();
+                    }
                     this.outline = defs;
                     this.outline_key = key;
                     cx.notify();
@@ -1867,15 +1870,18 @@ impl AppState {
         }
         match self.active_buffer_text(cx) {
             Some((key, _, _)) if key == self.outline_key => {}
+            // The folds name a definition by name and line, which means nothing in another file.
             Some((key, text, ext)) => {
                 self.outline = kubiq_code::extract(&text, &ext);
                 self.outline_key = key;
+                self.outline_folded.clear();
                 cx.notify();
             }
             None => {
                 if !self.outline.is_empty() {
                     self.outline = Vec::new();
                     self.outline_key = String::new();
+                    self.outline_folded.clear();
                     cx.notify();
                 }
             }

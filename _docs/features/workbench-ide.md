@@ -1119,31 +1119,45 @@ library's own so they win — and the binary calls it beside its own quit bindin
 
 **The outline is symbols from the open buffer, and it nests.** `kubiq_code::extract(text, ext)`
 (`crates/kubiq-code/src/lib.rs`, a leaf with no GPUI) parses the text with the grammar for the
-extension and runs that grammar's tags query. Each `Def` carries its name line, its `end_line`,
-a `parent` index and a `depth`. The nesting comes from the byte range of the `@definition.*`
-node: the parent is the innermost definition whose range strictly contains the child's.
-`enclosing(defs, line)` is exact by range — the innermost definition whose lines contain the line.
-A line in no definition falls back to the last definition above it. `symbol_at(text, ext, byte)`
-returns the identifier under a byte offset. A buffer past 512 KiB gives no symbols. Bash and PHP
-have an outline too. `tree-sitter-bash` ships no tags query, so `crates/kubiq-code/queries/bash/tags.scm`
-names its functions. The panel
+extension and runs that grammar's tags query. Each `Def` carries its name `line`, the
+`start_line` and `end_line` of the whole definition, a `parent` index and a `depth`. The nesting
+comes from the byte range of the `@definition.*` node: the parent is the innermost definition whose
+range strictly contains the child's. One name node gives one row, so two definitions with one name
+on one line are two rows. A name that runs over several lines is joined into one line.
+`enclosing(defs, line)` is exact by range — the deepest definition whose `start_line..=end_line`
+contains the line. It reads every definition, because byte order is not line order (C's `typedef
+struct Foo { … } Foo_t;` names `Foo_t` after `Foo`). `enclosing_index` gives the same answer as an
+index. A line in no definition falls back to the last definition that starts above it.
+`symbol_at(text, ext, byte)` returns the identifier under a byte offset. A buffer past 512 KiB gives
+no symbols, and `symbol_at` and `resolve_local` answer nothing for it. Each tags and locals query is
+compiled once for the life of the process. Bash and PHP have an outline too. `tree-sitter-bash`
+ships no tags query, so `crates/kubiq-code/queries/bash/tags.scm` names its functions. Markdown
+headings nest by level: `queries/markdown/tags.scm` captures the grammar's `section` around an ATX
+heading, so an `h2` is a child of the `h1` before it and a heading ends where its section ends. A
+setext heading opens no section and covers its own lines only. The panel
 (`ui/outline.rs`) draws a nested tree. `tree_rows(defs, filter, by_name, folded)` is the pure
 function that computes the rows. A node with children has a fold chevron. Fold state is kept in
-`AppState::outline_folded`, keyed by name and line, and lasts for the session. The filter bar
-holds a case-insensitive name filter. A match keeps its ancestors, and folds are ignored while a
-filter is set. Two toggles sit in the filter bar. `F` is "Follow cursor", on by default: it lights
-the row of `enclosing(defs, caret_line)` and scrolls it to the centre when the caret moves to
-another definition. `Az` sorts siblings by name and keeps the nesting. Both toggles live in memory
-only. A click on a row still goes to its line.
+`AppState::outline_folded`, keyed by name and line. It is emptied when the outline changes to
+another tab. The filter bar holds a case-insensitive name filter. A match keeps its ancestors, and
+folds are ignored while a filter is set. Two toggles sit in the filter bar. `F` is "Follow cursor",
+on by default: it lights the row of `enclosing_index(defs, caret_line)` and scrolls it to the
+centre when the caret moves to another definition. When a fold hides that row, the nearest ancestor
+on screen is lit. A row is keyed by its definition's index, not its line. `Az` sorts siblings by name
+and keeps the nesting. Both toggles live in memory only. A click on a row still goes to its line.
 
 **A name resolves inside its file.** `kubiq_code::resolve_local(text, ext, byte)` takes the
 identifier under the offset and returns a `Local`: the byte ranges of its definitions, and every
 `Occurrence` of it with a `Role` of `Definition` or `Reference`. The grammar's locals query answers
 first. Its `@local.scope` captures nest, and the definition in the innermost scope that holds the
 offset wins, so a shadowing definition hides the outer one. A definition of a function, method,
-type or class that opens its own scope belongs to the scope outside it. When the locals query has
-no binding for the name, the tags query answers: the file's definitions with that exact name, and
-every identifier node with that name. A comment or a string never counts. Locals queries exist for
+type or class that opens its own scope belongs to the scope outside it. In Python, the names a
+class body defines are not visible inside the functions nested in it. A member, a field or a keyword
+argument is never a local: `p.width`, `W { width: 0 }`, `this.width`, `$this->width` and
+`f(width=1)` do not bind to a local `width` and are not its occurrences. The shorthand `W { width }`
+is a reference to the local. In Bash, a command's argument is not a name, so `echo qq` does not
+mention the function `qq`. When the locals query has no binding for the name, the tags query
+answers: the file's definitions with that exact name, with no cap on their number, and every
+identifier node with that name. A comment or a string never counts. Locals queries exist for
 Rust, Python, JavaScript, TypeScript (and TSX), Go, Java, C#, Bash and PHP. JavaScript and
 TypeScript use the ones their grammar crates export. The others are vendored from nvim-treesitter
 under `crates/kubiq-code/queries/<lang>/locals.scm`. `queries/NOTICE` names the source commit and the

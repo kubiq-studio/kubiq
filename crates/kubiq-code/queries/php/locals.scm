@@ -4,6 +4,8 @@
 ; Changes: upstream `php/locals.scm` is the one line `; inherits: php_only`, an nvim-only
 ; directive. This is the content of `php_only/locals.scm`, which the PHP grammar also parses. The
 ; last two patterns, marked "Kubiq", add assignments as definitions and arrow functions as scopes.
+; The two upstream patterns that made a member's name (`$this->qq`, `$o->qq()`) a reference are
+; removed, because a member is not a local.
 
 ; Scopes
 ;-------
@@ -64,14 +66,6 @@
 (variable_name
   (name) @local.reference
   (#set! reference.kind "var"))
-
-(member_access_expression
-  name: (name) @local.reference
-  (#set! reference.kind "field"))
-
-(member_call_expression
-  name: (name) @local.reference
-  (#set! reference.kind "method"))
 
 (function_call_expression
   function: (qualified_name

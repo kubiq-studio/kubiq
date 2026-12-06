@@ -13,7 +13,7 @@ use gpui::{
 };
 use gpui_component::input::Input;
 
-use kubiq_code::{enclosing, extension, grammar, tree_rows};
+use kubiq_code::{enclosing_index, extension, grammar, tree_rows};
 
 use crate::app::AppState;
 use crate::state::editor::{Subject, tab_key};
@@ -45,29 +45,37 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
     let font = f32::from(theme::font(theme::Family::Content, theme::Role::Dense));
     let row = row_height(font);
     let indent = row_indent(font);
-    // The definition the caret is in, so the row the user is standing in is lit.
-    let here = app
-        .outline_follow
-        .then(|| app.cursor_line_column(cx))
-        .flatten()
-        .and_then(|(line, _)| enclosing(&app.outline, line))
-        .map(|def| def.line);
-
     let filter = app.outline_filter.read(cx).value().to_string();
     let rows = tree_rows(&app.outline, &filter, app.outline_by_name, |def| {
         app.outline_folded.contains(&(def.name.clone(), def.line))
     });
+    // The definition the caret is in, so the row the user is standing in is lit. A row is keyed by
+    // its index, because two definitions can share a line. When a fold hides that row, its nearest
+    // ancestor on screen is lit instead.
+    let here = app
+        .outline_follow
+        .then(|| app.cursor_line_column(cx))
+        .flatten()
+        .and_then(|(line, _)| enclosing_index(&app.outline, line))
+        .and_then(|mut index| {
+            loop {
+                if let Some(at) = rows.iter().position(|r| r.index == index) {
+                    return Some((index, at));
+                }
+                index = app.outline.get(index)?.parent?;
+            }
+        });
     // Scroll only when the caret moves to another definition, so a wheel scroll is not undone.
-    if let Some(line) = here {
-        let at = rows.iter().position(|r| app.outline[r.index].line == line);
-        if let (Some(at), true) = (at, app.outline_scrolled.get() != Some(line)) {
+    if let Some((index, at)) = here {
+        if app.outline_scrolled.get() != Some(index) {
             app.outline_scroll
                 .scroll_to_item(at, gpui::ScrollStrategy::Center);
-            app.outline_scrolled.set(Some(line));
+            app.outline_scrolled.set(Some(index));
         }
     } else {
         app.outline_scrolled.set(None);
     }
+    let here = here.map(|(index, _)| index);
 
     let focused = app
         .outline_filter
@@ -119,16 +127,17 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
             range
                 .filter_map(|at| {
                     let tree = rows.get(at)?;
-                    let def = defs.get(tree.index)?;
+                    let index = tree.index;
+                    let def = defs.get(index)?;
                     let line = def.line;
                     let folded = state.outline_folded.contains(&(def.name.clone(), line));
                     let toggle = (def.name.clone(), line);
                     let key = key.clone();
                     Some(
                         div()
-                            .id(gpui::ElementId::Name(format!("outline-{line}").into()))
+                            .id(gpui::ElementId::Name(format!("outline-{index}").into()))
                             .cursor_pointer()
-                            .when(here == Some(line), |this| this.bg(theme::selected()))
+                            .when(here == Some(index), |this| this.bg(theme::selected()))
                             .hover(|this| this.bg(theme::hover()))
                             .on_click(window.listener_for(&view, move |this, _, _, cx| {
                                 this.goto_outline(project, &key, line, cx)
@@ -143,7 +152,7 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
                             .child(div().w(px(def.depth as f32 * indent)).flex_none())
                             .child(if tree.has_children {
                                 twisty(
-                                    gpui::ElementId::Name(format!("outline-fold-{line}").into()),
+                                    gpui::ElementId::Name(format!("outline-fold-{index}").into()),
                                     !folded,
                                     window.listener_for(&view, move |this, _, _, cx| {
                                         cx.stop_propagation();

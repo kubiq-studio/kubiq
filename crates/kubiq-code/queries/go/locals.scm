@@ -1,7 +1,9 @@
 ; Vendored from nvim-treesitter:
 ;   https://github.com/nvim-treesitter/nvim-treesitter/blob/cf12346a3414fa1b06af75c79faebe7f76df080a/queries/go/locals.scm
 ; Commit cf12346a3414fa1b06af75c79faebe7f76df080a. License Apache-2.0, see ../NOTICE.
-; Changes: none.
+; Changes: upstream makes every `field_identifier` a reference, so `o.qq` was an occurrence of a
+; local `qq`. The patterns that captured a field as a reference are removed. A method's name stays a
+; definition.
 
 ((function_declaration
   name: (identifier) @local.definition.function) ; @function
@@ -42,8 +44,6 @@
 
 (type_identifier) @local.reference
 
-(field_identifier) @local.reference
-
 ((package_identifier) @local.reference
   (#set! reference.kind "namespace"))
 
@@ -60,19 +60,8 @@
   (#set! reference.kind "call"))
 
 ((call_expression
-  function: (selector_expression
-    field: (field_identifier) @local.reference))
-  (#set! reference.kind "call"))
-
-((call_expression
   function: (parenthesized_expression
     (identifier) @local.reference))
-  (#set! reference.kind "call"))
-
-((call_expression
-  function: (parenthesized_expression
-    (selector_expression
-      field: (field_identifier) @local.reference)))
   (#set! reference.kind "call"))
 
 ; Scopes

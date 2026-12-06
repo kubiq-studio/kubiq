@@ -1477,12 +1477,14 @@ pub struct AppState {
     pub outline_follow: bool,
     /// Whether the outline sorts siblings by name rather than by source order.
     pub outline_by_name: bool,
-    /// The folded outline nodes, by name and line.
+    /// The folded outline nodes of the file in [`AppState::outline`], by name and line. Emptied
+    /// when the outline changes to another tab.
     pub outline_folded: HashSet<(String, u32)>,
     /// The outline list's scroll position.
     pub outline_scroll: UniformListScrollHandle,
-    /// The caret line the outline last scrolled to, so a manual scroll is not undone every frame.
-    pub outline_scrolled: std::cell::Cell<Option<u32>>,
+    /// The definition, by index, the outline last scrolled to, so a manual scroll is not undone
+    /// every frame.
+    pub outline_scrolled: std::cell::Cell<Option<usize>>,
     /// The console's rows. Variable height once lines wrap, so it is a `gpui::list`.
     pub log_list: gpui::ListState,
     /// What `log_list` was last sized for — the first drawn row's sequence number, the row count,
