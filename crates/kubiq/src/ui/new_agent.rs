@@ -19,7 +19,7 @@ use gpui::{
     deferred, div, px,
 };
 use gpui_component::input::Textarea;
-use kubiq_proto::mcp::McpInfo;
+use kubiq_proto::mcp::{McpAuthStatus, McpInfo};
 use kubiq_proto::messages::{
     AgentTypeInfo, STANDARD_AGENT_TAGS, TAG_COORDINATOR, TAG_DOC, TAG_WORKER,
 };
@@ -196,10 +196,50 @@ pub fn footer_row(app: &AppState, actions: AnyElement, cx: &mut Context<AppState
                 .child(folders_button(app, cx))
                 .child(policies_button(app, cx))
                 .child(mcps_button(app, cx))
-                .child(skills_button(app, cx)),
+                .child(skills_button(app, cx))
+                .children(mcp_auth_warning(app)),
         )
         .child(actions)
         .into_any_element()
+}
+
+/// One warning line when a ticked MCP server needs a sign-in the host does not hold: the agent
+/// would start without that server's tools. Names the servers and says where to sign in.
+fn mcp_auth_warning(app: &AppState) -> Option<AnyElement> {
+    let form = app.new_agent_form()?;
+    let auth = &app.workbench.settings.mcp_auth;
+    let needing: Vec<&str> = form
+        .mcps
+        .iter()
+        .filter(|name| {
+            matches!(
+                auth.get(name.as_str()),
+                Some(
+                    McpAuthStatus::Missing | McpAuthStatus::Expired | McpAuthStatus::Failed(_)
+                )
+            )
+        })
+        .map(String::as_str)
+        .collect();
+    if needing.is_empty() {
+        return None;
+    }
+    let text = format!(
+        "{} needs a sign-in. Sign in under Settings, MCP servers.",
+        needing.join(", ")
+    );
+    Some(
+        div()
+            .flex_1()
+            .min_w(px(0.))
+            .child(elided(
+                eid("new-agent-mcp-auth", &needing.join(",")),
+                text,
+                theme::warning(),
+                theme::font(theme::Family::Chrome, theme::Role::Micro),
+            ))
+            .into_any_element(),
+    )
 }
 
 /// The `Extra folders` trigger. The folder count rides in the label, like the MCPs one.

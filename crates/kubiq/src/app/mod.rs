@@ -1308,6 +1308,9 @@ pub struct AppState {
     // ponytail: this kit has no masked field, so a pasted token is on screen until the modal
     // closes. Add masking to `kit::field` if that ceiling ever matters.
     pub connect_secret_input: Entity<InputState>,
+    /// The "Paste the redirect URL" box of a sign-in waiting for its browser callback — a
+    /// connector's or an MCP server's (`G490`). Cleared when it is submitted or the flow ends.
+    pub connect_redirect_input: Entity<InputState>,
     /// The API-provider form's five typed fields: what the provider is called, the endpoint it
     /// lives at, the key, and the two model ids. Read at save time rather than mirrored per
     /// keystroke, for the reason `connect_instance_input` is.

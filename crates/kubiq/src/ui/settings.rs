@@ -399,7 +399,7 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
                 "MCP servers",
                 &["mcp", "tools", "servers", "catalog", "catalogue"],
                 || IconName::Network.into(),
-                |ctx, _, cx| crate::ui::catalog::mcp_page(ctx.app, None, "app-mcp", cx),
+                |ctx, window, cx| crate::ui::catalog::mcp_page(ctx.app, None, "app-mcp", window, cx),
             )
         },
     );
@@ -4657,7 +4657,7 @@ fn running(
 /// One URL the login pane printed: a button that opens it, and a small icon that copies it.
 /// Truncated so a long URL cannot blow out the modal's fixed width — the full string is still
 /// the element's tooltip, via [`elided`].
-fn login_link_row(index: usize, url: String, cx: &mut Context<AppState>) -> AnyElement {
+pub(crate) fn login_link_row(index: usize, url: String, cx: &mut Context<AppState>) -> AnyElement {
     let open_url = url.clone();
     let copy_url = url.clone();
 
@@ -7080,6 +7080,13 @@ pub fn connect(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) 
                      answer; the link is here in case the browser did not open."
                 )))
                 .child(login_link_row(0, url.clone(), cx))
+                .child(redirect_paste(
+                    app,
+                    "app-settings-connect-redirect",
+                    window,
+                    cx,
+                    AppState::submit_connect_redirect,
+                ))
                 .into_any_element(),
             cancel("app-settings-connect-cancel-callback", cx),
         ),
@@ -7522,6 +7529,54 @@ fn device_code(
 /// screen until the modal closes.
 // ponytail: unmasked secret field. Masking belongs in `kit::field`, not here, and nothing else
 // needs it yet.
+/// The "Paste the redirect URL" field of a sign-in that waits for its browser callback.
+///
+/// The way out when the host runs on another machine: the browser redirects to a loopback port
+/// where nothing listens, and the user pastes the address it ended on (`G490`). Shared by the
+/// connect modal and the MCP sign-in panel, so both say the same thing.
+pub(crate) fn redirect_paste(
+    app: &AppState,
+    id: &'static str,
+    window: &Window,
+    cx: &mut Context<AppState>,
+    submit: fn(&mut AppState, &mut Window, &mut Context<AppState>),
+) -> AnyElement {
+    let focused = app
+        .connect_redirect_input
+        .read(cx)
+        .focus_handle(cx)
+        .is_focused(window);
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(modal_note(
+            "Paste the redirect URL. Use it when the browser ends on a page that does not load, \
+             for example when Kubiq runs on another machine. Copy the address from the browser.",
+        ))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    field(theme::border(), focused)
+                        .flex_1()
+                        .min_w(px(0.))
+                        .h(px(30.))
+                        .px_2()
+                        .child(Input::new(&app.connect_redirect_input).appearance(false)),
+                )
+                .child(primary_button(
+                    id,
+                    None,
+                    "Submit",
+                    cx.listener(move |this, _, window, cx| submit(this, window, cx)),
+                )),
+        )
+        .into_any_element()
+}
+
 fn need_secret(
     app: &AppState,
     prompt: &str,

@@ -112,7 +112,9 @@ machine it runs on. When the host runs on another machine, nothing listens there
 shows an error page. The user copies that page's URL and pastes it, and the flow reads it exactly
 as it reads a callback: the `state` is checked first, and then the code is exchanged. The loopback
 listener stays bound while the flow waits, so on one machine either path finishes the flow
-(`G490`).
+(`G490`). The connect modal's `Waiting for the browser` step draws the link and a `Paste the redirect
+URL` field with `Submit`, which sends `SubmitConnectRedirect`. The field is cleared at once, because
+the URL carries the code.
 
 **An untrusted certificate stops a flow rather than failing it.** The platform trust store is tried
 first, so a certificate the machine trusts needs no setting and no prompt. One that does not

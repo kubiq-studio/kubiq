@@ -3,7 +3,11 @@ use super::ssh_connect::{self, DroneState, HostCheck};
 use super::*;
 use crate::state::file_picker::PickerRequest;
 use crate::state::new_agent::{NewAgentForm, Purpose};
-use crate::state::settings::{DroneStopConfirm, FeedbackTest, ShellIntegration, Tier};
+use crate::state::settings::{
+    DroneStopConfirm, FeedbackTest, McpSignInFlow, ShellIntegration, Tier,
+};
+use kubiq_proto::ids::McpSignInId;
+use kubiq_proto::mcp::{McpAuthStatus, McpSignInStage};
 use kubiq_proto::messages::ShellIntegrationAction;
 use kubiq_proto::tools::{ToolDef, parse_env};
 
@@ -2281,6 +2285,134 @@ impl AppState {
         cx.notify();
     }
 
+    /// Answer an `AwaitingCallback` stage with the URL the browser was redirected to. The field
+    /// is cleared straight away: the URL carries the authorization code.
+    pub fn submit_connect_redirect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let value = self.connect_redirect_input.read(cx).value().trim().to_string();
+        let Some(connect) = &self.workbench.settings.connect else {
+            return;
+        };
+        if value.is_empty() {
+            return;
+        }
+        self.bus.send(Message::SubmitConnectRedirect {
+            connect_id: connect.connect_id,
+            url: Secret::new(value),
+        });
+        self.connect_redirect_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        cx.notify();
+    }
+
+    /// Start an MCP sign-in for `server`. The flow id is minted here, so a stage of an earlier
+    /// flow can never answer this one. One flow runs at a time: a second start is ignored.
+    pub fn start_mcp_sign_in(
+        &mut self,
+        scope: Option<ProjectId>,
+        server: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.workbench.settings.mcp_signin.is_some() {
+            return;
+        }
+        let flow = McpSignInId::generate();
+        self.workbench.settings.mcp_signin = Some(McpSignInFlow {
+            flow,
+            server: server.clone(),
+            scope,
+            stage: McpSignInStage::Opening,
+            url: None,
+            error: None,
+        });
+        self.bus.send(Message::McpSignIn {
+            flow,
+            server,
+            scope,
+        });
+        cx.notify();
+    }
+
+    /// Send the pasted redirect URL of the running MCP sign-in. Cleared at once, like a secret.
+    pub fn submit_mcp_redirect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let value = self.connect_redirect_input.read(cx).value().trim().to_string();
+        let Some(signin) = &self.workbench.settings.mcp_signin else {
+            return;
+        };
+        if value.is_empty() || signin.url.is_none() {
+            return;
+        }
+        self.bus.send(Message::McpSignInPaste {
+            flow: signin.flow,
+            redirect_url: Secret::new(value),
+        });
+        self.connect_redirect_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        cx.notify();
+    }
+
+    /// Close the sign-in panel. A flow still running is cancelled first; a failed one has
+    /// nothing left to cancel.
+    pub fn close_mcp_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(signin) = self.workbench.settings.mcp_signin.take()
+            && signin.error.is_none()
+        {
+            self.bus.send(Message::McpSignInCancel { flow: signin.flow });
+        }
+        self.connect_redirect_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        cx.notify();
+    }
+
+    /// Delete the stored grant of one remote MCP server.
+    pub fn mcp_sign_out(&mut self, scope: Option<ProjectId>, server: String, cx: &mut Context<Self>) {
+        self.bus.send(Message::McpSignOut { server, scope });
+        cx.notify();
+    }
+
+    /// Record what the host said about one server's sign-in. It ends the panel's flow for that
+    /// server: `Failed` keeps the panel up with the reason, anything else closes it.
+    ///
+    /// A change to `Expired` or `Failed` that no panel flow caused is a running agent's grant that
+    /// stopped working, and raises one notification naming the server.
+    pub fn apply_mcp_auth_state(
+        &mut self,
+        server: String,
+        state: McpAuthStatus,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = &mut self.workbench.settings;
+        let own_flow = settings
+            .mcp_signin
+            .as_ref()
+            .is_some_and(|signin| signin.server == server);
+        if own_flow {
+            match &state {
+                McpAuthStatus::Failed(reason) => {
+                    if let Some(signin) = &mut settings.mcp_signin {
+                        signin.error = Some(reason.clone());
+                    }
+                }
+                _ => settings.mcp_signin = None,
+            }
+        }
+        let changed = settings.mcp_auth.get(&server) != Some(&state);
+        let text = match &state {
+            McpAuthStatus::Expired => Some(format!(
+                "MCP server {server}: the sign-in expired. Sign in again in the MCP servers settings."
+            )),
+            McpAuthStatus::Failed(reason) => Some(format!("MCP server {server}: {reason}")),
+            _ => None,
+        };
+        settings.mcp_auth.insert(server, state);
+        if let Some(text) = text
+            && changed
+            && !own_flow
+        {
+            self.raise_notification(NotificationRequest::new(Level::Warning, Family::Agents, text));
+        }
+        cx.notify();
+    }
+
     /// Abandon a flow. The certificate question goes with it — it belongs to this flow and
     /// answering it after the flow is gone would resume nothing.
     pub fn cancel_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2314,6 +2446,7 @@ impl AppState {
             &self.connect_instance_input,
             &self.connect_client_id_input,
             &self.connect_secret_input,
+            &self.connect_redirect_input,
         ] {
             input.update(cx, |state, cx| state.set_value("", window, cx));
         }

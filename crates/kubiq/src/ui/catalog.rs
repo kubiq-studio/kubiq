@@ -20,6 +20,7 @@ use kubiq_proto::catalog::{
     SkillOriginInfo, SkillSourceInfo, SkillSourceKindInfo,
 };
 use kubiq_proto::ids::ProjectId;
+use kubiq_proto::mcp::{McpAuthStatus, McpSignInStage};
 
 use crate::app::AppState;
 use crate::state::Layer;
@@ -28,7 +29,7 @@ use crate::theme;
 use crate::theme::{Family, Role};
 use crate::ui::kit::{
     RowAction, badge, choice_pill, elided, field, ghost_button, heading, label_block, modal,
-    modal_note, primary_button, row_action, section_label,
+    modal_note, primary_button, row_action, section_label, state_chip,
 };
 
 /// The most result rows a browser draws. A source with more says so and asks for a narrower query.
@@ -724,6 +725,7 @@ pub fn mcp_page(
     app: &AppState,
     scope: Option<ProjectId>,
     prefix: &'static str,
+    window: &Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let catalog = &app.workbench.settings.catalog;
@@ -768,6 +770,10 @@ pub fn mcp_page(
             .into_any_element(),
     );
 
+    if let Some(panel) = sign_in_panel(app, scope, prefix, window, cx) {
+        rows.push(panel);
+    }
+
     if layer.mcps.is_empty() {
         rows.push(meta("No MCP servers yet.", theme::text_faint()));
     } else {
@@ -776,7 +782,11 @@ pub fn mcp_page(
                 .flex()
                 .flex_col()
                 .gap_1()
-                .children(layer.mcps.iter().map(|mcp| mcp_row(prefix, scope, mcp, cx)))
+                .children(layer.mcps.iter().map(|mcp| {
+                    let auth = app.workbench.settings.mcp_auth.get(&mcp.id);
+                    let busy = app.workbench.settings.mcp_signin.is_some();
+                    mcp_row(prefix, scope, mcp, auth, busy, cx)
+                }))
                 .into_any_element(),
         );
     }
@@ -810,9 +820,17 @@ fn mcp_row(
     prefix: &'static str,
     scope: Option<ProjectId>,
     mcp: &CatalogMcp,
+    auth: Option<&McpAuthStatus>,
+    busy: bool,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let (edit, drop) = (mcp.clone(), mcp.id.clone());
+    let remote = mcp.kind != McpKind::Stdio;
+    let (sign_in, reconnect, sign_out) = (mcp.id.clone(), mcp.id.clone(), mcp.id.clone());
+    let signed = matches!(
+        auth,
+        Some(McpAuthStatus::SignedIn | McpAuthStatus::Expired | McpAuthStatus::Failed(_))
+    );
     div()
         .flex()
         .items_center()
@@ -838,7 +856,11 @@ fn mcp_row(
                                 .text_color(theme::text())
                                 .child(SharedString::from(mcp.id.clone())),
                         )
-                        .child(badge(kind_label(mcp.kind), kind_colour(mcp.kind))),
+                        .child(badge(kind_label(mcp.kind), kind_colour(mcp.kind)))
+                        .when_some(auth.filter(|_| remote), |this, state| {
+                            let (label, colour) = auth_chip(state);
+                            this.child(state_chip(label, colour, 1.0))
+                        }),
                 )
                 .child(elided(
                     ElementId::Name(format!("{prefix}-mcp-{}-summary", mcp.id).into()),
@@ -852,6 +874,42 @@ fn mcp_row(
                 .flex()
                 .items_center()
                 .gap_1()
+                .when(remote && !signed, |this| {
+                    this.child(
+                        row_action(
+                            ElementId::Name(format!("{prefix}-mcp-{}-sign-in", mcp.id).into()),
+                            RowAction::Connect,
+                            cx.listener(move |this, _, _, cx| {
+                                this.start_mcp_sign_in(scope, sign_in.clone(), cx)
+                            }),
+                        )
+                        .tip("Sign in")
+                        .enabled(!busy),
+                    )
+                })
+                .when(remote && signed, |this| {
+                    this.child(
+                        row_action(
+                            ElementId::Name(format!("{prefix}-mcp-{}-reconnect", mcp.id).into()),
+                            RowAction::Refresh,
+                            cx.listener(move |this, _, _, cx| {
+                                this.start_mcp_sign_in(scope, reconnect.clone(), cx)
+                            }),
+                        )
+                        .tip("Reconnect")
+                        .enabled(!busy),
+                    )
+                    .child(
+                        row_action(
+                            ElementId::Name(format!("{prefix}-mcp-{}-sign-out", mcp.id).into()),
+                            RowAction::Disconnect,
+                            cx.listener(move |this, _, _, cx| {
+                                this.mcp_sign_out(scope, sign_out.clone(), cx)
+                            }),
+                        )
+                        .tip("Sign out"),
+                    )
+                })
                 .child(row_action(
                     ElementId::Name(format!("{prefix}-mcp-{}-edit", mcp.id).into()),
                     RowAction::Edit,
@@ -871,6 +929,101 @@ fn mcp_row(
                 ),
         )
         .into_any_element()
+}
+
+/// The word and the status colour of a sign-in state. Colour and wording together.
+fn auth_chip(state: &McpAuthStatus) -> (&'static str, gpui::Rgba) {
+    match state {
+        McpAuthStatus::SignedIn => ("Signed in", theme::success()),
+        McpAuthStatus::Expired => ("Sign-in expired", theme::warning()),
+        McpAuthStatus::Missing => ("Not signed in", theme::text_faint()),
+        McpAuthStatus::Failed(_) => ("Sign-in failed", theme::danger()),
+    }
+}
+
+/// The running sign-in of this layer, as a small panel above the list: the stage, the link in
+/// case the browser did not open, the paste field for a host on another machine, and Cancel.
+/// After a failure it says why and offers Close.
+fn sign_in_panel(
+    app: &AppState,
+    scope: Option<ProjectId>,
+    prefix: &'static str,
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
+    let signin = app
+        .workbench
+        .settings
+        .mcp_signin
+        .as_ref()
+        .filter(|signin| signin.scope == scope)?;
+    let (edge, headline) = match (&signin.error, &signin.url) {
+        (Some(_), _) => (theme::danger(), format!("Sign-in to {} failed", signin.server)),
+        (None, Some(_)) if signin.stage != McpSignInStage::Exchanging => (
+            theme::accent(),
+            format!("Waiting for the browser: {}", signin.server),
+        ),
+        (None, _) => (
+            theme::accent(),
+            format!("{}: {}", signin.server, stage_label(&signin.stage)),
+        ),
+    };
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .px_3()
+        .py_2()
+        .bg(theme::surface())
+        .border_l(px(theme::accent_edge()))
+        .border_color(edge)
+        .child(
+            div()
+                .text_size(theme::font(Family::Chrome, Role::Body))
+                .text_color(theme::text())
+                .child(SharedString::from(headline)),
+        );
+    let close = |label: &'static str, cx: &mut Context<AppState>| {
+        ghost_button(
+            ElementId::Name(format!("{prefix}-signin-close").into()),
+            None,
+            label,
+            cx.listener(|this, _, window, cx| this.close_mcp_sign_in(window, cx)),
+        )
+    };
+    if let Some(error) = &signin.error {
+        body = body
+            .child(meta(error.clone(), theme::text_muted()))
+            .child(div().flex().child(close("Close", cx)));
+    } else {
+        if let Some(url) = &signin.url {
+            body = body
+                .child(modal_note(
+                    "Finish the sign-in in your browser. The link is here in case the browser \
+                     did not open.",
+                ))
+                .child(crate::ui::settings::login_link_row(0, url.clone(), cx))
+                .child(crate::ui::settings::redirect_paste(
+                    app,
+                    "app-mcp-signin-redirect",
+                    window,
+                    cx,
+                    AppState::submit_mcp_redirect,
+                ));
+        }
+        body = body.child(div().flex().child(close("Cancel", cx)));
+    }
+    Some(body.into_any_element())
+}
+
+/// What a sign-in stage says, for the stages that have no browser link yet.
+fn stage_label(stage: &McpSignInStage) -> &'static str {
+    match stage {
+        McpSignInStage::Opening => "Starting the sign-in\u{2026}",
+        McpSignInStage::Discovering => "Reading the server\u{2019}s sign-in metadata\u{2026}",
+        McpSignInStage::Registering => "Registering Kubiq at the authorization server\u{2026}",
+        McpSignInStage::Exchanging => "Trading the code for a grant\u{2026}",
+    }
 }
 
 fn inherited_mcp_row(prefix: &'static str, mcp: &CatalogMcp, shadowed: bool) -> AnyElement {

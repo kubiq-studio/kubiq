@@ -3427,6 +3427,27 @@ impl AppState {
                     cx.notify();
                 }
             }
+            // The MCP sign-in family (`D248`). Stages are matched against the flow the panel
+            // holds, the connector family's discipline above.
+            Message::McpSignInPending { flow, stage } => {
+                if let Some(signin) = &mut self.workbench.settings.mcp_signin
+                    && signin.flow == flow
+                {
+                    signin.stage = stage;
+                    cx.notify();
+                }
+            }
+            Message::McpSignInAwaiting { flow, url } => {
+                if let Some(signin) = &mut self.workbench.settings.mcp_signin
+                    && signin.flow == flow
+                {
+                    // The host never opens a browser: this window does.
+                    cx.open_url(&url);
+                    signin.url = Some(url);
+                    cx.notify();
+                }
+            }
+            Message::McpAuthState { server, state } => self.apply_mcp_auth_state(server, state, cx),
             Message::ConnectCaptured {
                 connect_id,
                 connection,

@@ -13,8 +13,9 @@ use kubiq_proto::assist::{
 use kubiq_proto::connectors::{AuthKind, CertInfo, ConnectError, OauthApp, ProviderId};
 use kubiq_proto::conversation::RateLimitRecord;
 use kubiq_proto::feedback::{FeedbackSettings, FeedbackTestResult};
+use kubiq_proto::mcp::{McpAuthStatus, McpSignInStage};
 use kubiq_proto::ids::{
-    AiProviderId, ConnectId, ConnectionId, OauthAppId, PaneId, ProjectId, SshProfileId, SuggestId,
+    AiProviderId, ConnectId, ConnectionId, McpSignInId, OauthAppId, PaneId, ProjectId, SshProfileId, SuggestId,
     ToolId,
 };
 use kubiq_proto::messages::{AccountInfo, AgentDefinition, CliDir, LoginStatus};
@@ -698,6 +699,23 @@ pub enum ConnectorDialog {
     DeleteApp { app: OauthAppId, name: String },
 }
 
+/// One MCP sign-in that is running (`D248`), drawn as a small panel on the MCP servers page.
+///
+/// The `flow` id is what every stage is matched against, the connector flow's discipline: a stage
+/// of a flow the user has closed changes nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct McpSignInFlow {
+    pub flow: McpSignInId,
+    pub server: String,
+    /// The layer the server was looked up in.
+    pub scope: Option<ProjectId>,
+    pub stage: McpSignInStage,
+    /// Set when the host waits for the browser.
+    pub url: Option<String>,
+    /// Set when the flow ended with `Failed`. The panel stays until the user closes it.
+    pub error: Option<String>,
+}
+
 /// A certificate a running flow stopped on, held until the user answers.
 ///
 /// The `connect_id` is carried so the answer goes back to the flow that asked, and the `sha256`
@@ -929,6 +947,10 @@ pub struct SettingsState {
     /// The connect modal, while a flow is running. There is no list of connections beside it:
     /// those ride `host.connections`, which the host owns.
     pub connect: Option<ConnectState>,
+    /// The latest sign-in state the host reported for each remote MCP server, by catalog id.
+    pub mcp_auth: HashMap<String, McpAuthStatus>,
+    /// The MCP sign-in that is running, if any.
+    pub mcp_signin: Option<McpSignInFlow>,
     /// The rename, disconnect or forget-certificate question, while one is up.
     pub connector: Option<ConnectorDialog>,
     /// The certificate a flow is waiting on. Its own field rather than a `ConnectorDialog`,
@@ -1300,6 +1322,8 @@ impl Default for SettingsState {
             login: None,
             dialog: None,
             connect: None,
+            mcp_auth: HashMap::new(),
+            mcp_signin: None,
             connector: None,
             cert: None,
             statuses: HashMap::new(),

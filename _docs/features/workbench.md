@@ -512,6 +512,20 @@ message and the answer is the layer: the form closes when the `Catalog` for its 
 `CatalogError` leaves it up with the host's sentence. The four modals have `Layer` rungs above the
 definition form.
 
+**A remote MCP server shows its sign-in** (`D248`). `AppState` keeps the latest `McpAuthState` per
+server (`settings.mcp_auth`). A `HTTP` or `SSE` row with a state draws a chip: `Signed in`,
+`Sign-in expired`, `Not signed in` or `Sign-in failed`. Its icon actions are `Sign in` (no grant),
+or `Reconnect` and `Sign out` (a grant exists). `Sign in` mints a `McpSignInId` and sends
+`McpSignIn`. One sign-in runs at a time (`settings.mcp_signin`), drawn as a small panel above the
+list on the layer that started it. The panel shows the stage from `McpSignInPending`. On
+`McpSignInAwaiting` the window opens the browser, because the host never does. The panel then shows
+the link, a `Paste the redirect URL` field with `Submit` (`McpSignInPaste`, for a host on another
+machine, `G490`) and `Cancel` (`McpSignInCancel`). A `Failed` state keeps the panel up with the
+reason and a `Close` button. An `Expired` or `Failed` state that no panel flow caused is a running
+agent's grant that stopped working: the window raises one `Agents` warning that names the server.
+The New agent form shows one warning line in its footer when a ticked MCP server is `Missing`,
+`Expired` or `Failed`.
+
 **Agent definitions is the project's own nav item, and it opens on `Use the global agents`.**
 Ticked is the default and means every global is on offer at a start aimed here. The list below
 is drawn either way — while ticked the globals show ticked and read-only, and unticking lets each
