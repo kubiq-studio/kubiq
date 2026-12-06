@@ -88,9 +88,32 @@ pinned grammar revision before it is vendored.
 
 **Phase 2 languages:** Java, C#, JavaScript, TypeScript (and TSX), Go, Rust, Python, PHP, Bash. PHP
 is not highlighted today: phase 2 enables gpui-component's `tree-sitter-php` feature (grammar
-0.24.2), which also gives PHP highlighting. The other highlighted languages with a tags query — C,
-Kotlin, Swift, Lua — follow in a later step; until then they get the same-file fallback for locals
-and full T2 project navigation.
+0.24.2), which also gives PHP highlighting.
+
+**Later languages.** Each is a gpui-component grammar feature at the pinned revision, so the
+grammar version matches by construction. Adding one is: enable the feature, add the grammar to
+`kubiq-code`, and vendor any query the crate does not ship. Query availability below is from each
+grammar's upstream repository and is checked against the pinned version before use.
+
+| Language | Highlighted today | Tags query | Locals query | Work |
+|---|---|---|---|---|
+| C | yes (0.24.1) | ships | vendor | locals only |
+| Lua | yes (0.4.1) | ships | vendor | locals only |
+| Swift | yes (0.7.0) | ships | vendor | locals only |
+| Kotlin | yes (`kotlin-sg` 0.4.0) | vendor | vendor | both queries |
+| C++ | no (0.23.4) | ships | vendor | feature + locals |
+| Ruby | no (0.23.1) | ships | ships | feature only |
+| Elixir | no (0.3) | ships | ships | feature only |
+| Zig | no (1.1.2) | ships | ships | feature only |
+| Scala | no (0.23.4) | in the repository, not exported by the crate | ships | feature + vendor tags |
+
+Until a language's locals query lands, it gets the same-file name fallback for locals. With a tags
+query it gets full T2 project navigation and the Outline.
+
+**Not planned:** Svelte, Astro, ERB and EJS. Their code sits inside another language, so navigation
+needs injection-aware parsing (the script block parsed as JavaScript or TypeScript). That is a later
+step, not a grammar switch. Data and markup grammars (TOML, YAML, JSON, CSS, HTML, SQL, GraphQL,
+Protobuf, Make, CMake) keep the Outline where a tags query exists and get no symbol navigation.
 
 ## 3. One leaf crate: `crates/kubiq-code`
 
@@ -250,7 +273,7 @@ for it.
 | Question | Answer |
 |---|---|
 | Does Ctrl+click wait for `G438`? | No. The gestures read `secondary()` now (§5) |
-| Which languages get locals queries in phase 2? | Java, C#, JavaScript, TypeScript, Go, Rust, Python, PHP, Bash (§2). C, Kotlin, Swift and Lua follow |
+| Which languages get locals queries in phase 2? | Java, C#, JavaScript, TypeScript, Go, Rust, Python, PHP, Bash (§2). Later: C, Lua, Swift, Kotlin, C++, Ruby, Elixir, Zig, Scala (§2 table) |
 | Are text matches (comments, strings) shown by default? | No. The `Text matches` toggle is off by default (§6) |
 | Do agents get navigation as MCP tools? | Not in this proposal. Filed as `G492` |
 | Does the proposal include LSP? | No. Excluded explicitly (§9) |
