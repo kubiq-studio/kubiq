@@ -1469,6 +1469,18 @@ pub struct AppState {
     /// Bumped on every edit, so a debounce that lost the race does not install an outline for text
     /// the user has already typed past. The same device as `md_reflow_gen`.
     outline_gen: u64,
+    /// The outline panel's filter field.
+    pub outline_filter: Entity<InputState>,
+    /// Whether the outline lights and scrolls to the definition the caret is in.
+    pub outline_follow: bool,
+    /// Whether the outline sorts siblings by name rather than by source order.
+    pub outline_by_name: bool,
+    /// The folded outline nodes, by name and line.
+    pub outline_folded: HashSet<(String, u32)>,
+    /// The outline list's scroll position.
+    pub outline_scroll: UniformListScrollHandle,
+    /// The caret line the outline last scrolled to, so a manual scroll is not undone every frame.
+    pub outline_scrolled: std::cell::Cell<Option<u32>>,
     /// The console's rows. Variable height once lines wrap, so it is a `gpui::list`.
     pub log_list: gpui::ListState,
     /// What `log_list` was last sized for — the first drawn row's sequence number, the row count,

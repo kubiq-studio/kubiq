@@ -1124,7 +1124,14 @@ node: the parent is the innermost definition whose range strictly contains the c
 `enclosing(defs, line)` is exact by range — the innermost definition whose lines contain the line.
 A line in no definition falls back to the last definition above it. `symbol_at(text, ext, byte)`
 returns the identifier under a byte offset. A buffer past 512 KiB gives no symbols. The panel
-(`ui/outline.rs`) still draws a flat list. The nested tree comes in a later step.
+(`ui/outline.rs`) draws a nested tree. `tree_rows(defs, filter, by_name, folded)` is the pure
+function that computes the rows. A node with children has a fold chevron. Fold state is kept in
+`AppState::outline_folded`, keyed by name and line, and lasts for the session. The filter bar
+holds a case-insensitive name filter. A match keeps its ancestors, and folds are ignored while a
+filter is set. Two toggles sit in the filter bar. `F` is "Follow cursor", on by default: it lights
+the row of `enclosing(defs, caret_line)` and scrolls it to the centre when the caret moves to
+another definition. `Az` sorts siblings by name and keeps the nesting. Both toggles live in memory
+only. A click on a row still goes to its line.
 
 ## Failure
 

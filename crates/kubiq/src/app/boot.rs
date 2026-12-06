@@ -170,6 +170,8 @@ impl AppState {
 
         let search_query =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search in project\u{2026}"));
+        let outline_filter =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filter definitions\u{2026}"));
 
         // Seeded from the host's answer rather than here — see `sync_settings_fields`.
         let search_excludes_input = cx.new(|cx| {
@@ -856,6 +858,16 @@ impl AppState {
 
         subscriptions.push(cx.subscribe_in(
             &git_branch_query,
+            window,
+            |_this, _input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        ));
+
+        subscriptions.push(cx.subscribe_in(
+            &outline_filter,
             window,
             |_this, _input, event: &InputEvent, _window, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -2143,6 +2155,12 @@ impl AppState {
             outline: Vec::new(),
             outline_key: String::new(),
             outline_gen: 0,
+            outline_filter,
+            outline_follow: true,
+            outline_by_name: false,
+            outline_folded: HashSet::new(),
+            outline_scroll: UniformListScrollHandle::new(),
+            outline_scrolled: std::cell::Cell::new(None),
             log_list: gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(400.)),
             log_list_key: std::cell::Cell::new((None, 0, false, 0)),
             log_search,

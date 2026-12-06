@@ -286,6 +286,75 @@ pub fn enclosing(defs: &[Def], line: u32) -> Option<&Def> {
         .or_else(|| at.checked_sub(1).map(|index| &defs[index]))
 }
 
+/// One row of the outline tree: an index into the definitions, and whether that definition has
+/// children of its own.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct TreeRow {
+    pub index: usize,
+    pub has_children: bool,
+}
+
+/// The rows the outline tree draws, in order.
+///
+/// `filter` is a case-insensitive substring of the name. A match keeps its ancestors. While a
+/// filter is set, `folded` is ignored so that every match shows. With `by_name`, siblings sort by
+/// name and the nesting stays. `folded` answers for one definition whether its children are hidden.
+pub fn tree_rows(
+    defs: &[Def],
+    filter: &str,
+    by_name: bool,
+    folded: impl Fn(&Def) -> bool,
+) -> Vec<TreeRow> {
+    let needle = filter.trim().to_lowercase();
+    let filtering = !needle.is_empty();
+    let mut keep = vec![!filtering; defs.len()];
+    if filtering {
+        for (index, def) in defs.iter().enumerate() {
+            if def.name.to_lowercase().contains(&needle) {
+                let mut at = Some(index);
+                while let Some(i) = at {
+                    if keep[i] {
+                        break;
+                    }
+                    keep[i] = true;
+                    at = defs[i].parent;
+                }
+            }
+        }
+    }
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); defs.len()];
+    let mut roots = Vec::new();
+    for (index, def) in defs.iter().enumerate() {
+        match def.parent {
+            Some(parent) if parent < defs.len() => children[parent].push(index),
+            _ => roots.push(index),
+        }
+    }
+    if by_name {
+        let key = |i: &usize| defs[*i].name.to_lowercase();
+        roots.sort_by_key(key);
+        for list in &mut children {
+            list.sort_by_key(key);
+        }
+    }
+    let mut rows = Vec::new();
+    let mut stack: Vec<usize> = roots.into_iter().rev().collect();
+    while let Some(index) = stack.pop() {
+        if !keep[index] {
+            continue;
+        }
+        let has_children = !children[index].is_empty();
+        rows.push(TreeRow {
+            index,
+            has_children,
+        });
+        if has_children && (filtering || !folded(&defs[index])) {
+            stack.extend(children[index].iter().rev());
+        }
+    }
+    rows
+}
+
 /// Node kinds that name something, across the grammars in `grammar`.
 fn is_identifier(kind: &str) -> bool {
     kind.ends_with("identifier") || matches!(kind, "name" | "constant" | "variable_name")
@@ -561,5 +630,59 @@ mod outer {
             (token.name.as_str(), token.start, token.end),
             ("helper", at, at + 6)
         );
+    }
+
+    fn def(name: &str, line: u32, parent: Option<usize>, depth: u32) -> Def {
+        Def {
+            name: name.into(),
+            kind: DefKind::Function,
+            line,
+            end_line: line,
+            parent,
+            depth,
+        }
+    }
+
+    fn tree() -> Vec<Def> {
+        vec![
+            def("Zed", 1, None, 0),
+            def("run", 2, Some(0), 1),
+            def("Alpha", 5, Some(0), 1),
+            def("beta", 9, None, 0),
+        ]
+    }
+
+    fn names(defs: &[Def], rows: &[TreeRow]) -> Vec<String> {
+        rows.iter().map(|r| defs[r.index].name.clone()).collect()
+    }
+
+    #[test]
+    fn tree_rows_keep_source_order_and_report_children() {
+        let defs = tree();
+        let rows = tree_rows(&defs, "", false, |_| false);
+        assert_eq!(names(&defs, &rows), ["Zed", "run", "Alpha", "beta"]);
+        assert!(rows[0].has_children && !rows[1].has_children);
+    }
+
+    #[test]
+    fn tree_rows_hide_the_children_of_a_folded_node() {
+        let defs = tree();
+        let rows = tree_rows(&defs, "", false, |d| d.name == "Zed");
+        assert_eq!(names(&defs, &rows), ["Zed", "beta"]);
+    }
+
+    #[test]
+    fn tree_rows_sort_siblings_by_name_and_keep_nesting() {
+        let defs = tree();
+        let rows = tree_rows(&defs, "", true, |_| false);
+        assert_eq!(names(&defs, &rows), ["beta", "Zed", "Alpha", "run"]);
+    }
+
+    #[test]
+    fn tree_rows_filter_keeps_ancestors_and_ignores_folds() {
+        let defs = tree();
+        let rows = tree_rows(&defs, "ALPH", false, |_| true);
+        assert_eq!(names(&defs, &rows), ["Zed", "Alpha"]);
+        assert!(tree_rows(&defs, "nothing", false, |_| false).is_empty());
     }
 }

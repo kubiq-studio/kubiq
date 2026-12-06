@@ -8,21 +8,22 @@
 //! The extraction itself — grammars, queries, nesting — is `kubiq-code`. This file draws the list.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, Context, Focusable, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, uniform_list,
 };
+use gpui_component::input::Input;
 
-use kubiq_code::{enclosing, extension, grammar};
+use kubiq_code::{enclosing, extension, grammar, tree_rows};
 
 use crate::app::AppState;
 use crate::state::editor::{Subject, tab_key};
 use crate::state::nav::{Destination, Locus, View, range_for};
 use crate::theme;
 use crate::ui::empty::empty_panel;
-use crate::ui::kit::{mono, panel, row_height};
+use crate::ui::kit::{filter_bar, mono, panel, row_height, row_indent, twisty};
 
-/// The panel. Read-only: the list is `AppState`'s, refreshed on a debounce after the last edit —
-/// see `AppState::schedule_outline`.
+/// The panel: a filter bar over the nested tree. The list is `AppState`'s, refreshed on a debounce
+/// after the last edit — see `AppState::schedule_outline`.
 pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> AnyElement {
     let Some(file) = app.editor(cx).and_then(|editor| editor.active_file()) else {
         return panel()
@@ -43,77 +44,188 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
     // The list follows the content family's dense size, the way the search results and the tree do.
     let font = f32::from(theme::font(theme::Family::Content, theme::Role::Dense));
     let row = row_height(font);
+    let indent = row_indent(font);
     // The definition the caret is in, so the row the user is standing in is lit.
     let here = app
-        .cursor_line_column(cx)
+        .outline_follow
+        .then(|| app.cursor_line_column(cx))
+        .flatten()
         .and_then(|(line, _)| enclosing(&app.outline, line))
         .map(|def| def.line);
 
+    let filter = app.outline_filter.read(cx).value().to_string();
+    let rows = tree_rows(&app.outline, &filter, app.outline_by_name, |def| {
+        app.outline_folded.contains(&(def.name.clone(), def.line))
+    });
+    // Scroll only when the caret moves to another definition, so a wheel scroll is not undone.
+    if let Some(line) = here {
+        let at = rows.iter().position(|r| app.outline[r.index].line == line);
+        if let (Some(at), true) = (at, app.outline_scrolled.get() != Some(line)) {
+            app.outline_scroll
+                .scroll_to_item(at, gpui::ScrollStrategy::Center);
+            app.outline_scrolled.set(Some(line));
+        }
+    } else {
+        app.outline_scrolled.set(None);
+    }
+
+    let focused = app
+        .outline_filter
+        .read(cx)
+        .focus_handle(cx)
+        .is_focused(_window);
+    let options = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_0p5()
+        .child(glyph_toggle(
+            "outline-follow",
+            "F",
+            "Follow cursor",
+            app.outline_follow,
+            cx.listener(|this, _, _, cx| {
+                this.outline_follow = !this.outline_follow;
+                this.outline_scrolled.set(None);
+                cx.notify();
+            }),
+        ))
+        .child(glyph_toggle(
+            "outline-sort",
+            "Az",
+            "Sort by name",
+            app.outline_by_name,
+            cx.listener(|this, _, _, cx| {
+                this.outline_by_name = !this.outline_by_name;
+                cx.notify();
+            }),
+        ));
+    let bar = filter_bar(
+        Input::new(&app.outline_filter).appearance(false),
+        options,
+        focused,
+    );
+
     // The definitions themselves stay where they are: the list reads them back out of the window
     // when it builds the rows on screen, so a two-thousand-definition file costs a viewport.
-    let count = app.outline.len();
+    let count = rows.len();
     let view = cx.entity();
-
-    panel()
-        .child(
-            uniform_list("outline-list", count, move |range, window, cx| {
-                let defs = &view.read(cx).outline;
-                range
-                    .filter_map(|index| {
-                        let def = defs.get(index)?;
-                        let line = def.line;
-                        let key = key.clone();
-                        Some(
-                            div()
-                                .id(gpui::ElementId::Name(format!("outline-{line}").into()))
-                                .cursor_pointer()
-                                .when(here == Some(line), |this| this.bg(theme::selected()))
-                                .hover(|this| this.bg(theme::hover()))
-                                .on_click(window.listener_for(&view, move |this, _, _, cx| {
-                                    this.goto_outline(project, &key, line, cx)
-                                }))
-                                .h(px(row))
-                                .px_3()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    mono(def.kind.sigil(), theme::text_faint())
-                                        .text_size(theme::font(
-                                            theme::Family::Content,
-                                            theme::Role::Dense,
-                                        ))
-                                        .flex_none()
-                                        .w(px(font * 2.2)),
+    let body = if rows.is_empty() {
+        empty_panel("No matching definitions.").into_any_element()
+    } else {
+        uniform_list("outline-list", count, move |range, window, cx| {
+            let state = view.read(cx);
+            let defs = &state.outline;
+            range
+                .filter_map(|at| {
+                    let tree = rows.get(at)?;
+                    let def = defs.get(tree.index)?;
+                    let line = def.line;
+                    let folded = state.outline_folded.contains(&(def.name.clone(), line));
+                    let toggle = (def.name.clone(), line);
+                    let key = key.clone();
+                    Some(
+                        div()
+                            .id(gpui::ElementId::Name(format!("outline-{line}").into()))
+                            .cursor_pointer()
+                            .when(here == Some(line), |this| this.bg(theme::selected()))
+                            .hover(|this| this.bg(theme::hover()))
+                            .on_click(window.listener_for(&view, move |this, _, _, cx| {
+                                this.goto_outline(project, &key, line, cx)
+                            }))
+                            .h(px(row))
+                            .pl_3()
+                            .pr_3()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap_1()
+                            .child(div().w(px(def.depth as f32 * indent)).flex_none())
+                            .child(if tree.has_children {
+                                twisty(
+                                    gpui::ElementId::Name(format!("outline-fold-{line}").into()),
+                                    !folded,
+                                    window.listener_for(&view, move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        let key = toggle.clone();
+                                        if !this.outline_folded.remove(&key) {
+                                            this.outline_folded.insert(key);
+                                        }
+                                        cx.notify();
+                                    }),
                                 )
-                                .child(
-                                    mono(def.name.clone(), theme::text())
-                                        .text_size(theme::font(
-                                            theme::Family::Content,
-                                            theme::Role::Body,
-                                        ))
-                                        .flex_1()
-                                        .min_w(px(0.))
-                                        .truncate(),
-                                )
-                                .child(
-                                    mono(format!("{line}"), theme::text_faint())
-                                        .text_size(theme::font(
-                                            theme::Family::Content,
-                                            theme::Role::Dense,
-                                        ))
-                                        .flex_none(),
-                                )
-                                .into_any_element(),
-                        )
-                    })
-                    .collect::<Vec<AnyElement>>()
-            })
-            .flex_1()
-            .min_h(px(0.)),
-        )
+                                .into_any_element()
+                            } else {
+                                div().size(px(16.)).flex_none().into_any_element()
+                            })
+                            .child(
+                                mono(def.kind.sigil(), theme::text_faint())
+                                    .text_size(theme::font(
+                                        theme::Family::Content,
+                                        theme::Role::Dense,
+                                    ))
+                                    .flex_none()
+                                    .w(px(font * 2.2)),
+                            )
+                            .child(
+                                mono(def.name.clone(), theme::text())
+                                    .text_size(theme::font(
+                                        theme::Family::Content,
+                                        theme::Role::Body,
+                                    ))
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .truncate(),
+                            )
+                            .child(
+                                mono(format!("{line}"), theme::text_faint())
+                                    .text_size(theme::font(
+                                        theme::Family::Content,
+                                        theme::Role::Dense,
+                                    ))
+                                    .flex_none(),
+                            )
+                            .into_any_element(),
+                    )
+                })
+                .collect::<Vec<AnyElement>>()
+        })
+        .track_scroll(&app.outline_scroll)
+        .flex_1()
+        .min_h(px(0.))
         .into_any_element()
+    };
+
+    panel().child(bar).child(body).into_any_element()
+}
+
+/// A bare-glyph switch for the filter bar, lit when on. The same shape as the search panel's.
+fn glyph_toggle(
+    id: &'static str,
+    label: &'static str,
+    tip: &'static str,
+    active: bool,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    let colour = if active {
+        theme::accent()
+    } else {
+        theme::text_faint()
+    };
+    div()
+        .id(id)
+        .size(px(18.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(|this| this.bg(theme::hover()))
+        .child(
+            mono(label, colour).text_size(theme::font(theme::Family::Content, theme::Role::Meta)),
+        )
+        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx))
+        .on_click(on_click)
 }
 
 impl AppState {
