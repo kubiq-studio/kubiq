@@ -143,6 +143,7 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
                                 this.goto_outline(project, &key, line, cx)
                             }))
                             .h(px(row))
+                            .w_full()
                             .pl_3()
                             .pr_3()
                             .flex()
@@ -168,13 +169,13 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
                                 div().size(px(16.)).flex_none().into_any_element()
                             })
                             .child(
-                                mono(def.kind.sigil(), theme::text_faint())
+                                mono(def.kind.sigil(), theme::text_muted())
                                     .text_size(theme::font(
                                         theme::Family::Content,
                                         theme::Role::Dense,
                                     ))
                                     .flex_none()
-                                    .w(px(font * 2.2)),
+                                    .w(px(font * 2.4)),
                             )
                             .child(
                                 mono(def.name.clone(), theme::text())
@@ -187,7 +188,7 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
                                     .truncate(),
                             )
                             .child(
-                                mono(format!("{line}"), theme::text_faint())
+                                mono(format!("{line}"), theme::text_muted())
                                     .text_size(theme::font(
                                         theme::Family::Content,
                                         theme::Role::Dense,
