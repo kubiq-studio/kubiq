@@ -5,9 +5,9 @@ kind: tech
 status: draft
 summary: The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, browser, remote-tool, connector, repository, task-source, assist, notification, web asset, drone-mode and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant.
 read_when: you are adding, changing or removing a message, or wiring either half to the bus
-updated: 2026-11-28
+updated: 2026-12-06
 verified: 2026-11-10
-code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/drone_modes.rs]
+code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/mcp/proxy.rs, crates/kubiq-host/src/mcp/relay.rs, crates/kubiq-host/src/drone_modes.rs]
 depends_on: [tech-architecture]
 review_cycle: monthly
 ---
@@ -2954,6 +2954,7 @@ is unique per provider, and every consumer takes a connection id rather than a p
 | `ConnectFailed` | host → UI | `connect_id`, `error` | — |
 | `CancelConnect` | UI → host | `connect_id` | — |
 | `SubmitConnectSecret` | UI → host | `connect_id`, `secret` | `ConnectCaptured` or `ConnectFailed` |
+| `SubmitConnectRedirect` | UI → host | `connect_id`, `url` | `ConnectCaptured` or `ConnectFailed`, or `ConnectorError` when no flow waits |
 | `RenameConnection` | UI → host | `connection`, `label` | `Connections` or `ConnectorError` |
 | `DeleteConnection` | UI → host | `connection` | `Connections` or `ConnectorError` |
 | `CheckConnection` | UI → host | `connection`, `probe` | `ConnectionStatus` |
@@ -2973,9 +2974,9 @@ registration it was made under — plus the status the host read out of the toke
 instance is pinned. The log sink listens to the same bus, so the account
 family's rule applies unchanged: a token here is a token in a log a user might paste into an issue.
 
-**Two variants carry material, and the rule is the type rather than the list.**
-`SubmitConnectSecret` takes a pasted access token and `SetAppSecret` a user-supplied client secret.
-Both carry a `Secret`, whose `Debug` prints `Secret(***)` and which has no `Display`, no `Deref` and
+**Three variants carry material, and the rule is the type rather than the list.**
+`SubmitConnectSecret` takes a pasted access token, `SetAppSecret` a user-supplied client secret and
+`SubmitConnectRedirect` a pasted redirect URL, which holds an authorization code. All carry a `Secret`, whose `Debug` prints `Secret(***)` and which has no `Display`, no `Deref` and
 no `AsRef<str>` — so a whole `Message` can be logged, as both halves do, without material reaching
 the sink. The rule to hold is **material crosses only in a `Secret`, and a `Secret` is never
 printed**; see [D65](./decisions.md). A client *id* is public and rides the settings blob like any
@@ -3161,6 +3162,42 @@ already persisted, versioned and round-tripped, so no new store and no new messa
 The host owns those three fields: the interface mirrors the whole record and writes the whole of it
 back, so a `SetSettings` carrying its older copy would otherwise lose a connection a flow had just
 made. `ListConnections` exists for the refresh-after-a-flow case rather than as the primary path.
+
+**A pasted redirect finishes a browser flow in place of the loopback callback** (`G490`). When the
+host runs on another machine, the browser redirects to the loopback port of the machine it runs on,
+and nothing listens there. The user copies the URL from the browser's address bar, and
+`SubmitConnectRedirect` hands it to the waiting flow. The flow reads its query exactly as it reads
+a callback's, so the `state` check applies to both paths.
+
+### The MCP sign-in family
+
+The OAuth grants of remote MCP servers (`D247`, `D248`). A server is signed in to once, on the host,
+and every harness then reaches it through the listener's proxy route with a token it never holds.
+The family follows the connector family's flow shape. `McpSignInId` is minted by the interface, on
+`ConnectId`'s discipline.
+
+| Message | Direction | Payload | Responds with |
+|---|---|---|---|
+| `McpSignIn` | UI → host | `flow`, `server`, `scope?` | `McpSignInPending`, `McpSignInAwaiting`, then `McpAuthState` |
+| `McpSignInPending` | host → UI | `flow`, `stage` | — |
+| `McpSignInAwaiting` | host → UI | `flow`, `url` | `McpSignInPaste`, or the loopback callback |
+| `McpSignInPaste` | UI → host | `flow`, `redirect_url` | `McpAuthState` |
+| `McpSignInCancel` | UI → host | `flow` | — |
+| `McpSignOut` | UI → host | `server`, `scope?` | `McpAuthState` |
+| `McpAuthState` | host → every window | `server`, `state` | — |
+
+`server` is a catalog MCP id, and `scope` names its layer as the catalog messages do. `stage` is an
+`McpSignInStage`: `Opening`, `Discovering`, `Registering` or `Exchanging`. `state` is an
+`McpAuthStatus`: `SignedIn`, `Expired`, `Missing` or `Failed(reason)`. A flow ends with one
+`McpAuthState` for its server, `SignedIn` or `Failed`. A cancelled flow says nothing. The host never
+opens a browser: `McpSignInAwaiting` carries the URL, and the interface opens it.
+
+**`McpAuthState` goes to every window**, because every window that lists the server draws the same
+fact. It is also sent when the proxy route finds that a running agent's grant cannot be refreshed.
+`McpSignInPaste` carries its URL in a `Secret`, under the connector family's rule.
+
+**The coordinator answers through one hook, `Coordinator::mcp_sign_in`.** Until the grant store is
+wired (`G144`), a sign-in or a sign-out is answered to the asker with `McpAuthState` `Failed`.
 
 ## The repository family
 
@@ -3926,7 +3963,8 @@ ever dropped.
    If it names an **absolute path on the host's own filesystem, with no project yet to be relative
    to**, the host browse family.
    If it names a **connection** at an external service, or a flow authenticating one, the connector
-   family. If it names a **remote repository** — listing one, or cloning one into a project that
+   family. If it names the **sign-in of a remote MCP server**, the MCP sign-in family, inside the
+   connector family's section. If it names a **remote repository** — listing one, or cloning one into a project that
    does not exist yet — the repository family. If it names a **subject Kubiq wants a sentence for**
    and carries no prompt, or configures the provider that would write it, the assist family.
    If it names **nothing in Kubiq and reports that something happened**, the notification family.

@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: Named authenticated identities at GitHub, GitLab, Gitea, Azure DevOps, Atlassian and Google Workspace — cloud or self-hosted, several per provider — created by completing a flow, with the token in the OS keychain and an untrusted certificate resolved by pinning one confirmed fingerprint to the instance.
 read_when: you are changing how Kubiq authenticates against an external service, where those tokens live, or how a browser-based login reaches the application
-updated: 2026-09-26
+updated: 2026-12-06
 verified: 2026-10-27
 code_anchors: [crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-host/src/connectors/mod.rs, crates/kubiq-host/src/connectors/flow.rs, crates/kubiq-host/src/connectors/tls.rs, crates/kubiq-host/src/connectors/providers.rs, crates/kubiq-host/src/connectors/store.rs, crates/kubiq-host/src/connectors/app.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-host/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/app/settings.rs]
 depends_on: [tech-transport, tech-agent-manager, feat-workbench]
@@ -104,7 +104,15 @@ instance. The device flow, where the interface shows a code to type and the host
 authorization code returned to a loopback listener. And a probe — an existing connection checked
 against the network — which is a flow for the same reason the others are: a handshake must never
 happen on the thread that carries keystrokes. The interface starts one, watches it, answers the
-questions it asks and cancels it; it never sees a token, an authorization code or a client secret.
+questions it asks and cancels it. It never sees a token or a client secret. It sees an
+authorization code only when the user pastes a redirect URL, and then only in a `Secret`.
+
+**A browser flow can finish by a pasted redirect.** The browser returns to the loopback port of the
+machine it runs on. When the host runs on another machine, nothing listens there, and the browser
+shows an error page. The user copies that page's URL and pastes it, and the flow reads it exactly
+as it reads a callback: the `state` is checked first, and then the code is exchanged. The loopback
+listener stays bound while the flow waits, so on one machine either path finishes the flow
+(`G490`).
 
 **An untrusted certificate stops a flow rather than failing it.** The platform trust store is tried
 first, so a certificate the machine trusts needs no setting and no prompt. One that does not
@@ -124,7 +132,7 @@ broken. `Valid` means "not expired", not "will work".
 ## Contract
 
 The connector family in [`../tech/transport-contract.md`](../tech/transport-contract.md), which owns
-the variants, their payloads and their direction. Two of them carry material, in a `Secret` whose
+the variants, their payloads and their direction. Three of them carry material, in a `Secret` whose
 `Debug` redacts itself — see [D65](../tech/decisions.md).
 
 The records — `connections`, `oauth_apps` and `trusted_certs` — ride the host settings blob, which
@@ -152,7 +160,9 @@ answer, sleeping a poll interval while staying interruptible, and reporting whet
 listening. Cancelling is dropping the sender, which is why a window closing needs no code of its
 own. `flow.rs` runs a request through one helper that turns a certificate refusal into a
 confirmation and retries exactly once; `tls.rs` is the verifier behind it, which validates normally
-first and only then consults the pin.
+first and only then consults the pin. `wait_for_callback` also reads the channel on every tick,
+so an `Answer::Redirect` from `SubmitConnectRedirect` ends the wait with the same query a callback
+gives.
 
 The token lives in the harness library's `SecretStore` under `connector:<provider>`, as one
 `token.json` — JSON rather than a bare string, which is what lets `credential_validity` read its
@@ -190,6 +200,8 @@ it does.
 
 - **Browser will not open.** The stage carries the URL and the interface offers it as a link. The
   flow keeps waiting.
+- **The host runs on another machine.** The callback reaches no listener. The user pastes the
+  redirect URL with `SubmitConnectRedirect`, and the flow finishes from it.
 - **Port 47821 busy.** The flow fails by name before the browser opens. Nothing partial, and no
   fallback port — another port is a redirect URI no provider will accept.
 - **The user closes the modal, or the window.** The flow is dropped. No record, no token; one that

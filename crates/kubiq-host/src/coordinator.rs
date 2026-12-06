@@ -94,6 +94,27 @@ type KbResolved = (
     Option<Arc<kb::vault::Key>>,
 );
 
+/// One MCP sign-in message, as [`Coordinator::mcp_sign_in`] takes it.
+#[allow(dead_code)] // The fields are read once the grant store is wired (`G144`).
+enum McpSignInAsk {
+    Begin {
+        flow: kubiq_proto::ids::McpSignInId,
+        server: String,
+        scope: Option<ProjectId>,
+    },
+    Paste {
+        flow: kubiq_proto::ids::McpSignInId,
+        redirect_url: Secret,
+    },
+    Cancel {
+        flow: kubiq_proto::ids::McpSignInId,
+    },
+    SignOut {
+        server: String,
+        scope: Option<ProjectId>,
+    },
+}
+
 /// What one finished runner scan hands back to the coordinator's thread.
 struct Scanned {
     project_id: ProjectId,
@@ -1584,6 +1605,28 @@ impl Coordinator {
         )
     }
 
+    /// The hook every MCP sign-in message goes through (`D248`).
+    ///
+    /// The grant store and the flow thread are not wired yet (`G144`), so a sign-in or a sign-out
+    /// is refused to the asker with a `Failed` state, and a paste or a cancel names no live flow.
+    fn mcp_sign_in(&mut self, client: ClientId, ask: McpSignInAsk) {
+        const NOT_AVAILABLE: &str = "MCP sign-in is not available in this build";
+        match ask {
+            McpSignInAsk::Begin { server, .. } | McpSignInAsk::SignOut { server, .. } => {
+                self.host.send(
+                    To::Client(client),
+                    Message::McpAuthState {
+                        server,
+                        state: kubiq_proto::mcp::McpAuthStatus::Failed(NOT_AVAILABLE.to_string()),
+                    },
+                );
+            }
+            McpSignInAsk::Paste { flow, .. } | McpSignInAsk::Cancel { flow } => {
+                tracing::debug!("an MCP sign-in message named no live flow: {flow}");
+            }
+        }
+    }
+
     /// Say what the catalogue answered, to whoever it is for.
     fn answer(&self, client: ClientId, replies: Vec<Reply>) {
         for reply in replies {
@@ -2648,6 +2691,10 @@ impl Coordinator {
                 let replies = self.connectors.answer(connect_id, Answer::Secret(secret));
                 self.answer(client, replies);
             }
+            Message::SubmitConnectRedirect { connect_id, url } => {
+                let replies = self.connectors.answer(connect_id, Answer::Redirect(url));
+                self.answer(client, replies);
+            }
             Message::TrustCertificate {
                 connect_id,
                 origin,
@@ -2700,6 +2747,28 @@ impl Coordinator {
             Message::ClearAppSecret { app } => {
                 let replies = self.connectors.clear_app_secret(app);
                 self.answer(client, replies);
+            }
+
+            // ── MCP sign-in family (`D248`) ──
+            // A sign-in talks to a network, so it runs as a flow on a thread of its own. Every arm
+            // goes through one hook, `mcp_sign_in`, which the grant store fills in (`G144`).
+            Message::McpSignIn {
+                flow,
+                server,
+                scope,
+            } => self.mcp_sign_in(client, McpSignInAsk::Begin { flow, server, scope }),
+            Message::McpSignInPaste { flow, redirect_url } => self.mcp_sign_in(
+                client,
+                McpSignInAsk::Paste {
+                    flow,
+                    redirect_url,
+                },
+            ),
+            Message::McpSignInCancel { flow } => {
+                self.mcp_sign_in(client, McpSignInAsk::Cancel { flow })
+            }
+            Message::McpSignOut { server, scope } => {
+                self.mcp_sign_in(client, McpSignInAsk::SignOut { server, scope })
             }
 
             // ── Repository family: cloning one into a project ──

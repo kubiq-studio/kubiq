@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-12-03
+updated: 2026-12-06
 verified: 2026-10-08
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -6103,6 +6103,35 @@ local process that can read that file can call the server. Codex is the exceptio
 an environment variable (`env_http_headers`), and the launch environment holds the token, so it
 is in neither argv nor a file. A raw ACP frame at `trace` level contains it.
 A client that sends an `Origin` header is refused.
+
+### D248 — Kubiq proxies a signed-in MCP server on its own listener; a stdio relay serves the rest
+
+Kubiq holds every MCP OAuth grant on the host and gives no harness a token. The listener of `D102`
+has a second route, `POST|GET|DELETE /proxy/<agent-key>/<server-id>`
+(`crates/kubiq-host/src/mcp/proxy.rs`). The composer writes the upstream of each pair into the
+`Registry`, which forgets it when the run retires. A request passes the `Host`, `Origin` and bearer
+checks of `D246`, but every refusal on a proxy path is a 403, never a 401. The route asks a
+`ProxyTarget` for a fresh token and forwards the request with redirects off and timeouts. It
+forwards `Mcp-Session-Id`, `MCP-Protocol-Version`, `Accept` and `Content-Type`. It drops the
+upstream's `WWW-Authenticate`, serves no `/.well-known/*` path, and relays an event stream one
+flushed chunk per event. An upstream 401 is retried once with a refreshed token. A grant that cannot
+be had is the JSON-RPC error `-32001`, and the target tells the windows with `McpAuthState`. The
+legacy SSE transport's `endpoint` event is rewritten to the route, same origin only. One agent key
+has at most `MAX_STREAMS` requests in flight. An ACP agent without `mcpCapabilities.http` gets a
+stdio server instead: the Kubiq executable run as `kubiq mcp-relay <url>`, with the bearer in
+`KUBIQ_MCP_RELAY_TOKEN` (`crates/kubiq-host/src/mcp/relay.rs`). The grants live in the connectors
+store under an `mcp:` namespace, and the sign-in runs through the MCP sign-in family of the
+transport contract.
+
+**Why:** a 401 tells an MCP client to start its own OAuth flow, and each harness would then sign in
+on its own, per run, into files Kubiq does not own. A proxy on the existing listener needs no new
+port and no new process, and the upstream token stays in the host's memory. The relay is the one
+path for a harness that takes only stdio, and it reuses the same route and checks.
+
+**Cost:** every request to a signed-in server crosses the host, and a host that stops ends every
+stream. `tiny_http`'s own chunked writer buffers 8 KiB, so the route writes a streamed response by
+hand. The relay adds one process per server per ACP agent. A host on another machine cannot take a
+loopback callback, so its sign-in ends with a pasted redirect (`G490`).
 
 ## Related docs
 

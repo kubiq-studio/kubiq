@@ -36,3 +36,38 @@ pub struct McpInfo {
     /// The tools this server answers, for a panel that lists them under the server's own row.
     pub tools: Vec<McpToolInfo>,
 }
+
+/// How far an MCP sign-in flow has got. Any number of these in `McpSignInPending`, then the flow
+/// ends with one `McpAuthState` for its server.
+///
+/// The stage that waits for the browser has a message of its own, `McpSignInAwaiting`, because it
+/// carries the URL the interface opens.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpSignInStage {
+    /// Started. Nothing to show yet.
+    Opening,
+    /// Reading the server's protected-resource and authorization-server metadata.
+    Discovering,
+    /// Registering a client at the authorization server.
+    Registering,
+    /// Trading the authorization code for a grant.
+    Exchanging,
+}
+
+/// What the host knows about the sign-in of one remote MCP server.
+///
+/// Broadcast to every window in `McpAuthState`, because every window that lists the server draws
+/// the same fact. `Expired` means a grant exists but cannot be refreshed without the user.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpAuthStatus {
+    /// A grant is stored and usable, or can be refreshed without the user.
+    SignedIn,
+    /// A grant is stored, but the authorization server refused to refresh it.
+    Expired,
+    /// No grant is stored.
+    Missing,
+    /// The last sign-in or refresh failed. The text says why.
+    Failed(String),
+}

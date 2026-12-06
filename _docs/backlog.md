@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Every open question, known gap and deferred item across the project, in one register.
 read_when: you are planning the next piece of work, or you hit something unresolved and need somewhere to put it
-updated: 2026-11-28
+updated: 2026-12-06
 verified: 2026-10-09
 review_cycle: monthly
 ---
@@ -136,7 +136,7 @@ change what Kubiq does (here), or where a document lives (there)?
 | G143 | A bookmarked line is marked on the line, not in the gutter. `gpui-component`'s only public decoration surface is `TextDecorationCollection` over byte ranges; the gutter is drawn in a private element hard-coded to line numbers and fold icons. A gutter mark needs an upstream change | [`tech/ui-and-design.md`](./tech/ui-and-design.md) |
 
 
-| G144 | Connector tokens are never refreshed on use. A stored `refresh_token` and expiry are kept, and `credential_validity` reads the expiry, but nothing exchanges one — an expired OAuth connection reads `Expired` and is reconnected by hand | [`features/connectors.md`](./features/connectors.md) |
+| G144 | Connector tokens are never refreshed on use. A stored `refresh_token` and expiry are kept, and `credential_validity` reads the expiry, but nothing exchanges one — an expired OAuth connection reads `Expired` and is reconnected by hand. The MCP grant store of `D248` will refresh both: until it is wired, `Coordinator::mcp_sign_in` refuses every sign-in and no `ProxyTarget` is set, so every proxy path is a 404 | [`features/connectors.md`](./features/connectors.md), [`tech/transport-contract.md`](./tech/transport-contract.md) |
 | G145 | Nothing *drives* a connection. The task-source layer is the first consumer that reads one — a `Binding` names a `ConnectionId` and `tasksrc::Identity` resolves it into a token, a pin and an instance (`D182`) — but no worker, message or screen calls a provider yet, so the deliverable is still a valid token and the identity it belongs to. No git remote and no document picker takes a connection id at all | [`features/connectors.md`](./features/connectors.md), [`inbox/task-sources-proposal.md`](./inbox/task-sources-proposal.md) |
 | G146 | A pinned certificate is the leaf's fingerprint, so a renewal re-prompts. Pinning the SPKI would survive one, and is the upgrade if re-confirming annoys anyone | [`features/connectors.md`](./features/connectors.md) |
 | G147 | A pasted secret is not masked: `InputState` has no masked mode in the component kit, so a connector's token is on screen until the connect modal closes, and an API provider's key is on screen until the provider form closes | [`features/connectors.md`](./features/connectors.md), [`features/workbench.md`](./features/workbench.md) |
@@ -449,6 +449,7 @@ change what Kubiq does (here), or where a document lives (there)?
 | G486 | Interactive Mermaid positions are not persisted. A dragged node returns to its laid-out place when the source changes, the tab reloads or the layout changes (`web_export/bridge.rs`, `assets/web/excalidraw/app.js`) | [`features/workbench-ide.md`](./features/workbench-ide.md) |
 | G488 | No run-time check covers the Mermaid converter under the Excalidraw CSP. The CSP has no `unsafe-eval`, and mermaid.js may need it (`assets/web/excalidraw/app.js`) | [`features/workbench-ide.md`](./features/workbench-ide.md), [`wip/web-panel-phase6.md`](./wip/web-panel-phase6.md) |
 | G489 | A Mermaid fence in a Markdown view has no Interactive mode. Only a Mermaid file offers it (`ui/mdview/blocks.rs`, `diagram_block()`) | [`features/workbench-ide.md`](./features/workbench-ide.md) |
+| G490 | A browser sign-in on a host that runs on another machine cannot take the loopback callback: the browser returns to its own machine, where nothing listens. Pasting the redirect URL (`SubmitConnectRedirect`, `McpSignInPaste`) is the only path, and the interface has no paste field yet | [`features/connectors.md`](./features/connectors.md), [`tech/transport-contract.md`](./tech/transport-contract.md) |
 | G473 | isol8's cage overlay can change a run's policy. `ISOL8_CAGE` and a project's `.isol8/cage.toml` can overlay a run with layers the Policies list and the run's picks do not name, so a confined run may hold more than its definition and defaults say. | [`tech/agent-manager.md`](./tech/agent-manager.md), [`features/workbench-agents.md`](./features/workbench-agents.md) |
 
 

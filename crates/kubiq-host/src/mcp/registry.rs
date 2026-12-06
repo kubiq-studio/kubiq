@@ -21,6 +21,8 @@ use std::sync::{Arc, RwLock};
 
 use kubiq_proto::ids::TaskId;
 
+use super::proxy::{ProxyTarget, Upstream};
+
 /// Everything the built-in servers can say about one running agent.
 ///
 /// A snapshot taken at launch rather than a handle back into the coordinator: the run's identity —
@@ -86,10 +88,17 @@ pub struct Registry(Arc<RwLock<Table>>);
 
 /// The facts by key, and the bearer token by key. Two maps, because a run is composed — and its
 /// token written into the harness's configuration — before a pane's facts are known.
+///
+/// The proxy route (`D248`) adds three things: the upstream of each `(key, server)` pair, written
+/// when the run is composed, the proxy requests in flight by key, and the one [`ProxyTarget`] that
+/// answers the tokens.
 #[derive(Default)]
 struct Table {
     facts: HashMap<String, AgentFacts>,
     tokens: HashMap<String, String>,
+    upstreams: HashMap<String, HashMap<String, Upstream>>,
+    streams: HashMap<String, usize>,
+    target: Option<Arc<dyn ProxyTarget>>,
 }
 
 impl Registry {
@@ -109,6 +118,55 @@ impl Registry {
         let mut table = self.write();
         table.facts.remove(key);
         table.tokens.remove(key);
+        table.upstreams.remove(key);
+    }
+
+    /// Route `key`'s proxy path for `server` to `upstream` (`D248`). Written when the run is
+    /// composed, and dropped with the row by [`Self::forget`].
+    pub fn set_upstream(&self, key: &str, server: &str, upstream: Upstream) {
+        self.write()
+            .upstreams
+            .entry(key.to_string())
+            .or_default()
+            .insert(server.to_string(), upstream);
+    }
+
+    /// Where `key`'s proxy path for `server` goes, or `None` for a pair no run was composed with.
+    pub fn upstream(&self, key: &str, server: &str) -> Option<Upstream> {
+        self.read().upstreams.get(key)?.get(server).cloned()
+    }
+
+    /// Set the one source of upstream tokens. Until it is set, every proxy path is a 404.
+    pub fn set_proxy_target(&self, target: Arc<dyn ProxyTarget>) {
+        self.write().target = Some(target);
+    }
+
+    /// The source of upstream tokens, when one is set.
+    pub fn proxy_target(&self) -> Option<Arc<dyn ProxyTarget>> {
+        self.read().target.clone()
+    }
+
+    /// Count one more proxy request in flight for `key`, unless `limit` are already in flight.
+    /// The caller gives it back with [`Self::release_stream`].
+    pub(crate) fn claim_stream(&self, key: &str, limit: usize) -> bool {
+        let mut table = self.write();
+        let count = table.streams.entry(key.to_string()).or_default();
+        if *count >= limit {
+            return false;
+        }
+        *count += 1;
+        true
+    }
+
+    /// Give back a count taken by [`Self::claim_stream`].
+    pub(crate) fn release_stream(&self, key: &str) {
+        let mut table = self.write();
+        if let Some(count) = table.streams.get_mut(key) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                table.streams.remove(key);
+            }
+        }
     }
 
     /// The bearer token for `key`: minted on the first ask, the same one after, until

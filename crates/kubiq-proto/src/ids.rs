@@ -172,6 +172,13 @@ ulid_id! {
 }
 
 ulid_id! {
+    /// One MCP sign-in flow, from `McpSignIn` to the `McpAuthState` for its server that ends it.
+    /// Minted by the interface, on [`ConnectId`]'s discipline: a stage naming an id the interface
+    /// no longer holds is discarded rather than drawn.
+    McpSignInId
+}
+
+ulid_id! {
     /// One authenticated identity at a provider. Minted by the host when a flow succeeds, because
     /// a connection exists only once its token is stored — an abandoned flow leaves no id behind.
     /// Stable across a rename: the label is the user's, this is what everything else references.

@@ -315,6 +315,21 @@ impl Default for Boot {
     }
 }
 
+/// `kubiq mcp-relay <url>`: a hidden subcommand, run by an ACP agent that takes only stdio MCP
+/// servers. It relays stdio JSON-RPC to the proxy route at `url`
+/// ([`kubiq_host::mcp::relay`]). Answers `None` when this launch is not the relay.
+fn mcp_relay() -> Option<i32> {
+    let mut args = std::env::args().skip(1);
+    if args.next()? != kubiq_host::mcp::relay::SUBCOMMAND {
+        return None;
+    }
+    let Some(url) = args.next() else {
+        eprintln!("kubiq: mcp-relay needs the URL of a proxy route");
+        return Some(2);
+    };
+    Some(kubiq_host::mcp::relay::run(&url))
+}
+
 /// The boot, entire: the console, the config root, the stores, the one host, the path intake,
 /// the component library and the palette, and the first window.
 pub fn run(boot: Boot) {
@@ -326,6 +341,12 @@ pub fn run(boot: Boot) {
     // Before everything, including the log: a helper run writes one line and exits, and anything
     // this boot would otherwise say on standard output would be read by `ssh` as the password.
     if let Some(code) = askpass() {
+        std::process::exit(code);
+    }
+
+    // The same again for the MCP stdio relay (`D248`): its standard output is a JSON-RPC stream, so
+    // it must be decided before anything this boot would write there.
+    if let Some(code) = mcp_relay() {
         std::process::exit(code);
     }
 
