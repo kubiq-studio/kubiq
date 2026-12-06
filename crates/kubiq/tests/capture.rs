@@ -529,6 +529,126 @@ fn capture() {
         fx.theme(theme);
         task_workspace_scenes(&mut fx, &tasks, tag);
     }
+
+    // The Outline panel and the code-navigation popovers.
+    seed_code_nav(&mut fx);
+    for (theme, tag) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
+        fx.theme(theme);
+        code_nav_scenes(&mut fx, tag);
+    }
+}
+
+const NAV_PATH: &str = "src/geom.rs";
+const NAV_SRC: &str = "mod outer {
+    pub struct Point {
+        pub x: f64,
+        pub y: f64,
+    }
+
+    impl Point {
+        pub fn new(x: f64, y: f64) -> Point {
+            Point { x, y }
+        }
+
+        pub fn dist(&self, other: &Point) -> f64 {
+            let dx = self.x - other.x;
+            let dy = self.y - other.y;
+            (dx * dx + dy * dy).sqrt() + dx.abs() * 0.0
+        }
+    }
+}
+
+fn main() {
+    let p = outer::Point::new(1.0, 2.0);
+    println!(\"{}\", p.dist(&p));
+}
+";
+
+/// Open [`NAV_PATH`] in the editor, answered the way the host answers a read.
+fn seed_code_nav(fx: &mut Fx) {
+    fx.mode(RailMode::IDE);
+    let state = fx.state.clone();
+    state.update(&mut fx.cx, |s, cx| s.select_file(NAV_PATH.to_string(), cx));
+    fx.cx.run_until_parked();
+    let len = NAV_SRC.len() as u64;
+    fx.send(Message::ProjectFileContents {
+        project_id: fx.project,
+        rel_path: NAV_PATH.to_string(),
+        contents: kubiq_proto::files::FileContents {
+            bytes: NAV_SRC.as_bytes().to_vec(),
+            len,
+            truncated: false,
+            is_binary: false,
+            version: Some(kubiq_proto::files::FileVersion {
+                len,
+                modified: None,
+            }),
+        },
+    });
+    // The arrival is applied on a draw.
+    fx.shot("code-nav-warmup");
+}
+
+fn code_nav_scenes(fx: &mut Fx, tag: &str) {
+    let state = fx.state.clone();
+    let window = fx.window;
+    fx.mode(RailMode::IDE);
+    // The caret on the first `dx` use inside `dist`.
+    let dx_decl = NAV_SRC.find("let dx").unwrap() + 4;
+    let key = state.read_with(&fx.cx, |s, cx| {
+        s.editor(cx)
+            .and_then(|e| e.active_file())
+            .map(|f| f.key())
+            .expect("the file is open")
+    });
+    state.update(&mut fx.cx, |s, cx| {
+        let buffer = s.file(&key, cx).and_then(|f| f.buffer()).cloned().unwrap();
+        buffer.update(cx, |b, cx| b.set_selected_range(dx_decl..dx_decl, cx));
+    });
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| s.reveal_outline(w, cx))
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+    let img = fx.shot(&format!("{tag}-outline"));
+    crop(&img, &format!("{tag}-outline-crop"), 0, 40, 420, 520);
+
+    let filter = state.read_with(&fx.cx, |s, _| s.outline_filter.clone());
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            filter.update(cx, |f, cx| f.set_value("di", w, cx))
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+    let img = fx.shot(&format!("{tag}-outline-filter"));
+    crop(&img, &format!("{tag}-outline-filter-crop"), 0, 40, 420, 520);
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            filter.update(cx, |f, cx| f.set_value("", w, cx))
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+
+    // Occurrences of `dx`, as shift-F12 opens them.
+    let nav = |fx: &mut Fx, occurrences: bool| {
+        state.update(&mut fx.cx, |s, cx| {
+            let off = NAV_SRC.find("dx * dx").unwrap();
+            s.open_code_nav(&key, off, occurrences, cx);
+            cx.notify();
+        });
+        fx.cx.run_until_parked();
+    };
+    nav(fx, true);
+    let img = fx.shot(&format!("{tag}-nav-occurrences"));
+    crop(&img, &format!("{tag}-nav-occurrences-crop"), 300, 200, 1000, 560);
+    state.update(&mut fx.cx, |s, cx| s.close_code_nav(cx));
+
+    nav(fx, false);
+    let img = fx.shot(&format!("{tag}-nav-definitions"));
+    crop(&img, &format!("{tag}-nav-definitions-crop"), 300, 200, 1000, 560);
+    state.update(&mut fx.cx, |s, cx| s.close_code_nav(cx));
+    fx.cx.run_until_parked();
 }
 
 /// The ids [`seed_task_workspaces`] makes.
