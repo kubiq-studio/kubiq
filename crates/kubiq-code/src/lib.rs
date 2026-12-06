@@ -7,10 +7,24 @@
 //! tags-file generator uses. Markdown is the exception: it ships none, so `queries/markdown`
 //! holds the two patterns that pick out its headings.
 
-use tree_sitter::{Language, Node, Parser, Query, QueryCursor, StreamingIterator};
+use std::ops::Range;
+
+use tree_sitter::{Language, Node, Parser, Query, QueryCursor, StreamingIterator, Tree};
 
 /// The heading query `tree-sitter-md` does not ship. See the file's own comment.
 const MARKDOWN_TAGS: &str = include_str!("../queries/markdown/tags.scm");
+/// The function query `tree-sitter-bash` does not ship. See the file's own comment.
+const BASH_TAGS: &str = include_str!("../queries/bash/tags.scm");
+
+// The scope queries the grammar crates do not export, vendored from nvim-treesitter. `NOTICE` in
+// the folder names the source and the licence.
+const BASH_LOCALS: &str = include_str!("../queries/bash/locals.scm");
+const C_SHARP_LOCALS: &str = include_str!("../queries/c_sharp/locals.scm");
+const GO_LOCALS: &str = include_str!("../queries/go/locals.scm");
+const JAVA_LOCALS: &str = include_str!("../queries/java/locals.scm");
+const PHP_LOCALS: &str = include_str!("../queries/php/locals.scm");
+const PYTHON_LOCALS: &str = include_str!("../queries/python/locals.scm");
+const RUST_LOCALS: &str = include_str!("../queries/rust/locals.scm");
 
 /// Buffers past this are not parsed. gpui-component gives up on its own synchronous highlight
 /// parse at 256 KB; this runs off the main thread and can afford twice that, but a panel that
@@ -141,9 +155,37 @@ pub fn grammar(ext: &str) -> Option<(Language, &'static str)> {
         ),
         "swift" => (tree_sitter_swift::LANGUAGE, tree_sitter_swift::TAGS_QUERY),
         "md" | "markdown" => (tree_sitter_md::LANGUAGE, MARKDOWN_TAGS),
+        "sh" | "bash" => (tree_sitter_bash::LANGUAGE, BASH_TAGS),
+        "php" | "phtml" => (tree_sitter_php::LANGUAGE_PHP, tree_sitter_php::TAGS_QUERY),
         _ => return None,
     };
     Some((Language::new(language), query))
+}
+
+/// The scope query for an extension: `@local.scope`, `@local.definition*` and `@local.reference`.
+///
+/// `None` for a grammar without one. Its symbols resolve through the same-file fallback only.
+fn locals(ext: &str) -> Option<&'static str> {
+    // TypeScript's own locals query adds only its parameter forms to JavaScript's.
+    static TYPESCRIPT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    Some(match ext {
+        "rs" => RUST_LOCALS,
+        "py" | "pyi" => PYTHON_LOCALS,
+        "js" | "jsx" | "mjs" | "cjs" => tree_sitter_javascript::LOCALS_QUERY,
+        "ts" | "mts" | "cts" | "tsx" => TYPESCRIPT.get_or_init(|| {
+            format!(
+                "{}\n{}",
+                tree_sitter_javascript::LOCALS_QUERY,
+                tree_sitter_typescript::LOCALS_QUERY
+            )
+        }),
+        "go" => GO_LOCALS,
+        "java" => JAVA_LOCALS,
+        "cs" => C_SHARP_LOCALS,
+        "sh" | "bash" => BASH_LOCALS,
+        "php" | "phtml" => PHP_LOCALS,
+        _ => return None,
+    })
 }
 
 /// A path's extension, lowercased. Empty for a file without one, which no grammar answers to.
@@ -160,38 +202,29 @@ struct Raw {
     def: Def,
     start: usize,
     end: usize,
+    /// The byte range of the name.
+    name: Range<usize>,
 }
 
-/// The definitions in one buffer, in the order they appear.
-///
-/// Empty for an extension with no grammar, for a buffer too big to be worth parsing, and for a
-/// buffer that simply has none — all three are the same answer to a panel, which draws its empty
-/// page either way.
-pub fn extract(text: &str, ext: &str) -> Vec<Def> {
-    if text.len() > MAX_BYTES {
-        return Vec::new();
-    }
-    let Some((language, source)) = grammar(&ext.to_ascii_lowercase()) else {
-        return Vec::new();
-    };
-    let Ok(query) = Query::new(&language, source) else {
-        return Vec::new();
-    };
+/// Parses a buffer with a grammar. `None` when the grammar does not load or the parse gives up.
+fn parse(language: &Language, text: &str) -> Option<Tree> {
     let mut parser = Parser::new();
-    if parser.set_language(&language).is_err() {
-        return Vec::new();
-    }
+    parser.set_language(language).ok()?;
     // ponytail: second parse of the same buffer — gpui-component owns a tree we cannot reach;
     // delete this the day InputHighlighter grows a tree accessor.
-    let Some(tree) = parser.parse(text, None) else {
+    parser.parse(text, None)
+}
+
+/// The tags query's definitions in one tree, in match order, before nesting.
+fn tagged(language: &Language, source: &str, root: Node, text: &str) -> Vec<Raw> {
+    let Ok(query) = Query::new(language, source) else {
         return Vec::new();
     };
-
     let names = query.capture_names();
     let bytes = text.as_bytes();
     let mut raws: Vec<Raw> = Vec::new();
     let mut cursor = QueryCursor::new();
-    let mut matches = cursor.matches(&query, tree.root_node(), bytes);
+    let mut matches = cursor.matches(&query, root, bytes);
     while let Some(m) = matches.next() {
         if raws.len() >= MAX_DEFS {
             break;
@@ -238,8 +271,28 @@ pub fn extract(text: &str, ext: &str) -> Vec<Def> {
             },
             start: node.start_byte(),
             end: node.end_byte(),
+            name: name.node.byte_range(),
         });
     }
+    raws
+}
+
+/// The definitions in one buffer, in the order they appear.
+///
+/// Empty for an extension with no grammar, for a buffer too big to be worth parsing, and for a
+/// buffer that simply has none — all three are the same answer to a panel, which draws its empty
+/// page either way.
+pub fn extract(text: &str, ext: &str) -> Vec<Def> {
+    if text.len() > MAX_BYTES {
+        return Vec::new();
+    }
+    let Some((language, source)) = grammar(&ext.to_ascii_lowercase()) else {
+        return Vec::new();
+    };
+    let Some(tree) = parse(&language, text) else {
+        return Vec::new();
+    };
+    let mut raws = tagged(&language, source, tree.root_node(), text);
 
     // The query walks the tree, not the file, so matches arrive in pattern order rather than
     // reading order. Outer before inner on a shared start, so a parent always precedes its children.
@@ -356,8 +409,25 @@ pub fn tree_rows(
 }
 
 /// Node kinds that name something, across the grammars in `grammar`.
+/// Bash names a function and a command argument both `word`. Comments and strings are never one.
 fn is_identifier(kind: &str) -> bool {
-    kind.ends_with("identifier") || matches!(kind, "name" | "constant" | "variable_name")
+    kind.ends_with("identifier") || matches!(kind, "name" | "constant" | "variable_name" | "word")
+}
+
+/// The identifier node under a byte offset, or ending exactly at it (a caret just after a name).
+fn identifier_at(root: Node, offset: usize) -> Option<Node> {
+    let find = |offset: usize| -> Option<Node> {
+        let node = root.named_descendant_for_byte_range(offset, offset)?;
+        // PHP's `$name` is a `variable_name` around a `name`. The `name` is what its queries capture.
+        if node.kind() == "variable_name"
+            && let Some(inner) = node.named_child(0)
+            && inner.kind() == "name"
+        {
+            return Some(inner);
+        }
+        is_identifier(node.kind()).then_some(node)
+    };
+    find(offset).or_else(|| offset.checked_sub(1).and_then(find))
 }
 
 /// The identifier under a byte offset, or ending exactly at it (a caret just after a name).
@@ -369,23 +439,242 @@ pub fn symbol_at(text: &str, ext: &str, byte_offset: usize) -> Option<Token> {
         return None;
     }
     let (language, _) = grammar(&ext.to_ascii_lowercase())?;
-    let mut parser = Parser::new();
-    parser.set_language(&language).ok()?;
-    let tree = parser.parse(text, None)?;
+    let tree = parse(&language, text)?;
+    let node = identifier_at(tree.root_node(), byte_offset)?;
+    let name = node.utf8_text(text.as_bytes()).ok()?;
+    Some(Token {
+        name: name.to_string(),
+        start: node.start_byte(),
+        end: node.end_byte(),
+    })
+}
+
+/// What one occurrence of a name does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Role {
+    Definition,
+    Reference,
+}
+
+/// One occurrence of a name, as a byte range.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Occurrence {
+    pub range: Range<usize>,
+    pub role: Role,
+}
+
+/// A name resolved inside one buffer: where it is defined and every place that means the same thing.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Local {
+    pub name: String,
+    /// The byte ranges of the definitions, in reading order. More than one when a language rebinds a
+    /// name in the same scope (Python's `x = 1` then `x = 2`), or for the fallback.
+    pub definitions: Vec<Range<usize>>,
+    /// The definitions and the references bound to them, in reading order.
+    pub occurrences: Vec<Occurrence>,
+}
+
+/// The in-file meaning of the identifier at a byte offset (tier 1 of code navigation).
+///
+/// The locals query of the language answers first. It finds the definition visible from the
+/// offset: the scopes are walked outward and the innermost definition wins, so a shadowing
+/// definition hides an outer one. When the query has no binding for the name, the tags query
+/// answers: the file's definitions with that exact name, and every identifier with that name as an
+/// occurrence. Only identifier nodes count, so a comment or a string never does.
+///
+/// `None` for an extension with no grammar, for a buffer past [`MAX_BYTES`], for an offset on no
+/// identifier, and for a name neither query defines.
+pub fn resolve_local(text: &str, ext: &str, offset: usize) -> Option<Local> {
+    if text.len() > MAX_BYTES || offset > text.len() {
+        return None;
+    }
+    let ext = ext.to_ascii_lowercase();
+    let (language, tags) = grammar(&ext)?;
+    let tree = parse(&language, text)?;
     let root = tree.root_node();
-    let find = |offset: usize| -> Option<Token> {
-        let node: Node = root.named_descendant_for_byte_range(offset, offset)?;
-        if !is_identifier(node.kind()) {
-            return None;
-        }
-        let name = node.utf8_text(text.as_bytes()).ok()?;
-        Some(Token {
+    let token = identifier_at(root, offset)?;
+    let name = token.utf8_text(text.as_bytes()).ok()?;
+    locals(&ext)
+        .and_then(|source| bind(&language, source, root, text, name, token.byte_range()))
+        .or_else(|| same_name(&language, tags, root, text, name))
+        .map(|(definitions, occurrences)| Local {
             name: name.to_string(),
-            start: node.start_byte(),
-            end: node.end_byte(),
+            definitions,
+            occurrences,
         })
+}
+
+/// Definition subtypes that name the scope they open, so the name belongs to the scope outside it:
+/// a function's name is visible beside the function, not only in its body.
+fn names_its_scope(capture: &str) -> bool {
+    matches!(
+        capture.rsplit('.').next().unwrap_or_default(),
+        "function" | "method" | "type" | "class" | "enum" | "interface" | "namespace" | "macro"
+    )
+}
+
+/// `a` lies inside `b`.
+fn within(a: &Range<usize>, b: &Range<usize>) -> bool {
+    b.start <= a.start && a.end <= b.end
+}
+
+/// The innermost scope among `scopes` that holds `range`. `scopes` is sorted smallest first.
+fn innermost<'s>(scopes: &'s [Range<usize>], range: &Range<usize>) -> Option<&'s Range<usize>> {
+    scopes.iter().find(|scope| within(range, scope))
+}
+
+/// Tier 1 proper: the binding of `name` at `at`, through the locals query.
+fn bind(
+    language: &Language,
+    source: &str,
+    root: Node,
+    text: &str,
+    name: &str,
+    at: Range<usize>,
+) -> Option<(Vec<Range<usize>>, Vec<Occurrence>)> {
+    let query = Query::new(language, source).ok()?;
+    let captures = query.capture_names();
+    let bytes = text.as_bytes();
+    // The whole buffer is the outermost scope, whatever the query captures.
+    let mut scopes: Vec<Range<usize>> = Vec::new();
+    scopes.push(0..text.len());
+    // A definition: its name's range, and whether it names the scope that holds it.
+    let mut defs: Vec<(Node, bool)> = Vec::new();
+    let mut refs: Vec<Range<usize>> = Vec::new();
+    let mut cursor = QueryCursor::new();
+    let mut matches = cursor.matches(&query, root, bytes);
+    while let Some(m) = matches.next() {
+        for capture in m.captures {
+            let kind = captures[capture.index as usize];
+            let node = capture.node;
+            if kind == "local.scope" {
+                scopes.push(node.byte_range());
+            } else if node.utf8_text(bytes).ok() != Some(name) {
+                continue;
+            } else if let Some(rest) = kind.strip_prefix("local.definition") {
+                defs.push((node, names_its_scope(rest)));
+            } else if kind == "local.reference" {
+                refs.push(node.byte_range());
+            }
+        }
+    }
+    scopes.sort_by_key(|scope| scope.len());
+    scopes.dedup();
+
+    // Each definition with the scope it lives in.
+    let mut placed: Vec<(Range<usize>, Range<usize>)> = Vec::new();
+    for (node, hoist) in defs {
+        let range = node.byte_range();
+        let mut holding = scopes.iter().filter(|scope| within(&range, scope));
+        let mut scope = holding.next()?;
+        // `fn name() { … }` — the function is the innermost scope, and its own name lives outside it.
+        if hoist
+            && node
+                .parent()
+                .is_some_and(|parent| parent.byte_range() == *scope)
+        {
+            scope = holding.next().unwrap_or(scope);
+        }
+        placed.push((range, scope.clone()));
+    }
+    placed.sort_by_key(|(range, _)| (range.start, range.end));
+    placed.dedup_by(|a, b| a.0 == b.0);
+
+    // The caret on a definition binds to it. Elsewhere, the definition in the innermost scope that
+    // holds the caret wins.
+    let bound = match placed.iter().find(|(range, _)| *range == at) {
+        Some((_, scope)) => scope.clone(),
+        None => placed
+            .iter()
+            .filter(|(_, scope)| within(&at, scope))
+            .min_by_key(|(_, scope)| scope.len())?
+            .1
+            .clone(),
     };
-    find(byte_offset).or_else(|| byte_offset.checked_sub(1).and_then(find))
+    let def_scopes: Vec<Range<usize>> = {
+        let mut list: Vec<_> = placed.iter().map(|(_, scope)| scope.clone()).collect();
+        list.sort_by_key(|scope| scope.len());
+        list.dedup();
+        list
+    };
+
+    let definitions: Vec<Range<usize>> = placed
+        .iter()
+        .filter(|(_, scope)| *scope == bound)
+        .map(|(range, _)| range.clone())
+        .collect();
+    let mut occurrences: Vec<Occurrence> = definitions
+        .iter()
+        .map(|range| Occurrence {
+            range: range.clone(),
+            role: Role::Definition,
+        })
+        .collect();
+    for range in refs {
+        let is_definition = placed.iter().any(|(def, _)| *def == range);
+        // A reference binds to the innermost scope, among those that define the name, that holds it.
+        if !is_definition && innermost(&def_scopes, &range) == Some(&bound) {
+            occurrences.push(Occurrence {
+                range,
+                role: Role::Reference,
+            });
+        }
+    }
+    occurrences.sort_by_key(|o| (o.range.start, o.range.end));
+    occurrences.dedup_by(|a, b| a.range == b.range);
+    Some((definitions, occurrences))
+}
+
+/// The fallback: the file's tags definitions named `name`, and every identifier with that name.
+fn same_name(
+    language: &Language,
+    tags: &str,
+    root: Node,
+    text: &str,
+    name: &str,
+) -> Option<(Vec<Range<usize>>, Vec<Occurrence>)> {
+    let mut definitions: Vec<Range<usize>> = tagged(language, tags, root, text)
+        .into_iter()
+        .filter(|raw| raw.def.name == name)
+        .map(|raw| raw.name)
+        .collect();
+    if definitions.is_empty() {
+        return None;
+    }
+    definitions.sort_by_key(|range| (range.start, range.end));
+    definitions.dedup();
+    let mut occurrences: Vec<Occurrence> = definitions
+        .iter()
+        .map(|range| Occurrence {
+            range: range.clone(),
+            role: Role::Definition,
+        })
+        .collect();
+    let bytes = text.as_bytes();
+    let mut cursor = root.walk();
+    // Depth-first over every node, without recursion.
+    'walk: loop {
+        let node = cursor.node();
+        if is_identifier(node.kind())
+            && node.utf8_text(bytes).ok() == Some(name)
+            && !definitions.contains(&node.byte_range())
+        {
+            occurrences.push(Occurrence {
+                range: node.byte_range(),
+                role: Role::Reference,
+            });
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                break 'walk;
+            }
+        }
+    }
+    occurrences.sort_by_key(|o| (o.range.start, o.range.end));
+    Some((definitions, occurrences))
 }
 
 #[cfg(test)]
@@ -482,6 +771,8 @@ Underlined
             ("cs", "class A { void a() {} }\n"),
             ("swift", "func a() {}\n"),
             ("md", "# a\n"),
+            ("sh", "a() { :; }\n"),
+            ("php", "<?php\nfunction a() {}\n"),
         ];
         for (ext, source) in cases {
             assert!(
@@ -489,6 +780,214 @@ Underlined
                 "{ext} produced no definitions"
             );
         }
+    }
+
+    /// A vendored query names node kinds of one grammar revision. A bump that renames one fails
+    /// `Query::new`, and `resolve_local` would quietly fall back for the whole language.
+    #[test]
+    fn every_locals_query_compiles_against_its_pinned_grammar() {
+        for ext in [
+            "rs", "py", "js", "ts", "tsx", "go", "java", "cs", "sh", "php",
+        ] {
+            let (language, tags) = grammar(ext).unwrap();
+            let source = locals(ext).unwrap();
+            if let Err(error) = Query::new(&language, source) {
+                panic!("{ext} locals: {error}");
+            }
+            if let Err(error) = Query::new(&language, tags) {
+                panic!("{ext} tags: {error}");
+            }
+        }
+    }
+
+    /// Resolves the `caret`th appearance of `name` in `source`, and answers each occurrence as the
+    /// index of the appearance it is. Appearances in a comment or a string get no index in the answer.
+    fn resolve(ext: &str, source: &str, name: &str, caret: usize) -> Option<Vec<(usize, Role)>> {
+        let starts: Vec<usize> = source.match_indices(name).map(|(at, _)| at).collect();
+        let local = resolve_local(source, ext, starts[caret] + 1)?;
+        assert_eq!(local.name, name);
+        for range in &local.definitions {
+            assert!(local.occurrences.contains(&Occurrence {
+                range: range.clone(),
+                role: Role::Definition
+            }));
+        }
+        Some(
+            local
+                .occurrences
+                .iter()
+                .map(|o| {
+                    assert_eq!(&source[o.range.clone()], name);
+                    let index = starts.iter().position(|s| *s == o.range.start).unwrap();
+                    (index, o.role)
+                })
+                .collect(),
+        )
+    }
+
+    use Role::{Definition as D, Reference as R};
+
+    #[test]
+    fn rust_parameter_resolves_and_shadowing_hides_the_outer_binding() {
+        let source = "\
+fn area(width: u32) -> u32 {
+    // width is not code
+    let s = \"width\";
+    width * width
+}
+
+fn main() {
+    let v = 1;
+    {
+        let v = 2;
+        print(v);
+    }
+    print(v);
+}
+";
+        let param = Some(vec![(0, D), (3, R), (4, R)]);
+        assert_eq!(resolve("rs", source, "width", 3), param);
+        // The caret on the definition itself.
+        assert_eq!(resolve("rs", source, "width", 0), param);
+        // `v` appears inside the names `print` too, so count only what the answer holds.
+        let outer = resolve_local(source, "rs", source.rfind("(v)").unwrap() + 1).unwrap();
+        let inner = resolve_local(source, "rs", source.find("(v)").unwrap() + 1).unwrap();
+        assert_eq!(
+            outer.definitions,
+            vec![source.find("v = 1").unwrap()..source.find("v = 1").unwrap() + 1]
+        );
+        assert_eq!(
+            inner.definitions,
+            vec![source.find("v = 2").unwrap()..source.find("v = 2").unwrap() + 1]
+        );
+        assert_eq!(outer.occurrences.len(), 2);
+        assert_eq!(inner.occurrences.len(), 2);
+    }
+
+    #[test]
+    fn rust_function_name_lives_beside_the_function() {
+        let source = "fn helper() {}\nfn main() { helper(); }\n";
+        assert_eq!(
+            resolve("rs", source, "helper", 1),
+            Some(vec![(0, D), (1, R)])
+        );
+    }
+
+    #[test]
+    fn python_parameter_shadows_the_module_variable() {
+        let source = "\
+total = 0
+
+def add(total, n):
+    # total here is a comment
+    return total + n
+
+print(total)
+";
+        assert_eq!(
+            resolve("py", source, "total", 3),
+            Some(vec![(1, D), (3, R)])
+        );
+        assert_eq!(
+            resolve("py", source, "total", 4),
+            Some(vec![(0, D), (4, R)])
+        );
+    }
+
+    #[test]
+    fn javascript_parameter_resolves() {
+        let source =
+            "function grow(count) {\n  // count\n  return count + 1;\n}\nconst other = 'count';\n";
+        assert_eq!(
+            resolve("js", source, "count", 2),
+            Some(vec![(0, D), (2, R)])
+        );
+    }
+
+    #[test]
+    fn typescript_parameter_resolves() {
+        let source = "function grow(count: number): number {\n  const step = count;\n  return step + count;\n}\n";
+        let want = Some(vec![(0, D), (1, R), (2, R)]);
+        assert_eq!(resolve("ts", source, "count", 1), want);
+        assert_eq!(resolve("tsx", source, "count", 1), want);
+    }
+
+    #[test]
+    fn go_parameter_resolves() {
+        let source = "package p\n\nfunc grow(count int) int {\n\t// count\n\treturn count + 1\n}\n";
+        assert_eq!(
+            resolve("go", source, "count", 2),
+            Some(vec![(0, D), (2, R)])
+        );
+    }
+
+    #[test]
+    fn java_local_resolves_and_a_parameter_in_another_method_does_not_join() {
+        let source = "\
+class A {
+    int one(int count) { return count; }
+    int two() {
+        int count = 2;
+        return count + 1;
+    }
+}
+";
+        assert_eq!(
+            resolve("java", source, "count", 3),
+            Some(vec![(2, D), (3, R)])
+        );
+        assert_eq!(
+            resolve("java", source, "count", 1),
+            Some(vec![(0, D), (1, R)])
+        );
+    }
+
+    #[test]
+    fn csharp_parameters_of_two_methods_stay_apart() {
+        let source = "\
+class A {
+    int One(int count) { return count; }
+    int Two(int count) { return count * 2; }
+}
+";
+        assert_eq!(
+            resolve("cs", source, "count", 3),
+            Some(vec![(2, D), (3, R)])
+        );
+    }
+
+    #[test]
+    fn bash_local_resolves() {
+        let source = "greet() {\n  local who=\"x\"\n  # who\n  echo \"$who\" $who\n}\n";
+        assert_eq!(
+            resolve("sh", source, "who", 2),
+            Some(vec![(0, D), (2, R), (3, R)])
+        );
+    }
+
+    #[test]
+    fn php_parameter_resolves() {
+        let source = "<?php\nfunction grow($count) {\n  // $count\n  return $count + 1;\n}\n";
+        assert_eq!(
+            resolve("php", source, "count", 2),
+            Some(vec![(0, D), (2, R)])
+        );
+        // The caret on the `$` still means the variable.
+        let dollar = source.find("$count").unwrap();
+        assert_eq!(resolve_local(source, "php", dollar).unwrap().name, "count");
+    }
+
+    #[test]
+    fn a_name_the_locals_query_does_not_bind_falls_back_to_the_tags() {
+        // JavaScript's locals query does not define function declarations.
+        let source = "function helper() {}\n// helper\nhelper();\nconst s = \"helper\";\n";
+        assert_eq!(
+            resolve("js", source, "helper", 2),
+            Some(vec![(0, D), (2, R)])
+        );
+        // No definition anywhere: nothing.
+        assert_eq!(resolve_local("missing();\n", "js", 2), None);
+        assert_eq!(resolve_local("missing", "xyz", 2), None);
     }
 
     #[test]

@@ -20,3 +20,6 @@ tree-sitter-go = "0.23"
 tree-sitter-java = "0.23"
 tree-sitter-c = "0.24"
 tree-sitter-md = "0.5"
+tree-sitter-bash = "0.23"
+# gpui-component's `tree-sitter-php` feature pins 0.24.2. It is the same grammar that highlights.
+tree-sitter-php = "0.24"

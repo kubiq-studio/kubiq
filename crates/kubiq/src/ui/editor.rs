@@ -93,6 +93,7 @@ pub fn highlighter_language(language: FileLanguage) -> Language {
         FileLanguage::GraphQL => Language::GraphQL,
         FileLanguage::Proto => Language::Proto,
         FileLanguage::Lua => Language::Lua,
+        FileLanguage::Php => Language::Php,
         FileLanguage::Plain => Language::Plain,
     }
 }

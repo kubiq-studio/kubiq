@@ -915,7 +915,8 @@ it, the `Diff` the host computed, `Binary`, or a `Failed` read. Dirtiness is tha
 the host's bytes, cached off the buffer's own change event rather than recomputed per frame.
 `FileLanguage::of()` picks a highlighter from the path's file name or extension (`Justfile`, `.env`, `Dockerfile`
 and the like by name), and where no grammar is bundled borrows a close one — JSON Lines as JSON, XML
-as HTML, INI as TOML, a Justfile as Make, a Dockerfile and `.env` as shell. Anything it does not
+as HTML, INI as TOML, a Justfile as Make, a Dockerfile and `.env` as shell. PHP (`.php`, `.phtml`)
+highlights through gpui-component's `tree-sitter-php` feature. Anything it does not
 recognise opens as plain text, which is the general case rather than a fallback. `Subject` is what a
 tab is looking at — the file, or a comparison made from it — and `tab_key()` and `from_tab_key()`
 are what keep those two tabs rather than one: the key is the path for the file itself and the path
@@ -1123,7 +1124,9 @@ a `parent` index and a `depth`. The nesting comes from the byte range of the `@d
 node: the parent is the innermost definition whose range strictly contains the child's.
 `enclosing(defs, line)` is exact by range — the innermost definition whose lines contain the line.
 A line in no definition falls back to the last definition above it. `symbol_at(text, ext, byte)`
-returns the identifier under a byte offset. A buffer past 512 KiB gives no symbols. The panel
+returns the identifier under a byte offset. A buffer past 512 KiB gives no symbols. Bash and PHP
+have an outline too. `tree-sitter-bash` ships no tags query, so `crates/kubiq-code/queries/bash/tags.scm`
+names its functions. The panel
 (`ui/outline.rs`) draws a nested tree. `tree_rows(defs, filter, by_name, folded)` is the pure
 function that computes the rows. A node with children has a fold chevron. Fold state is kept in
 `AppState::outline_folded`, keyed by name and line, and lasts for the session. The filter bar
@@ -1132,6 +1135,20 @@ filter is set. Two toggles sit in the filter bar. `F` is "Follow cursor", on by 
 the row of `enclosing(defs, caret_line)` and scrolls it to the centre when the caret moves to
 another definition. `Az` sorts siblings by name and keeps the nesting. Both toggles live in memory
 only. A click on a row still goes to its line.
+
+**A name resolves inside its file.** `kubiq_code::resolve_local(text, ext, byte)` takes the
+identifier under the offset and returns a `Local`: the byte ranges of its definitions, and every
+`Occurrence` of it with a `Role` of `Definition` or `Reference`. The grammar's locals query answers
+first. Its `@local.scope` captures nest, and the definition in the innermost scope that holds the
+offset wins, so a shadowing definition hides the outer one. A definition of a function, method,
+type or class that opens its own scope belongs to the scope outside it. When the locals query has
+no binding for the name, the tags query answers: the file's definitions with that exact name, and
+every identifier node with that name. A comment or a string never counts. Locals queries exist for
+Rust, Python, JavaScript, TypeScript (and TSX), Go, Java, C#, Bash and PHP. JavaScript and
+TypeScript use the ones their grammar crates export. The others are vendored from nvim-treesitter
+under `crates/kubiq-code/queries/<lang>/locals.scm`. `queries/NOTICE` names the source commit and the
+Apache-2.0 licence, and each file lists its changes. Nothing in the interface calls
+`resolve_local` yet.
 
 ## Failure
 

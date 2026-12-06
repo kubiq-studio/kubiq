@@ -59,6 +59,7 @@ pub enum FileLanguage {
     GraphQL,
     Proto,
     Lua,
+    Php,
     Plain,
 }
 
@@ -95,6 +96,7 @@ impl FileLanguage {
             FileLanguage::GraphQL => "GraphQL",
             FileLanguage::Proto => "Protobuf",
             FileLanguage::Lua => "Lua",
+            FileLanguage::Php => "PHP",
             FileLanguage::Plain => "Plain Text",
         }
     }
@@ -154,6 +156,7 @@ impl FileLanguage {
             "graphql" | "gql" => FileLanguage::GraphQL,
             "proto" => FileLanguage::Proto,
             "lua" => FileLanguage::Lua,
+            "php" | "phtml" => FileLanguage::Php,
             _ => FileLanguage::Plain,
         }
     }
@@ -1818,6 +1821,7 @@ mod tests {
             ("q.graphql", FileLanguage::GraphQL),
             ("a.proto", FileLanguage::Proto),
             ("init.lua", FileLanguage::Lua),
+            ("index.php", FileLanguage::Php),
             ("notes.txt", FileLanguage::Plain),
         ];
         for (path, want) in cases {
