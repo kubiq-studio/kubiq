@@ -20,6 +20,9 @@ use crate::state::editor::{CodeNav, NAV_POPOVER_ROWS, NavList};
 use crate::state::references::{OutlineMenu, PendingDefinition, ProjectHits};
 use crate::ui::editor::{NAV_DEFINITIONS, NAV_OCCURRENCES, NAV_PROJECT};
 
+/// How long the navigator's `#` query must stay unchanged before the symbols are asked for.
+const SYMBOLS_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(120);
+
 /// What a `kubiq:nav/…` target asks for.
 #[derive(Clone, Copy)]
 enum Ask {
@@ -61,7 +64,10 @@ impl AppState {
                 _ => {
                     let app = app.clone();
                     window.defer(cx, move |_, cx| {
-                        _ = app.update(cx, |this, cx| this.record_jump(cx));
+                        _ = app.update(cx, |this, cx| {
+                            this.cancel_nav_pending();
+                            this.record_jump(cx)
+                        });
                     });
                     return false;
                 }
@@ -166,11 +172,53 @@ impl AppState {
         })
     }
 
-    /// Close the popover when `stale` says so of it. The tab, project and edit hooks call this.
-    pub(super) fn drop_code_nav_if(&mut self, stale: impl Fn(&CodeNav) -> bool) {
-        if self.code_nav.as_ref().is_some_and(stale) {
+    /// Close the popover, and stop a definition lookup still waiting, when `stale` says so of the
+    /// project and tab key it belongs to. The tab, project and edit hooks call this.
+    pub(super) fn drop_code_nav_if(&mut self, stale: impl Fn(ProjectId, &str) -> bool) {
+        if self
+            .code_nav
+            .as_ref()
+            .is_some_and(|nav| stale(nav.project, &nav.key))
+        {
             self.cancel_popover_nav();
             self.code_nav = None;
+        }
+        if self
+            .nav_pending
+            .as_ref()
+            .is_some_and(|pending| stale(pending.project, &pending.key))
+        {
+            self.cancel_nav_pending();
+        }
+    }
+
+    /// Stop a definition lookup not answered yet. Any other navigation calls this, so a late
+    /// answer never jumps unasked.
+    pub(crate) fn cancel_nav_pending(&mut self) {
+        if let Some(pending) = self.nav_pending.take() {
+            self.cancel_nav(pending.project, pending.nav_id);
+        }
+    }
+
+    /// The window's project is now `project` (or none): every nav request and list of another
+    /// project goes — the popover, a pending lookup, the References panel's query and the
+    /// navigator's symbols request.
+    pub(super) fn drop_nav_off_project(&mut self, project: Option<ProjectId>) {
+        self.drop_code_nav_if(|of, _| Some(of) != project);
+        if let Some(query) = self
+            .references
+            .query
+            .take_if(|query| Some(query.project) != project)
+            && !query.finished
+        {
+            self.cancel_nav(query.project, query.nav_id);
+        }
+        if let Some((nav_id, of, _)) = self
+            .symbols
+            .asked
+            .take_if(|(_, of, _)| Some(*of) != project)
+        {
+            self.cancel_nav(of, nav_id);
         }
     }
 
@@ -277,6 +325,7 @@ impl AppState {
             return false;
         };
         let (kind_hint, receiver, qualifier) = hints(&at.text, &at.ext, at.word.clone());
+        let caret = self.caret_of(key, cx);
         let nav_id = NavId::generate();
         self.bus.send(Message::FindDefinition {
             pane_id: self.nav_pane,
@@ -294,8 +343,16 @@ impl AppState {
             key: key.to_string(),
             name: at.name,
             word: at.word,
+            caret,
         });
         true
+    }
+
+    /// The caret offset in the tab `key`, or 0 for a tab with no buffer.
+    fn caret_of(&self, key: &str, cx: &App) -> usize {
+        self.file(key, cx)
+            .and_then(|file| file.buffer())
+            .map_or(0, |buffer| buffer.read(cx).cursor())
     }
 
     /// The occurrences of a name the buffer does not define, across the project: the popover
@@ -393,7 +450,7 @@ impl AppState {
                 }
             }
             NavList::Occurrences(hits) => {
-                if let Some(hit) = hits.shown(NAV_POPOVER_ROWS).get(index) {
+                if let Some(hit) = hits.shown(NAV_POPOVER_ROWS).nth(index) {
                     let len = hit.range.1.saturating_sub(hit.range.0) as usize;
                     self.goto_nav_place(nav.project, &hit.path, hit.line, hit.col, len, cx);
                 }
@@ -452,6 +509,11 @@ impl AppState {
             },
             cx,
         );
+        // `navigate` sends a place in a project another window holds to that window. This
+        // window's buffer of the same path is another project's file.
+        if self.project(cx) != Some(project) {
+            return;
+        }
         let Some(buffer) = self.file(&key, cx).and_then(|file| file.buffer()).cloned() else {
             return;
         };
@@ -572,24 +634,66 @@ impl AppState {
         self.retype_navigator("#".to_string(), cx);
     }
 
-    /// Ask for the project's symbols when the navigator's query starts with `#`. A query already
-    /// asked is not asked again.
-    pub(super) fn ask_symbols(&mut self, cx: &App) {
-        let Some(query) = self
+    /// The project and the symbol query the navigator holds, when its query starts with `#`.
+    pub(super) fn symbols_query(&self, cx: &App) -> Option<(ProjectId, String)> {
+        let query = self
             .navigator
+            .as_ref()?
+            .query
+            .trim_start()
+            .strip_prefix('#')?
+            .trim()
+            .to_string();
+        Some((self.project(cx)?, query))
+    }
+
+    /// Whether the symbols for this query are on hand or on their way.
+    fn symbols_known(&self, project: ProjectId, query: &str) -> bool {
+        let answered = self
+            .symbols
+            .answered
             .as_ref()
-            .and_then(|nav| nav.query.trim_start().strip_prefix('#'))
-            .map(|query| query.trim().to_string())
-        else {
+            .is_some_and(|(p, q)| *p == project && q == query);
+        let asked = self
+            .symbols
+            .asked
+            .as_ref()
+            .is_some_and(|(_, p, q)| *p == project && q == query);
+        answered || asked
+    }
+
+    /// Ask for the project's symbols when the navigator's query starts with `#`, once the typing
+    /// has paused for [`SYMBOLS_DEBOUNCE`]. A query answered or in flight is not asked again.
+    pub(super) fn ask_symbols(&mut self, cx: &mut Context<Self>) {
+        self.symbols.generation = self.symbols.generation.wrapping_add(1);
+        let Some((project, query)) = self.symbols_query(cx) else {
             return;
         };
-        let Some(project) = self.project(cx) else {
-            return;
-        };
-        let asked = self.symbols.asked.as_ref();
-        if asked.is_some_and(|(_, p, q)| *p == project && *q == query) {
+        if self.symbols_known(project, &query) {
             return;
         }
+        let token = self.symbols.generation;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SYMBOLS_DEBOUNCE).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.symbols.generation == token {
+                    this.send_symbols(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Send the symbols request for the navigator's query now. A request still running for an
+    /// older query is stopped.
+    fn send_symbols(&mut self, cx: &App) {
+        let Some((project, query)) = self.symbols_query(cx) else {
+            return;
+        };
+        if self.symbols_known(project, &query) {
+            return;
+        }
+        self.stop_symbols();
         let nav_id = NavId::generate();
         self.bus.send(Message::ProjectSymbols {
             pane_id: self.nav_pane,
@@ -598,6 +702,14 @@ impl AppState {
             query: query.clone(),
         });
         self.symbols.asked = Some((nav_id, project, query));
+    }
+
+    /// The navigator closed: a symbols request waiting on its pause or on the host is stopped.
+    pub(super) fn stop_symbols(&mut self) {
+        self.symbols.generation = self.symbols.generation.wrapping_add(1);
+        if let Some((nav_id, project, _)) = self.symbols.asked.take() {
+            self.cancel_nav(project, nav_id);
+        }
     }
 
     // ── Replies ─────────────────────────────────────────────────
@@ -626,7 +738,7 @@ impl AppState {
             }
             Message::ReferencesBatch { nav_id, hits, .. } => {
                 match self.hits_for(nav_id) {
-                    Some(list) => list.hits.extend(hits),
+                    Some(list) => list.extend(hits),
                     None => tracing::debug!(nav = %nav_id, "occurrences for no request; dropped"),
                 }
                 self.retitle_code_nav();
@@ -645,12 +757,10 @@ impl AppState {
             Message::SymbolsListed {
                 nav_id, symbols, ..
             } => {
-                if self
-                    .symbols
-                    .asked
-                    .as_ref()
-                    .is_some_and(|(id, ..)| *id == nav_id)
+                if let Some((_, project, query)) =
+                    self.symbols.asked.take_if(|(id, ..)| *id == nav_id)
                 {
+                    self.symbols.answered = Some((project, query));
                     self.symbols.symbols = symbols;
                     cx.notify();
                 }
@@ -693,6 +803,28 @@ impl AppState {
         if self.project(cx) != Some(pending.project) {
             return;
         }
+        // The answer is for the spot the gesture was made at. A tab switch, a caret move or an
+        // edit that changed the name since then makes it stale: it is dropped, not jumped to.
+        let active = self
+            .editor(cx)
+            .and_then(|editor| editor.active_file())
+            .map(|file| file.key());
+        let still = active.as_deref() == Some(pending.key.as_str())
+            && self
+                .file(&pending.key, cx)
+                .and_then(|file| file.buffer())
+                .is_some_and(|buffer| {
+                    let state = buffer.read(cx);
+                    state.cursor() == pending.caret
+                        && state
+                            .text()
+                            .try_slice(pending.word.clone())
+                            .is_ok_and(|word| word == pending.name.as_str())
+                });
+        if !still {
+            tracing::debug!(nav = %pending.nav_id, "definitions for a spot that moved; dropped");
+            return;
+        }
         if let [one] = candidates.as_slice() {
             let len = one.name.len();
             self.goto_nav_place(pending.project, &one.path, one.line, one.col, len, cx);
@@ -727,7 +859,7 @@ impl AppState {
 
 /// The popover's title over a streamed list.
 fn occurrences_title(hits: &ProjectHits) -> String {
-    let n = hits.hits.len();
+    let n = hits.len();
     let name = &hits.name;
     if n == 0 && !hits.finished {
         return format!("Occurrences of {name}: searching\u{2026}");
@@ -801,15 +933,22 @@ fn enclosing_type(text: &str, ext: &str, offset: usize) -> Option<String> {
     use kubiq_code::DefKind;
     let line = text[..offset].matches('\n').count() as u32 + 1;
     let defs = kubiq_code::extract(text, ext);
-    let symbols = kubiq_code::symbols(text, ext);
+    // Parsed only when a method or function needs its container. The two lists are cut under
+    // different limits, so a symbol is matched by name and line, not by index.
+    let mut symbols: Option<Vec<kubiq_code::Symbol>> = None;
     let mut at = kubiq_code::enclosing_index(&defs, line)?;
     loop {
         let def = defs.get(at)?;
         match def.kind {
             DefKind::Class | DefKind::Interface | DefKind::Type => return Some(def.name.clone()),
             DefKind::Method | DefKind::Function => {
-                if let Some(container) = symbols.get(at).and_then(|s| s.container.clone()) {
-                    return Some(container);
+                let container = symbols
+                    .get_or_insert_with(|| kubiq_code::symbols(text, ext))
+                    .iter()
+                    .find(|s| s.name == def.name && s.line == def.line)
+                    .and_then(|s| s.container.clone());
+                if container.is_some() {
+                    return container;
                 }
             }
             _ => {}

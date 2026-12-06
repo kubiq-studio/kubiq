@@ -5,10 +5,31 @@
 //! `app/code_nav.rs`. Every list is keyed by the [`NavId`] the window minted for it, and a reply
 //! that names another id is not this list's.
 
+use std::collections::HashMap;
+
 use kubiq_proto::ids::{NavId, ProjectId};
 use kubiq_proto::nav::{NavHit, NavRole, NavTarget, SymbolKind};
 
-/// The occurrences of one name across a project, in the order the host sent them.
+/// The index of a role in a `[usize; 3]` count: definitions, references, text matches.
+fn slot(role: NavRole) -> usize {
+    match role {
+        NavRole::Definition => 0,
+        NavRole::Reference => 1,
+        NavRole::Text => 2,
+    }
+}
+
+/// The hits of one file, as indices into [`ProjectHits::hits`], and how many have each role.
+#[derive(Clone, Debug)]
+pub struct FileHits {
+    pub path: String,
+    pub hits: Vec<usize>,
+    pub counts: [usize; 3],
+}
+
+/// The occurrences of one name across a project, in the order the host sent them, grouped by file
+/// as they arrive. The files are in the order their first hit arrived. A render reads the groups
+/// and the counts, and never groups again.
 #[derive(Clone, Debug)]
 pub struct ProjectHits {
     pub nav_id: NavId,
@@ -16,7 +37,10 @@ pub struct ProjectHits {
     pub name: String,
     /// Whether the request asked for text matches too.
     pub text_matches: bool,
-    pub hits: Vec<NavHit>,
+    hits: Vec<NavHit>,
+    groups: Vec<FileHits>,
+    group_of: HashMap<String, usize>,
+    counts: [usize; 3],
     /// `ReferencesFinished` arrived.
     pub finished: bool,
     /// The host hit its occurrence ceiling.
@@ -31,46 +55,75 @@ impl ProjectHits {
             name,
             text_matches,
             hits: Vec::new(),
+            groups: Vec::new(),
+            group_of: HashMap::new(),
+            counts: [0; 3],
             finished: false,
             truncated: false,
         }
     }
 
+    /// Add one batch. Each hit goes to its file's group.
+    pub fn extend(&mut self, batch: impl IntoIterator<Item = NavHit>) {
+        for hit in batch {
+            let index = self.hits.len();
+            let role = slot(hit.role);
+            let group = match self.group_of.get(&hit.path) {
+                Some(&group) => group,
+                None => {
+                    self.group_of.insert(hit.path.clone(), self.groups.len());
+                    self.groups.push(FileHits {
+                        path: hit.path.clone(),
+                        hits: Vec::new(),
+                        counts: [0; 3],
+                    });
+                    self.groups.len() - 1
+                }
+            };
+            let file = &mut self.groups[group];
+            file.hits.push(index);
+            file.counts[role] += 1;
+            self.counts[role] += 1;
+            self.hits.push(hit);
+        }
+    }
+
+    /// Every hit, in arrival order.
+    pub fn hits(&self) -> &[NavHit] {
+        &self.hits
+    }
+
+    /// The files, in the order their first hit arrived.
+    pub fn groups(&self) -> &[FileHits] {
+        &self.groups
+    }
+
+    /// The hit at an index a [`FileHits`] holds.
+    pub fn hit(&self, index: usize) -> &NavHit {
+        &self.hits[index]
+    }
+
+    pub fn len(&self) -> usize {
+        self.hits.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.hits.is_empty()
+    }
+
     /// The first `limit` hits in the order a list grouped by file draws them.
-    pub fn shown(&self, limit: usize) -> Vec<&NavHit> {
-        by_file(&self.hits, |_| true)
-            .into_iter()
-            .flat_map(|(_, list)| list)
+    pub fn shown(&self, limit: usize) -> impl Iterator<Item = &NavHit> {
+        self.groups
+            .iter()
+            .flat_map(|group| group.hits.iter().map(|&index| &self.hits[index]))
             .take(limit)
-            .collect()
     }
 
     /// How many hits have each role: definitions, references, text matches.
     pub fn counts(&self) -> (usize, usize, usize) {
-        self.hits
-            .iter()
-            .fold((0, 0, 0), |(d, r, t), hit| match hit.role {
-                NavRole::Definition => (d + 1, r, t),
-                NavRole::Reference => (d, r + 1, t),
-                NavRole::Text => (d, r, t + 1),
-            })
+        let [d, r, t] = self.counts;
+        (d, r, t)
     }
-}
-
-/// Hits grouped by file, the files in the order their first hit arrived, each file's hits in the
-/// order given. Only the hits `keep` accepts.
-pub fn by_file<'a>(
-    hits: impl IntoIterator<Item = &'a NavHit>,
-    keep: impl Fn(&NavHit) -> bool,
-) -> Vec<(&'a str, Vec<&'a NavHit>)> {
-    let mut groups: Vec<(&str, Vec<&NavHit>)> = Vec::new();
-    for hit in hits.into_iter().filter(|hit| keep(hit)) {
-        match groups.iter_mut().find(|(path, _)| *path == hit.path) {
-            Some((_, list)) => list.push(hit),
-            None => groups.push((hit.path.as_str(), vec![hit])),
-        }
-    }
-    groups
 }
 
 /// The References panel: one query at a time, and which roles it shows.
@@ -105,6 +158,15 @@ impl ReferencesState {
         }
     }
 
+    /// How many hits of `file` the filters draw.
+    pub fn shown_in(&self, file: &FileHits) -> usize {
+        [NavRole::Definition, NavRole::Reference, NavRole::Text]
+            .into_iter()
+            .filter(|role| self.shows(*role))
+            .map(|role| file.counts[slot(role)])
+            .sum()
+    }
+
     /// The query this reply belongs to, when it is the one on screen.
     pub fn live(&mut self, nav_id: NavId) -> Option<&mut ProjectHits> {
         self.query.as_mut().filter(|query| query.nav_id == nav_id)
@@ -121,6 +183,8 @@ pub struct PendingDefinition {
     pub name: String,
     /// The name, as a byte range of the buffer. The candidates popover hangs below it.
     pub word: std::ops::Range<usize>,
+    /// The caret when the request went out. An answer that finds it moved is dropped.
+    pub caret: usize,
 }
 
 /// The right-click menu of an outline row: the definition's name, and where the pointer went down.
@@ -131,12 +195,27 @@ pub struct OutlineMenu {
     pub y: f32,
 }
 
-/// The navigator's project symbols: the last query sent and what came back for it.
+/// The navigator's project symbols: the request in flight, and the last answer with the query it
+/// answers.
 #[derive(Debug, Default)]
 pub struct SymbolsState {
-    /// The request in flight or answered last, and the project and query it was for.
+    /// The request in flight, and the project and query it is for.
     pub asked: Option<(NavId, ProjectId, String)>,
+    /// The project and query [`Self::symbols`] answers.
+    pub answered: Option<(ProjectId, String)>,
     pub symbols: Vec<NavTarget>,
+    /// Bumped on every keystroke and on close. A debounced ask that finds it changed is dropped.
+    pub generation: u64,
+}
+
+impl SymbolsState {
+    /// The answer for `query` in `project`, and nothing for any other query.
+    pub fn for_query(&self, project: ProjectId, query: &str) -> &[NavTarget] {
+        match &self.answered {
+            Some((p, q)) if *p == project && q == query => &self.symbols,
+            _ => &[],
+        }
+    }
 }
 
 /// The one or two characters drawn beside a definition. The code engine's sigils, for the wire's
@@ -176,17 +255,24 @@ mod tests {
 
     #[test]
     fn hits_group_by_file_in_arrival_order() {
-        let hits = [
+        let mut list = ProjectHits::new(NavId::generate(), ProjectId::generate(), "x".into(), true);
+        list.extend([
             hit("b.rs", 1, NavRole::Reference),
             hit("a.rs", 2, NavRole::Definition),
-            hit("b.rs", 3, NavRole::Text),
-        ];
-        let all = by_file(&hits, |_| true);
+        ]);
+        list.extend([hit("b.rs", 3, NavRole::Text)]);
+        let all = list.groups();
         assert_eq!(all.len(), 2);
-        assert_eq!(all[0].0, "b.rs");
-        assert_eq!(all[0].1.len(), 2);
+        assert_eq!(all[0].path, "b.rs");
+        assert_eq!(all[0].hits, vec![0, 2]);
+        assert_eq!(list.counts(), (1, 1, 1));
+        let lines: Vec<u32> = list.shown(10).map(|h| h.line).collect();
+        assert_eq!(lines, vec![1, 3, 2]);
         let state = ReferencesState::default();
-        let shown = by_file(&hits, |h| state.shows(h.role));
-        assert_eq!(shown[0].1.len(), 1, "text matches are off by default");
+        assert_eq!(
+            state.shown_in(&all[0]),
+            1,
+            "text matches are off by default"
+        );
     }
 }

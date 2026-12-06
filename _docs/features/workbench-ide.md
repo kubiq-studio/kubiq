@@ -1188,7 +1188,7 @@ candidate list is kept between the two calls. The gestures and keys:
 | `shift-F12` | The occurrences popover for the word at the caret. A caret off screen hangs it at the buffer's top left |
 | `up`, `down`, `enter`, a click | Move in the popover and go to a row. A row in the same buffer selects its range; a row elsewhere goes through `AppState::navigate` |
 | `alt-enter`, the footer row | A project occurrences popover: show all of them in the References panel |
-| `escape`, a click outside | Close the popover |
+| `escape`, a click outside | Close the popover. A popover with no row to pick binds no key: any key or click closes it and goes on to the buffer |
 | `cmd-t` | Go to symbol in project: the navigator, on `#` |
 
 **A pointer and a caret read an offset differently.** The component asks the provider with the
@@ -1200,19 +1200,24 @@ for `F12` and the context menu. Then a caret just after a name counts as on it. 
 
 **The provider parses once for each name.** The component asks it on every pointer move. It answers
 nothing, before any copy of the text, for a buffer past `kubiq_code::MAX_BYTES` and for an offset
-that is not on a name character. It keeps its last answer with the text and the run of name
-characters it was made for. A move inside the same run, with the same text, uses that answer again.
+that is not on a name character. It keeps one answer for the pointer and one for the caret, so
+neither evicts the other. An answer holds the text version and the run of name characters it was made
+for. The version is a revision and the text length, never the text. `SymbolMarks` bumps the revision
+when a hash of the text changes, so an edit and a same-length reload both count. A move inside the
+same run, with the same version, uses that answer again.
 
 **A name that can be navigated is marked before it is clicked.** `ui::editor::SymbolMarks::install`
 gives a navigable buffer the definition provider and two of the component's range decoration
 collections, filled under the selection and the text. The marks follow edits by themselves. The
 caret marks follow `observe_self` on the buffer. A blink notifies the buffer too, so the marks ask
-again only when the caret or the text length changed. They wait 100 ms after the caret stops, then
+again only when the caret or the text version changed. They wait 100 ms after the caret stops, then
 parse off the window thread, unless the provider's last answer holds for the name. A caret off any
 name clears them. The pointer mark comes from a `HoverProvider`. The component calls it after its
 own 150 ms hover delay, with the pointer's offset, and only without `secondary`. The provider
-answers no hover, so no popover opens. It sets the mark through `App::defer`, because the component
-asks from inside its own update of the buffer. The component tells no provider that the pointer
+answers no hover, so no popover opens. A rest on a new name parses off the window thread, like the
+caret. The mark is set when the parse returns, and a new rest or the pointer leaving drops the
+pending parse. The mark is set through `App::defer`, because the component asks from inside its own
+update of the buffer. The component tells no provider that the pointer
 left the buffer, so the wrapper's `on_hover` clears the mark then. Both marks use the provider's
 last answer and its `MAX_BYTES` guard. The colours are `theme::symbol_highlight` and
 `theme::symbol_highlight_def`, the body text at two fixed alphas, so every palette has them. A mark
@@ -1258,12 +1263,18 @@ read from the text around the name (`hints` in `app/code_nav.rs`): a name before
 qualifier is the name before `::`, or a capitalised name before `.` or `->`. For `self`, `this`,
 `Self` or `$this`, the receiver is the type the gesture is inside of: the innermost class,
 interface or type, or the container of the method around it (a Rust `impl` block's type). The
+container is read from `kubiq_code::symbols`, matched to the definition by name and line, and only
+when a method or function needs it. The
 answer, `DefinitionsFound`, lands in `AppState::receive_nav`. One candidate is a jump to
-`path:line` through `AppState::navigate`, which records it; an open file also gets the name
-selected at its column. Several candidates open the popover with a row each: the kind's sigil, the
-name, the container, and `path:line`. None opens the same popover with only its title, `No
-definition of … found`, which the next click or key takes away. A pending request is held in
-`AppState::nav_pending`, and a reply for any other `NavId` is dropped.
+`path:line` through `AppState::navigate`, which records it; an open file of the window's project
+also gets the name selected at its column. Several candidates open the popover with a row each: the
+kind's sigil, the name, the container, and `path:line`. None opens the same popover with only its
+title, `No definition of … found`, which the next click or key takes away. A pending request is held
+in `AppState::nav_pending`, and a reply for any other `NavId` is dropped. The hooks that close the
+popover (a tab switch or close, an edit, a project switch) also send `CancelNav` for a pending
+request, and so do `AppState::navigate`, an outline jump and a jump inside the buffer. An answer
+that arrives when the tab is no longer the active one, the caret moved, or the text at the name no
+longer reads the name is dropped.
 
 `secondary`+`shift`+click and `shift-F12` on such a name send `FindReferences` without text
 matches, and the popover opens at once with `searching…` in its title. `ReferencesBatch` replies
@@ -1275,7 +1286,10 @@ popover and a stale popover send `CancelNav` for a request still running.
 **The References panel** (`PanelKind::References`, `kubiq.references`, bottom dock,
 `ui/references.rs`) lists every occurrence of one name. Its state is `AppState::references`
 (`state/references.rs`): one query at a time, so a new one replaces the view and cancels the old
-one while it runs. The header names the symbol and holds three filters, each with its count:
+one while it runs. The query belongs to one project. When the window shows another project, or the
+project closes, the query is cleared and cancelled while it runs. `ProjectHits` groups the hits by
+file as each batch arrives and keeps the counts for each role and each file, so a frame reads the
+groups and never groups again. The header names the symbol and holds three filters, each with its count:
 Definitions, References and Text matches. Text matches are off by default. Turning them on for a
 query that did not ask for them asks again with `text_matches`. The body groups the hits by file:
 a path row with its count, then a row for each hit with the line number, a role marker (`def`,
@@ -1285,14 +1299,17 @@ hit (`ui::search::nav_hit_line` over `hit_line`), and like it the panel stops at
 `SHOWN_HITS`. A click on a row or a path goes there. The status line counts what is shown, and says
 `searching…` until `ReferencesFinished` and `truncated` when the host stopped at its ceiling. The
 panel opens from the popover footer, from the outline's right-click **Find occurrences**, and from
-the `OpenReferences` action.
+the `OpenReferences` action. The outline offers **Find occurrences** only for a code file
+(`ui::code_nav::navigable`), not for Markdown headings.
 
 **Go to symbol in project.** `cmd-t` (`GoToSymbol`, in `Workbench` and `Input`) puts `#` in the
 titlebar field and opens the navigator. A query that starts with `#` lists only the project's
-symbols: each change of it sends `ProjectSymbols` with the text after `#`, and `SymbolsListed`
-replaces the list (`AppState::symbols`). A row is the kind's sigil, the name, the container, and
-`path:line`. Enter or a click goes to that line through `AppState::navigate`. The list shown is
-the last answer, so it can be a keystroke behind the query.
+symbols. When the text after `#` stays unchanged for 120 ms, `ProjectSymbols` goes out with it,
+and `SymbolsListed` replaces the list (`AppState::symbols`). A query already answered, or in flight,
+is not sent again. A new request stops one still running for an older query, and closing the
+navigator stops it too (`CancelNav`). A row is the kind's sigil, the name, the container, and
+`path:line`. Enter or a click goes to that line through `AppState::navigate`. Only the answer to the
+query typed now is shown: while the next answer is on its way, the list has no symbol rows.
 
 ## Failure
 

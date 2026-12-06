@@ -1778,7 +1778,7 @@ impl NavList {
         match self {
             NavList::Local(rows) => rows.len().min(NAV_POPOVER_ROWS),
             NavList::Definitions(targets) => targets.len().min(NAV_POPOVER_ROWS),
-            NavList::Occurrences(hits) => hits.hits.len().min(NAV_POPOVER_ROWS),
+            NavList::Occurrences(hits) => hits.len().min(NAV_POPOVER_ROWS),
         }
     }
 

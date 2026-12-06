@@ -121,6 +121,8 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
     // when it builds the rows on screen, so a two-thousand-definition file costs a viewport.
     let count = rows.len();
     let view = cx.entity();
+    // "Find occurrences" is for code only. A Markdown heading is not a name a reference points at.
+    let occurrences = crate::ui::code_nav::navigable(&extension(&file.path));
     let body = if rows.is_empty() {
         empty_panel("No matching definitions.").into_any_element()
     } else {
@@ -146,21 +148,23 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
                             .on_click(window.listener_for(&view, move |this, _, _, cx| {
                                 this.goto_outline(project, &key, line, cx)
                             }))
-                            .on_mouse_down(
-                                gpui::MouseButton::Right,
-                                window.listener_for(
-                                    &view,
-                                    move |this, event: &gpui::MouseDownEvent, _, cx| {
-                                        cx.stop_propagation();
-                                        let at = event.position;
-                                        this.open_outline_menu(
-                                            name.clone(),
-                                            (f32::from(at.x), f32::from(at.y)),
-                                            cx,
-                                        );
-                                    },
-                                ),
-                            )
+                            .when(occurrences, |this| {
+                                this.on_mouse_down(
+                                    gpui::MouseButton::Right,
+                                    window.listener_for(
+                                        &view,
+                                        move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                            cx.stop_propagation();
+                                            let at = event.position;
+                                            this.open_outline_menu(
+                                                name.clone(),
+                                                (f32::from(at.x), f32::from(at.y)),
+                                                cx,
+                                            );
+                                        },
+                                    ),
+                                )
+                            })
                             .h(px(row))
                             .w_full()
                             .pl_3()
@@ -289,6 +293,7 @@ impl AppState {
         line: u32,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_nav_pending();
         if let Some(project) = project {
             self.navigate(
                 Destination {

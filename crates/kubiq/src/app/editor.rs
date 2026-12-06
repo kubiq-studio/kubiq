@@ -829,7 +829,7 @@ impl AppState {
             open.explorer.selected = Some(path);
         }
         let key = open.editor.active_file().map(|file| file.key());
-        self.drop_code_nav_if(|nav| Some(&nav.key) != key.as_ref());
+        self.drop_code_nav_if(|_, of| Some(of) != key.as_deref());
         self.follow_active_file(cx);
         self.remember(project, cx);
         cx.notify();
@@ -869,7 +869,7 @@ impl AppState {
             return;
         };
         open.editor.close(at);
-        self.drop_code_nav_if(|nav| nav.key == key);
+        self.drop_code_nav_if(|_, of| of == key);
         // A web panel is a session over this buffer, so it goes with the buffer. The browser
         // window may still be on screen; nothing it posts is read from here on.
         self.close_web_session(key);
@@ -904,7 +904,7 @@ impl AppState {
         {
             open.explorer.selected = Some(path);
         }
-        self.drop_code_nav_if(|nav| nav.key != key);
+        self.drop_code_nav_if(|_, of| of != key);
         self.follow_active_file(cx);
         // A file panel becoming the displayed tab asks for the keyboard, which the frame grants
         // once it has a window and the file has a buffer — see [`Self::take_editor_focus`].
@@ -944,7 +944,7 @@ impl AppState {
         if let Some(open) = self.projects.get_mut(&project) {
             open.editor.close(at);
         }
-        self.drop_code_nav_if(|nav| nav.key == key);
+        self.drop_code_nav_if(|_, of| of == key);
         self.close_web_session(key);
         self.panels.remove(&PanelKind::File(key.to_string()));
         self.remember(project, cx);
@@ -2575,8 +2575,9 @@ impl AppState {
                 if !matches!(event, InputEvent::Change) {
                     return;
                 }
-                // An edit moves the text the navigation popover lists.
-                this.drop_code_nav_if(|nav| nav.project == project);
+                // An edit moves the text the navigation popover lists, and the name a pending go
+                // to definition was asked at.
+                this.drop_code_nav_if(|of, _| of == project);
                 let typed = buffer.read(cx).value().to_string();
                 if let Some(open) = this.projects.get_mut(&project) {
                     let key = tab_key(&watched, Subject::File);

@@ -27,6 +27,8 @@ impl AppState {
     /// A project another window holds is not taken from it: that window arrives instead and comes
     /// to the front, so nothing moves between windows and this one's place is untouched.
     pub fn navigate(&mut self, dest: Destination, cx: &mut Context<Self>) {
+        // A go to definition still waiting would jump after this one.
+        self.cancel_nav_pending();
         if self.project(cx) != Some(dest.project) {
             let holder = WindowRegistry::read(cx)
                 .holder(dest.project)
@@ -455,6 +457,7 @@ impl AppState {
     /// and the field is the project search again the moment the navigator is shut.
     pub fn close_navigator(&mut self, cx: &mut Context<Self>) {
         self.navigator = None;
+        self.stop_symbols();
         cx.notify();
     }
 
@@ -492,6 +495,7 @@ impl AppState {
             .and_then(|row| row.action.clone())
         {
             self.navigator = None;
+            self.stop_symbols();
             self.command_input
                 .clone()
                 .update(cx, |state, cx| state.set_value("", window, cx));
@@ -512,6 +516,7 @@ impl AppState {
             return;
         };
         self.navigator = None;
+        self.stop_symbols();
         self.command_input
             .clone()
             .update(cx, |state, cx| state.set_value("", window, cx));
@@ -570,10 +575,10 @@ impl AppState {
                 .project(id)
                 .map(|snapshot| snapshot.record.name.clone())
         };
-        // The symbols answer the query asked for this project, possibly one keystroke behind.
-        let symbols = match &self.symbols.asked {
-            Some((_, asked, _)) if *asked == project => self.symbols.symbols.as_slice(),
-            _ => &[],
+        // Only the answer to the query typed now: an answer to an earlier one is not shown.
+        let symbols = match self.symbols_query(cx) {
+            Some((_, query)) => self.symbols.for_query(project, &query),
+            None => &[],
         };
         navigator::rows(
             &nav.query,

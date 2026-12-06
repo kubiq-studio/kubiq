@@ -9,7 +9,8 @@
 //! wrapper only. The popover's `escape`, `up`, `down`, `enter` and `alt-enter` (show all in the
 //! References panel) are bound for `CodeNav > Input`.
 //! `CodeNav` is on the wrapper only while the popover is drawn for that tab, which
-//! `AppState::code_nav_live` decides on each frame. Both are registered after the component
+//! `AppState::code_nav_live` decides on each frame, and has a row to pick. A popover with none
+//! binds no key, and the next key closes it and goes on to the buffer. Both are registered after the component
 //! library's own `Input` bindings (`app::install_key_bindings`), so ours win the tie.
 
 use gpui::prelude::FluentBuilder as _;
@@ -105,6 +106,10 @@ pub fn wrap(
     let tab = key.clone();
     let caret = key.clone();
     let marked = state.clone();
+    // The popover takes the keys only when it has a row to pick. A note with nothing under it
+    // (no definition found, a search with no hit yet) takes none: the next key closes it and goes
+    // on to the buffer.
+    let picks = open.as_ref().map(|(nav, ..)| nav.list.picks());
     div()
         .id(gpui::ElementId::Name(key.clone().into()))
         .flex()
@@ -112,9 +117,14 @@ pub fn wrap(
         .flex_1()
         .min_w(px(0.))
         .min_h(px(0.))
-        .key_context(match open {
-            Some(_) => OPEN_CONTEXT,
-            None => BUFFER_CONTEXT,
+        .key_context(match picks {
+            Some(picks) if picks > 0 => OPEN_CONTEXT,
+            _ => BUFFER_CONTEXT,
+        })
+        .when(picks == Some(0), |this| {
+            this.capture_key_down(
+                cx.listener(|this, _: &gpui::KeyDownEvent, _, cx| this.close_code_nav(cx)),
+            )
         })
         .capture_any_mouse_down(
             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -208,7 +218,7 @@ fn popover(
         // Grouped by file: a faint path, then that file's lines.
         NavList::Occurrences(hits) => {
             let mut path = None;
-            for (index, hit) in hits.shown(NAV_POPOVER_ROWS).into_iter().enumerate() {
+            for (index, hit) in hits.shown(NAV_POPOVER_ROWS).enumerate() {
                 if path != Some(hit.path.as_str()) {
                     path = Some(hit.path.as_str());
                     rows.push(file_row(index, &hit.path));

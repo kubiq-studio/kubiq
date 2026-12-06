@@ -18,6 +18,7 @@ use gpui::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, px, siz
 use gpui_component::Root;
 use kubiq::app::{AppState, BusHub};
 use kubiq::state::new_agent::{NewAgentTab, OpenList, Target, WorkspacePick};
+use kubiq::state::dock::Region;
 use kubiq::state::{RailMode, WindowRegistry};
 use kubiq::theme::ThemeId;
 use kubiq_proto::bus::{self, To};
@@ -752,6 +753,7 @@ fn project_nav_scenes(fx: &mut Fx, key: &str, tag: &str) {
     let window = fx.window;
     let project = fx.project;
     let pane = state.read_with(&fx.cx, |s, _| s.nav_pane);
+    let bottom_open = state.read_with(&fx.cx, |s, cx| s.regions_open(cx).1);
 
     // Go to definition of `sqrt`, which the file does not define: two candidates.
     let at = NAV_SRC.find("sqrt").unwrap();
@@ -857,6 +859,9 @@ fn project_nav_scenes(fx: &mut Fx, key: &str, tag: &str) {
         })
         .unwrap();
     fx.cx.run_until_parked();
+    // The request waits for the typing to pause.
+    fx.cx.advance_clock(std::time::Duration::from_millis(200));
+    fx.cx.run_until_parked();
     let nav_id = state
         .read_with(&fx.cx, |s, _| s.symbols.asked.as_ref().map(|(id, ..)| *id))
         .expect("a symbols query");
@@ -881,6 +886,34 @@ fn project_nav_scenes(fx: &mut Fx, key: &str, tag: &str) {
                 let field = s.command_input.clone();
                 field.update(cx, |f, cx| f.set_value("", w, cx));
             })
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+
+    // Leave the window as the scenes found it, so the next palette's shots match this one's: the
+    // References panel empty and its region put back, no symbols on hand, the keyboard in the
+    // buffer, the pointer off the text.
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| {
+                s.references.query = None;
+                s.symbols.answered = None;
+                if s.regions_open(cx).1 && !bottom_open {
+                    s.toggle_region(Region::Bottom, w, cx);
+                }
+                if let Some(buffer) = s.file(key, cx).and_then(|f| f.buffer()).cloned() {
+                    buffer.update(cx, |b, cx| b.focus(w, cx));
+                }
+                cx.notify();
+            });
+            w.dispatch_event(
+                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                    position: gpui::point(px(40.), px(1000.)),
+                    pressed_button: None,
+                    modifiers: gpui::Modifiers::default(),
+                }),
+                cx,
+            );
         })
         .unwrap();
     fx.cx.run_until_parked();

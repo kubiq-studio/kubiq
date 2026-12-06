@@ -13,7 +13,7 @@ use gpui::{
 use kubiq_proto::nav::NavRole;
 
 use crate::app::AppState;
-use crate::state::references::{ProjectHits, by_file};
+use crate::state::references::ProjectHits;
 use crate::theme::{self, Family, Role};
 use crate::ui::code_nav::role_marker;
 use crate::ui::empty::empty_panel;
@@ -29,7 +29,7 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             ))
             .into_any_element();
     };
-    let body = if query.hits.is_empty() {
+    let body = if query.is_empty() {
         let note = match query.finished {
             true => "No occurrences.",
             false => "Searching\u{2026}",
@@ -139,11 +139,24 @@ fn results(app: &AppState, query: &ProjectHits, cx: &mut Context<AppState>) -> A
     let project = query.project;
     let mut rows: Vec<AnyElement> = Vec::new();
     let mut drawn = 0usize;
-    for (path, hits) in by_file(&query.hits, |hit| app.references.shows(hit.role)) {
+    let refs = &app.references;
+    for group in query.groups() {
         if drawn >= SHOWN_HITS {
             break;
         }
-        let first = hits[0];
+        let count = refs.shown_in(group);
+        if count == 0 {
+            continue;
+        }
+        let path = group.path.as_str();
+        let mut hits = group
+            .hits
+            .iter()
+            .map(|&index| query.hit(index))
+            .filter(|hit| refs.shows(hit.role));
+        let Some(first) = hits.next() else {
+            continue;
+        };
         let (to, line, col, len) = (path.to_string(), first.line, first.col, span(first));
         rows.push(
             div()
@@ -169,13 +182,13 @@ fn results(app: &AppState, query: &ProjectHits, cx: &mut Context<AppState>) -> A
                         .truncate(),
                 )
                 .child(
-                    mono(format!("{}", hits.len()), theme::text_faint())
+                    mono(format!("{count}"), theme::text_faint())
                         .text_size(theme::font(Family::Content, Role::Dense))
                         .flex_none(),
                 )
                 .into_any_element(),
         );
-        for hit in hits {
+        for hit in std::iter::once(first).chain(hits) {
             if drawn >= SHOWN_HITS {
                 break;
             }
@@ -255,9 +268,23 @@ fn span(hit: &kubiq_proto::nav::NavHit) -> usize {
 /// How many occurrences in how many files, whether the search is still running, and whether the
 /// host stopped at its ceiling.
 fn status(app: &AppState, query: &ProjectHits) -> AnyElement {
-    let shown = by_file(&query.hits, |hit| app.references.shows(hit.role));
-    let hits: usize = shown.iter().map(|(_, list)| list.len()).sum();
-    let mut said = format!("{hits} occurrences in {} files", shown.len());
+    let refs = &app.references;
+    let (defs, uses, text) = query.counts();
+    let hits = [
+        (NavRole::Definition, defs),
+        (NavRole::Reference, uses),
+        (NavRole::Text, text),
+    ]
+    .into_iter()
+    .filter(|(role, _)| refs.shows(*role))
+    .map(|(_, n)| n)
+    .sum::<usize>();
+    let files = query
+        .groups()
+        .iter()
+        .filter(|group| refs.shown_in(group) > 0)
+        .count();
+    let mut said = format!("{hits} occurrences in {files} files");
     if !query.finished {
         said.push_str(" \u{b7} searching\u{2026}");
     }

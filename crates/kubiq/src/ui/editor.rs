@@ -287,23 +287,36 @@ const NAV_BUFFER: &str = "kubiq:buffer";
 /// identifier, so the component underlines it and a click or `F12` reaches `show_document`. Only
 /// identifier nodes qualify, so a keyword, a comment or a string is never underlined. The host is
 /// asked at the gesture, never on a move.
+///
+/// **The cache key is a cheap version, never the text.** [`SymbolMarks`] bumps `rev` when the
+/// buffer's text changes, an edit or a reload. An answer holds for the same `rev` and length.
 pub struct LocalDefinitions {
     ext: String,
-    last: RefCell<Option<Resolved>>,
+    /// One answer for each asker, so a pointer and a caret do not evict each other.
+    last: [RefCell<Option<Resolved>>; 2],
     /// The last identifier answer, for a name with no in-file definition.
     ident: RefCell<Option<Identified>>,
+    /// The text version. Changes whenever the text does.
+    rev: Cell<u64>,
 }
 
-/// One identifier answer of [`LocalDefinitions`], and the text and range it holds for.
+/// Who asks [`LocalDefinitions`]: each one has its own kept answer.
+#[derive(Clone, Copy)]
+enum Asker {
+    Pointer = 0,
+    Caret = 1,
+}
+
+/// One identifier answer of [`LocalDefinitions`], and the text version and range it holds for.
 struct Identified {
-    text: Rope,
+    version: (u64, usize),
     run: Range<usize>,
     found: Option<Range<usize>>,
 }
 
-/// One answer of [`LocalDefinitions`], and the text and range it holds for.
+/// One answer of [`LocalDefinitions`], and the text version and range it holds for.
 struct Resolved {
-    text: Rope,
+    version: (u64, usize),
     /// The run of name characters the answer was made for. Any offset on it has the same answer.
     run: Range<usize>,
     local: Option<kubiq_code::Local>,
@@ -313,19 +326,26 @@ impl LocalDefinitions {
     pub fn new(ext: String) -> Self {
         Self {
             ext,
-            last: RefCell::new(None),
+            last: [RefCell::new(None), RefCell::new(None)],
             ident: RefCell::new(None),
+            rev: Cell::new(0),
         }
+    }
+
+    /// The cache key of `text`: the version [`SymbolMarks`] keeps, and the length.
+    fn version(&self, text: &Rope) -> (u64, usize) {
+        (self.rev.get(), text.len())
     }
 
     /// The identifier whose characters include the one at `offset`, as a byte range. `None` for a
     /// keyword, a comment, a string or punctuation.
     fn identifier(&self, text: &Rope, offset: usize) -> Option<Range<usize>> {
+        let version = self.version(text);
         if let Some(kept) = self
             .ident
             .borrow()
             .as_ref()
-            .filter(|kept| kept.run.contains(&offset) && kept.text == *text)
+            .filter(|kept| kept.run.contains(&offset) && kept.version == version)
         {
             return kept.found.clone();
         }
@@ -333,36 +353,73 @@ impl LocalDefinitions {
             .map(|token| token.start..token.end)
             .filter(|range| range.contains(&offset));
         *self.ident.borrow_mut() = Some(Identified {
-            text: text.clone(),
+            version,
             run: name_run(text, offset),
             found: found.clone(),
         });
         found
     }
 
-    /// The name at `offset`, from the last answer when it still holds.
-    fn resolve(&self, text: &Rope, offset: usize) -> Option<kubiq_code::Local> {
-        if let Some(kept) = self.cached(text, offset) {
+    /// The name at `offset`, from the last answer when it still holds. Parses on this thread.
+    fn resolve(&self, asker: Asker, text: &Rope, offset: usize) -> Option<kubiq_code::Local> {
+        if let Some(kept) = self.cached(asker, text, offset) {
             return kept;
         }
         let local = kubiq_code::resolve_local(&text.to_string(), &self.ext, offset)
             .filter(|local| on_name(local, offset).is_some());
-        self.keep(text, offset, local.clone());
+        self.keep(asker, self.version(text), text, offset, local.clone());
         local
     }
 
-    /// The last answer, when it holds for `offset` in `text`. `Some(None)` is a kept "no name".
-    fn cached(&self, text: &Rope, offset: usize) -> Option<Option<kubiq_code::Local>> {
-        self.last
+    /// As [`Self::resolve`], with the parse on a background thread. `rev` is the text version the
+    /// caller read `text` at. The caller has checked [`kubiq_code::MAX_BYTES`].
+    async fn resolve_off_thread(
+        &self,
+        asker: Asker,
+        text: &Rope,
+        offset: usize,
+        rev: u64,
+        cx: &mut gpui::AsyncApp,
+    ) -> Option<kubiq_code::Local> {
+        if let Some(kept) = self.cached(asker, text, offset) {
+            return kept;
+        }
+        let (source, ext) = (text.to_string(), self.ext.clone());
+        let local = cx
+            .background_spawn(async move { kubiq_code::resolve_local(&source, &ext, offset) })
+            .await
+            .filter(|local| on_name(local, offset).is_some());
+        self.keep(asker, (rev, text.len()), text, offset, local.clone());
+        local
+    }
+
+    /// The asker's last answer, when it holds for `offset` in `text`. `Some(None)` is a kept "no
+    /// name".
+    fn cached(
+        &self,
+        asker: Asker,
+        text: &Rope,
+        offset: usize,
+    ) -> Option<Option<kubiq_code::Local>> {
+        let version = self.version(text);
+        self.last[asker as usize]
             .borrow()
             .as_ref()
-            .filter(|kept| kept.run.contains(&offset) && kept.text == *text)
+            .filter(|kept| kept.run.contains(&offset) && kept.version == version)
             .map(|kept| kept.local.clone())
     }
 
-    fn keep(&self, text: &Rope, offset: usize, local: Option<kubiq_code::Local>) {
-        *self.last.borrow_mut() = Some(Resolved {
-            text: text.clone(),
+    /// Keep an answer made for the text at `version`.
+    fn keep(
+        &self,
+        asker: Asker,
+        version: (u64, usize),
+        text: &Rope,
+        offset: usize,
+        local: Option<kubiq_code::Local>,
+    ) {
+        *self.last[asker as usize].borrow_mut() = Some(Resolved {
+            version,
             run: name_run(text, offset),
             local,
         });
@@ -444,7 +501,8 @@ impl DefinitionProvider for LocalDefinitions {
                 text.offset_to_position(r.end),
             )
         };
-        let Some(local) = self.resolve(text, offset) else {
+        let asker = if caret { Asker::Caret } else { Asker::Pointer };
+        let Some(local) = self.resolve(asker, text, offset) else {
             // Not defined in this buffer: maybe in another file of the project.
             let Some(word) = self.identifier(text, offset) else {
                 return none();
@@ -496,19 +554,23 @@ const CARET_MARK_DELAY: Duration = Duration::from_millis(100);
 ///
 /// Both are range decorations of the component, painted under the selection and the text. They
 /// follow edits by themselves. Both read the same [`LocalDefinitions`] answer the definition
-/// provider keeps, so a name the pointer or the caret rests on is parsed once. The caret parse
-/// runs off the window thread.
+/// provider keeps, so a name the pointer or the caret rests on is parsed once. Both parses run off
+/// the window thread.
 pub struct SymbolMarks {
     defs: Rc<LocalDefinitions>,
     caret: RangeDecorationCollection,
     pointer: RangeDecorationCollection,
-    /// The caret and text length the caret marks were last asked for. The buffer notifies on
+    /// The caret and text version the caret marks were last asked for. The buffer notifies on
     /// every blink, and this keeps a blink from asking again.
-    seen: Cell<Option<(usize, usize)>>,
+    seen: Cell<Option<(usize, u64)>>,
+    /// A fingerprint of the text, to see that it changed and bump the version.
+    print: Cell<Option<u64>>,
     /// The range the pointer mark is on now.
-    hovered: RefCell<Option<Range<usize>>>,
+    hovered: Rc<RefCell<Option<Range<usize>>>>,
     /// The pending caret mark. Replacing it drops the one before.
     task: RefCell<Task<()>>,
+    /// The pending pointer mark. A new rest, or the pointer leaving, drops the one before.
+    hover_task: RefCell<Task<()>>,
     /// [`theme::symbol_highlight`] when the buffer last notified, to see a palette switch.
     colour: Cell<Option<Rgba>>,
 }
@@ -523,8 +585,10 @@ impl SymbolMarks {
             caret: state.create_range_decorations_collection(Vec::new(), cx),
             pointer: state.create_range_decorations_collection(Vec::new(), cx),
             seen: Cell::new(None),
-            hovered: RefCell::new(None),
+            print: Cell::new(None),
+            hovered: Rc::new(RefCell::new(None)),
             task: RefCell::new(Task::ready(())),
+            hover_task: RefCell::new(Task::ready(())),
             colour: Cell::new(None),
         });
         let lsp = state.lsp_mut();
@@ -559,7 +623,12 @@ impl SymbolMarks {
         }
         let text = state.text().clone();
         let cursor = state.cursor();
-        if self.seen.replace(Some((cursor, text.len()))) == Some((cursor, text.len())) {
+        let print = fingerprint(&text);
+        if self.print.replace(Some(print)) != Some(print) {
+            self.defs.rev.set(self.defs.rev.get() + 1);
+        }
+        let rev = self.defs.rev.get();
+        if self.seen.replace(Some((cursor, rev))) == Some((cursor, rev)) {
             return;
         }
         let marks = self.clone();
@@ -568,20 +637,12 @@ impl SymbolMarks {
             let found =
                 match probe(&text, cursor, true).filter(|_| text.len() <= kubiq_code::MAX_BYTES) {
                     None => None,
-                    Some(offset) => match marks.defs.cached(&text, offset) {
-                        Some(kept) => kept,
-                        None => {
-                            let (source, ext) = (text.to_string(), marks.defs.ext.clone());
-                            let local = cx
-                                .background_spawn(async move {
-                                    kubiq_code::resolve_local(&source, &ext, offset)
-                                })
-                                .await
-                                .filter(|local| on_name(local, offset).is_some());
-                            marks.defs.keep(&text, offset, local.clone());
-                            local
-                        }
-                    },
+                    Some(offset) => {
+                        marks
+                            .defs
+                            .resolve_off_thread(Asker::Caret, &text, offset, rev, cx)
+                            .await
+                    }
                 };
             let decorations = found.map_or_else(Vec::new, |local| {
                 local
@@ -602,6 +663,39 @@ impl SymbolMarks {
     }
 }
 
+/// A fingerprint of `text`: the length, and a hash of the bytes up to [`kubiq_code::MAX_BYTES`].
+/// Past the limit nothing is parsed, so the length stands for it.
+fn fingerprint(text: &Rope) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.len().hash(&mut hasher);
+    if text.len() <= kubiq_code::MAX_BYTES {
+        for chunk in text.chunks() {
+            chunk.hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+/// Move the pointer mark to `range`, when it is not there. The component asks inside its own update
+/// of the buffer, which the mark also updates, so the change is deferred.
+fn set_pointer_mark(
+    hovered: &RefCell<Option<Range<usize>>>,
+    pointer: &RangeDecorationCollection,
+    range: Option<Range<usize>>,
+    cx: &mut App,
+) {
+    if *hovered.borrow() == range {
+        return;
+    }
+    hovered.replace(range.clone());
+    let pointer = pointer.clone();
+    let decorations = range
+        .map(|range| vec![fill(range, theme::symbol_highlight())])
+        .unwrap_or_default();
+    cx.defer(move |cx| pointer.set(decorations, cx));
+}
+
 /// A soft fill over `range`, under the selection and the text.
 fn fill(range: Range<usize>, colour: gpui::Rgba) -> RangeDecoration {
     RangeDecoration::new(range)
@@ -618,18 +712,33 @@ impl HoverProvider for SymbolMarks {
         _window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<Option<lsp_types::Hover>>> {
-        let range = probe(text, offset, false)
-            .filter(|_| text.len() <= kubiq_code::MAX_BYTES)
-            .and_then(|offset| on_name(&self.defs.resolve(text, offset)?, offset));
-        if *self.hovered.borrow() != range {
-            self.hovered.replace(range.clone());
-            let pointer = self.pointer.clone();
-            let decorations = range
-                .map(|range| vec![fill(range, theme::symbol_highlight())])
-                .unwrap_or_default();
-            // The component asks inside its own update of the buffer, which the mark also updates.
-            cx.defer(move |cx| pointer.set(decorations, cx));
+        // A new rest, or the pointer leaving, drops the parse still pending for the one before.
+        *self.hover_task.borrow_mut() = Task::ready(());
+        let probed = probe(text, offset, false).filter(|_| text.len() <= kubiq_code::MAX_BYTES);
+        let Some(offset) = probed else {
+            set_pointer_mark(&self.hovered, &self.pointer, None, cx);
+            return Task::ready(Ok(None));
+        };
+        if let Some(kept) = self.defs.cached(Asker::Pointer, text, offset) {
+            let range = kept.and_then(|local| on_name(&local, offset));
+            set_pointer_mark(&self.hovered, &self.pointer, range, cx);
+            return Task::ready(Ok(None));
         }
+        // The parse runs off the window thread. The mark is set when it returns, unless the
+        // pointer rested elsewhere meanwhile, which dropped this task.
+        let (defs, hovered, pointer) = (
+            self.defs.clone(),
+            self.hovered.clone(),
+            self.pointer.clone(),
+        );
+        let (text, rev) = (text.clone(), self.defs.rev.get());
+        *self.hover_task.borrow_mut() = cx.spawn(async move |cx| {
+            let local = defs
+                .resolve_off_thread(Asker::Pointer, &text, offset, rev, cx)
+                .await;
+            let range = local.and_then(|local| on_name(&local, offset));
+            cx.update(|cx| set_pointer_mark(&hovered, &pointer, range, cx));
+        });
         Task::ready(Ok(None))
     }
 }
@@ -662,7 +771,11 @@ mod tests {
         let defs = LocalDefinitions::new("rs".to_string());
         let text = Rope::from("fn main() {\n    let r = sqrt(2.0);\n}\n");
         let at = text.to_string().find("sqrt").unwrap();
-        assert_eq!(defs.resolve(&text, at), None, "sqrt is not defined here");
+        assert_eq!(
+            defs.resolve(Asker::Caret, &text, at),
+            None,
+            "sqrt is not defined here"
+        );
         assert_eq!(defs.identifier(&text, at + 1), Some(at..at + 4));
         let kw = text.to_string().find("let").unwrap();
         assert_eq!(defs.identifier(&text, kw), None);
@@ -673,10 +786,32 @@ mod tests {
         let defs = LocalDefinitions::new("rs".to_string());
         let text = Rope::from("fn main() {\n    let dx = 1;\n    dx + dx;\n}\n");
         let use_at = text.to_string().rfind("dx").unwrap();
-        let first = defs.resolve(&text, use_at).expect("dx resolves");
+        let first = defs
+            .resolve(Asker::Caret, &text, use_at)
+            .expect("dx resolves");
         assert_eq!(first.name, "dx");
-        let kept = defs.last.borrow().as_ref().map(|kept| kept.run.clone());
+        let kept = defs.last[Asker::Caret as usize]
+            .borrow()
+            .as_ref()
+            .map(|kept| kept.run.clone());
         assert_eq!(kept, Some(use_at..use_at + 2));
-        assert_eq!(defs.resolve(&text, use_at + 1), Some(first));
+        assert_eq!(
+            defs.resolve(Asker::Caret, &text, use_at + 1),
+            Some(first.clone())
+        );
+        // The pointer keeps its own slot: the caret's answer is not evicted by it.
+        let _ = defs.resolve(Asker::Pointer, &text, 0);
+        assert!(defs.cached(Asker::Caret, &text, use_at).is_some());
+        // A new text version drops the answer, even for the same length.
+        defs.rev.set(1);
+        assert!(defs.cached(Asker::Caret, &text, use_at).is_none());
+    }
+
+    #[test]
+    fn a_same_length_replace_changes_the_fingerprint() {
+        assert_ne!(
+            fingerprint(&Rope::from("let a = 1;")),
+            fingerprint(&Rope::from("let b = 1;"))
+        );
     }
 }
