@@ -288,9 +288,12 @@ start never runs in a half-made folder.
   `<common>/logs/`. Every harness and the `am` CLI get it, and Kubiq names no git path.
 - **Not granted:** `<common>/hooks/`, `<common>/config` and `<common>/` itself. They stay
   read-only, because a confined agent that writes a hook or `core.hooksPath` runs code unconfined
-  the next time the user runs git in the main workspace. The cost is that a write to
-  `packed-refs` (`git pack-refs`, auto-gc, deleting a packed branch) fails inside the sandbox. A
-  commit, a branch create or a rebase in the worktree writes only loose refs and objects, so it works.
+  the next time the user runs git in the main workspace. The cost: `packed-refs` and `config`
+  writes fail inside the sandbox (`git gc`, `git push -u`'s upstream). A commit, a branch create
+  or a rebase works.
+- The library half — detection, the back-link check that stops a crafted `.git` file from
+  granting an arbitrary folder, the exact grant table and the tests — is its own proposal:
+  [`crates/agent-manager/_docs/inbox/worktree-isolation.md`](../../crates/agent-manager/_docs/inbox/worktree-isolation.md).
 - The Folders dialog lists these grants as read-only rows, *from the workspace*, so the user sees
   what the run may write without being able to drop it.
 
@@ -492,4 +495,5 @@ Separate, mechanical, any time: the `SpawnWorkspace` / `WorkspaceId` family rena
 - [`./mission-proposal.md`](./mission-proposal.md) — the mission this provisions workspaces for.
 - [`./agents-definitions.md`](./agents-definitions.md) — the `may_create_workspace` grant W12 uses.
 - [`./isolation-proposal.md`](./isolation-proposal.md) — the confinement W16 grants the common git dir in.
+- [`../../crates/agent-manager/_docs/inbox/worktree-isolation.md`](../../crates/agent-manager/_docs/inbox/worktree-isolation.md) — the library's half of W18: what a confined run in a linked worktree may write.
 - [`./backlog/agent-graph-final.md`](./backlog/agent-graph-final.md) — the earlier workspace sketch this replaces.
