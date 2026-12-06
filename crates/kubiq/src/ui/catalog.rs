@@ -29,7 +29,7 @@ use crate::theme;
 use crate::theme::{Family, Role};
 use crate::ui::kit::{
     RowAction, badge, choice_pill, elided, field, ghost_button, heading, label_block, modal,
-    modal_note, primary_button, row_action, section_label, state_chip,
+    modal_note, primary_button, row_action, section_label, slab, state_chip,
 };
 
 /// The most result rows a browser draws. A source with more says so and asks for a narrower query.
@@ -783,7 +783,7 @@ pub fn mcp_page(
                 .flex_col()
                 .gap_1()
                 .children(layer.mcps.iter().map(|mcp| {
-                    let auth = app.workbench.settings.mcp_auth.get(&mcp.id);
+                    let auth = app.workbench.settings.mcp_auth.get(&(scope, mcp.id.clone()));
                     let busy = app.workbench.settings.mcp_signin.is_some();
                     mcp_row(prefix, scope, mcp, auth, busy, cx)
                 }))
@@ -829,7 +829,7 @@ fn mcp_row(
     let (sign_in, reconnect, sign_out) = (mcp.id.clone(), mcp.id.clone(), mcp.id.clone());
     let signed = matches!(
         auth,
-        Some(McpAuthStatus::SignedIn | McpAuthStatus::Expired | McpAuthStatus::Failed(_))
+        Some(McpAuthStatus::SignedIn | McpAuthStatus::Expired)
     );
     div()
         .flex()
@@ -890,6 +890,16 @@ fn mcp_row(
                 .when(remote && signed, |this| {
                     this.child(
                         row_action(
+                            ElementId::Name(format!("{prefix}-mcp-{}-sign-out", mcp.id).into()),
+                            RowAction::Disconnect,
+                            cx.listener(move |this, _, _, cx| {
+                                this.mcp_sign_out(scope, sign_out.clone(), cx)
+                            }),
+                        )
+                        .tip("Sign out"),
+                    )
+                    .child(
+                        row_action(
                             ElementId::Name(format!("{prefix}-mcp-{}-reconnect", mcp.id).into()),
                             RowAction::Refresh,
                             cx.listener(move |this, _, _, cx| {
@@ -898,16 +908,6 @@ fn mcp_row(
                         )
                         .tip("Reconnect")
                         .enabled(!busy),
-                    )
-                    .child(
-                        row_action(
-                            ElementId::Name(format!("{prefix}-mcp-{}-sign-out", mcp.id).into()),
-                            RowAction::Disconnect,
-                            cx.listener(move |this, _, _, cx| {
-                                this.mcp_sign_out(scope, sign_out.clone(), cx)
-                            }),
-                        )
-                        .tip("Sign out"),
                     )
                 })
                 .child(row_action(
@@ -957,26 +957,26 @@ fn sign_in_panel(
         .mcp_signin
         .as_ref()
         .filter(|signin| signin.scope == scope)?;
-    let (edge, headline) = match (&signin.error, &signin.url) {
+    // The browser step is over once the code is being traded, so the link and the paste field
+    // go with it.
+    let waiting = signin.error.is_none()
+        && signin.url.is_some()
+        && signin.stage != McpSignInStage::Exchanging;
+    let (edge, headline) = match (&signin.error, waiting) {
         (Some(_), _) => (theme::danger(), format!("Sign-in to {} failed", signin.server)),
-        (None, Some(_)) if signin.stage != McpSignInStage::Exchanging => (
+        (None, true) => (
             theme::accent(),
             format!("Waiting for the browser: {}", signin.server),
         ),
-        (None, _) => (
+        (None, false) => (
             theme::accent(),
             format!("{}: {}", signin.server, stage_label(&signin.stage)),
         ),
     };
-    let mut body = div()
-        .flex()
-        .flex_col()
+    let mut body = slab(edge)
         .gap_2()
         .px_3()
         .py_2()
-        .bg(theme::surface())
-        .border_l(px(theme::accent_edge()))
-        .border_color(edge)
         .child(
             div()
                 .text_size(theme::font(Family::Chrome, Role::Body))
@@ -996,7 +996,7 @@ fn sign_in_panel(
             .child(meta(error.clone(), theme::text_muted()))
             .child(div().flex().child(close("Close", cx)));
     } else {
-        if let Some(url) = &signin.url {
+        if let Some(url) = signin.url.as_ref().filter(|_| waiting) {
             body = body
                 .child(modal_note(
                     "Finish the sign-in in your browser. The link is here in case the browser \

@@ -3441,23 +3441,23 @@ impl AppState {
                 if let Some(signin) = &mut self.workbench.settings.mcp_signin
                     && signin.flow == flow
                 {
-                    // The host never opens a browser: this window does.
-                    cx.open_url(&url);
+                    // The host never opens a browser: this window does. Only a web address is
+                    // opened: the URL comes from a remote server's metadata.
+                    if super::is_web_url(&url) {
+                        cx.open_url(&url);
+                    }
                     signin.url = Some(url);
+                    self.reset_mcp_redirect_later(true, cx);
                     cx.notify();
                 }
             }
-            // The scope is not read yet: the full UI fix keys the state by it.
-            Message::McpAuthState { server, state, .. } => {
-                self.apply_mcp_auth_state(server, state, cx)
-            }
+            Message::McpAuthState {
+                server,
+                scope,
+                state,
+            } => self.apply_mcp_auth_state(scope, server, state, cx),
             Message::McpSignInFailed { flow, reason } => {
-                if let Some(signin) = &mut self.workbench.settings.mcp_signin
-                    && signin.flow == flow
-                {
-                    signin.error = Some(reason);
-                    cx.notify();
-                }
+                self.apply_mcp_sign_in_failed(flow, reason, cx)
             }
             Message::ConnectCaptured {
                 connect_id,

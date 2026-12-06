@@ -756,6 +756,21 @@ impl AppState {
             ));
         }
 
+        // Enter in the paste field sends the redirect URL to whichever sign-in is waiting for it.
+        subscriptions.push(cx.subscribe_in(
+            &connect_redirect_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    if this.workbench.settings.connect.is_some() {
+                        this.submit_connect_redirect(window, cx);
+                    } else {
+                        this.submit_mcp_redirect(window, cx);
+                    }
+                }
+            },
+        ));
+
         subscriptions.push(cx.subscribe_in(
             &file_filter,
             window,

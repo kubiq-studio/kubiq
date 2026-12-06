@@ -197,7 +197,7 @@ pub fn footer_row(app: &AppState, actions: AnyElement, cx: &mut Context<AppState
                 .child(policies_button(app, cx))
                 .child(mcps_button(app, cx))
                 .child(skills_button(app, cx))
-                .children(mcp_auth_warning(app)),
+                .children(mcp_auth_warning(app, cx)),
         )
         .child(actions)
         .into_any_element()
@@ -205,15 +205,20 @@ pub fn footer_row(app: &AppState, actions: AnyElement, cx: &mut Context<AppState
 
 /// One warning line when a ticked MCP server needs a sign-in the host does not hold: the agent
 /// would start without that server's tools. Names the servers and says where to sign in.
-fn mcp_auth_warning(app: &AppState) -> Option<AnyElement> {
+fn mcp_auth_warning(app: &AppState, cx: &App) -> Option<AnyElement> {
     let form = app.new_agent_form()?;
-    let auth = &app.workbench.settings.mcp_auth;
+    let settings = &app.workbench.settings;
+    let auth = &settings.mcp_auth;
+    let project = app.form_catalog_scope(cx);
     let needing: Vec<&str> = form
         .mcps
         .iter()
         .filter(|name| {
+            // The state is kept per layer: a project server may share an id with an
+            // application one.
+            let scope = settings.catalog.mcp_scope(project, name);
             matches!(
-                auth.get(name.as_str()),
+                auth.get(&(scope, (*name).clone())),
                 Some(
                     McpAuthStatus::Missing | McpAuthStatus::Expired | McpAuthStatus::Failed(_)
                 )

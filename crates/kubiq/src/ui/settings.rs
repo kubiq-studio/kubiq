@@ -4687,7 +4687,11 @@ pub(crate) fn login_link_row(index: usize, url: String, cx: &mut Context<AppStat
                     theme::accent(),
                     theme::font(theme::Family::Chrome, theme::Role::Label),
                 ))
-                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&open_url))),
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    if crate::app::is_web_url(&open_url) {
+                        cx.open_url(&open_url)
+                    }
+                })),
         )
         .child(icon_button(
             ElementId::Name(format!("app-settings-login-link-{index}-copy").into()),
@@ -7525,10 +7529,6 @@ fn device_code(
         .into_any_element()
 }
 
-/// The token step. The field is plain: this kit has no masked input, so a pasted token is on
-/// screen until the modal closes.
-// ponytail: unmasked secret field. Masking belongs in `kit::field`, not here, and nothing else
-// needs it yet.
 /// The "Paste the redirect URL" field of a sign-in that waits for its browser callback.
 ///
 /// The way out when the host runs on another machine: the browser redirects to a loopback port
@@ -7577,6 +7577,10 @@ pub(crate) fn redirect_paste(
         .into_any_element()
 }
 
+/// The token step. The field is plain: this kit has no masked input, so a pasted token is on
+/// screen until the modal closes.
+// ponytail: unmasked secret field. Masking belongs in `kit::field`, not here, and nothing else
+// needs it yet.
 fn need_secret(
     app: &AppState,
     prompt: &str,

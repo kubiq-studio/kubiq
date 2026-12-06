@@ -2224,6 +2224,13 @@ fn absolute_path(root: &str, rel: &str) -> String {
     }
 }
 
+/// Whether `url` is a web address: only `http` and `https` are handed to the system's opener.
+/// A sign-in URL comes from a remote server, and another scheme could start any local handler.
+pub(crate) fn is_web_url(url: &str) -> bool {
+    let url = url.trim_start().to_ascii_lowercase();
+    url.starts_with("http://") || url.starts_with("https://")
+}
+
 /// Open a URL in the system's default browser.
 fn open_url(url: &str) -> std::io::Result<()> {
     let mut command = if cfg!(target_os = "windows") {

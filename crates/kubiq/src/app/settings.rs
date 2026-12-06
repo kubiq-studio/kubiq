@@ -2338,7 +2338,7 @@ impl AppState {
         let Some(signin) = &self.workbench.settings.mcp_signin else {
             return;
         };
-        if value.is_empty() || signin.url.is_none() {
+        if value.is_empty() || signin.url.is_none() || signin.error.is_some() {
             return;
         }
         self.bus.send(Message::McpSignInPaste {
@@ -2369,13 +2369,41 @@ impl AppState {
         cx.notify();
     }
 
-    /// Record what the host said about one server's sign-in. It ends the panel's flow for that
-    /// server: `Failed` keeps the panel up with the reason, anything else closes it.
+    /// Empty the paste field, and give it the keyboard when `focus` is set, from a host answer:
+    /// those carry no window. The field holds an authorization code until it is cleared.
+    pub(super) fn reset_mcp_redirect_later(&self, focus: bool, cx: &mut Context<Self>) {
+        let Some(handle) = cx
+            .windows()
+            .into_iter()
+            .find(|handle| handle.window_id() == self.window_id)
+        else {
+            return;
+        };
+        let input = self.connect_redirect_input.clone();
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                input.update(cx, |state, cx| {
+                    state.set_value("", window, cx);
+                    if focus {
+                        state.focus(window, cx);
+                    }
+                })
+            });
+        });
+    }
+
+    /// Record what the host said about one server's sign-in, in the layer that defines it.
+    ///
+    /// Only `SignedIn` for the panel's own server and layer ends the panel's flow: the grant it
+    /// waited for exists. Any other state, such as a sign-out or a refresh that failed, is a fact
+    /// about the grant and says nothing about the flow, which ends with `McpSignInFailed` or a
+    /// cancel (see [`Self::apply_mcp_sign_in_failed`]).
     ///
     /// A running agent's grant that stops working is the host's to announce: it raises one
     /// notification (`D248`), so this raises none.
     pub fn apply_mcp_auth_state(
         &mut self,
+        scope: Option<ProjectId>,
         server: String,
         state: McpAuthStatus,
         cx: &mut Context<Self>,
@@ -2384,19 +2412,33 @@ impl AppState {
         let own_flow = settings
             .mcp_signin
             .as_ref()
-            .is_some_and(|signin| signin.server == server);
-        if own_flow {
-            match &state {
-                McpAuthStatus::Failed(reason) => {
-                    if let Some(signin) = &mut settings.mcp_signin {
-                        signin.error = Some(reason.clone());
-                    }
-                }
-                _ => settings.mcp_signin = None,
-            }
+            .is_some_and(|signin| signin.server == server && signin.scope == scope);
+        if own_flow && state == McpAuthStatus::SignedIn {
+            settings.mcp_signin = None;
+            self.reset_mcp_redirect_later(false, cx);
         }
-        settings.mcp_auth.insert(server, state);
+        self.workbench
+            .settings
+            .mcp_auth
+            .insert((scope, server), state);
         cx.notify();
+    }
+
+    /// The host ended the sign-in `flow` with `reason`. The panel stays up with the reason until
+    /// the user closes it. A flow the panel does not hold changes nothing.
+    pub fn apply_mcp_sign_in_failed(
+        &mut self,
+        flow: McpSignInId,
+        reason: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(signin) = &mut self.workbench.settings.mcp_signin
+            && signin.flow == flow
+        {
+            signin.error = Some(reason);
+            self.reset_mcp_redirect_later(false, cx);
+            cx.notify();
+        }
     }
 
     /// Abandon a flow. The certificate question goes with it — it belongs to this flow and

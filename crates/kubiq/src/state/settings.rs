@@ -947,8 +947,10 @@ pub struct SettingsState {
     /// The connect modal, while a flow is running. There is no list of connections beside it:
     /// those ride `host.connections`, which the host owns.
     pub connect: Option<ConnectState>,
-    /// The latest sign-in state the host reported for each remote MCP server, by catalog id.
-    pub mcp_auth: HashMap<String, McpAuthStatus>,
+    /// The latest sign-in state the host reported for each remote MCP server, by the catalog
+    /// layer that defines it and its id: a project may define a server with an application
+    /// server's id.
+    pub mcp_auth: HashMap<(Option<ProjectId>, String), McpAuthStatus>,
     /// The MCP sign-in that is running, if any.
     pub mcp_signin: Option<McpSignInFlow>,
     /// The rename, disconnect or forget-certificate question, while one is up.
