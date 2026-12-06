@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Generated map of the application's source tree, and the inverted index from every file to the documents that anchor it.
 read_when: you changed a file and need to know which documents owe an update, or you are looking for where something lives
-updated: 2026-10-01
+updated: 2026-12-06
 verified: 2026-09-23
 depends_on: [tech-structure]
 review_cycle: monthly
@@ -468,8 +468,6 @@ crates/kubiq/src/
 │   │   │   └── highlights.scm
 │   │   ├── swift/
 │   │   │   └── highlights.scm
-│   │   └── markdown/
-│   │       └── tags.scm
 │   ├── search.rs
 │   ├── file_dialog.rs
 │   ├── ribbon.rs
@@ -777,6 +775,7 @@ the documents in its row.
 | `crates/kubiq-db/src/driver/mod.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
 | `crates/kubiq-db/src/driver/structure.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
 | `crates/kubiq-db/src/edit.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
+| `crates/kubiq-code/src/lib.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |
 | `crates/kubiq-db/src/lib.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
 | `crates/kubiq-db/src/sql/readonly.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
 | `crates/kubiq-draw/src/drawio.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |

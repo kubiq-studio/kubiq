@@ -6,6 +6,7 @@ members = [
     "crates/kubiq-app",
     "crates/kubiq-archify",
     "crates/kubiq-cells",
+    "crates/kubiq-code",
     "crates/kubiq-db",
     "crates/kubiq-draw",
     "crates/kubiq-drone",

@@ -25,6 +25,9 @@ kubiq-db = { path = "../kubiq-db" }
 # tunnel channel (`app/tunnels.rs`). A leaf over `kubiq-proto` — no GPUI, no host.
 kubiq-tunnel = { path = "../kubiq-tunnel" }
 
+# The code engine — text in, symbols out — behind the outline panel (`ui/outline.rs`). A leaf with no
+# GPUI and no Kubiq crate in it.
+kubiq-code = { path = "../kubiq-code" }
 # The markdown engine — a source-ranged block table — behind the block-list document view in
 # `ui/mdview/`. A leaf with no GPUI and no Kubiq crate in it.
 kubiq-md = { path = "../kubiq-md" }
@@ -172,19 +175,6 @@ similar = "3"
 tree-sitter = "0.26"
 tree-sitter-swift = "0.7"
 tree-sitter-c-sharp = "0.23"
-
-# The outline panel parses the buffer a second time, because gpui-component's parse tree is not
-# reachable from outside it. Each grammar carries its own `TAGS_QUERY`, which is what names the
-# definitions. Versions are the ones gpui-component already resolves to — a skew would put two
-# `tree-sitter` crates in the tree and fail at runtime with `LanguageError`, not at compile time.
-tree-sitter-rust = "0.24"
-tree-sitter-python = "0.23"
-tree-sitter-javascript = "0.23"
-tree-sitter-typescript = "0.23"
-tree-sitter-go = "0.23"
-tree-sitter-java = "0.23"
-tree-sitter-c = "0.24"
-tree-sitter-md = "0.5"
 
 # Utilities
 flume = "0.12"

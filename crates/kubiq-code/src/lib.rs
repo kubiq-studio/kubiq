@@ -1,0 +1,565 @@
+//! The code engine: text in, symbols out. A leaf — no GPUI, no Kubiq crate.
+//!
+//! **Every answer comes from the text and an extension.** No host message, no index, no project.
+//! A file dragged in from outside every project gets its symbols the same as one the tree opened.
+//!
+//! Each grammar ships the query that names its own definitions — `TAGS_QUERY`, the same one a
+//! tags-file generator uses. Markdown is the exception: it ships none, so `queries/markdown`
+//! holds the two patterns that pick out its headings.
+
+use tree_sitter::{Language, Node, Parser, Query, QueryCursor, StreamingIterator};
+
+/// The heading query `tree-sitter-md` does not ship. See the file's own comment.
+const MARKDOWN_TAGS: &str = include_str!("../queries/markdown/tags.scm");
+
+/// Buffers past this are not parsed. gpui-component gives up on its own synchronous highlight
+/// parse at 256 KB; this runs off the main thread and can afford twice that, but a panel that
+/// stalls the window on a generated file is worse than a panel that says nothing.
+pub const MAX_BYTES: usize = 512 * 1024;
+
+/// The most rows one file contributes. A generated file with tens of thousands of definitions is a
+/// list nobody scrolls, and building the elements for it costs a frame.
+pub const MAX_DEFS: usize = 2000;
+
+/// What a definition is, as far as a list of them goes. Taken from the capture name's suffix after
+/// `definition.`, which is the only vocabulary the grammars agree on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DefKind {
+    Function,
+    Method,
+    Class,
+    Interface,
+    Type,
+    Module,
+    Constant,
+    Macro,
+    Property,
+    Heading,
+    /// A suffix this build does not know. Grammars add captures between releases, and a definition
+    /// drawn under a blank sigil is better than one silently dropped.
+    Other,
+}
+
+impl DefKind {
+    fn of(capture: &str) -> Self {
+        match capture.rsplit('.').next().unwrap_or_default() {
+            "function" => DefKind::Function,
+            "method" => DefKind::Method,
+            "class" | "struct" | "enum" | "union" => DefKind::Class,
+            "interface" | "trait" | "protocol" => DefKind::Interface,
+            "type" => DefKind::Type,
+            "module" | "namespace" | "package" => DefKind::Module,
+            "constant" | "field" | "variable" => DefKind::Constant,
+            "macro" => DefKind::Macro,
+            "property" => DefKind::Property,
+            "heading" => DefKind::Heading,
+            _ => DefKind::Other,
+        }
+    }
+
+    /// The one or two characters drawn in the gutter beside the name. A sigil rather than an icon:
+    /// the list is monospaced, so a fixed-width mark keeps the names in a column.
+    pub fn sigil(self) -> &'static str {
+        match self {
+            DefKind::Function => "fn",
+            DefKind::Method => "m",
+            DefKind::Class => "C",
+            DefKind::Interface => "I",
+            DefKind::Type => "T",
+            DefKind::Module => "mod",
+            DefKind::Constant => "c",
+            DefKind::Macro => "!",
+            DefKind::Property => "p",
+            DefKind::Heading => "#",
+            DefKind::Other => "·",
+        }
+    }
+}
+
+/// One definition, named and placed. Lines are one-based, because that is what a locus carries
+/// and what the editor's gutter shows.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Def {
+    pub name: String,
+    pub kind: DefKind,
+    /// The line of the name.
+    pub line: u32,
+    /// The last line of the whole definition.
+    pub end_line: u32,
+    /// The index, in the same list, of the innermost definition that strictly contains this one.
+    pub parent: Option<usize>,
+    /// The number of definitions above this one in the chain of parents.
+    pub depth: u32,
+}
+
+/// An identifier in the text, as a byte range.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Token {
+    pub name: String,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// TypeScript's own tags query names only what TypeScript adds — signatures, interfaces, abstract
+/// classes, modules — and leaves plain functions and classes to JavaScript's, which is the
+/// convention every consumer of these queries follows. Joined once and kept, because a query source
+/// is looked up on every parse.
+fn typescript_tags() -> &'static str {
+    static JOINED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    JOINED.get_or_init(|| {
+        format!(
+            "{}\n{}",
+            tree_sitter_javascript::TAGS_QUERY,
+            tree_sitter_typescript::TAGS_QUERY
+        )
+    })
+}
+
+/// The grammar and the query that names definitions in it, for a file extension.
+///
+/// Public for the one question "does this extension have a grammar at all", which the panel asks
+/// to choose between its two empty-page notes.
+pub fn grammar(ext: &str) -> Option<(Language, &'static str)> {
+    let (language, query) = match ext {
+        "rs" => (tree_sitter_rust::LANGUAGE, tree_sitter_rust::TAGS_QUERY),
+        "py" | "pyi" => (tree_sitter_python::LANGUAGE, tree_sitter_python::TAGS_QUERY),
+        "js" | "jsx" | "mjs" | "cjs" => (
+            tree_sitter_javascript::LANGUAGE,
+            tree_sitter_javascript::TAGS_QUERY,
+        ),
+        "ts" | "mts" | "cts" => (
+            tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
+            typescript_tags(),
+        ),
+        "tsx" => (tree_sitter_typescript::LANGUAGE_TSX, typescript_tags()),
+        "go" => (tree_sitter_go::LANGUAGE, tree_sitter_go::TAGS_QUERY),
+        "java" => (tree_sitter_java::LANGUAGE, tree_sitter_java::TAGS_QUERY),
+        "c" | "h" => (tree_sitter_c::LANGUAGE, tree_sitter_c::TAGS_QUERY),
+        "cs" => (
+            tree_sitter_c_sharp::LANGUAGE,
+            tree_sitter_c_sharp::TAGS_QUERY,
+        ),
+        "swift" => (tree_sitter_swift::LANGUAGE, tree_sitter_swift::TAGS_QUERY),
+        "md" | "markdown" => (tree_sitter_md::LANGUAGE, MARKDOWN_TAGS),
+        _ => return None,
+    };
+    Some((Language::new(language), query))
+}
+
+/// A path's extension, lowercased. Empty for a file without one, which no grammar answers to.
+pub fn extension(path: &str) -> String {
+    std::path::Path::new(path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
+/// A definition before nesting: the public fields plus the byte range of its whole node.
+struct Raw {
+    def: Def,
+    start: usize,
+    end: usize,
+}
+
+/// The definitions in one buffer, in the order they appear.
+///
+/// Empty for an extension with no grammar, for a buffer too big to be worth parsing, and for a
+/// buffer that simply has none — all three are the same answer to a panel, which draws its empty
+/// page either way.
+pub fn extract(text: &str, ext: &str) -> Vec<Def> {
+    if text.len() > MAX_BYTES {
+        return Vec::new();
+    }
+    let Some((language, source)) = grammar(&ext.to_ascii_lowercase()) else {
+        return Vec::new();
+    };
+    let Ok(query) = Query::new(&language, source) else {
+        return Vec::new();
+    };
+    let mut parser = Parser::new();
+    if parser.set_language(&language).is_err() {
+        return Vec::new();
+    }
+    // ponytail: second parse of the same buffer — gpui-component owns a tree we cannot reach;
+    // delete this the day InputHighlighter grows a tree accessor.
+    let Some(tree) = parser.parse(text, None) else {
+        return Vec::new();
+    };
+
+    let names = query.capture_names();
+    let bytes = text.as_bytes();
+    let mut raws: Vec<Raw> = Vec::new();
+    let mut cursor = QueryCursor::new();
+    let mut matches = cursor.matches(&query, tree.root_node(), bytes);
+    while let Some(m) = matches.next() {
+        if raws.len() >= MAX_DEFS {
+            break;
+        }
+        // A tags pattern captures the whole definition and, inside it, the identifier. Both have to
+        // be present: a `@definition.*` with no `@name` beside it has nothing to put in a row.
+        let Some(definition) = m
+            .captures
+            .iter()
+            .find(|c| names[c.index as usize].starts_with("definition."))
+        else {
+            continue;
+        };
+        let kind = DefKind::of(names[definition.index as usize]);
+        let Some(name) = m
+            .captures
+            .iter()
+            .find(|c| names[c.index as usize] == "name")
+        else {
+            continue;
+        };
+        let Ok(label) = name.node.utf8_text(bytes) else {
+            continue;
+        };
+        let label = label.trim();
+        if label.is_empty() {
+            continue;
+        }
+        let node = definition.node;
+        let first = node.start_position().row;
+        let mut last = node.end_position().row;
+        // A node that swallows its trailing newline ends in column 0 of the next row.
+        if node.end_position().column == 0 && last > first {
+            last -= 1;
+        }
+        raws.push(Raw {
+            def: Def {
+                name: label.to_string(),
+                kind,
+                line: name.node.start_position().row as u32 + 1,
+                end_line: last as u32 + 1,
+                parent: None,
+                depth: 0,
+            },
+            start: node.start_byte(),
+            end: node.end_byte(),
+        });
+    }
+
+    // The query walks the tree, not the file, so matches arrive in pattern order rather than
+    // reading order. Outer before inner on a shared start, so a parent always precedes its children.
+    // The sort is stable, so the first-listed capture survives the dedup below.
+    raws.sort_by_key(|raw| (raw.start, std::cmp::Reverse(raw.end)));
+    // Several grammars name the same thing twice — Rust's tags query calls a method in an `impl`
+    // both `definition.method` and `definition.function` — and one thing is one row. The surviving
+    // kind is the one the grammar listed first, which is the specific one.
+    raws.dedup_by(|a, b| a.def.line == b.def.line && a.def.name == b.def.name);
+
+    // Nesting last, so every `parent` index is into the final list.
+    let mut stack: Vec<usize> = Vec::new();
+    for index in 0..raws.len() {
+        let (start, end) = (raws[index].start, raws[index].end);
+        while let Some(&top) = stack.last() {
+            let outer = &raws[top];
+            let contains = outer.start <= start
+                && end <= outer.end
+                && (outer.start, outer.end) != (start, end);
+            if contains {
+                break;
+            }
+            stack.pop();
+        }
+        raws[index].def.parent = stack.last().copied();
+        raws[index].def.depth = stack.len() as u32;
+        stack.push(index);
+    }
+    raws.into_iter().map(|raw| raw.def).collect()
+}
+
+/// The definition a line falls in: the innermost one whose lines contain it.
+///
+/// When none contains the line, the last one at or above it — a line between two definitions
+/// belongs to the one above it, which is the right answer for a breadcrumb.
+pub fn enclosing(defs: &[Def], line: u32) -> Option<&Def> {
+    let at = defs.partition_point(|def| def.line <= line);
+    // Backward from the last start: the first one that contains the line has the latest start, so
+    // it is the innermost.
+    defs[..at]
+        .iter()
+        .rev()
+        .find(|def| line <= def.end_line)
+        .or_else(|| at.checked_sub(1).map(|index| &defs[index]))
+}
+
+/// Node kinds that name something, across the grammars in `grammar`.
+fn is_identifier(kind: &str) -> bool {
+    kind.ends_with("identifier") || matches!(kind, "name" | "constant" | "variable_name")
+}
+
+/// The identifier under a byte offset, or ending exactly at it (a caret just after a name).
+///
+/// `None` for an extension with no grammar, for a buffer past [`MAX_BYTES`] and for an offset that
+/// touches no identifier.
+pub fn symbol_at(text: &str, ext: &str, byte_offset: usize) -> Option<Token> {
+    if text.len() > MAX_BYTES || byte_offset > text.len() {
+        return None;
+    }
+    let (language, _) = grammar(&ext.to_ascii_lowercase())?;
+    let mut parser = Parser::new();
+    parser.set_language(&language).ok()?;
+    let tree = parser.parse(text, None)?;
+    let root = tree.root_node();
+    let find = |offset: usize| -> Option<Token> {
+        let node: Node = root.named_descendant_for_byte_range(offset, offset)?;
+        if !is_identifier(node.kind()) {
+            return None;
+        }
+        let name = node.utf8_text(text.as_bytes()).ok()?;
+        Some(Token {
+            name: name.to_string(),
+            start: node.start_byte(),
+            end: node.end_byte(),
+        })
+    };
+    find(byte_offset).or_else(|| byte_offset.checked_sub(1).and_then(find))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seen(defs: &[Def]) -> Vec<(&str, DefKind, u32)> {
+        defs.iter()
+            .map(|d| (d.name.as_str(), d.kind, d.line))
+            .collect()
+    }
+
+    #[test]
+    fn rust_definitions_are_named_placed_and_kinded() {
+        let source = "\
+struct Widget {
+    size: u32,
+}
+
+impl Widget {
+    fn new() -> Self {
+        Widget { size: 0 }
+    }
+}
+
+fn main() {}
+";
+        let defs = extract(source, "rs");
+        assert_eq!(
+            seen(&defs),
+            vec![
+                ("Widget", DefKind::Class, 1),
+                ("new", DefKind::Method, 6),
+                ("main", DefKind::Function, 11),
+            ]
+        );
+    }
+
+    #[test]
+    fn markdown_yields_its_headings() {
+        let source = "\
+# Title
+
+Some prose.
+
+## A section
+
+Underlined
+==========
+";
+        let defs = extract(source, "md");
+        assert_eq!(
+            seen(&defs),
+            vec![
+                ("Title", DefKind::Heading, 1),
+                ("A section", DefKind::Heading, 5),
+                ("Underlined", DefKind::Heading, 7),
+            ]
+        );
+    }
+
+    #[test]
+    fn enclosing_falls_back_to_the_definition_above() {
+        let defs = extract("fn one() {}\n\nfn two() {}\n", "rs");
+        assert_eq!(defs.len(), 2);
+        assert_eq!(enclosing(&defs, 1).map(|d| d.name.as_str()), Some("one"));
+        assert_eq!(enclosing(&defs, 2).map(|d| d.name.as_str()), Some("one"));
+        assert_eq!(enclosing(&defs, 3).map(|d| d.name.as_str()), Some("two"));
+        assert_eq!(enclosing(&defs, 99).map(|d| d.name.as_str()), Some("two"));
+        // Nothing is above the first definition, so a line before it is in nothing.
+        let below = extract("\n\nfn late() {}\n", "rs");
+        assert_eq!(enclosing(&below, 1), None);
+    }
+
+    #[test]
+    fn an_unknown_extension_is_an_empty_outline_not_an_error() {
+        assert!(extract("anything at all", "xyz").is_empty());
+        assert!(extract("", "").is_empty());
+    }
+
+    /// Every grammar is loaded once, because a version skew between two `tree-sitter` crates in
+    /// the tree shows up as a runtime `LanguageError` and never at compile time.
+    #[test]
+    fn every_grammar_loads_and_answers() {
+        let cases = [
+            ("rs", "fn a() {}\n"),
+            ("py", "def a():\n    pass\n"),
+            ("js", "function a() {}\n"),
+            ("ts", "function a(): void {}\n"),
+            ("tsx", "function a() { return <p/>; }\n"),
+            ("go", "package p\nfunc a() {}\n"),
+            ("java", "class A { void a() {} }\n"),
+            ("c", "void a(void) {}\n"),
+            ("cs", "class A { void a() {} }\n"),
+            ("swift", "func a() {}\n"),
+            ("md", "# a\n"),
+        ];
+        for (ext, source) in cases {
+            assert!(
+                !extract(source, ext).is_empty(),
+                "{ext} produced no definitions"
+            );
+        }
+    }
+
+    #[test]
+    fn an_oversized_buffer_is_not_parsed() {
+        let huge = "fn a() {}\n".repeat(MAX_BYTES / 10 + 1);
+        assert!(huge.len() > MAX_BYTES);
+        assert!(extract(&huge, "rs").is_empty());
+        assert_eq!(symbol_at(&huge, "rs", 3), None);
+    }
+
+    #[test]
+    fn a_function_in_a_module_nests() {
+        let source = "\
+mod outer {
+    fn inner() {
+        let x = 1;
+    }
+}
+
+fn top() {}
+";
+        let defs = extract(source, "rs");
+        let shape: Vec<_> = defs
+            .iter()
+            .map(|d| (d.name.as_str(), d.parent, d.depth, d.line, d.end_line))
+            .collect();
+        assert_eq!(
+            shape,
+            vec![
+                ("outer", None, 0, 1, 5),
+                ("inner", Some(0), 1, 2, 4),
+                ("top", None, 0, 7, 7),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_python_class_owns_its_methods() {
+        let source = "\
+class Box:
+    def open(self):
+        pass
+
+    def close(self):
+        pass
+
+def free():
+    pass
+";
+        let defs = extract(source, "py");
+        let shape: Vec<_> = defs
+            .iter()
+            .map(|d| (d.name.as_str(), d.parent, d.depth, d.end_line))
+            .collect();
+        assert_eq!(
+            shape,
+            vec![
+                ("Box", None, 0, 6),
+                ("open", Some(0), 1, 3),
+                ("close", Some(0), 1, 6),
+                ("free", None, 0, 9),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_typescript_class_owns_its_methods() {
+        let source = "\
+class Box {
+  open(): void {
+  }
+  close(): void {
+  }
+}
+";
+        let defs = extract(source, "ts");
+        let shape: Vec<_> = defs
+            .iter()
+            .map(|d| (d.name.as_str(), d.parent, d.depth))
+            .collect();
+        assert_eq!(
+            shape,
+            vec![
+                ("Box", None, 0),
+                ("open", Some(0), 1),
+                ("close", Some(0), 1)
+            ]
+        );
+    }
+
+    #[test]
+    fn enclosing_is_the_innermost_by_range() {
+        let source = "\
+mod outer {
+    fn inner() {
+        let x = 1;
+    }
+
+    const AFTER: u32 = 1;
+}
+";
+        let defs = extract(source, "rs");
+        let at = |line| enclosing(&defs, line).map(|d| d.name.as_str());
+        assert_eq!(at(1), Some("outer"));
+        assert_eq!(at(3), Some("inner"));
+        // Blank line after `inner` ends: inside `outer`, not `inner`.
+        assert_eq!(at(5), Some("outer"));
+        assert_eq!(at(7), Some("outer"));
+        // Past every range: the old fallback, the last definition above.
+        assert!(at(99).is_some());
+    }
+
+    #[test]
+    fn symbol_at_finds_the_identifier_under_the_offset() {
+        let source = "fn alpha() { beta(); }\n";
+        let at = source.find("beta").unwrap();
+        let token = symbol_at(source, "rs", at + 1).unwrap();
+        assert_eq!(
+            token,
+            Token {
+                name: "beta".into(),
+                start: at,
+                end: at + 4
+            }
+        );
+        // Just after the name still counts: that is where a caret sits.
+        assert_eq!(symbol_at(source, "rs", at + 4).unwrap().name, "beta");
+        // On the keyword, in nothing.
+        assert_eq!(symbol_at(source, "rs", 0), None);
+        assert_eq!(symbol_at(source, "xyz", 3), None);
+    }
+
+    #[test]
+    fn symbol_at_works_in_python() {
+        let source = "def run(x):\n    return helper(x)\n";
+        let at = source.find("helper").unwrap();
+        let token = symbol_at(source, "py", at + 2).unwrap();
+        assert_eq!(
+            (token.name.as_str(), token.start, token.end),
+            ("helper", at, at + 6)
+        );
+    }
+}

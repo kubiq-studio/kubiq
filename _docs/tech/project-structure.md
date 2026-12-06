@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Every folder in the workspace, what belongs in it, what must never go in it, and the two crates' division of labour.
 read_when: you are adding a file and are not certain where it goes, or you are new to the repository
-updated: 2026-11-28
+updated: 2026-12-06
 verified: 2026-11-01
 code_anchors: [crates/kubiq-host/src/trust.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq/src/app/browser.rs, Cargo.toml, crates/kubiq-host/src/store/usage.rs, crates/kubiq-host/src/store/project_dir.rs, crates/kubiq-host/src/kb/mod.rs, crates/kubiq-host/src/lib.rs, crates/kubiq/Cargo.toml, crates/kubiq-proto/Cargo.toml, crates/kubiq-host/Cargo.toml, crates/kubiq-app/Cargo.toml, crates/kubiq-drone/Cargo.toml, crates/kubiq-tunnel/Cargo.toml, vendor/gpui-terminal/Cargo.toml, _tools/icns.py]
 depends_on: [tech-architecture]
@@ -31,6 +31,7 @@ kubiq/
 │   ├── kubiq-host/       the headless host: processes, pseudo-terminals, projects, the work
 │   ├── kubiq-db/         the database engine: model, SQL analysis, edit rendering, drivers behind a feature
 │   ├── kubiq-md/         the markdown engine: a source-ranged block table, a leaf with no GPUI
+│   ├── kubiq-code/       the code engine: tree-sitter symbols from text, nested, a leaf with no GPUI
 │   ├── kubiq-draw/       the drawing engine: one diagram model, Excalidraw and draw.io onto it, a leaf
 │   ├── kubiq-tunnel/     forwarded ports over the tunnel channel: the mux, the window's listeners, the drone's dialer
 │   ├── kubiq/            the desktop interface (GPUI)
@@ -381,6 +382,7 @@ interface does not depend on the host, so a module in the wrong crate does not c
 | `kubiq-host/src/repos/` | Listing a remote's repositories, and cloning one into a folder, on a thread of its own per clone | A read of an existing repository — that is `git/` — or a write into one |
 | `kubiq-db/src/` | The database engine: `model.rs`/`plan.rs` (the types the wire carries), `conn.rs`, `value.rs`, `sql.rs`, `edit.rs`, and, behind the `drivers` feature, `driver/` — the four engines | A GPUI type, a Kubiq crate, or a driver outside `driver/` |
 | `kubiq-md/src/` | The markdown engine: `build.rs` (the block table), `find.rs`, `autolink.rs`; every block carries its source byte range | A GPUI type or a Kubiq crate |
+| `kubiq-code/src/` | The code engine: `lib.rs` — `extract` (definitions with `end_line`, `parent`, `depth`), `enclosing`, `symbol_at`, the grammar table; `queries/markdown/tags.scm` (the headings query) | A GPUI type or a Kubiq crate |
 | `kubiq-draw/src/` | The drawing engine (`D222`): `model.rs` (the group tree a painter walks), `excalidraw.rs` (the scene parser and its stacking order), `drawio.rs` (mxGraph, compressed and multi-page), `colour.rs`, `codec.rs` | A GPUI type, a Kubiq crate, or a theme colour |
 | `kubiq-tunnel/src/` | Forwarded ports (`D227`) over any `Read`/`Write` duplex, std threads: `mux.rs` (the multiplexer, its credit and in-flight cap), `rate.rs` (the link's token bucket), `local.rs` (`TunnelManager`, the window's loopback listeners and their status), `remote.rs` (`serve` and its `AllowList`, the drone's dialer), `http.rs` (the HTTP kind's rewrites, both directions: `Host`, the host-bearing headers, response bodies), `tls.rs` (`upstream_tls`), `pipe.rs` (a socket spliced to a stream). Depends on `kubiq-proto` only | A GPUI type, a host or drone type, a carrier's channel setup, or a `Message` |
 | `kubiq-host/src/db/` | A project's databases, host side: `mod.rs`'s `Db` service, `store.rs` (`db.toml`), `secrets.rs` (the sealed passwords), `session.rs` (a worker thread per tab) and `jobs.rs` (each message as a job, the read-only layers), behind the `db` feature | A call on the coordinator's thread, a decrypted password sent to the interface |

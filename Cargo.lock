@@ -5403,6 +5403,7 @@ dependencies = [
  "keyring",
  "kubiq-archify",
  "kubiq-cells",
+ "kubiq-code",
  "kubiq-db",
  "kubiq-draw",
  "kubiq-md",
@@ -5439,16 +5440,8 @@ dependencies = [
  "tiny_http",
  "tracing",
  "tree-sitter",
- "tree-sitter-c",
  "tree-sitter-c-sharp",
- "tree-sitter-go",
- "tree-sitter-java",
- "tree-sitter-javascript",
- "tree-sitter-md",
- "tree-sitter-python",
- "tree-sitter-rust",
  "tree-sitter-swift",
- "tree-sitter-typescript",
  "ureq 3.4.2",
  "uuid",
  "webview2-com",
@@ -5498,6 +5491,23 @@ dependencies = [
  "libc",
  "serde",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "kubiq-code"
+version = "0.1.0"
+dependencies = [
+ "tree-sitter",
+ "tree-sitter-c",
+ "tree-sitter-c-sharp",
+ "tree-sitter-go",
+ "tree-sitter-java",
+ "tree-sitter-javascript",
+ "tree-sitter-md",
+ "tree-sitter-python",
+ "tree-sitter-rust",
+ "tree-sitter-swift",
+ "tree-sitter-typescript",
 ]
 
 [[package]]

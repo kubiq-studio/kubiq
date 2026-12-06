@@ -1827,7 +1827,7 @@ impl AppState {
 
     /// Rebuild the outline once the typing stops.
     ///
-    /// The parse is a second one over the same bytes — see `ui::outline::extract` — so it is worth
+    /// The parse is a second one over the same bytes — see `kubiq_code::extract` — so it is worth
     /// neither doing per keystroke nor doing at all while the panel is put away. The generation
     /// token is `md_reflow_gen`'s device: a debounce that lost the race installs nothing.
     pub(super) fn schedule_outline(&mut self, cx: &mut Context<Self>) {
@@ -1844,7 +1844,7 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(OUTLINE_DEBOUNCE).await;
             let defs = cx
-                .background_spawn(async move { ui::outline::extract(&text, &ext) })
+                .background_spawn(async move { kubiq_code::extract(&text, &ext) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if token == this.outline_gen {
@@ -1868,7 +1868,7 @@ impl AppState {
         match self.active_buffer_text(cx) {
             Some((key, _, _)) if key == self.outline_key => {}
             Some((key, text, ext)) => {
-                self.outline = ui::outline::extract(&text, &ext);
+                self.outline = kubiq_code::extract(&text, &ext);
                 self.outline_key = key;
                 cx.notify();
             }
@@ -1900,7 +1900,7 @@ impl AppState {
         Some((
             tab_key(&file.path, Subject::File),
             text,
-            ui::outline::extension(&file.path),
+            kubiq_code::extension(&file.path),
         ))
     }
 

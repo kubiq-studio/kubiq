@@ -1463,7 +1463,7 @@ pub struct AppState {
     /// The definitions in the file on screen, for the outline panel. One list rather than one per
     /// tab: the panel only ever draws the active file, and a tab switch reparses once — which is
     /// what a cache miss would cost anyway.
-    pub outline: Vec<crate::ui::outline::Def>,
+    pub outline: Vec<kubiq_code::Def>,
     /// Which tab [`AppState::outline`] was parsed from, so a tab switch is noticed.
     outline_key: String,
     /// Bumped on every edit, so a debounce that lost the race does not install an outline for text
