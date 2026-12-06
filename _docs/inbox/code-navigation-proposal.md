@@ -63,7 +63,14 @@ buffer only and needs no host.
 The grammar crates ship `TAGS_QUERY` for nine languages but `LOCALS_QUERY` for few (JavaScript,
 TypeScript among them; not Rust, Python or Go). The proposal vendors one `locals.scm` per language
 under the new crate, starting from nvim-treesitter's (Apache-2.0 — verify before copying), and
-falls back to a same-file name match where a language has none.
+falls back to a same-file name match where a language has none. Each query is checked against the
+pinned grammar revision before it is vendored.
+
+**Phase 2 languages:** Java, C#, JavaScript, TypeScript (and TSX), Go, Rust, Python, PHP, Bash. PHP
+is not highlighted today: phase 2 enables gpui-component's `tree-sitter-php` feature (grammar
+0.24.2), which also gives PHP highlighting. The other highlighted languages with a tags query — C,
+Kotlin, Swift, Lua — follow in a later step; until then they get the same-file fallback for locals
+and full T2 project navigation.
 
 ## 3. One leaf crate: `crates/kubiq-code`
 
@@ -112,6 +119,8 @@ cap 5 000 occurrences with `truncated`).
 ## 5. Gestures
 
 `secondary` below means Cmd on macOS and Ctrl elsewhere, as GPUI's `Modifiers::secondary()` reads.
+The mouse gestures read `secondary()` directly, so Ctrl+click works on Linux and Windows from the
+first phase. It does not wait for `G438`, which is about key bindings, not mouse modifiers.
 
 | Gesture | Result |
 |---|---|
@@ -196,18 +205,19 @@ reader of a single file wants most.
   (symbol table, classification) call the same `kubiq-code`, so the Outline and the project table
   never disagree about what a definition is.
 
-## 9. Open questions
+## 9. Settled questions
 
-1. **Ctrl+click on Linux and Windows.** Ctrl+click is the convention there, but Kubiq's shortcuts are
-   Cmd-only today (`G438`). Does this feature wait for that row, or bind through `secondary()` now?
-2. **Vendored locals queries.** nvim-treesitter's queries target its own grammar revisions. Each one
-   needs a check against the pinned grammar; which languages are in scope for phase 2?
-3. **Text matches.** Should occurrences in comments and strings be off by default (proposed), or
-   shown dimmed?
-4. **LSP install.** If phase 4 happens, who installs a server — the user, or Kubiq on demand like the
+| Question | Answer |
+|---|---|
+| Does Ctrl+click wait for `G438`? | No. The gestures read `secondary()` now (§5) |
+| Which languages get locals queries in phase 2? | Java, C#, JavaScript, TypeScript, Go, Rust, Python, PHP, Bash (§2). C, Kotlin, Swift and Lua follow |
+| Are text matches (comments, strings) shown by default? | No. The `Text matches` toggle is off by default (§6) |
+| Do agents get navigation as MCP tools? | Not in this proposal. Filed as `G492` |
+
+## 10. Open questions
+
+1. **LSP install.** If phase 4 happens, who installs a server — the user, or Kubiq on demand like the
    web-panel vendor mirror? This decides whether `agent-manager`-style management is needed.
-5. **Agents.** The same `Nav` messages could back MCP tools (`find_definition`, `find_references`)
-   so an agent navigates like the human does. In scope here or a follow-up?
 
 ## Related docs
 
@@ -216,5 +226,5 @@ reader of a single file wants most.
   navigation keys
 - [`../features/workbench.md`](../features/workbench.md) — the dock, its regions and panel kinds
 - [`../tech/transport-contract.md`](../tech/transport-contract.md) — where the `Nav` family would go
-- [`./debugger-proposal.md`](./debugger-proposal.md) — the host-worker-plus-MCP pattern question 5
-  points at
+- [`./debugger-proposal.md`](./debugger-proposal.md) — the host-worker-plus-MCP pattern `G492` would
+  follow
