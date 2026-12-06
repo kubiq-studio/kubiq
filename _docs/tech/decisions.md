@@ -6155,9 +6155,20 @@ be had is the JSON-RPC error `-32001`, and the target tells the windows with `Mc
 legacy SSE transport's `endpoint` event is rewritten to the route, same origin only. One agent key
 has at most `MAX_STREAMS` requests in flight. An ACP agent without `mcpCapabilities.http` gets a
 stdio server instead: the Kubiq executable run as `kubiq mcp-relay <url>`, with the bearer in
-`KUBIQ_MCP_RELAY_TOKEN` (`crates/kubiq-host/src/mcp/relay.rs`). The grants live in the connectors
-store under an `mcp:` namespace, and the sign-in runs through the MCP sign-in family of the
-transport contract.
+`KUBIQ_MCP_RELAY_TOKEN` (`crates/kubiq-host/src/mcp/relay.rs`). An adapter states that capability
+only in its `initialize` answer, after the launch, so every structured ACP run gets the relay for a
+proxied server. The sign-in runs through the MCP sign-in family of the transport contract, on a
+worker thread (`crates/kubiq-host/src/mcp/sign_in.rs`).
+
+The grants live in the connectors store under the `mcp:grant` namespace, keyed by the SHA-256 of the
+canonical resource. `Grants` (`crates/kubiq-host/src/mcp/auth.rs`) is agent-manager's `GrantStore`
+over that store, with an in-memory cache. Its lock is an in-memory gate per resource, because this
+host is the only writer of its store. The same gate serves a connector token, which is refreshed on
+use when it expires within 60 s and has a refresh token (`crates/kubiq-host/src/connectors/refresh.rs`).
+`Grants::token` refreshes a grant before it expires, and again when the upstream refused the token.
+The composition runs on the coordinator's thread, so it reads the cache only. A remote server with an
+`oauth` block, or with a grant in the cache, goes through the route. A thread fills the cache from
+every catalog layer at start, after `ListCatalog` and after a catalog change.
 
 **Why:** a 401 tells an MCP client to start its own OAuth flow, and each harness would then sign in
 on its own, per run, into files Kubiq does not own. A proxy on the existing listener needs no new
@@ -6166,8 +6177,11 @@ path for a harness that takes only stdio, and it reuses the same route and check
 
 **Cost:** every request to a signed-in server crosses the host, and a host that stops ends every
 stream. `tiny_http`'s own chunked writer buffers 8 KiB, so the route writes a streamed response by
-hand. The relay adds one process per server per ACP agent. A host on another machine cannot take a
-loopback callback, so its sign-in ends with a pasted redirect (`G490`).
+hand. The relay adds one process per server per ACP agent, also for an adapter that takes HTTP. A
+host on another machine cannot take a loopback callback, so its sign-in ends with a pasted redirect
+(`G490`). A server with a grant but no `oauth` block, in a layer the cache has not read, is composed
+without the route. Kubiq's grant store is not the `am` CLI's, so a sign-in in one is not seen by the
+other.
 
 ## Related docs
 

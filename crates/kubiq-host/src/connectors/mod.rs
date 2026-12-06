@@ -17,11 +17,13 @@
 //! - `flow`: one authentication on a thread, and the channel that is its whole cancel story
 //! - `app`: which OAuth application a flow authenticates as
 //! - `store`: where a token lives, and what it says about itself
+//! - `refresh`: a token refreshed on use, one refresh at a time for each credential
 
 pub mod app;
 pub mod flow;
 pub mod http;
 pub mod providers;
+pub mod refresh;
 pub mod store;
 pub mod tls;
 

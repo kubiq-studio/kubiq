@@ -181,7 +181,10 @@ index = ["dep:tantivy"]
 # `conversation`, `conversation_record`, `gc`, `quota`, `mcp`, `assist`, `cli_shortcut`, `work`, and
 # the usage meter's SQLite store. It turns on the library's `remote` feature too, for the catalog's
 # MCP registry search — that is the one HTTP client `harness` brings, and the lean build has none.
-harness = ["dep:agent-manager", "agent-manager/remote", "dep:rusqlite", "dep:kubiq-archify", "dep:sha2"]
+#
+# `agent-manager/mcp-auth` is the MCP OAuth sign-in, its grant and its refresh (`D247`), which the
+# host's grant store and proxy route build on (`D248`).
+harness = ["dep:agent-manager", "agent-manager/remote", "agent-manager/mcp-auth", "dep:rusqlite", "dep:kubiq-archify", "dep:sha2"]
 # The remote listener and everything that answers on it: `remote`, `connectors`, `web_assets`.
 # `links` stays out: it is a byte scanner with no dependency of its own, so a lean build carries
 # it for nothing rather than forking `pty`'s read loop around it.
@@ -301,6 +304,11 @@ required-features = ["listener"]
 # that has one of them compiles neither the module nor this.
 [[test]]
 name = "tasksrc_sync"
+required-features = ["harness", "listener"]
+
+[[test]]
+# The MCP sign-in (`D248`): the grant store sits on the connector store, so both halves.
+name = "mcp_auth"
 required-features = ["harness", "listener"]
 
 [[test]]

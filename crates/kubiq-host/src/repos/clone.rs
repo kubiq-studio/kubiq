@@ -211,13 +211,14 @@ fn resolve(job: &Job) -> Result<(String, Option<(String, String)>), CloneError> 
             else {
                 return Err(CloneError::Refused("no such connection".to_string()));
             };
+            // Refreshed first when it is about to expire (`crate::connectors::refresh`).
             let credential =
-                job.store
-                    .token(record.provider, *connection)
-                    .map(|token| match record.provider {
-                        ProviderId::Gitlab => ("oauth2".to_string(), token.access_token),
-                        _ => (token.access_token, "x-oauth-basic".to_string()),
-                    });
+                crate::connectors::refresh::access_token(&job.settings, &job.store, &record).map(
+                    |token| match record.provider {
+                        ProviderId::Gitlab => ("oauth2".to_string(), token),
+                        _ => (token, "x-oauth-basic".to_string()),
+                    },
+                );
             Ok((clone_url.clone(), credential))
         }
     }

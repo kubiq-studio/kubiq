@@ -131,6 +131,16 @@ collected, and is dropped by its own explicit action.
 expiry, so the list costs no network call and a VPN that is down does not make a connection look
 broken. `Valid` means "not expired", not "will work".
 
+**A token is refreshed when it is used.** A clone, a repository listing or a task-source call that
+needs a token that expires within 60 seconds, and has a refresh token, refreshes it first. The new
+token replaces the stored one. Two calls that need the same token at the same time cause one
+refresh. A refresh that fails gives the old token to the call, and the connection reads `Expired`
+until the user reconnects it.
+
+**The same store keeps the sign-in of a remote MCP server** (`D248`). The grant is filed in its own
+namespace, it is refreshed the same way, and the MCP sign-in family of the transport contract
+reaches it. No connection row shows it.
+
 ## Contract
 
 The connector family in [`../tech/transport-contract.md`](../tech/transport-contract.md), which owns
@@ -179,6 +189,13 @@ beside it, because whether the platform has a usable keychain at all is one fact
 `Store::usable` answers it once for both families. What that key is for belongs to the assist
 family; see `D86` and
 [`../tech/transport-contract.md`](../tech/transport-contract.md).
+
+`connectors/refresh.rs` is the refresh on use. `access_token` is what a clone, a listing and a
+task source call. It holds the store's `Flights` gate for the connection while it reads the token
+again and refreshes it, so a second caller waits and reads the result. The refresh posts to the
+provider's token endpoint as the application `connectors/app.rs` resolves, with the instance's pin.
+The MCP grants hold the same gate, keyed by resource, and `connectors/store.rs` files them under
+`mcp:grant` (`grant_key`). The MCP side of that is in `crates/kubiq-host/src/mcp/auth.rs`.
 
 `connectors/app.rs` decides which application a flow authenticates as, over four sources in order of
 how specific they are: the connection's own client id, the registration the connection or the flow
@@ -232,6 +249,8 @@ it does.
   token's own expiry.
 - **The keychain refuses at use time.** The connection reads as having nothing stored, and the row
   offers to reconnect.
+- **A refresh is refused, or the provider does not answer.** The call uses the old token. A token
+  that expired fails at the provider, and the row reads `Expired`.
 
 ## Related docs
 
@@ -242,7 +261,6 @@ it does.
 
 ## Next steps
 
-- Refresh a stored `refresh_token` lazily, on use.
 - Give the three providers with no repository listing — Azure DevOps, Atlassian and Google
   Workspace — something a connection to them is worth holding for. Cloning is the first consumer of
   a connection id, and it reaches only GitHub, GitLab and Gitea.

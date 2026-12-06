@@ -3196,8 +3196,17 @@ opens a browser: `McpSignInAwaiting` carries the URL, and the interface opens it
 fact. It is also sent when the proxy route finds that a running agent's grant cannot be refreshed.
 `McpSignInPaste` carries its URL in a `Secret`, under the connector family's rule.
 
-**The coordinator answers through one hook, `Coordinator::mcp_sign_in`.** Until the grant store is
-wired (`G144`), a sign-in or a sign-out is answered to the asker with `McpAuthState` `Failed`.
+**The coordinator answers through one hook, `Coordinator::mcp_sign_in`.** A sign-in and a sign-out
+run on threads of their own (`crates/kubiq-host/src/mcp/sign_in.rs`). A sign-in ends with
+`McpAuthState` `SignedIn` to every window, or `Failed` to the asker. A sign-out sends `Missing` to
+every window. A pasted redirect goes to the flow's own loopback listener, so one `state` check
+applies to both paths. A closed window cancels its flows.
+
+**The host also sends `McpAuthState` unasked.** After `ListCatalog`, the asker gets the state of each
+remote server in that layer that has an `oauth` block or a stored grant. After a catalog change,
+every window gets the same for the changed layer. At start, every window gets it for every layer.
+When the proxy route cannot get a token for a running agent, every window gets `Expired` or
+`Missing`, and the agent gets one notice in the bell (`RaiseNotification`, category `mcp sign-in`).
 
 ## The repository family
 
