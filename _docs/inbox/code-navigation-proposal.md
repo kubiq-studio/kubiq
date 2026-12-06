@@ -3,7 +3,7 @@ id: inbox-code-navigation
 title: Proposal — code navigation (go to definition, find references, file structure)
 kind: proposal
 status: proposal
-summary: Ctrl+click goes to a symbol's definition, Ctrl+Shift+click lists its occurrences in a popover, a bottom-dock References panel holds the full result, and the existing Outline grows into a nested file-structure tree. Tree-sitter first — scope queries for locals, a host symbol table for the project — with LSP as a later, optional tier behind the same messages. Covers the shared leaf crate, the wire family, the gestures, the panels, the phases and the decisions it would add.
+summary: Ctrl+click goes to a symbol's definition, Ctrl+Shift+click lists its occurrences in a popover, a bottom-dock References panel holds the full result, and the existing Outline grows into a nested file-structure tree. Tree-sitter only — scope queries for locals, a host symbol table for the project. LSP is explicitly out of scope. Covers the shared leaf crate, the wire family, the gestures, the panels, the phases and the decisions it would add.
 read_when: you are deciding how Kubiq resolves a symbol, what Ctrl+click does in the editor, how find-references is answered, or what the Outline and a References panel show
 updated: 2026-12-06
 depends_on: [feat-workbench-ide, feat-workbench, wip-indexing, tech-architecture, tech-transport, tech-decisions]
@@ -13,7 +13,7 @@ depends_on: [feat-workbench-ide, feat-workbench, wip-indexing, tech-architecture
 definition. Ctrl+Shift+click lists every occurrence in a popover, and one key moves that list into a
 **References** panel in the bottom dock. The **Outline** panel on the left becomes a nested tree of
 the current file's structure that follows the cursor. Resolution is tree-sitter based and works
-with no language server installed; an LSP tier can come later behind the same messages.
+with no language server installed. **LSP is out of scope** (§9).
 
 ## 1. What exists today
 
@@ -31,16 +31,15 @@ with no language server installed; an LSP tier can come later behind the same me
 The proposal is mostly wiring: the gesture, the underline and the jump already exist in the
 component, and the symbol table is already planned in `wip/indexing.md`.
 
-## 2. Resolution — three tiers, one answer shape
+## 2. Resolution — two tiers, one answer shape
 
 | Tier | Answers | How | Precision |
 |---|---|---|---|
 | **T1 Local** | parameters, local variables, closures, in-file items | tree-sitter `locals.scm` (`@local.scope`, `@local.definition`, `@local.reference`) over the open buffer | exact for scoping rules the query models |
 | **T2 Project** | classes, functions, methods, types, constants across files | host symbol table from `TAGS_QUERY` (`@definition.*`, `@reference.*`), name lookup, ranked | heuristic: by name, ranked by proximity |
-| **T3 LSP** (later) | anything the server knows | a language server in the host | exact |
 
 A request walks the tiers in order and stops at the first that answers. T1 runs in the interface,
-on the buffer the user sees, including unsaved edits. T2 and T3 run in the host, because the UI
+on the buffer the user sees, including unsaved edits. T2 runs in the host, because the UI
 never assumes files are local.
 
 **T2 ranking**, highest first: same file; a file whose module path appears in the requesting
@@ -152,7 +151,7 @@ The popover is `crates/kubiq/src/ui/kit/popover.rs`, anchored at the clicked wor
 `PanelKind::References`, home region `Bottom`, id `kubiq.references`, opened by `shift-F12`, by the
 popover footer, or from the command palette.
 
-- **Header:** the symbol name, its kind sigil, the tier that answered (`local`, `project`, `lsp`),
+- **Header:** the symbol name, its kind sigil, the tier that answered (`local` or `project`),
   counts, a progress line while batches stream, `truncated` when capped.
 - **Filters:** three toggles — `Definitions`, `References`, `Text matches` (off by default) — and a
   path filter field.
@@ -186,16 +185,15 @@ children; parameters and locals do not (they are T1 navigation targets, not stru
 | **1** | `kubiq-code` crate with `outline` (+ nesting) and `symbol_at`; the nested Outline with follow-cursor and filter | `crates/kubiq-code/`, `crates/kubiq/src/ui/outline.rs` |
 | **2** | T1: vendored `locals.scm`, `resolve_local`; `DefinitionProvider` + `show_document` wired; Ctrl+click and the candidates popover within one file; in-buffer occurrences popover | `crates/kubiq/src/app/editor.rs`, `crates/kubiq/src/ui/viewer/mod.rs` |
 | **3** | T2: host `index/symbols` (fixes `G156`), the `Nav` family, cross-file definitions, find references with classification, the References panel, `ProjectSymbols` picker | `crates/kubiq-host/src/index/symbols.rs`, `crates/kubiq-host/src/nav/`, `crates/kubiq-proto/src/nav.rs`, `crates/kubiq/src/ui/references.rs` |
-| **4** (optional) | T3: an `lsp` worker in the host per project and language, answering the same messages with `tier: lsp`; a `HoverProvider` showing the definition's signature line | `crates/kubiq-host/src/lsp/` |
 
 Each phase is usable on its own. Phase 2 already covers parameters and variables, which is what a
 reader of a single file wants most.
 
 ## 8. Decisions it would add
 
-- **`D249` — Tree-sitter navigation before LSP.** Navigation answers from scope and tags queries
-  with no server installed. LSP is an optional tier behind the same messages, never a precondition.
-  Reason: zero install, every grammar Kubiq highlights, works on remote hosts with no toolchain.
+- **`D249` — Navigation is tree-sitter only.** Navigation answers from scope and tags queries, with
+  no language server. Reason: zero install, every grammar Kubiq highlights, works on remote hosts
+  with no toolchain, works on code that does not build.
 - **`D250` — Navigation is its own wire family.** `FindDefinition` and `FindReferences` do not ride
   the search family, so an editor gesture never supersedes the user's content search.
 - **`D251` — `secondary`+click is definition, `secondary`+`shift`+click is occurrences.** One
@@ -205,7 +203,26 @@ reader of a single file wants most.
   (symbol table, classification) call the same `kubiq-code`, so the Outline and the project table
   never disagree about what a definition is.
 
-## 9. Settled questions
+## 9. Out of scope — LSP
+
+This proposal adds no language server and no LSP client. The `lsp` in gpui-component's API names
+the provider traits Kubiq implements with tree-sitter. It does not mean a server process.
+
+Consequences, accepted:
+
+- A method called on a receiver (`obj.save()`) matches every `save` by name. Ties open the
+  candidates popover rather than jumping.
+- Find references for a common name (`get`, `id`, `new`) includes same-named symbols that are not
+  the clicked one.
+- Overloads, interface and trait dispatch, macros, re-exports and dynamic calls resolve partially or
+  not at all.
+- Symbols outside the project (standard library, dependencies) are not found.
+- No hover types, rename, diagnostics, call hierarchy or go to implementations.
+
+A future LSP integration is a separate proposal. The `Nav` messages do not reserve a field or a tier
+for it.
+
+## 10. Settled questions
 
 | Question | Answer |
 |---|---|
@@ -213,11 +230,7 @@ reader of a single file wants most.
 | Which languages get locals queries in phase 2? | Java, C#, JavaScript, TypeScript, Go, Rust, Python, PHP, Bash (§2). C, Kotlin, Swift and Lua follow |
 | Are text matches (comments, strings) shown by default? | No. The `Text matches` toggle is off by default (§6) |
 | Do agents get navigation as MCP tools? | Not in this proposal. Filed as `G492` |
-
-## 10. Open questions
-
-1. **LSP install.** If phase 4 happens, who installs a server — the user, or Kubiq on demand like the
-   web-panel vendor mirror? This decides whether `agent-manager`-style management is needed.
+| Does the proposal include LSP? | No. Excluded explicitly (§9) |
 
 ## Related docs
 
