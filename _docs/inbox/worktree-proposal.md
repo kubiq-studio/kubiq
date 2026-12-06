@@ -12,7 +12,7 @@ depends_on: [feat-workbench, feat-workbench-git, feat-workbench-agents, feat-ses
 # Proposal — workspaces
 
 **A proposal to work on, not a settled design. Nothing here is built.** Every fork is a numbered
-decision **W1–W16** with a recommendation. §10 lists them. A decision that lands takes a `Dnn` row.
+decision **W1–W17** with a recommendation. §10 lists them. A decision that lands takes a `Dnn` row.
 
 **Settled with the user (2026-10-12): the concept.** A workspace is a folder plus a specific
 branch. The project's main working directory is a workspace — the default one, which every project
@@ -62,7 +62,7 @@ mechanism behind a non-main workspace.
 | Workspace | Folder | Created by | Bound to | Typical branch |
 |---|---|---|---|---|
 | **Main** (default, implicit) | the project's own path | adding the project | nothing | whatever is checked out there |
-| Free-standing | a linked worktree | the user, from the switcher | nothing | anything the user types or picks |
+| Free-standing | a linked worktree | the user, from a workspace dropdown (W17) | nothing | anything the user types or picks |
 | Task | a linked worktree | the user from a board card, or the mission runner | one `TaskId` | `kubiq/<task-key>-<slug>` |
 | Mission | a linked worktree | the mission's settings, at Start mission | the mission's parent `TaskId` | `kubiq/<mission-slug>` |
 
@@ -140,7 +140,7 @@ added. The glossary edit lands with the first phase, not with this proposal.
 | **Adopt** a worktree from `git worktree list` | none — a record is written with `origin: Adopted` | already a workspace |
 
 Adopt is how worktrees made by hand or by another tool (Claude Code's `.claude/worktrees/`) become
-workspaces. The switcher lists every worktree git knows about, and an unadopted row offers **Open**.
+workspaces. Every workspace dropdown lists every worktree git knows about, and an unadopted row offers **Open**.
 Creation opens the new workspace in the asking window.
 
 ### W4 — Where linked worktrees live
@@ -202,11 +202,28 @@ branch changed `.kubiq/` (W14).
 
 ## 4. UI frame
 
-**The workspace switcher sits in the titlebar, after the project's name**: a chip `⎇ main` on the
-main workspace, `⎇ feat/auth` on another. Its menu lists the main workspace first, then the linked
-ones (bound ones carry the mission or task title, faint), then git's unadopted worktrees under *Not
-opened*, then **New workspace…** and **Prune…**. Picking a row points the window at that workspace.
-That is a lookup, so the other workspace's terminals keep running.
+### W17 — The selector lives in the modes that root on a folder
+
+**Recommended: each mode that roots on a folder has its own control for the workspace, and every
+control sets the same thing — the window's active workspace for that project.** The IDE and the Git
+screen therefore never show two different folders. Agents does not select. It lists every workspace
+of the project under its own parent.
+
+| Mode | Control |
+|---|---|
+| **IDE** | A **workspace dropdown in the explorer panel header**, beside the view switch: `⎇ main ▾` |
+| **Git** | The **Repositories section** of the refs panel, which already selects between repositories, lists each repository's worktrees under it |
+| **Agents** | No selector. The sidebar draws a **workspace parent** for each linked workspace (§6) |
+| Titlebar | A read-only chip `⎇ feat/auth` after the project's name, drawn only off the main workspace. A click opens the same menu as the IDE dropdown |
+
+Every dropdown lists the main workspace first, then the linked ones (bound ones carry the mission or
+task title, faint), then git's unadopted worktrees under *Not opened*, then **New workspace…** and
+**Prune…**. Picking a row points the window at that workspace. That is a lookup, so the other
+workspace's terminals keep running.
+
+A per-mode selection (IDE on main, Git on a worktree) was weighed and rejected: the explorer and the
+Git screen of one project show the same folder today, and a split would need a second active id in
+`OpenProject` for one gain.
 
 | Surface | Change |
 |---|---|
@@ -289,18 +306,18 @@ What each rail mode keys on after W13, what follows for free, and what changes.
 
 | Mode | Group | Scope after this proposal | Follows for free | Changes |
 |---|---|---|---|---|
-| **IDE** | project | Workspace | Explorer, editor, file picker, search (already per id), index, watch, workarea: all per root id | Index and watch run once per open workspace (cost, §9). Bookmarks and open files are per workspace, in that workspace's view blob |
-| **Git** | project | Workspace | `ensure_repo` by `(id, repo_rel)`. `discover` opens the linked worktree with its own `HEAD` and index | W9: watch the worktree's admin dir. W5's guard before `Checkout`. The refs list marks a branch held by another workspace (`⎇ feat/x · in feat-x`), and its Checkout offers **Switch to it**. The overview of the main workspace lists linked worktrees under refs. Nested repos (`managed_repos`) are per project and reopen inside each workspace's folder |
+| **IDE** | project | Workspace | Explorer, editor, file picker, search (already per id), index, watch, workarea: all per root id | The explorer header gains the workspace dropdown (W17). Index and watch run once per open workspace (cost, §9). Open files and bookmarks are per workspace, in that workspace's view blob |
+| **Git** | project | Workspace | `ensure_repo` by `(id, repo_rel)`. `discover` opens the linked worktree with its own `HEAD` and index | The Repositories section becomes the worktree selector (W17): each repository row has its worktrees under it, `⎇ branch` with the same dot, `!` and `↑↓` a repository row has, and is drawn also for a project with one repository once it has a linked worktree. Picking a worktree row selects that workspace. W9: watch the worktree's admin dir. W5's guard before `Checkout`. The refs list marks a branch held by another workspace (`⎇ feat/x · in feat-x`), and its Checkout offers **Switch to it**. Nested repos (`managed_repos`) are per project and reopen inside each workspace's folder |
 | **DB** | project | Project | — | Connections (`db.toml`), agent settings and sealed passwords are read through `project_of(id)`. The seal's associated data stays `<project id>:<conn id>`, so nothing is re-sealed. A relative SQLite path resolves against the **main** workspace. Open SQL tabs and drafts stay per workspace (view blob) |
 | **KB** | project | Project | — | `kb.toml`, the wiki and internal clones are read through `project_of(id)`. A relative `Folder` source resolves against the main workspace, so the KB reads the same documents in every workspace. A branch's edited docs are seen in IDE mode, not KB mode |
-| **Agents** | project | Project, grouped by workspace | Columns start in the active root (§5) | The window's column list is per project. Columns group under a workspace heading with the branch the column already draws (W8). **New agent** starts in the active workspace and offers the others in its folder field. Resume follows W15 |
+| **Agents** | project | Project, grouped by workspace | Columns start in the active root (§5) | The sidebar (the agents explorer) gains a **workspace parent**: one row per linked workspace that has agents, `⎇ feat/auth` with the bound task or mission title as its note, holding that workspace's sessions and agents. Agents on the main workspace stay at the top level, as today, so a project with no linked workspace draws no new level. The parent row folds like a session, carries the worst status of the agents under it on its left bar, and a click on it selects the workspace. The Missions section is unchanged; a mission row shows its workspace's branch. Columns show the branch chip (W8). **New agent** starts in the active workspace and offers the others in its folder field. Resume follows W15 |
 | **Teams** | project | Project | — | `teams_owner` maps an agent to `project_of(root)`, so one project draws one fence. A card on a linked workspace shows the branch chip. A start from the canvas asks for a workspace only when the project has more than one |
 | **Tasks** | project | Project | Board, tasks, plans unchanged (data dir via `project_of`) | Card and detail gain **Create workspace** / **Open workspace**. The `(worktree)` mark becomes the branch name. The binding lives on the `WorkspaceRecord`, never on the task (§7) |
 | **Tasks › missions** | project | Project | Runner, prompts, coordinator inbox unchanged | W7: `MissionSettings::workspace`, `LaunchRequest::root`, the mission panel's workspace chip and the Review hand-off row |
 | **Contributed project modes** (Delivery, Azure DevOps) | project | Project | Their state (task-source binding, link table) is in the project's data dir, read through `project_of` | A `When` predicate or screen that compares `app.project` with a per-window owner compares `project_of(app.project)` instead. The `Contributions` seam exposes `project_of`. A work-item → branch → workspace link is a later card. No task-source record carries a branch today |
 | **All Teams** | app | Window span | — | As Teams: fences and project chips per project, branch chip per card. A workspace never draws as a project of its own |
 | **Control** | app | Host | Everything | Host stats count panes and conversations. Nothing per project |
-| **Sink** | app | — | Everything | One fixture page for the switcher and the new-workspace dialog |
+| **Sink** | app | — | Everything | One fixture page for the workspace dropdown, the Agents workspace parent and the new-workspace dialog |
 
 **Remote projects.** A drone-served project (`runs_on`) has one far root and no local folder. W3 is
 refused there in the first phases, with the reason in the dialog. A later card gives
@@ -367,7 +384,7 @@ one `Missing`.
 
 | # | Slice | Delivers |
 |---|---|---|
-| **1 (MVP)** | Free-standing workspaces | `WorkspaceRecord`, W13 (`root()`, `project_of()`, `ProjectData::resolved` normalisation, `ProjectShared` in the window), list / create / adopt / remove, W5's refusal and the Checkout guard, titlebar switcher and dialog, picker rows, W4 location, W8 truthful `WorkSession`, W9 watch, W14, the glossary edit. IDE, Git, terminals and agents follow; DB, KB, Tasks and Teams keep working through `project_of` |
+| **1 (MVP)** | Free-standing workspaces | `WorkspaceRecord`, W13 (`root()`, `project_of()`, `ProjectData::resolved` normalisation, `ProjectShared` in the window), list / create / adopt / remove, W5's refusal and the Checkout guard, IDE dropdown, Git worktree rows, titlebar chip and the dialog (W17), Agents sidebar workspace parent, picker rows, W4 location, W8 truthful `WorkSession`, W9 watch, W14, the glossary edit. IDE, Git, terminals and agents follow; DB, KB, Tasks and Teams keep working through `project_of` |
 | 2 | Identification and safety | Pane/tab branch chip, rail badge mark, Agents grouping, Teams branch chips, change and live guards, branch-delete policy, Prune, `project_info` fields, W15 Resume across workspaces, W16 confinement grant |
 | 3 | Tasks | Board card Create/Open workspace, task binding, merge-back row |
 | 4 | Missions | `MissionSettings::workspace: PerMission`, `LaunchRequest::root`, mission panel chip and Review hand-off |
@@ -409,10 +426,11 @@ Separate, mechanical, any time: the `SpawnWorkspace` / `WorkspaceId` family rena
 | W14 | Project-managed `.kubiq/` | Only the main workspace's `.kubiq/` is read. A workspace's copy is branch content. The hand-off row warns when a branch changed it |
 | W15 | Harness history | Tracks per project. Listing per root, entries tagged with their workspace. A resume starts in the root it ran in |
 | W16 | Trust and confinement | Trust by `project_of`, nothing new asked. A confined harness in a linked workspace gets read-write on the common git dir it commits into |
+| W17 | Where the selector lives | IDE: dropdown in the explorer header. Git: worktrees under each repository in the Repositories section. Agents: a workspace parent in the sidebar, no selector. Titlebar: read-only chip off main. One active workspace per window and project |
 
 ## Related docs
 
-- [`../features/workbench.md`](../features/workbench.md) — the window's projects, the rail and its modes, the picker, the titlebar the switcher joins.
+- [`../features/workbench.md`](../features/workbench.md) — the window's projects, the rail and its modes, the picker, the titlebar the workspace chip joins.
 - [`../features/workbench-git.md`](../features/workbench-git.md) and [`../tech/version-control.md`](../tech/version-control.md) — the git worker, the nested walk and `G125`.
 - [`../features/workbench-db.md`](../features/workbench-db.md) — connections and sealed passwords W13 reads per project.
 - [`../features/sessions-and-workspaces.md`](../features/sessions-and-workspaces.md) — why a pane's cwd is its project's, and the old meaning of "workspace" W2 retires.
