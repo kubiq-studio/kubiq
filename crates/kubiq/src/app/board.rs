@@ -979,6 +979,8 @@ impl AppState {
         if !popup {
             self.pending_panels.push(PanelEdit::Reveal(PanelKind::Task));
         }
+        // A task with a bound workspace shows where its branch stands: asked fresh.
+        self.refresh_bound_workspace(kubiq_proto::workspace::WorkspaceBinding::Task(task), cx);
         cx.notify();
     }
 

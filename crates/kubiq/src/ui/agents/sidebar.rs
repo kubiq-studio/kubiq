@@ -19,18 +19,21 @@
 
 use std::collections::HashMap;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Rgba,
-    StatefulInteractiveElement, Styled, div, px, relative,
+    AnyElement, Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    Rgba, StatefulInteractiveElement, Styled, div, px, relative,
 };
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, IconName, Sizable as _, Size};
 
 use kubiq_proto::mission::{MissionSnapshot, Phase};
 use kubiq_proto::work::{AgentId, WorkAgent, WorkSession};
+use kubiq_proto::workspace::WorkspaceBinding;
 
 use crate::app::AppState;
-use crate::state::agents::AgentsView;
+use crate::state::WindowRegistry;
+use crate::state::agents::{AgentsView, WorkspaceGroup, workspace_groups};
 use crate::state::work::WorkProjection;
 use crate::theme;
 use crate::ui::conversation::ConversationView;
@@ -51,45 +54,67 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> impl IntoElement {
         // the agent stays right where its session already puts it.
         let chips = mission_chips(app, work, cx);
 
-        for session in &work.sessions {
-            let members: Vec<&WorkAgent> = agents
-                .live_agents(work)
-                .into_iter()
-                .filter(|agent| agent.session == session.id)
-                .collect();
-            // A session nobody is working in is not drawn: the list is about agents, and a header
-            // with nothing under it says only that the session exists.
-            if members.is_empty() {
-                continue;
-            }
-            let shut = agents.is_collapsed(session.id);
+        // A session nobody is working in is not drawn: the list is about agents, and a header
+        // with nothing under it says only that the session exists.
+        let live = agents.live_agents(work);
+        let drawn: Vec<(&WorkSession, Vec<&WorkAgent>)> = work
+            .sessions
+            .iter()
+            .filter_map(|session| {
+                let members: Vec<&WorkAgent> = live
+                    .iter()
+                    .copied()
+                    .filter(|agent| agent.session == session.id)
+                    .collect();
+                (!members.is_empty()).then_some((session, members))
+            })
+            .collect();
+        let sessions: Vec<&WorkSession> = drawn.iter().map(|(session, _)| *session).collect();
+        let (owner, main_branch) = workspace_context(app, cx);
 
-            // **The edge belongs to the group, not to its header.** It carries the worst thing
-            // happening in the session, and a bar down the whole group is what makes the rows
-            // under it read as that session's rather than as a flat list with a heading in it.
-            let mut group = div()
-                .flex()
-                .flex_none()
-                .flex_col()
-                .border_l(px(theme::accent_edge()))
-                .border_color(worst_of(&members))
-                .child(session_row(session, members.len(), shut, cx));
-
-            if !shut {
-                group = group
-                    .child(note_row(work, session))
-                    .children(members.into_iter().map(|agent| {
-                        agent_row(
-                            app,
-                            work.label(agent),
-                            agent,
-                            !agents.on_screen(agent.id),
-                            chips.get(&agent.id).cloned(),
-                            cx,
-                        )
-                    }));
+        // **A workspace heading over its sessions** once a linked workspace has agents (D254).
+        // The groups under it keep their own bar and take no further indent.
+        match workspace_groups(&sessions, owner.as_ref(), main_branch.as_deref()) {
+            None => {
+                for (session, members) in &drawn {
+                    rows.push(session_group(
+                        app, work, agents, session, members, &chips, cx,
+                    ));
+                }
             }
-            rows.push(group.into_any_element());
+            Some(groups) => {
+                for group in groups {
+                    let members_of = |session: &WorkSession| {
+                        drawn
+                            .iter()
+                            .find(|(held, _)| held.id == session.id)
+                            .map(|(_, members)| members)
+                    };
+                    let count: usize = group
+                        .sessions
+                        .iter()
+                        .filter_map(|session| members_of(session))
+                        .map(Vec::len)
+                        .sum();
+                    let title = group.binding.and_then(|binding| {
+                        let (WorkspaceBinding::Mission(task) | WorkspaceBinding::Task(task)) =
+                            binding;
+                        work.task(task).map(|task| task.title.clone())
+                    });
+                    let shut = agents.is_workspace_collapsed(&group.key);
+                    rows.push(workspace_heading(&group, title, count, shut, cx));
+                    if shut {
+                        continue;
+                    }
+                    for session in &group.sessions {
+                        if let Some(members) = members_of(session) {
+                            rows.push(session_group(
+                                app, work, agents, session, members, &chips, cx,
+                            ));
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -456,8 +481,170 @@ fn mission_chips(
 
 // ── sessions (unchanged in shape) ──────────────────────────────────────
 
-/// A session's header: whether it is folded, its name, whether it has a worktree of its own, and
-/// how many agents are in it. The whole row folds the group.
+/// One session and its agents.
+///
+/// **The edge belongs to the group, not to its header.** It carries the worst thing happening in
+/// the session, and a bar down the whole group is what makes the rows under it read as that
+/// session's rather than as a flat list with a heading in it.
+fn session_group(
+    app: &AppState,
+    work: &WorkProjection,
+    agents: &AgentsView,
+    session: &WorkSession,
+    members: &[&WorkAgent],
+    chips: &HashMap<AgentId, (String, Rgba)>,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let shut = agents.is_collapsed(session.id);
+    let mut group = div()
+        .flex()
+        .flex_none()
+        .flex_col()
+        .border_l(px(theme::accent_edge()))
+        .border_color(worst_of(members))
+        .child(session_row(session, members.len(), shut, cx));
+
+    if !shut {
+        group = group
+            .child(note_row(work, session))
+            .children(members.iter().map(|agent| {
+                agent_row(
+                    app,
+                    work.label(agent),
+                    agent,
+                    !agents.on_screen(agent.id),
+                    chips.get(&agent.id).cloned(),
+                    cx,
+                )
+            }));
+    }
+    group.into_any_element()
+}
+
+// ── workspace headings (D254) ─────────────────
+
+/// The owner project's record and the main workspace's branch, for the workspace headings. The
+/// branch comes from the host's last workspace list, else from the overview of the main workspace
+/// when it is the root on screen.
+fn workspace_context(
+    app: &AppState,
+    cx: &Context<AppState>,
+) -> (Option<kubiq_proto::projects::ProjectRecord>, Option<String>) {
+    let Some(root) = app.project(cx) else {
+        return (None, None);
+    };
+    let owner = app.project_of(root, cx);
+    let record = WindowRegistry::read(cx)
+        .project(owner)
+        .map(|snapshot| snapshot.record.clone());
+    let main_branch = app
+        .workspace_rows(owner, cx)
+        .and_then(|rows| rows.iter().find(|row| row.main))
+        .and_then(|row| row.branch.clone())
+        .or_else(|| {
+            let open = app.open_project(cx).filter(|_| root == owner)?;
+            match &open.git.as_ref()?.head {
+                kubiq_proto::git::GitHead::Branch(name) => Some(name.clone()),
+                _ => None,
+            }
+        });
+    (record, main_branch)
+}
+
+/// A workspace's heading, in the `MISSIONS` heading's style: a fold chevron, `⎇ <branch>`, the
+/// bound task's or mission's title faint after it, and how many agents run there. A click on the
+/// label switches the window to that workspace.
+fn workspace_heading(
+    group: &WorkspaceGroup,
+    title: Option<String>,
+    count: usize,
+    shut: bool,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let key = group.key.clone();
+    let root = group.id;
+    let id = |part: &str| ElementId::Name(format!("agents-workspace-{part}-{key}").into());
+
+    div()
+        .id(id("row"))
+        .h(px(26.))
+        .pl_1()
+        .pr_3()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1p5()
+        .child(
+            div()
+                .id(id("fold"))
+                .size(px(16.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .child(
+                    Icon::new(if shut {
+                        IconName::ChevronRight
+                    } else {
+                        IconName::ChevronDown
+                    })
+                    .with_size(Size::XSmall)
+                    .text_color(theme::text_muted()),
+                )
+                .on_click({
+                    let key = key.clone();
+                    cx.listener(move |this, _, _, cx| this.toggle_agents_workspace(&key, cx))
+                }),
+        )
+        .child(
+            div()
+                .id(id("label"))
+                .flex()
+                .flex_1()
+                .min_w(px(0.))
+                .items_center()
+                .gap_1p5()
+                .when(root.is_some(), |this| {
+                    this.cursor_pointer().hover(|this| this.bg(theme::hover()))
+                })
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(theme::font(theme::Family::Chrome, theme::Role::Micro))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::text_faint())
+                        .child(format!("\u{2387} {}", group.branch)),
+                )
+                .children(title.map(|title| {
+                    elided(
+                        id("title"),
+                        title,
+                        theme::text_faint(),
+                        theme::font(theme::Family::Chrome, theme::Role::Micro),
+                    )
+                }))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(root) = root {
+                        this.switch_workspace(root, cx);
+                    }
+                }))
+                .when(root.is_some(), |this| {
+                    this.tooltip(|window, cx| {
+                        gpui_component::tooltip::Tooltip::new("Switch to this workspace")
+                            .build(window, cx)
+                    })
+                }),
+        )
+        .child(
+            mono(format!("{count}"), theme::text_faint())
+                .text_size(theme::font(theme::Family::Conversation, theme::Role::Meta)),
+        )
+        .into_any_element()
+}
+
+/// A session's header: whether it is folded, its name, and how many agents are in it. The whole
+/// row folds the group. Whether it runs in a linked workspace is the workspace heading's to say.
 fn session_row(
     session: &WorkSession,
     members: usize,
@@ -501,7 +688,6 @@ fn session_row(
             theme::text(),
             theme::font(theme::Family::Conversation, theme::Role::Body),
         ))
-        .children(session.worktree.then(|| section_label("worktree")))
         .child(
             mono(format!("{members}"), theme::text_faint())
                 .text_size(theme::font(theme::Family::Conversation, theme::Role::Meta)),

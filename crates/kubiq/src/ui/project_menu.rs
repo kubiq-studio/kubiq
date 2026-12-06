@@ -198,7 +198,11 @@ fn panel(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElem
             groups
                 .here
                 .iter()
-                .map(|project| row(app, *project, Group::Here, cx))
+                .flat_map(|project| {
+                    let mut rows = vec![row(app, *project, Group::Here, cx)];
+                    rows.extend(crate::ui::workspace::project_menu_rows(app, *project, cx));
+                    rows
+                })
                 .collect(),
         );
 

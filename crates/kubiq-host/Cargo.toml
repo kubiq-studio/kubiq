@@ -246,6 +246,14 @@ name = "coordinator"
 required-features = ["full"]
 
 [[test]]
+name = "workspaces"
+required-features = ["full"]
+
+[[test]]
+name = "workspace_flow"
+required-features = ["full"]
+
+[[test]]
 name = "usage"
 required-features = ["harness"]
 

@@ -429,6 +429,10 @@ impl AppState {
         let run_tool_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter tools\u{2026}"));
         let clone_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Folder name"));
+        // The New workspace dialog's two fields. Filled whenever the dialog opens.
+        let workspace_name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("feat/name"));
+        let workspace_base_input = cx.new(|cx| InputState::new(window, cx).placeholder("main"));
 
         // The feedback modal's fields. Cleared whenever the modal closes, so a second report never
         // opens on the first one's words.
@@ -1735,9 +1739,23 @@ impl AppState {
             kb_name_input.read(cx).focus_handle(cx),
             kb_url_input.read(cx).focus_handle(cx),
             picker_search.read(cx).focus_handle(cx),
+            workspace_name_input.read(cx).focus_handle(cx),
+            workspace_base_input.read(cx).focus_handle(cx),
         ] {
             subscriptions.push(cx.on_focus(&handle, window, |_, _, cx| cx.notify()));
             subscriptions.push(cx.on_focus_out(&handle, window, |_, _, _, cx| cx.notify()));
+        }
+        // Typing changes whether Create is ready, which the window draws.
+        for input in [&workspace_name_input, &workspace_base_input] {
+            subscriptions.push(cx.subscribe_in(
+                input,
+                window,
+                |_, _, event: &InputEvent, _window, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.notify();
+                    }
+                },
+            ));
         }
 
         for handle in catalog_inputs.handles(cx) {
@@ -1890,6 +1908,10 @@ impl AppState {
             projects: HashMap::new(),
             active_seen: None,
             parked: HashMap::new(),
+            workspaces: HashMap::new(),
+            background_roots: HashSet::new(),
+            pending_workspace: None,
+            task_workspace: None,
             teams_window: TeamsView::default(),
             teams_owner: HashMap::new(),
             session: SessionId::generate(),
@@ -2052,6 +2074,8 @@ impl AppState {
             run_tool_input,
             clone_url_input,
             clone_name_input,
+            workspace_name_input,
+            workspace_base_input,
             feedback_title_input,
             feedback_description,
             ask_other_input,

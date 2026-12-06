@@ -423,6 +423,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 context,
                 spend,
                 project,
+                linked_branch(agent, &work),
                 at,
                 graph.agent_in_focus() == Some(agent.id),
                 held == Some(TeamsHeld::Agent(agent.id)),
@@ -706,6 +707,19 @@ fn card_tint(app: &AppState, agent: AgentId, cx: &App) -> Option<Rgba> {
         .map(|face| face.tint)
 }
 
+/// The branch of an agent on a linked workspace (D252): the agent's own branch, else its session's.
+/// `None` on the main workspace, which needs no chip.
+fn linked_branch(agent: &WorkAgent, work: &work::WorkProjection) -> Option<SharedString> {
+    let session = work.session(agent.session)?;
+    if !session.worktree {
+        return None;
+    }
+    [agent.branch.as_str(), session.branch.as_str()]
+        .into_iter()
+        .find(|branch| !branch.is_empty())
+        .map(|branch| SharedString::from(branch.to_string()))
+}
+
 /// One card. Everything about it is either a fact the record carries or a colour from a token —
 /// nothing on it is invented at draw time, and where it goes is handed in rather than read off it.
 #[allow(clippy::too_many_arguments)]
@@ -717,6 +731,7 @@ fn agent_card(
     context: Option<u8>,
     spend: Option<(u64, u64)>,
     project: Option<ProjectFace>,
+    branch: Option<SharedString>,
     at: (f32, f32),
     selected: bool,
     carried: bool,
@@ -812,6 +827,29 @@ fn agent_card(
             .flex_wrap()
             .items_center()
             .gap(px(8.0 * zoom))
+            // The branch chip of an agent on a linked workspace (D252): the main workspace draws
+            // none, so a chip always means "not in the project's own folder".
+            .children(branch.map(|branch| {
+                div()
+                    .flex()
+                    .flex_none()
+                    .min_w(px(0.))
+                    .max_w(px(150.0 * zoom))
+                    .items_center()
+                    .gap(px(3.0 * zoom))
+                    .child(
+                        Icon::new(crate::ui::kit::KubiqIcon::GitBranch)
+                            .with_size(theme::icon_sm() * zoom)
+                            .flex_none()
+                            .text_color(theme::accent()),
+                    )
+                    .child(
+                        mono(branch, theme::text_muted())
+                            .text_size(theme::font(Family::Chrome, Role::Micro) * zoom)
+                            .min_w(px(0.))
+                            .truncate(),
+                    )
+            }))
             // No ring where no harness stated a window: a ratio with an invented denominator is
             // worse than none.
             .children(context.map(|pct| {

@@ -28,7 +28,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::{LazyLock, RwLock};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -412,6 +412,35 @@ impl Metadata {
     }
 }
 
+/// Which project owns each linked workspace id, for the whole process (D250).
+///
+/// A workspace has no data of its own: tasks, missions, the KB, trust and the rest key on its
+/// project. [`crate::projects::Projects`] writes this map whenever its records change, and
+/// [`ProjectData::resolved`] and [`ProjectDirs::data`] read it, so a stray workspace id still
+/// reaches the owner's data directory and never creates one of its own. Ids are ULIDs, so one map
+/// serves every catalogue in the process.
+static OWNERS: LazyLock<RwLock<HashMap<ProjectId, ProjectId>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
+
+/// Record `owner`'s linked workspaces, replacing whatever was recorded for it before.
+pub fn set_workspaces(owner: ProjectId, workspaces: impl IntoIterator<Item = ProjectId>) {
+    let mut map = OWNERS.write().unwrap_or_else(|e| e.into_inner());
+    map.retain(|_, held| *held != owner);
+    for id in workspaces {
+        map.insert(id, owner);
+    }
+}
+
+/// The project that owns `id`: its owner for a linked workspace, `id` itself otherwise.
+pub fn owner_of(id: ProjectId) -> ProjectId {
+    OWNERS
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&id)
+        .copied()
+        .unwrap_or(id)
+}
+
 /// Where a project's data directory would be if it is project-managed.
 pub fn in_project_dir(project_path: &str) -> PathBuf {
     in_project_dir_of(Path::new(project_path))
@@ -441,6 +470,9 @@ impl ProjectData {
     /// The Kubiq-managed answer, composed without asking the disk anything. Callers that must
     /// honour `D173` go through [`ProjectDirs::data`] instead; this one is for the paths that are
     /// under the config root whichever mode the project is in.
+    ///
+    /// Not normalised to the owner: a linked workspace keeps its own view blob, index and
+    /// workarea here, under its own id (D250).
     pub fn under_config(root: &Path, id: ProjectId) -> Self {
         Self::new(under_config(root, id))
     }
@@ -449,7 +481,10 @@ impl ProjectData {
     /// config root's own directory otherwise — for a store that holds a root and no
     /// [`ProjectDirs`]. Reads the pointer on every call and remembers nothing, so a storage-mode
     /// change is seen by the next lookup.
+    ///
+    /// A workspace id resolves to its owner's directory (D250).
     pub fn resolved(root: &Path, id: ProjectId) -> Self {
+        let id = owner_of(id);
         Self::new(read_pointer(root, id).unwrap_or_else(|| under_config(root, id)))
     }
 
@@ -888,6 +923,8 @@ impl ProjectDirs {
     /// why an unmounted volume still resolves to the `.kubiq/` it belongs in rather than falling
     /// back to the config root and writing the project's tasks in two places.
     pub fn dir(&self, id: ProjectId) -> PathBuf {
+        // A workspace has no data directory of its own (D250).
+        let id = owner_of(id);
         if let Some(dir) = self
             .known
             .read()
@@ -983,6 +1020,7 @@ mod tests {
             definitions_use_global: true,
             definitions_allowed: Vec::new(),
             harness_agents: Default::default(),
+            workspaces: Vec::new(),
             storage: StorageMode::ProjectManaged,
         }
     }

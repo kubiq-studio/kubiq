@@ -94,3 +94,4 @@ pub mod tools;
 pub mod tunnel;
 pub mod wire;
 pub mod work;
+pub mod workspace;

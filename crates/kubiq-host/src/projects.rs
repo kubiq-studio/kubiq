@@ -119,6 +119,10 @@ pub struct Projects {
     preferences: Box<dyn PreferenceStore>,
     /// The live catalogue, in the order ids sort, which is the order projects were added.
     records: Vec<ProjectRecord>,
+    /// Each linked workspace as a root record, [`ProjectRecord::root_record`] of its owner
+    /// (D250). Rebuilt by [`Self::rebuild_roots`] whenever `records` change, so
+    /// [`Self::record`] answers a workspace id with a borrow like any other.
+    roots: HashMap<ProjectId, ProjectRecord>,
     /// How many panes are running in each project. Only this half can know it.
     open_panes: HashMap<ProjectId, usize>,
     /// Preferences waiting to be written, and when the oldest became due.
@@ -150,6 +154,7 @@ impl Projects {
             catalogue,
             preferences,
             records: Vec::new(),
+            roots: HashMap::new(),
             open_panes: HashMap::new(),
             pending: HashMap::new(),
             due: None,
@@ -175,11 +180,19 @@ impl Projects {
                 #[cfg(feature = "harness")]
                 crate::trust::seed_on_upgrade(&this.root, this.records.iter().map(|r| r.id));
                 this.reconcile_in_project_metadata();
+                this.rebuild_roots();
                 // Only ever after a load that worked. Collecting against the empty catalogue a
-                // *corrupt* file produces would delete every project's view state.
+                // *corrupt* file produces would delete every project's view state. A linked
+                // workspace keeps its own view blob and index, so its id is kept too.
                 #[cfg(feature = "harness")]
                 {
-                    let keep: HashSet<ProjectId> = this.records.iter().map(|r| r.id).collect();
+                    let keep: HashSet<ProjectId> = this
+                        .records
+                        .iter()
+                        .flat_map(|r| {
+                            std::iter::once(r.id).chain(r.workspaces.iter().map(|w| w.id))
+                        })
+                        .collect();
                     gc::collect(&this.root, &keep);
                 }
             }
@@ -191,8 +204,99 @@ impl Projects {
         (this, replies)
     }
 
+    /// The projects, owners only. A linked workspace is never a project of its own.
     pub fn records(&self) -> &[ProjectRecord] {
         &self.records
+    }
+
+    /// Rebuild the workspace root records and the process-wide owner map from `records`.
+    fn rebuild_roots(&mut self) {
+        self.roots.clear();
+        for record in &self.records {
+            for ws in &record.workspaces {
+                if let Some(root) = record.root_record(ws.id) {
+                    self.roots.insert(ws.id, root);
+                }
+            }
+            project_dir::set_workspaces(record.id, record.workspaces.iter().map(|ws| ws.id));
+        }
+    }
+
+    /// The project that owns `id`: the owner of a linked workspace, `id` itself for a project or
+    /// an id the catalogue does not hold (D250).
+    pub fn project_of(&self, id: ProjectId) -> ProjectId {
+        if !self.roots.contains_key(&id) {
+            return id;
+        }
+        self.records
+            .iter()
+            .find(|r| r.workspaces.iter().any(|ws| ws.id == id))
+            .map(|owner| owner.id)
+            .unwrap_or(id)
+    }
+
+    /// Whether `id` is a linked workspace rather than a project.
+    pub fn is_workspace(&self, id: ProjectId) -> bool {
+        self.roots.contains_key(&id)
+    }
+
+    /// The owner's record of any id: a project's own, or a workspace's project.
+    pub fn owner_record(&self, id: ProjectId) -> Option<&ProjectRecord> {
+        self.find(self.project_of(id))
+    }
+
+    /// The root of `owner` whose folder holds `path`: the deepest linked workspace that does, else
+    /// the project itself. A conversation's folder names the workspace it runs in.
+    pub fn root_holding(&self, owner: ProjectId, path: &Path) -> ProjectId {
+        let Some(record) = self.find(owner) else {
+            return owner;
+        };
+        record
+            .workspaces
+            .iter()
+            .filter(|ws| path.starts_with(&ws.path))
+            .max_by_key(|ws| ws.path.len())
+            .map(|ws| ws.id)
+            .unwrap_or(owner)
+    }
+
+    /// Record a linked workspace on its project, and say so to every window.
+    pub fn add_workspace(
+        &mut self,
+        owner: ProjectId,
+        workspace: kubiq_proto::workspace::WorkspaceRecord,
+    ) -> Vec<Reply> {
+        let Some(record) = self.find(owner) else {
+            return vec![Reply::Asker(message_error(Some(owner), "no such project"))];
+        };
+        let mut record = record.clone();
+        record.workspaces.retain(|ws| ws.id != workspace.id);
+        record.workspaces.push(workspace);
+        let snapshot = self.snapshot(&record);
+        let mut replies = vec![Reply::Everyone(
+            kubiq_proto::messages::Message::ProjectChanged { project: snapshot },
+        )];
+        replies.extend(self.keep(record));
+        replies
+    }
+
+    /// Drop a linked workspace's record and its own directory under the config root (its view
+    /// blob, index and workarea). Its folder and branch are git's, and stay.
+    pub fn drop_workspace(&mut self, owner: ProjectId, workspace: ProjectId) -> Vec<Reply> {
+        let Some(record) = self.find(owner) else {
+            return vec![Reply::Asker(message_error(Some(owner), "no such project"))];
+        };
+        let mut record = record.clone();
+        record.workspaces.retain(|ws| ws.id != workspace);
+        let _ = self.preferences.clear(&Scope::Project(workspace));
+        self.pending.remove(&Scope::Project(workspace));
+        remove_config_dir(&self.root, workspace);
+        let snapshot = self.snapshot(&record);
+        let mut replies = vec![Reply::Everyone(
+            kubiq_proto::messages::Message::ProjectChanged { project: snapshot },
+        )];
+        replies.extend(self.keep(record));
+        replies
     }
 
     /// Take the name from each project-managed project's own folder, where the two disagree.
@@ -318,8 +422,11 @@ impl Projects {
     /// Starting a harness and reading a file both need a project's folder and nothing else the
     /// catalogue holds, so this is the whole surface either of them takes — a lookup in memory,
     /// with no syscall on the run loop.
+    ///
+    /// A linked workspace id answers its root record: the owner's record with the workspace's id
+    /// and folder (D250). So every family that roots on a folder takes a workspace id unchanged.
     pub fn record(&self, id: ProjectId) -> Option<&ProjectRecord> {
-        self.find(id)
+        self.find(id).or_else(|| self.roots.get(&id))
     }
 
     /// Write a record down, and say so only the first time durability is lost.
@@ -332,6 +439,7 @@ impl Projects {
                 self.records.sort_by_key(|r| r.id);
             }
         }
+        self.rebuild_roots();
         // A temporary project lives in `records` and nowhere else: every file, git and work job
         // resolves through `record()`, which is memory, so skipping the write costs it nothing
         // and is the whole of its impermanence.
@@ -493,6 +601,7 @@ impl Projects {
             definitions_use_global: true,
             definitions_allowed: Vec::new(),
             harness_agents: Default::default(),
+            workspaces: Vec::new(),
         };
 
         // Before the record exists anywhere, so a refusal leaves no half-made project behind.
@@ -576,6 +685,7 @@ impl Projects {
             definitions_use_global: true,
             definitions_allowed: Vec::new(),
             harness_agents: Default::default(),
+            workspaces: Vec::new(),
         };
         let snapshot = self.snapshot(&record);
         let mut replies = vec![Reply::Everyone(
@@ -672,7 +782,19 @@ impl Projects {
             return vec![Reply::Asker(message_error(Some(id), "no such project"))];
         };
         let folder = Some(folder);
+        // A linked workspace's record goes with its project, and so does its own directory under
+        // the config root. Its folder is a git worktree the user may still want, and stays.
+        let workspaces: Vec<ProjectId> = self
+            .find(id)
+            .map(|record| record.workspaces.iter().map(|ws| ws.id).collect())
+            .unwrap_or_default();
+        for workspace in &workspaces {
+            let _ = self.preferences.clear(&Scope::Project(*workspace));
+            remove_config_dir(&self.root, *workspace);
+        }
         self.records.retain(|r| r.id != id);
+        project_dir::set_workspaces(id, []);
+        self.rebuild_roots();
         self.open_panes.remove(&id);
         let _ = self.preferences.clear(&Scope::Project(id));
 
@@ -1001,6 +1123,8 @@ impl Projects {
 
     /// A window pointed at a project: this is where `last_opened_at` is stamped.
     pub fn opened(&mut self, id: ProjectId) -> Vec<Reply> {
+        // Opening a workspace opens its project.
+        let id = self.project_of(id);
         let Some(record) = self.find(id) else {
             return vec![Reply::Asker(message_error(Some(id), "no such project"))];
         };
@@ -1085,7 +1209,7 @@ impl Projects {
     /// Queue a preference. Coalesced per scope, so a drag is one write.
     pub fn set_preferences(&mut self, scope: Scope, value: String, now: Instant) {
         if let Scope::Project(id) = &scope
-            && self.find(*id).is_none()
+            && self.record(*id).is_none()
         {
             tracing::debug!("dropping view state for a project that is not in the catalogue");
             return;
@@ -1122,7 +1246,10 @@ impl Projects {
     // ── what is running ─────────────────────────────────────────────
 
     /// A pane opened in a project. Answers the change every window should hear.
+    ///
+    /// A pane in a linked workspace counts for its project.
     pub fn pane_opened(&mut self, id: ProjectId) -> Vec<Reply> {
+        let id = self.project_of(id);
         *self.open_panes.entry(id).or_insert(0) += 1;
         self.changed(id)
     }
@@ -1136,6 +1263,7 @@ impl Projects {
 
     /// A pane in a project ended or was closed.
     pub fn pane_closed(&mut self, id: ProjectId) -> Vec<Reply> {
+        let id = self.project_of(id);
         if let Some(count) = self.open_panes.get_mut(&id) {
             *count = count.saturating_sub(1);
         }
@@ -1151,6 +1279,16 @@ impl Projects {
             )],
             None => Vec::new(),
         }
+    }
+}
+
+/// Remove `<config root>/projects/<id>/`, logging a failure.
+fn remove_config_dir(root: &Path, id: ProjectId) {
+    let dir = project_dir::under_config(root, id);
+    if dir.exists()
+        && let Err(error) = std::fs::remove_dir_all(&dir)
+    {
+        tracing::warn!("could not remove {}: {error}", dir.display());
     }
 }
 

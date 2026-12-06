@@ -489,9 +489,12 @@ impl AppState {
         let has_tree = self.explorer(cx).is_some_and(|explorer| {
             !crate::state::file_picker::forest_from_explorer(&explorer.root).is_empty()
         });
-        if !has_tree || !self.column_inputs.get(slot).is_some_and(|input| {
-            input.read(cx).value().as_bytes().get(at) == Some(&b'@')
-        }) {
+        if !has_tree
+            || !self
+                .column_inputs
+                .get(slot)
+                .is_some_and(|input| input.read(cx).value().as_bytes().get(at) == Some(&b'@'))
+        {
             return;
         }
         self.raise_composer_picker_at(agent, slot, Some(at), window, cx);
@@ -500,7 +503,13 @@ impl AppState {
     /// Take the typed `@` out of the composer at byte offset `at` and put the caret there.
     /// Nothing changes when the byte at `at` is no longer an `@`, so a field edited while the
     /// picker was open loses nothing else.
-    fn take_typed_at(&mut self, slot: usize, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn take_typed_at(
+        &mut self,
+        slot: usize,
+        at: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(input) = self.column_inputs.get(slot).cloned() else {
             return;
         };

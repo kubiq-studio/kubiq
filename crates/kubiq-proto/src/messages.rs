@@ -3406,6 +3406,11 @@ pub enum Message {
         /// `<project>/.kubiq/remote/<label>/`. Absent is an ordinary local agent.
         #[serde(default)]
         remote: Option<String>,
+        /// A workspace to create first (D252). The host creates it, then starts the agent in its
+        /// root. A refusal is a [`Message::WorkspaceError`] naming `agent_id`, and nothing starts.
+        /// Absent starts in `project_id`, which may already be a workspace id.
+        #[serde(default)]
+        workspace: Option<crate::workspace::NewWorkspace>,
     },
     /// A turn. Nothing is appended by the sender: the line is drawn when it comes back as a
     /// [`ConvUpdate::UserChunk`], which is what the harness actually received.
@@ -4059,6 +4064,70 @@ pub enum Message {
         accepted: bool,
         reason: Option<String>,
     },
+    // ── Workspaces (D249) ──────────────────────────────────────────────────────
+    //
+    // Every message of the family names the project; any workspace id of it is accepted and read
+    // as its owner. A binding change rides `UpdateProject`.
+    /// The project's workspaces: the main one, the linked ones, and the worktrees git knows that
+    /// Kubiq has not opened. Answered with [`Message::Workspaces`].
+    ListWorkspaces {
+        project_id: ProjectId,
+    },
+    /// The answer to [`Message::ListWorkspaces`], to the asker. Also sent to every window after
+    /// a create, a remove or a prune. `project_id` is the owner's.
+    Workspaces {
+        project_id: ProjectId,
+        rows: Vec<crate::workspace::WorkspaceRow>,
+    },
+    /// Create a linked worktree and record it (D251). Answered with [`Message::WorkspaceCreated`]
+    /// or [`Message::WorkspaceError`]. The catalogue snapshot then carries the record.
+    CreateWorkspace {
+        project_id: ProjectId,
+        spec: crate::workspace::NewWorkspace,
+    },
+    /// Record a worktree git lists and Kubiq did not make, by its folder (D251). Answered like
+    /// [`Message::CreateWorkspace`].
+    AdoptWorkspace {
+        project_id: ProjectId,
+        path: String,
+    },
+    /// `git worktree remove`, then drop the record (D251). Refused while anything runs there, and
+    /// with uncommitted changes unless `discard_changes`.
+    RemoveWorkspace {
+        project_id: ProjectId,
+        workspace: ProjectId,
+        branch: crate::workspace::BranchDelete,
+        discard_changes: bool,
+    },
+    /// Drop the record only. The folder and the branch stay.
+    ForgetWorkspace {
+        project_id: ProjectId,
+        workspace: ProjectId,
+    },
+    /// Prune every worktree git reports prunable.
+    PruneWorkspaces {
+        project_id: ProjectId,
+    },
+    /// A create or an adopt succeeded. `workspace` is the new root id.
+    WorkspaceCreated {
+        project_id: ProjectId,
+        workspace: ProjectId,
+    },
+    /// A remove or a forget succeeded, to every window. A window that shows the workspace goes
+    /// back to the main one.
+    WorkspaceRemoved {
+        project_id: ProjectId,
+        workspace: ProjectId,
+    },
+    /// A workspace operation was refused, to the asker. `agent_id` is set when the refusal came
+    /// from a [`Message::StartConversation`] that asked for a new workspace, so the New agent form
+    /// can stay open and show it.
+    WorkspaceError {
+        project_id: ProjectId,
+        #[serde(default)]
+        agent_id: Option<AgentId>,
+        error: crate::workspace::WorkspaceRefusal,
+    },
     /// Are you still there? Sent by either end on an idle carrier; answered with a
     /// [`Message::Pong`] carrying the same `nonce`.
     ///
@@ -4297,6 +4366,123 @@ impl Message {
             Message::ProjectError { project_id, .. } => *project_id,
             Message::ToolError { project_id, .. } => *project_id,
             Message::ListTools { project_id, .. } => *project_id,
+            Message::ListWorkspaces { project_id }
+            | Message::Workspaces { project_id, .. }
+            | Message::CreateWorkspace { project_id, .. }
+            | Message::AdoptWorkspace { project_id, .. }
+            | Message::RemoveWorkspace { project_id, .. }
+            | Message::ForgetWorkspace { project_id, .. }
+            | Message::PruneWorkspaces { project_id }
+            | Message::WorkspaceCreated { project_id, .. }
+            | Message::WorkspaceRemoved { project_id, .. }
+            | Message::WorkspaceError { project_id, .. } => Some(*project_id),
+            _ => None,
+        }
+    }
+
+    /// The project id of a message of the **data** families, which key on the project and never
+    /// on a workspace (D250): KB, DB, tasks and boards, missions, trust. `None`
+    /// for every other message, the rooted families included.
+    ///
+    /// Two readers. The host rewrites a workspace id here to its owner before it handles the
+    /// message, so one project has one store. The window rewrites the owner's id to the workspace
+    /// it shows for that project, so the answer lands where the user looks.
+    pub fn project_data_id_mut(&mut self) -> Option<&mut ProjectId> {
+        match self {
+            Message::KbSources { project_id, .. }
+            | Message::SetKbSources { project_id, .. }
+            | Message::KbTree { project_id, .. }
+            | Message::ReadKbFile { project_id, .. }
+            | Message::SyncKbSource { project_id, .. }
+            | Message::WriteKbFile { project_id, .. }
+            | Message::CreateKbEntry { project_id, .. }
+            | Message::RenameKbEntry { project_id, .. }
+            | Message::DeleteKbEntry { project_id, .. }
+            | Message::RevealKbPath { project_id, .. }
+            | Message::AskKbPath { project_id, .. }
+            | Message::UnlockKbSource { project_id, .. }
+            | Message::ChangeKbPassword { project_id, .. }
+            | Message::KbPasswordAnswer { project_id, .. }
+            | Message::KbSourcesListed { project_id, .. }
+            | Message::KbSourceChanged { project_id, .. }
+            | Message::KbTreeListing { project_id, .. }
+            | Message::KbFileContents { project_id, .. }
+            | Message::KbFileError { project_id, .. }
+            | Message::KbChanged { project_id, .. }
+            | Message::KbPath { project_id, .. }
+            | Message::DbConnections { project_id, .. }
+            | Message::SaveDbConnection { project_id, .. }
+            | Message::DeleteDbConnection { project_id, .. }
+            | Message::TestDbConnection { project_id, .. }
+            | Message::DbPassword { project_id, .. }
+            | Message::DbTree { project_id, .. }
+            | Message::DbTablePage { project_id, .. }
+            | Message::DbQuery { project_id, .. }
+            | Message::DbApplyEdits { project_id, .. }
+            | Message::DbCancel { project_id, .. }
+            | Message::DbCloseSession { project_id, .. }
+            | Message::DbDisconnect { project_id, .. }
+            | Message::CreateDbFile { project_id, .. }
+            | Message::DbExportDbml { project_id, .. }
+            | Message::DbDbmlReady { project_id, .. }
+            | Message::DbConnectionsListed { project_id, .. }
+            | Message::DbTested { project_id, .. }
+            | Message::DbConnectionState { project_id, .. }
+            | Message::DbTreeListing { project_id, .. }
+            | Message::DbTablePageResult { project_id, .. }
+            | Message::DbQueryResult { project_id, .. }
+            | Message::DbEditsApplied { project_id, .. }
+            | Message::DbFileCreated { project_id, .. }
+            | Message::DbFileError { project_id, .. }
+            | Message::DbEditors { project_id, .. }
+            | Message::DbEditorEdit { project_id, .. }
+            | Message::DbEditorsListed { project_id, .. }
+            | Message::DbEditorChanged { project_id, .. }
+            | Message::DbAgentRun { project_id, .. }
+            | Message::ListWork { project_id, .. }
+            | Message::CreateTask { project_id, .. }
+            | Message::UpdateTask { project_id, .. }
+            | Message::SetTaskField { project_id, .. }
+            | Message::MoveTask { project_id, .. }
+            | Message::AssignTask { project_id, .. }
+            | Message::DeleteTask { project_id, .. }
+            | Message::ArchiveTasks { project_id, .. }
+            | Message::AddStep { project_id, .. }
+            | Message::RenameStep { project_id, .. }
+            | Message::RemoveStep { project_id, .. }
+            | Message::MoveStep { project_id, .. }
+            | Message::ToggleStep { project_id, .. }
+            | Message::AddComment { project_id, .. }
+            | Message::AssignAgent { project_id, .. }
+            | Message::SendToAgent { project_id, .. }
+            | Message::ListBoards { project_id, .. }
+            | Message::CreateBoard { project_id, .. }
+            | Message::SetBoardEnabled { project_id, .. }
+            | Message::DeleteBoard { project_id, .. }
+            | Message::Boards { project_id, .. }
+            | Message::WorkList { project_id, .. }
+            | Message::TaskCreated { project_id, .. }
+            | Message::TaskChanged { project_id, .. }
+            | Message::TaskDeleted { project_id, .. }
+            | Message::AgentChanged { project_id, .. }
+            | Message::WorkError { project_id, .. }
+            | Message::ListMissions { project_id, .. }
+            | Message::CreateMission { project_id, .. }
+            | Message::SetMissionField { project_id, .. }
+            | Message::MissionControl { project_id, .. }
+            | Message::MissionTask { project_id, .. }
+            | Message::AddGuidance { project_id, .. }
+            | Message::LoadHistory { project_id, .. }
+            | Message::MissionLaunched { project_id, .. }
+            | Message::MissionSchedule { project_id, .. }
+            | Message::MissionLaunch { project_id, .. }
+            | Message::MissionHistory { project_id, .. }
+            | Message::MissionList { project_id, .. }
+            | Message::MissionChanged { project_id, .. }
+            | Message::MissionDeleted { project_id, .. }
+            | Message::MissionError { project_id, .. }
+            | Message::UntrustedProjectSettings { project_id, .. }
+            | Message::TrustProjectItems { project_id, .. } => Some(project_id),
             _ => None,
         }
     }
@@ -4699,6 +4885,11 @@ pub struct AgentDefinition {
     /// definition that was one moves it back into Kubiq's store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local: Option<LocalAgent>,
+    /// Whether this definition's runs may create a linked workspace through the
+    /// `create_workspace` tool of the `project-info` MCP server (D252). Default off. A run
+    /// without it gets a refusal from that tool.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub may_create_workspace: bool,
 }
 
 /// Where a harness agent lives: the project folders, relative to the project root and as

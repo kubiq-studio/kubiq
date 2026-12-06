@@ -7,7 +7,7 @@ summary: The complete message set the UI and the coordinator exchange — the pa
 read_when: you are adding, changing or removing a message, or wiring either half to the bus
 updated: 2026-12-06
 verified: 2026-11-10
-code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/mcp/proxy.rs, crates/kubiq-host/src/mcp/relay.rs, crates/kubiq-host/src/mcp/auth.rs, crates/kubiq-host/src/mcp/sign_in.rs, crates/kubiq-host/src/drone_modes.rs]
+code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/workspace.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/mcp/workspaces.rs, crates/kubiq-host/src/drone_modes.rs, crates/kubiq-host/src/mcp/proxy.rs, crates/kubiq-host/src/mcp/relay.rs, crates/kubiq-host/src/mcp/auth.rs, crates/kubiq-host/src/mcp/sign_in.rs]
 depends_on: [tech-architecture]
 review_cycle: monthly
 ---
@@ -445,6 +445,86 @@ it.
 
 This is the one path in the contract the interface acts on directly rather than over the bus, and
 `architecture.md` states the rule that keeps it honest.
+
+### Workspaces
+
+A **workspace** is a folder plus a branch (`D249`). The main workspace is the project
+itself and has no record. A linked workspace is a git worktree, recorded on
+`ProjectRecord.workspaces` as a `WorkspaceRecord`, and addressed by its own `ProjectId`-typed id.
+The types are in `crates/kubiq-proto/src/workspace.rs`.
+
+| Message | Direction | Payload | Responds with |
+|---|---|---|---|
+| `ListWorkspaces` | UI → host | `project_id` | `Workspaces` or `WorkspaceError` |
+| `CreateWorkspace` | UI → host | `project_id`, `spec: NewWorkspace { branch: BranchSpec, binding? }` | `WorkspaceCreated`, `ProjectChanged` and `Workspaces` to every window, or `WorkspaceError`. A `binding` that a workspace holds answers `WorkspaceCreated` with that workspace |
+| `AdoptWorkspace` | UI → host | `project_id`, `path` | As `CreateWorkspace` |
+| `RemoveWorkspace` | UI → host | `project_id`, `workspace`, `branch: BranchDelete`, `discard_changes` | `WorkspaceRemoved`, `ProjectChanged` and `Workspaces` to every window, or `WorkspaceError` |
+| `ForgetWorkspace` | UI → host | `project_id`, `workspace` | As `RemoveWorkspace` |
+| `PruneWorkspaces` | UI → host | `project_id` | `Workspaces` to every window, or `WorkspaceError` |
+| `Workspaces` | host → UI | `project_id`, `rows: Vec<WorkspaceRow>` | — |
+| `WorkspaceCreated` | host → UI | `project_id`, `workspace` | — |
+| `WorkspaceRemoved` | host → UI | `project_id`, `workspace` | — |
+| `WorkspaceError` | host → UI | `project_id`, `agent_id?`, `error: WorkspaceRefusal` | — |
+
+**Every message of the family names the owner.** The host reads any workspace id of the project as
+its owner, and every answer carries the owner's id. `Workspaces` lists the main workspace first
+(`id` = the project's, `main: true`), then the records, then the worktrees git knows that no record
+names (`id: None`). A record whose folder is gone is `missing`.
+
+**A rooted message takes a workspace id unchanged.** The host's `Projects::record` answers a
+workspace id with the owner's record re-rooted on the workspace's folder
+(`ProjectRecord::root_record`). The file, search, index, watch, git, pane and conversation families
+therefore resolve against the worktree.
+
+**A data message keys on the owner (`D250`).** `Message::project_data_id_mut` names the KB, DB, work,
+mission and trust variants. The coordinator rewrites that id to `Projects::project_of(id)` at its
+message entry, so one project has one store, and the reply carries the owner's id. The window
+hands such a reply to the workspace it shows. `ProjectData::resolved` and `ProjectDirs::data`
+normalise a workspace id to its owner too, so a stray id never makes a data directory of its own.
+The view blob, the index and the workarea stay per workspace, under
+`<config root>/projects/<workspace id>/local/`. The coordinator also rewrites the id of eight
+project-family messages to the owner: `UpdateProject`, `SetProjectInitials`,
+`SetProjectHarnessAgents`, `SyncProjectHarnessAgents`, `SetProjectStorage`, `ForgetProject`,
+`LocateProject` and `RefreshProject`. A window that shows a linked workspace sends them with that
+workspace's id. `OpenedProject` keeps the root id. `ConversationStarted` names the root the agent
+runs in, and the window lands it in the root it shows for that project. `MissionLaunch` starts its
+agent in the root `LaunchRequest::root` names, and in the owner's main workspace when that is
+`None`, whichever root the window shows.
+
+**A binding names one workspace.** The binding lives on the `WorkspaceRecord` and never on the
+task. A create whose `binding` a recorded workspace holds makes no worktree: the host answers that
+workspace, as `WorkspaceCreated` to a window, as the root of a mission launch, or as the record to
+an agent's `create_workspace`.
+
+**Missions provision workspaces (`D252`).** `MissionSettings::workspace` is `Main`, `PerMission` or
+`PerTask`. For a launch that is not `Main` the host takes the workspace bound to the mission or the
+task, or creates one, before it sends `MissionLaunch`. `LaunchRequest::root` names that workspace.
+A refused create is a failed launch, written as a `LaunchFailed` comment, and no window is told
+`WorkspaceCreated` or `WorkspaceError` for it. The placement rules are in
+[`../features/workbench-tasks.md`](../features/workbench-tasks.md).
+
+**Agents reach workspaces through `project-info` (`D252`).** `list_workspaces` answers the rows
+`Workspaces` gives, for the agent's own project, to any agent with the server.
+`create_workspace(branch, base?, bind_task?)` creates a workspace on a new branch through the
+`CreateWorkspace` path and answers its `id`, `name`, `branch`, `base`, `path` and `bound_to`. It
+starts nothing. It is refused for an agent whose definition does not grant
+`AgentDefinition::may_create_workspace`. Both are MCP tools, not messages: the listener puts each
+call on a channel to the run loop (`mcp::WorkspaceAsk`) and wakes it. `project_info` answers the
+agent's `workspace`, `branch`, `base`, `main` and `bound_to`.
+
+**`StartConversation.workspace` makes the workspace first (`D252`).** The host creates it on the git
+thread, then starts the conversation in its root. A refusal is a `WorkspaceError` with `agent_id`
+set, and nothing starts. `ConversationStarted.project_id` is the root the conversation runs in. The
+`WorkAgent` and its `WorkSession` are registered under the owner, so `ListWork` and `AgentChanged`
+carry the owner's id. The session's `name` is the workspace's (the project's on the main one),
+`branch` is the branch checked out there, and `worktree` is true for a linked workspace.
+
+**`RemoveWorkspace` refuses before it touches git.** `Live(n)` while a pane or a conversation runs
+in that root. `Uncommitted(n)` while the worktree has changes, unless `discard_changes`. Then the
+folder is removed and git's admin entry pruned. `BranchDelete::IfMerged` deletes the branch only
+when its base holds every commit of it, and keeps it silently otherwise. Only `Force` deletes an
+unmerged branch. A drone-served project answers `Remote`, and a folder that is not a repository
+answers `NotARepository`.
 
 ## The host browse family
 
@@ -1551,7 +1631,8 @@ launch the planner.
 `coordinator` (agent definition ids, `None` is the project default), `parallel` (at least one),
 `approve` (the default for new subtasks), the planner's agent id for a resume, the coordinator's
 (`coordinator_agent`, launched or assigned) and `coordinator_inbox`, the updates it has not been given
-(`D235`). `MissionField` sets each, `CoordinatorAgent` assigning an open agent — refused with
+(`D235`), and `workspace` (`Main`, `PerMission` or `PerTask`, `D252`), which is set at creation.
+`MissionField` sets the others, `CoordinatorAgent` assigning an open agent — refused with
 `MissionError` unless it was started with `kubiq-mission` and `manage-kubiq-tasks` — and a
 replaced coordinator, or one whose driver is switched away, is stopped. A mission parent with no settings reads as
 `MissionSettings::legacy()`: `Manual`, so a mission written before the runner never launches
@@ -1569,8 +1650,9 @@ column is refused** (`MoveTask`): the phase moves only through `MissionControl`.
 mints the `AgentId`, so the runner posts `MissionLaunch` to **one** client (the one that created or
 last touched the mission) carrying a `LaunchRequest` — `id`, `role` (`Planner`, `Coordinator`,
 `Worker`, `Reviewer`, `MissionReviewer`), the task to assign the agent to, the definition, the MCP
-servers, the prompt and, for a planner or a coordinator, the conversation to resume (an assigned
-open agent is "resumed" the same way: re-assigned to the parent and prompted). The window starts or revives the
+servers, the prompt, for a planner or a coordinator the conversation to resume (an assigned
+open agent is "resumed" the same way: re-assigned to the parent and prompted), and `root`, the
+workspace the host made for the mission or the task (`None` is the main workspace). The window starts or revives the
 conversation, assigns it and answers `MissionLaunched` **after** the launch; an answer naming an
 `id` the host no longer holds is discarded. `LaunchOutcome::Failed` is written as a `LaunchFailed`
 comment and the task waits for **Start** or **Retry**.
@@ -1621,7 +1703,7 @@ is what multiplexes several of them down one channel.
 
 | Message | Direction | Payload | Responds with |
 |---|---|---|---|
-| `StartConversation` | UI → host | `agent_id`, `project_id`, `session_id`, `rel_path?`, `agent_type`, `account?`, `definition?`, `model?`, `thinking?`, `mode?`, `mcps`, `skills`, `grants`, `policies`, `spawned_by?`, `remote?` | `ConversationStarted` or `ConversationError` |
+| `StartConversation` | UI → host | `agent_id`, `project_id`, `session_id`, `rel_path?`, `agent_type`, `account?`, `definition?`, `model?`, `thinking?`, `mode?`, `mcps`, `skills`, `grants`, `policies`, `spawned_by?`, `remote?`, `workspace?` | `ConversationStarted`, `ConversationError`, or `WorkspaceError` naming `agent_id` |
 | `PromptAgent` | UI → host | `agent_id`, `text` | — |
 | `CancelTurn` | UI → host | `agent_id` | — |
 | `AnswerPermission` | UI → host | `agent_id`, `request_id`, `option_id` | — |
@@ -2144,7 +2226,7 @@ Forty-seven records travel inside payloads.
 | `McpDraftInfo` | `label`, `server` (a `CatalogMcp`), `params[]` |
 | `RegistryMcpInfo` | `name`, `title?`, `description?`, `version?`, `repository?`, `options[]` (`McpDraftInfo`) |
 | `SkillAdd` | one of: `Link{path, id?}`, `Folder{path}`, `Remote{source, path, id?}` |
-| `AgentDefinition` | `id`, `description?`, `agent_type`, `account?`, `model?`, `mode?`, `thinking?`, `max_subagents?`, `prompt?`, `mcps`, `skills`, `grants`, `mission_assistant?`, `tags`, `disabled`, `project?`, `local?` (`{ folders[] }`) |
+| `AgentDefinition` | `id`, `description?`, `agent_type`, `account?`, `model?`, `mode?`, `thinking?`, `max_subagents?`, `prompt?`, `mcps`, `skills`, `grants`, `mission_assistant?`, `tags`, `disabled`, `project?`, `local?` (`{ folders[] }`), `may_create_workspace` |
 | `PermissionOption` | `option_id`, `name`, `kind` |
 | `CliDir` | `path`, `exists`, `on_path` |
 | `PlanEntry` | `content`, `priority`, `status` |
@@ -2770,6 +2852,8 @@ opened from by default, `D235`) implies `kubiq-mission`,
 `kubiq-kb`. The host merges the implied set back into `mcps` on every save, whatever arrived,
 because a planner without its servers cannot plan. `planner` implies nothing. `disabled` is the one remaining flag and the simplest:
 a disabled definition is listed and editable, and offered nowhere a run is started from.
+`may_create_workspace` is off by default. It grants the `create_workspace` tool of `project-info`
+to the definition's runs (`D252`). The library records it on the profile and never reads it.
 
 **`description` is written for another agent, not for the host.** It is free-form prose — what this
 setup is for and which MCP servers it carries — and nothing in `crates/kubiq-host` reads it to

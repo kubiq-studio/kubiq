@@ -266,6 +266,14 @@ impl AppState {
         cx.notify();
     }
 
+    /// A workspace heading's fold in the sidebar, by its group key.
+    pub fn toggle_agents_workspace(&mut self, key: &str, cx: &mut Context<Self>) {
+        if let Some(agents) = self.agents_mut(cx) {
+            agents.toggle_workspace(key);
+        }
+        cx.notify();
+    }
+
     /// The Missions section's own fold: one row expanded to its roster (M14).
     pub fn toggle_mission_row(&mut self, task_id: TaskId, cx: &mut Context<Self>) {
         if let Some(agents) = self.agents_mut(cx) {

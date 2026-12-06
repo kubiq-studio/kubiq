@@ -984,6 +984,7 @@ mod tests {
         AgentFacts {
             mission: None,
             remote: None,
+            may_create_workspace: false,
             key: KEY.to_string(),
             name: "claude 1".to_string(),
             harness: "Claude Code".to_string(),
@@ -997,6 +998,7 @@ mod tests {
                 name: "Kubiq".to_string(),
                 path: "/tmp/project".to_string(),
                 colour: 3,
+                ..Default::default()
             },
         }
     }
@@ -1210,7 +1212,10 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["project_info", "whoami"]);
+        assert_eq!(
+            names,
+            ["project_info", "whoami", "list_workspaces", "create_workspace"]
+        );
 
         let project = answered(&call(&url, "project_info", json!({})));
         assert_eq!(project["name"], "Kubiq");

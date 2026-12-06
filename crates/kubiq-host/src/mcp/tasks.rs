@@ -1104,12 +1104,14 @@ mod tests {
             cwd: "/tmp/project".to_string(),
             mission: None,
             remote: None,
+            may_create_workspace: false,
             session: None,
             project: ProjectFacts {
                 id: PROJECT.to_string(),
                 name: "Kubiq".to_string(),
                 path: "/tmp/project".to_string(),
                 colour: 3,
+                ..Default::default()
             },
         }
     }

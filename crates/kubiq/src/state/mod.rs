@@ -75,6 +75,7 @@ pub mod when;
 pub mod windows;
 pub mod work;
 pub mod workbench;
+pub mod workspace;
 pub mod zoom;
 
 pub use agents::{AgentsView, BenchRow, Column};

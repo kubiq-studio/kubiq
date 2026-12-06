@@ -158,10 +158,12 @@ impl AppState {
         if !self.web_editable(key, cx) {
             return;
         }
-        let Some((app, format)) = self
-            .web_doc(key, cx)
-            .and_then(|file| Some((bridge::web_app(file.viewer)?, bridge::web_format(file.viewer))))
-        else {
+        let Some((app, format)) = self.web_doc(key, cx).and_then(|file| {
+            Some((
+                bridge::web_app(file.viewer)?,
+                bridge::web_format(file.viewer),
+            ))
+        }) else {
             return;
         };
         if let Some(session) = self.web_panels.sessions.get(key) {

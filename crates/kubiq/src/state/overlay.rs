@@ -89,6 +89,9 @@ pub enum Layer {
     DroneStop,
     /// The clone modal.
     Clone,
+    /// The New workspace and Remove workspace dialogs (D249). One rung: only one of
+    /// the two is up at a time.
+    Workspace,
     /// The task-import dialog: what the binding's filter currently offers, to tick. Above the
     /// project settings page because the task-sync section raises it, and raisable from the board
     /// as well, which is why it is a rung of its own rather than a part of that page.

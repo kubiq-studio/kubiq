@@ -17,6 +17,7 @@ use chrono::Utc;
 use gpui::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, px, size};
 use gpui_component::Root;
 use kubiq::app::{AppState, BusHub};
+use kubiq::state::new_agent::{NewAgentTab, OpenList, Target, WorkspacePick};
 use kubiq::state::{RailMode, WindowRegistry};
 use kubiq::theme::ThemeId;
 use kubiq_proto::bus::{self, To};
@@ -25,10 +26,16 @@ use kubiq_proto::git::{
     GitCommit, GitCounts, GitEntry, GitHead, GitNested, GitPathChange, GitRef, GitRefKind, GitWho,
     RepoOverview,
 };
+use kubiq_proto::ids::TaskId;
 use kubiq_proto::ids::{ProjectId, SessionId};
+use kubiq_proto::messages::AgentTypeInfo;
 use kubiq_proto::messages::Message;
 use kubiq_proto::projects::{ProjectHealth, ProjectRecord, ProjectSnapshot};
 use kubiq_proto::work::{Activity, AgentId, WorkAgent, WorkSession};
+use kubiq_proto::work::{Priority, Status, TaskRecord};
+use kubiq_proto::workspace::{
+    WorkspaceBinding, WorkspaceOrigin, WorkspaceRecord, WorkspaceRefusal, WorkspaceRow,
+};
 
 const W: f32 = 1440.;
 const H: f32 = 900.;
@@ -78,6 +85,7 @@ fn snapshot() -> ProjectSnapshot {
             definitions_use_global: true,
             definitions_allowed: Vec::new(),
             harness_agents: Default::default(),
+            workspaces: Vec::new(),
         },
         health: ProjectHealth::Ok,
         open_panes: 0,
@@ -497,4 +505,507 @@ fn capture() {
         let img = fx.shot(&format!("{tag}-agents"));
         crop(&img, &format!("{tag}-agents-sidebar"), 0, 0, 420, 700);
     }
+
+    // Workspaces (D254): one linked workspace and one unadopted worktree.
+    let ws = seed_workspaces(&mut fx);
+    for (theme, tag) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
+        fx.theme(theme);
+        workspace_scenes(&mut fx, ws, tag);
+    }
+
+    // Agents and workspaces (D252, §6 Agents): the sidebar's workspace headings, and the New agent
+    // form's Workspace row.
+    seed_agent_workspaces(&mut fx, ws);
+    for (theme, tag) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
+        fx.theme(theme);
+        agent_workspace_scenes(&mut fx, ws, tag);
+    }
+
+    // Tasks, missions and Teams with workspaces (D252, §3, §6): the board's Create and Open, the
+    // task detail's hand-off, the mission dialog's Workspace row, the mission panel's chip and
+    // Review hand-off, and a Teams card's branch chip.
+    let tasks = seed_task_workspaces(&mut fx, ws);
+    for (theme, tag) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
+        fx.theme(theme);
+        task_workspace_scenes(&mut fx, &tasks, tag);
+    }
+}
+
+/// The ids [`seed_task_workspaces`] makes.
+struct TaskWorkspaces {
+    /// A task with no workspace.
+    plain: TaskId,
+    /// A task in review, bound to `feat-auth`.
+    review: TaskId,
+    /// A mission in Review, bound to `kubiq/ship-v2`.
+    mission: TaskId,
+}
+
+fn a_task(key: &str, title: &str, status: Status) -> TaskRecord {
+    let mut task = TaskRecord::new(title.to_string(), None, Utc::now());
+    task.key = Some(key.to_string());
+    task.status = status;
+    task
+}
+
+/// `feat-auth` bound to a task in review, `ship-v2` bound to a mission, and the board's tasks.
+fn seed_task_workspaces(fx: &mut Fx, ws: ProjectId) -> TaskWorkspaces {
+    let p = fx.project;
+    update(fx, |s, _, cx| s.switch_workspace(p, cx));
+    let plain = a_task("T-40", "Rate-limit the login endpoint", Status::Ready);
+    let review = a_task("T-41", "Token check on every request", Status::InReview);
+    let mut mission = a_task("M-2", "Ship v2", Status::InProgress);
+    mission.level = Some(kubiq_proto::work::Level::Mission);
+    let mut sub = a_task("T-43", "Write the migration notes", Status::InProgress);
+    sub.parent = Some(mission.id);
+    let ids = TaskWorkspaces {
+        plain: plain.id,
+        review: review.id,
+        mission: mission.id,
+    };
+    let mission_ws = ProjectId::generate();
+    let mut snap = snapshot();
+    snap.record.id = p;
+    snap.record.workspaces = vec![
+        WorkspaceRecord {
+            id: ws,
+            name: "feat-auth".to_string(),
+            path: "/tmp/kubiq.worktrees/feat-auth".to_string(),
+            branch: Some("feat/auth".to_string()),
+            base: Some("main".to_string()),
+            origin: WorkspaceOrigin::Created,
+            binding: Some(WorkspaceBinding::Task(ids.review)),
+        },
+        WorkspaceRecord {
+            id: mission_ws,
+            name: "kubiq-ship-v2".to_string(),
+            path: "/tmp/kubiq.worktrees/kubiq-ship-v2".to_string(),
+            branch: Some("kubiq/ship-v2".to_string()),
+            base: Some("main".to_string()),
+            origin: WorkspaceOrigin::Created,
+            binding: Some(WorkspaceBinding::Mission(ids.mission)),
+        },
+    ];
+    fx.send(Message::ProjectChanged { project: snap });
+    let mut rows = workspace_rows(p, ws);
+    rows[1].binding = Some(WorkspaceBinding::Task(ids.review));
+    rows.push(WorkspaceRow {
+        id: Some(mission_ws),
+        name: "kubiq-ship-v2".to_string(),
+        path: "/tmp/kubiq.worktrees/kubiq-ship-v2".to_string(),
+        branch: Some("kubiq/ship-v2".to_string()),
+        head: "5d0e9a1".to_string(),
+        changes: Some(0),
+        base: Some("main".to_string()),
+        ahead_behind: Some((7, 0)),
+        binding: Some(WorkspaceBinding::Mission(ids.mission)),
+        ..Default::default()
+    });
+    fx.send(Message::Workspaces {
+        project_id: p,
+        rows,
+    });
+    for task in [plain, review, mission, sub] {
+        fx.send(Message::TaskCreated {
+            project_id: p,
+            task,
+        });
+    }
+    fx.send(Message::MissionChanged {
+        project_id: p,
+        mission: Box::new(kubiq_proto::mission::MissionSnapshot {
+            project_id: p,
+            task_id: ids.mission,
+            phase: kubiq_proto::mission::Phase::Review,
+            settings: kubiq_proto::mission::MissionSettings {
+                workspace: kubiq_proto::mission::MissionWorkspace::PerMission,
+                ..Default::default()
+            },
+            documents: Vec::new(),
+            open_threads: 0,
+            needs_you: Vec::new(),
+            running: Vec::new(),
+            next: Vec::new(),
+            agents: Vec::new(),
+            replan_at: None,
+        }),
+    });
+    ids
+}
+
+fn task_workspace_scenes(fx: &mut Fx, ids: &TaskWorkspaces, tag: &str) {
+    let p = fx.project;
+    update(fx, |s, _, cx| s.switch_workspace(p, cx));
+
+    // The board: Create workspace on a card, the bound branch on another.
+    fx.mode(RailMode::TASKS);
+    update(fx, |s, _, cx| s.select_task(ids.plain, cx));
+    let img = fx.shot(&format!("{tag}-ws-board"));
+    crop(&img, &format!("{tag}-ws-board-cards"), 0, 40, 1000, 420);
+    // The task in review: its detail's hand-off row.
+    update(fx, |s, _, cx| s.select_task(ids.review, cx));
+    fx.shot(&format!("{tag}-ws-task-handoff"));
+
+    // The mission panel: the workspace chip and the Review hand-off.
+    update(fx, |s, _, cx| s.open_mission_panel(ids.mission, cx));
+    fx.shot(&format!("{tag}-ws-mission-panel"));
+
+    // The mission dialog's Workspace row.
+    update(fx, |s, window, cx| s.open_new_mission(window, cx));
+    fx.shot(&format!("{tag}-ws-mission-dialog"));
+    update(fx, |s, _, cx| s.close_new_mission(cx));
+
+    // Teams: the auth agents run on `feat/auth` and wear the branch chip.
+    fx.mode(RailMode::TEAMS);
+    fx.shot(&format!("{tag}-ws-teams"));
+}
+
+/// `feat-auth` bound to a task, the task itself, and a harness to start.
+fn seed_agent_workspaces(fx: &mut Fx, ws: ProjectId) {
+    let p = fx.project;
+    update(fx, |s, _, cx| s.switch_workspace(p, cx));
+    let task = TaskId::generate();
+    let mut snap = snapshot();
+    snap.record.id = p;
+    snap.record.workspaces = vec![WorkspaceRecord {
+        id: ws,
+        name: "feat-auth".to_string(),
+        path: "/tmp/kubiq.worktrees/feat-auth".to_string(),
+        branch: Some("feat/auth".to_string()),
+        base: Some("main".to_string()),
+        origin: WorkspaceOrigin::Created,
+        binding: Some(WorkspaceBinding::Task(task)),
+    }];
+    fx.send(Message::ProjectChanged { project: snap });
+    let now = Utc::now();
+    fx.send(Message::TaskCreated {
+        project_id: p,
+        task: TaskRecord {
+            id: task,
+            session: None,
+            status: Status::InProgress,
+            priority: Priority::Normal,
+            shape: None,
+            kind: None,
+            level: None,
+            parent: None,
+            references: Vec::new(),
+            prerequisites: Vec::new(),
+            attachments: Vec::new(),
+            complexity: None,
+            key: Some("T-41".to_string()),
+            link: None,
+            assigned_to: None,
+            labels: Vec::new(),
+            colour: None,
+            title: "Token check on every request".to_string(),
+            description: String::new(),
+            steps: Vec::new(),
+            comments: Vec::new(),
+            approve: false,
+            review_of: None,
+            worker: None,
+            auto_fails: 0,
+            mission: None,
+            created_at: now,
+            updated_at: now,
+        },
+    });
+    fx.send(Message::AgentTypes {
+        agent_types: vec![AgentTypeInfo {
+            id: "claude-code".to_string(),
+            label: "Claude Code".to_string(),
+            command: "claude".to_string(),
+            available: true,
+            chat: true,
+            acp: false,
+            modes: Vec::new(),
+            unattended_mode: None,
+            keeps_sessions: true,
+            quota: Default::default(),
+            shares_home: false,
+            steers: false,
+            device_login: false,
+        }],
+    });
+}
+
+fn agent_workspace_scenes(fx: &mut Fx, ws: ProjectId, tag: &str) {
+    let p = fx.project;
+    update(fx, |s, _, cx| s.switch_workspace(p, cx));
+    fx.mode(RailMode::AGENTS);
+    let img = fx.shot(&format!("{tag}-ws-agents"));
+    crop(&img, &format!("{tag}-ws-agents-sidebar"), 0, 0, 420, 500);
+
+    // The New agent form with the Workspace dropdown open.
+    update(fx, |s, window, cx| {
+        s.open_new_agent(Default::default(), window, cx);
+        s.set_new_agent_tab(NewAgentTab::Harness, window, cx);
+        s.pick_new_agent_target(
+            Target::Harness {
+                agent_type: "claude-code".to_string(),
+                account: None,
+            },
+            window,
+            cx,
+        );
+        s.toggle_new_agent_list(OpenList::Workspace, window, cx);
+    });
+    fx.shot(&format!("{tag}-ws-agent-row"));
+
+    // **New workspace…** chosen: the branch and base line.
+    update(fx, |s, window, cx| {
+        s.pick_new_agent_workspace(WorkspacePick::New, window, cx)
+    });
+    fx.shot(&format!("{tag}-ws-agent-new"));
+
+    // Start, refused: the branch is checked out in `feat-auth`.
+    let mut agent = None;
+    update(fx, |s, _, cx| agent = s.start_new_agent(cx));
+    fx.send(Message::WorkspaceError {
+        project_id: p,
+        agent_id: agent,
+        error: WorkspaceRefusal::CheckedOutIn {
+            branch: "kubiq/claude-code".to_string(),
+            workspace: "feat-auth".to_string(),
+            id: Some(ws),
+        },
+    });
+    fx.shot(&format!("{tag}-ws-agent-refused"));
+    update(fx, |s, _, cx| s.close_new_agent(cx));
+}
+
+fn workspace_rows(p: ProjectId, ws: ProjectId) -> Vec<WorkspaceRow> {
+    vec![
+        WorkspaceRow {
+            id: Some(p),
+            name: "kubiq".to_string(),
+            path: "/tmp/kubiq".to_string(),
+            branch: Some("main".to_string()),
+            head: "9f3a10c".to_string(),
+            main: true,
+            changes: Some(4),
+            ..Default::default()
+        },
+        WorkspaceRow {
+            id: Some(ws),
+            name: "feat-auth".to_string(),
+            path: "/tmp/kubiq.worktrees/feat-auth".to_string(),
+            branch: Some("feat/auth".to_string()),
+            head: "4c8b221".to_string(),
+            changes: Some(3),
+            base: Some("main".to_string()),
+            ahead_behind: Some((4, 1)),
+            kubiq_changed: true,
+            ..Default::default()
+        },
+        WorkspaceRow {
+            id: None,
+            name: "review".to_string(),
+            path: "/tmp/kubiq.worktrees/review".to_string(),
+            branch: Some("fix/terminal-refit".to_string()),
+            head: "1aa5c62".to_string(),
+            ..Default::default()
+        },
+    ]
+}
+
+/// The project's catalogue record with one linked workspace and its rows. Answers the
+/// workspace's id.
+fn seed_workspaces(fx: &mut Fx) -> ProjectId {
+    let p = fx.project;
+    let ws = ProjectId::generate();
+    let mut snap = snapshot();
+    snap.record.id = p;
+    snap.record.workspaces = vec![WorkspaceRecord {
+        id: ws,
+        name: "feat-auth".to_string(),
+        path: "/tmp/kubiq.worktrees/feat-auth".to_string(),
+        branch: Some("feat/auth".to_string()),
+        base: Some("main".to_string()),
+        origin: WorkspaceOrigin::Created,
+        binding: None,
+    }];
+    fx.send(Message::ProjectChanged { project: snap });
+    fx.send(Message::Workspaces {
+        project_id: p,
+        rows: workspace_rows(p, ws),
+    });
+    ws
+}
+
+/// The linked root's own tree and Git state, as its host would send them once it opens.
+fn seed_linked_root(fx: &mut Fx, ws: ProjectId) {
+    use EntryKind::{Dir, File};
+    fx.send(Message::ProjectTreeListing {
+        project_id: ws,
+        rel_path: String::new(),
+        listings: vec![listing(
+            "",
+            vec![
+                entry("", "crates", Dir),
+                entry("", "docs", Dir),
+                entry("", "Cargo.toml", File),
+                entry("", "README.md", File),
+            ],
+        )],
+    });
+    let mut over = overview("feat/auth");
+    over.upstream = None;
+    over.ahead = Some(4);
+    over.behind = Some(1);
+    over.remotes = vec![kubiq_proto::git::GitRemote {
+        name: "origin".into(),
+        url: "git@github.com:acme/kubiq.git".into(),
+        is_default: true,
+    }];
+    fx.send(Message::GitOverview {
+        project_id: ws,
+        repo: String::new(),
+        overview: Some(over),
+    });
+    fx.send(Message::GitRefs {
+        project_id: ws,
+        repo: String::new(),
+        refs: vec![
+            gref("main", GitRefKind::Local, false),
+            gref("feat/auth", GitRefKind::Local, true),
+            gref("origin/main", GitRefKind::Remote, false),
+        ],
+    });
+    fx.send(Message::GitLogPage {
+        project_id: ws,
+        repo: String::new(),
+        cursor: None,
+        commits: vec![
+            commit(
+                "77ab012",
+                "Check the token on every request",
+                Some("9f3a10c"),
+                vec!["feat/auth".into()],
+            ),
+            commit(
+                "9f3a10c",
+                "Refit the terminal on resize",
+                None,
+                vec!["main".into()],
+            ),
+        ],
+        next_cursor: None,
+    });
+    fx.send(Message::GitWorkingTree {
+        project_id: ws,
+        generation: 1,
+        entries: vec![gentry(
+            "crates/kubiq/src/auth.rs",
+            None,
+            Some(GitPathChange::Modified),
+        )],
+        rollups: Vec::new(),
+        repos: Vec::new(),
+        truncated: false,
+    });
+}
+
+fn update(
+    fx: &mut Fx,
+    f: impl FnOnce(&mut AppState, &mut gpui::Window, &mut gpui::Context<AppState>),
+) {
+    let state = fx.state.clone();
+    fx.cx
+        .update_window(fx.window, |_, window, cx| {
+            state.update(cx, |state, cx| f(state, window, cx))
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+}
+
+fn workspace_scenes(fx: &mut Fx, ws: ProjectId, tag: &str) {
+    let p = fx.project;
+    // Start every theme on the main workspace.
+    update(fx, |s, _, cx| s.switch_workspace(p, cx));
+    fx.mode(RailMode::IDE);
+
+    // The explorer header's dropdown, open.
+    update(fx, |s, _, cx| {
+        s.open_workspace_menu(p, (64., 110.), false, cx)
+    });
+    fx.send(Message::Workspaces {
+        project_id: p,
+        rows: workspace_rows(p, ws),
+    });
+    let img = fx.shot(&format!("{tag}-ws-menu"));
+    crop(&img, &format!("{tag}-ws-menu-crop"), 0, 0, 460, 320);
+    update(fx, |s, _, cx| s.close_menu(cx));
+
+    // The New workspace dialog, then the same with a `CheckedOutIn` refusal.
+    update(fx, |s, window, cx| s.open_new_workspace(p, window, cx));
+    fx.shot(&format!("{tag}-ws-new"));
+    update(fx, |s, window, cx| {
+        s.workspace_name_input
+            .update(cx, |input, cx| input.set_value("main", window, cx));
+        s.set_new_workspace_mode(kubiq::state::workspace::BranchMode::Detached, cx);
+        s.set_new_workspace_mode(kubiq::state::workspace::BranchMode::Existing, cx);
+        s.pick_new_workspace_branch("main".to_string(), cx);
+        s.create_workspace(cx);
+    });
+    fx.send(Message::WorkspaceError {
+        project_id: p,
+        agent_id: None,
+        error: WorkspaceRefusal::CheckedOutIn {
+            branch: "main".to_string(),
+            workspace: "kubiq".to_string(),
+            id: Some(p),
+        },
+    });
+    fx.shot(&format!("{tag}-ws-new-refused"));
+    update(fx, |s, _, cx| s.close_new_workspace(cx));
+
+    // The Remove dialog, with an `Uncommitted` refusal.
+    update(fx, |s, _, cx| s.open_remove_workspace(p, ws, cx));
+    fx.shot(&format!("{tag}-ws-remove"));
+    update(fx, |s, _, cx| s.remove_workspace(false, cx));
+    fx.send(Message::WorkspaceError {
+        project_id: p,
+        agent_id: None,
+        error: WorkspaceRefusal::Uncommitted(3),
+    });
+    fx.shot(&format!("{tag}-ws-remove-refused"));
+    update(fx, |s, _, cx| s.close_remove_workspace(cx));
+
+    // On the linked workspace: the IDE, the status bar, the rail badge and the Git screen.
+    update(fx, |s, _, cx| s.switch_workspace(ws, cx));
+    seed_linked_root(fx, ws);
+    fx.send(Message::Workspaces {
+        project_id: p,
+        rows: workspace_rows(p, ws),
+    });
+    fx.mode(RailMode::IDE);
+    let img = fx.shot(&format!("{tag}-ws-linked-ide"));
+    crop(&img, &format!("{tag}-ws-linked-header"), 0, 0, 460, 140);
+    crop(
+        &img,
+        &format!("{tag}-ws-status"),
+        W as u32 - 720,
+        H as u32 - 40,
+        720,
+        40,
+    );
+    crop(&img, &format!("{tag}-ws-rail"), 0, H as u32 - 200, 120, 200);
+    update(fx, |s, _, cx| {
+        s.open_workspace_menu(p, (W - 420., H - 30.), true, cx)
+    });
+    let img = fx.shot(&format!("{tag}-ws-status-menu"));
+    crop(
+        &img,
+        &format!("{tag}-ws-status-menu-crop"),
+        W as u32 - 760,
+        H as u32 - 300,
+        760,
+        300,
+    );
+    update(fx, |s, _, cx| s.close_menu(cx));
+    fx.mode(RailMode::GIT);
+    let img = fx.shot(&format!("{tag}-ws-git"));
+    crop(&img, &format!("{tag}-ws-git-top"), 0, 0, W as u32, 260);
 }

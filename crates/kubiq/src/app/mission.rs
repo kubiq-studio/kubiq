@@ -483,6 +483,11 @@ impl AppState {
     /// asked for when it is the tab on screen.
     fn aim_mission(&mut self, task_id: TaskId, cx: &mut Context<Self>) {
         self.workbench.guidance_mission = Some(task_id);
+        // The workspace chip and the Review hand-off read where the branch stands now.
+        self.refresh_bound_workspace(
+            kubiq_proto::workspace::WorkspaceBinding::Mission(task_id),
+            cx,
+        );
         let on_history = self
             .mission_view(cx)
             .is_some_and(|view| view.tab == MissionTab::History);
@@ -611,7 +616,11 @@ impl AppState {
         request: LaunchRequest,
         cx: &mut Context<Self>,
     ) {
-        let outcome = match self.compose_mission_launch(project_id, &request) {
+        // The message lands in the root this window shows (D250), which holds the state. The
+        // conversation starts in the root the host chose (D252): a linked workspace for a
+        // `PerMission` or `PerTask` mission, else the main workspace. The host hears the owner.
+        let owner = self.project_of(project_id, cx);
+        let outcome = match self.compose_mission_launch(project_id, owner, &request) {
             Ok(agent) => LaunchOutcome::Launched(agent),
             Err(reason) => LaunchOutcome::Failed(reason),
         };
@@ -622,7 +631,7 @@ impl AppState {
             self.settle_mission_plan(project_id, task_id, cx);
         }
         self.bus.send(Message::MissionLaunched {
-            project_id,
+            project_id: owner,
             task_id,
             id: request.id,
             outcome,
@@ -677,11 +686,17 @@ impl AppState {
     /// **Order is the contract's**: `StartConversation` first — the window mints the `AgentId` — then
     /// the assignment (parked until the `WorkAgent` exists), then `SetConversationPersistent`, then
     /// the prompt.
+    ///
+    /// `project_id` is the root that holds the window's state. `owner` is the id the host hears.
+    /// The conversation starts in `request.root` when the host chose a linked workspace, else in
+    /// `owner`.
     fn compose_mission_launch(
         &mut self,
         project_id: ProjectId,
+        owner: ProjectId,
         request: &LaunchRequest,
     ) -> Result<AgentId, String> {
+        let root = request.root.unwrap_or(owner);
         // A planner resumed after a restart: the same conversation, revived, if this window knows
         // it. One it has never heard of falls through to a fresh start.
         if let Some(agent) = request.resume {
@@ -694,13 +709,13 @@ impl AppState {
                     self.bus.send(Message::ReviveConversation {
                         source: agent,
                         agent_id: agent,
-                        project_id,
+                        project_id: root,
                         session_id: self.session,
-                        remote: self.drone_binding(project_id),
+                        remote: self.drone_binding(owner),
                     });
                 }
                 self.bus.send(Message::AssignAgent {
-                    project_id,
+                    project_id: owner,
                     agent_id: agent,
                     task_id: Some(request.task),
                 });
@@ -716,7 +731,7 @@ impl AppState {
             }
         }
 
-        let definitions = self.workbench.settings.definitions_in(Some(project_id));
+        let definitions = self.workbench.settings.definitions_in(Some(owner));
         let definition = match request.definition.as_deref() {
             Some(id) => definitions.iter().find(|definition| definition.id == id),
             None => default_definition(&definitions, request.role),
@@ -730,7 +745,7 @@ impl AppState {
         let agent_id = AgentId::generate();
         self.bus.send(Message::StartConversation {
             agent_id,
-            project_id,
+            project_id: root,
             session_id: self.session,
             rel_path: None,
             agent_type: definition.agent_type.clone(),
@@ -745,15 +760,16 @@ impl AppState {
             policies: definition.policies.clone(),
             // Bound to the drone serving the project, when one does — the harness runs here and
             // the folder is on the far machine (`R7`).
-            remote: self.drone_binding(project_id),
+            remote: self.drone_binding(owner),
             // The host's launch, not an agent's: nothing spawned this one.
             spawned_by: None,
+            workspace: None,
         });
         // An assignment needs a `WorkAgent`, which exists only once the host has handled the
         // start — parked, and sent from the `ConversationStarted` arm.
         self.workbench
             .agent_assignments
-            .insert(agent_id, (project_id, request.task));
+            .insert(agent_id, (owner, request.task));
         if request.persistent {
             self.bus.send(Message::SetConversationPersistent {
                 agent_id,

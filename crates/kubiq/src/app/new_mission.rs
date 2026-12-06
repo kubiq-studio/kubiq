@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::state::new_mission::{NewMissionForm, PlanSource};
-use kubiq_proto::mission::Driver;
+use kubiq_proto::mission::{Driver, MissionWorkspace};
 
 /// The most a *Parallel* stepper offers.
 const MAX_PARALLEL: usize = 12;
@@ -15,7 +15,10 @@ const MAX_PARALLEL: usize = 12;
 impl AppState {
     /// Raise the dialog, titled with the project's own word for a mission.
     pub fn open_new_mission(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.workbench.new_mission = Some(NewMissionForm::new());
+        let offered = self
+            .project(cx)
+            .is_some_and(|root| self.workspaces_available(root, cx));
+        self.workbench.new_mission = Some(NewMissionForm::for_project(offered));
         let title = self.new_mission_title_input.clone();
         title.update(cx, |state, cx| state.set_value("", window, cx));
         let description = self.new_mission_description_input.clone();
@@ -128,13 +131,29 @@ impl AppState {
         cx.notify();
     }
 
-    /// Nudge *Parallel* by one, within one and [`MAX_PARALLEL`].
+    /// Nudge *Parallel* by one, within one and [`MAX_PARALLEL`]. Back at one worker, a workspace
+    /// per task gives way to one workspace for the mission.
     pub fn nudge_new_mission_parallel(&mut self, up: bool, cx: &mut Context<Self>) {
         if let Some(form) = self.workbench.new_mission.as_mut() {
             form.parallel = match up {
                 true => (form.parallel + 1).min(MAX_PARALLEL),
                 false => form.parallel.saturating_sub(1).max(1),
             };
+            form.workspace = form.effective_workspace();
+        }
+        cx.notify();
+    }
+
+    /// *Workspace* (D252). One workspace per task is refused while one worker runs at a time.
+    pub fn set_new_mission_workspace(
+        &mut self,
+        workspace: MissionWorkspace,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(form) = self.workbench.new_mission.as_mut()
+            && (workspace != MissionWorkspace::PerTask || form.per_task_allowed())
+        {
+            form.workspace = workspace;
         }
         cx.notify();
     }

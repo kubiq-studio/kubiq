@@ -569,9 +569,20 @@ fn project_badges(app: &AppState, window: &Window, cx: &mut Context<AppState>) -
         .map(|(id, face)| {
             let initial = face.initials;
             let tint = face.tint;
-            let tooltip = face.name;
+            // A linked workspace wears a small branch mark, and says its branch (D254).
+            let branch = app
+                .is_workspace(id, cx)
+                .then(|| app.held_project(id).and_then(|open| open.git.as_ref()))
+                .flatten()
+                .map(|git| crate::state::git::head_label(&git.head));
+            let linked = app.is_workspace(id, cx);
+            let tooltip: gpui::SharedString = match &branch {
+                Some(branch) => format!("{} \u{b7} {branch}", face.name).into(),
+                None => face.name,
+            };
             let selected = Some(id) == active;
             div()
+                .relative()
                 .id(ElementId::Name(format!("rail-project-{id}").into()))
                 // The window's own project is the full square, edge to edge; the rest are the
                 // same square drawn as a thick ring, inset so the two never read as one block.
@@ -594,6 +605,20 @@ fn project_badges(app: &AppState, window: &Window, cx: &mut Context<AppState>) -
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .cursor_pointer()
                 .child(initial)
+                .when(linked, |this| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .right(px(-1.))
+                            .bottom(px(-1.))
+                            .size(px(12.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(theme::pane_bg())
+                            .child(crate::ui::workspace::branch_mark(tint)),
+                    )
+                })
                 .tooltip(move |window, cx| {
                     gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
                 })

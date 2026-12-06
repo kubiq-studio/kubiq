@@ -47,6 +47,10 @@
 //!   through [`crate::db::agent::AgentDb`] and answering in TOON — each call on a thread of its own,
 //!   at most eight at once, like the other threaded calls (`D202`)
 //!
+//! - `workspaces`: `project-info`'s `list_workspaces` and `create_workspace` (D252), answered by a
+//!   round trip to the run loop on a thread of their own; `create_workspace` only for a definition
+//!   that grants `may_create_workspace`
+//!
 //! - `browser`: the `kubiq-browser` server, driving the project's internal browser tabs: each call
 //!   says [`kubiq_proto::messages::Message::BrowserCommand`], parks on [`crate::browser::Commands`]
 //!   on a thread of its own, and returns what the window replied — or a timeout
@@ -84,6 +88,7 @@ pub mod sign_in;
 pub mod sql;
 mod tasks;
 mod tools;
+pub mod workspaces;
 
 use std::sync::Arc;
 
@@ -106,6 +111,7 @@ pub use remote::RemoteCalls;
 pub use notebook::reach as notebook_reach;
 pub use runbook::reach as runbook_reach;
 pub use server::{Serving, start};
+pub use workspaces::{WorkspaceAsk, reach as workspaces_reach};
 
 /// How the task tools reach the board, and how they tell every window what they changed.
 ///

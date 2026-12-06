@@ -248,6 +248,7 @@ fn skills_default_to_empty_on_records_written_before_they_existed() {
     assert!(picks.skills.is_empty());
 
     let definition = AgentDefinition {
+        may_create_workspace: false,
         id: "a".to_string(),
         agent_type: "claude-code".to_string(),
         account: None,

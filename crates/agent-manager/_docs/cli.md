@@ -69,7 +69,7 @@ dir. An API-key, auth-token or helper account applies to any run.
 | `--prompt <text>`        | Seed an initial prompt for the first harness message.               |
 | `--io <mode>`            | I/O mode: `passthrough` (default) or `structured` (alias `jsonl`).  |
 | `--output <mode>`        | `--io structured` event projection: `events` (default), `acp`, or `agui` (alias `ag-ui`). |
-| `--isolate[=profile]`    | Confine the run under an isol8 sandbox policy. Bare `--isolate` adds no named layer beyond the built-in defaults; `--isolate=<name>` layers a named profile on top. Refused together with `--io structured`. *(2)* |
+| `--isolate[=profile]`    | Confine the run under an isol8 sandbox policy. Bare `--isolate` adds no named layer beyond the built-in defaults; `--isolate=<name>` layers a named profile on top. In a linked git worktree the run also gets that worktree's git data, so it can commit. Refused together with `--io structured`. *(2)* |
 | `--no-isolate`           | Opt out of isolation, even when a settings file, a resolved profile, or `[isolate] enabled` would otherwise turn it on. `conflicts_with` `--isolate`. |
 | `--resume <id>`          | Resume a prior run by its *harness-native* session id (see below).  |
 | `--mcp-as-skill a,b`     | Expose these already-injected catalog mcp ids as a latent skill pointer for this run (see [`mcp-as-skill.md`](./mcp-as-skill.md)). |
@@ -90,6 +90,19 @@ second binary ships. isol8's Windows backend adds no console-creation flag of
 its own, so that child simply attaches to whichever console the re-invoked
 process runs in, ConPTY included. On Linux isol8's backend forks once and
 applies Landlock in the child, which inherits the re-invoked process's pty.
+
+A confined run in a linked git worktree can commit. `isolate::plan` finds the
+worktree from the run's `cwd` with plain file reads: the `.git` file, then
+`commondir`, then a back-link that must name the `cwd`, then an admin dir
+directly under `<common>/worktrees/`. The common dir's `objects/`, `refs/` and
+`logs/` must not be symlinks and must resolve inside the common dir, so a forged
+common dir cannot link them to another folder. It grants the admin dir and the common
+dir's `objects/`, `refs/` and `logs/` read-write, and the common dir read-only.
+It never grants `hooks/`, `config` or the common dir itself for writing, so a
+run cannot plant code that runs outside the sandbox. A failed check grants
+nothing and logs one warning. `--print-config` lists the grants. No flag turns
+this off. `isolate::linked_worktree` is public for embedders. Submodules and
+`GIT_DIR` are not covered.
 
 Anything `am` doesn't recognize after `--` is the harness's own CLI (e.g.
 `am claude -- --model opus -p`). This keeps `am` from having to mirror every

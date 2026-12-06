@@ -82,6 +82,7 @@ pub mod tunnels;
 pub mod viewer;
 pub mod web_view;
 pub mod work;
+pub mod workspace;
 
 use gpui::{App, ClickEvent, Context, ElementId, Entity, SharedString, Window};
 

@@ -5,9 +5,9 @@ kind: tech
 status: current
 summary: How the host reads a project's repositories and how the Git screen writes them — cloning, upward discovery and scope, the bounded downward walk that finds the repositories inside a project and merges them into one map, the git worker's two queues and its per-project caches, the three shapes it answers with, the commit-graph lane engine, the refresh discipline that narrows the staleness window, and the ceilings and assumptions the model rests on.
 read_when: you are extending version control, adding a write, touching how a clone runs, working on a project that holds more than one repository, or wondering why the commit graph's lane engine is hand-rolled rather than a dependency
-updated: 2026-09-29
+updated: 2026-12-06
 verified: 2026-09-29
-code_anchors: [crates/kubiq-proto/src/git.rs, crates/kubiq-host/src/git/mod.rs, crates/kubiq-host/src/git/observe.rs, crates/kubiq-host/src/git/write.rs, crates/kubiq-host/src/git/nested.rs, crates/kubiq-host/src/files/ignored.rs, crates/kubiq-host/src/git/history.rs, crates/kubiq-host/src/git/graph.rs, crates/kubiq-host/src/files/diff.rs, crates/kubiq-host/src/watch/mod.rs, crates/kubiq/src/state/git.rs, crates/kubiq/src/app/git.rs, crates/kubiq-host/src/repos/mod.rs, crates/kubiq-host/src/repos/clone.rs, crates/kubiq-host/src/repos/list.rs]
+code_anchors: [crates/kubiq-proto/src/git.rs, crates/kubiq-host/src/git/mod.rs, crates/kubiq-host/src/git/observe.rs, crates/kubiq-host/src/git/write.rs, crates/kubiq-host/src/git/worktree.rs, crates/kubiq-host/src/git/nested.rs, crates/kubiq-host/src/files/ignored.rs, crates/kubiq-host/src/git/history.rs, crates/kubiq-host/src/git/graph.rs, crates/kubiq-host/src/files/diff.rs, crates/kubiq-host/src/watch/mod.rs, crates/kubiq/src/state/git.rs, crates/kubiq/src/app/git.rs, crates/kubiq-host/src/repos/mod.rs, crates/kubiq-host/src/repos/clone.rs, crates/kubiq-host/src/repos/list.rs]
 depends_on: [tech-architecture, tech-transport, tech-decisions, feat-workbench]
 review_cycle: monthly
 ---
@@ -186,6 +186,31 @@ folder back over a channel the coordinator drains in `register_clones()` beside
 `repos/` touches this worker's repository cache — a clone opens no cached handle, which is why
 the git worker's un-mutexed cache is untouched by it (`D122`).
 
+**Linked worktrees run on this worker too** (`git/worktree.rs`, `D253`). A
+`Request::Workspace` carries what it needs: the owner's folder, its workspace records and the live
+count of each root. It touches no cached handle. It lists, creates, adopts, removes and prunes
+through `git2`, with no `git` subprocess and no force flag. A listing and a prune answer the
+windows from this thread. A create, an adopt and a remove change the catalogue, so their outcome
+goes back over a channel the coordinator drains in `collect_workspaces()`, and a voice `Ping` wakes
+the run loop. A new worktree goes beside the repository, at
+`<repo-parent>/<repo-name>.worktrees/<slug(branch)>` (`D251`). A folder there that is not empty is
+refused.
+
+**A branch is checked out in one worktree at a time (`D251`).** `worktree::holder_of()` reads each
+worktree's `HEAD` file, the main one included. A create on a held branch is refused with
+`CheckedOutIn`. The Git screen's `Checkout` runs the same check before `checkout_tree`, so a
+refusal leaves the files as they were.
+
+**A remove keeps the folder when it is not sure (`D251`).** `worktree::remove()` reads the
+worktree's status before it deletes anything. Changes refuse with `Uncommitted`. A status it
+cannot read refuses with `Git`, unless the asker chose to discard changes. The branch to delete
+is the live one in the worktree's admin `HEAD`, read before the folder goes. The branch recorded
+at create is used only when git does not list the worktree. A detached worktree deletes no
+branch. The coordinator refuses a remove while a pane or a conversation runs in the root. From
+the moment it queues the job until `collect_workspaces()` drains the outcome, it keeps the root
+in `removing`. A `SpawnWorkspace` or a `StartConversation` into that root is refused in that
+window.
+
 Three pieces of state live on the worker:
 
 | State | What it holds | Dropped by |
@@ -308,8 +333,11 @@ notification; the interface turns that into a full refresh. It finds the `.git` 
 **anywhere** in the project, so a nested clone's `sub/.git/HEAD` and a submodule's real git
 directory at `.git/modules/<name>/HEAD` both raise it, and nothing under any `.git` ever reaches
 `changed` as a file path. The flag stays a `bool`: a plumbing move anywhere asks for one full
-refresh, which is the right coarseness when the answer is one merged map. The repository *above*
-the project keeps its `.git` outside the watched root and is still undetected (`G125`). A pane
+refresh, which is the right coarseness when the answer is one merged map. A linked worktree keeps
+its `HEAD` and index in an admin dir under the common git directory, outside its folder. Its watch
+adds a non-recursive watch on that admin dir and a recursive one on the common dir's `refs/`, so a
+commit there raises the flag too (`D253`). The repository *above* the project keeps its `.git` outside
+the watched root and is still undetected (`G125`). A pane
 exiting is the coarser version of
 the same idea — a harness that has finished is a harness that has finished writing.
 
@@ -376,8 +404,9 @@ they change a shape rather than fill a hole.
    Fetch, pull and push over https use git's credential helper, not a connector (`G145`); over ssh
    they use the ssh agent and the default identity files (`D123`).
 6. **What is left of `G125`.** The working-tree map is done: repositories below the project are
-   found, walked and merged (`D99`). What is open is a linked worktree read as if it were the only
-   repository, and the repository *above* the project whose `.git` sits outside the watched root.
+   found, walked and merged (`D99`). A linked worktree is a workspace of its project, and its
+   admin dir is watched (§6). What is open is the repository *above* the project, whose `.git`
+   sits outside the watched root.
    The Git screen's refs, history, changes and commit box are one selected repository's, chosen
    from its Repositories section, and a write goes to that repository.
 7. **Joining an agent's turn to the commit it produced (`G134`).** The most interesting thing Kubiq

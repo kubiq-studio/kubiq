@@ -7,7 +7,7 @@ summary: The window's shell — the activity rail and the ten modes it selects b
 read_when: you are changing the window layout, the rail, the dock, where a panel may sit or when it is drawn, the titlebar, the navigator, the project picker, cloning a project, project or application settings, the Tools dialog, remote hosts, the file picker, vim mode, or the status bar
 updated: 2026-12-06
 verified: 2026-11-10
-code_anchors: [crates/kubiq/src/ui/trust.rs, crates/kubiq/src/app/browser.rs, crates/kubiq/src/state/browser.rs, crates/kubiq/src/ui/browser.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/onboarding.rs, crates/kubiq/src/state/onboarding.rs, crates/kubiq/src/ui/search.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/state/mod.rs, crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/windows.rs, crates/kubiq/src/state/when.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/tests/prefs.rs, crates/kubiq-host/src/projects.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/tab_menu.rs, crates/kubiq/src/ui/menus.rs, crates/kubiq/src/ext/menu.rs, crates/kubiq/src/ui/overflow_menu.rs, crates/kubiq/src/ui/new_project_menu.rs, crates/kubiq/src/ui/run_tool_menu.rs, crates/kubiq/src/ui/hidden_agents_menu.rs, crates/kubiq/tests/new_project.rs, crates/kubiq/tests/dock.rs, crates/kubiq/tests/mode_restore.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/ui/logs.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq/src/ui/rail.rs, crates/kubiq/src/ext/rail.rs, crates/kubiq/tests/rail_container.rs, crates/kubiq/src/ui/project_face.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/src/ui/project_menu.rs, crates/kubiq/src/ui/all_projects.rs, crates/kubiq/src/ui/empty.rs, crates/kubiq/src/ui/status_bar.rs, crates/kubiq/src/state/updates.rs, crates/kubiq/src/app/updates.rs, crates/kubiq/src/ui/size.rs, crates/kubiq/src/app/size.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ext/settings.rs, crates/kubiq/src/ui/sink/ext_demo.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/app/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/tests/settings.rs, crates/kubiq/tests/settings_container.rs, crates/kubiq/src/state/catalog.rs, crates/kubiq/src/app/catalog.rs, crates/kubiq/src/ui/catalog.rs, crates/kubiq/tests/catalog.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq-host/src/cli_shortcut.rs, crates/kubiq-host/src/shell_integration.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/tests/file_picker.rs, crates/kubiq/src/state/vim/mod.rs, crates/kubiq/src/state/vim/step.rs, crates/kubiq/src/state/vim/motion.rs, crates/kubiq/src/state/vim/object.rs, crates/kubiq/src/state/vim/search.rs, crates/kubiq/src/app/vim.rs, crates/kubiq/tests/vim.rs, crates/kubiq/src/state/nav.rs, crates/kubiq/src/state/nav/text.rs, crates/kubiq/src/state/navigator.rs, crates/kubiq/src/app/nav.rs, crates/kubiq/src/ui/navigator.rs, crates/kubiq/tests/nav.rs, crates/kubiq/tests/nav_text.rs, crates/kubiq/tests/bookmarks.rs, crates/kubiq/tests/navigator.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/clone.rs, crates/kubiq/src/app/clone.rs, crates/kubiq/src/ui/clone.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-host/src/repos/mod.rs, crates/kubiq-host/src/repos/list.rs, crates/kubiq-host/src/repos/clone.rs, crates/kubiq/src/state/remote.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq/src/app/ssh_connect.rs, crates/kubiq/src/app/unix_connect.rs, crates/kubiq/src/ui/remote_connect.rs, crates/kubiq/src/app/host_browse.rs, crates/kubiq/src/app/hosts.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/state/run_picker.rs, crates/kubiq/src/state/about.rs, crates/kubiq/src/app/about.rs, crates/kubiq/src/ui/about.rs, crates/kubiq/src/state/devtools.rs, crates/kubiq/src/app/devtools.rs, crates/kubiq/src/ui/devtools.rs, crates/kubiq/src/devtools/mod.rs, crates/kubiq/src/devtools/codec.rs, crates/kubiq/src/devtools/detect.rs, crates/kubiq/src/devtools/diff.rs, crates/kubiq/src/devtools/hash.rs, crates/kubiq/src/devtools/jwt.rs, crates/kubiq/src/devtools/lorem.rs, crates/kubiq/src/devtools/time.rs, crates/kubiq/src/devtools/uuids.rs, crates/kubiq/src/app/policy.rs, crates/kubiq/src/state/policy.rs, crates/kubiq/src/ui/policy.rs]
+code_anchors: [crates/kubiq/src/state/workspace.rs, crates/kubiq/src/app/workspace.rs, crates/kubiq/src/ui/workspace.rs, crates/kubiq/tests/workspaces.rs, crates/kubiq/src/ui/trust.rs, crates/kubiq/src/app/browser.rs, crates/kubiq/src/state/browser.rs, crates/kubiq/src/ui/browser.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/onboarding.rs, crates/kubiq/src/state/onboarding.rs, crates/kubiq/src/ui/search.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/state/mod.rs, crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/windows.rs, crates/kubiq/src/state/when.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/tests/prefs.rs, crates/kubiq-host/src/projects.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/tab_menu.rs, crates/kubiq/src/ui/menus.rs, crates/kubiq/src/ext/menu.rs, crates/kubiq/src/ui/overflow_menu.rs, crates/kubiq/src/ui/new_project_menu.rs, crates/kubiq/src/ui/run_tool_menu.rs, crates/kubiq/src/ui/hidden_agents_menu.rs, crates/kubiq/tests/new_project.rs, crates/kubiq/tests/dock.rs, crates/kubiq/tests/mode_restore.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/ui/logs.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq/src/ui/rail.rs, crates/kubiq/src/ext/rail.rs, crates/kubiq/tests/rail_container.rs, crates/kubiq/src/ui/project_face.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/src/ui/project_menu.rs, crates/kubiq/src/ui/all_projects.rs, crates/kubiq/src/ui/empty.rs, crates/kubiq/src/ui/status_bar.rs, crates/kubiq/src/state/updates.rs, crates/kubiq/src/app/updates.rs, crates/kubiq/src/ui/size.rs, crates/kubiq/src/app/size.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ext/settings.rs, crates/kubiq/src/ui/sink/ext_demo.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/app/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/tests/settings.rs, crates/kubiq/tests/settings_container.rs, crates/kubiq/src/state/catalog.rs, crates/kubiq/src/app/catalog.rs, crates/kubiq/src/ui/catalog.rs, crates/kubiq/tests/catalog.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq-host/src/cli_shortcut.rs, crates/kubiq-host/src/shell_integration.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/tests/file_picker.rs, crates/kubiq/src/state/vim/mod.rs, crates/kubiq/src/state/vim/step.rs, crates/kubiq/src/state/vim/motion.rs, crates/kubiq/src/state/vim/object.rs, crates/kubiq/src/state/vim/search.rs, crates/kubiq/src/app/vim.rs, crates/kubiq/tests/vim.rs, crates/kubiq/src/state/nav.rs, crates/kubiq/src/state/nav/text.rs, crates/kubiq/src/state/navigator.rs, crates/kubiq/src/app/nav.rs, crates/kubiq/src/ui/navigator.rs, crates/kubiq/tests/nav.rs, crates/kubiq/tests/nav_text.rs, crates/kubiq/tests/bookmarks.rs, crates/kubiq/tests/navigator.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/clone.rs, crates/kubiq/src/app/clone.rs, crates/kubiq/src/ui/clone.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-host/src/repos/mod.rs, crates/kubiq-host/src/repos/list.rs, crates/kubiq-host/src/repos/clone.rs, crates/kubiq/src/state/remote.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq/src/app/ssh_connect.rs, crates/kubiq/src/app/unix_connect.rs, crates/kubiq/src/ui/remote_connect.rs, crates/kubiq/src/app/host_browse.rs, crates/kubiq/src/app/hosts.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/state/run_picker.rs, crates/kubiq/src/state/about.rs, crates/kubiq/src/app/about.rs, crates/kubiq/src/ui/about.rs, crates/kubiq/src/state/devtools.rs, crates/kubiq/src/app/devtools.rs, crates/kubiq/src/ui/devtools.rs, crates/kubiq/src/devtools/mod.rs, crates/kubiq/src/devtools/codec.rs, crates/kubiq/src/devtools/detect.rs, crates/kubiq/src/devtools/diff.rs, crates/kubiq/src/devtools/hash.rs, crates/kubiq/src/devtools/jwt.rs, crates/kubiq/src/devtools/lorem.rs, crates/kubiq/src/devtools/time.rs, crates/kubiq/src/devtools/uuids.rs, crates/kubiq/src/app/policy.rs, crates/kubiq/src/state/policy.rs, crates/kubiq/src/ui/policy.rs]
 depends_on: [tech-ui]
 review_cycle: monthly
 ---
@@ -358,6 +358,59 @@ or when a buffer is unsaved, in the same modal the window's own close raises. An
 is stopped rather than deleted: a conversation the user marked to keep comes back, and the window's
 own close is what retires the rest. What the project *remembers* is written down first, so reopening
 it brings its files back.
+
+**A project shows one workspace at a time, and the workspace menu switches it.** A workspace is a
+folder plus a branch (glossary). The main workspace is the project folder. A linked workspace is a
+git worktree with a root id of its own, and the window opens it as a project of its own behind the
+same entry. The registry keeps a root snapshot for each linked workspace: `project(id)` answers a
+root id, while `all()` and the pickers list owners only. A switch replaces the entry in place, opens
+the new root if the window does not hold it, and keeps the root it left open in the background, so
+its terminals and agents keep running. A switch asks the root's data lists again. Data-family
+messages arrive with the owner's id, and the window reroutes them to the shown root. A
+`ConversationStarted` lands in the shown root too, whichever root the agent runs in. A
+`MissionLaunch` lands in the shown root for its state. The window starts the agent in
+`LaunchRequest::root` when the host names a linked workspace there, else in the main workspace (`D252`),
+and answers `MissionLaunched` with the owner's id. One component
+draws the workspace menu, and three triggers open it: the explorer header (the `Explorer` label
+becomes the branch and a chevron, and a folder that is not a git repository keeps the label), the
+status bar's branch item, and the titlebar project menu (the workspaces listed under the project
+row). The menu lists main, then the linked workspaces with their binding shown faint, then *Not
+opened* worktrees git lists that are not workspaces (a click adopts one), then New workspace… and
+Prune. A linked row offers Forget and Remove…. A missing folder shows as `folder missing`. The window
+sends `ListWorkspaces` when the menu opens and when a project opens.
+
+**New workspace… is one dialog with three modes.** New takes a branch name and a base, and the base
+defaults to main's branch. Existing takes a local branch from the list, or a name in a text field.
+Detached takes a commit. The dialog notes where the folder goes (beside the repository, in
+`<folder>.worktrees/`) and that git checkout hooks and submodules are not run. A refusal shows inline.
+When the branch is checked out in another workspace, the dialog offers a new branch from its tip
+(`<branch>-<n>`), a detached checkout at its tip, and a switch to the workspace that holds it. On
+`WorkspaceCreated` the dialog closes and the window switches to the new root.
+
+**Remove… asks before it deletes a linked workspace.** The dialog shows the branch, the count of
+changes and ahead/behind against the base. "Delete branch if merged into <base>" is a checkbox, and
+a force checkbox shows when the branch is not merged. An adopted worktree is noted. With uncommitted
+changes the button reads "Discard changes and remove". Live agents are a refusal shown inline. On
+`WorkspaceRemoved` the window goes back to main and drops the root.
+
+**A linked workspace wears a branch mark.** The rail badge of a project showing a linked workspace
+carries a branch mark, and its tooltip reads `project · branch`. The status bar branch item carries
+the same mark.
+
+**A task or a mission finds its workspace through the catalogue.** The binding is on the
+`WorkspaceRecord` (`WorkspaceBinding::Task` or `Mission`), never on the task.
+`AppState::bound_workspace` reads it, and `AppState::bound_branch` prints its branch from the host's
+last `Workspaces` row. A task's **Create workspace** sends `CreateWorkspace` with a new branch
+`kubiq/<key-or-short-id>-<slug(title)>` (`state::workspace::task_branch`) and `binding:
+Some(Task(id))`. The window switches to the workspace on `WorkspaceCreated`, as for the dialog. A
+refusal is kept on `AppState::task_workspace` and shown in the task detail. **Open workspace**
+switches to the bound workspace. The window asks `ListWorkspaces` again when a task with a bound
+workspace is selected and when a mission with one is aimed at, so the hand-off row is fresh.
+
+**The hand-off row is one component** (`ui::workspace::handoff`). The Git screen, the task detail
+and the mission panel draw it. It reads `<branch> · N ahead, M behind <base> · clean|K changes`,
+offers Push, Open pull request, Copy branch name and Open in main, and warns when the branch
+changed `.kubiq/`. A narrow panel puts the actions on lines under the branch line.
 
 **The project picker is a small manager, not a list of values.** It searches on name and path, and
 divides into three groups, top to bottom: **open in this window**, **open in another window** with
@@ -1584,6 +1637,11 @@ planner and worker pickers list every definition. Ticking it writes `AgentDefini
 opened agent definition so a save never silently clears a flag already set. `None` and untucked both read as
 "not an assistant" to every filter over the field — the distinction exists only so an agent definition
 extending one that is ticked can un-mention it.
+
+**A `May create workspaces` checkbox sits under it** (`D252`). Ticking it writes
+`AgentDefinition::may_create_workspace`. A run of the definition may then create a linked workspace
+through the `project-info` MCP server. The hint says so in one line. The flag is read forward from
+the opened definition, so a save never clears it.
 
 **A `Tags` block and a `Disabled` checkbox sit under it, and they are the record's own answers.**
 The block draws the standard tags (`coordinator`, `planner`, `worker`) as toggle pills, any custom

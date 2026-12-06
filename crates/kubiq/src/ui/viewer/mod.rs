@@ -304,19 +304,8 @@ fn body(
                     .flex_1()
                     .min_w(px(0.))
                     .min_h(px(0.))
-                    .child(
-                        div()
-                            .px_3()
-                            .py_1()
-                            .child(mono(reason, colour)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_h(px(0.))
-                            .child(inner),
-                    )
+                    .child(div().px_3().py_1().child(mono(reason, colour)))
+                    .child(div().flex().flex_1().min_h(px(0.)).child(inner))
                     .into_any_element(),
                 None => inner,
             }
