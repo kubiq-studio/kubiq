@@ -43,6 +43,17 @@ pub const MAX_BYTES: usize = 512 * 1024;
 /// list nobody scrolls, and building the elements for it costs a frame.
 pub const MAX_DEFS: usize = 2000;
 
+/// The largest buffer the project tier parses: [`symbols`], [`supertypes`] and [`classify`]. The
+/// host's own indexable limit, so every file the index keeps also contributes its symbols. These
+/// run on the host's worker threads, never on the window's, so the outline's [`MAX_BYTES`] does
+/// not apply.
+pub const PROJECT_MAX_BYTES: usize = 1 << 20;
+
+/// The most definitions one file contributes to a project's symbol table. Far above
+/// [`MAX_DEFS`]: nobody scrolls the table, and a definition left out of it cannot be jumped to.
+/// Counted after duplicates are removed, in reading order.
+pub const PROJECT_MAX_DEFS: usize = 50_000;
+
 /// What a definition is, as far as a list of them goes. Taken from the capture name's suffix after
 /// `definition.`, which is the only vocabulary the grammars agree on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -291,16 +302,23 @@ fn parse(language: &Language, text: &str) -> Option<Tree> {
 
 /// The tags query's definitions in one tree, in match order, before nesting.
 ///
-/// With `only`, just the definitions with that name, and no [`MAX_DEFS`] cap: the same-file
-/// fallback looks for one name, and a definition past the outline's cap is still a definition.
-fn tagged(query: &Query, root: Node, text: &str, only: Option<&str>) -> Vec<Raw> {
+/// With `only`, just the definitions with that name. `cap` stops the walk after that many matches,
+/// in match order; `None` takes them all. The same-file fallback looks for one name with no cap:
+/// a definition past the outline's cap is still a definition.
+fn tagged(
+    query: &Query,
+    root: Node,
+    text: &str,
+    only: Option<&str>,
+    cap: Option<usize>,
+) -> Vec<Raw> {
     let names = query.capture_names();
     let bytes = text.as_bytes();
     let mut raws: Vec<Raw> = Vec::new();
     let mut cursor = QueryCursor::new();
     let mut matches = cursor.matches(query, root, bytes);
     while let Some(m) = matches.next() {
-        if only.is_none() && raws.len() >= MAX_DEFS {
+        if cap.is_some_and(|cap| raws.len() >= cap) {
             break;
         }
         // A tags pattern captures the whole definition and, inside it, the identifier. Both have to
@@ -366,7 +384,20 @@ pub fn extract(text: &str, ext: &str) -> Vec<Def> {
 
 /// [`extract`] before the byte ranges are dropped: sorted, without duplicates, nested.
 fn nested(text: &str, ext: &str) -> Vec<Raw> {
-    if text.len() > MAX_BYTES {
+    nested_within(text, ext, MAX_BYTES, Some(MAX_DEFS), MAX_DEFS)
+}
+
+/// [`nested`] under explicit limits. `max_bytes` refuses a larger buffer. `match_cap` stops the
+/// query early, in match order — the outline's cheap bound. `keep` is applied after the sort and
+/// the dedup, so it keeps the first definitions in reading order and never counts one twice.
+fn nested_within(
+    text: &str,
+    ext: &str,
+    max_bytes: usize,
+    match_cap: Option<usize>,
+    keep: usize,
+) -> Vec<Raw> {
+    if text.len() > max_bytes {
         return Vec::new();
     }
     let Some((id, language, source)) = language_of(&ext.to_ascii_lowercase()) else {
@@ -378,7 +409,7 @@ fn nested(text: &str, ext: &str) -> Vec<Raw> {
     let Some(tree) = parse(&language, text) else {
         return Vec::new();
     };
-    let mut raws = tagged(query, tree.root_node(), text, None);
+    let mut raws = tagged(query, tree.root_node(), text, None, match_cap);
 
     // The query walks the tree, not the file, so matches arrive in pattern order rather than
     // reading order. Outer before inner on a shared start, so a parent always precedes its children.
@@ -390,6 +421,7 @@ fn nested(text: &str, ext: &str) -> Vec<Raw> {
     // one. Two definitions with one name on one line are two things, and stay two rows.
     let mut seen = HashSet::new();
     raws.retain(|raw| seen.insert(raw.name.clone()));
+    raws.truncate(keep);
 
     // Nesting last, so every `parent` index is into the final list.
     let mut stack: Vec<usize> = Vec::new();
@@ -914,7 +946,7 @@ fn same_name(
     text: &str,
     name: &str,
 ) -> Option<(Vec<Range<usize>>, Vec<Occurrence>)> {
-    let mut definitions: Vec<Range<usize>> = tagged(tags, root, text, Some(name))
+    let mut definitions: Vec<Range<usize>> = tagged(tags, root, text, Some(name), None)
         .into_iter()
         .map(|raw| raw.name)
         .collect();

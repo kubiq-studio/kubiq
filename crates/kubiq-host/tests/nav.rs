@@ -123,8 +123,10 @@ fn definitions(
                 pane_id,
                 nav_id,
                 candidates,
+                partial,
             } => {
                 assert_eq!((pane_id, nav_id), (job.pane_id, job.nav_id));
+                assert!(!partial);
                 answers.push(places(&candidates));
             }
             other => panic!("expected DefinitionsFound, got {other:?}"),
@@ -276,6 +278,7 @@ fn references_are_classified_and_text_is_dropped_unless_asked() {
         &call.line_text[call.col as usize..call.col as usize + 4],
         "bark"
     );
+    assert_eq!(call.mark, (call.col, call.col + 4));
 
     let (all, _) = references(dir.path(), "bark", true);
     let text: Vec<_> = all
@@ -320,4 +323,188 @@ fn a_cancelled_references_search_still_finishes() {
         Message::ReferencesFinished { truncated, .. } => assert!(!truncated),
         other => panic!("expected ReferencesFinished, got {other:?}"),
     }
+}
+
+/// Every batch of a references search, and its `truncated`.
+fn reference_batches(root: &Path, name: &str) -> (Vec<Vec<NavHit>>, bool) {
+    let request = Request::References {
+        name: name.to_string(),
+        text_matches: false,
+    };
+    let (job, client) = job(root, false, request);
+    nav::run(&job);
+    let mut batches = Vec::new();
+    loop {
+        match client.from_host().recv_timeout(PATIENCE).unwrap() {
+            Message::ReferencesBatch { hits, .. } => batches.push(hits),
+            Message::ReferencesFinished { truncated, .. } => return (batches, truncated),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_minified_line_travels_as_a_window_in_bounded_batches() {
+    let dir = TempDir::new().unwrap();
+    // One line, megabytes wide in spirit: many calls on it, and each hit carries a short window.
+    let line = "x=bark();".repeat(900);
+    fs::write(
+        dir.path().join("min.js"),
+        format!("function bark(){{}}\n{line}\n"),
+    )
+    .unwrap();
+    let (batches, truncated) = reference_batches(dir.path(), "bark");
+    assert!(!truncated);
+    let hits: Vec<NavHit> = batches.iter().flatten().cloned().collect();
+    assert_eq!(hits.len(), 901);
+    // The file's hits do not all travel in one frame.
+    assert!(batches.len() > 1);
+    assert!(batches.iter().all(|batch| batch.len() <= nav::BATCH_HITS));
+    for hit in &hits {
+        assert!(hit.line_text.len() <= kubiq_proto::nav::HIT_LINE_BYTES);
+        assert_eq!(
+            &hit.line_text[hit.mark.0 as usize..hit.mark.1 as usize],
+            "bark"
+        );
+    }
+    // `col` stays the column in the file's line, where a jump goes.
+    let last = hits.last().unwrap();
+    assert_eq!(last.col as usize, line.rfind("bark").unwrap());
+}
+
+#[test]
+fn truncated_is_set_only_when_an_occurrence_is_left_out() {
+    let dir = TempDir::new().unwrap();
+    let body = "bark();\n".repeat(nav::MAX_FILE_HITS);
+    let files = nav::MAX_REFERENCES / nav::MAX_FILE_HITS;
+    for at in 0..files {
+        fs::write(dir.path().join(format!("f{at}.js")), &body).unwrap();
+    }
+    // Exactly the ceiling: nothing was dropped.
+    let (batches, truncated) = reference_batches(dir.path(), "bark");
+    assert_eq!(
+        batches.iter().map(Vec::len).sum::<usize>(),
+        nav::MAX_REFERENCES
+    );
+    assert!(!truncated);
+    // One more occurrence past it is.
+    fs::write(dir.path().join("z.js"), "bark();\n").unwrap();
+    let (_, truncated) = reference_batches(dir.path(), "bark");
+    assert!(truncated);
+}
+
+#[test]
+fn one_file_answers_at_most_its_own_ceiling() {
+    let dir = TempDir::new().unwrap();
+    let body = "bark();\n".repeat(nav::MAX_FILE_HITS + 1);
+    fs::write(dir.path().join("a.js"), body).unwrap();
+    let (batches, truncated) = reference_batches(dir.path(), "bark");
+    assert_eq!(
+        batches.iter().map(Vec::len).sum::<usize>(),
+        nav::MAX_FILE_HITS
+    );
+    assert!(truncated);
+}
+
+/// A full-text index over every file under `root`, as the `light` level keeps one.
+fn text_index(root: &Path, home: &Path) -> kubiq_host::index::text::Reader {
+    let mut text = kubiq_host::index::text::Text::open(home).unwrap();
+    for entry in ignore::WalkBuilder::new(root).build().flatten() {
+        if !entry.file_type().is_some_and(|kind| kind.is_file()) {
+            continue;
+        }
+        let rel = kubiq_host::index::relative(root, entry.path());
+        let body = fs::read_to_string(entry.path()).unwrap();
+        text.put(&rel, Some(&body));
+    }
+    text.commit().unwrap();
+    text.set_ready(true);
+    text.reader()
+}
+
+#[test]
+fn the_index_level_does_not_cut_candidates_before_the_whole_word_check() {
+    let dir = TempDir::new().unwrap();
+    // More files than content search's candidate ceiling hold `dogs`, and sort first. Only the
+    // last file defines `dog` as a whole word.
+    for at in 0..2_100 {
+        fs::write(dir.path().join(format!("a{at:05}.rs")), "fn dogs() {}\n").unwrap();
+    }
+    fs::write(dir.path().join("z.rs"), "fn dog() {}\n").unwrap();
+    let home = TempDir::new().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let reader = text_index(&root, home.path());
+    let request = Request::Definition {
+        path: "a00000.rs".to_string(),
+        name: "dog".to_string(),
+        kind_hint: KindHint::Any,
+        receiver: None,
+        qualifier: None,
+    };
+    let (mut job, client) = job(&root, false, request);
+    job.index = Some(reader);
+    nav::run(&job);
+    match client.from_host().recv_timeout(PATIENCE).unwrap() {
+        Message::DefinitionsFound {
+            candidates,
+            partial,
+            ..
+        } => {
+            assert_eq!(places(&candidates), vec!["z.rs:1"]);
+            assert!(!partial);
+        }
+        other => panic!("expected DefinitionsFound, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_lookup_past_the_parse_ceiling_says_it_is_partial() {
+    let dir = TempDir::new().unwrap();
+    for at in 0..=nav::MAX_PARSED {
+        fs::write(dir.path().join(format!("a{at:05}.rs")), "fn dog() {}\n").unwrap();
+    }
+    let request = Request::Symbols {
+        query: "dog".to_string(),
+    };
+    let (job, client) = job(dir.path(), false, request);
+    nav::run(&job);
+    match client.from_host().recv_timeout(PATIENCE).unwrap() {
+        Message::SymbolsListed {
+            symbols, partial, ..
+        } => {
+            assert_eq!(symbols.len(), nav::MAX_SYMBOLS);
+            assert!(partial);
+        }
+        other => panic!("expected SymbolsListed, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_table_answer_never_names_a_file_that_is_gone() {
+    let dir = project();
+    let request = Request::Definition {
+        path: "src/app/main.ts".to_string(),
+        name: "Cat".to_string(),
+        kind_hint: KindHint::Any,
+        receiver: None,
+        qualifier: None,
+    };
+    let (job, client) = job(dir.path(), true, request);
+    // The table still holds it; the file is gone.
+    fs::remove_file(dir.path().join("src/other/cat.ts")).unwrap();
+    nav::run(&job);
+    match client.from_host().recv_timeout(PATIENCE).unwrap() {
+        Message::DefinitionsFound { candidates, .. } => assert!(candidates.is_empty()),
+        other => panic!("expected DefinitionsFound, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_php_variable_is_found_with_or_without_its_dollar() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("a.php"), "<?php\n$dog = 1;\necho $dog;\n").unwrap();
+    let bare = references(dir.path(), "dog", false).0;
+    let dollar = references(dir.path(), "$dog", false).0;
+    assert_eq!(bare.len(), 2);
+    assert_eq!(bare, dollar);
 }

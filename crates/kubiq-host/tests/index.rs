@@ -336,3 +336,75 @@ fn an_index_left_on_disk_does_not_keep_a_file_that_went_away() {
     let reader = wait_for_reader(&index, project_id);
     wait_for_candidates(&reader, "needle", &["c.txt"]);
 }
+
+fn changed(index: &Index, project_id: ProjectId, root: &Path, paths: &[&str]) {
+    index.submit(Job::Changed {
+        project_id,
+        root: root.to_path_buf(),
+        paths: paths.iter().map(|path| path.to_string()).collect(),
+        truncated: false,
+    });
+}
+
+#[test]
+fn a_directory_that_goes_or_comes_is_followed_by_the_table() {
+    let dir = project();
+    fs::create_dir_all(dir.path().join("pets/deep")).unwrap();
+    fs::write(dir.path().join("pets/dog.rs"), "fn bark() {}\n").unwrap();
+    fs::write(dir.path().join("pets/deep/cat.rs"), "fn bark() {}\n").unwrap();
+    let home = TempDir::new().unwrap();
+    let index = Index::start();
+    let project_id = ProjectId::generate();
+    build_at(&index, project_id, dir.path(), home.path(), true);
+    wait_for_symbol(
+        &index,
+        project_id,
+        "bark",
+        &["pets/deep/cat.rs", "pets/dog.rs"],
+    );
+
+    // The watcher names only the directory.
+    fs::rename(dir.path().join("pets"), dir.path().join("zoo")).unwrap();
+    changed(&index, project_id, dir.path(), &["pets", "zoo"]);
+    wait_for_symbol(
+        &index,
+        project_id,
+        "bark",
+        &["zoo/deep/cat.rs", "zoo/dog.rs"],
+    );
+
+    fs::remove_dir_all(dir.path().join("zoo")).unwrap();
+    changed(&index, project_id, dir.path(), &["zoo"]);
+    wait_for_symbol(&index, project_id, "bark", &[]);
+}
+
+#[test]
+fn a_change_the_build_would_skip_stays_out() {
+    let dir = project();
+    fs::create_dir(dir.path().join(".git")).unwrap();
+    fs::create_dir_all(dir.path().join("src/gen")).unwrap();
+    fs::create_dir_all(dir.path().join(".cache")).unwrap();
+    fs::write(dir.path().join("src/.gitignore"), "gen/\n").unwrap();
+    fs::write(dir.path().join("src/main.rs"), "fn keep() {}\n").unwrap();
+    let home = TempDir::new().unwrap();
+    let index = Index::start();
+    let project_id = ProjectId::generate();
+    build_at(&index, project_id, dir.path(), home.path(), true);
+    wait_for_symbol(&index, project_id, "keep", &["src/main.rs"]);
+
+    // The watcher reads only the root `.gitignore` and shows hidden files; the build skips both.
+    fs::write(dir.path().join("src/gen/out.rs"), "fn skip() {}\n").unwrap();
+    fs::write(dir.path().join(".cache/c.rs"), "fn skip() {}\n").unwrap();
+    fs::write(
+        dir.path().join("src/main.rs"),
+        "fn keep() {}\nfn skip() {}\n",
+    )
+    .unwrap();
+    changed(
+        &index,
+        project_id,
+        dir.path(),
+        &["src/gen/out.rs", ".cache/c.rs", "src/main.rs"],
+    );
+    wait_for_symbol(&index, project_id, "skip", &["src/main.rs"]);
+}

@@ -269,7 +269,7 @@ const HEAD_ROOM: usize = 24;
 
 /// The hit line as it is drawn — indent trimmed, head windowed — and the byte ranges inside that
 /// text which matched.
-fn hit_line(hit: &kubiq_proto::search::LineHit) -> (String, Vec<Range<usize>>) {
+pub(crate) fn hit_line(hit: &kubiq_proto::search::LineHit) -> (String, Vec<Range<usize>>) {
     let trimmed = hit.text.trim_start();
     let indent = hit.text.len() - trimmed.len();
     let rebase = |at: u32, cut: usize, pad: usize| {
@@ -306,6 +306,20 @@ fn hit_line(hit: &kubiq_proto::search::LineHit) -> (String, Vec<Range<usize>>) {
         .map(|(start, end)| rebase(*start, cut, pad)..rebase(*end, cut, pad))
         .collect();
     (format!("{lead}{}", &trimmed[cut..]), marks)
+}
+
+/// A nav occurrence's line as it is drawn, and the name's range inside it: [`hit_line`] over the
+/// one match the hit names (`mark`, a range of `line_text`, which may be a window of the line).
+/// Shared by the References panel and the occurrences popover.
+pub(crate) fn nav_hit_line(hit: &kubiq_proto::nav::NavHit) -> (String, Range<usize>) {
+    let line = kubiq_proto::search::LineHit {
+        line: hit.line,
+        text: hit.line_text.clone(),
+        ranges: vec![hit.mark],
+    };
+    let (text, marks) = hit_line(&line);
+    let mark = marks.into_iter().next().unwrap_or(0..0);
+    (text, mark)
 }
 
 fn loading() -> AnyElement {

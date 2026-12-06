@@ -259,6 +259,10 @@ fn slash_item(replace: &lsp_types::Range, command: &document::SlashCommand) -> C
 /// opens the popover instead of letting the component move the caret.
 pub const NAV_DEFINITIONS: &str = "kubiq:nav/definitions";
 pub const NAV_OCCURRENCES: &str = "kubiq:nav/occurrences";
+/// The target of a name the buffer does not define. `show_document` asks the host for its
+/// definitions (`FindDefinition`) only when the gesture is made, so a pointer moving over names
+/// sends nothing.
+pub const NAV_PROJECT: &str = "kubiq:nav/project";
 /// The target of a jump inside the same buffer. The component moves the caret itself for any
 /// target that is not `http` or `https`, so the URI only has to be one it does not open.
 const NAV_BUFFER: &str = "kubiq:buffer";
@@ -278,9 +282,23 @@ const NAV_BUFFER: &str = "kubiq:buffer";
 ///
 /// The component asks on every pointer move. The last answer is kept with the text it was made
 /// from, so a move inside the same name, or inside the same run that named nothing, parses nothing.
+///
+/// **A name the buffer does not define** answers with one [`NAV_PROJECT`] location over the
+/// identifier, so the component underlines it and a click or `F12` reaches `show_document`. Only
+/// identifier nodes qualify, so a keyword, a comment or a string is never underlined. The host is
+/// asked at the gesture, never on a move.
 pub struct LocalDefinitions {
     ext: String,
     last: RefCell<Option<Resolved>>,
+    /// The last identifier answer, for a name with no in-file definition.
+    ident: RefCell<Option<Identified>>,
+}
+
+/// One identifier answer of [`LocalDefinitions`], and the text and range it holds for.
+struct Identified {
+    text: Rope,
+    run: Range<usize>,
+    found: Option<Range<usize>>,
 }
 
 /// One answer of [`LocalDefinitions`], and the text and range it holds for.
@@ -296,7 +314,30 @@ impl LocalDefinitions {
         Self {
             ext,
             last: RefCell::new(None),
+            ident: RefCell::new(None),
         }
+    }
+
+    /// The identifier whose characters include the one at `offset`, as a byte range. `None` for a
+    /// keyword, a comment, a string or punctuation.
+    fn identifier(&self, text: &Rope, offset: usize) -> Option<Range<usize>> {
+        if let Some(kept) = self
+            .ident
+            .borrow()
+            .as_ref()
+            .filter(|kept| kept.run.contains(&offset) && kept.text == *text)
+        {
+            return kept.found.clone();
+        }
+        let found = kubiq_code::symbol_at(&text.to_string(), &self.ext, offset)
+            .map(|token| token.start..token.end)
+            .filter(|range| range.contains(&offset));
+        *self.ident.borrow_mut() = Some(Identified {
+            text: text.clone(),
+            run: name_run(text, offset),
+            found: found.clone(),
+        });
+        found
     }
 
     /// The name at `offset`, from the last answer when it still holds.
@@ -397,17 +438,29 @@ impl DefinitionProvider for LocalDefinitions {
         let Some(offset) = probe(text, offset, caret) else {
             return none();
         };
-        let Some(local) = self.resolve(text, offset) else {
-            return none();
-        };
-        let Some(word) = on_name(&local, offset) else {
-            return none();
-        };
         let range = |r: &Range<usize>| {
             lsp_types::Range::new(
                 text.offset_to_position(r.start),
                 text.offset_to_position(r.end),
             )
+        };
+        let Some(local) = self.resolve(text, offset) else {
+            // Not defined in this buffer: maybe in another file of the project.
+            let Some(word) = self.identifier(text, offset) else {
+                return none();
+            };
+            let Ok(target_uri) = NAV_PROJECT.parse() else {
+                return none();
+            };
+            return Task::ready(Ok(vec![LocationLink {
+                origin_selection_range: Some(range(&word)),
+                target_uri,
+                target_range: range(&word),
+                target_selection_range: range(&word),
+            }]));
+        };
+        let Some(word) = on_name(&local, offset) else {
+            return none();
         };
         let (uri, target) = match local.jump(offset) {
             kubiq_code::Jump::To(def) => (NAV_BUFFER, def),
@@ -602,6 +655,17 @@ mod tests {
         assert_eq!(name_run(&text, 5), 4..9);
         assert_eq!(name_run(&text, 11), 11..13);
         assert_eq!(name_run(&text, 3), 3..3);
+    }
+
+    #[test]
+    fn a_name_the_buffer_does_not_define_is_an_identifier_and_a_keyword_is_not() {
+        let defs = LocalDefinitions::new("rs".to_string());
+        let text = Rope::from("fn main() {\n    let r = sqrt(2.0);\n}\n");
+        let at = text.to_string().find("sqrt").unwrap();
+        assert_eq!(defs.resolve(&text, at), None, "sqrt is not defined here");
+        assert_eq!(defs.identifier(&text, at + 1), Some(at..at + 4));
+        let kw = text.to_string().find("let").unwrap();
+        assert_eq!(defs.identifier(&text, kw), None);
     }
 
     #[test]

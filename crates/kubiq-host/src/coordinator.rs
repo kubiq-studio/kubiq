@@ -114,6 +114,15 @@ enum McpSignInAsk {
     },
 }
 
+/// One nav request still running or queued.
+struct ActiveNav {
+    /// The window that asked. Only it can cancel the request.
+    client: ClientId,
+    /// A `ProjectSymbols` request, which the same window's next one supersedes.
+    symbols: bool,
+    cancel: Arc<AtomicBool>,
+}
+
 /// What one finished runner scan hands back to the coordinator's thread.
 struct Scanned {
     project_id: ProjectId,
@@ -339,8 +348,8 @@ struct Coordinator {
     nav: crate::nav::Nav,
     /// Every nav request still running, so `CancelNav` can stop it. The flag is the search
     /// family's: a cancel request, and "this request is over" once the worker sets it. `nav_job`
-    /// reaps entries where it is already set.
-    active_navs: HashMap<NavId, Arc<AtomicBool>>,
+    /// and `CancelNav` reap entries where it is already set.
+    active_navs: HashMap<NavId, ActiveNav>,
     /// The thread that asks a provider how much of an account's plan is left. A probe is a
     /// blocking HTTPS call to an endpoint that rate-limits, so it never happens on this thread.
     quota: crate::quota::Quota,
@@ -1812,6 +1821,13 @@ impl Coordinator {
         self.browser_commands.client_gone(client);
         // And no remote call it was relaying will be answered either.
         self.remote_calls.client_gone(client);
+        // Its nav requests stop: nobody is left to read the answer.
+        self.active_navs.retain(|_, nav| {
+            if nav.client == client {
+                nav.cancel.store(true, Ordering::Relaxed);
+            }
+            nav.client != client
+        });
     }
 
     /// A project has moved to another window: everything running in it is now that window's.
@@ -4729,10 +4745,23 @@ impl Coordinator {
                 let request = crate::nav::Request::Symbols { query };
                 self.nav_job(client, pane_id, nav_id, project_id, request);
             }
-            Message::CancelNav { pane_id: _, nav_id } => {
-                if let Some(cancel) = self.active_navs.remove(&nav_id) {
-                    cancel.store(true, Ordering::Relaxed);
+            // Only the window that started a request can stop it. `project_id` routed the cancel
+            // here; the id alone names the request.
+            Message::CancelNav {
+                pane_id: _,
+                nav_id,
+                project_id: _,
+            } => {
+                if self
+                    .active_navs
+                    .get(&nav_id)
+                    .is_some_and(|nav| nav.client == client)
+                    && let Some(nav) = self.active_navs.remove(&nav_id)
+                {
+                    nav.cancel.store(true, Ordering::Relaxed);
                 }
+                self.active_navs
+                    .retain(|_, nav| !nav.cancel.load(Ordering::Relaxed));
             }
 
             // ── the browser family ──────────────────────────────────
@@ -9329,6 +9358,9 @@ impl Coordinator {
 
     /// Hand one nav request to its thread, with the project's index and symbol table when it keeps
     /// them. The reply goes to the window that asked.
+    ///
+    /// ponytail: the host settings are read from the store per request, as content search reads
+    /// them. Cache them on the coordinator if a lookup's latency ever shows the read.
     fn nav_job(
         &mut self,
         client: ClientId,
@@ -9337,8 +9369,16 @@ impl Coordinator {
         project_id: ProjectId,
         request: crate::nav::Request,
     ) {
-        self.active_navs
-            .retain(|_, over| !over.load(Ordering::Relaxed));
+        let symbols = matches!(request, crate::nav::Request::Symbols { .. });
+        // A symbol list is typed into: each keystroke supersedes the list the same window asked
+        // for before, so a queue of stale lists never runs ahead of the one the user is reading.
+        // The worker drops a cancelled job it has not started.
+        self.active_navs.retain(|_, nav| {
+            if symbols && nav.symbols && nav.client == client {
+                nav.cancel.store(true, Ordering::Relaxed);
+            }
+            !nav.cancel.load(Ordering::Relaxed)
+        });
         let Some(record) = self.projects.record(project_id) else {
             self.host.send(
                 To::Client(client),
@@ -9349,7 +9389,14 @@ impl Coordinator {
         let mut excludes = self.settings.host().search_excludes;
         excludes.extend(record.search_excludes.iter().cloned());
         let cancel = Arc::new(AtomicBool::new(false));
-        self.active_navs.insert(nav_id, cancel.clone());
+        self.active_navs.insert(
+            nav_id,
+            ActiveNav {
+                client,
+                symbols,
+                cancel: cancel.clone(),
+            },
+        );
         self.nav.submit(crate::nav::Job {
             pane_id,
             nav_id,

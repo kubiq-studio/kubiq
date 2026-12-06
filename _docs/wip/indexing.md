@@ -7,7 +7,7 @@ summary: What Kubiq keeps about a project so a search need not re-read it — a 
 read_when: you are changing what Kubiq indexes, how a content search is answered, or what the indexing level means
 updated: 2026-12-06
 verified: 2026-12-06
-code_anchors: [crates/kubiq-host/src/index/mod.rs, crates/kubiq-host/src/index/text.rs, crates/kubiq-host/src/index/symbols.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/nav/lookup.rs, crates/kubiq-host/src/index/ceiling.rs, crates/kubiq-host/src/search/worker.rs, crates/kubiq-host/src/search/hits.rs, crates/kubiq-host/src/search/walk.rs, crates/kubiq-host/src/watch/mod.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ui/sink/project.rs]
+code_anchors: [crates/kubiq-host/src/index/mod.rs, crates/kubiq-host/src/index/admit.rs, crates/kubiq-host/src/nav/references.rs, crates/kubiq-code/src/project.rs, crates/kubiq-host/src/index/text.rs, crates/kubiq-host/src/index/symbols.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/nav/lookup.rs, crates/kubiq-host/src/index/ceiling.rs, crates/kubiq-host/src/search/worker.rs, crates/kubiq-host/src/search/hits.rs, crates/kubiq-host/src/search/walk.rs, crates/kubiq-host/src/watch/mod.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ui/sink/project.rs]
 depends_on: [tech-architecture, tech-transport, tech-structure, feat-workbench]
 ---
 
@@ -89,13 +89,28 @@ once: turning indexing off frees the disk while the dialog is still up.
 `kubiq_code::supertypes` records by name (`extends`, `implements`, a base list, `impl Trait for`,
 a trait's bounds, Go's embedded types, Python's bases). Two maps beside them, name → files and
 type → files, make a lookup one hash probe. It is the same extraction the Outline runs, so the
-table and the Outline agree about what a definition is.
+table and the Outline agree about what a definition is. The project tier parses under its own
+limits, not the Outline's: a file up to `kubiq_code::PROJECT_MAX_BYTES` (1 MiB, the index's own
+`MAX_FILE_BYTES`) and up to `PROJECT_MAX_DEFS` (50 000) definitions, counted in reading order after
+a method that the grammar also names a function is counted once. The Outline keeps its 512 KiB and
+2 000. Supertypes are read for the phase-2 languages only. Swift's and C++'s base lists are not.
 
 **It lives on the index thread.** `Job::Build` carries `symbols: bool`, which the coordinator
 sets from `IndexLevel::keeps_symbols`. A fresh build at `full` fills the text index and then the
-table, each by its own walk of the same files, with the parse on the walk's threads. A second `Build` for an open
-project builds or drops only the table, so `light` ↔ `full` never rebuilds the text half. Each
-`Job::Changed` path is read once and written to both halves. A truncated burst rebuilds both.
+table, each by its own walk of the same files, with the parse on the walk's threads. Both sort what
+their walk found by path before `FILES` cuts it, so both halves hold the same files on every
+build. A table cut short says so, and every lookup it answers is `partial`. Keys are
+project-relative and forward-slashed on every platform, as the watcher reports them. A second
+`Build` for an open project builds or drops only the table, so `light` ↔ `full` never rebuilds
+the text half. A truncated burst rebuilds both.
+
+**A change goes through the build's rules.** The watcher filters by the root `.gitignore` and the
+excludes only. `index/admit.rs` applies the rest of what the walk applies — hidden entries, every
+nested `.gitignore` and `.ignore`, a nested repository's own rules — one directory at a time, so a
+change to a file the build skips never enters either half. A path that is a directory is walked
+again: what is under it is written, and what the table held under it and the walk no longer finds
+is removed. A path that is gone removes the file, and every table entry under it when it was a
+directory. Each other path is read once and written to both halves.
 
 **It is in memory only.** Nothing is written to disk and nothing is stamped. A project that opens
 builds it again. The table is published, behind an `RwLock`, only once it is complete, so the nav
@@ -107,6 +122,12 @@ runs a whole-word search for the name — narrowed by the full-text index at `li
 narrowing asks for each supertype the same way. So the walk stays the answer when the index cannot
 be one. The one difference is `ProjectSymbols`: below `full` it finds substring matches only,
 because the files are chosen by the query's text.
+
+The whole-word check runs before any ceiling: the nav worker asks the index for every candidate,
+not content search's first `CANDIDATES`, matches each file again, and only then keeps the first
+`MAX_PARSED` (2 000) in path order. A lookup that had to stop there answers `partial` rather than
+quietly differing from `full`. A table answer is not re-read, but a file that no longer exists is
+never offered.
 
 ## The full-text index selects candidates; it never produces hits
 
@@ -224,6 +245,8 @@ same sink and the same accumulator.
 | Two windows hold one project | Two watches, so every change is reported twice. Delete-then-add is idempotent, so the cost is a wasted read (`G155`) |
 | The level is `full` | The full-text index, plus the symbol table once its build finishes. Until then the nav worker searches and parses |
 | The symbol table is building, or rebuilding after a truncated burst | Unpublished. The nav worker searches and parses, and the answer is the same |
+| `FILES` is hit at `full`, or a lookup below it names more than `MAX_PARSED` files | `DefinitionsFound` and `SymbolsListed` carry `partial` |
+| A nav thread panics on a request | The request answers empty, and the thread goes on to the next one |
 
 ## Rules this adds
 

@@ -138,6 +138,8 @@ pub enum PanelKind {
     File(String),
     /// Project content search.
     Search,
+    /// The occurrences of one name across the project, from the nav family (`FindReferences`).
+    References,
     /// The definitions in the file on screen. Answered from the buffer, so unlike `Search` it
     /// wants no project — only a file.
     Outline,
@@ -242,6 +244,7 @@ impl PanelKind {
             PanelKind::Terminal(_)
             | PanelKind::Logs
             | PanelKind::Search
+            | PanelKind::References
             | PanelKind::Outline
             | PanelKind::Chat(_)
             | PanelKind::Mission(_)
@@ -270,7 +273,10 @@ impl PanelKind {
     /// back. Every kind's home satisfies its own class.
     pub fn home(&self) -> Region {
         match self {
-            PanelKind::Terminal(_) | PanelKind::Logs | PanelKind::Search => Region::Bottom,
+            PanelKind::Terminal(_)
+            | PanelKind::Logs
+            | PanelKind::Search
+            | PanelKind::References => Region::Bottom,
             PanelKind::Explorer
             | PanelKind::Outline
             | PanelKind::KbExplorer
@@ -335,6 +341,7 @@ impl PanelKind {
             PanelKind::Centre => "kubiq.centre",
             PanelKind::File(_) => "kubiq.file",
             PanelKind::Search => "kubiq.search",
+            PanelKind::References => "kubiq.references",
             PanelKind::Outline => "kubiq.outline",
             PanelKind::GitRefs => "kubiq.git.refs",
             PanelKind::GitChanges => "kubiq.git.changes",
@@ -369,6 +376,7 @@ impl PanelKind {
             "kubiq.explorer" => Some(PanelKind::Explorer),
             "kubiq.centre" => Some(PanelKind::Centre),
             "kubiq.search" => Some(PanelKind::Search),
+            "kubiq.references" => Some(PanelKind::References),
             "kubiq.outline" => Some(PanelKind::Outline),
             "kubiq.git.refs" => Some(PanelKind::GitRefs),
             "kubiq.git.changes" => Some(PanelKind::GitChanges),
@@ -509,7 +517,7 @@ impl PanelKind {
             PanelKind::Kb(_) => {
                 at.has_project && matches!(at.rail_mode, Some(RailMode::KB)) && at.file_open
             }
-            PanelKind::Search => at.is_ide && at.has_project,
+            PanelKind::Search | PanelKind::References => at.is_ide && at.has_project,
             // No project clause: a file dropped in from outside every project still has an
             // outline, because the buffer is the whole input.
             PanelKind::Outline => at.is_ide && at.any_file_open,
@@ -608,6 +616,7 @@ impl PanelKind {
                 | PanelKind::Browser(_)
                 | PanelKind::Logs
                 | PanelKind::Search
+                | PanelKind::References
                 | PanelKind::Outline
                 | PanelKind::Chat(_)
                 | PanelKind::Mission(_)

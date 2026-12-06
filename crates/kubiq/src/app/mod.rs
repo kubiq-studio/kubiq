@@ -168,6 +168,9 @@ gpui::actions!(
     [
         OpenSearch,
         OpenOutline,
+        // The References panel, and the navigator on `#` (`app/code_nav.rs`).
+        OpenReferences,
+        GoToSymbol,
         OpenHelp,
         PointAtSomething,
         SaveFile,
@@ -762,6 +765,17 @@ pub struct AppState {
     pub(super) pending_goto: Option<(String, Locus)>,
     /// The in-file navigation popover, when one is up (`app/code_nav.rs`).
     pub code_nav: Option<crate::state::editor::CodeNav>,
+    /// A `FindDefinition` waiting on its answer (`app/code_nav.rs`).
+    pub nav_pending: Option<crate::state::references::PendingDefinition>,
+    /// The References panel (`ui/references.rs`).
+    pub references: crate::state::references::ReferencesState,
+    /// The navigator's project symbols, for a query that starts with `#`.
+    pub symbols: crate::state::references::SymbolsState,
+    /// The outline row a right-click menu is open on.
+    pub outline_menu: Option<crate::state::references::OutlineMenu>,
+    /// The pane id the window's nav requests carry. Minted once: no file panel has a pane id of
+    /// its own, and the host only echoes it.
+    pub nav_pane: PaneId,
 
     /// The window's whole arrangement: a tree of tabbed groups the user rearranges by dragging.
     /// Every area of the workbench is a panel in it, and nothing outside it decides where anything
@@ -1743,6 +1757,7 @@ pub fn install_key_bindings(cx: &mut App) {
         gpui::KeyBinding::new("cmd--", ZoomOut, Some("Workbench")),
         gpui::KeyBinding::new("cmd-shift-f", OpenSearch, Some("Workbench")),
         gpui::KeyBinding::new("cmd-shift-o", OpenOutline, Some("Workbench")),
+        gpui::KeyBinding::new("cmd-t", GoToSymbol, Some("Workbench")),
         // F1 opens help for whatever the window is showing. Bare, and the same key everywhere:
         // it is the one shortcut a reader tries without being told it exists.
         gpui::KeyBinding::new("f1", OpenHelp, Some("Workbench")),
@@ -1809,6 +1824,8 @@ pub fn install_key_bindings(cx: &mut App) {
     cx.bind_keys([
         gpui::KeyBinding::new("cmd-shift-f", OpenSearch, Some("Input")),
         gpui::KeyBinding::new("cmd-shift-o", OpenOutline, Some("Input")),
+        // ⌘T, go to symbol in project, from inside a buffer too.
+        gpui::KeyBinding::new("cmd-t", GoToSymbol, Some("Input")),
         // F1 means help with the caret in a field too, by the same device.
         gpui::KeyBinding::new("f1", OpenHelp, Some("Input")),
         // And ⇧F1 with the caret in a field too, by the same device.

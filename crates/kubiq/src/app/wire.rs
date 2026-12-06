@@ -597,7 +597,8 @@ impl AppState {
         let Some(message) = self.receive_search(host, message, cx) else {
             return;
         };
-        let Some(message) = self.receive_nav(message) else {
+        // The nav family's replies are `app/code_nav.rs`'s.
+        let Some(message) = self.receive_nav(message, cx) else {
             return;
         };
         let Some(message) = self.receive_assist(host, message, cx) else {
@@ -3677,24 +3678,6 @@ impl AppState {
             other => return Some(other),
         }
         None
-    }
-
-    /// The nav family's replies. Nothing asks yet: the gestures and the References panel that
-    /// send `FindDefinition`, `FindReferences` and `ProjectSymbols` are not wired, so a reply here
-    /// names no request the window holds and is dropped, on the search family's discipline.
-    ///
-    /// Answers with the message when it belongs to another family.
-    fn receive_nav(&mut self, message: Message) -> Option<Message> {
-        match message {
-            Message::DefinitionsFound { nav_id, .. }
-            | Message::ReferencesBatch { nav_id, .. }
-            | Message::ReferencesFinished { nav_id, .. }
-            | Message::SymbolsListed { nav_id, .. } => {
-                tracing::debug!(nav = %nav_id, "a nav reply for no request; dropped");
-                None
-            }
-            other => Some(other),
-        }
     }
 
     /// The assist family: whether assistance can run, what one asked-for suggestion came back

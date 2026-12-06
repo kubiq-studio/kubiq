@@ -343,6 +343,12 @@ mod tests {
                     kind: crate::nav::SymbolKind::Method,
                     container: Some("Animal".into()),
                 }],
+                partial: true,
+            },
+            Message::CancelNav {
+                pane_id: PaneId::generate(),
+                nav_id: crate::ids::NavId::generate(),
+                project_id: ProjectId::generate(),
             },
             Message::ReferencesBatch {
                 pane_id: PaneId::generate(),
@@ -353,6 +359,7 @@ mod tests {
                     col: 2,
                     range: (60, 64),
                     line_text: "d.bark();".into(),
+                    mark: (2, 6),
                     role: crate::nav::NavRole::Reference,
                 }],
             },

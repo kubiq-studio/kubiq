@@ -218,9 +218,14 @@ hits, no timer; `SearchProgress` every 100 files. Ceilings: `HITS_PER_FILE` 100,
 **Nav — code navigation, beside search** (`D257`). `FindDefinition`, `FindReferences`,
 `ProjectSymbols`, `CancelNav`; `DefinitionsFound`, `ReferencesBatch`, `ReferencesFinished`,
 `SymbolsListed`. Every variant carries the asking file panel's `pane_id` and an interface-minted
-`NavId`; the requests carry `project_id` too, which is what routes them. No supersede, no error
-variant: an unservable request answers empty. Records in `crates/kubiq-proto/src/nav.rs`. Answered
-by `crates/kubiq-host/src/nav/` on two threads; a drone answers empty.
+`NavId`; the requests and `CancelNav` carry `project_id` too, which is what routes them. The host
+honours a `CancelNav` only from the window that asked. No supersede, except that a window's new
+`ProjectSymbols` cancels its own unanswered one. No error variant: an unservable request answers
+empty. `DefinitionsFound` and `SymbolsListed` carry `partial` when a ceiling left files unread.
+`NavHit.line_text` is at most 240 bytes, a window of a longer line, and `NavHit.mark` is the name's
+range inside it; `col` stays the column in the file's line. `ReferencesFinished.truncated` is set
+only when an occurrence was dropped. Records in `crates/kubiq-proto/src/nav.rs`. Answered by
+`crates/kubiq-host/src/nav/` on two threads; a drone answers empty.
 
 ### 10. Account — the identities a harness runs as
 

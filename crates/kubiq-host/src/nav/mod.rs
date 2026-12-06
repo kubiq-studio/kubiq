@@ -34,12 +34,18 @@ use crate::index::text;
 pub const MAX_DEFINITIONS: usize = 50;
 /// The most occurrences one references search answers. Past it the reply is `truncated`.
 pub const MAX_REFERENCES: usize = 5_000;
+/// The most occurrences one file adds to a references search, as content search's own per-file
+/// ceiling. Past it the reply is `truncated`.
+pub const MAX_FILE_HITS: usize = 1_000;
 /// The most definitions one symbol list answers.
 pub const MAX_SYMBOLS: usize = 200;
-/// The most files a lookup below `full` parses for one name.
+/// The most files a lookup below `full` parses for one name. Counted after the whole-word check,
+/// in path order. Past it the reply is `partial`.
 pub const MAX_PARSED: usize = 2_000;
 /// The most occurrences held in one `ReferencesBatch` before it is sent.
 pub const BATCH_HITS: usize = 256;
+/// The most text, in bytes of paths and lines, held in one `ReferencesBatch` before it is sent.
+pub const BATCH_BYTES: usize = 256 * 1024;
 
 /// The threads that answer the nav family.
 pub struct Nav {
@@ -74,7 +80,24 @@ fn spawn(name: &str) -> flume::Sender<Job> {
         .name(name.to_string())
         .spawn(move || {
             while let Ok(job) = queue.recv() {
-                run(&job);
+                if job.cancelled() {
+                    // Cancelled or superseded while it queued: nothing is owed but the close a
+                    // references search always gets.
+                    if matches!(job.request, Request::References { .. }) {
+                        job.reply_to
+                            .send(empty_answer(job.pane_id, job.nav_id, &job.request));
+                    }
+                    continue;
+                }
+                // A parser that panics on one file must not take the thread, and every request
+                // already queued behind it, with it. The window still gets its answer: empty.
+                let answered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&job)));
+                if answered.is_err() {
+                    tracing::error!(nav = %job.nav_id, "a nav request panicked; answering empty");
+                    job.reply_to
+                        .send(empty_answer(job.pane_id, job.nav_id, &job.request));
+                    job.cancel.store(true, Ordering::Relaxed);
+                }
             }
         })
         .expect("a nav thread");
@@ -132,6 +155,7 @@ pub fn empty_answer(pane_id: PaneId, nav_id: NavId, request: &Request) -> Messag
             pane_id,
             nav_id,
             candidates: Vec::new(),
+            partial: false,
         },
         Request::References { .. } => Message::ReferencesFinished {
             pane_id,
@@ -142,8 +166,15 @@ pub fn empty_answer(pane_id: PaneId, nav_id: NavId, request: &Request) -> Messag
             pane_id,
             nav_id,
             symbols: Vec::new(),
+            partial: false,
         },
     }
+}
+
+/// A name as the search looks for it. The interface sends a PHP variable without its `$`; one that
+/// carries it anyway is the same name, and a whole-word search for `$x` would find nothing.
+fn bare(name: &str) -> &str {
+    name.strip_prefix('$').unwrap_or(name)
 }
 
 /// Answer one request. A cancelled lookup sends nothing; a cancelled references search still
@@ -159,10 +190,10 @@ pub fn run(job: &Job) {
             receiver,
             qualifier,
         } => {
-            let candidates = lookup::definitions(
+            let (candidates, partial) = lookup::definitions(
                 job,
                 path,
-                name,
+                bare(name),
                 *kind_hint,
                 receiver.as_deref(),
                 qualifier.as_deref(),
@@ -172,23 +203,25 @@ pub fn run(job: &Job) {
                     pane_id: job.pane_id,
                     nav_id: job.nav_id,
                     candidates,
+                    partial,
                 });
             }
             "definition"
         }
         Request::Symbols { query } => {
-            let symbols = lookup::symbols(job, query);
+            let (symbols, partial) = lookup::symbols(job, query);
             if !job.cancelled() {
                 job.reply_to.send(Message::SymbolsListed {
                     pane_id: job.pane_id,
                     nav_id: job.nav_id,
                     symbols,
+                    partial,
                 });
             }
             "symbols"
         }
         Request::References { name, text_matches } => {
-            references::run(job, name, *text_matches);
+            references::run(job, bare(name), *text_matches);
             "references"
         }
     };

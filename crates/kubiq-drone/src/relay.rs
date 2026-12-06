@@ -1379,6 +1379,7 @@ fn refusal(message: &Message) -> Option<Message> {
             pane_id: *pane_id,
             nav_id: *nav_id,
             candidates: Vec::new(),
+            partial: false,
         },
         FindReferences {
             pane_id, nav_id, ..
@@ -1393,6 +1394,7 @@ fn refusal(message: &Message) -> Option<Message> {
             pane_id: *pane_id,
             nav_id: *nav_id,
             symbols: Vec::new(),
+            partial: false,
         },
 
         // Everything left is either something only a host says — an answer arriving at the wrong

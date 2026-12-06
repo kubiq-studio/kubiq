@@ -72,11 +72,21 @@ pub struct NavHit {
     pub path: String,
     /// One-based.
     pub line: u32,
-    /// A zero-based byte offset into the line. `line_text[col..col + name.len()]` is the name.
+    /// A zero-based byte offset into the file's line — where a jump puts the caret. Not an offset
+    /// into `line_text`, which may start later in the line: see `mark`.
     pub col: u32,
     /// The occurrence as a byte range of the whole file.
     pub range: (u32, u32),
-    /// The whole line, without its line ending.
+    /// The line around the occurrence, without its line ending: the whole line when it is at most
+    /// [`HIT_LINE_BYTES`] long, otherwise a window of it that holds the occurrence, cut on
+    /// character boundaries. A minified file's one line never travels whole.
     pub line_text: String,
+    /// The occurrence as a byte range of `line_text`: `line_text[mark.0..mark.1]` is the name.
+    /// Equal to `(col, col + name.len())` when the line is not windowed.
+    #[serde(default)]
+    pub mark: (u32, u32),
     pub role: NavRole,
 }
+
+/// The longest [`NavHit::line_text`] the host sends, in bytes.
+pub const HIT_LINE_BYTES: usize = 240;

@@ -3766,9 +3766,12 @@ pub enum Message {
         text_matches: bool,
     },
     /// Stop a running navigation request. A `ReferencesFinished` still closes a references search.
+    /// `project_id` is the project the request named, so the cancel reaches the host serving it.
+    /// The host stops a request only for the window that started it.
     CancelNav {
         pane_id: PaneId,
         nav_id: NavId,
+        project_id: ProjectId,
     },
     /// List the project's definitions whose name matches `query`, answered with one
     /// [`Message::SymbolsListed`]. Exact, then prefix, then substring, then subsequence matches.
@@ -3781,11 +3784,15 @@ pub enum Message {
 
     // ── Nav family: host → UI ───────────────────────────────────────
     /// The definitions a [`Message::FindDefinition`] found, best first, at most 50. Empty when
-    /// there is none.
+    /// there is none. `partial` is true when a ceiling left files of the project unread — more
+    /// files name it than one lookup parses, or the index holds only part of the project — so a
+    /// definition may be missing.
     DefinitionsFound {
         pane_id: PaneId,
         nav_id: NavId,
         candidates: Vec<NavTarget>,
+        #[serde(default)]
+        partial: bool,
     },
     /// A bounded batch of occurrences, in file order inside one file.
     ReferencesBatch {
@@ -3793,17 +3800,22 @@ pub enum Message {
         nav_id: NavId,
         hits: Vec<NavHit>,
     },
-    /// The references search is done. `truncated` is true when the occurrence ceiling was hit.
+    /// The references search is done. `truncated` is true when an occurrence was left out: past
+    /// the ceiling for the search or for one file, or in a file a candidate ceiling skipped.
     ReferencesFinished {
         pane_id: PaneId,
         nav_id: NavId,
         truncated: bool,
     },
-    /// The definitions a [`Message::ProjectSymbols`] matched, best first, at most 200.
+    /// The definitions a [`Message::ProjectSymbols`] matched, best first, at most 200. `partial`
+    /// is true when a ceiling left files of the project unread, as in
+    /// [`Message::DefinitionsFound`]. The 200 cut itself does not set it.
     SymbolsListed {
         pane_id: PaneId,
         nav_id: NavId,
         symbols: Vec<NavTarget>,
+        #[serde(default)]
+        partial: bool,
     },
 
     // ── Assist family: UI → host ────────────────────────────────────
@@ -4375,6 +4387,7 @@ impl Message {
             | Message::FindDefinition { project_id, .. }
             | Message::FindReferences { project_id, .. }
             | Message::ProjectSymbols { project_id, .. }
+            | Message::CancelNav { project_id, .. }
             | Message::UntrustedProjectSettings { project_id, .. }
             | Message::TrustProjectItems { project_id, .. } => Some(*project_id),
             // The annotation family names a document rather than a project, and the project is

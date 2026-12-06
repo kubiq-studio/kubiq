@@ -11,7 +11,8 @@ use std::ops::Range;
 use tree_sitter::Node;
 
 use super::{
-    DefKind, MAX_BYTES, Role, compiled, is_identifier, language_of, nested, parse, tagged,
+    DefKind, PROJECT_MAX_BYTES, PROJECT_MAX_DEFS, Role, compiled, is_identifier, language_of,
+    nested_within, parse, tagged,
 };
 
 /// One definition, placed for a jump into another file.
@@ -38,9 +39,11 @@ pub struct Supertypes {
 
 /// The definitions in one buffer, in reading order, each with its container.
 ///
-/// The same definitions [`super::extract`] finds, under the same limits.
+/// The same definitions [`super::extract`] finds, under the project tier's limits: a buffer up to
+/// [`PROJECT_MAX_BYTES`], and at most [`PROJECT_MAX_DEFS`] definitions, counted in reading order
+/// after duplicates are removed.
 pub fn symbols(text: &str, ext: &str) -> Vec<Symbol> {
-    let raws = nested(text, ext);
+    let raws = nested_within(text, ext, PROJECT_MAX_BYTES, None, PROJECT_MAX_DEFS);
     raws.iter()
         .map(|raw| Symbol {
             name: raw.def.name.clone(),
@@ -105,9 +108,12 @@ const HERITAGE: &[&str] = &[
 /// only for a type that names at least one.
 ///
 /// Best effort, from the syntax only: a supertype is the last segment of its name, without type
-/// arguments. Empty for an extension with no grammar and for a buffer past [`MAX_BYTES`].
+/// arguments. Empty for an extension with no grammar and for a buffer past [`PROJECT_MAX_BYTES`].
+///
+/// The phase-2 languages only: Rust, Go, Java, C#, JavaScript, TypeScript, PHP and Python. Swift's
+/// and C++'s base lists are not read.
 pub fn supertypes(text: &str, ext: &str) -> Vec<Supertypes> {
-    if text.len() > MAX_BYTES {
+    if text.len() > PROJECT_MAX_BYTES {
         return Vec::new();
     }
     let Some((_, language, _)) = language_of(&ext.to_ascii_lowercase()) else {
@@ -192,6 +198,25 @@ fn declared(node: Node, bytes: &[u8]) -> Option<(String, Vec<String>)> {
         }
         return Some((name, supers));
     }
+    // JavaScript and TypeScript: `const Dog = class extends Animal {}` names the class through the
+    // variable it is bound to. A named class expression is also read on its own, under its name.
+    if node.kind() == "variable_declarator"
+        && let Some(value) = node.child_by_field_name("value")
+        && value.kind() == "class"
+    {
+        let name = node.child_by_field_name("name")?;
+        if !is_identifier(name) {
+            return None;
+        }
+        let mut supers = Vec::new();
+        let mut cursor = value.walk();
+        for child in value.named_children(&mut cursor) {
+            if HERITAGE.contains(&child.kind()) {
+                supers.extend(heads(child, bytes));
+            }
+        }
+        return Some((text(name)?, supers));
+    }
     let name = node.child_by_field_name("name")?;
     if !is_identifier(name) {
         return None;
@@ -242,6 +267,13 @@ fn heads(node: Node, bytes: &[u8]) -> Vec<String> {
             .map(|text| vec![text.to_string()])
             .unwrap_or_default();
     }
+    // Python's `Generic[T]` and `Base[int]`: the subscripted name, never its arguments.
+    if kind == "subscript" {
+        return node
+            .child_by_field_name("value")
+            .map(|value| heads(value, bytes))
+            .unwrap_or_default();
+    }
     if matches!(
         kind,
         "type_arguments"
@@ -269,13 +301,15 @@ fn heads(node: Node, bytes: &[u8]) -> Vec<String> {
 /// A range is a `Definition` when the tags query names a definition at exactly that range, a
 /// `Reference` when it is any other identifier node, and `Text` otherwise: inside a comment or a
 /// string, or not an identifier at all. An extension with no grammar gives `Text` for every range.
-/// A buffer past [`MAX_BYTES`] is not parsed and gives `Reference` for every range: an occurrence
-/// that cannot be checked is shown rather than hidden.
+/// A buffer past [`PROJECT_MAX_BYTES`] is not parsed and gives `Reference` for every range: an
+/// occurrence that cannot be checked is shown rather than hidden.
+///
+/// A PHP variable's range may cover its `$` or not; both classify the same.
 pub fn classify(text: &str, ext: &str, ranges: &[Range<usize>]) -> Vec<Role> {
     let Some((id, language, tags)) = language_of(&ext.to_ascii_lowercase()) else {
         return vec![Role::Text; ranges.len()];
     };
-    if text.len() > MAX_BYTES {
+    if text.len() > PROJECT_MAX_BYTES {
         return vec![Role::Reference; ranges.len()];
     }
     let Some(tree) = parse(&language, text) else {
@@ -290,7 +324,7 @@ pub fn classify(text: &str, ext: &str, ranges: &[Range<usize>]) -> Vec<Role> {
     if let Some(query) = compiled(id, false, &language, tags) {
         for name in names {
             definitions.extend(
-                tagged(query, root, text, Some(name))
+                tagged(query, root, text, Some(name), None)
                     .into_iter()
                     .map(|raw| raw.name),
             );
@@ -303,15 +337,17 @@ pub fn classify(text: &str, ext: &str, ranges: &[Range<usize>]) -> Vec<Role> {
             else {
                 return Role::Text;
             };
-            // PHP's `$name` is a `variable_name` around a `name`.
+            // PHP's `$name` is a `variable_name` around a `name`. Either range is the variable:
+            // the interface sends the name without its `$`, and `$name` is accepted too.
+            let outer = node.byte_range();
             if node.kind() == "variable_name"
                 && let Some(inner) = node.named_child(0)
             {
                 node = inner;
             }
-            if node.byte_range() != *range || !is_identifier(node) {
+            if (node.byte_range() != *range && outer != *range) || !is_identifier(node) {
                 Role::Text
-            } else if definitions.contains(range) {
+            } else if definitions.contains(range) || definitions.contains(&node.byte_range()) {
                 Role::Definition
             } else {
                 Role::Reference
@@ -410,6 +446,43 @@ mod tests {
     }
 
     #[test]
+    fn python_subscripted_bases_name_only_the_base() {
+        let source = "class Box(Generic[T], typing.Mapping[str, int]):\n    pass\n";
+        assert_eq!(
+            supers(source, "py"),
+            vec![pair("Box", &["Generic", "Mapping"])]
+        );
+    }
+
+    #[test]
+    fn a_class_expression_bound_to_a_variable_names_its_superclass() {
+        let source = "const Dog = class extends Animal {};\n";
+        assert_eq!(supers(source, "js"), vec![pair("Dog", &["Animal"])]);
+        let source = "const Dog = class extends Animal<number> implements Pet {};\n";
+        assert_eq!(supers(source, "ts"), vec![pair("Dog", &["Animal", "Pet"])]);
+    }
+
+    #[test]
+    fn project_symbols_keep_definitions_past_the_outline_cap() {
+        let mut source = String::new();
+        for i in 0..crate::MAX_DEFS + 100 {
+            source.push_str(&format!(
+                "struct S{i};\nimpl S{i} {{\n    fn m{i}(&self) {{}}\n}}\n"
+            ));
+        }
+        // Past the outline's byte limit, inside the project's.
+        while source.len() <= crate::MAX_BYTES {
+            source.push_str("// padding padding padding padding padding padding padding\n");
+        }
+        let found = symbols(&source, "rs");
+        let last = format!("m{}", crate::MAX_DEFS + 99);
+        assert!(found.iter().any(|s| s.name == last));
+        // A method is one symbol, not a method and a function.
+        assert_eq!(found.len(), 2 * (crate::MAX_DEFS + 100));
+        assert!(!supertypes("impl Pet for Dog {}\n", "rs").is_empty());
+    }
+
+    #[test]
     fn php_names_its_base_and_interfaces() {
         let source = "<?php\nclass Dog extends Animal implements \\Zoo\\Pet, Named {}\n";
         assert_eq!(
@@ -484,6 +557,11 @@ mod tests {
         assert_eq!(
             classify(php, "php", &words(php, "dog")),
             vec![Role::Reference, Role::Reference, Role::Text]
+        );
+        // The same variables, with the `$` inside the range.
+        assert_eq!(
+            classify(php, "php", &[6..10, 21..25]),
+            vec![Role::Reference, Role::Reference]
         );
     }
 

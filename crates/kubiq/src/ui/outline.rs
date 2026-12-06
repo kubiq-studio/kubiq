@@ -16,11 +16,14 @@ use gpui_component::input::Input;
 use kubiq_code::{enclosing_index, extension, grammar, tree_rows};
 
 use crate::app::AppState;
+use crate::state::MenuId;
 use crate::state::editor::{Subject, tab_key};
 use crate::state::nav::{Destination, Locus, View, range_for};
 use crate::theme;
 use crate::ui::empty::empty_panel;
-use crate::ui::kit::{filter_bar, mono, panel, row_height, row_indent, twisty};
+use crate::ui::kit::{
+    ContextItem, context_menu, filter_bar, mono, panel, row_height, row_indent, twisty,
+};
 
 /// The panel: a filter bar over the nested tree. The list is `AppState`'s, refreshed on a debounce
 /// after the last edit — see `AppState::schedule_outline`.
@@ -132,6 +135,7 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
                     let line = def.line;
                     let folded = state.outline_folded.contains(&(def.name.clone(), line));
                     let toggle = (def.name.clone(), line);
+                    let name = def.name.clone();
                     let key = key.clone();
                     Some(
                         div()
@@ -142,6 +146,21 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
                             .on_click(window.listener_for(&view, move |this, _, _, cx| {
                                 this.goto_outline(project, &key, line, cx)
                             }))
+                            .on_mouse_down(
+                                gpui::MouseButton::Right,
+                                window.listener_for(
+                                    &view,
+                                    move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        let at = event.position;
+                                        this.open_outline_menu(
+                                            name.clone(),
+                                            (f32::from(at.x), f32::from(at.y)),
+                                            cx,
+                                        );
+                                    },
+                                ),
+                            )
                             .h(px(row))
                             .w_full()
                             .pl_3()
@@ -206,7 +225,25 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
         .into_any_element()
     };
 
-    panel().child(bar).child(body).into_any_element()
+    let mut panel = panel().child(bar).child(body);
+    // The right-click menu of a row: "Find occurrences" opens the References panel for it.
+    if app.workbench.open_menu == Some(MenuId::OutlineRow)
+        && let Some(menu) = &app.outline_menu
+    {
+        let mut item = ContextItem::new("Find occurrences");
+        // Occurrences are a project's: a file from outside every project has none to list.
+        item.enabled = project.is_some();
+        panel = panel.child(context_menu(
+            "outline-menu",
+            gpui::point(px(menu.x), px(menu.y)),
+            vec![item],
+            crate::ui::indexed(&cx.entity(), |this, _, window, cx| {
+                this.pick_outline_menu(window, cx)
+            }),
+            crate::ui::handler(&cx.entity(), |this, _, cx| this.dismiss_outline_menu(cx)),
+        ));
+    }
+    panel.into_any_element()
 }
 
 /// A bare-glyph switch for the filter bar, lit when on. The same shape as the search panel's.

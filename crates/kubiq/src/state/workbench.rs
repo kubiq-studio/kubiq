@@ -370,6 +370,8 @@ pub enum MenuId {
     /// The database explorer's right-click menu. Which row is on `DbState::menu`. Its own id for
     /// `Kb`'s reason: another explorer can be on screen and only one menu is open.
     Db,
+    /// An outline row's right-click menu. Which definition is on `AppState::outline_menu`.
+    OutlineRow,
     /// A SQL tab's connection or database picker. Which tab and which picker is on its
     /// `DbSqlTab`, on `AgentBench`'s precedent.
     DbSql,

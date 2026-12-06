@@ -7,7 +7,7 @@ summary: The rail's IDE mode — the project's file explorer and its right-click
 read_when: you are changing the explorer tree, the editor tabs, what a file panel draws, which viewer draws it, how a diagram is rendered or cached, capturing the window, editing a picture, or saving a file
 updated: 2026-12-06
 verified: 2026-11-28
-code_anchors: [crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/app/explorer.rs, crates/kubiq/src/state/explorer/mod.rs, crates/kubiq/src/state/explorer/tree.rs, crates/kubiq/src/state/explorer/rows.rs, crates/kubiq/src/state/explorer/menu.rs, crates/kubiq/tests/explorer.rs, crates/kubiq/tests/files_changed.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/editor.rs, crates/kubiq/src/state/editor.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/app/mark.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/markdown.rs, crates/kubiq/src/ui/mdview/view.rs, crates/kubiq/src/ui/mdview/search.rs, crates/kubiq/src/ui/mdview/minimap.rs, crates/kubiq/src/ui/mdview/outline.rs, crates/kubiq/src/ui/mdview/blockedit.rs, crates/kubiq/src/ui/mdview/blocks.rs, crates/kubiq/src/ui/mdview/prose.rs, crates/kubiq/src/ui/mdview/selection.rs, crates/kubiq/src/ui/mdview/zoom.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/viewer/diagram.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/src/ui/viewer/viewport.rs, crates/kubiq/src/ui/viewer/image.rs, crates/kubiq/src/ui/viewer/image_edit.rs, crates/kubiq/src/ui/viewer/web.rs, crates/kubiq/src/app/capture.rs, crates/kubiq/src/app/tour.rs, crates/kubiq/src/app/feedback.rs, crates/kubiq/src/state/feedback.rs, crates/kubiq/src/ui/feedback.rs, crates/kubiq/src/app/image_edit.rs, crates/kubiq/src/state/image_edit.rs, crates/kubiq/tests/image_gestures.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/state/diagrams.rs, crates/kubiq/src/state/viewport.rs, crates/kubiq/src/state/scene.rs, crates/kubiq-draw/src/model.rs, crates/kubiq-draw/src/excalidraw.rs, crates/kubiq-draw/src/drawio.rs, crates/kubiq/tests/diagrams.rs, crates/kubiq/tests/viewport.rs, crates/kubiq/tests/scene.rs, crates/kubiq/tests/viewer_kind.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/state/web_panel.rs, crates/kubiq/src/ext/viewer.rs, crates/kubiq/tests/viewer_container.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq-code/src/lib.rs, crates/kubiq/src/app/code_nav.rs, crates/kubiq/src/ui/code_nav.rs]
+code_anchors: [crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/app/explorer.rs, crates/kubiq/src/state/explorer/mod.rs, crates/kubiq/src/state/explorer/tree.rs, crates/kubiq/src/state/explorer/rows.rs, crates/kubiq/src/state/explorer/menu.rs, crates/kubiq/tests/explorer.rs, crates/kubiq/tests/files_changed.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/editor.rs, crates/kubiq/src/state/editor.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/app/mark.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/markdown.rs, crates/kubiq/src/ui/mdview/view.rs, crates/kubiq/src/ui/mdview/search.rs, crates/kubiq/src/ui/mdview/minimap.rs, crates/kubiq/src/ui/mdview/outline.rs, crates/kubiq/src/ui/mdview/blockedit.rs, crates/kubiq/src/ui/mdview/blocks.rs, crates/kubiq/src/ui/mdview/prose.rs, crates/kubiq/src/ui/mdview/selection.rs, crates/kubiq/src/ui/mdview/zoom.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/viewer/diagram.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/src/ui/viewer/viewport.rs, crates/kubiq/src/ui/viewer/image.rs, crates/kubiq/src/ui/viewer/image_edit.rs, crates/kubiq/src/ui/viewer/web.rs, crates/kubiq/src/app/capture.rs, crates/kubiq/src/app/tour.rs, crates/kubiq/src/app/feedback.rs, crates/kubiq/src/state/feedback.rs, crates/kubiq/src/ui/feedback.rs, crates/kubiq/src/app/image_edit.rs, crates/kubiq/src/state/image_edit.rs, crates/kubiq/tests/image_gestures.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/state/diagrams.rs, crates/kubiq/src/state/viewport.rs, crates/kubiq/src/state/scene.rs, crates/kubiq-draw/src/model.rs, crates/kubiq-draw/src/excalidraw.rs, crates/kubiq-draw/src/drawio.rs, crates/kubiq/tests/diagrams.rs, crates/kubiq/tests/viewport.rs, crates/kubiq/tests/scene.rs, crates/kubiq/tests/viewer_kind.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/state/web_panel.rs, crates/kubiq/src/ext/viewer.rs, crates/kubiq/tests/viewer_container.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq-code/src/lib.rs, crates/kubiq/src/app/code_nav.rs, crates/kubiq/src/ui/code_nav.rs, crates/kubiq/src/ui/references.rs, crates/kubiq/src/state/references.rs]
 depends_on: [feat-workbench, tech-ui]
 review_cycle: monthly
 ---
@@ -1105,7 +1105,7 @@ open. `install_key_bindings()` binds `⌘S`, `cmd-w`/`ctrl-w` (`close_active_edi
 equivalent of the active tab's ×, which closes a displayed database tab first), `cmd-=` and `cmd-shift-=` (zoom in), `cmd--` (zoom out),
 `ctrl--`, `ctrl-shift--`, `cmd-alt-k` and `cmd-k` for navigation, and `cmd-shift-o` (`OpenOutline` →
 `AppState::open_outline`/`reveal_outline`, bound in both `Workbench` and `Input` contexts, beside
-`OpenSearch` on `cmd-shift-f`), and `cmd-alt-y`/`cmd-alt-n` (`AllowPermission`/`RejectPermission` →
+`OpenSearch` on `cmd-shift-f`, and `cmd-t` for `GoToSymbol` in both contexts), and `cmd-alt-y`/`cmd-alt-n` (`AllowPermission`/`RejectPermission` →
 `AppState::allow_permission`/`reject_permission`, in both contexts for the same reason: a permission
 prompt blocks the turn and the chat composer holds the keyboard while it is up), and `cmd-v`/`ctrl-v`
 (`PasteClipboardImage` → the clipboard's image as an untitled picture, in `Workbench` only so a
@@ -1182,12 +1182,14 @@ candidate list is kept between the two calls. The gestures and keys:
 |---|---|
 | The caret on a name | Marks every occurrence of the name: `symbol_highlight` behind each reference, `symbol_highlight_def` behind each definition |
 | Hover, no modifier | Marks the name under the pointer with `symbol_highlight`, that word only |
-| `secondary` + hover | Underlines a word that has a definition in the file (the component's own) |
-| `secondary` + click, `F12` | Go to definition. Several definitions: a popover of them. On the definition: the occurrences popover |
-| `secondary` + `shift` + click | The occurrences popover for the word under the pointer. On no such word: the selection extends, as with `shift` + click |
+| `secondary` + hover | Underlines a word that has a definition in the file (the component's own), and any other identifier, which another file may define |
+| `secondary` + click, `F12` | Go to definition. Several definitions: a popover of them. On the definition: the occurrences popover. A name the file does not define: asked of the project |
+| `secondary` + `shift` + click | The occurrences popover for the word under the pointer, across the project when the file does not define it. On no such word: the selection extends, as with `shift` + click |
 | `shift-F12` | The occurrences popover for the word at the caret. A caret off screen hangs it at the buffer's top left |
-| `up`, `down`, `enter`, a click | Move in the popover and go to a row. The row's range is selected in the same buffer |
+| `up`, `down`, `enter`, a click | Move in the popover and go to a row. A row in the same buffer selects its range; a row elsewhere goes through `AppState::navigate` |
+| `alt-enter`, the footer row | A project occurrences popover: show all of them in the References panel |
 | `escape`, a click outside | Close the popover |
+| `cmd-t` | Go to symbol in project: the navigator, on `#` |
 
 **A pointer and a caret read an offset differently.** The component asks the provider with the
 pointer's offset while `secondary` is held. Its click jumps only when the click offset is inside the
@@ -1243,6 +1245,54 @@ and a switch to another project clear it. A `secondary`+`shift`+click or a `shif
 name also clears it. Every jump is a new entry in the window's history (`History::jump`), so `ctrl--`
 returns to the spot before the jump. `settle_nav` alone keeps one entry per file and would fold the
 jump into it.
+
+**Navigation across the project (`D258`).** When `resolve_local` has no binding for a name,
+`LocalDefinitions` asks `kubiq_code::symbol_at` whether the offset is on an identifier node. A
+keyword, a comment, a string and punctuation are not. For an identifier it answers one location
+with the URI `kubiq:nav/project` over the word, so the component underlines it. The host is not
+asked on a pointer move. It is asked at the gesture: `code_nav_show_document` catches the URI and
+`AppState::find_definition_in_project` sends `FindDefinition` with a `NavId` the window mints
+(the nav family, [transport contract](../tech/transport-contract.md)). The request carries hints
+read from the text around the name (`hints` in `app/code_nav.rs`): a name before `(` or `!` is a
+`Call`; a capitalised name, or one after a single `:` or a return type's `->`, is a `Type`. The
+qualifier is the name before `::`, or a capitalised name before `.` or `->`. For `self`, `this`,
+`Self` or `$this`, the receiver is the type the gesture is inside of: the innermost class,
+interface or type, or the container of the method around it (a Rust `impl` block's type). The
+answer, `DefinitionsFound`, lands in `AppState::receive_nav`. One candidate is a jump to
+`path:line` through `AppState::navigate`, which records it; an open file also gets the name
+selected at its column. Several candidates open the popover with a row each: the kind's sigil, the
+name, the container, and `path:line`. None opens the same popover with only its title, `No
+definition of … found`, which the next click or key takes away. A pending request is held in
+`AppState::nav_pending`, and a reply for any other `NavId` is dropped.
+
+`secondary`+`shift`+click and `shift-F12` on such a name send `FindReferences` without text
+matches, and the popover opens at once with `searching…` in its title. `ReferencesBatch` replies
+extend it as they arrive. The popover groups the hits by file under a path row, draws the first 20,
+and keeps all of them. Its footer row, `Show all in References` (`alt-enter`), hands the list and
+the running request to the References panel, so the stream goes on there. A new gesture, a closed
+popover and a stale popover send `CancelNav` for a request still running.
+
+**The References panel** (`PanelKind::References`, `kubiq.references`, bottom dock,
+`ui/references.rs`) lists every occurrence of one name. Its state is `AppState::references`
+(`state/references.rs`): one query at a time, so a new one replaces the view and cancels the old
+one while it runs. The header names the symbol and holds three filters, each with its count:
+Definitions, References and Text matches. Text matches are off by default. Turning them on for a
+query that did not ask for them asks again with `text_matches`. The body groups the hits by file:
+a path row with its count, then a row for each hit with the line number, a role marker (`def`,
+`txt`, or none for a reference) and the line with the name marked. A definition's mark is
+`symbol_highlight_def`, any other `accent_soft`. The rows are drawn as the search panel draws a
+hit (`ui::search::nav_hit_line` over `hit_line`), and like it the panel stops at
+`SHOWN_HITS`. A click on a row or a path goes there. The status line counts what is shown, and says
+`searching…` until `ReferencesFinished` and `truncated` when the host stopped at its ceiling. The
+panel opens from the popover footer, from the outline's right-click **Find occurrences**, and from
+the `OpenReferences` action.
+
+**Go to symbol in project.** `cmd-t` (`GoToSymbol`, in `Workbench` and `Input`) puts `#` in the
+titlebar field and opens the navigator. A query that starts with `#` lists only the project's
+symbols: each change of it sends `ProjectSymbols` with the text after `#`, and `SymbolsListed`
+replaces the list (`AppState::symbols`). A row is the kind's sigil, the name, the container, and
+`path:line`. Enter or a click goes to that line through `AppState::navigate`. The list shown is
+the last answer, so it can be a keystroke behind the query.
 
 ## Failure
 

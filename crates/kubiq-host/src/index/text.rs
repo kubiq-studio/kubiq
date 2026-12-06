@@ -73,6 +73,7 @@ pub struct Reader {
     reader: IndexReader,
     fields: Fields,
     ready: Arc<AtomicBool>,
+    capped: Arc<AtomicBool>,
 }
 
 /// One project's index, open for reading and writing.
@@ -82,6 +83,8 @@ pub struct Text {
     writer: IndexWriter,
     reader: IndexReader,
     ready: Arc<AtomicBool>,
+    /// The last build stopped at [`ceiling::FILES`], so part of the project is not indexed.
+    capped: Arc<AtomicBool>,
 }
 
 impl Text {
@@ -123,6 +126,7 @@ impl Text {
             writer,
             reader,
             ready: Arc::new(AtomicBool::new(false)),
+            capped: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -172,6 +176,7 @@ impl Text {
             reader: self.reader.clone(),
             fields: self.fields,
             ready: self.ready.clone(),
+            capped: self.capped.clone(),
         }
     }
 
@@ -179,6 +184,11 @@ impl Text {
     /// one is in flight — a search seeing false walks instead, and sees no error.
     pub fn set_ready(&self, ready: bool) {
         self.ready.store(ready, Ordering::Relaxed);
+    }
+
+    /// Say whether the last build stopped at the file ceiling.
+    pub fn set_capped(&self, capped: bool) {
+        self.capped.store(capped, Ordering::Relaxed);
     }
 
     pub fn index(&self) -> &Index {
@@ -192,6 +202,7 @@ impl Text {
             reader: self.reader.clone(),
             fields: self.fields,
             ready: Arc::new(AtomicBool::new(true)),
+            capped: self.capped.clone(),
         }
         .candidates(needle)
     }
@@ -201,6 +212,23 @@ impl Reader {
     /// Whether the index is built and may be consulted.
     pub fn ready(&self) -> bool {
         self.ready.load(Ordering::Relaxed)
+    }
+
+    /// Whether the last build stopped at [`ceiling::FILES`]: the files past it are found only by
+    /// a walk, so an answer from this index may miss some.
+    pub fn capped(&self) -> bool {
+        self.capped.load(Ordering::Relaxed)
+    }
+
+    /// [`Self::candidates`], resolved to at most `limit` paths instead of
+    /// [`ceiling::CANDIDATES`]. Code navigation re-checks every candidate as a whole word before
+    /// it applies its own ceiling, so it asks for the whole set.
+    pub fn candidates_up_to(
+        &self,
+        needle: &str,
+        limit: usize,
+    ) -> tantivy::Result<Option<(Vec<String>, bool)>> {
+        self.resolve(needle, limit)
     }
 
     /// The files that could contain `needle`, as project-relative paths.
@@ -214,6 +242,10 @@ impl Reader {
     /// query `abd` spuriously. Every candidate is re-read and re-matched, which is what makes the
     /// looseness free.
     pub fn candidates(&self, needle: &str) -> tantivy::Result<Option<(Vec<String>, bool)>> {
+        self.resolve(needle, ceiling::CANDIDATES)
+    }
+
+    fn resolve(&self, needle: &str, limit: usize) -> tantivy::Result<Option<(Vec<String>, bool)>> {
         let lowered = needle.to_lowercase();
         let grams = trigrams(&lowered);
         if grams.is_empty() {
@@ -249,8 +281,8 @@ impl Reader {
             }
         }
         paths.sort();
-        let truncated = paths.len() > ceiling::CANDIDATES;
-        paths.truncate(ceiling::CANDIDATES);
+        let truncated = paths.len() > limit;
+        paths.truncate(limit);
         Ok(Some((paths, truncated)))
     }
 }

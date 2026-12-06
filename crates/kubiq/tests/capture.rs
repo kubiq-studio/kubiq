@@ -30,6 +30,7 @@ use kubiq_proto::ids::TaskId;
 use kubiq_proto::ids::{ProjectId, SessionId};
 use kubiq_proto::messages::AgentTypeInfo;
 use kubiq_proto::messages::Message;
+use kubiq_proto::nav::{NavHit, NavRole, NavTarget, SymbolKind};
 use kubiq_proto::projects::{ProjectHealth, ProjectRecord, ProjectSnapshot};
 use kubiq_proto::work::{Activity, AgentId, WorkAgent, WorkSession};
 use kubiq_proto::work::{Priority, Status, TaskRecord};
@@ -713,6 +714,176 @@ fn code_nav_scenes(fx: &mut Fx, tag: &str) {
     fx.cx.run_until_parked();
     let img = fx.shot(&format!("{tag}-nav-pointer"));
     crop(&img, &format!("{tag}-nav-pointer-crop"), 300, 200, 1000, 560);
+
+    project_nav_scenes(fx, &key, tag);
+}
+
+/// A definition somewhere in the project, as the host names one.
+fn target(path: &str, line: u32, name: &str, kind: SymbolKind, container: Option<&str>) -> NavTarget {
+    NavTarget {
+        path: path.to_string(),
+        line,
+        col: 4,
+        name: name.to_string(),
+        kind,
+        container: container.map(str::to_string),
+    }
+}
+
+/// An occurrence of `name` on `line_text`, as the host sends one.
+fn hit(path: &str, line: u32, line_text: &str, name: &str, role: NavRole) -> NavHit {
+    let col = line_text.find(name).unwrap() as u32;
+    let len = name.len() as u32;
+    NavHit {
+        path: path.to_string(),
+        line,
+        col,
+        range: (col, col + len),
+        line_text: line_text.to_string(),
+        mark: (col, col + len),
+        role,
+    }
+}
+
+/// Navigation across the project (`D258`): the candidates popover, the occurrences popover, the
+/// References panel and the symbol picker, each fed the host's answer by hand.
+fn project_nav_scenes(fx: &mut Fx, key: &str, tag: &str) {
+    let state = fx.state.clone();
+    let window = fx.window;
+    let project = fx.project;
+    let pane = state.read_with(&fx.cx, |s, _| s.nav_pane);
+
+    // Go to definition of `sqrt`, which the file does not define: two candidates.
+    let at = NAV_SRC.find("sqrt").unwrap();
+    let asked = state.update(&mut fx.cx, |s, cx| s.find_definition_in_project(key, at, cx));
+    assert!(asked, "`sqrt` is asked of the project");
+    let nav_id = state
+        .read_with(&fx.cx, |s, _| s.nav_pending.as_ref().map(|p| p.nav_id))
+        .expect("a pending definition");
+    fx.send(Message::DefinitionsFound {
+        pane_id: pane,
+        nav_id,
+        candidates: vec![
+            target("src/math.rs", 12, "sqrt", SymbolKind::Function, None),
+            target("src/fixed.rs", 40, "sqrt", SymbolKind::Method, Some("Fixed")),
+        ],
+        partial: false,
+    });
+    let img = fx.shot(&format!("{tag}-nav-xfile-candidates"));
+    crop(&img, &format!("{tag}-nav-xfile-candidates-crop"), 300, 200, 1000, 560);
+    state.update(&mut fx.cx, |s, cx| s.close_code_nav(cx));
+
+    // Find occurrences of `sqrt`: the popover streams, grouped by file.
+    let opened = state.update(&mut fx.cx, |s, cx| {
+        s.find_occurrences_in_project(key, at, false, cx)
+    });
+    assert!(opened, "the occurrences popover opens at once");
+    let nav_id = state
+        .read_with(&fx.cx, |s, _| {
+            s.code_nav.as_ref().and_then(|n| n.list.running().map(|h| h.nav_id))
+        })
+        .expect("a running occurrences search");
+    let math = "pub fn sqrt(x: f64) -> f64 {";
+    fx.send(Message::ReferencesBatch {
+        pane_id: pane,
+        nav_id,
+        hits: vec![
+            hit("src/math.rs", 12, math, "sqrt", NavRole::Definition),
+            hit("src/math.rs", 30, "    let r = sqrt(a * a + b * b);", "sqrt", NavRole::Reference),
+        ],
+    });
+    fx.send(Message::ReferencesBatch {
+        pane_id: pane,
+        nav_id,
+        hits: vec![hit(
+            NAV_PATH,
+            16,
+            "(dx * dx + dy * dy).sqrt() + dx.abs() * 0.0",
+            "sqrt",
+            NavRole::Reference,
+        )],
+    });
+    let img = fx.shot(&format!("{tag}-nav-xfile-occurrences"));
+    crop(&img, &format!("{tag}-nav-xfile-occurrences-crop"), 300, 200, 1000, 560);
+    state.update(&mut fx.cx, |s, cx| s.close_code_nav(cx));
+
+    // The References panel for `dist`, two files, every role.
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| {
+                s.find_references(project, "dist".to_string(), cx);
+                s.reveal_references(w, cx);
+            })
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+    let nav_id = state
+        .read_with(&fx.cx, |s, _| s.references.query.as_ref().map(|q| q.nav_id))
+        .expect("a references query");
+    fx.send(Message::ReferencesBatch {
+        pane_id: pane,
+        nav_id,
+        hits: vec![
+            hit(
+                NAV_PATH,
+                12,
+                "        pub fn dist(&self, other: &Point) -> f64 {",
+                "dist",
+                NavRole::Definition,
+            ),
+            hit(NAV_PATH, 22, "    println!(\"{}\", p.dist(&p));", "dist", NavRole::Reference),
+        ],
+    });
+    fx.send(Message::ReferencesBatch {
+        pane_id: pane,
+        nav_id,
+        hits: vec![
+            hit("src/route.rs", 8, "    let total: f64 = legs.iter().map(|l| l.a.dist(&l.b)).sum();", "dist", NavRole::Reference),
+            hit("src/route.rs", 3, "/// The summed dist of every leg.", "dist", NavRole::Text),
+        ],
+    });
+    fx.send(Message::ReferencesFinished {
+        pane_id: pane,
+        nav_id,
+        truncated: false,
+    });
+    let img = fx.shot(&format!("{tag}-references-panel"));
+    crop(&img, &format!("{tag}-references-panel-crop"), 300, 560, 1140, 340);
+
+    // Go to symbol in project: the navigator on `#`, answered by `SymbolsListed`.
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| s.go_to_symbol(&kubiq::app::GoToSymbol, w, cx))
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+    let nav_id = state
+        .read_with(&fx.cx, |s, _| s.symbols.asked.as_ref().map(|(id, ..)| *id))
+        .expect("a symbols query");
+    fx.send(Message::SymbolsListed {
+        pane_id: pane,
+        nav_id,
+        symbols: vec![
+            target(NAV_PATH, 2, "Point", SymbolKind::Class, Some("outer")),
+            target(NAV_PATH, 12, "dist", SymbolKind::Method, Some("Point")),
+            target("src/math.rs", 12, "sqrt", SymbolKind::Function, None),
+            target("src/route.rs", 5, "Route", SymbolKind::Class, None),
+            target("src/route.rs", 20, "ROUTE_MAX", SymbolKind::Constant, None),
+        ],
+        partial: false,
+    });
+    let img = fx.shot(&format!("{tag}-symbol-picker"));
+    crop(&img, &format!("{tag}-symbol-picker-crop"), 300, 0, 900, 420);
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| {
+                s.close_navigator(cx);
+                let field = s.command_input.clone();
+                field.update(cx, |f, cx| f.set_value("", w, cx));
+            })
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
 }
 
 /// The ids [`seed_task_workspaces`] makes.

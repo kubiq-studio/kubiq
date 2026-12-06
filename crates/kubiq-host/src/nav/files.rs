@@ -48,7 +48,8 @@ impl<'a> Needle<'a> {
 }
 
 /// The project-relative paths of the files that contain `needle`, sorted, at most `limit`, and
-/// whether more were left out.
+/// whether more were left out. Every file is matched again before `limit` applies, so the cut
+/// keeps the first matching files in path order whichever way they were found.
 pub fn containing(job: &Job, needle: &Needle, limit: usize) -> (Vec<String>, bool) {
     let Some(matcher) = needle.matcher() else {
         return (Vec::new(), false);
@@ -91,7 +92,11 @@ fn candidates(job: &Job, needle: &Needle) -> Option<(Vec<String>, bool)> {
     if !index.ready() || needle.text.chars().count() < ceiling::MIN_QUERY_CHARS {
         return None;
     }
-    let (paths, truncated) = match index.candidates(needle.text) {
+    // Every candidate, not content search's first 2,000 by path: the whole-word re-check runs
+    // first and the caller's own ceiling after it, so the index level never changes which files
+    // are kept. The index's own file ceiling is the only bound left, and it makes the answer
+    // partial.
+    let (paths, truncated) = match index.candidates_up_to(needle.text, ceiling::FILES) {
         Ok(Some(found)) => found,
         Ok(None) => return None,
         Err(error) => {
@@ -104,7 +109,7 @@ fn candidates(job: &Job, needle: &Needle) -> Option<(Vec<String>, bool)> {
         .into_iter()
         .filter(|rel| crate::search::worker::allowed(&over, &job.root, &job.root.join(rel)))
         .collect();
-    Some((paths, truncated))
+    Some((paths, truncated || index.capped()))
 }
 
 /// Every file the walk visits that `matcher` finds something in.
@@ -131,12 +136,7 @@ fn walk(job: &Job, matcher: &RegexMatcher) -> Vec<String> {
                     return ignore::WalkState::Continue;
                 }
                 if read(entry.path(), matcher).is_some() {
-                    let rel = entry
-                        .path()
-                        .strip_prefix(&job.root)
-                        .unwrap_or(entry.path())
-                        .to_string_lossy()
-                        .into_owned();
+                    let rel = crate::index::relative(&job.root, entry.path());
                     if let Ok(mut found) = found.lock() {
                         found.push(rel);
                     }

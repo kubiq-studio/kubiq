@@ -6,7 +6,8 @@
 //! gets the definition provider (`app/editor.rs`). A text, JSON or Markdown buffer gets neither.
 //!
 //! Keys: `f12` and `shift-f12` are bound for `CodeBuffer > Input`, and `CodeBuffer` is on the
-//! wrapper only. The popover's `escape`, `up`, `down` and `enter` are bound for `CodeNav > Input`.
+//! wrapper only. The popover's `escape`, `up`, `down`, `enter` and `alt-enter` (show all in the
+//! References panel) are bound for `CodeNav > Input`.
 //! `CodeNav` is on the wrapper only while the popover is drawn for that tab, which
 //! `AppState::code_nav_live` decides on each frame. Both are registered after the component
 //! library's own `Input` bindings (`app::install_key_bindings`), so ours win the tie.
@@ -18,9 +19,12 @@ use gpui::{
     Styled as _, actions, div, px,
 };
 use kubiq_code::Role as Occurs;
+use kubiq_proto::nav::NavRole;
 
 use crate::app::AppState;
 use crate::state::OpenFile;
+use crate::state::editor::{NAV_POPOVER_ROWS, NavList};
+use crate::state::references::sigil;
 use crate::theme::{self, Family, Role};
 use crate::ui::editor::SymbolMarks;
 use crate::ui::kit::popover_at;
@@ -39,7 +43,8 @@ actions!(
         CodeNavClose,
         CodeNavUp,
         CodeNavDown,
-        CodeNavPick
+        CodeNavPick,
+        CodeNavShowAll
     ]
 );
 
@@ -47,7 +52,7 @@ const BUFFER_CONTEXT: &str = "CodeBuffer";
 const OPEN_CONTEXT: &str = "CodeBuffer CodeNav";
 
 /// The keys, for `app::install_key_bindings` to register after the library's own.
-pub fn key_bindings() -> [KeyBinding; 6] {
+pub fn key_bindings() -> [KeyBinding; 7] {
     [
         // F12 is the component's own go to definition. It ships the action but binds no key.
         KeyBinding::new(
@@ -60,6 +65,7 @@ pub fn key_bindings() -> [KeyBinding; 6] {
         KeyBinding::new("up", CodeNavUp, Some("CodeNav > Input")),
         KeyBinding::new("down", CodeNavDown, Some("CodeNav > Input")),
         KeyBinding::new("enter", CodeNavPick, Some("CodeNav > Input")),
+        KeyBinding::new("alt-enter", CodeNavShowAll, Some("CodeNav > Input")),
     ]
 }
 
@@ -138,11 +144,22 @@ pub fn wrap(
             let index = this.code_nav.as_ref().map_or(0, |nav| nav.selected);
             this.code_nav_pick(index, window, cx)
         }))
+        .on_action(
+            cx.listener(|this, _: &CodeNavShowAll, window, cx| this.code_nav_show_all(window, cx)),
+        )
         .child(buffer)
         .when_some(open, |this, (nav, at, width)| {
             this.child(popover(nav, at, width, cx))
         })
         .into_any_element()
+}
+
+/// One line of the popover: the text before the mark, the mark, the text after it.
+struct Line<'a> {
+    number: u32,
+    marker: &'static str,
+    text: &'a str,
+    mark: std::ops::Range<usize>,
 }
 
 fn popover(
@@ -151,74 +168,77 @@ fn popover(
     width: gpui::Pixels,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
-    let mut rows = vec![
-        div()
-            .px_2()
-            .py_0p5()
-            .text_size(theme::font(Family::Chrome, Role::Meta))
-            .text_color(theme::text_faint())
-            .child(nav.title.clone())
-            .into_any_element(),
-    ];
-    for (index, line) in nav.rows.iter().enumerate() {
-        let (before, rest) = line.text.split_at(line.mark.start);
-        let (word, after) = rest.split_at(line.mark.end - line.mark.start);
-        let marker = match (line.role, line.kind) {
-            (Occurs::Definition, Some(kind)) => kind.sigil(),
-            (Occurs::Definition, None) => "def",
-            (Occurs::Reference | Occurs::Text, _) => "",
-        };
-        rows.push(
-            div()
-                .id(("code-nav-row", index))
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_2()
-                .py_0p5()
-                .max_w(px(640.))
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .font_family(theme::MONO_FONT)
-                .text_size(theme::font(Family::Content, Role::Label))
-                .text_color(theme::text_muted())
-                .when(index == nav.selected, |this| {
-                    this.bg(theme::selected()).text_color(theme::text())
-                })
-                .hover(|style| style.bg(theme::hover()))
-                .child(
-                    div()
-                        .w(px(36.))
-                        .flex_none()
-                        .text_color(theme::text_faint())
-                        .child(line.line.to_string()),
-                )
-                .child(
-                    div()
-                        .w(px(24.))
-                        .flex_none()
-                        .text_color(theme::accent())
-                        .child(marker),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .min_w(px(0.))
-                        .overflow_hidden()
-                        .child(before.to_string())
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme::link_underline())
-                                .child(word.to_string()),
-                        )
-                        .child(after.to_string()),
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.code_nav_pick(index, window, cx)
-                }))
-                .into_any_element(),
-        );
+    let mut rows = vec![note(nav.title.clone())];
+    match &nav.list {
+        NavList::Local(lines) => {
+            for (index, line) in lines.iter().enumerate() {
+                let marker = match (line.role, line.kind) {
+                    (Occurs::Definition, Some(kind)) => kind.sigil(),
+                    (Occurs::Definition, None) => "def",
+                    (Occurs::Reference | Occurs::Text, _) => "",
+                };
+                let line = Line {
+                    number: line.line,
+                    marker,
+                    text: &line.text,
+                    mark: line.mark.clone(),
+                };
+                rows.push(row(index, &line, index == nav.selected, cx));
+            }
+        }
+        // A candidate is its kind, its name, what holds it, and where it is.
+        NavList::Definitions(targets) => {
+            for (index, target) in targets.iter().take(NAV_POPOVER_ROWS).enumerate() {
+                let text = match &target.container {
+                    Some(container) => format!("{}  {container}", target.name),
+                    None => target.name.clone(),
+                };
+                let place = format!("{}:{}", target.path, target.line);
+                rows.push(candidate(
+                    index,
+                    sigil(target.kind),
+                    &text,
+                    target.name.len(),
+                    &place,
+                    index == nav.selected,
+                    cx,
+                ));
+            }
+        }
+        // Grouped by file: a faint path, then that file's lines.
+        NavList::Occurrences(hits) => {
+            let mut path = None;
+            for (index, hit) in hits.shown(NAV_POPOVER_ROWS).into_iter().enumerate() {
+                if path != Some(hit.path.as_str()) {
+                    path = Some(hit.path.as_str());
+                    rows.push(file_row(index, &hit.path));
+                }
+                let (text, mark) = hit_text(hit);
+                let line = Line {
+                    number: hit.line,
+                    marker: role_marker(hit.role),
+                    text: &text,
+                    mark,
+                };
+                rows.push(row(index, &line, index == nav.selected, cx));
+            }
+            rows.push(
+                div()
+                    .id("code-nav-show-all")
+                    .px_2()
+                    .py_0p5()
+                    .border_t_1()
+                    .border_color(theme::border())
+                    .text_size(theme::font(Family::Chrome, Role::Meta))
+                    .text_color(theme::accent())
+                    .hover(|style| style.bg(theme::hover()))
+                    .child("Show all in References  (alt-enter)")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.code_nav_show_all(window, cx)
+                    }))
+                    .into_any_element(),
+            );
+        }
     }
     let dismiss = crate::ui::handler(&cx.entity(), |this, _, cx| this.close_code_nav(cx));
     popover_at(
@@ -229,4 +249,145 @@ fn popover(
         Some(std::rc::Rc::new(dismiss)),
         rows,
     )
+}
+
+/// The popover's title line.
+fn note(text: String) -> AnyElement {
+    div()
+        .px_2()
+        .py_0p5()
+        .text_size(theme::font(Family::Chrome, Role::Meta))
+        .text_color(theme::text_faint())
+        .child(text)
+        .into_any_element()
+}
+
+/// The path heading a file's lines in the occurrences popover.
+fn file_row(index: usize, path: &str) -> AnyElement {
+    div()
+        .id(("code-nav-file", index))
+        .px_2()
+        .pt_1()
+        .whitespace_nowrap()
+        .overflow_hidden()
+        .font_family(theme::MONO_FONT)
+        .text_size(theme::font(Family::Content, Role::Meta))
+        .text_color(theme::accent())
+        .child(path.to_string())
+        .into_any_element()
+}
+
+/// What an occurrence is, as the popover and the References panel mark it. A plain reference is
+/// the common case and goes unmarked.
+pub fn role_marker(role: NavRole) -> &'static str {
+    match role {
+        NavRole::Definition => "def",
+        NavRole::Reference => "",
+        NavRole::Text => "txt",
+    }
+}
+
+/// A host occurrence's line, ready for [`row`].
+fn hit_text(hit: &kubiq_proto::nav::NavHit) -> (String, std::ops::Range<usize>) {
+    crate::ui::search::nav_hit_line(hit)
+}
+
+/// The base of every pickable row: selection, hover and the click that picks it.
+fn pickable(index: usize, selected: bool, cx: &mut Context<AppState>) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(("code-nav-row", index))
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .py_0p5()
+        .max_w(px(640.))
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .font_family(theme::MONO_FONT)
+        .text_size(theme::font(Family::Content, Role::Label))
+        .text_color(theme::text_muted())
+        .when(selected, |this| {
+            this.bg(theme::selected()).text_color(theme::text())
+        })
+        .hover(|style| style.bg(theme::hover()))
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.code_nav_pick(index, window, cx)
+        }))
+}
+
+/// The text with its mark drawn stronger.
+fn marked(text: &str, mark: std::ops::Range<usize>) -> AnyElement {
+    let mark = mark.start.min(text.len())..mark.end.min(text.len());
+    let ok = text.is_char_boundary(mark.start) && text.is_char_boundary(mark.end);
+    let mark = if ok { mark } else { 0..0 };
+    let (before, rest) = text.split_at(mark.start);
+    let (word, after) = rest.split_at(mark.end - mark.start);
+    div()
+        .flex()
+        .min_w(px(0.))
+        .overflow_hidden()
+        .child(before.to_string())
+        .child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::link_underline())
+                .child(word.to_string()),
+        )
+        .child(after.to_string())
+        .into_any_element()
+}
+
+/// One place: line number, marker, the line with the name marked.
+fn row(index: usize, line: &Line, selected: bool, cx: &mut Context<AppState>) -> AnyElement {
+    pickable(index, selected, cx)
+        .child(
+            div()
+                .w(px(36.))
+                .flex_none()
+                .text_color(theme::text_faint())
+                .child(line.number.to_string()),
+        )
+        .child(
+            div()
+                .w(px(24.))
+                .flex_none()
+                .text_color(theme::accent())
+                .child(line.marker),
+        )
+        .child(marked(line.text, line.mark.clone()))
+        .into_any_element()
+}
+
+/// One definition candidate: kind sigil, name and container, and `path:line` at the far end.
+fn candidate(
+    index: usize,
+    sigil: &'static str,
+    text: &str,
+    name_len: usize,
+    place: &str,
+    selected: bool,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    pickable(index, selected, cx)
+        .child(
+            div()
+                .w(px(24.))
+                .flex_none()
+                .text_color(theme::accent())
+                .child(sigil),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .child(marked(text, 0..name_len)),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_color(theme::text_faint())
+                .child(place.to_string()),
+        )
+        .into_any_element()
 }

@@ -41,6 +41,8 @@ struct Lazy<'a> {
     table: Table,
     searched: HashSet<String>,
     parsed: HashSet<String>,
+    /// A search named more files than one lookup parses, so some were left unread.
+    partial: bool,
 }
 
 impl<'a> Lazy<'a> {
@@ -50,6 +52,7 @@ impl<'a> Lazy<'a> {
             table: Table::default(),
             searched: HashSet::new(),
             parsed: HashSet::new(),
+            partial: false,
         }
     }
 
@@ -57,7 +60,8 @@ impl<'a> Lazy<'a> {
         if !self.searched.insert(name.to_string()) {
             return;
         }
-        let (paths, _) = files::containing(self.job, &Needle::name(name), MAX_PARSED);
+        let (paths, truncated) = files::containing(self.job, &Needle::name(name), MAX_PARSED);
+        self.partial |= truncated;
         for rel in paths {
             if self.job.cancelled() {
                 return;
@@ -87,6 +91,8 @@ impl Source for Lazy<'_> {
 ///
 /// Kind preference, then receiver narrowing, then ranking — and each of the first two only when
 /// it leaves something, so a lookup with any definition of the name never answers empty.
+///
+/// The flag is `partial`: a ceiling left files of the project unread.
 pub fn definitions(
     job: &Job,
     path: &str,
@@ -94,26 +100,53 @@ pub fn definitions(
     hint: KindHint,
     receiver: Option<&str>,
     qualifier: Option<&str>,
-) -> Vec<NavTarget> {
-    let found = match &job.table {
-        Some(table) => match table.read() {
-            Ok(table) => resolve(&mut &*table, name, hint, qualifier.or(receiver)),
-            Err(_) => resolve(&mut Lazy::new(job), name, hint, qualifier.or(receiver)),
-        },
-        None => resolve(&mut Lazy::new(job), name, hint, qualifier.or(receiver)),
+) -> (Vec<NavTarget>, bool) {
+    let owner = qualifier.or(receiver);
+    let lazy = |job| {
+        let mut lazy = Lazy::new(job);
+        let found = resolve(&mut lazy, name, hint, owner);
+        (found, lazy.partial)
+    };
+    let (found, partial) = match job.table.as_ref().map(|table| table.read()) {
+        Some(Ok(table)) => (resolve(&mut &*table, name, hint, owner), table.truncated()),
+        _ => lazy(job),
     };
     // Through the file family's boundary: `path` is the interface's word, and only its import
-    // lines are read.
+    // lines are read — from the head of the file, at most what the code engine parses.
     let requester = crate::files::path::resolve(&job.root, path)
         .ok()
-        .and_then(|abs| std::fs::read_to_string(abs).ok())
+        .map(|abs| head(&abs))
         .unwrap_or_default();
-    let mut ranked = rank(path, &imports(&requester), found);
-    ranked.truncate(MAX_DEFINITIONS);
-    ranked
-        .into_iter()
+    let ranked = rank(path, &imports(&requester), found);
+    let targets = alive(job, ranked, MAX_DEFINITIONS)
         .map(|(path, sym)| target(path, sym))
-        .collect()
+        .collect();
+    (targets, partial)
+}
+
+/// The first [`kubiq_code::MAX_BYTES`] of a file, as text.
+fn head(abs: &std::path::Path) -> String {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    if let Ok(file) = std::fs::File::open(abs) {
+        let _ = file
+            .take(kubiq_code::MAX_BYTES as u64)
+            .read_to_end(&mut bytes);
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// The first `limit` candidates whose file still exists. A table answer is not re-read, but a file
+/// deleted since it was parsed is never offered.
+fn alive(
+    job: &Job,
+    found: Vec<(String, Sym)>,
+    limit: usize,
+) -> impl Iterator<Item = (String, Sym)> + '_ {
+    found
+        .into_iter()
+        .filter(|(path, _)| job.root.join(path).is_file())
+        .take(limit)
 }
 
 /// The candidates for `name` before ranking: preferred kinds first, then the members of `owner`.
@@ -132,7 +165,11 @@ fn resolve(
     if !preferred.is_empty() {
         found = preferred;
     }
-    if let Some(owner) = owner {
+    // Nothing to narrow means nothing to climb for: a lookup below `full` would search for every
+    // supertype name only to keep none of it.
+    if let Some(owner) = owner
+        && !found.is_empty()
+    {
         let members = narrow(source, &found, owner);
         if !members.is_empty() {
             found = members;
@@ -315,21 +352,25 @@ fn parent(path: &str) -> &str {
 /// The definitions whose name matches `query`, best first.
 ///
 /// At `full` the table answers. Below it, the files that contain `query` as text, in any case, are
-/// parsed — so a subsequence match is found only at `full`.
-pub fn symbols(job: &Job, query: &str) -> Vec<NavTarget> {
+/// parsed — so a subsequence match is found only at `full`. The flag is `partial`, as in
+/// [`definitions`].
+pub fn symbols(job: &Job, query: &str) -> (Vec<NavTarget>, bool) {
     let query = query.trim();
     if query.is_empty() {
-        return Vec::new();
+        return (Vec::new(), false);
     }
-    let found = match job.table.as_ref().and_then(|table| table.read().ok()) {
-        Some(table) => table.matching(query, MAX_SYMBOLS),
+    // A few more than the list holds, so a file deleted since the table parsed it does not leave
+    // the list short.
+    let want = MAX_SYMBOLS * 2;
+    let (found, partial) = match job.table.as_ref().and_then(|table| table.read().ok()) {
+        Some(table) => (table.matching(query, want), table.truncated()),
         None => {
             let needle = Needle {
                 text: query,
                 word: false,
                 case_sensitive: false,
             };
-            let (paths, _) = files::containing(job, &needle, MAX_PARSED);
+            let (paths, truncated) = files::containing(job, &needle, MAX_PARSED);
             let mut table = Table::default();
             for rel in paths {
                 if job.cancelled() {
@@ -338,13 +379,13 @@ pub fn symbols(job: &Job, query: &str) -> Vec<NavTarget> {
                 let body = std::fs::read_to_string(job.root.join(&rel)).ok();
                 table.put(&rel, body.as_deref());
             }
-            table.matching(query, MAX_SYMBOLS)
+            (table.matching(query, want), truncated)
         }
     };
-    found
-        .into_iter()
+    let symbols = alive(job, found, MAX_SYMBOLS)
         .map(|(path, sym)| target(path, sym))
-        .collect()
+        .collect();
+    (symbols, partial)
 }
 
 fn target(path: String, sym: Sym) -> NavTarget {

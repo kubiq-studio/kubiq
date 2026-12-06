@@ -77,9 +77,32 @@ pub struct Table {
     by_name: HashMap<String, HashSet<String>>,
     /// A type's name, and the files that name supertypes for it.
     by_type: HashMap<String, HashSet<String>>,
+    /// The build stopped at the file ceiling, so part of the project is not in the table.
+    truncated: bool,
 }
 
 impl Table {
+    /// Whether the build left part of the project out. A lookup answered from this table is then
+    /// `partial`.
+    pub fn truncated(&self) -> bool {
+        self.truncated
+    }
+
+    pub fn set_truncated(&mut self, truncated: bool) {
+        self.truncated = truncated;
+    }
+
+    /// The files in the table at or under the project-relative directory `dir`.
+    pub fn files_under(&self, dir: &str) -> Vec<String> {
+        let dir = dir.trim_end_matches('/');
+        let prefix = format!("{dir}/");
+        self.files
+            .keys()
+            .filter(|path| dir.is_empty() || *path == dir || path.starts_with(&prefix))
+            .cloned()
+            .collect()
+    }
+
     /// Replace what one file contributes. `None` — the file is gone, unreadable or not text —
     /// removes it.
     pub fn put(&mut self, rel_path: &str, text: Option<&str>) {

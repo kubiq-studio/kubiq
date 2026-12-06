@@ -6371,6 +6371,25 @@ cancel the search the user is reading.
 the same way. `crates/kubiq-host/src/nav/files.rs` reuses the search's walk and filter rather than
 its messages.
 
+### D258 — The navigation gestures are the editor's, and the host is asked only at a gesture
+
+`secondary`+click and `F12` go to definition. `secondary`+`shift`+click and `shift-F12` find
+occurrences. The buffer answers first (tier 1). A name it does not define is asked of the host:
+the definition provider answers a `kubiq:nav/project` location over any identifier, so the
+component underlines it, and the `show_document` hook sends `FindDefinition` only when the click or
+the key comes. One candidate is a jump, several are a popover, none is a popover that says so.
+Occurrences open a popover of 20 that streams, and its footer hands the whole list to the
+References panel. `cmd-t` is go to symbol in project, through the navigator on `#`
+(`crates/kubiq/src/app/code_nav.rs`).
+
+**Why:** the component calls the provider on every pointer move with `secondary` held. A request on
+each move is a host round trip for nothing. An underline for every identifier costs no request and
+says only that a click is worth trying.
+
+**Cost:** an underlined name can answer with no definition. The popover then says so instead of
+jumping. A name the buffer defines never reaches the project, so a local definition hides one with
+the same name in another file.
+
 ### D259 — One leaf crate owns symbol extraction
 
 `crates/kubiq-code` is the only place that turns text into symbols. The interface calls it for the

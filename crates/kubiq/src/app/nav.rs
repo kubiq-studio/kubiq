@@ -445,6 +445,7 @@ impl AppState {
     ) {
         let query = self.command_input.read(cx).value().to_string();
         self.navigator = Some(NavigatorState { query, cursor: 0 });
+        self.ask_symbols(cx);
         let field = self.command_input.read(cx).focus_handle(cx);
         window.focus(&field, cx);
         cx.notify();
@@ -464,6 +465,7 @@ impl AppState {
         };
         nav.query = query;
         nav.cursor = 0;
+        self.ask_symbols(cx);
         cx.notify();
     }
 
@@ -568,9 +570,15 @@ impl AppState {
                 .project(id)
                 .map(|snapshot| snapshot.record.name.clone())
         };
+        // The symbols answer the query asked for this project, possibly one keystroke behind.
+        let symbols = match &self.symbols.asked {
+            Some((_, asked, _)) if *asked == project => self.symbols.symbols.as_slice(),
+            _ => &[],
+        };
         navigator::rows(
             &nav.query,
             project,
+            symbols,
             &recents,
             &open.prefs.bookmarks,
             &files,

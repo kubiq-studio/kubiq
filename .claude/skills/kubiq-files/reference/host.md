@@ -159,6 +159,12 @@ Trigrams are computed over `chars`, not bytes, or a split multi-byte character s
 positions or frequencies, so there is no score to rank by, and sorting by path makes truncation
 deterministic. `indexable(path, len)` is the size + NUL gate.
 
+`admit.rs`: a `Job::Changed` path passes the build walk's own rules (hidden entries, nested
+`.gitignore`/`.ignore`, nested repositories) before it enters either half — the watcher checks only
+the root `.gitignore` and the excludes. A changed directory is walked again; a gone one drops every
+table entry under it. A build sorts what it walked by path before `FILES` cuts it, so the text
+index and the symbol table hold the same files.
+
 `ceiling.rs`:
 
 | Constant | Value | Means |

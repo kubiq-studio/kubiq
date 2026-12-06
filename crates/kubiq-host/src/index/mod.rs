@@ -16,12 +16,13 @@
 //! application-wide setting. Nothing here decides that: the coordinator resolves the level and
 //! either sends a [`Job::Build`] or does not.
 
+pub mod admit;
 pub mod ceiling;
 pub mod symbols;
 pub mod text;
 
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
 
@@ -286,16 +287,44 @@ fn handle(job: Job, open: &mut HashMap<ProjectId, Open>, published: &Published) 
                 entry.pending = 0;
                 return;
             }
+            // The build's own rules, so a change never brings in a file the build left out.
+            let mut admit = admit::Admit::new(&root, &entry.excludes);
             for rel in paths {
+                let rel = rel.replace('\\', "/");
                 let abs = root.join(&rel);
-                let body = read_indexable(&abs);
-                entry.text.put(&rel, body.as_deref());
-                if let Some(table) = &entry.table
-                    && let Ok(mut table) = table.write()
-                {
-                    table.put(&rel, body.as_deref());
+                match std::fs::metadata(&abs) {
+                    // A directory that appeared, or was moved in: what is under it is read again.
+                    Ok(meta) if meta.is_dir() => {
+                        entry.pending += rescan(entry, &root, &rel, &mut admit);
+                    }
+                    Ok(_) => {
+                        let body = if admit.admits(&rel, false) {
+                            read_indexable(&abs)
+                        } else {
+                            None
+                        };
+                        entry.text.put(&rel, body.as_deref());
+                        if let Some(table) = &entry.table
+                            && let Ok(mut table) = table.write()
+                        {
+                            table.put(&rel, body.as_deref());
+                        }
+                        entry.pending += 1;
+                    }
+                    // Gone: a file, or a whole directory and everything the table held under it.
+                    Err(_) => {
+                        entry.text.put(&rel, None);
+                        if let Some(table) = &entry.table
+                            && let Ok(mut table) = table.write()
+                        {
+                            for gone in table.files_under(&rel) {
+                                entry.text.put(&gone, None);
+                                table.put(&gone, None);
+                            }
+                        }
+                        entry.pending += 1;
+                    }
                 }
-                entry.pending += 1;
             }
         }
 
@@ -362,18 +391,20 @@ fn build(
 ///
 /// The walk is [`crate::search::walk::builder`] — the same one content search runs, so the index
 /// and the search can never disagree about what a project's files are.
+///
+/// Past [`ceiling::FILES`] it keeps the first files in path order — the same files
+/// [`build_symbols`] keeps, so the two halves always hold the same part of the project.
 fn fill(text: &mut text::Text, root: &std::path::Path, excludes: &[String]) {
-    let ready = walk_files(root, excludes, |rel, body| (rel, body));
-
-    for (written, (rel, body)) in ready.iter().enumerate() {
-        if written >= ceiling::FILES {
-            tracing::warn!(
-                ceiling = ceiling::FILES,
-                "the file ceiling was hit; the rest of the project is not indexed"
-            );
-            break;
-        }
-        text.put(&rel, Some(&body));
+    let (ready, capped) = first_files(walk_files(root, root, excludes, |_, body| body));
+    if capped {
+        tracing::warn!(
+            ceiling = ceiling::FILES,
+            "the file ceiling was hit; the rest of the project is not indexed"
+        );
+    }
+    text.set_capped(capped);
+    for (rel, body) in &ready {
+        text.put(rel, Some(body));
     }
 
     if let Err(error) = text.commit() {
@@ -389,12 +420,12 @@ fn build_symbols(
     excludes: &[String],
 ) -> symbols::Table {
     let started = std::time::Instant::now();
-    let ready = walk_files(root, excludes, |rel, body| {
-        let parsed = symbols::FileSyms::of(&rel, &body);
-        (rel, parsed)
-    });
+    let (ready, capped) = first_files(walk_files(root, root, excludes, |rel, body| {
+        symbols::FileSyms::of(rel, &body)
+    }));
     let mut table = symbols::Table::default();
-    for (rel, parsed) in ready.iter().take(ceiling::FILES) {
+    table.set_truncated(capped);
+    for (rel, parsed) in ready {
         table.set(&rel, Some(parsed));
     }
     tracing::info!(
@@ -406,18 +437,77 @@ fn build_symbols(
     table
 }
 
-/// Walk the project and hand every file the rules allow to `each`, on the walk's own threads.
+/// What a walk found, sorted by path, cut at [`ceiling::FILES`], and whether the cut dropped any.
+///
+/// The parallel walk visits files in no fixed order, so the cut is made on the sorted list: a
+/// project past the ceiling keeps the same files on every build, in both halves of the index.
+fn first_files<T>(found: flume::Receiver<(String, T)>) -> (Vec<(String, T)>, bool) {
+    let mut files: Vec<(String, T)> = found.drain().collect();
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let capped = files.len() > ceiling::FILES;
+    files.truncate(ceiling::FILES);
+    (files, capped)
+}
+
+/// Read again everything under the project-relative directory `rel`: a directory that appeared or
+/// was moved in brings files no event named. What the table held under it and the walk no longer
+/// finds is removed. Answers how many paths were written.
+fn rescan(entry: &mut Open, root: &Path, rel: &str, admit: &mut admit::Admit) -> usize {
+    let found: Vec<(String, String)> = if admit.admits(rel, true) {
+        walk_files(root, &root.join(rel), &entry.excludes, |_, body| body)
+            .drain()
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let kept: HashSet<&str> = found.iter().map(|(path, _)| path.as_str()).collect();
+    let mut written = 0;
+    if let Some(table) = &entry.table
+        && let Ok(mut table) = table.write()
+    {
+        for gone in table.files_under(rel) {
+            if !kept.contains(gone.as_str()) {
+                entry.text.put(&gone, None);
+                table.put(&gone, None);
+                written += 1;
+            }
+        }
+        for (path, body) in &found {
+            table.put(path, Some(body));
+        }
+    }
+    for (path, body) in &found {
+        entry.text.put(path, Some(body));
+        written += 1;
+    }
+    written
+}
+
+/// A path under `root` as the index keys it: project-relative and forward-slashed on every
+/// platform, the way the watcher reports a change.
+pub fn relative(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Walk `start` — the project's folder or a directory in it — and hand every file the rules allow
+/// to `each` with its project-relative path, on the walk's own threads.
 ///
 /// Read in parallel, consumed on the caller's thread: the reads are what the time goes on, and the
 /// writer is not shared. A bounded channel would deadlock against a walker that cannot yield, so
 /// the walk collects and the caller drains what this answers.
 fn walk_files<T: Send>(
-    root: &std::path::Path,
+    root: &Path,
+    start: &Path,
     excludes: &[String],
-    each: impl Fn(String, String) -> T + Sync,
-) -> flume::Receiver<T> {
-    let (found, ready) = flume::unbounded::<T>();
-    let walks = match crate::search::walk::walks(root, root, &[], excludes) {
+    each: impl Fn(&str, String) -> T + Sync,
+) -> flume::Receiver<(String, T)> {
+    let (found, ready) = flume::unbounded::<(String, T)>();
+    let walks = match crate::search::walk::walks(root, start, &[], excludes) {
         Ok(walks) => walks,
         Err(error) => {
             tracing::warn!(%error, "the index walk could not start");
@@ -439,13 +529,9 @@ fn walk_files<T: Send>(
                 }
                 let len = entry.metadata().map(|meta| meta.len()).unwrap_or(u64::MAX);
                 if let Some(body) = read_indexable_with_len(entry.path(), len) {
-                    let rel = entry
-                        .path()
-                        .strip_prefix(&root)
-                        .unwrap_or(entry.path())
-                        .to_string_lossy()
-                        .into_owned();
-                    let _ = found.send(each(rel, body));
+                    let rel = relative(&root, entry.path());
+                    let value = each(&rel, body);
+                    let _ = found.send((rel, value));
                 }
                 ignore::WalkState::Continue
             })

@@ -59,6 +59,7 @@ pub mod policy;
 pub mod project_face;
 pub mod project_menu;
 pub mod rail;
+pub mod references;
 pub mod remote_connect;
 pub mod remote_hosts;
 pub mod ribbon;

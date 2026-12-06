@@ -2498,21 +2498,36 @@ window only.
 |---|---|---|---|
 | `FindDefinition` | UI → host | `pane_id`, `nav_id`, `project_id`, `path`, `name`, `kind_hint`, `receiver`, `qualifier` | `DefinitionsFound` |
 | `FindReferences` | UI → host | `pane_id`, `nav_id`, `project_id`, `name`, `text_matches` | `ReferencesBatch`…, then `ReferencesFinished` |
-| `CancelNav` | UI → host | `pane_id`, `nav_id` | — |
+| `CancelNav` | UI → host | `pane_id`, `nav_id`, `project_id` | — |
 | `ProjectSymbols` | UI → host | `pane_id`, `nav_id`, `project_id`, `query` | `SymbolsListed` |
-| `DefinitionsFound` | host → UI | `pane_id`, `nav_id`, `candidates: Vec<NavTarget>` | — |
+| `DefinitionsFound` | host → UI | `pane_id`, `nav_id`, `candidates: Vec<NavTarget>`, `partial` | — |
 | `ReferencesBatch` | host → UI | `pane_id`, `nav_id`, `hits: Vec<NavHit>` | — |
 | `ReferencesFinished` | host → UI | `pane_id`, `nav_id`, `truncated` | — |
-| `SymbolsListed` | host → UI | `pane_id`, `nav_id`, `symbols: Vec<NavTarget>` | — |
+| `SymbolsListed` | host → UI | `pane_id`, `nav_id`, `symbols: Vec<NavTarget>`, `partial` | — |
 
 The records live in `crates/kubiq-proto/src/nav.rs`. `NavTarget` is `path`, `line`, `col`, `name`,
-`kind: SymbolKind` and `container`. `NavHit` is `path`, `line`, `col`, `range`, `line_text` and
-`role: NavRole` (`Definition`, `Reference`, `Text`). `KindHint` is `Call`, `Type` or `Any`. Paths
-are project-relative with forward slashes. Lines are one-based. `col` and `range` are byte offsets:
-`col` into the line, `range` into the whole file.
+`kind: SymbolKind` and `container`. `NavHit` is `path`, `line`, `col`, `range`, `line_text`,
+`mark` and `role: NavRole` (`Definition`, `Reference`, `Text`). `KindHint` is `Call`, `Type` or
+`Any`. Paths are project-relative with forward slashes. Lines are one-based. `col`, `range` and
+`mark` are byte offsets: `col` into the file's line, `range` into the whole file, and `mark` into
+`line_text`.
+
+**`line_text` is a window, not always the whole line.** A line of at most 240 bytes travels whole,
+and `mark` is then `(col, col + len)`. A longer line — a minified file's one line — travels as a
+window of 240 bytes around the occurrence, cut on character boundaries. The interface draws
+`line_text` with `mark` highlighted, and jumps with `line` and `col`.
 
 **Not the search family** (`D257`). A nav request supersedes nothing, so a Ctrl+click never cancels
 the search the user is reading. Any number of requests can run at once, and `CancelNav` stops one.
+`CancelNav` names the project so it routes to the host that serves it, as the request did. The host
+stops a request only for the window that started it. One exception to "supersedes nothing": a
+window's new `ProjectSymbols` cancels its own earlier `ProjectSymbols` that has not answered, and
+that one then answers nothing.
+
+**`partial`.** `DefinitionsFound` and `SymbolsListed` set it when a ceiling left files of the
+project unread, so an answer may be missing a definition: more files name the name than one lookup
+parses (2 000, counted after the whole-word check, in path order), or the index stopped at its
+file ceiling. The 50 and 200 cuts on the list itself do not set it.
 
 **No error variant.** A request the host cannot serve — an unknown project, a drone — answers
 empty: `DefinitionsFound` and `SymbolsListed` with an empty list, or `ReferencesFinished` with no
@@ -2529,8 +2544,11 @@ the rest. At most 50.
 
 **`FindReferences`.** A whole-word, case-sensitive search for the name, then a parse of each file
 that contains it. `Text` occurrences — in a comment, in a string, in a file with no grammar — are
-sent only with `text_matches`. Batches hold up to 256 occurrences, in path order and then file
-order. The search stops at 5 000 occurrences, and `ReferencesFinished` carries `truncated`.
+sent only with `text_matches`. Batches hold up to 256 occurrences or 256 KiB of text, in path order
+and then file order. A batch can end in the middle of a file. One file adds at most 1 000
+occurrences, and the search stops at 5 000. `ReferencesFinished` carries `truncated`, which is true
+only when an occurrence was left out. A PHP variable is named without its `$`; a name sent with it
+is read without it.
 
 **`ProjectSymbols`.** Definitions whose name matches `query`: exact, then prefix, then substring,
 then subsequence, ignoring case after the exact match. At most 200. Below the `full` index level
