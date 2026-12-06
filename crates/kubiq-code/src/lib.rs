@@ -504,6 +504,111 @@ pub fn resolve_local(text: &str, ext: &str, offset: usize) -> Option<Local> {
         })
 }
 
+/// What a go-to-definition gesture does with a resolved name.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Jump {
+    /// One definition: go there.
+    To(Range<usize>),
+    /// Several definitions: let the reader choose one.
+    Candidates,
+    /// The offset is on a definition already: show where the name is used.
+    Occurrences,
+}
+
+impl Local {
+    /// What a go-to-definition gesture at `offset` does. An offset at either end of a definition
+    /// counts as on it, the same as [`symbol_at`] reads a caret just after a name.
+    pub fn jump(&self, offset: usize) -> Jump {
+        let on = |range: &Range<usize>| range.start <= offset && offset <= range.end;
+        match self.definitions.as_slice() {
+            defs if defs.iter().any(on) => Jump::Occurrences,
+            [one] => Jump::To(one.clone()),
+            [] => Jump::Occurrences,
+            _ => Jump::Candidates,
+        }
+    }
+
+    /// The occurrence the offset touches, which is the range a gesture underlines.
+    pub fn occurrence_at(&self, offset: usize) -> Option<&Occurrence> {
+        self.occurrences
+            .iter()
+            .find(|o| o.range.start <= offset && offset <= o.range.end)
+    }
+
+    /// The definitions as occurrences, for a list that draws both the same way.
+    pub fn definition_occurrences(&self) -> Vec<Occurrence> {
+        self.definitions
+            .iter()
+            .map(|range| Occurrence {
+                range: range.clone(),
+                role: Role::Definition,
+            })
+            .collect()
+    }
+}
+
+/// One row of a list of occurrences: where it is and the line it is on.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct NavLine {
+    /// The occurrence, as a byte range of the whole text.
+    pub range: Range<usize>,
+    pub role: Role,
+    /// The kind of the definition, when the tags query names one on that line with that name.
+    pub kind: Option<DefKind>,
+    /// One-based.
+    pub line: u32,
+    /// The line, without its indentation and its line ending.
+    pub text: String,
+    /// The occurrence inside `text`, as a byte range of `text`.
+    pub mark: Range<usize>,
+}
+
+/// The rows of a list of occurrences, the first `limit` in the order given.
+///
+/// `defs` is what [`extract`] said about the same text. It is only read for the kind of a
+/// definition row, so an empty slice gives rows with no kind.
+pub fn nav_lines(
+    text: &str,
+    name: &str,
+    occurrences: &[Occurrence],
+    defs: &[Def],
+    limit: usize,
+) -> Vec<NavLine> {
+    occurrences
+        .iter()
+        .filter(|o| o.range.end <= text.len())
+        .take(limit)
+        .map(|o| {
+            let start = text[..o.range.start].rfind('\n').map_or(0, |i| i + 1);
+            let end = text[o.range.start..]
+                .find('\n')
+                .map_or(text.len(), |i| o.range.start + i);
+            let raw = text[start..end].trim_end_matches('\r');
+            let indent = raw.len() - raw.trim_start().len();
+            let line = text[..start].matches('\n').count() as u32 + 1;
+            let from = (o.range.start - start).saturating_sub(indent);
+            let to = (o.range.end - start)
+                .saturating_sub(indent)
+                .min(raw.len() - indent);
+            let kind = match o.role {
+                Role::Definition => defs
+                    .iter()
+                    .find(|d| d.line == line && d.name == name)
+                    .map(|d| d.kind),
+                Role::Reference => None,
+            };
+            NavLine {
+                range: o.range.clone(),
+                role: o.role,
+                kind,
+                line,
+                text: raw[indent..].to_string(),
+                mark: from.min(to)..to,
+            }
+        })
+        .collect()
+}
+
 /// Definition subtypes that name the scope they open, so the name belongs to the scope outside it:
 /// a function's name is visible beside the function, not only in its body.
 fn names_its_scope(capture: &str) -> bool {
@@ -1183,5 +1288,67 @@ mod outer {
         let rows = tree_rows(&defs, "ALPH", false, |_| true);
         assert_eq!(names(&defs, &rows), ["Zed", "Alpha"]);
         assert!(tree_rows(&defs, "nothing", false, |_| false).is_empty());
+    }
+
+    #[test]
+    fn jump_goes_to_one_definition_and_lists_several() {
+        let source = "fn f(v: u32) -> u32 {\n    v + 1\n}\n";
+        let use_site = source.rfind('v').unwrap();
+        let local = resolve_local(source, "rs", use_site).unwrap();
+        let def = source.find("v:").unwrap();
+        assert_eq!(local.jump(use_site), Jump::To(def..def + 1));
+        assert_eq!(local.jump(def), Jump::Occurrences);
+        assert_eq!(
+            local.occurrence_at(use_site).unwrap().range,
+            use_site..use_site + 1
+        );
+
+        let mut several = local.clone();
+        several.definitions.push(use_site..use_site + 1);
+        assert_eq!(several.jump(0), Jump::Candidates);
+    }
+
+    #[test]
+    fn nav_lines_number_trim_and_mark_each_occurrence() {
+        let source = "fn f(v: u32) -> u32 {\n    v + 1\n}\n";
+        let use_site = source.rfind('v').unwrap();
+        let local = resolve_local(source, "rs", use_site).unwrap();
+        let defs = extract(source, "rs");
+        let rows = nav_lines(source, &local.name, &local.occurrences, &defs, 20);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            (
+                rows[0].line,
+                rows[0].role,
+                rows[0].text.as_str(),
+                rows[0].mark.clone()
+            ),
+            (1, Role::Definition, "fn f(v: u32) -> u32 {", 5..6)
+        );
+        assert_eq!(
+            (
+                rows[1].line,
+                rows[1].role,
+                rows[1].text.as_str(),
+                rows[1].mark.clone()
+            ),
+            (2, Role::Reference, "v + 1", 0..1)
+        );
+        assert_eq!(
+            nav_lines(source, "v", &local.occurrences, &defs, 1).len(),
+            1
+        );
+
+        let named = nav_lines(
+            source,
+            "f",
+            &[Occurrence {
+                range: 3..4,
+                role: Role::Definition,
+            }],
+            &defs,
+            20,
+        );
+        assert_eq!(named[0].kind, Some(DefKind::Function));
     }
 }

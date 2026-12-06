@@ -7,7 +7,7 @@ summary: The rail's IDE mode — the project's file explorer and its right-click
 read_when: you are changing the explorer tree, the editor tabs, what a file panel draws, which viewer draws it, how a diagram is rendered or cached, capturing the window, editing a picture, or saving a file
 updated: 2026-12-06
 verified: 2026-11-28
-code_anchors: [crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/app/explorer.rs, crates/kubiq/src/state/explorer/mod.rs, crates/kubiq/src/state/explorer/tree.rs, crates/kubiq/src/state/explorer/rows.rs, crates/kubiq/src/state/explorer/menu.rs, crates/kubiq/tests/explorer.rs, crates/kubiq/tests/files_changed.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/editor.rs, crates/kubiq/src/state/editor.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/app/mark.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/markdown.rs, crates/kubiq/src/ui/mdview/view.rs, crates/kubiq/src/ui/mdview/search.rs, crates/kubiq/src/ui/mdview/minimap.rs, crates/kubiq/src/ui/mdview/outline.rs, crates/kubiq/src/ui/mdview/blockedit.rs, crates/kubiq/src/ui/mdview/blocks.rs, crates/kubiq/src/ui/mdview/prose.rs, crates/kubiq/src/ui/mdview/selection.rs, crates/kubiq/src/ui/mdview/zoom.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/viewer/diagram.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/src/ui/viewer/viewport.rs, crates/kubiq/src/ui/viewer/image.rs, crates/kubiq/src/ui/viewer/image_edit.rs, crates/kubiq/src/ui/viewer/web.rs, crates/kubiq/src/app/capture.rs, crates/kubiq/src/app/tour.rs, crates/kubiq/src/app/feedback.rs, crates/kubiq/src/state/feedback.rs, crates/kubiq/src/ui/feedback.rs, crates/kubiq/src/app/image_edit.rs, crates/kubiq/src/state/image_edit.rs, crates/kubiq/tests/image_gestures.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/state/diagrams.rs, crates/kubiq/src/state/viewport.rs, crates/kubiq/src/state/scene.rs, crates/kubiq-draw/src/model.rs, crates/kubiq-draw/src/excalidraw.rs, crates/kubiq-draw/src/drawio.rs, crates/kubiq/tests/diagrams.rs, crates/kubiq/tests/viewport.rs, crates/kubiq/tests/scene.rs, crates/kubiq/tests/viewer_kind.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/state/web_panel.rs, crates/kubiq/src/ext/viewer.rs, crates/kubiq/tests/viewer_container.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq-code/src/lib.rs]
+code_anchors: [crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/app/explorer.rs, crates/kubiq/src/state/explorer/mod.rs, crates/kubiq/src/state/explorer/tree.rs, crates/kubiq/src/state/explorer/rows.rs, crates/kubiq/src/state/explorer/menu.rs, crates/kubiq/tests/explorer.rs, crates/kubiq/tests/files_changed.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/editor.rs, crates/kubiq/src/state/editor.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/app/mark.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/markdown.rs, crates/kubiq/src/ui/mdview/view.rs, crates/kubiq/src/ui/mdview/search.rs, crates/kubiq/src/ui/mdview/minimap.rs, crates/kubiq/src/ui/mdview/outline.rs, crates/kubiq/src/ui/mdview/blockedit.rs, crates/kubiq/src/ui/mdview/blocks.rs, crates/kubiq/src/ui/mdview/prose.rs, crates/kubiq/src/ui/mdview/selection.rs, crates/kubiq/src/ui/mdview/zoom.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/viewer/diagram.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/src/ui/viewer/viewport.rs, crates/kubiq/src/ui/viewer/image.rs, crates/kubiq/src/ui/viewer/image_edit.rs, crates/kubiq/src/ui/viewer/web.rs, crates/kubiq/src/app/capture.rs, crates/kubiq/src/app/tour.rs, crates/kubiq/src/app/feedback.rs, crates/kubiq/src/state/feedback.rs, crates/kubiq/src/ui/feedback.rs, crates/kubiq/src/app/image_edit.rs, crates/kubiq/src/state/image_edit.rs, crates/kubiq/tests/image_gestures.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/state/diagrams.rs, crates/kubiq/src/state/viewport.rs, crates/kubiq/src/state/scene.rs, crates/kubiq-draw/src/model.rs, crates/kubiq-draw/src/excalidraw.rs, crates/kubiq-draw/src/drawio.rs, crates/kubiq/tests/diagrams.rs, crates/kubiq/tests/viewport.rs, crates/kubiq/tests/scene.rs, crates/kubiq/tests/viewer_kind.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/state/web_panel.rs, crates/kubiq/src/ext/viewer.rs, crates/kubiq/tests/viewer_container.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq-code/src/lib.rs, crates/kubiq/src/app/code_nav.rs, crates/kubiq/src/ui/code_nav.rs]
 depends_on: [feat-workbench, tech-ui]
 review_cycle: monthly
 ---
@@ -1113,8 +1113,8 @@ field's own paste wins the tie — and a focused terminal wins it too, since `gp
 both paste chords in its own deeper `Terminal` context and the image goes to the harness instead),
 and `cmd-1`..`cmd-9`/`ctrl-1`..`ctrl-9` (`ProjectSlot1..9`/`RailSlot1..9` →
 `AppState::activate_project_slot`/`activate_rail_mode_slot`, eighteen actions and bindings for the
-digit shortcuts) in the `Workbench` key context, then the file picker's, the navigator's and
-the explorer's keys — each bound for the surface and for the field inside it, after the component
+digit shortcuts) in the `Workbench` key context, then the file picker's, the navigator's,
+the explorer's and the code buffer's (`f12`, `shift-f12` and the navigation popover's) keys — each bound for the surface and for the field inside it, after the component
 library's own so they win — and the binary calls it beside its own quit binding.
 
 **The outline is symbols from the open buffer, and it nests.** `kubiq_code::extract(text, ext)`
@@ -1147,8 +1147,42 @@ every identifier node with that name. A comment or a string never counts. Locals
 Rust, Python, JavaScript, TypeScript (and TSX), Go, Java, C#, Bash and PHP. JavaScript and
 TypeScript use the ones their grammar crates export. The others are vendored from nvim-treesitter
 under `crates/kubiq-code/queries/<lang>/locals.scm`. `queries/NOTICE` names the source commit and the
-Apache-2.0 licence, and each file lists its changes. Nothing in the interface calls
-`resolve_local` yet.
+Apache-2.0 licence, and each file lists its changes.
+
+**Navigation inside a file.** Each buffer in a language with a grammar gets a `DefinitionProvider`
+and a `show_document` hook (`app/editor.rs`, next to the completion provider). The provider is
+`ui::editor::LocalDefinitions`. It calls `resolve_local` on the buffer's text, unsaved edits
+included, and `Local::jump(offset)` chooses the answer. One definition gives one location in the
+same buffer, and the component moves the caret there and selects the name. Several definitions give
+one location with the URI `kubiq:nav/definitions`. A caret already on a definition gives
+`kubiq:nav/occurrences`. The selection of a `kubiq:nav/…` location is the word itself. No match gives
+no location, so the word gets no underline. The component takes the first location only, so the
+answer is always one location or none. `AppState::code_nav_show_document` (`app/code_nav.rs`) catches
+a `kubiq:nav/…` URI and opens a popover instead of a jump. The popover resolves the word again from
+the buffer, so no candidate list is kept between the two calls. The gestures and keys:
+
+| Gesture | Result |
+|---|---|
+| `secondary` + hover | Underlines a word that has a definition in the file (the component's own) |
+| `secondary` + click, `F12` | Go to definition. Several definitions: a popover of them. On the definition: the occurrences popover |
+| `secondary` + `shift` + click | The occurrences popover for the word under the pointer |
+| `shift-F12` | The occurrences popover for the word at the caret |
+| `up`, `down`, `enter`, a click | Move in the popover and go to a row. The row's range is selected in the same buffer |
+| `escape`, a click outside | Close the popover |
+
+The component's click handler reads `secondary` and ignores `shift`, so it would also jump on
+`secondary`+`shift`+click. `ui::code_nav::wrap` puts a capture-phase mouse-down handler on the
+buffer's wrapper (`ui/viewer/mod.rs`). It stops the event, so the component never sees it. It maps
+the pointer to a byte offset through the buffer's `character_index_for_point` (the input handler's
+UTF-16 index, turned into a byte offset by `offset_utf16_to_offset`) and focuses the buffer. The
+component ships `GoToDefinition` but binds no key, so `F12` is bound for `CodeBuffer > Input`.
+`shift-F12` is bound for the same context. The popover's keys are bound for `CodeNav > Input`, and
+the wrapper adds `CodeNav` to its key context only while the popover is up for its tab. The popover
+is `kit::popover_at`, hung below the word, with up to 20 rows: the line number, a marker for a
+definition (its kind's sigil, or `def`), and the line with the name marked. Its title says the count.
+`kubiq_code::nav_lines` builds the rows and `AppState::code_nav` holds them. Every jump is a new
+entry in the window's history (`History::jump`), so `ctrl--` returns to the spot before the jump.
+`settle_nav` alone keeps one entry per file and would fold the jump into it.
 
 ## Failure
 

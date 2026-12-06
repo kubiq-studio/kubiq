@@ -760,6 +760,8 @@ pub struct AppState {
     /// A tab key and the spot in it a destination asked for, waiting on the file's bytes. Taken
     /// when they land, so a link into a file that was not open still arrives at its line.
     pub(super) pending_goto: Option<(String, Locus)>,
+    /// The in-file navigation popover, when one is up (`app/code_nav.rs`).
+    pub code_nav: Option<crate::state::editor::CodeNav>,
 
     /// The window's whole arrangement: a tree of tabbed groups the user rearranges by dragging.
     /// Every area of the workbench is a panel in it, and nothing outside it decides where anything
@@ -1532,6 +1534,7 @@ mod catalog;
 mod chat;
 mod clipboard;
 mod clone;
+mod code_nav;
 mod editor;
 mod explorer;
 mod feedback;
@@ -1850,6 +1853,7 @@ pub fn install_key_bindings(cx: &mut App) {
     cx.bind_keys(crate::ui::mdview::blockedit::key_bindings());
     cx.bind_keys(crate::ui::archify::paint::key_bindings());
     cx.bind_keys(crate::ui::cells::keys::key_bindings());
+    cx.bind_keys(crate::ui::code_nav::key_bindings());
     gpui_terminal::install_key_bindings(cx);
 }
 

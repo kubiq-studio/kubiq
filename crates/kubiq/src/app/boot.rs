@@ -1933,6 +1933,7 @@ impl AppState {
             pending_focus: None,
             pending_editor_focus: None,
             pending_goto: None,
+            code_nav: None,
             dock,
             panels,
             tab_names: HashMap::new(),

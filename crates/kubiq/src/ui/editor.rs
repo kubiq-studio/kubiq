@@ -15,9 +15,10 @@ use gpui::{
     px,
 };
 use gpui_component::highlighter::{Language, LanguageConfig, LanguageRegistry};
-use gpui_component::input::{CompletionProvider, Rope, RopeExt as _};
+use gpui_component::input::{CompletionProvider, DefinitionProvider, Rope, RopeExt as _};
 use lsp_types::{
     CompletionContext, CompletionItem, CompletionResponse, CompletionTextEdit, InsertReplaceEdit,
+    LocationLink,
 };
 
 use crate::app::AppState;
@@ -242,5 +243,63 @@ fn slash_item(replace: &lsp_types::Range, command: &document::SlashCommand) -> C
         })),
         insert_text: None,
         ..Default::default()
+    }
+}
+
+/// The `show_document` target of a go-to-definition answer that is a list rather than a place.
+/// The path says which list. The provider answers with it, and `AppState::code_nav_show_document`
+/// opens the popover instead of letting the component move the caret.
+pub const NAV_DEFINITIONS: &str = "kubiq:nav/definitions";
+pub const NAV_OCCURRENCES: &str = "kubiq:nav/occurrences";
+/// The target of a jump inside the same buffer. The component moves the caret itself for any
+/// target that is not `http` or `https`, so the URI only has to be one it does not open.
+const NAV_BUFFER: &str = "kubiq:buffer";
+
+/// Go to definition inside one buffer (tier 1 of code navigation): `kubiq_code::resolve_local`
+/// over the buffer's text, unsaved edits included.
+///
+/// The component takes the first location only, and underlines the word only when there is one.
+/// So the answer is always one location or none. Several definitions, or a caret already on the
+/// definition, answer with a `kubiq:nav/…` target whose selection is the word itself, and
+/// `show_document` turns that into a popover.
+pub struct LocalDefinitions {
+    pub ext: String,
+}
+
+impl DefinitionProvider for LocalDefinitions {
+    fn definitions(
+        &self,
+        text: &Rope,
+        offset: usize,
+        _window: &mut gpui::Window,
+        _cx: &mut gpui::App,
+    ) -> Task<Result<Vec<LocationLink>>> {
+        let source = text.to_string();
+        let Some(local) = kubiq_code::resolve_local(&source, &self.ext, offset) else {
+            return Task::ready(Ok(Vec::new()));
+        };
+        let Some(word) = local.occurrence_at(offset).map(|o| o.range.clone()) else {
+            return Task::ready(Ok(Vec::new()));
+        };
+        let range = |r: &std::ops::Range<usize>| {
+            lsp_types::Range::new(
+                text.offset_to_position(r.start),
+                text.offset_to_position(r.end),
+            )
+        };
+        let (uri, target) = match local.jump(offset) {
+            kubiq_code::Jump::To(def) => (NAV_BUFFER, def),
+            kubiq_code::Jump::Candidates => (NAV_DEFINITIONS, word.clone()),
+            kubiq_code::Jump::Occurrences => (NAV_OCCURRENCES, word.clone()),
+        };
+        let Ok(target_uri) = uri.parse() else {
+            return Task::ready(Ok(Vec::new()));
+        };
+        Task::ready(Ok(vec![LocationLink {
+            origin_selection_range: Some(range(&word)),
+            target_uri,
+            target_range: range(&target),
+            target_selection_range: range(&target),
+        }]))
     }
 }

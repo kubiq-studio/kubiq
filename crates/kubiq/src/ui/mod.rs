@@ -20,6 +20,7 @@ pub mod catalog;
 pub mod cells;
 pub mod chat;
 pub mod clone;
+pub mod code_nav;
 pub mod conversation;
 pub mod db;
 pub mod devtools;

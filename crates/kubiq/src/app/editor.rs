@@ -2523,6 +2523,11 @@ impl AppState {
             .get(&project)
             .and_then(|open| open.editor.open.iter().find(|file| file.path == path))
             .is_some_and(|file| file.doc.is_some());
+        // A file in a language with a grammar gets in-file go to definition (`app/code_nav.rs`).
+        let ext = kubiq_code::extension(&path);
+        let navigable = kubiq_code::grammar(&ext.to_ascii_lowercase()).is_some();
+        let nav_hook =
+            AppState::code_nav_show_document(self.this.clone(), tab_key(&path, Subject::File));
         let buffer = cx.new(|cx| {
             let mut state = EditorState::new(window, cx)
                 .language(ui::editor::highlighter_language(language))
@@ -2541,6 +2546,12 @@ impl AppState {
             if held {
                 state.lsp_mut().completion_provider =
                     Some(std::rc::Rc::new(ui::editor::SlashCommands));
+            }
+            if navigable {
+                let lsp = state.lsp_mut();
+                lsp.definition_provider =
+                    Some(std::rc::Rc::new(ui::editor::LocalDefinitions { ext }));
+                lsp.show_document = Some(nav_hook);
             }
             state
         });

@@ -77,6 +77,7 @@ this far: a pane is an ID, a title, and an emulator reading one end of the bus.
 | `chat.rs`, `panels.rs` | Chat tabs, and the dock's panels |
 | `plan.rs` | The annotated document: open (dialog or tab), save, the `DocumentWire` trait (every plan-family message), `document_md_event` (each `MdViewEvent` to a verb), `refresh_document_decor`, the composer and the rail's focus |
 | `editor.rs`, `explorer.rs`, `picker.rs`, `nav.rs` | Files: open/save, the tree, the picker, navigation and bookmarks |
+| `code_nav.rs` | In-file go to definition and find occurrences: the buffer's `show_document` hook, the popover's state changes, one history entry for each jump |
 | `git.rs` | The Git screen |
 | `browser.rs` | The browser tab's lifecycle, the drain of the page's events, and the API the `kubiq-browser` handler calls |
 | `db/` | DB mode's behaviour — `mod.rs` (every `Db*` request has one sender here; `receive_db` is called from `wire.rs`), `explorer.rs`, `table.rs`, `sql.rs`, `settings.rs` (the connection form, Test, New database) |
@@ -130,6 +131,7 @@ process, a path on disk or a file descriptor.
 |---|---|
 | `explorer.rs` | The file tree panel |
 | `editor.rs` | One open file — and `welcome(app)`, the no-file page: Kubiq's mark at 200px, half opacity, blue on light and white on dark |
+| `code_nav.rs` | A code buffer's wrapper: `f12`/`shift-f12`, the `secondary`+`shift`+click, and the popover of definitions or occurrences |
 | `outline.rs` | The definitions in the buffer on screen. Parses the buffer a *second* time on `cx.background_spawn` behind a 200ms debounce, because the library's tree is unreachable (`G153`) |
 | `terminal.rs` | One pane's terminal. `config()` builds the emulator palette — the only place in the UI that converts a token into anything but a GPUI colour |
 | `chat/` | `mod.rs` the panel, `sidebar.rs` the tab's head |

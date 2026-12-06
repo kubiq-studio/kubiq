@@ -255,6 +255,20 @@ impl History {
         self.at = self.entries.len() - 1;
     }
 
+    /// A jump inside the place the window is on: a new entry even though the place is the same,
+    /// so back returns to the spot the jump left. The spot it left stays on the entry before.
+    pub fn jump(&mut self, dest: Destination) {
+        if self.entries.get(self.at) == Some(&dest) {
+            return;
+        }
+        self.entries.truncate(self.at + 1);
+        self.entries.push(dest);
+        if self.entries.len() > HISTORY_MAX {
+            self.entries.remove(0);
+        }
+        self.at = self.entries.len() - 1;
+    }
+
     pub fn back(&mut self, live: &dyn Fn(&Destination) -> Fate) -> Option<Destination> {
         self.step(true, live)
     }

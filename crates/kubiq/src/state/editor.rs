@@ -1740,6 +1740,19 @@ pub fn restore_controls(text: &str) -> String {
         .collect()
 }
 
+/// The in-file navigation popover: definitions to choose from, or the places a name occurs.
+///
+/// One per window. It belongs to the tab `key` names and is drawn by that tab's buffer only, so a
+/// switch to another tab leaves it out of sight until it is dismissed.
+pub struct CodeNav {
+    pub key: String,
+    pub title: String,
+    pub rows: Vec<kubiq_code::NavLine>,
+    pub selected: usize,
+    /// Where the popover hangs, in window coordinates: below the word it was asked for.
+    pub at: Point<Pixels>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
