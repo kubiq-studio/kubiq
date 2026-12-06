@@ -12,7 +12,7 @@ depends_on: [feat-workbench, feat-workbench-git, feat-workbench-agents, feat-ses
 # Proposal — workspaces
 
 **A proposal to work on, not a settled design. Nothing here is built.** Every fork is a numbered
-decision **W1–W17** with a recommendation. §10 lists them. A decision that lands takes a `Dnn` row.
+decision **W1–W18** with a recommendation. §10 lists them. A decision that lands takes a `Dnn` row.
 
 **Settled with the user (2026-10-12): the concept.** A workspace is a folder plus a specific
 branch. The project's main working directory is a workspace — the default one, which every project
@@ -258,7 +258,41 @@ broadcasts as two windows on two projects do today.
 
 **Spawning into a workspace is spawning with its id.** `SpawnWorkspace` and `StartConversation`
 already carry `project_id`. The active workspace's id is the whole change. `resolve_cwd` reads
-`root(id)` and hands that path to `RunFlags::cwd`. `agent-manager` is untouched.
+`root(id)` and hands that path to `RunFlags::cwd`. The one change in `agent-manager` is W18's git
+grant for a confined run.
+
+### W18 — The New agent form picks or creates the workspace (new)
+
+**Recommended: a `Workspace` row in the New agent form, right after the target row, and the host
+creates a new workspace before it launches.**
+
+| Choice in the row | What the start does |
+|---|---|
+| `⎇ main` or a linked workspace (default: the window's active one) | `StartConversation` carries that workspace's id. Nothing else changes |
+| **New workspace…** | An inline line opens under the row: branch (prefilled `kubiq/<agent-name-slug>`), base (default: the active workspace's branch), and W5's refusal and offers inline. `StartConversation` carries `workspace: Some(NewWorkspace { branch: BranchSpec, binding })`. The host runs W3's creation first, then launches in the new root. A refusal comes back as `WorkspaceError` to the form, which stays open |
+| Raised from a board card's **Assign to an agent** | Default is the task's bound workspace if it has one, else **New workspace for this task**, bound to the task (W7's `PerTask` path, by hand) |
+
+One creation path serves the form and the mission runner (W7): the host creates, then launches, so a
+start never runs in a half-made folder.
+
+**Isolation follows the workspace, not the form.** For a confined run:
+
+- The workspace folder is the run's `cwd`. isol8's override layer already grants `cwd` read-write
+  (`crates/agent-manager/src/isolate.rs`), so nothing is added for it.
+- A definition's project-relative grant (`extra_rw_of`) resolves against the **workspace** root, not
+  the main one. A grant such as `target/` then means this checkout's build folder.
+- The git data a linked worktree writes outside its folder is granted by **`agent-manager`'s
+  `isolate::plan`**, not by Kubiq. When `cwd/.git` is a gitlink file, the plan reads its `gitdir:`
+  and the `commondir` beside it (plain file reads, no `git2`) and adds read-write grants on:
+  `<gitdir>` (that worktree's `HEAD`, index and logs), `<common>/objects/`, `<common>/refs/` and
+  `<common>/logs/`. Every harness and the `am` CLI get it, and Kubiq names no git path.
+- **Not granted:** `<common>/hooks/`, `<common>/config` and `<common>/` itself. They stay
+  read-only, because a confined agent that writes a hook or `core.hooksPath` runs code unconfined
+  the next time the user runs git in the main workspace. The cost is that a write to
+  `packed-refs` (`git pack-refs`, auto-gc, deleting a packed branch) fails inside the sandbox. A
+  commit, a branch create or a rebase in the worktree writes only loose refs and objects, so it works.
+- The Folders dialog lists these grants as read-only rows, *from the workspace*, so the user sees
+  what the run may write without being able to drop it.
 
 ### W7 — Missions and tasks provision workspaces
 
@@ -313,9 +347,8 @@ conversation never resumes in a folder it did not run in.
   does not change what Kubiq launches until it is merged into the main workspace, where `D230` asks
   again.
 - **Confinement (`D237`).** A confined harness in a linked workspace commits into
-  `<common>/.git/`, outside its folder. The confine plan grants read-write on the common dir's
-  `objects/`, `refs/`, `logs/` and `worktrees/<name>/` when the root is a linked worktree. Without it,
-  every commit fails.
+  `<common>/.git/`, outside its folder. Without a grant, every commit fails. W18 has the grant,
+  computed by `agent-manager`, and what stays read-only.
 
 ## 6. Mode by mode
 
@@ -327,7 +360,7 @@ What each rail mode keys on after W13, what follows for free, and what changes.
 | **Git** | project | Workspace | `ensure_repo` by `(id, repo_rel)`. `discover` opens the linked worktree with its own `HEAD` and index | The Repositories section becomes the worktree selector (W17): each repository row has its worktrees under it, indented one step as the Local branches tree indents, `⎇ branch` with the same dot, `!` and `↑↓` a repository row has. A repository row with worktrees under it also names its own branch, faint, because it then stands for the main workspace. The section is drawn also for a project with one repository once it has a linked worktree. Picking a worktree row selects that workspace. The toolbar's branch pill stays the checkout control. W9: watch the worktree's admin dir. W5's guard before `Checkout`. In the Local branches tree a branch held by another workspace gets the worktree glyph before its right-hand count, with the workspace in the tooltip, because a leaf such as `auth` under `feat` has no width for text. Its Checkout offers **Switch to it**. Nested repos (`managed_repos`) are per project and reopen inside each workspace's folder |
 | **DB** | project | Project | — | Connections (`db.toml`), agent settings and sealed passwords are read through `project_of(id)`. The seal's associated data stays `<project id>:<conn id>`, so nothing is re-sealed. A relative SQLite path resolves against the **main** workspace. Open SQL tabs and drafts stay per workspace (view blob) |
 | **KB** | project | Project | — | `kb.toml`, the wiki and internal clones are read through `project_of(id)`. A relative `Folder` source resolves against the main workspace, so the KB reads the same documents in every workspace. A branch's edited docs are seen in IDE mode, not KB mode |
-| **Agents** | project | Project, grouped by workspace | Columns start in the active root (§5) | The sidebar (the agents explorer) gains a **workspace parent**, drawn as a heading in the `MISSIONS` heading's style: `⎇ feat/auth`, the bound task or mission title faint after it, a count, and a fold chevron. Its session groups sit under it **without a further indent**, each with its own coloured bar as today, because the sidebar already elides agent names. Once any linked workspace has agents, the main workspace's groups get a `⎇ main` heading too, first, so every group has one parent. A project with no linked workspace draws no heading. The session header's `WORKTREE` tag (drawn today from mock data) goes, since the heading says it. A click on the heading's label selects the workspace. The Missions section is unchanged; a mission row shows its workspace's branch. Columns show the branch chip (W8). **New agent** starts in the active workspace and offers the others in its folder field. Resume follows W15 |
+| **Agents** | project | Project, grouped by workspace | Columns start in the active root (§5) | The sidebar (the agents explorer) gains a **workspace parent**, drawn as a heading in the `MISSIONS` heading's style: `⎇ feat/auth`, the bound task or mission title faint after it, a count, and a fold chevron. Its session groups sit under it **without a further indent**, each with its own coloured bar as today, because the sidebar already elides agent names. Once any linked workspace has agents, the main workspace's groups get a `⎇ main` heading too, first, so every group has one parent. A project with no linked workspace draws no heading. The session header's `WORKTREE` tag (drawn today from mock data) goes, since the heading says it. A click on the heading's label selects the workspace. The Missions section is unchanged; a mission row shows its workspace's branch. Columns show the branch chip (W8). **New agent** has a Workspace row: the active workspace by default, any other, or a new one (W18). Resume follows W15 |
 | **Teams** | project | Project | — | `teams_owner` maps an agent to `project_of(root)`, so one project draws one fence. A card on a linked workspace shows the branch chip. A start from the canvas asks for a workspace only when the project has more than one |
 | **Tasks** | project | Project | Board, tasks, plans unchanged (data dir via `project_of`) | Card and detail gain **Create workspace** / **Open workspace**. The `(worktree)` mark becomes the branch name. The binding lives on the `WorkspaceRecord`, never on the task (§7) |
 | **Tasks › missions** | project | Project | Runner, prompts, coordinator inbox unchanged | W7: `MissionSettings::workspace`, `LaunchRequest::root`, the mission panel's workspace chip and the Review hand-off row |
@@ -360,7 +393,7 @@ stays refused while any workspace of the project runs a pane or a conversation.
 | Data-dir normalisation | `ProjectData::resolved` in `crates/kubiq-host/src/store/project_dir.rs` |
 | Wire types and messages | `crates/kubiq-proto/src/projects.rs` (`WorkspaceRecord`), `messages.rs`, `mission.rs` (`LaunchRequest::root`) |
 | Switcher, chips, dialogs, picker rows, `ProjectShared` | `crates/kubiq` |
-| Harness launch | `crates/agent-manager`, unchanged — handed a folder, as now |
+| Harness launch | `crates/agent-manager` — handed a folder, as now. `isolate::plan` grants a linked worktree's git data (W18) |
 
 The UI holds ids and display strings (branch, name, the path as a label, as projects already do). It
 never opens, composes or passes a path.
@@ -382,6 +415,7 @@ refreshes the Git screen of every workspace of the project.
 | `AdoptWorkspace { project_id, name }` | UI → host | — |
 | `RemoveWorkspace { project_id, branch: BranchDelete, discard_changes: bool }` | UI → host | `Keep` \| `IfMerged` \| `Force` |
 | `PruneWorkspaces { project_id }` | UI → host | — |
+| `StartConversation { …, workspace: Option<NewWorkspace> }` | UI → host | additive field (W18): `NewWorkspace { branch: BranchSpec, binding? }`. The host creates the workspace, then starts in it |
 | `WorkspaceCreated { project_id, workspace: ProjectId }` | host → asker | then the catalogue snapshot broadcasts the record |
 | `WorkspaceError { project_id, error }` | host → asker | `BranchExists`, `CheckedOutIn(name)`, `PathOccupied`, `Uncommitted(u32)`, `Live`, `Remote`, `Git(String)` |
 
@@ -401,8 +435,8 @@ one `Missing`.
 
 | # | Slice | Delivers |
 |---|---|---|
-| **1 (MVP)** | Free-standing workspaces | `WorkspaceRecord`, W13 (`root()`, `project_of()`, `ProjectData::resolved` normalisation, `ProjectShared` in the window), list / create / adopt / remove, W5's refusal and the Checkout guard, IDE dropdown, Git worktree rows, status bar item and the dialog (W17), Agents sidebar workspace parent, picker rows, W4 location, W8 truthful `WorkSession`, W9 watch, W14, the glossary edit. IDE, Git, terminals and agents follow; DB, KB, Tasks and Teams keep working through `project_of` |
-| 2 | Identification and safety | Pane/tab branch chip, rail badge mark, Agents grouping, Teams branch chips, change and live guards, branch-delete policy, Prune, `project_info` fields, W15 Resume across workspaces, W16 confinement grant |
+| **1 (MVP)** | Free-standing workspaces | `WorkspaceRecord`, W13 (`root()`, `project_of()`, `ProjectData::resolved` normalisation, `ProjectShared` in the window), list / create / adopt / remove, W5's refusal and the Checkout guard, IDE dropdown, Git worktree rows, status bar item and the dialog (W17), Agents sidebar workspace parent, picker rows, W4 location, W8 truthful `WorkSession`, W9 watch, W14, the New agent Workspace row over existing workspaces and `agent-manager`'s worktree git grant (W18), the glossary edit. IDE, Git, terminals and agents follow; DB, KB, Tasks and Teams keep working through `project_of` |
+| 2 | Identification and safety | Pane/tab branch chip, rail badge mark, Agents grouping, Teams branch chips, change and live guards, branch-delete policy, Prune, `project_info` fields, W15 Resume across workspaces, the New agent form's **New workspace…** (W18) |
 | 3 | Tasks | Board card Create/Open workspace, task binding, merge-back row |
 | 4 | Missions | `MissionSettings::workspace: PerMission`, `LaunchRequest::root`, mission panel chip and Review hand-off |
 | 5 | Parallel and agent-driven | `PerTask`, `list_workspaces` / `create_workspace` behind `may_create_workspace` |
@@ -444,6 +478,7 @@ Separate, mechanical, any time: the `SpawnWorkspace` / `WorkspaceId` family rena
 | W15 | Harness history | Tracks per project. Listing per root, entries tagged with their workspace. A resume starts in the root it ran in |
 | W16 | Trust and confinement | Trust by `project_of`, nothing new asked. A confined harness in a linked workspace gets read-write on the common git dir it commits into |
 | W17 | Where the selector lives | IDE: the explorer header's label becomes the dropdown. Git: worktrees under each repository in the Repositories section, the branch pill unchanged. Agents: a workspace heading over its sessions, no extra indent, no selector. Status bar: the branch item carries the workspace. Titlebar: only the project menu lists workspaces. One active workspace per window and project. Checked against headless captures |
+| W18 | New agent and isolation | A Workspace row in the New agent form: an existing workspace or **New workspace…**, which the host creates before it launches. A confined run gets the worktree's git data read-write from `agent-manager`'s `isolate::plan` (gitdir, `objects/`, `refs/`, `logs/`); `hooks/` and `config` stay read-only. Definition-relative grants resolve against the workspace root |
 
 ## Related docs
 
