@@ -155,7 +155,13 @@ fn cmd_resume(id: &str) -> Result<()> {
     };
 
     let meta = session::load(&root, id)?;
-    let spec = rebuild_spec(&meta)?;
+    let mut spec = rebuild_spec(&meta)?;
+    // As `am <harness>` does: a remote server that needs OAuth goes through `am mcp bridge`.
+    super::mcp::bridge_oauth_servers(
+        &mut spec.mcps,
+        &std::env::current_exe()?,
+        &*super::mcp::stored_grant_lookup(&super::mcp::settings()?),
+    )?;
 
     let Some(harness) = crate::harness::resolve(&meta.harness) else {
         bail!(

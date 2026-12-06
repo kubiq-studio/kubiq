@@ -1,5 +1,6 @@
 //! `am mcp` subcommands: manage the MCP servers of a catalog layer, import pasted configs,
-//! search the official MCP registry, and sign in to a remote server that needs OAuth (`D247`).
+//! search the official MCP registry, sign in to a remote server that needs OAuth, and bridge a
+//! harness to it with the stored grant (`D247`).
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -80,6 +81,14 @@ enum McpCommand {
         /// Accept a credentials engine that keeps secrets in plain text (`files`, `keychain`).
         #[arg(long)]
         insecure_store: bool,
+        /// Read the secret of the configured `oauth.client_id` from the first line of stdin. It
+        /// is kept in the grant, never on the command line.
+        #[arg(long)]
+        client_secret_stdin: bool,
+        /// The HTTPS URL of a client id metadata document you publish. Used as the client id
+        /// when the authorization server accepts such documents.
+        #[arg(long)]
+        client_metadata_url: Option<String>,
     },
     /// Remove the stored grant of a server.
     Logout {
@@ -90,6 +99,17 @@ enum McpCommand {
     Status {
         /// The server id.
         id: Option<String>,
+    },
+    /// Relay stdio JSON-RPC to a remote server with the stored grant (a harness starts this).
+    Bridge {
+        /// The server id.
+        id: String,
+        /// The server URL. Without it, the server is read from the catalog layer.
+        #[arg(long)]
+        url: Option<String>,
+        /// The server speaks the legacy SSE transport.
+        #[arg(long, requires = "url")]
+        sse: bool,
     },
     /// Search the official MCP registry.
     Search {
@@ -109,6 +129,15 @@ pub(super) fn run(args: &[String]) -> Result<()> {
         args.to_vec()
     };
     let args = McpArgs::try_parse_from(std::iter::once("am-mcp".to_string()).chain(args))?;
+    // A bridge with a URL needs no catalog: `--mcp-json` servers have none.
+    if let McpCommand::Bridge {
+        id,
+        url: Some(url),
+        sse,
+    } = &args.command
+    {
+        return cmd_bridge(bridge_server(id, url, *sse)?);
+    }
     let store = args.layer.store()?;
     match args.command {
         McpCommand::List => cmd_list(&store),
@@ -141,14 +170,26 @@ pub(super) fn run(args: &[String]) -> Result<()> {
             id,
             paste,
             insecure_store,
-        } => cmd_login(&store, &id, paste, insecure_store),
+            client_secret_stdin,
+            client_metadata_url,
+        } => cmd_login(
+            &store,
+            &id,
+            LoginFlags {
+                paste,
+                insecure: insecure_store,
+                secret_stdin: client_secret_stdin,
+                metadata_url: client_metadata_url,
+            },
+        ),
+        McpCommand::Bridge { id, .. } => cmd_bridge(remote(&store, &id)?.0),
         McpCommand::Logout { id } => cmd_logout(&store, &id),
         McpCommand::Status { id } => cmd_status(&store, id.as_deref()),
     }
 }
 
 /// The settings `am` runs with: discovered from the working directory, else the defaults.
-fn settings() -> Result<crate::settings::Settings> {
+pub(super) fn settings() -> Result<crate::settings::Settings> {
     let cwd = std::env::current_dir()?;
     Ok(crate::settings::resolve(&cwd)?
         .map(|(s, _)| s)
@@ -186,14 +227,54 @@ fn open_browser(url: &str) {
         .spawn();
 }
 
-fn cmd_login(store: &impl Registry, id: &str, paste: bool, insecure: bool) -> Result<()> {
+/// The flags of `am mcp login`.
+struct LoginFlags {
+    paste: bool,
+    insecure: bool,
+    secret_stdin: bool,
+    metadata_url: Option<String>,
+}
+
+fn cmd_login(store: &impl Registry, id: &str, flags: LoginFlags) -> Result<()> {
     use crate::mcp::oauth::{self, GrantStore, LoginOptions, SecretGrantStore};
 
+    let LoginFlags {
+        paste,
+        insecure,
+        secret_stdin,
+        metadata_url,
+    } = flags;
     let (server, url) = remote(store, id)?;
+    let client_secret = if secret_stdin {
+        if server
+            .oauth
+            .as_ref()
+            .and_then(|o| o.client_id.as_ref())
+            .is_none()
+        {
+            bail!("--client-secret-stdin needs oauth.client_id in the configuration of '{id}'");
+        }
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        let secret = line.trim().to_string();
+        if secret.is_empty() {
+            bail!("stdin gave no client secret");
+        }
+        Some(secret)
+    } else {
+        None
+    };
+    if let Some(u) = &metadata_url
+        && !u.starts_with("https://")
+    {
+        bail!("--client-metadata-url must be an https URL");
+    }
     let grants = SecretGrantStore::from_settings(&settings()?, insecure)?;
     let discovery = oauth::discover(&url, None)?;
     let options = LoginOptions {
         previous: grants.load(&discovery.resource)?,
+        client_secret,
+        cimd_client_id: metadata_url,
         ..LoginOptions::default()
     };
     let pending = oauth::begin(&server, &discovery, &options)?;
@@ -217,6 +298,133 @@ fn cmd_login(store: &impl Registry, id: &str, paste: bool, insecure: bool) -> Re
     grants.save(&grant)?;
     println!("signed in to MCP '{id}'");
     Ok(())
+}
+
+/// The environment variable that carries the HTTP headers of a bridged server, as a JSON object.
+/// The provisioning rewrite sets it, so a header value never lands in an argument list.
+pub(super) const BRIDGE_HEADERS_ENV: &str = "AM_MCP_BRIDGE_HEADERS";
+
+/// The remote server of `am mcp bridge <id> --url <url> [--sse]`, with the headers of
+/// [`BRIDGE_HEADERS_ENV`].
+fn bridge_server(id: &str, url: &str, sse: bool) -> Result<McpServer> {
+    let headers = match std::env::var(BRIDGE_HEADERS_ENV) {
+        Ok(text) if !text.trim().is_empty() => serde_json::from_str(&text)
+            .map_err(|e| anyhow!("{BRIDGE_HEADERS_ENV} is not a JSON object of strings: {e}"))?,
+        _ => BTreeMap::new(),
+    };
+    Ok(McpServer {
+        id: id.to_string(),
+        transport: if sse {
+            McpTransport::Sse
+        } else {
+            McpTransport::Http
+        },
+        command: None,
+        args: vec![],
+        env: BTreeMap::new(),
+        url: Some(url.to_string()),
+        headers,
+        oauth: None,
+    })
+}
+
+/// Rewrite every remote server of `mcps` that has `oauth` configuration or a stored grant into
+/// the stdio server `exe mcp bridge <id> --url <url> [--sse]`, with its headers in
+/// [`BRIDGE_HEADERS_ENV`]. The server keeps its id. `has_grant` answers from the local store
+/// only: the rewrite makes no network request.
+///
+/// So a harness never starts its own OAuth flow, and no per-run URL or token lands in a shared
+/// home.
+pub(super) fn bridge_oauth_servers(
+    mcps: &mut [crate::spec::McpRef],
+    exe: &std::path::Path,
+    has_grant: &dyn Fn(&str) -> bool,
+) -> Result<()> {
+    use crate::spec::McpRef;
+
+    for entry in mcps.iter_mut() {
+        let (McpRef::Catalog(server) | McpRef::Inline(server)) = entry else {
+            continue;
+        };
+        let sse = match server.transport {
+            McpTransport::Http => false,
+            McpTransport::Sse => true,
+            McpTransport::Stdio => continue,
+        };
+        let Some(url) = server.url.clone() else {
+            continue;
+        };
+        if server.oauth.is_none() && !has_grant(&url) {
+            continue;
+        }
+        let mut args = vec![
+            "mcp".to_string(),
+            "bridge".to_string(),
+            server.id.clone(),
+            "--url".to_string(),
+            url,
+        ];
+        if sse {
+            args.push("--sse".to_string());
+        }
+        let mut env = BTreeMap::new();
+        if !server.headers.is_empty() {
+            env.insert(
+                BRIDGE_HEADERS_ENV.to_string(),
+                serde_json::to_string(&server.headers)?,
+            );
+        }
+        *server = McpServer {
+            id: server.id.clone(),
+            transport: McpTransport::Stdio,
+            command: Some(exe.to_string_lossy().into_owned()),
+            args,
+            env,
+            url: None,
+            headers: BTreeMap::new(),
+            oauth: None,
+        };
+    }
+    Ok(())
+}
+
+/// Whether the local grant store holds a grant for the server at a URL. A store that cannot be
+/// opened holds none.
+pub(super) fn stored_grant_lookup(
+    settings: &crate::settings::Settings,
+) -> Box<dyn Fn(&str) -> bool> {
+    use crate::mcp::oauth::{SecretGrantStore, find_grant};
+
+    match SecretGrantStore::from_settings(settings, true) {
+        Ok(store) => Box::new(move |url| find_grant(&store, url).ok().flatten().is_some()),
+        Err(_) => Box::new(|_| false),
+    }
+}
+
+/// Bridge stdio to `server` with its stored grant. When the store cannot be opened, the bridge
+/// still runs with no grant, so each request gets the sign-in error and never waits.
+fn cmd_bridge(server: McpServer) -> Result<()> {
+    use crate::credentials::MemorySecretStore;
+    use crate::mcp::oauth::{GrantStore, SecretGrantStore, bridge};
+    use std::sync::Arc;
+
+    let grants: Arc<dyn GrantStore> =
+        match settings().and_then(|s| SecretGrantStore::from_settings(&s, true)) {
+            Ok(store) => Arc::new(store),
+            Err(e) => {
+                eprintln!("am mcp bridge: the grant store is not available: {e:#}");
+                Arc::new(SecretGrantStore::new(
+                    Box::new(MemorySecretStore::new()),
+                    std::env::temp_dir().join("am-mcp-auth"),
+                ))
+            }
+        };
+    bridge::run(
+        &server,
+        grants,
+        std::io::BufReader::new(std::io::stdin()),
+        std::io::stdout(),
+    )
 }
 
 fn cmd_logout(store: &impl Registry, id: &str) -> Result<()> {
@@ -514,10 +722,97 @@ mod tests {
                 ..
             }
         ));
+        let cmd = McpArgs::try_parse_from([
+            "am-mcp",
+            "login",
+            "gh",
+            "--client-secret-stdin",
+            "--client-metadata-url",
+            "https://me.example/client.json",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cmd.command,
+            McpCommand::Login {
+                client_secret_stdin: true,
+                client_metadata_url: Some(_),
+                ..
+            }
+        ));
+        let cmd =
+            McpArgs::try_parse_from(["am-mcp", "bridge", "gh", "--url", "https://h/mcp", "--sse"])
+                .unwrap();
+        assert!(matches!(
+            cmd.command,
+            McpCommand::Bridge {
+                sse: true,
+                url: Some(_),
+                ..
+            }
+        ));
+        assert!(McpArgs::try_parse_from(["am-mcp", "bridge", "gh", "--sse"]).is_err());
         let cmd = McpArgs::try_parse_from(["am-mcp", "status"]).unwrap();
         assert!(matches!(cmd.command, McpCommand::Status { id: None }));
         let cmd = McpArgs::try_parse_from(["am-mcp", "logout", "gh"]).unwrap();
         assert!(matches!(cmd.command, McpCommand::Logout { .. }));
+    }
+
+    #[test]
+    fn oauth_and_signed_in_servers_become_bridges() {
+        use crate::config::McpOAuth;
+        use crate::spec::McpRef;
+
+        let remote = |id: &str, url: &str, sse: bool| {
+            build_server(id, Some(url.into()), sse, &[], &[], vec![]).unwrap()
+        };
+        let mut with_oauth = remote("a", "https://a.example/mcp", false);
+        with_oauth.oauth = Some(McpOAuth::default());
+        let mut with_header = remote("b", "https://b.example/sse", true);
+        with_header.headers.insert("X-Team".into(), "t1".into());
+        let mut mcps = vec![
+            McpRef::Catalog(with_oauth),
+            McpRef::Inline(with_header),
+            McpRef::Inline(remote("c", "https://c.example/mcp", false)),
+            McpRef::Catalog(build_server("l", None, false, &[], &[], vec!["x".into()]).unwrap()),
+        ];
+        let exe = std::path::Path::new("/bin/am");
+        bridge_oauth_servers(&mut mcps, exe, &|url: &str| url.starts_with("https://b.")).unwrap();
+
+        let McpRef::Catalog(a) = &mcps[0] else {
+            panic!()
+        };
+        assert_eq!(a.id, "a");
+        assert_eq!(a.transport, McpTransport::Stdio);
+        assert_eq!(a.command.as_deref(), Some("/bin/am"));
+        assert_eq!(
+            a.args,
+            ["mcp", "bridge", "a", "--url", "https://a.example/mcp"]
+        );
+        assert!(a.url.is_none() && a.oauth.is_none() && a.env.is_empty());
+
+        let McpRef::Inline(b) = &mcps[1] else {
+            panic!()
+        };
+        assert_eq!(b.args.last().map(String::as_str), Some("--sse"));
+        assert!(b.headers.is_empty());
+        assert_eq!(b.env[BRIDGE_HEADERS_ENV], r#"{"X-Team":"t1"}"#);
+
+        // No oauth block and no grant: left alone. A local server: left alone.
+        let McpRef::Inline(c) = &mcps[2] else {
+            panic!()
+        };
+        assert_eq!(c.transport, McpTransport::Http);
+        let McpRef::Catalog(l) = &mcps[3] else {
+            panic!()
+        };
+        assert_eq!(l.command.as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn a_bridge_server_reads_its_headers_from_the_env_value() {
+        let s = bridge_server("x", "https://h/mcp", true).unwrap();
+        assert_eq!(s.transport, McpTransport::Sse);
+        assert_eq!(s.url.as_deref(), Some("https://h/mcp"));
     }
 
     #[test]

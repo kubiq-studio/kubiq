@@ -116,6 +116,14 @@ pub(super) fn run_harness(harness: &dyn Harness, args: &[String]) -> Result<()> 
 
     spec.io = parse_io_mode(run_args.io.as_deref())?;
 
+    // A remote MCP server that needs OAuth is reached through `am mcp bridge` with the stored
+    // grant (`D247`), so the harness never starts its own sign-in.
+    super::mcp::bridge_oauth_servers(
+        &mut spec.mcps,
+        &std::env::current_exe().context("locating the am executable")?,
+        &*super::mcp::stored_grant_lookup(&settings),
+    )?;
+
     // The home is the account's (`D194`): whichever account this run resolved to, from a
     // `--account` pick or a profile's, names the one home every run as it shares.
     let homes = build_home_store();

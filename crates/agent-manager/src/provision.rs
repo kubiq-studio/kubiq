@@ -108,7 +108,21 @@ impl Clone for Provisioned {
 /// the account's shared home, and [`ConfigStrategy::Native`] from the harness's
 /// own default config (see `provision_shared_home`); any other harness is
 /// provisioned into the run's scratch dir as under [`ConfigStrategy::Fixed`].
+///
+/// Every launch it returns bypasses a proxy for loopback
+/// ([`crate::harness::Launch::bypass_proxy_for_loopback`]): a harness reaches an in-process MCP
+/// server, an embedder's proxy route or an OAuth redirect on `127.0.0.1`, and a proxy cannot.
 pub fn provision(
+    harness: &dyn Harness,
+    spec: &RunSpec,
+    templates: &dyn TemplateStore,
+) -> Result<Provisioned> {
+    let mut provisioned = provision_launch(harness, spec, templates)?;
+    provisioned.launch.bypass_proxy_for_loopback();
+    Ok(provisioned)
+}
+
+fn provision_launch(
     harness: &dyn Harness,
     spec: &RunSpec,
     templates: &dyn TemplateStore,
@@ -569,6 +583,10 @@ mod tests {
         assert!(!launch.env.iter().any(|(k, _)| k == "CLAUDE_CONFIG_DIR"));
         assert!(!launch.env_remove.iter().any(|k| k == "CLAUDE_CONFIG_DIR"));
         assert!(launch.env_remove.iter().any(|k| k == "CLAUDECODE"));
+        for name in ["NO_PROXY", "no_proxy"] {
+            let (_, v) = launch.env.iter().find(|(k, _)| k == name).unwrap();
+            assert!(v.split(',').any(|h| h == "127.0.0.1"), "{name}={v}");
+        }
         assert!(
             launch.args.windows(2).any(|w| w[0] == "--mcp-config"
                 && w[1] == scratch.join("mcp.json").display().to_string())

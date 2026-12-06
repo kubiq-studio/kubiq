@@ -98,6 +98,51 @@ pub struct Launch {
     pub env_clear: bool,
 }
 
+/// The hosts every harness child reaches with no proxy: the loopback addresses.
+pub const LOOPBACK_NO_PROXY: [&str; 3] = ["127.0.0.1", "localhost", "::1"];
+
+impl Launch {
+    /// Add [`LOOPBACK_NO_PROXY`] to `NO_PROXY` and `no_proxy` in `env`.
+    ///
+    /// Both names get the same value: the entries of both (from `env`, else from this process's
+    /// environment when the child inherits it), then each loopback host that is not there yet.
+    /// A child that goes through an HTTP proxy then still reaches a loopback MCP server or
+    /// OAuth redirect.
+    pub fn bypass_proxy_for_loopback(&mut self) {
+        self.bypass_proxy_with(|name| std::env::var(name).ok());
+    }
+
+    fn bypass_proxy_with(&mut self, parent: impl Fn(&str) -> Option<String>) {
+        const NAMES: [&str; 2] = ["NO_PROXY", "no_proxy"];
+        let mut entries: Vec<String> = Vec::new();
+        for name in NAMES {
+            let value = match self.env.iter().find(|(k, _)| k == name) {
+                Some((_, v)) => Some(v.clone()),
+                None if !self.env_clear && !self.env_remove.iter().any(|r| r == name) => {
+                    parent(name)
+                }
+                None => None,
+            };
+            for entry in value.iter().flat_map(|v| v.split(',')) {
+                let entry = entry.trim();
+                if !entry.is_empty() && !entries.iter().any(|e| e.eq_ignore_ascii_case(entry)) {
+                    entries.push(entry.to_string());
+                }
+            }
+        }
+        for host in LOOPBACK_NO_PROXY {
+            if !entries.iter().any(|e| e.eq_ignore_ascii_case(host)) {
+                entries.push(host.to_string());
+            }
+        }
+        let value = entries.join(",");
+        for name in NAMES {
+            self.env.retain(|(k, _)| k != name);
+            self.env.push((name.to_string(), value.clone()));
+        }
+    }
+}
+
 /// One model a harness can run, as surfaced by `am <harness> --list-models`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelInfo {
@@ -787,6 +832,49 @@ pub fn known_ids() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn no_proxy(launch: &Launch) -> Vec<(&str, &str)> {
+        launch
+            .env
+            .iter()
+            .filter(|(k, _)| k.eq_ignore_ascii_case("no_proxy"))
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn loopback_is_added_to_no_proxy_and_existing_entries_are_kept() {
+        let mut launch = Launch::default();
+        launch.bypass_proxy_with(|name| {
+            (name == "no_proxy").then(|| "corp.example, localhost".into())
+        });
+        let both = "corp.example,localhost,127.0.0.1,::1";
+        assert_eq!(no_proxy(&launch), [("NO_PROXY", both), ("no_proxy", both)]);
+        // A second pass adds nothing.
+        launch.bypass_proxy_with(|_| None);
+        assert_eq!(no_proxy(&launch), [("NO_PROXY", both), ("no_proxy", both)]);
+    }
+
+    #[test]
+    fn a_launch_value_outranks_the_parent_and_a_clean_env_ignores_it() {
+        let mut launch = Launch {
+            env: vec![("NO_PROXY".into(), "a.example".into())],
+            ..Launch::default()
+        };
+        launch.bypass_proxy_with(|_| Some("parent.example".into()));
+        // `no_proxy` is not in `env`, so the inherited one joins.
+        assert_eq!(
+            no_proxy(&launch)[0].1,
+            "a.example,parent.example,127.0.0.1,localhost,::1"
+        );
+
+        let mut confined = Launch {
+            env_clear: true,
+            ..Launch::default()
+        };
+        confined.bypass_proxy_with(|_| Some("parent.example".into()));
+        assert_eq!(no_proxy(&confined)[0].1, "127.0.0.1,localhost,::1");
+    }
 
     #[test]
     fn resolve_matches_id_alias_and_command() {

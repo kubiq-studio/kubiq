@@ -11,7 +11,7 @@ use url::Url;
 
 use super::discover::Discovery;
 use super::http::{self, Reply};
-use super::{AuthError, CIMD_CLIENT_ID, Grant, now_ms};
+use super::{AuthError, Grant, now_ms};
 use crate::Result;
 use crate::config::McpServer;
 
@@ -24,7 +24,10 @@ pub struct LoginOptions {
     /// A fixed loopback port for the redirect. Outranks the server's `oauth.callback_port`.
     /// `None` and no configured port means a random port (RFC 8252).
     pub callback_port: Option<u16>,
-    /// The client id metadata document URL to use in place of [`CIMD_CLIENT_ID`].
+    /// The HTTPS URL of a client id metadata document (CIMD) that the embedder publishes. A
+    /// sign-in uses it as the client id only when it is given and the authorization server
+    /// accepts such documents. `None` means no CIMD: the configured client, else dynamic
+    /// registration.
     pub cimd_client_id: Option<String>,
     /// The secret of the configured client id, when it has one.
     pub client_secret: Option<String>,
@@ -151,8 +154,9 @@ fn register_dynamic(endpoint: &str, redirect_uri: &str, scope: &str) -> Result<C
 /// Start a sign-in to `server`.
 ///
 /// It chooses the client in this order: the configured `oauth.client_id`, the client of
-/// [`LoginOptions::previous`] when its redirect port can be bound again, a client id metadata
-/// document when the authorization server accepts one, and dynamic client registration. It
+/// [`LoginOptions::previous`] when its redirect port can be bound again, the client id metadata
+/// document of [`LoginOptions::cimd_client_id`] when it is given and the authorization server
+/// accepts one, and dynamic client registration. It
 /// binds the loopback redirect listener and builds the authorization URL with PKCE `S256`, a
 /// random `state` and the canonical `resource`.
 pub fn begin(server: &McpServer, d: &Discovery, opts: &LoginOptions) -> Result<Pending> {
@@ -196,12 +200,8 @@ pub fn begin(server: &McpServer, d: &Discovery, opts: &LoginOptions) -> Result<P
             secret: grant.client_secret.clone(),
         };
         (listener, client, grant.secret_in_body)
-    } else if d.cimd_supported {
+    } else if let Some(id) = opts.cimd_client_id.clone().filter(|_| d.cimd_supported) {
         let listener = bind(port.unwrap_or(0))?;
-        let id = opts
-            .cimd_client_id
-            .clone()
-            .unwrap_or_else(|| CIMD_CLIENT_ID.to_string());
         (listener, Client { id, secret: None }, false)
     } else if let Some(endpoint) = &d.registration_endpoint {
         let listener = bind(port.unwrap_or(0))?;
@@ -209,9 +209,14 @@ pub fn begin(server: &McpServer, d: &Discovery, opts: &LoginOptions) -> Result<P
         let client = register_dynamic(endpoint, &redirect, &scope)?;
         (listener, client, secret_in_body(d))
     } else {
+        let cimd = if d.cimd_supported {
+            ", or give the URL of a client id metadata document (--client-metadata-url)"
+        } else {
+            ""
+        };
         bail!(
-            "the authorization server {} offers no way to register a client: configure \
-             oauth.client_id for the server '{}'",
+            "the authorization server {} offers no dynamic client registration: configure \
+             oauth.client_id for the server '{}'{cimd}",
             d.issuer,
             server.id
         );

@@ -6111,15 +6111,22 @@ A remote MCP server that needs OAuth is signed in to once, by `agent_manager::mc
 `resource_metadata` of the 401 challenge, else the path-aware and then the root protected-resource
 metadata, then the authorization server metadata, OAuth before OpenID. The canonical `resource` of
 that metadata is the RFC 8707 `resource` and the store key, never the URL the user typed. The
-`issuer` must match and PKCE `S256` is required. The client is the configured `oauth.client_id`,
-else a client id metadata document, else dynamic registration, and it is stored with its exact
-redirect URI so a new sign-in uses it again. The `Grant` goes to a `GrantStore`.
+`issuer` must match and PKCE `S256` is required. The client is the configured `oauth.client_id`
+(its secret comes from `am mcp login --client-secret-stdin` and is kept in the grant), else a client
+id metadata document only when the caller gives its URL (`LoginOptions::cimd_client_id`, `am mcp
+login --client-metadata-url`), else dynamic registration. It is stored with its exact redirect URI
+so a new sign-in uses it again. The `Grant` goes to a `GrantStore`.
 `SecretGrantStore` keeps it in the credentials store under the harness id `mcp`, named by the
 SHA-256 of the resource, with a lock file per grant, and refuses the plain-text engines unless the
 caller opts in. `fresh_token` refreshes under that lock before expiry, not after a 401. Every
 request has redirects off and a timeout, and no token reaches a log line or a `Debug` output. In the
 standalone tool, a harness reaches a signed-in server through `am mcp bridge <id>`, a stdio server
-that adds the token (`G491`). An embedder may hold the grant itself and proxy instead (`D248`).
+that adds the token (`mcp::oauth::bridge`). `am` rewrites each remote server with an `oauth` block
+or a stored grant into that bridge before it provisions, from the local store and with no network
+request. The bridge refreshes once after a 401, and answers a request that needs a sign-in with the
+JSON-RPC error `-32001`, so a harness never waits on it. Every harness launch has the loopback
+addresses in `NO_PROXY` and `no_proxy`. An embedder may hold the grant itself and proxy instead
+(`D248`). No live run against a real OAuth MCP server is verified yet (`G491`).
 
 **Why:** each harness has its own MCP OAuth, or none. Each keeps its own tokens in its own files,
 and some write per-run URLs into a shared home. One grant in one store, refreshed in one place,
@@ -6128,8 +6135,8 @@ open a browser per harness and per run, and would put a refresh token in files K
 
 **Cost:** the library holds an HTTP client, a loopback listener and refresh tokens for remote
 servers. A grant in the default `files` engine is refused, so the user must choose a secure engine
-or opt in to plain text. The crate's client id metadata document URL (`CIMD_CLIENT_ID`) must be
-published before an authorization server that prefers it can sign in with it. A harness gets the
+or opt in to plain text. The crate publishes no client id metadata document, so an authorization
+server that offers only CIMD needs a configured client or a URL the user publishes. A harness gets the
 token only through the bridge or a proxy, so a server that is not rewritten to one still asks the
 harness to sign in.
 

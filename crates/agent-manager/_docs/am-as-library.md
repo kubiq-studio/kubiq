@@ -305,8 +305,20 @@ FS impl: `session::FsSessionStore`/`FsSessionRecorder`, writing
   (`load`, `save`, `delete`, `lock`). `SecretGrantStore` implements it over
   any `SecretStore`, under the harness id `mcp`, named by the hex SHA-256 of
   the resource, and locks with a file. An embedder with its own secret store
-  implements `GrantStore` itself. `LoginOptions::cimd_client_id` replaces the
-  crate's client id metadata document URL (`CIMD_CLIENT_ID`).
+  implements `GrantStore` itself. The client is `oauth.client_id` (with
+  `LoginOptions::client_secret`), else the client id metadata document URL of
+  `LoginOptions::cimd_client_id` when the embedder gives one and the
+  authorization server accepts it, else dynamic registration. The crate
+  publishes no such document of its own. `refresh_rejected(store, resource,
+  token)` refreshes after a 401, whatever the expiry, unless another process
+  already replaced `token`. `bridge::run(server, store, stdin, stdout)` is the
+  stdio relay of `am mcp bridge`: it returns at stdin EOF, and answers a
+  request it cannot deliver with `bridge::NEEDS_SIGN_IN` (`-32001`) or
+  `bridge::UPSTREAM_FAILED` (`-32000`).
+- **`provision`** puts `127.0.0.1`, `localhost` and `::1` in `NO_PROXY` and
+  `no_proxy` of every launch it returns, after the entries already there
+  (`Launch::bypass_proxy_for_loopback`). A confined launch gets the same value,
+  because the policy takes the launch environment as given.
 - **`Harness::list_sessions(config_home, cwd)`** — the resumable conversations a harness
   kept on disk, as `history::HarnessSession` rows (`id`, `cwd`, `title`, `model`,
   `updated_at_ms`, `context_tokens`, `context_window`), run in `cwd` or below it, newest first.

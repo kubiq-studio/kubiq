@@ -19,6 +19,7 @@
 //! Every HTTP request has redirects off and a timeout. No token value reaches a log line or a
 //! `Debug` output.
 
+pub mod bridge;
 mod discover;
 mod http;
 mod login;
@@ -31,11 +32,6 @@ use serde::{Deserialize, Serialize};
 pub use discover::{Discovery, canonical_resource, discover, parse_www_authenticate};
 pub use login::{LoginOptions, Pending, begin, refresh};
 pub use store::{GrantLock, GrantStore, MCP_HARNESS, SecretGrantStore, grant_name};
-
-/// The client id this crate uses when an authorization server accepts a client id metadata
-/// document (CIMD). It is the HTTPS URL of that document. An embedder that publishes its own
-/// document gives its URL in [`LoginOptions::cimd_client_id`].
-pub const CIMD_CLIENT_ID: &str = "https://kubiq-studio.github.io/agent-manager/oauth-client.json";
 
 /// The time before expiry at which [`fresh_token`] refreshes a grant by default.
 pub const DEFAULT_SKEW: Duration = Duration::from_secs(60);
@@ -158,6 +154,26 @@ pub fn fresh_token(
     let _lock = store.lock(resource)?;
     let grant = store.load(resource)?.ok_or(AuthError::NoGrant)?;
     if !grant.expires_within(now_ms(), skew) {
+        return Ok(grant.access_token);
+    }
+    let fresh = refresh(&grant)?;
+    store.save(&fresh)?;
+    Ok(fresh.access_token)
+}
+
+/// An access token for `resource` after the MCP server refused `rejected` with HTTP 401.
+///
+/// Under the store's lock, it reads the grant again. When the stored token is no longer
+/// `rejected` (another process refreshed it), it returns the stored token. Otherwise it
+/// refreshes the grant, whatever its expiry, and saves it.
+pub fn refresh_rejected(
+    store: &dyn GrantStore,
+    resource: &str,
+    rejected: &str,
+) -> Result<String, AuthError> {
+    let _lock = store.lock(resource)?;
+    let grant = store.load(resource)?.ok_or(AuthError::NoGrant)?;
+    if grant.access_token != rejected {
         return Ok(grant.access_token);
     }
     let fresh = refresh(&grant)?;
