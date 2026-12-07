@@ -9,8 +9,8 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
-use gpui::{App, Entity, Global};
-use gpui_component::input::InputState;
+use gpui::{App, Entity, Global, Subscription};
+use gpui_component::input::{InputState, TextareaState};
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::runbook::{ActionSpec, Approval, RunOptions, Snapshot, Tail};
 use kubiq_proto::work::AgentId;
@@ -67,6 +67,17 @@ pub struct Confirm {
     pub message: String,
 }
 
+/// The one open in-place editor of a tab: what it writes to, its text, its height, why the last
+/// commit wrote nothing. The buffer is untouched until a commit.
+pub struct Edit {
+    pub target: kubiq_runbook::edit::Target,
+    pub input: Entity<TextareaState>,
+    pub height: f32,
+    pub refused: Option<String>,
+    /// Blur commits. Dropped with the editor, so a cancel cannot commit.
+    pub _blur: Subscription,
+}
+
 #[derive(Default)]
 pub struct Tab {
     /// `Open` has been sent.
@@ -90,6 +101,21 @@ pub struct Tab {
     pub focus: Option<gpui::FocusHandle>,
     /// The first key of `I I`.
     pub chord: Option<char>,
+    /// The open in-place editor (a prose block, a command, a new block).
+    pub edit: Option<Edit>,
+    /// Output blocks the reader opened or closed, by `<cell>:<attempt>`. View state only: the
+    /// file is not written.
+    pub runs_open: HashMap<String, bool>,
+    /// The document as the host has it, taken at the last draw where the buffer was clean and the
+    /// snapshot current: what a dirty buffer is compared with.
+    pub saved: Option<Saved>,
+}
+
+/// What the host runs until the buffer is saved: the `gate:` value and each cell's command.
+#[derive(Default, Clone)]
+pub struct Saved {
+    pub gate: Option<String>,
+    pub bodies: HashMap<String, String>,
 }
 
 impl Tab {

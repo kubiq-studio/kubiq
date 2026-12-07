@@ -4,6 +4,7 @@
 //! A leaf like `kubiq-md` and `kubiq-archify`: no GPUI and no Kubiq crate. Everything is pure
 //! except [`service`] (feature `service`), the worker the host runs: files, processes, logs.
 //!
+//! - [`edit`] — the viewer's in-place edits: a block, a command, a new block, the gate line
 //! - [`format`] — frontmatter and fences with their `{#id key=value}` attributes, as byte spans
 //! - [`model`] — the cells and the frontmatter settings
 //! - [`params`] — `{{name}}` substitution and the command hash an approval binds
@@ -17,6 +18,7 @@
 //! - [`shell`] — the interpreter and invocation of a cell by the target's OS
 //! - [`view`] — the records the viewer and the agent read
 
+pub mod edit;
 pub mod evidence;
 pub mod excerpt;
 pub mod format;

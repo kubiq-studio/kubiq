@@ -39,9 +39,40 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let defaults = self.cells_settings().runbook.clone();
+        // The approval binds the host's command, which is the saved file's: a tab that holds
+        // something else (unsaved edits, an open editor, a reload the host has not answered yet)
+        // runs nothing. One check here covers every button and key.
+        let rev = runbooks(cx)
+            .tabs
+            .get(key)
+            .and_then(|t| t.snapshot.as_ref())
+            .map(|s| s.rev.clone());
+        let edit_open = runbooks(cx).tabs.get(key).is_some_and(|t| t.edit.is_some());
+        let stale = self.projects.get(&key.0).is_some_and(|p| {
+            p.editor.open.iter().filter(|f| f.path == key.1).any(|f| {
+                f.dirty()
+                    || f.buffer().is_some_and(|b| {
+                        let text = b.read(cx).value().to_string();
+                        rev.as_deref()
+                            != Some(kubiq_runbook::params::short_hash(text.as_bytes()).as_str())
+                    })
+            })
+        });
         let Some(tab) = runbooks(cx).tabs.get_mut(key) else {
             return;
         };
+        if stale || edit_open {
+            tab.notice = Some((
+                if edit_open {
+                    "Run refused: an editor is open. Save or cancel it, then save the tab".into()
+                } else {
+                    "Run refused: unsaved changes. Save the tab first".into()
+                },
+                true,
+            ));
+            cx.notify();
+            return;
+        }
         let Some(snap) = tab.snapshot.as_ref() else {
             return;
         };

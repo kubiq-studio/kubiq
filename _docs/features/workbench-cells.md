@@ -5,8 +5,8 @@ kind: feature
 status: draft
 summary: The shared cell layer behind Jupyter notebooks (`.ipynb` on a native kernel) and runbooks (`*.runbook.md` cells run as fresh processes) — the `kubiq-cells` vocabulary, the host workers that own each open document, the message families, the always-served MCP servers and their run gates, binding an agent to a document and the doc queue that tells it, the cell viewers with their zoom dialog and Jupyter's keymap; then what each kind does differently.
 read_when: you are changing a notebook or a runbook — the document model, a kernel or a cell run, the run policy, an MCP tool, the bound agent, the cell viewer, its outputs, the zoom dialog or the cell keymap
-updated: 2026-11-16
-code_anchors: [crates/kubiq-cells/src/lib.rs, crates/kubiq-cells/src/process.rs, crates/kubiq/src/state/explorer/templates.rs, crates/kubiq/src/ui/cells/settings.rs, crates/kubiq-notebook/src/lib.rs, crates/kubiq-notebook/src/nbformat.rs, crates/kubiq-notebook/src/doc.rs, crates/kubiq-notebook/src/env.rs, crates/kubiq-notebook/src/wire.rs, crates/kubiq-proto/src/notebook.rs, crates/kubiq-host/src/notebook/mod.rs, crates/kubiq-host/src/notebook/kernel.rs, crates/kubiq-host/src/env_resolver.rs, crates/kubiq-host/src/cells.rs, crates/kubiq-host/src/mcp/notebook.rs, crates/kubiq-host/src/plan/queue.rs, crates/kubiq/src/ui/cells/mod.rs, crates/kubiq/src/ui/cells/zoom.rs, crates/kubiq/src/ui/cells/keys.rs, crates/kubiq/src/ui/notebook/mod.rs, crates/kubiq/src/state/notebook.rs, crates/kubiq-runbook/src/lib.rs, crates/kubiq-runbook/src/graph.rs, crates/kubiq-runbook/src/service.rs, crates/kubiq-runbook/src/shell.rs, crates/kubiq-proto/src/runbook.rs, crates/kubiq-host/src/runbook.rs, crates/kubiq-host/src/mcp/runbook.rs, crates/kubiq/src/ui/runbook/mod.rs, crates/kubiq/src/state/runbook.rs]
+updated: 2026-12-07
+code_anchors: [crates/kubiq-cells/src/lib.rs, crates/kubiq-cells/src/process.rs, crates/kubiq/src/state/explorer/templates.rs, crates/kubiq/src/ui/cells/settings.rs, crates/kubiq-notebook/src/lib.rs, crates/kubiq-notebook/src/nbformat.rs, crates/kubiq-notebook/src/doc.rs, crates/kubiq-notebook/src/env.rs, crates/kubiq-notebook/src/wire.rs, crates/kubiq-proto/src/notebook.rs, crates/kubiq-host/src/notebook/mod.rs, crates/kubiq-host/src/notebook/kernel.rs, crates/kubiq-host/src/env_resolver.rs, crates/kubiq-host/src/cells.rs, crates/kubiq-host/src/mcp/notebook.rs, crates/kubiq-host/src/plan/queue.rs, crates/kubiq/src/ui/cells/mod.rs, crates/kubiq/src/ui/cells/zoom.rs, crates/kubiq/src/ui/cells/keys.rs, crates/kubiq/src/ui/notebook/mod.rs, crates/kubiq/src/state/notebook.rs, crates/kubiq-runbook/src/lib.rs, crates/kubiq-runbook/src/edit.rs, crates/kubiq-runbook/src/graph.rs, crates/kubiq-runbook/src/service.rs, crates/kubiq-runbook/src/shell.rs, crates/kubiq-proto/src/runbook.rs, crates/kubiq-host/src/runbook.rs, crates/kubiq-host/src/mcp/runbook.rs, crates/kubiq/src/ui/runbook/mod.rs, crates/kubiq/src/state/runbook.rs]
 depends_on: [feat-workbench-ide, tech-transport, tech-architecture]
 ---
 
@@ -293,13 +293,34 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
 - **Settings.** The Cells section's runbook rows (`ui/cells/settings.rs::runbook_rows`): the log
   cap and the timeout of a cell that names none, sent with each run (`RunOptions`).
 - **Viewer**, `ui/runbook/mod.rs` and `state/runbook.rs`, claimed over the Markdown view with
-  `Claim::Specific`. Header: role, gate, Run ready (n), Stop, the provider's actions, parameters,
-  the bound agent, a notice, the confirmation bar, an action form, a provider report. Rows: prose
-  rendered; per cell its id, kind, state, needs, checks, command (selectable, zoom), controls
-  (Run, Stop, Skip, Override, Pass/Fail with a note, Accept readonly), an agent's request bar, the
-  live tail, and each output block with its facts and *Open the full output* (the retained log up
-  to 2 MB in the zoom dialog). Keys: Shift/Ctrl-Enter approve and run the selected cell (answering
-  its pending request), `I I` stops it, F zooms its command.
+  `Claim::Specific`. Header: role, the gate switch, Run ready (n), Stop, the provider's actions,
+  parameters, the bound agent, a notice (one row, × at the right), the confirmation bar, an action
+  form, a provider report. The gate switch reads *Agent runs: ask every time* (`every-cell`) or
+  *Agent runs: read-only cells auto* (`readonly-auto`). It names the saved gate, which is the one
+  the host applies; its tooltip says what each does. A click switches the frontmatter's `gate:`
+  line in the buffer, and the switch is marked *not saved* until the tab is saved. A provider's
+  `locked` greys it out. Rows: prose rendered; per cell its
+  id, kind, state, needs, checks, command (selectable, zoom), controls (Edit, Run, Stop, Skip,
+  Override, Pass/Fail with a note, Accept readonly), an agent's request bar, the live tail, and
+  each output block as a box like a chat tool call: a header line (chevron, cell, facts, *Open the
+  full output* — the retained log up to 2 MB in the zoom dialog) and the excerpt under it. A cell's
+  latest run is open, an earlier one shut; a click on the header opens or shuts it. That is view
+  state: the file is not written. Keys: Shift/Ctrl-Enter approve and run the selected cell
+  (answering its pending request), `I I` stops it, F zooms its command.
+- **Editing in Preview** (`kubiq_runbook::edit`). Every prose section, the title included, and
+  every cell's command is editable in place: the edit icon (on hover for prose) swaps it for a
+  text field. A double click on prose selects a word, as in any markdown. `+ Markdown` and `+ Code` after each section (shown on hover, always shown at
+  the end) open a field for a new block there: after the section's output blocks, a new cell as a
+  bare fence with a fresh `{#step-<n>}` that no cell, `needs=` or `output` block names. Save, ⌘⏎
+  or leaving the field writes the buffer, and the tab turns dirty; ⌘S writes the field first,
+  then saves the tab. Shift-Enter types a newline. Escape or Cancel writes nothing, and an empty
+  new block writes nothing. The field keeps its text apart from the buffer until it saves, so a
+  live reload does not clobber it: the save finds the block again by its text, and refuses with a
+  note when that block changed. A write keeps the file's line endings (CRLF stays CRLF). A
+  command edited but not saved shows the buffer's text with a *not saved* mark. Nothing runs
+  while a field is open, the tab is dirty, or the host has not read the saved file yet: the run
+  controls are off, and `AppState::runbook_run` refuses with a note for any button or key. A
+  provider's `locked` hides the editing controls.
 
 ## Failure
 

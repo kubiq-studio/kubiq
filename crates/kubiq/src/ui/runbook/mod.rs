@@ -12,24 +12,35 @@
 //!
 //! Every run is a person's click on the command shown: the approval carries the command's hash,
 //! and an edit (or an unsaved buffer) refuses it.
+//!
+//! **Preview edits the buffer in place** (`kubiq_runbook::edit`): a prose section or a cell's
+//! command swaps for a text field (double click, or the edit icon), and `+ Markdown` / `+ Code`
+//! after a section opens one for a new block. Save (⌘⏎, or leaving the field) writes the buffer,
+//! which turns the tab dirty; Escape writes nothing. The field keeps its own text until then, so a
+//! live reload never clobbers it: the save finds its block again by that block's text, and refuses
+//! when the block changed. The header's gate switch rewrites the frontmatter's `gate:` line. An
+//! output block opens and shuts like a chat tool box — view state, never written.
 
 use std::rc::Rc;
 
+use gpui::Entity;
 use gpui::{
     AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::IconName;
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::{EditorState, Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_component::{Icon, IconName, Sizable as _, Size};
 use kubiq_proto::runbook::{CheckState, RunbookRequest, StepState};
+use kubiq_runbook::edit::{self, Anchor, Place, Target};
 use kubiq_runbook::format::BlockKind;
+use kubiq_runbook::gate::{EVERY_CELL, READONLY_AUTO};
 use kubiq_runbook::model::{CellKind, OUTPUT, Runbook};
 
 use crate::app::AppState;
 use crate::ext::viewer::{self, Claim, ViewerCtx, ViewerSpec};
 use crate::ext::{Registry, ids};
 use crate::state::editor::{FileLanguage, ViewLayout};
-use crate::state::runbook::{Ask, Key, Tab, runbooks};
+use crate::state::runbook::{Ask, Edit, Key, Saved, Tab, runbooks};
 use crate::theme::{self, Family, Role};
 use crate::ui::cells::{self, keys, output};
 use crate::ui::{eid, eid2, handler, kit};
@@ -131,13 +142,50 @@ fn render(ctx: &ViewerCtx<'_>, window: &mut Window, cx: &mut Context<AppState>) 
     }
     let book = Runbook::parse(&text);
     let file_key = ctx.file.key();
+    // What the host runs until the buffer is saved: taken while the buffer is the file.
+    if !dirty
+        && !behind
+        && runbooks(cx)
+            .tabs
+            .get(&key)
+            .is_some_and(|t| t.snapshot.is_some())
+    {
+        let saved = Saved {
+            gate: book.front.gate.clone(),
+            bodies: book
+                .cells
+                .iter()
+                .map(|c| (c.id.clone(), c.body.clone()))
+                .collect(),
+        };
+        with_tab(cx, &key, |t| t.saved = Some(saved));
+    }
 
-    let header = header(ctx.app, &key, &book, dirty || behind, window, cx);
-    let body = body(&key, &text, &book, &file_key, dirty || behind, window, cx);
+    let header = header(
+        ctx.app,
+        &key,
+        &book,
+        ctx.buffer,
+        dirty || behind,
+        window,
+        cx,
+    );
+    let body = body(
+        &key,
+        &text,
+        &book,
+        &file_key,
+        ctx.buffer,
+        dirty || behind,
+        window,
+        cx,
+    );
     let focus = runbooks(cx).tabs.get(&key).and_then(|t| t.focus.clone());
+    // An open editor is edit mode: the letter keys type instead of acting on cells.
+    let mode = if editing(&key, cx) { "edit" } else { "command" };
     let mut root = div()
         .id(eid("rb", &key.1))
-        .key_context(format!("{} mode=command", keys::CONTEXT).as_str())
+        .key_context(format!("{} mode={mode}", keys::CONTEXT).as_str())
         .size_full()
         .flex()
         .flex_col()
@@ -147,7 +195,7 @@ fn render(ctx: &ViewerCtx<'_>, window: &mut Window, cx: &mut Context<AppState>) 
     if let Some(focus) = &focus {
         root = root.track_focus(focus);
     }
-    let root = actions(root, &key, &book, cx);
+    let root = actions(root, &key, &book, ctx.buffer, &file_key, cx);
     let mut layers = div().size_full().relative().child(root);
     if let Some(zoom) = cells::zoom::overlay(window, cx) {
         layers = layers.child(zoom);
@@ -157,7 +205,7 @@ fn render(ctx: &ViewerCtx<'_>, window: &mut Window, cx: &mut Context<AppState>) 
 
 fn button(
     id: gpui::ElementId,
-    icon: IconName,
+    icon: impl Into<Icon>,
     tip: &'static str,
     enabled: bool,
     cx: &mut Context<AppState>,
@@ -165,6 +213,7 @@ fn button(
 ) -> AnyElement {
     let entity = cx.entity();
     let f = Rc::new(f);
+    let icon: Icon = icon.into();
     kit::icon_button_tip(id, icon, tip, enabled, move |_, window, cx| {
         let f = f.clone();
         handler(&entity, move |this, window, cx| f(this, window, cx))(window, cx)
@@ -178,6 +227,7 @@ fn header(
     app: &AppState,
     key: &Key,
     book: &Runbook,
+    buffer: &Entity<EditorState>,
     unsaved: bool,
     window: &mut Window,
     cx: &mut Context<AppState>,
@@ -191,6 +241,7 @@ fn header(
     let confirm = tab.confirm.clone();
     let report = tab.report.clone();
     let form = tab.form.clone();
+    let edit_open = tab.edit.is_some();
     let status = snap.as_ref().map(|s| s.status.clone()).unwrap_or_default();
     let locked = status.no_runs().cloned();
     let ready = snap.as_ref().map(|s| s.states.ready()).unwrap_or_default();
@@ -204,24 +255,14 @@ fn header(
                 .collect()
         })
         .unwrap_or_default();
-    let can_run = locked.is_none() && !unsaved;
+    // An open editor may save into the buffer on the click itself (blur saves): no run then.
+    let can_run = locked.is_none() && !unsaved && !edit_open;
 
     let mut bar: Vec<AnyElement> = Vec::new();
     if let Some(role) = &status.role {
         bar.push(kit::state_chip(role.clone(), theme::accent(), 0.8).into_any_element());
     }
-    let gate = book
-        .front
-        .gate
-        .clone()
-        .unwrap_or_else(|| "every-cell".into());
-    bar.push(
-        div()
-            .text_size(theme::font(Family::Chrome, Role::Label))
-            .text_color(theme::text_muted())
-            .child(format!("gate: {gate}"))
-            .into_any_element(),
-    );
+    bar.push(gate_control(key, book, buffer, cx));
     {
         let (entity, k, cells) = (cx.entity(), key.clone(), ready.clone());
         let label = format!("Run ready ({})", ready.len());
@@ -393,10 +434,15 @@ fn header(
             (theme::success(), theme::success_soft())
         };
         col = col.child(
-            banner(text, edge, soft)
-                .flex()
+            kit::slab(edge)
+                .w_full()
+                .flex_row()
                 .items_center()
-                .child(div().flex_1())
+                .gap_2()
+                .pl_2()
+                .bg(soft)
+                .text_size(theme::font(Family::Chrome, Role::Body))
+                .child(div().flex_1().min_w(px(0.)).child(text))
                 .child(button(
                     eid("rb-notice-x", &key.1),
                     IconName::Close,
@@ -620,39 +666,124 @@ fn action_form(
 
 // ── body ───────────────────────────────────────────────────────────────────────────────────
 
+/// Whether the document may be edited here: a provider's `locked` says it may not.
+fn editable_doc(key: &Key, cx: &mut Context<AppState>) -> bool {
+    runbooks(cx)
+        .tabs
+        .get(key)
+        .and_then(|t| t.snapshot.as_ref())
+        .is_none_or(|s| s.status.locked.is_none())
+}
+
+fn is_blank(text: &str, block: &kubiq_runbook::format::Block) -> bool {
+    matches!(block.kind, BlockKind::Prose) && text[block.span.clone()].trim().is_empty()
+}
+
+fn is_output(block: &kubiq_runbook::format::Block) -> bool {
+    matches!(&block.kind, BlockKind::Fence(f) if f.lang == OUTPUT)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn body(
     key: &Key,
     text: &str,
     book: &Runbook,
     file_key: &str,
+    buffer: &Entity<EditorState>,
     unsaved: bool,
     window: &mut Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
-    let mut rows: Vec<AnyElement> = Vec::new();
-    for (i, block) in book.source.blocks.iter().enumerate() {
-        let piece = &text[block.span.clone()];
-        match &block.kind {
-            BlockKind::Prose => {
-                if !piece.trim().is_empty() {
-                    rows.push(output::markdown_block(
-                        format!("rb-prose-{}-{i}", key.1),
-                        piece.to_string(),
-                    ));
-                }
-            }
+    let can_edit = editable_doc(key, cx);
+    let (place, code_edit) = runbooks(cx)
+        .tabs
+        .get(key)
+        .and_then(|t| t.edit.as_ref())
+        .map(|e| {
+            (
+                Some(edit::place(text, &e.target)),
+                matches!(e.target, Target::Code { .. }),
+            )
+        })
+        .unwrap_or((None, false));
+    let blocks = &book.source.blocks;
+    // The latest run of each cell opens by default; an earlier one stays shut.
+    let latest: std::collections::HashMap<String, usize> = blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| match &b.kind {
             BlockKind::Fence(f) if f.lang == OUTPUT => {
-                rows.push(output_block(key, i, f, cx));
+                let a = f.attrs.as_ref()?;
+                a.get("attempt")?;
+                Some((a.get("cell")?.to_string(), i))
             }
-            BlockKind::Fence(_) => match book.cells.iter().find(|c| c.block == i) {
-                Some(cell) => rows.push(cell_row(key, book, cell, file_key, unsaved, window, cx)),
-                None => rows.push(output::markdown_block(
-                    format!("rb-fence-{}-{i}", key.1),
-                    piece.to_string(),
-                )),
-            },
+            _ => None,
+        })
+        .collect();
+
+    let mut rows: Vec<AnyElement> = Vec::new();
+    if place == Some(Place::Lost) {
+        rows.push(editor_view(key, buffer, None, cx));
+    }
+    // The block that heads the current section: prose, a cell, an example fence.
+    let mut head: Option<usize> = None;
+    for (i, block) in blocks.iter().enumerate() {
+        let piece = &text[block.span.clone()];
+        if !is_blank(text, block) && !is_output(block) {
+            head = Some(i);
         }
+        if place == Some(Place::Block(i))
+            && !matches!(&block.kind, BlockKind::Fence(f) if f.lang != OUTPUT && book.cells.iter().any(|c| c.block == i))
+        {
+            rows.push(editor_view(key, buffer, None, cx));
+        } else {
+            match &block.kind {
+                BlockKind::Prose => {
+                    if !piece.trim().is_empty() {
+                        rows.push(prose_row(key, i, piece, can_edit, buffer, cx));
+                    }
+                }
+                BlockKind::Fence(f) if f.lang == OUTPUT => {
+                    let open_default = latest
+                        .get(f.attrs.as_ref().and_then(|a| a.get("cell")).unwrap_or(""))
+                        .is_none_or(|l| *l == i);
+                    rows.push(output_block(key, i, f, open_default, cx));
+                }
+                BlockKind::Fence(_) => match book.cells.iter().find(|c| c.block == i) {
+                    Some(cell) => {
+                        let editing_code = code_edit && place == Some(Place::Block(i));
+                        rows.push(cell_row(
+                            key,
+                            book,
+                            cell,
+                            file_key,
+                            buffer,
+                            can_edit,
+                            editing_code,
+                            unsaved,
+                            window,
+                            cx,
+                        ))
+                    }
+                    None => rows.push(prose_row(key, i, piece, can_edit, buffer, cx)),
+                },
+            }
+        }
+        // The end of a section: the next block that is not blank is not one of its outputs.
+        let next = blocks[i + 1..].iter().find(|b| !is_blank(text, b));
+        let ends = !is_blank(text, block) && next.is_none_or(|b| !is_output(b));
+        if let (true, Some(h)) = (ends, head) {
+            if place == Some(Place::After(h)) {
+                rows.push(editor_view(key, buffer, None, cx));
+            } else if can_edit {
+                rows.push(inserter(key, i, Some(h), next.is_none(), buffer, cx));
+            }
+        }
+    }
+    if place == Some(Place::End) {
+        rows.push(editor_view(key, buffer, None, cx));
+    } else if can_edit && head.is_none() {
+        rows.push(inserter(key, usize::MAX, None, true, buffer, cx));
     }
     div()
         .id(eid("rb-body", &key.1))
@@ -668,12 +799,364 @@ fn body(
         .into_any_element()
 }
 
-/// A host-written `output` block: its facts on top, the excerpt selectable with a zoom, and the
-/// full retained log a click away.
+/// A prose block (or an example fence) drawn as markdown. The edit icon (shown on hover) swaps it
+/// for an editor of its text. A double click stays the markdown's own: it selects a word.
+fn prose_row(
+    key: &Key,
+    i: usize,
+    piece: &str,
+    can_edit: bool,
+    buffer: &Entity<EditorState>,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let rendered = output::markdown_block(format!("rb-prose-{}-{i}", key.1), piece.to_string());
+    if !can_edit {
+        return rendered;
+    }
+    let open = {
+        let (k, b) = (key.clone(), buffer.clone());
+        move |_this: &mut AppState, window: &mut Window, cx: &mut Context<AppState>| {
+            let text = b.read(cx).value().to_string();
+            if let Some(anchor) = Anchor::new(&text, i) {
+                let seed = edit::editable(&anchor.original).to_string();
+                open_edit(&k, &b, Target::Block(anchor), seed, window, cx);
+            }
+        }
+    };
+    let pencil = button(
+        eid2("rb-prose-edit", &key.1, i),
+        kit::KubiqIcon::ActionEdit,
+        "Edit this section",
+        true,
+        cx,
+        open,
+    );
+    div()
+        .id(eid2("rb-prose", &key.1, i))
+        .w_full()
+        .flex()
+        .items_start()
+        .gap_1()
+        .child(div().flex_1().min_w(px(0.)).child(rendered))
+        .child(div().opacity(0.).hover(|s| s.opacity(1.)).child(pencil))
+        .into_any_element()
+}
+
+/// `+ Markdown` and `+ Code` after a section: each opens an editor for a new block there. Faint
+/// until hovered, except at the end of the document.
+fn inserter(
+    key: &Key,
+    i: usize,
+    head: Option<usize>,
+    last: bool,
+    buffer: &Entity<EditorState>,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let add = |what: &'static str, code: bool, cx: &mut Context<AppState>| {
+        let (entity, k, b) = (cx.entity(), key.clone(), buffer.clone());
+        kit::ghost_button(
+            eid2("rb-add", &key.1, format!("{what}-{i}")),
+            Some(IconName::Plus),
+            what,
+            move |_, window, cx| {
+                let (k, b) = (k.clone(), b.clone());
+                handler(&entity, move |_this, window, cx| {
+                    // Anchored on the section's head as the buffer reads now.
+                    let text = b.read(cx).value().to_string();
+                    let after = head.and_then(|h| Anchor::new(&text, h));
+                    let target = if code {
+                        // A bare fence: the target's default shell, on any OS.
+                        Target::NewCode {
+                            after,
+                            lang: String::new(),
+                        }
+                    } else {
+                        Target::NewProse { after }
+                    };
+                    open_edit(&k, &b, target, String::new(), window, cx);
+                })(window, cx)
+            },
+        )
+        .into_any_element()
+    };
+    let md = add("Markdown", false, cx);
+    let code = add("Code", true, cx);
+    div()
+        .id(eid2("rb-insert", &key.1, i))
+        .flex()
+        .items_center()
+        .gap_1()
+        .when(!last, |d| d.opacity(0.).hover(|s| s.opacity(1.)))
+        .child(md)
+        .child(code)
+        .into_any_element()
+}
+
+// ── in-place editing ───────────────────────────────────────────────────────────────────────
+
+fn editing(key: &Key, cx: &mut Context<AppState>) -> bool {
+    runbooks(cx).tabs.get(key).is_some_and(|t| t.edit.is_some())
+}
+
+/// Open an editor on `target`, seeded with `seed`. An editor already open commits first; one that
+/// refuses keeps its place and no new one opens.
+fn open_edit(
+    key: &Key,
+    buffer: &Entity<EditorState>,
+    target: Target,
+    seed: String,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) {
+    if editing(key, cx) && !commit_edit(key, buffer, window, cx) {
+        return;
+    }
+    let rows = seed.lines().count().clamp(3, 24);
+    let height = rows as f32 * f32::from(window.rem_size()) * 1.25 + 10.;
+    let input = cx.new(|cx| {
+        TextareaState::new(window, cx)
+            .soft_wrap(true)
+            .default_value(seed)
+    });
+    input.update(cx, |s, cx| s.focus(window, cx));
+    let (k, b) = (key.clone(), buffer.clone());
+    let blur = cx.subscribe_in(
+        &input,
+        window,
+        move |_this: &mut AppState, _s, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::Blur) {
+                commit_edit(&k, &b, window, cx);
+            }
+        },
+    );
+    with_tab(cx, key, |t| {
+        t.edit = Some(Edit {
+            target,
+            input,
+            height,
+            refused: None,
+            _blur: blur,
+        })
+    });
+    cx.notify();
+}
+
+/// Write the open editor's text into the buffer. `true` when no editor is left open. A refused
+/// write keeps the editor and what was typed.
+fn commit_edit(
+    key: &Key,
+    buffer: &Entity<EditorState>,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> bool {
+    let Some(mut open) = with_tab(cx, key, |t| t.edit.take()).flatten() else {
+        return true;
+    };
+    let typed = open.input.read(cx).value().to_string();
+    let text = buffer.read(cx).value().to_string();
+    match edit::apply(&text, &open.target, &typed) {
+        Ok(Some(new)) => buffer.update(cx, |s, cx| s.replace_all(new, window, cx)),
+        Ok(None) => {}
+        Err(why) => {
+            open.refused = Some(why.to_string());
+            with_tab(cx, key, |t| t.edit = Some(open));
+            cx.notify();
+            return false;
+        }
+    }
+    if let Some(focus) = runbooks(cx).tabs.get(key).and_then(|t| t.focus.clone()) {
+        window.focus(&focus, cx);
+    }
+    cx.notify();
+    true
+}
+
+/// Close the open editor and write nothing.
+fn cancel_edit(key: &Key, window: &mut Window, cx: &mut Context<AppState>) {
+    with_tab(cx, key, |t| t.edit = None);
+    if let Some(focus) = runbooks(cx).tabs.get(key).and_then(|t| t.focus.clone()) {
+        window.focus(&focus, cx);
+    }
+    cx.notify();
+}
+
+/// The open editor: the text field, Save, Cancel, the keys, and why the last save wrote nothing.
+/// `label` names what is edited when the row does not say it.
+fn editor_view(
+    key: &Key,
+    buffer: &Entity<EditorState>,
+    label: Option<&str>,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let Some(open) = runbooks(cx).tabs.get(key).and_then(|t| t.edit.as_ref()) else {
+        return div().into_any_element();
+    };
+    let (input, height, refused) = (open.input.clone(), open.height, open.refused.clone());
+    let what = label
+        .map(str::to_string)
+        .unwrap_or_else(|| match &open.target {
+            Target::NewProse { .. } => "New markdown".into(),
+            Target::NewCode { .. } => "New cell".into(),
+            _ => "Section".into(),
+        });
+    let entity = cx.entity();
+    let (k1, b1) = (key.clone(), buffer.clone());
+    let (k2, b2) = (key.clone(), buffer.clone());
+    let (k3, k4) = (key.clone(), key.clone());
+    let (e1, e2) = (entity.clone(), entity.clone());
+    let save = move |_this: &mut AppState, window: &mut Window, cx: &mut Context<AppState>| {
+        commit_edit(&k1, &b1, window, cx);
+    };
+    kit::slab(theme::accent())
+        .w_full()
+        .pl_2()
+        .py_1()
+        .gap_1()
+        // The cell keys bind over the field (`CellsView > Input`): ⌘⏎ saves here instead of
+        // running, Shift-Enter types a newline, and Escape cancels.
+        .on_action(cx.listener(move |_this, _: &keys::RunInPlace, window, cx| {
+            commit_edit(&k2, &b2, window, cx);
+        }))
+        .on_action(cx.listener({
+            let input = input.clone();
+            move |_this, _: &keys::RunAdvance, window, cx| {
+                input.update(cx, |s, cx| s.insert("\n", window, cx));
+            }
+        }))
+        .on_action(
+            cx.listener(move |_this, _: &keys::CommandMode, window, cx| {
+                cancel_edit(&k3, window, cx);
+            }),
+        )
+        .child(
+            div()
+                .text_size(theme::font(Family::Chrome, Role::Label))
+                .text_color(theme::text_muted())
+                .child(what),
+        )
+        .child(
+            Textarea::new(&input)
+                .h(px(height))
+                .appearance(true)
+                .bordered(true)
+                .font_family(theme::MONO_FONT)
+                .text_size(theme::font(Family::Content, Role::Body)),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_size(theme::font(Family::Chrome, Role::Label))
+                .child(kit::primary_button(
+                    eid("rb-edit-save", &key.1),
+                    None,
+                    "Save",
+                    move |_, window, cx| handler(&e1, save.clone())(window, cx),
+                ))
+                .child(
+                    kit::ghost_button(
+                        eid("rb-edit-cancel", &key.1),
+                        None,
+                        "Cancel",
+                        move |_, window, cx| {
+                            let k = k4.clone();
+                            handler(&e2, move |_this, window, cx| cancel_edit(&k, window, cx))(
+                                window, cx,
+                            )
+                        },
+                    )
+                    // A mouse-down that reaches the tab's focus handle blurs the field, and blur
+                    // saves: that would make Cancel a Save.
+                    .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                        window.prevent_default()
+                    }),
+                )
+                .child(
+                    div()
+                        .text_color(theme::text_faint())
+                        .child("⌘⏎ save · esc cancel · the tab saves with ⌘S"),
+                )
+                .when_some(refused, |d, why| {
+                    d.child(div().text_color(theme::warning()).child(why))
+                }),
+        )
+        .into_any_element()
+}
+
+/// The gate as a two-state switch: what an agent's run request does. A click rewrites the
+/// frontmatter's `gate:` line in the buffer.
+fn gate_control(
+    key: &Key,
+    book: &Runbook,
+    buffer: &Entity<EditorState>,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    // The label says what the host applies: the saved gate. The buffer's, when it differs, is
+    // marked not saved, and a click switches the buffer's.
+    let pending = book.front.gate.as_deref() == Some(READONLY_AUTO);
+    let saved = runbooks(cx)
+        .tabs
+        .get(key)
+        .and_then(|t| t.saved.as_ref())
+        .map(|s| s.gate.as_deref() == Some(READONLY_AUTO))
+        .unwrap_or(pending);
+    let auto = saved;
+    let next = if pending { EVERY_CELL } else { READONLY_AUTO };
+    let (label, tip) = if auto {
+        (
+            "Agent runs: read-only cells auto",
+            "gate: readonly-auto. An agent's request runs at once only for ready readonly cells a \
+             person accepted, with no confirm= and no production value. Every other request asks. \
+             A click switches the gate: line in the buffer; it applies when the tab is saved.",
+        )
+    } else {
+        (
+            "Agent runs: ask every time",
+            "gate: every-cell. Every run an agent asks for waits for a person. A click lets \
+             accepted readonly cells run at once: it switches the gate: line in the buffer, and \
+             applies when the tab is saved.",
+        )
+    };
+    let label = if pending == saved {
+        label.to_string()
+    } else {
+        format!("{label} · not saved")
+    };
+    let (entity, b) = (cx.entity(), buffer.clone());
+    let enabled = editable_doc(key, cx);
+    let control = kit::ghost_button(
+        eid("rb-gate", &key.1),
+        Some(if auto { IconName::Eye } else { IconName::Bot }),
+        label,
+        move |_, window, cx| {
+            if !enabled {
+                return;
+            }
+            let b = b.clone();
+            handler(&entity, move |_this, window, cx| {
+                let text = b.read(cx).value().to_string();
+                let new = edit::set_gate(&text, next);
+                b.update(cx, |s, cx| s.replace_all(new, window, cx));
+                cx.notify();
+            })(window, cx)
+        },
+    )
+    .when(pending != saved, |b| b.text_color(theme::warning()))
+    .when(!enabled, |b| b.opacity(0.5).cursor_default())
+    .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx));
+    control.into_any_element()
+}
+
+/// A host-written `output` block as a box like the chat's tool calls: one header line (a chevron,
+/// the cell, the run's facts, the full output) and the excerpt under it while open. The latest
+/// run of a cell is open by default; a click on the header opens or shuts it, as view state only.
+/// The format's own `collapsed` flag marks an earlier run the host wrote as one summary line.
 fn output_block(
     key: &Key,
     i: usize,
     f: &kubiq_runbook::format::Fence,
+    open_default: bool,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let attrs = f.attrs.clone().unwrap_or_default();
@@ -684,28 +1167,77 @@ fn output_block(
         .filter(|(k, _)| k != "cell" && k != "log" && k != "hash")
         .map(|(k, v)| format!("{k} {v}"))
         .collect();
-    facts.extend(attrs.flags.iter().cloned());
+    facts.extend(attrs.flags.iter().filter(|f| *f != "collapsed").cloned());
     let facts = facts.join(" · ");
     let tone = match (
         attrs.get("exit"),
         attrs.get("verdict"),
         attrs.get("outcome"),
     ) {
-        (Some("0"), _, _) | (_, Some("pass"), _) => theme::text(),
+        (Some("0"), _, _) | (_, Some("pass"), _) => theme::success(),
         (Some(_), _, _) | (_, Some("fail"), _) => theme::danger(),
         (_, _, Some(_)) => theme::warning(),
         _ => theme::text_muted(),
     };
     let attempt: Option<u64> = attrs.get("attempt").and_then(|a| a.parse().ok());
-    let collapsed = attrs.has("collapsed");
+    let run_key = format!(
+        "{cell}:{}",
+        attrs
+            .get("attempt")
+            .or(attrs.get("at"))
+            .map_or_else(|| i.to_string(), str::to_string)
+    );
+    let open = runbooks(cx)
+        .tabs
+        .get(key)
+        .and_then(|t| t.runs_open.get(&run_key).copied())
+        .unwrap_or(open_default);
+    let has_body = !f.body.trim().is_empty();
+
+    let (entity, k, rk) = (cx.entity(), key.clone(), run_key.clone());
     let mut head = div()
+        .id(eid2("rb-run-head", &key.1, i))
+        .min_h(px(24.))
         .flex()
         .items_center()
         .gap_2()
-        .text_size(theme::font(Family::Content, Role::Meta))
-        .text_color(theme::text_muted())
-        .font_family(theme::MONO_FONT)
-        .child(format!("#{cell} · {facts}"));
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::hover()))
+        .child(
+            Icon::new(if open {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            })
+            .with_size(Size::XSmall)
+            .text_color(theme::text_faint()),
+        )
+        .child(
+            div()
+                .flex_none()
+                .font_family(theme::MONO_FONT)
+                .text_size(theme::font(Family::Content, Role::Label))
+                .text_color(tone)
+                .child(format!("#{cell}")),
+        )
+        .child(
+            div().flex_1().min_w(px(0.)).child(
+                kit::elided(
+                    eid2("rb-run-facts", &key.1, i),
+                    facts.clone(),
+                    theme::text_muted(),
+                    theme::font(Family::Content, Role::Meta),
+                )
+                .font_family(theme::MONO_FONT),
+            ),
+        )
+        .on_click(move |_, window, cx| {
+            let (k, rk) = (k.clone(), rk.clone());
+            handler(&entity, move |_this, _w, cx| {
+                with_tab(cx, &k, |t| t.runs_open.insert(rk.clone(), !open));
+                cx.notify();
+            })(window, cx)
+        });
     if let Some(attempt) = attempt {
         let (k, c) = (key.clone(), cell.clone());
         head = head.child(button(
@@ -719,14 +1251,19 @@ fn output_block(
             },
         ));
     }
-    let mut block = kit::slab(tone)
+    let mut block = div()
         .w_full()
         .pl_2()
+        .pr_1()
+        .py_1()
         .flex()
         .flex_col()
         .gap_1()
+        .bg(theme::surface())
+        .border_l_2()
+        .border_color(theme::fade(tone, 0.5))
         .child(head);
-    if !collapsed && !f.body.trim().is_empty() {
+    if open && has_body {
         block = block.child(output::text_block(
             format!("rb-out-{}-{i}", key.1),
             format!("#{cell} — output"),
@@ -744,6 +1281,9 @@ fn cell_row(
     book: &Runbook,
     cell: &kubiq_runbook::model::Cell,
     file_key: &str,
+    buffer: &Entity<EditorState>,
+    can_edit: bool,
+    editing_code: bool,
     unsaved: bool,
     window: &mut Window,
     cx: &mut Context<AppState>,
@@ -751,12 +1291,20 @@ fn cell_row(
     let Some(tab) = runbooks(cx).tabs.get(key) else {
         return div().into_any_element();
     };
+    let edit_open = tab.edit.is_some();
+    // The buffer's command is not the one the host runs until the tab is saved.
+    let not_saved = unsaved
+        && tab
+            .saved
+            .as_ref()
+            .is_some_and(|s| s.bodies.get(&cell.id) != Some(&cell.body));
     let snap = tab.snapshot.clone();
     let selected = tab.selected.as_deref() == Some(cell.id.as_str());
     let ring = tab.tails.get(&cell.id).cloned();
     let ask = tab.ask.clone().filter(|(c, _, _)| *c == cell.id);
     let locked = snap.as_ref().and_then(|s| s.status.no_runs().cloned());
-    let can_act = locked.is_none() && !unsaved;
+    // An open editor may save into the buffer on the click itself (blur saves): no run then.
+    let can_act = locked.is_none() && !unsaved && !edit_open;
     let id = cell.id.clone();
 
     let step = snap.as_ref().and_then(|s| s.states.step(&id)).cloned();
@@ -851,6 +1399,9 @@ fn cell_row(
             );
         }
     }
+    if not_saved {
+        title = title.child(kit::badge("not saved", theme::warning()));
+    }
     if cell.readonly {
         title = title.child(kit::badge("readonly", theme::text_muted()));
     }
@@ -861,6 +1412,34 @@ fn cell_row(
     title = title.child(div().flex_1());
 
     // Controls.
+    let k = key.clone();
+    if can_edit && !editing_code {
+        let explicit = book
+            .source
+            .blocks
+            .get(cell.block)
+            .and_then(|b| match &b.kind {
+                BlockKind::Fence(f) => f.attrs.as_ref().and_then(|a| a.id.clone()),
+                BlockKind::Prose => None,
+            });
+        let target = Target::Code {
+            block: cell.block,
+            id: explicit,
+            original: cell.body.clone(),
+        };
+        let seed = cell.body.trim_end_matches('\n').to_string();
+        let b = buffer.clone();
+        title = title.child(button(
+            eid2("rb-edit", &key.1, &id),
+            kit::KubiqIcon::ActionEdit,
+            "Edit the command (a saved edit needs a new approval)",
+            true,
+            cx,
+            move |_this, window, cx| {
+                open_edit(&k, &b, target.clone(), seed.clone(), window, cx);
+            },
+        ));
+    }
     let k = key.clone();
     if cell.kind != CellKind::Manual {
         let (k1, c1) = (k.clone(), id.clone());
@@ -969,14 +1548,16 @@ fn cell_row(
     }
 
     // The command: what will run, secrets masked.
-    let shown = command
-        .as_ref()
-        .map(|c| c.display.clone())
-        .unwrap_or_else(|| cell.body.clone());
-    let facts = command
-        .as_ref()
-        .map(|c| format!("{} · hash {}", c.shell, c.hash))
-        .unwrap_or_default();
+    // An edit not yet saved shows the buffer's text: the host's still has the saved one.
+    let shown = match &command {
+        Some(c) if !not_saved => c.display.clone(),
+        _ => cell.body.clone(),
+    };
+    let facts = match &command {
+        _ if not_saved => "not saved: the host runs the saved command until ⌘S".to_string(),
+        Some(c) => format!("{} · hash {}", c.shell, c.hash),
+        None => String::new(),
+    };
     let mut body = div().flex().flex_col().gap_1().w_full().child(title);
     for lint in lints {
         body = body.child(
@@ -986,22 +1567,26 @@ fn cell_row(
                 .child(lint),
         );
     }
-    body = body.child(
-        div()
-            .w_full()
-            .bg(theme::surface())
-            .border_1()
-            .border_color(theme::border())
-            .px_2()
-            .font_family(theme::MONO_FONT)
-            .child(output::text_block(
-                format!("rb-cmd-{}-{id}", key.1),
-                format!("#{id}"),
-                facts,
-                shown,
-                theme::text(),
-            )),
-    );
+    body = if editing_code {
+        body.child(editor_view(key, buffer, Some("Command"), cx))
+    } else {
+        body.child(
+            div()
+                .w_full()
+                .bg(theme::surface())
+                .border_1()
+                .border_color(theme::border())
+                .px_2()
+                .font_family(theme::MONO_FONT)
+                .child(output::text_block(
+                    format!("rb-cmd-{}-{id}", key.1),
+                    format!("#{id}"),
+                    facts,
+                    shown,
+                    theme::text(),
+                )),
+        )
+    };
 
     // An agent's request, as a bar.
     for p in pending {
@@ -1231,8 +1816,12 @@ fn actions(
     root: gpui::Stateful<gpui::Div>,
     key: &Key,
     book: &Runbook,
+    buffer: &Entity<EditorState>,
+    file_key: &str,
     cx: &mut Context<AppState>,
 ) -> gpui::Stateful<gpui::Div> {
+    // ⌘S: an open editor's text goes into the buffer first, then the tab saves.
+    let (k_save, b_save, f_save) = (key.clone(), buffer.clone(), file_key.to_string());
     let ids: Vec<String> = book.cells.iter().map(|c| c.id.clone()).collect();
     let confirms: Vec<(String, Option<String>)> = book
         .cells
@@ -1326,5 +1915,9 @@ fn actions(
         if let Some((text, facts)) = shown {
             cells::zoom::open_text(cx, format!("#{cell}"), facts, text, None);
         }
+    }))
+    .on_action(cx.listener(move |this, _: &keys::SaveCells, window, cx| {
+        commit_edit(&k_save, &b_save, window, cx);
+        this.save_file(&f_save, window, cx);
     }))
 }
