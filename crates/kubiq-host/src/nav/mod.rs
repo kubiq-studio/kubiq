@@ -121,6 +121,52 @@ pub struct Job {
     pub request: Request,
 }
 
+/// What a request needs to know about its project, resolved on the coordinator: the folder, the
+/// merged excludes, and the index and symbol table where the project keeps them. The window's
+/// requests and an agent's `kubiq-nav` calls resolve it the same way.
+pub struct Scope {
+    pub root: PathBuf,
+    pub excludes: Vec<String>,
+    pub index: Option<text::Reader>,
+    pub table: Option<Arc<RwLock<Table>>>,
+}
+
+impl Scope {
+    /// The job for `request`, addressed to the window that asked.
+    pub fn job(
+        self,
+        pane_id: PaneId,
+        nav_id: NavId,
+        cancel: Arc<AtomicBool>,
+        reply_to: Mailbox,
+        request: Request,
+    ) -> Job {
+        Job {
+            pane_id,
+            nav_id,
+            root: self.root,
+            excludes: self.excludes,
+            index: self.index,
+            table: self.table,
+            cancel,
+            reply_to,
+            request,
+        }
+    }
+
+    /// The job for a caller that reads the answer itself on its own thread rather than from the
+    /// bus: an agent's MCP call. It names no pane and mails nowhere.
+    pub fn detached(self, request: Request) -> Job {
+        self.job(
+            PaneId::generate(),
+            NavId::generate(),
+            Arc::new(AtomicBool::new(false)),
+            Mailbox::nowhere(),
+            request,
+        )
+    }
+}
+
 /// What a [`Job`] asks.
 #[derive(Clone, Debug)]
 pub enum Request {
@@ -173,7 +219,7 @@ pub fn empty_answer(pane_id: PaneId, nav_id: NavId, request: &Request) -> Messag
 
 /// A name as the search looks for it. The interface sends a PHP variable without its `$`; one that
 /// carries it anyway is the same name, and a whole-word search for `$x` would find nothing.
-fn bare(name: &str) -> &str {
+pub fn bare(name: &str) -> &str {
     name.strip_prefix('$').unwrap_or(name)
 }
 

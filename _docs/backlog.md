@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Every open question, known gap and deferred item across the project, in one register.
 read_when: you are planning the next piece of work, or you hit something unresolved and need somewhere to put it
-updated: 2026-12-06
+updated: 2026-12-07
 verified: 2026-10-09
 review_cycle: monthly
 ---
@@ -460,7 +460,6 @@ change what Kubiq does (here), or where a document lives (there)?
 | G502 | The rail's branch mark is not visible while the window holds one project, because the rail draws no project badges then (`D254`) | [`features/workbench.md`](./features/workbench.md) |
 | G504 | The wire names one running agent `SpawnWorkspace` and `WorkspaceId`, while "workspace" means folder plus branch (`D249`). A mechanical rename card is open (`crates/kubiq-proto/src/messages.rs`) | [`product/glossary.md`](./product/glossary.md) |
 | G505 | The confined git grant covers linked worktrees only. A submodule gitlink and `GIT_DIR` in the environment get no grant. The Linux confined smoke test (`git commit` succeeds, a write to `hooks/` is denied) is not written (`isolate::linked_worktree`, `D255`) | [`crates/agent-manager/_docs/cli.md`](../crates/agent-manager/_docs/cli.md) |
-| G506 | Agents cannot navigate code the way the human does. The proposed `Nav` messages (`FindDefinition`, `FindReferences`, `ProjectSymbols`) have no MCP tools, so an agent still greps. To close it, expose them as Kubiq-hosted MCP tools (`find_definition`, `find_references`, `project_symbols`) after phase 3 of the code navigation proposal | [`inbox/code-navigation-proposal.md`](./inbox/code-navigation-proposal.md), [`wip/indexing.md`](./wip/indexing.md) |
 | G507 | Code navigation matches cross-file symbols by name, so calls on an untyped receiver, overloads, trait dispatch and dependency symbols resolve partially or not at all. A precomputed SCIP index (`scip-java`, `scip-typescript`, `scip-python`, `scip-go`, `scip-dotnet`, `rust-analyzer scip`, community `scip-php`) gives exact definitions and references with no live server. To close it, the host reads a project's `index.scip` when it is fresh and answers the same `Nav` messages from it; tree-sitter answers otherwise. Building the index (toolchain, freshness, who runs it: the user, an agent or CI) is part of the row | [`inbox/code-navigation-proposal.md`](./inbox/code-navigation-proposal.md), [`wip/indexing.md`](./wip/indexing.md) |
 | G473 | isol8's cage overlay can change a run's policy. `ISOL8_CAGE` and a project's `.isol8/cage.toml` can overlay a run with layers the Policies list and the run's picks do not name, so a confined run may hold more than its definition and defaults say. | [`tech/agent-manager.md`](./tech/agent-manager.md), [`features/workbench-agents.md`](./features/workbench-agents.md) |
 

@@ -5,7 +5,7 @@ kind: proposal
 status: proposal
 summary: Ctrl+click goes to a symbol's definition, Ctrl+Shift+click lists its occurrences in a popover, a bottom-dock References panel holds the full result, and the existing Outline grows into a nested file-structure tree. Tree-sitter only — scope queries for locals, a host symbol table for the project. LSP is explicitly out of scope. Covers the shared leaf crate, the wire family, the gestures, the panels, the phases and the decisions it would add.
 read_when: you are deciding how Kubiq resolves a symbol, what Ctrl+click does in the editor, how find-references is answered, or what the Outline and a References panel show
-updated: 2026-12-06
+updated: 2026-12-07
 depends_on: [feat-workbench-ide, feat-workbench, wip-indexing, tech-architecture, tech-transport, tech-decisions]
 ---
 
@@ -275,7 +275,7 @@ for it.
 | Does Ctrl+click wait for `G438`? | No. The gestures read `secondary()` now (§5) |
 | Which languages get locals queries in phase 2? | Java, C#, JavaScript, TypeScript, Go, Rust, Python, PHP, Bash (§2). Later: C, Lua, Swift, Kotlin, C++, Ruby, Elixir, Zig, Scala (§2 table) |
 | Are text matches (comments, strings) shown by default? | No. The `Text matches` toggle is off by default (§6) |
-| Do agents get navigation as MCP tools? | Not in this proposal. Filed as `G506` |
+| Do agents get navigation as MCP tools? | Yes, outside this proposal's phases: every hosted agent gets the `kubiq-nav` server, with `find_definition`, `find_references` and `project_symbols` over the same lookups ([`../tech/transport-contract.md`](../tech/transport-contract.md)) |
 | Does the proposal include LSP? | No. Excluded explicitly (§9) |
 
 ## Related docs
@@ -285,5 +285,5 @@ for it.
   navigation keys
 - [`../features/workbench.md`](../features/workbench.md) — the dock, its regions and panel kinds
 - [`../tech/transport-contract.md`](../tech/transport-contract.md) — where the `Nav` family would go
-- [`./debugger-proposal.md`](./debugger-proposal.md) — the host-worker-plus-MCP pattern `G506` would
-  follow
+- [`./debugger-proposal.md`](./debugger-proposal.md) — the host-worker-plus-MCP pattern the `kubiq-nav`
+  server follows

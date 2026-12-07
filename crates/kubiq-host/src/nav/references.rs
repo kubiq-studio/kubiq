@@ -18,10 +18,26 @@ use super::{BATCH_BYTES, BATCH_HITS, Job, MAX_FILE_HITS, MAX_REFERENCES};
 /// Run one references search to its `ReferencesFinished`. A window that has gone stops it: no
 /// `ReferencesFinished` is sent to nobody.
 pub fn run(job: &Job, name: &str, text_matches: bool) {
+    if let Some(truncated) = collect(job, name, text_matches, MAX_REFERENCES, |hits| {
+        send(job, hits)
+    }) {
+        finish(job, truncated);
+    }
+}
+
+/// Search for `name` and hand each batch of at most `limit` occurrences in all to `emit`. The
+/// answer is `truncated`, or `None` when `emit` answered `false` and the search stopped there.
+/// The window's search and an agent's `find_references` both run this.
+pub fn collect(
+    job: &Job,
+    name: &str,
+    text_matches: bool,
+    limit: usize,
+    mut emit: impl FnMut(Vec<NavHit>) -> bool,
+) -> Option<bool> {
     let needle = Needle::name(name);
     let Some(matcher) = needle.matcher() else {
-        finish(job, false);
-        return;
+        return Some(false);
     };
     let (paths, mut truncated) = files::containing(job, &needle, usize::MAX);
     let mut batch: Vec<NavHit> = Vec::new();
@@ -37,7 +53,7 @@ pub fn run(job: &Job, name: &str, text_matches: bool) {
         let (hits, dropped) = occurrences(&rel, &text, &matcher, text_matches, MAX_FILE_HITS);
         truncated |= dropped;
         for hit in hits {
-            if total >= MAX_REFERENCES {
+            if total >= limit {
                 // Only now is an occurrence actually left out.
                 truncated = true;
                 break 'files;
@@ -47,16 +63,16 @@ pub fn run(job: &Job, name: &str, text_matches: bool) {
             batch.push(hit);
             if batch.len() >= BATCH_HITS || bytes >= BATCH_BYTES {
                 bytes = 0;
-                if !send(job, std::mem::take(&mut batch)) {
-                    return;
+                if !emit(std::mem::take(&mut batch)) {
+                    return None;
                 }
             }
         }
     }
-    if !batch.is_empty() && !send(job, batch) {
-        return;
+    if !batch.is_empty() && !emit(batch) {
+        return None;
     }
-    finish(job, truncated);
+    Some(truncated)
 }
 
 /// The occurrences of the matcher in one file, classified, without the `Text` ones unless asked,

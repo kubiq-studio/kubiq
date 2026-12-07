@@ -5,9 +5,9 @@ kind: wip
 status: current
 summary: What Kubiq keeps about a project so a search need not re-read it — a per-project level defaulting from an application setting, a full-text index that selects candidate files for the existing content search rather than answering it, and at `full` an in-memory symbol table the nav worker answers go-to-definition from. Both halves are built on the host; no interface surface reads the symbol half yet.
 read_when: you are changing what Kubiq indexes, how a content search is answered, or what the indexing level means
-updated: 2026-12-06
-verified: 2026-12-06
-code_anchors: [crates/kubiq-host/src/index/mod.rs, crates/kubiq-host/src/index/admit.rs, crates/kubiq-host/src/nav/references.rs, crates/kubiq-code/src/project.rs, crates/kubiq-host/src/index/text.rs, crates/kubiq-host/src/index/symbols.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/nav/lookup.rs, crates/kubiq-host/src/index/ceiling.rs, crates/kubiq-host/src/search/worker.rs, crates/kubiq-host/src/search/hits.rs, crates/kubiq-host/src/search/walk.rs, crates/kubiq-host/src/watch/mod.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ui/sink/project.rs]
+updated: 2026-12-07
+verified: 2026-12-07
+code_anchors: [crates/kubiq-host/src/index/mod.rs, crates/kubiq-host/src/mcp/code_nav.rs, crates/kubiq-host/src/index/admit.rs, crates/kubiq-host/src/nav/references.rs, crates/kubiq-code/src/project.rs, crates/kubiq-host/src/index/text.rs, crates/kubiq-host/src/index/symbols.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/nav/lookup.rs, crates/kubiq-host/src/index/ceiling.rs, crates/kubiq-host/src/search/worker.rs, crates/kubiq-host/src/search/hits.rs, crates/kubiq-host/src/search/walk.rs, crates/kubiq-host/src/watch/mod.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ui/sink/project.rs]
 depends_on: [tech-architecture, tech-transport, tech-structure, feat-workbench]
 ---
 
@@ -128,6 +128,13 @@ not content search's first `CANDIDATES`, matches each file again, and only then 
 `MAX_PARSED` (2 000) in path order. A lookup that had to stop there answers `partial` rather than
 quietly differing from `full`. A table answer is not re-read, but a file that no longer exists is
 never offered.
+
+**Agents read the same answers.** The `kubiq-nav` MCP server (`crates/kubiq-host/src/mcp/code_nav.rs`)
+gives every hosted agent `find_definition`, `find_references` and `project_symbols`. The run loop
+resolves the scope of the agent's folder as it does for a window's request: the folder, the excludes,
+the index reader and the table. The call's own thread then runs `nav::lookup` and
+`nav::references::collect`. So an agent gets the same ceilings, the same index level and the same
+`partial` as the window (`_docs/tech/transport-contract.md`).
 
 ## The full-text index selects candidates; it never produces hits
 

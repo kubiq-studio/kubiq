@@ -347,8 +347,8 @@ struct Coordinator {
     /// The threads that answer the nav family: definitions, references, symbol lists.
     nav: crate::nav::Nav,
     /// Every nav request still running, so `CancelNav` can stop it. The flag is the search
-    /// family's: a cancel request, and "this request is over" once the worker sets it. `nav_job`
-    /// and `CancelNav` reap entries where it is already set.
+    /// family's: a cancel request, and "this request is over" once the worker sets it.
+    /// [`Self::reap_navs`] drops entries where it is already set, every turn of the run loop.
     active_navs: HashMap<NavId, ActiveNav>,
     /// The thread that asks a provider how much of an account's plan is left. A probe is a
     /// blocking HTTPS call to an endpoint that rate-limits, so it never happens on this thread.
@@ -440,6 +440,12 @@ struct Coordinator {
     workspace_asks: (
         flume::Sender<crate::mcp::WorkspaceAsk>,
         flume::Receiver<crate::mcp::WorkspaceAsk>,
+    ),
+    /// The agents' code navigation tools (`kubiq-nav`): the MCP listener's asks for a root's
+    /// [`crate::nav::Scope`], drained by [`Self::collect_code_asks`] every turn of the run loop.
+    code_asks: (
+        flume::Sender<crate::mcp::CodeAsk>,
+        flume::Receiver<crate::mcp::CodeAsk>,
     ),
     panes: HashMap<PaneId, Pty>,
     /// Which window owns which pane, recorded when the pane is spawned. This is the whole routing
@@ -1162,6 +1168,8 @@ impl Coordinator {
         );
         // The agents' workspace tools reach the run loop through this channel (D252).
         let workspace_asks = flume::unbounded();
+        // The agents' code navigation tools reach the run loop through this one.
+        let code_asks = flume::unbounded();
         let mcp = crate::mcp::start(
             mcp_agents.clone(),
             host.voice(),
@@ -1202,6 +1210,7 @@ impl Coordinator {
                 crate::mcp::runbook_reach(runbooks.clone()),
                 crate::mcp::notebook_reach(notebooks.clone()),
                 crate::mcp::workspaces_reach(workspace_asks.0.clone(), host.voice()),
+                crate::mcp::code_reach(code_asks.0.clone(), host.voice()),
             ],
         )
         .inspect_err(|error| {
@@ -1474,6 +1483,7 @@ impl Coordinator {
             removing: HashSet::new(),
             provisioning: HashMap::new(),
             workspace_asks,
+            code_asks,
             panes: HashMap::new(),
             owners: HashMap::new(),
             pane_addresses: HashMap::new(),
@@ -1581,6 +1591,8 @@ impl Coordinator {
             self.collect_scans();
             self.collect_workspaces();
             self.collect_workspace_asks();
+            self.collect_code_asks();
+            self.reap_navs();
             self.sync_tasks_due();
             self.remember_sessions();
             self.name_conversations();
@@ -9356,11 +9368,54 @@ impl Coordinator {
         });
     }
 
+    /// What a nav request about `project_id` reads: its folder, the application-wide excludes
+    /// merged with its own, and its index and symbol table when it keeps them. `None` for a
+    /// project the catalogue does not hold. The window's requests and the agents' `kubiq-nav`
+    /// calls both resolve it here.
+    fn nav_scope(&self, project_id: ProjectId) -> Option<crate::nav::Scope> {
+        let record = self.projects.record(project_id)?;
+        // From memory: the settings file is not read and parsed per request.
+        let mut excludes = self.settings.host_shared().search_excludes.clone();
+        excludes.extend(record.search_excludes.iter().cloned());
+        Some(crate::nav::Scope {
+            root: PathBuf::from(&record.path),
+            excludes,
+            index: self.index.reader(project_id),
+            table: self.index.symbols(project_id),
+        })
+    }
+
+    /// Drop the nav requests that are over. The worker sets the flag when it finishes, so this
+    /// runs every turn of the run loop and an entry goes away at the next turn after its answer.
+    fn reap_navs(&mut self) {
+        self.active_navs
+            .retain(|_, nav| !nav.cancel.load(Ordering::Relaxed));
+    }
+
+    /// Answer the agents' `kubiq-nav` calls the MCP listener left: each gets its root's
+    /// [`crate::nav::Scope`] and runs the lookup on its own thread.
+    fn collect_code_asks(&mut self) {
+        while let Ok(ask) = self.code_asks.1.try_recv() {
+            let owner = self.projects.project_of(ask.project);
+            let root = self
+                .projects
+                .root_holding(owner, std::path::Path::new(&ask.cwd));
+            let scope = match self.projects.owner_record(root) {
+                None => Err("this agent's project is not in the catalogue".to_string()),
+                Some(record) if record.runs_on.is_some() => Err(
+                    "this project is served by a drone: code navigation reads only local folders"
+                        .to_string(),
+                ),
+                Some(_) => self
+                    .nav_scope(root)
+                    .ok_or_else(|| "this agent's project is not in the catalogue".to_string()),
+            };
+            let _ = ask.answer.send(scope);
+        }
+    }
+
     /// Hand one nav request to its thread, with the project's index and symbol table when it keeps
     /// them. The reply goes to the window that asked.
-    ///
-    /// ponytail: the host settings are read from the store per request, as content search reads
-    /// them. Cache them on the coordinator if a lookup's latency ever shows the read.
     fn nav_job(
         &mut self,
         client: ClientId,
@@ -9379,15 +9434,13 @@ impl Coordinator {
             }
             !nav.cancel.load(Ordering::Relaxed)
         });
-        let Some(record) = self.projects.record(project_id) else {
+        let Some(scope) = self.nav_scope(project_id) else {
             self.host.send(
                 To::Client(client),
                 crate::nav::empty_answer(pane_id, nav_id, &request),
             );
             return;
         };
-        let mut excludes = self.settings.host().search_excludes;
-        excludes.extend(record.search_excludes.iter().cloned());
         let cancel = Arc::new(AtomicBool::new(false));
         self.active_navs.insert(
             nav_id,
@@ -9397,17 +9450,13 @@ impl Coordinator {
                 cancel: cancel.clone(),
             },
         );
-        self.nav.submit(crate::nav::Job {
+        self.nav.submit(scope.job(
             pane_id,
             nav_id,
-            root: PathBuf::from(&record.path),
-            excludes,
-            index: self.index.reader(project_id),
-            table: self.index.symbols(project_id),
             cancel,
-            reply_to: self.host.mailbox(To::Client(client)),
+            self.host.mailbox(To::Client(client)),
             request,
-        });
+        ));
     }
 
     // One argument per field of `Message::SpawnWorkspace` plus `client`, the same shape

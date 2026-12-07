@@ -508,3 +508,187 @@ fn a_php_variable_is_found_with_or_without_its_dollar() {
     assert_eq!(bare.len(), 2);
     assert_eq!(bare, dollar);
 }
+
+// ── the worker's completion signal ──────────────────────────────────
+
+#[test]
+fn the_worker_sets_the_flag_once_it_has_answered() {
+    let dir = project();
+    let workers = nav::Nav::start();
+    for request in [
+        Request::Symbols {
+            query: "bar".to_string(),
+        },
+        Request::References {
+            name: "bark".to_string(),
+            text_matches: false,
+        },
+    ] {
+        let (job, client) = job(dir.path(), false, request);
+        let cancel = job.cancel.clone();
+        workers.submit(job);
+        loop {
+            match client.from_host().recv_timeout(PATIENCE).unwrap() {
+                Message::SymbolsListed { .. } | Message::ReferencesFinished { .. } => break,
+                Message::ReferencesBatch { .. } => {}
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        // The coordinator reaps an entry whose flag is set, so a finished request must set it.
+        let deadline = std::time::Instant::now() + PATIENCE;
+        while !cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the flag was never set"
+            );
+            std::thread::yield_now();
+        }
+    }
+}
+
+// ── the agents' tools (`kubiq-nav`) ─────────────────────────────────
+
+mod agent_tools {
+    use super::*;
+    use kubiq_host::mcp::code_nav::answer;
+    use kubiq_host::nav::Scope;
+    use serde_json::{Value, json};
+
+    fn scope(root: &Path, full: bool) -> Scope {
+        let root = root.canonicalize().unwrap();
+        Scope {
+            table: full.then(|| table(&root)),
+            root,
+            excludes: Vec::new(),
+            index: None,
+        }
+    }
+
+    fn places(candidates: &Value) -> Vec<String> {
+        candidates
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| format!("{}:{}", c["path"].as_str().unwrap(), c["line"]))
+            .collect()
+    }
+
+    #[test]
+    fn find_definition_answers_what_the_window_answers_at_every_level() {
+        let dir = project();
+        let window = definitions(
+            dir.path(),
+            "src/app/main.ts",
+            "make",
+            KindHint::Call,
+            None,
+            None,
+        );
+        for full in [true, false] {
+            let found = answer(
+                "find_definition",
+                &json!({"name": "make", "path": "src/app/main.ts", "kind": "call"}),
+                scope(dir.path(), full),
+            )
+            .unwrap();
+            assert_eq!(places(&found["candidates"]), window, "full: {full}");
+            assert_eq!(found["partial"], false);
+            let first = &found["candidates"][0];
+            assert_eq!(first["kind"], "function");
+            assert_eq!(first["name"], "make");
+            assert!(first["col"].is_u64());
+        }
+        // A receiver narrows as the window's does.
+        let narrowed = answer(
+            "find_definition",
+            &json!({"name": "bark", "receiver": "Dog"}),
+            scope(dir.path(), true),
+        )
+        .unwrap();
+        assert_eq!(places(&narrowed["candidates"]), vec!["src/zoo/dog.ts:2"]);
+        assert_eq!(narrowed["candidates"][0]["container"], "Animal");
+    }
+
+    #[test]
+    fn find_references_groups_by_file_and_says_when_it_is_cut() {
+        let dir = project();
+        let found = answer(
+            "find_references",
+            &json!({"name": "bark"}),
+            scope(dir.path(), false),
+        )
+        .unwrap();
+        assert_eq!(found["total"], 3);
+        assert_eq!(found["truncated"], false);
+        let files = found["files"].as_array().unwrap();
+        let paths: Vec<_> = files.iter().map(|f| f["path"].as_str().unwrap()).collect();
+        assert_eq!(
+            paths,
+            vec!["src/app/main.ts", "src/other/cat.ts", "src/zoo/dog.ts"]
+        );
+        let call = &files[0]["hits"][0];
+        assert_eq!(call["line"], 4);
+        assert_eq!(call["line_text"], "d.bark();");
+        assert_eq!(call["role"], "reference");
+        assert_eq!(files[2]["hits"][0]["role"], "definition");
+
+        let with_text = answer(
+            "find_references",
+            &json!({"name": "bark", "text_matches": true}),
+            scope(dir.path(), false),
+        )
+        .unwrap();
+        assert_eq!(with_text["total"], 5);
+
+        let cut = answer(
+            "find_references",
+            &json!({"name": "bark", "limit": 1}),
+            scope(dir.path(), false),
+        )
+        .unwrap();
+        assert_eq!(cut["total"], 1);
+        assert_eq!(cut["truncated"], true);
+    }
+
+    #[test]
+    fn project_symbols_lists_matches_up_to_the_limit() {
+        let dir = project();
+        for full in [true, false] {
+            let listed = answer(
+                "project_symbols",
+                &json!({"query": "bar"}),
+                scope(dir.path(), full),
+            )
+            .unwrap();
+            let names: Vec<_> = listed["symbols"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s["name"].as_str().unwrap())
+                .collect();
+            assert_eq!(names, vec!["bark", "bark"], "full: {full}");
+            assert_eq!(listed["symbols"][0]["kind"], "method");
+            assert_eq!(listed["partial"], false);
+        }
+        let one = answer(
+            "project_symbols",
+            &json!({"query": "bar", "limit": 1}),
+            scope(dir.path(), true),
+        )
+        .unwrap();
+        assert_eq!(one["symbols"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_bad_call_is_refused_with_a_reason() {
+        let dir = project();
+        let refused = |tool: &str, arguments: Value| {
+            answer(tool, &arguments, scope(dir.path(), false)).unwrap_err()
+        };
+        assert!(refused("find_definition", json!({})).contains("name is required"));
+        assert!(refused("find_definition", json!({"name": "x", "kind": "y"})).contains("kind"));
+        assert!(refused("find_references", json!({"name": "x", "limit": 0})).contains("limit"));
+        assert!(refused("project_symbols", json!({"query": 3})).contains("query"));
+        assert!(refused("grep", json!({})).contains("unknown tool"));
+    }
+}

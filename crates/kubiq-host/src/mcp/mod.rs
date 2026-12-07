@@ -51,6 +51,10 @@
 //!   round trip to the run loop on a thread of their own; `create_workspace` only for a definition
 //!   that grants `may_create_workspace`
 //!
+//! - `code_nav`: the `kubiq-nav` server, code navigation for every hosted agent —
+//!   `find_definition`, `find_references` and `project_symbols` — answered on the call's own thread
+//!   by [`crate::nav`]'s lookups, against the scope the run loop resolves for the agent's folder
+//!
 //! - `browser`: the `kubiq-browser` server, driving the project's internal browser tabs: each call
 //!   says [`kubiq_proto::messages::Message::BrowserCommand`], parks on [`crate::browser::Commands`]
 //!   on a thread of its own, and returns what the window replied — or a timeout
@@ -72,6 +76,8 @@ mod ask;
 pub mod auth;
 mod browser;
 pub mod catalogue;
+#[cfg(feature = "index")]
+pub mod code_nav;
 mod help;
 mod kb;
 mod mission;
@@ -106,6 +112,8 @@ pub use sql::SqlReach;
 pub enum SqlReach {}
 
 pub use catalogue::{canonical, catalogue, knows};
+#[cfg(feature = "index")]
+pub use code_nav::{CodeAsk, reach as code_reach};
 pub use registry::{AgentFacts, ProjectFacts, Registry};
 pub use remote::RemoteCalls;
 pub use notebook::reach as notebook_reach;

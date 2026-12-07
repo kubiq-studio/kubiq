@@ -194,7 +194,8 @@ crates/kubiq-host/src/
 │   ├── auth.rs
 │   ├── proxy.rs
 │   ├── relay.rs
-│   └── sign_in.rs
+│   ├── sign_in.rs
+│   └── code_nav.rs
 ├── web_assets/
 │   ├── manifest.rs
 │   ├── mod.rs
@@ -872,6 +873,7 @@ the documents in its row.
 | `crates/kubiq-host/src/mcp/auth.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/mcp/browser.rs` | [`architecture.md`](./architecture.md), [`project-structure.md`](./project-structure.md), [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-host/src/mcp/catalogue.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md), [`transport-contract.md`](./transport-contract.md), [`wip/drone.md`](../wip/drone.md) |
+| `crates/kubiq-host/src/mcp/code_nav.rs` | [`transport-contract.md`](./transport-contract.md), [`wip/indexing.md`](../wip/indexing.md) |
 | `crates/kubiq-host/src/mcp/help.rs` | [`wip/help.md`](../wip/help.md) |
 | `crates/kubiq-host/src/mcp/kb.rs` | [`wip/kb.md`](../wip/kb.md) |
 | `crates/kubiq-host/src/mcp/mission.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md), [`transport-contract.md`](./transport-contract.md) |

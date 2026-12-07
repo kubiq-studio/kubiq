@@ -26,7 +26,7 @@ database service: `mod.rs` `Db`, `store.rs`, `secrets.rs`, `session.rs`, `jobs.r
 |---|---|
 | `host: HostEnd` | The one end every client is read through, and every answer addressed on |
 | `root: ConfigRoot` | The resolved config root and which of the four answers produced it |
-| `projects`, `work`, `settings` | The catalogue, a project's tasks, the two settings layers (`Arc`, because flow threads write the same record) |
+| `projects`, `work`, `settings` | The catalogue, a project's tasks, the two settings layers (`Arc`, because flow threads write the same record). `settings.host()` reads the file; `settings.host_shared()` answers from a cache every write through `Settings` replaces, for reads made per request (the nav family's excludes) |
 | `connectors`, `repos`, `agents`, `ai_providers`, `assist` | The service objects; each does its slow work on a thread of its own |
 | `db: Db` | The database service (`db` feature): a session thread per table or SQL tab, an admin thread for the connection list; the family's messages go to `Db::handle`, `client_gone` drops a window's sessions |
 | `catalogue: Arc<FileHarnessCache>` | The on-disk model/reasoning cache, keyed on the harness binary's version string (`D60`) |
@@ -38,7 +38,8 @@ database service: `mod.rs` `Db`, `store.rs`, `secrets.rs`, `session.rs`, `jobs.r
 | `watchers: HashMap<(ClientId, ProjectId), Watcher>` | One filesystem watch per window per open project |
 | `conversations`, `conversation_owners`, `pending_conversations` | The agents skill's; the same two routing reasons as panes |
 | `logins: HashMap<PaneId, PendingLogin>` | Whether an account's sign-in worked (`D194`) is only answerable once its process exits — the pending entry carries the harness, the account and its home |
-| `active_searches`, `active_suggests`, `active_navs` | `Arc<AtomicBool>` cancel flags, doubling as "this is over" — the worker sets the flag on its way out, and the next request reaps set entries |
+| `active_searches`, `active_suggests`, `active_navs` | `Arc<AtomicBool>` cancel flags, doubling as "this is over" — the worker sets the flag on its way out. The next request reaps set entries; `active_navs` is also reaped every turn of the run loop (`reap_navs`) |
+| `workspace_asks`, `code_asks` | Channels from the MCP listener's call threads to the run loop: `project-info`'s workspace tools and `kubiq-nav`'s scope ask, drained every turn (`collect_workspace_asks`, `collect_code_asks`) |
 | `started: Instant` | Uptime, measured from the coordinator's thread rather than from `main` |
 | `agents_this_run: usize` | A counter, not a length: what it counts has gone |
 | `usage: Option<Arc<Usage>>` | `None` when the database would not open — an unwritable root costs token history, never the session |
@@ -168,7 +169,7 @@ and agents stay its mocks.
 | `links.rs` | `LinkScanner::new` / `feed`, `TAIL_CAP = 4 KiB`, `SEEN_CAP = 16` | A URL parser or a VT parser |
 | `watch/mod.rs` | `Job { project_id, root, excludes, index, reply_to }`, `Watcher`, `start(job)`, `QUIET = 150ms`, `BOUND = 64` | An absolute path on the wire, or an opinion about what a reader redraws |
 | `browser.rs` | The internal browser's host half: the history worker and `Commands`, the table an `kubiq-browser` call waits in (30s, `client_gone` releases a window's rows); the coordinator picks the window (`D224`) | A web view, or a window choice made anywhere but the coordinator |
-| `mcp/` | One loopback listener (`D102`), the catalogue (`test`, `project-info`, `manage-kubiq-tasks`, `use-task`, and `kubiq-browser` — `mcp/browser.rs`, twelve tools, in no default set, eight concurrent calls — and `kubiq-remote` — `mcp/remote.rs`, eight `remote_*` tools on the same shape, its `RemoteCalls` table keyed by `RemoteCallId`, injected by the coordinator for a `StartConversation.remote` launch (`D226`)), the registry (`AgentFacts.remote` is the bound remote), and task tools that share `work::Handle` (`D120`); `mcp/sql/` is the `kubiq-sql-read`/`kubiq-sql-write` pair — `encode` (TOON), `blobs` (the `(agent, id)` cache) and the tools over `db::AgentDb`, each call on its own thread, at most 8 (`D202`) | A round trip through the coordinator |
+| `mcp/` | One loopback listener (`D102`), the catalogue (`test`, `project-info`, `manage-kubiq-tasks`, `use-task`, and `kubiq-browser` — `mcp/browser.rs`, twelve tools, in no default set, eight concurrent calls — and `kubiq-remote` — `mcp/remote.rs`, eight `remote_*` tools on the same shape, its `RemoteCalls` table keyed by `RemoteCallId`, injected by the coordinator for a `StartConversation.remote` launch (`D226`) — and `kubiq-nav` — `mcp/code_nav.rs`, `find_definition`, `find_references` and `project_symbols` for every hosted agent (`ALWAYS_MCPS`): a `CodeAsk` gets the agent folder's `nav::Scope` from the run loop, and the call's own thread runs `nav::lookup` / `nav::references::collect`), the registry (`AgentFacts.remote` is the bound remote), and task tools that share `work::Handle` (`D120`); `mcp/sql/` is the `kubiq-sql-read`/`kubiq-sql-write` pair — `encode` (TOON), `blobs` (the `(agent, id)` cache) and the tools over `db::AgentDb`, each call on its own thread, at most 8 (`D202`) | A round trip through the coordinator |
 
 `shells::repair_path` is `D62`: a desktop-launched host asks the user's login shell for its `PATH`
 once, with `-lic`, because the environment a Finder launch inherits is exactly the one that cannot

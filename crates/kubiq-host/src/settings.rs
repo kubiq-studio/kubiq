@@ -4,7 +4,7 @@
 //! half's to parse: a blob it cannot read is preserved and reported, not discarded.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use kubiq_proto::ids::SshProfileId;
 use kubiq_proto::messages::Message;
@@ -25,6 +25,10 @@ pub struct Settings {
     // ponytail: one lock over the whole host layer, because a write is a whole-file rewrite
     // anyway. Per-field locks only if a flow is ever seen waiting on a toggle.
     writing: Mutex<()>,
+    /// The host layer as [`Self::write`] last wrote it, or as the first [`Self::host_shared`] read
+    /// it. Filled and replaced only under `writing`, so a read that raced a write never puts the
+    /// older record back.
+    cached: Mutex<Option<Arc<HostSettings>>>,
 }
 
 impl Settings {
@@ -32,7 +36,49 @@ impl Settings {
         Self {
             store,
             writing: Mutex::new(()),
+            cached: Mutex::new(None),
         }
+    }
+
+    /// The host layer, parsed, from memory: for a read made per request, where [`Self::host`]
+    /// would read and parse the file each time.
+    ///
+    /// Every write through this type replaces the cached record, so it is never older than the
+    /// last `SetSettings` or [`Self::update_host`]. An edit made to the file by another process
+    /// is seen only after the next such write. A store that could not be read answers the
+    /// defaults and caches nothing, so the next call tries again.
+    pub fn host_shared(&self) -> Arc<HostSettings> {
+        if let Some(held) = self.held() {
+            return held;
+        }
+        let _guard = self.lock();
+        if let Some(held) = self.held() {
+            return held;
+        }
+        match self.store.get(SettingsLayer::Host) {
+            Ok(value) => {
+                let settings = Arc::new(match value {
+                    Some(value) => parse_host(&value).unwrap_or_default(),
+                    None => HostSettings::default(),
+                });
+                *self.cache() = Some(settings.clone());
+                settings
+            }
+            Err(error) => {
+                tracing::warn!("host settings were not read, using defaults: {error}");
+                Arc::new(HostSettings::default())
+            }
+        }
+    }
+
+    fn held(&self) -> Option<Arc<HostSettings>> {
+        self.cache().clone()
+    }
+
+    fn cache(&self) -> std::sync::MutexGuard<'_, Option<Arc<HostSettings>>> {
+        self.cached
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
     }
 
     /// The host layer, parsed, for the parts of the host that act on it.
@@ -144,7 +190,9 @@ impl Settings {
         let value = serde_json::to_string(settings).map_err(|error| error.to_string())?;
         self.store
             .set(SettingsLayer::Host, &value)
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+        *self.cache() = Some(Arc::new(settings.clone()));
+        Ok(())
     }
 
     /// A poisoned lock is not a reason to refuse a write: nothing here holds an invariant across
