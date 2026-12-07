@@ -1718,7 +1718,7 @@ fn describe(error: &FileError) -> String {
         FileError::Missing => "no longer there".to_string(),
         FileError::WrongKind => "not a file Kubiq can open".to_string(),
         FileError::Denied(reason) => format!("cannot be read: {reason}"),
-        FileError::Conflict => "changed on disk since it was read".to_string(),
+        FileError::Conflict => "the file on disk changed after Kubiq read it".to_string(),
         FileError::Failed(reason) => reason.clone(),
     }
 }

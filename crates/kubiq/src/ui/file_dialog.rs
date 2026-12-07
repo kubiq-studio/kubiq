@@ -46,7 +46,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         None => div().into_any_element(),
         Some(FileDialog::New { parent, dir, ext }) => {
             let where_ = match parent.is_empty() {
-                true => "the project's top level".to_string(),
+                true => "/ (project root)".to_string(),
                 false => parent,
             };
             let title = match (dir, ext.as_deref()) {
@@ -59,7 +59,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             prompt_modal(
                 "app-file-new",
                 title,
-                Some(&format!("It is made in {where_}.")),
+                Some(&format!("Parent folder: {where_}")),
                 "Name",
                 &app.file_name,
                 "Create",
@@ -242,7 +242,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         // tree whose paths are relative to a source rather than to the project.
         Some(FileDialog::KbNew { parent, dir, .. }) => {
             let where_ = match parent.is_empty() {
-                true => "the source's top level".to_string(),
+                true => "/ (source root)".to_string(),
                 false => parent,
             };
             prompt_modal(
@@ -251,7 +251,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                     true => "New folder",
                     false => "New file",
                 },
-                Some(&format!("It is made in {where_}.")),
+                Some(&format!("Parent folder: {where_}")),
                 "Name",
                 &app.file_name,
                 "Create",
@@ -449,13 +449,18 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         // edits are still here, because the first thing the user wants to know is whether they
         // lost anything.
         Some(FileDialog::SaveFailed { key, reason }) => {
-            let name = app
-                .file(&key, cx)
-                .map_or_else(|| key.clone(), |file| file.name.clone());
+            let file = app.file(&key, cx);
+            let name = file.map_or_else(|| key.clone(), |file| file.name.clone());
+            // A tab with no buffer holds no edits to keep.
+            let tail = if file.is_some_and(|file| file.buffer().is_none()) {
+                "Close the tab and open the file again."
+            } else {
+                "Your edits are still in the tab."
+            };
             confirm_modal(
                 "app-file-save-failed",
                 "Not saved",
-                &format!("{name} was not written: {reason}. Your edits are still in the tab."),
+                &format!("{name} was not written: {reason}. {tail}"),
                 "OK",
                 false,
                 crate::ui::handler(&view, |this, window, cx| {

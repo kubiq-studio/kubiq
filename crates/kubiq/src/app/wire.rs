@@ -4034,6 +4034,9 @@ impl AppState {
             open.wanted.retain(|wanted| wanted != &rel_path);
             if let Some(file) = open.editor.find_mut(&rel_path) {
                 match file.is_loading() {
+                    // A create-only write was refused because the path is taken, so the file
+                    // exists: the tab is not failed, the file is read instead.
+                    true if matches!(error, FileError::Conflict) => reread = true,
                     // The read never landed, so the tab has nothing but the reason.
                     true => file.set_failed(reason.clone()),
                     // A write failed against a buffer the user still has: it is untouched, and

@@ -1268,6 +1268,10 @@ impl AppState {
                         expected: None,
                         overwrite: false,
                     });
+                    // The dialog goes first: left up, a second Create writes the same path again,
+                    // and the refusal (`Conflict`, the path is taken) lands on the tab that is
+                    // loading the first write's file.
+                    self.close_file_dialog(cx);
                     self.select_file(rel_path, cx);
                     return;
                 }

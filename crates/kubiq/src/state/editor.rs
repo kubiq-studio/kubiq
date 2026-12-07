@@ -1277,7 +1277,7 @@ impl OpenFile {
             FileBody::Loading => Some("its bytes have not arrived yet"),
             FileBody::Diff(_) => Some("a diff is a comparison, not a file"),
             FileBody::Binary => Some("the editor does not hold its bytes"),
-            FileBody::Failed(_) => Some("it could not be read"),
+            FileBody::Failed(_) => Some("Kubiq does not hold the contents of this file"),
         }
     }
 
