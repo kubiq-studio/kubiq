@@ -118,6 +118,9 @@ impl AppState {
             }
         }
 
+        // The popover, a pending lookup and the References panel's query belong to one project,
+        // and go when the window shows another or the project closes.
+        self.drop_nav_off_project(active);
         if self.active_seen != active {
             // The project on screen is leaving it, so its arrangement is written down here rather
             // than trusted to whatever the dock last happened to emit — what comes back when the

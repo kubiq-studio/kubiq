@@ -18,6 +18,7 @@ use gpui::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, px, siz
 use gpui_component::Root;
 use kubiq::app::{AppState, BusHub};
 use kubiq::state::new_agent::{NewAgentTab, OpenList, Target, WorkspacePick};
+use kubiq::state::dock::Region;
 use kubiq::state::{RailMode, WindowRegistry};
 use kubiq::theme::ThemeId;
 use kubiq_proto::bus::{self, To};
@@ -30,6 +31,7 @@ use kubiq_proto::ids::TaskId;
 use kubiq_proto::ids::{ProjectId, SessionId};
 use kubiq_proto::messages::AgentTypeInfo;
 use kubiq_proto::messages::Message;
+use kubiq_proto::nav::{NavHit, NavRole, NavTarget, SymbolKind};
 use kubiq_proto::projects::{ProjectHealth, ProjectRecord, ProjectSnapshot};
 use kubiq_proto::work::{Activity, AgentId, WorkAgent, WorkSession};
 use kubiq_proto::work::{Priority, Status, TaskRecord};
@@ -529,6 +531,422 @@ fn capture() {
         fx.theme(theme);
         task_workspace_scenes(&mut fx, &tasks, tag);
     }
+
+    // The Outline panel and the code-navigation popovers.
+    seed_code_nav(&mut fx);
+    for (theme, tag) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
+        fx.theme(theme);
+        code_nav_scenes(&mut fx, tag);
+    }
+}
+
+const NAV_PATH: &str = "src/geom.rs";
+const NAV_SRC: &str = "mod outer {
+    pub struct Point {
+        pub x: f64,
+        pub y: f64,
+    }
+
+    impl Point {
+        pub fn new(x: f64, y: f64) -> Point {
+            Point { x, y }
+        }
+
+        pub fn dist(&self, other: &Point) -> f64 {
+            let dx = self.x - other.x;
+            let dy = self.y - other.y;
+            (dx * dx + dy * dy).sqrt() + dx.abs() * 0.0
+        }
+    }
+}
+
+fn main() {
+    let p = outer::Point::new(1.0, 2.0);
+    println!(\"{}\", p.dist(&p));
+}
+";
+
+/// Open [`NAV_PATH`] in the editor, answered the way the host answers a read.
+fn seed_code_nav(fx: &mut Fx) {
+    fx.mode(RailMode::IDE);
+    let state = fx.state.clone();
+    state.update(&mut fx.cx, |s, cx| s.select_file(NAV_PATH.to_string(), cx));
+    fx.cx.run_until_parked();
+    let len = NAV_SRC.len() as u64;
+    fx.send(Message::ProjectFileContents {
+        project_id: fx.project,
+        rel_path: NAV_PATH.to_string(),
+        contents: kubiq_proto::files::FileContents {
+            bytes: NAV_SRC.as_bytes().to_vec(),
+            len,
+            truncated: false,
+            is_binary: false,
+            version: Some(kubiq_proto::files::FileVersion {
+                len,
+                modified: None,
+            }),
+        },
+    });
+    // The arrival is applied on a draw.
+    fx.shot("code-nav-warmup");
+}
+
+fn code_nav_scenes(fx: &mut Fx, tag: &str) {
+    let state = fx.state.clone();
+    let window = fx.window;
+    fx.mode(RailMode::IDE);
+    // The caret on the first `dx` use inside `dist`.
+    let dx_decl = NAV_SRC.find("let dx").unwrap() + 4;
+    let key = state.read_with(&fx.cx, |s, cx| {
+        s.editor(cx)
+            .and_then(|e| e.active_file())
+            .map(|f| f.key())
+            .expect("the file is open")
+    });
+    state.update(&mut fx.cx, |s, cx| {
+        let buffer = s.file(&key, cx).and_then(|f| f.buffer()).cloned().unwrap();
+        buffer.update(cx, |b, cx| b.set_selected_range(dx_decl..dx_decl, cx));
+    });
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| s.reveal_outline(w, cx))
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+    let img = fx.shot(&format!("{tag}-outline"));
+    crop(&img, &format!("{tag}-outline-crop"), 0, 40, 420, 520);
+
+    let filter = state.read_with(&fx.cx, |s, _| s.outline_filter.clone());
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            filter.update(cx, |f, cx| f.set_value("di", w, cx))
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+    let img = fx.shot(&format!("{tag}-outline-filter"));
+    crop(&img, &format!("{tag}-outline-filter-crop"), 0, 40, 420, 520);
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            filter.update(cx, |f, cx| f.set_value("", w, cx))
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+
+    // `secondary`+`shift`+click on a word far below the first line finds that word: the pointer is
+    // mapped through the lines as painted, scroll and gutter included.
+    let at = NAV_SRC.find("dx * dx").unwrap();
+    let point = state
+        .read_with(&fx.cx, |s, cx| {
+            let buffer = s.file(&key, cx).and_then(|f| f.buffer())?.read(cx);
+            buffer.range_to_bounds(&(at..at + 2)).map(|b| b.center())
+        })
+        .expect("the word is on screen");
+    let opened = fx
+        .cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| s.code_nav_click(&key, point, w, cx))
+        })
+        .unwrap();
+    assert!(opened, "the click opens the occurrences of `dx`");
+    let word = state.read_with(&fx.cx, |s, _| s.code_nav.as_ref().map(|n| n.word.clone()));
+    assert_eq!(word, Some(at..at + 2));
+    fx.cx.run_until_parked();
+    let img = fx.shot(&format!("{tag}-nav-click"));
+    crop(&img, &format!("{tag}-nav-click-crop"), 300, 200, 1000, 560);
+    state.update(&mut fx.cx, |s, cx| s.close_code_nav(cx));
+
+    // Occurrences of `dx`, as shift-F12 opens them.
+    let nav = |fx: &mut Fx, occurrences: bool| {
+        state.update(&mut fx.cx, |s, cx| {
+            let off = NAV_SRC.find("dx * dx").unwrap();
+            s.open_code_nav(&key, off, occurrences, cx);
+            cx.notify();
+        });
+        fx.cx.run_until_parked();
+    };
+    nav(fx, true);
+    let img = fx.shot(&format!("{tag}-nav-occurrences"));
+    crop(&img, &format!("{tag}-nav-occurrences-crop"), 300, 200, 1000, 560);
+    state.update(&mut fx.cx, |s, cx| s.close_code_nav(cx));
+
+    nav(fx, false);
+    let img = fx.shot(&format!("{tag}-nav-definitions"));
+    crop(&img, &format!("{tag}-nav-definitions-crop"), 300, 200, 1000, 560);
+    state.update(&mut fx.cx, |s, cx| s.close_code_nav(cx));
+    fx.cx.run_until_parked();
+
+    // The caret on a use of `dx`: every occurrence is marked, the definition a step stronger.
+    let caret = |fx: &mut Fx, at: usize| {
+        state.update(&mut fx.cx, |s, cx| {
+            let buffer = s.file(&key, cx).and_then(|f| f.buffer()).cloned().unwrap();
+            buffer.update(cx, |b, cx| b.set_selected_range(at..at, cx));
+        });
+        fx.cx.run_until_parked();
+        fx.cx.advance_clock(std::time::Duration::from_millis(200));
+        fx.cx.run_until_parked();
+    };
+    caret(fx, NAV_SRC.find("dx * dx").unwrap() + 1);
+    let img = fx.shot(&format!("{tag}-nav-highlight"));
+    crop(&img, &format!("{tag}-nav-highlight-crop"), 300, 200, 1000, 560);
+
+    // The pointer resting on `other`, with the caret on no name: that word only is marked.
+    caret(fx, 0);
+    let at = NAV_SRC.find("other.x").unwrap();
+    let point = state
+        .read_with(&fx.cx, |s, cx| {
+            let buffer = s.file(&key, cx).and_then(|f| f.buffer())?.read(cx);
+            buffer.range_to_bounds(&(at..at + 5)).map(|b| b.center())
+        })
+        .expect("the word is on screen");
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            w.dispatch_event(
+                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                    position: point,
+                    pressed_button: None,
+                    modifiers: gpui::Modifiers::default(),
+                }),
+                cx,
+            )
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+    fx.cx.advance_clock(std::time::Duration::from_millis(300));
+    fx.cx.run_until_parked();
+    let img = fx.shot(&format!("{tag}-nav-pointer"));
+    crop(&img, &format!("{tag}-nav-pointer-crop"), 300, 200, 1000, 560);
+
+    project_nav_scenes(fx, &key, tag);
+}
+
+/// A definition somewhere in the project, as the host names one.
+fn target(path: &str, line: u32, name: &str, kind: SymbolKind, container: Option<&str>) -> NavTarget {
+    NavTarget {
+        path: path.to_string(),
+        line,
+        col: 4,
+        name: name.to_string(),
+        kind,
+        container: container.map(str::to_string),
+    }
+}
+
+/// An occurrence of `name` on `line_text`, as the host sends one.
+fn hit(path: &str, line: u32, line_text: &str, name: &str, role: NavRole) -> NavHit {
+    let col = line_text.find(name).unwrap() as u32;
+    let len = name.len() as u32;
+    NavHit {
+        path: path.to_string(),
+        line,
+        col,
+        range: (col, col + len),
+        line_text: line_text.to_string(),
+        mark: (col, col + len),
+        role,
+    }
+}
+
+/// Navigation across the project (`D258`): the candidates popover, the occurrences popover, the
+/// References panel and the symbol picker, each fed the host's answer by hand.
+fn project_nav_scenes(fx: &mut Fx, key: &str, tag: &str) {
+    let state = fx.state.clone();
+    let window = fx.window;
+    let project = fx.project;
+    let pane = state.read_with(&fx.cx, |s, _| s.nav_pane);
+    let bottom_open = state.read_with(&fx.cx, |s, cx| s.regions_open(cx).1);
+
+    // Go to definition of `sqrt`, which the file does not define: two candidates.
+    let at = NAV_SRC.find("sqrt").unwrap();
+    let asked = state.update(&mut fx.cx, |s, cx| s.find_definition_in_project(key, at, cx));
+    assert!(asked, "`sqrt` is asked of the project");
+    let nav_id = state
+        .read_with(&fx.cx, |s, _| s.nav_pending.as_ref().map(|p| p.nav_id))
+        .expect("a pending definition");
+    fx.send(Message::DefinitionsFound {
+        pane_id: pane,
+        nav_id,
+        candidates: vec![
+            target("src/math.rs", 12, "sqrt", SymbolKind::Function, None),
+            target("src/fixed.rs", 40, "sqrt", SymbolKind::Method, Some("Fixed")),
+        ],
+        partial: false,
+    });
+    let img = fx.shot(&format!("{tag}-nav-xfile-candidates"));
+    crop(&img, &format!("{tag}-nav-xfile-candidates-crop"), 300, 200, 1000, 560);
+    state.update(&mut fx.cx, |s, cx| s.close_code_nav(cx));
+
+    // Find occurrences of `sqrt`: the popover streams, grouped by file.
+    let opened = state.update(&mut fx.cx, |s, cx| {
+        s.find_occurrences_in_project(key, at, false, cx)
+    });
+    assert!(opened, "the occurrences popover opens at once");
+    let nav_id = state
+        .read_with(&fx.cx, |s, _| {
+            s.code_nav.as_ref().and_then(|n| n.list.running().map(|h| h.nav_id))
+        })
+        .expect("a running occurrences search");
+    let math = "pub fn sqrt(x: f64) -> f64 {";
+    fx.send(Message::ReferencesBatch {
+        pane_id: pane,
+        nav_id,
+        hits: vec![
+            hit("src/math.rs", 12, math, "sqrt", NavRole::Definition),
+            hit("src/math.rs", 30, "    let r = sqrt(a * a + b * b);", "sqrt", NavRole::Reference),
+        ],
+    });
+    fx.send(Message::ReferencesBatch {
+        pane_id: pane,
+        nav_id,
+        hits: vec![hit(
+            NAV_PATH,
+            16,
+            "(dx * dx + dy * dy).sqrt() + dx.abs() * 0.0",
+            "sqrt",
+            NavRole::Reference,
+        )],
+    });
+    let img = fx.shot(&format!("{tag}-nav-xfile-occurrences"));
+    crop(&img, &format!("{tag}-nav-xfile-occurrences-crop"), 300, 200, 1000, 560);
+    state.update(&mut fx.cx, |s, cx| s.close_code_nav(cx));
+
+    // The References panel for `dist`, two files, every role.
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| {
+                s.find_references(project, "dist".to_string(), cx);
+                s.reveal_references(w, cx);
+            })
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+    let nav_id = state
+        .read_with(&fx.cx, |s, _| s.references.query.as_ref().map(|q| q.nav_id))
+        .expect("a references query");
+    fx.send(Message::ReferencesBatch {
+        pane_id: pane,
+        nav_id,
+        hits: vec![
+            hit(
+                NAV_PATH,
+                12,
+                "        pub fn dist(&self, other: &Point) -> f64 {",
+                "dist",
+                NavRole::Definition,
+            ),
+            hit(NAV_PATH, 22, "    println!(\"{}\", p.dist(&p));", "dist", NavRole::Reference),
+        ],
+    });
+    fx.send(Message::ReferencesBatch {
+        pane_id: pane,
+        nav_id,
+        hits: vec![
+            hit("src/route.rs", 8, "    let total: f64 = legs.iter().map(|l| l.a.dist(&l.b)).sum();", "dist", NavRole::Reference),
+            hit("src/route.rs", 3, "/// The summed dist of every leg.", "dist", NavRole::Text),
+        ],
+    });
+    fx.send(Message::ReferencesFinished {
+        pane_id: pane,
+        nav_id,
+        truncated: false,
+    });
+    let img = fx.shot(&format!("{tag}-references-panel"));
+    crop(&img, &format!("{tag}-references-panel-crop"), 300, 560, 1140, 340);
+
+    // The path filter on `geom`, text matches shown, and F4 pressed twice: the second hit of the
+    // visible order is the current row.
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| {
+                s.references.show_text = true;
+                s.references.set_path_filter("geom");
+                let field = s.references_filter.clone();
+                field.update(cx, |f, cx| f.set_value("geom", w, cx));
+                s.step_references(true, cx);
+                s.step_references(true, cx);
+            })
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+    let img = fx.shot(&format!("{tag}-references-filter"));
+    crop(&img, &format!("{tag}-references-filter-crop"), 300, 560, 1140, 380);
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| {
+                s.references.show_text = false;
+                s.references.set_path_filter("");
+                s.references.current = None;
+                let field = s.references_filter.clone();
+                field.update(cx, |f, cx| f.set_value("", w, cx));
+            })
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+
+    // Go to symbol in project: the navigator on `#`, answered by `SymbolsListed`.
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| s.go_to_symbol(&kubiq::app::GoToSymbol, w, cx))
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+    // The request waits for the typing to pause.
+    fx.cx.advance_clock(std::time::Duration::from_millis(200));
+    fx.cx.run_until_parked();
+    let nav_id = state
+        .read_with(&fx.cx, |s, _| s.symbols.asked.as_ref().map(|(id, ..)| *id))
+        .expect("a symbols query");
+    fx.send(Message::SymbolsListed {
+        pane_id: pane,
+        nav_id,
+        symbols: vec![
+            target(NAV_PATH, 2, "Point", SymbolKind::Class, Some("outer")),
+            target(NAV_PATH, 12, "dist", SymbolKind::Method, Some("Point")),
+            target("src/math.rs", 12, "sqrt", SymbolKind::Function, None),
+            target("src/route.rs", 5, "Route", SymbolKind::Class, None),
+            target("src/route.rs", 20, "ROUTE_MAX", SymbolKind::Constant, None),
+        ],
+        partial: false,
+    });
+    let img = fx.shot(&format!("{tag}-symbol-picker"));
+    crop(&img, &format!("{tag}-symbol-picker-crop"), 300, 0, 900, 420);
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| {
+                s.close_navigator(cx);
+                let field = s.command_input.clone();
+                field.update(cx, |f, cx| f.set_value("", w, cx));
+            })
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+
+    // Leave the window as the scenes found it, so the next palette's shots match this one's: the
+    // References panel empty and its region put back, no symbols on hand, the keyboard in the
+    // buffer, the pointer off the text.
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| {
+                s.references.query = None;
+                s.symbols.answered = None;
+                if s.regions_open(cx).1 && !bottom_open {
+                    s.toggle_region(Region::Bottom, w, cx);
+                }
+                if let Some(buffer) = s.file(key, cx).and_then(|f| f.buffer()).cloned() {
+                    buffer.update(cx, |b, cx| b.focus(w, cx));
+                }
+                cx.notify();
+            });
+            w.dispatch_event(
+                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                    position: gpui::point(px(40.), px(1000.)),
+                    pressed_button: None,
+                    modifiers: gpui::Modifiers::default(),
+                }),
+                cx,
+            );
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
 }
 
 /// The ids [`seed_task_workspaces`] makes.

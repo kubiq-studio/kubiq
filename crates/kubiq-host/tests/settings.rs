@@ -444,6 +444,42 @@ fn an_ssh_profiles_flag_is_stamped_and_not_believed() {
     assert!(!agent.auth.takes_secret());
 }
 
+/// `host_shared` answers from memory, and every write through `Settings` replaces what it holds.
+#[test]
+fn the_shared_host_record_is_cached_and_replaced_by_each_write() {
+    use kubiq_host::settings::Settings;
+
+    let dir = TempDir::new().unwrap();
+    let settings = Settings::open(Box::new(FileSettingsStore::new(dir.path().to_path_buf())));
+    let blob = |excludes: &[&str]| {
+        serde_json::to_string(&HostSettings {
+            search_excludes: excludes.iter().map(|e| e.to_string()).collect(),
+            ..Default::default()
+        })
+        .unwrap()
+    };
+
+    settings
+        .update_host(|host| host.search_excludes = vec!["a".to_string()])
+        .unwrap();
+    assert_eq!(settings.host_shared().search_excludes, vec!["a"]);
+
+    // Another writer behind its back: the file changes, the cached record does not.
+    FileSettingsStore::new(dir.path().to_path_buf())
+        .set(SettingsLayer::Host, &blob(&["b"]))
+        .unwrap();
+    assert_eq!(settings.host().search_excludes, vec!["b"]);
+    assert_eq!(settings.host_shared().search_excludes, vec!["a"]);
+
+    // A `SetSettings` write replaces it.
+    assert!(settings.set(SettingsLayer::Host, blob(&["c"])).is_empty());
+    assert_eq!(settings.host_shared().search_excludes, vec!["c"]);
+
+    // A fresh `Settings` fills it from the file on the first read.
+    let reopened = Settings::open(Box::new(FileSettingsStore::new(dir.path().to_path_buf())));
+    assert_eq!(reopened.host_shared().search_excludes, vec!["c"]);
+}
+
 fn key_profile(name: &str) -> SshProfile {
     SshProfile {
         id: SshProfileId::generate(),

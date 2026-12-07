@@ -5,9 +5,9 @@ kind: tech
 status: draft
 summary: The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, browser, remote-tool, connector, repository, MCP sign-in, task-source, assist, notification, web asset, drone-mode and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant.
 read_when: you are adding, changing or removing a message, or wiring either half to the bus
-updated: 2026-12-06
+updated: 2026-12-07
 verified: 2026-11-10
-code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/workspace.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/mcp/workspaces.rs, crates/kubiq-host/src/drone_modes.rs, crates/kubiq-host/src/mcp/proxy.rs, crates/kubiq-host/src/mcp/relay.rs, crates/kubiq-host/src/mcp/auth.rs, crates/kubiq-host/src/mcp/sign_in.rs]
+code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/nav.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/mcp/code_nav.rs, crates/kubiq-proto/src/workspace.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/mcp/workspaces.rs, crates/kubiq-host/src/drone_modes.rs, crates/kubiq-host/src/mcp/proxy.rs, crates/kubiq-host/src/mcp/relay.rs, crates/kubiq-host/src/mcp/auth.rs, crates/kubiq-host/src/mcp/sign_in.rs]
 depends_on: [tech-architecture]
 review_cycle: monthly
 ---
@@ -2484,6 +2484,91 @@ branch for a drone's answer; `CancelSearch` kills the child. `Scope::Files` is t
 drone serves — tasks, chats and the knowledge base are the coordinator's own state, which a drone
 holds none of, so any other scope answers `SearchFinished` with an empty `searched` rather than an
 error. A machine with none of the three tools answers `SearchError::Walk` naming what was tried.
+
+## The nav family
+
+Code navigation across a project: go to definition, find references, list symbols (tier 2 of
+[code navigation](../inbox/code-navigation-proposal.md)). **Every variant names a pane and a
+request.** `pane_id` is the file panel that asked. `nav_id` is a `NavId` the interface mints, so a
+reply for a request the window no longer holds is discarded. Each request also names its project,
+which is how the window routes it to the host that serves the folder. Replies go to the asking
+window only.
+
+| Message | Direction | Payload | Responds with |
+|---|---|---|---|
+| `FindDefinition` | UI → host | `pane_id`, `nav_id`, `project_id`, `path`, `name`, `kind_hint`, `receiver`, `qualifier` | `DefinitionsFound` |
+| `FindReferences` | UI → host | `pane_id`, `nav_id`, `project_id`, `name`, `text_matches` | `ReferencesBatch`…, then `ReferencesFinished` |
+| `CancelNav` | UI → host | `pane_id`, `nav_id`, `project_id` | — |
+| `ProjectSymbols` | UI → host | `pane_id`, `nav_id`, `project_id`, `query` | `SymbolsListed` |
+| `DefinitionsFound` | host → UI | `pane_id`, `nav_id`, `candidates: Vec<NavTarget>`, `partial` | — |
+| `ReferencesBatch` | host → UI | `pane_id`, `nav_id`, `hits: Vec<NavHit>` | — |
+| `ReferencesFinished` | host → UI | `pane_id`, `nav_id`, `truncated` | — |
+| `SymbolsListed` | host → UI | `pane_id`, `nav_id`, `symbols: Vec<NavTarget>`, `partial` | — |
+
+The records live in `crates/kubiq-proto/src/nav.rs`. `NavTarget` is `path`, `line`, `col`, `name`,
+`kind: SymbolKind` and `container`. `NavHit` is `path`, `line`, `col`, `range`, `line_text`,
+`mark` and `role: NavRole` (`Definition`, `Reference`, `Text`). `KindHint` is `Call`, `Type` or
+`Any`. Paths are project-relative with forward slashes. Lines are one-based. `col`, `range` and
+`mark` are byte offsets: `col` into the file's line, `range` into the whole file, and `mark` into
+`line_text`.
+
+**`line_text` is a window, not always the whole line.** A line of at most 240 bytes travels whole,
+and `mark` is then `(col, col + len)`. A longer line — a minified file's one line — travels as a
+window of 240 bytes around the occurrence, cut on character boundaries. The interface draws
+`line_text` with `mark` highlighted, and jumps with `line` and `col`.
+
+**Not the search family** (`D257`). A nav request supersedes nothing, so a Ctrl+click never cancels
+the search the user is reading. Any number of requests can run at once, and `CancelNav` stops one.
+`CancelNav` names the project so it routes to the host that serves it, as the request did. The host
+stops a request only for the window that started it. One exception to "supersedes nothing": a
+window's new `ProjectSymbols` cancels its own earlier `ProjectSymbols` that has not answered, and
+that one then answers nothing.
+
+**`partial`.** `DefinitionsFound` and `SymbolsListed` set it when a ceiling left files of the
+project unread, so an answer may be missing a definition: more files name the name than one lookup
+parses (2 000, counted after the whole-word check, in path order), or the index stopped at its
+file ceiling. The 50 and 200 cuts on the list itself do not set it.
+
+**No error variant.** A request the host cannot serve — an unknown project, a drone — answers
+empty: `DefinitionsFound` and `SymbolsListed` with an empty list, or `ReferencesFinished` with no
+batch before it.
+
+**`FindDefinition`.** `kind_hint` prefers functions, methods and macros for `Call`, and classes,
+interfaces, types and modules for `Type`. `receiver` is the declared type of the value the name is
+called on, or the enclosing type for `self`/`this`. `qualifier` is the `Foo` of `Foo.bar`,
+`Foo::bar` or `Foo->bar`, and wins over `receiver`. The type narrows the candidates to its members,
+then to the members of its supertypes, nearest first. Each step applies only when it leaves a
+candidate, so a name with any definition never answers empty. Candidates are ranked: the same
+file, a file the asking file's import lines name, the same directory, the same language family,
+the rest. At most 50.
+
+**`FindReferences`.** A whole-word, case-sensitive search for the name, then a parse of each file
+that contains it. `Text` occurrences — in a comment, in a string, in a file with no grammar — are
+sent only with `text_matches`. Batches hold up to 256 occurrences or 256 KiB of text, in path order
+and then file order. A batch can end in the middle of a file. One file adds at most 1 000
+occurrences, and the search stops at 5 000. `ReferencesFinished` carries `truncated`, which is true
+only when an occurrence was left out. A PHP variable is named without its `$`; a name sent with it
+is read without it.
+
+**`ProjectSymbols`.** Definitions whose name matches `query`: exact, then prefix, then substring,
+then subsequence, ignoring case after the exact match. At most 200. Below the `full` index level
+only a substring matches, because the host parses only the files that contain the query.
+
+**A drone answers this family empty.** It keeps no symbol table and parses nothing.
+
+**Agents reach the same lookups through `kubiq-nav`.** Every hosted agent gets this Kubiq-hosted
+MCP server (`ALWAYS_MCPS`). Its three tools are `find_definition { name, path?, receiver?,
+qualifier?, kind? }`, `find_references { name, text_matches?, limit? }` and `project_symbols { query,
+limit? }`. `kind` is `any`, `call` or `type`, the `KindHint`. A call does not use this family's
+messages. The tool asks the run loop for the scope of the folder the agent works in: its linked
+workspace when its `cwd` is inside one, else the project. The scope is the folder, the merged
+excludes, the index and the symbol table, which `FindDefinition` resolves the same way. The lookup
+then runs on the call's own thread, through the code the nav threads run, with the same ceilings,
+index level and `partial`. `find_definition` answers `{candidates, partial}`, at most 50.
+`project_symbols` answers `{symbols, partial}`, 50 by default and at most 200. `find_references`
+answers `{files: [{path, hits: [{line, col, line_text, role}]}], total, truncated}`, 200 by default
+and at most 5 000. `kind` and `role` are the enum names in lower case. A project that a drone serves
+is refused with an error.
 
 ## The account family
 

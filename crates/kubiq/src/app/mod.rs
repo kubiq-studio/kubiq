@@ -168,6 +168,9 @@ gpui::actions!(
     [
         OpenSearch,
         OpenOutline,
+        // The References panel, and the navigator on `#` (`app/code_nav.rs`).
+        OpenReferences,
+        GoToSymbol,
         OpenHelp,
         PointAtSomething,
         SaveFile,
@@ -760,6 +763,19 @@ pub struct AppState {
     /// A tab key and the spot in it a destination asked for, waiting on the file's bytes. Taken
     /// when they land, so a link into a file that was not open still arrives at its line.
     pub(super) pending_goto: Option<(String, Locus)>,
+    /// The in-file navigation popover, when one is up (`app/code_nav.rs`).
+    pub code_nav: Option<crate::state::editor::CodeNav>,
+    /// A `FindDefinition` waiting on its answer (`app/code_nav.rs`).
+    pub nav_pending: Option<crate::state::references::PendingDefinition>,
+    /// The References panel (`ui/references.rs`).
+    pub references: crate::state::references::ReferencesState,
+    /// The navigator's project symbols, for a query that starts with `#`.
+    pub symbols: crate::state::references::SymbolsState,
+    /// The outline row a right-click menu is open on.
+    pub outline_menu: Option<crate::state::references::OutlineMenu>,
+    /// The pane id the window's nav requests carry. Minted once: no file panel has a pane id of
+    /// its own, and the host only echoes it.
+    pub nav_pane: PaneId,
 
     /// The window's whole arrangement: a tree of tabbed groups the user rearranges by dragging.
     /// Every area of the workbench is a panel in it, and nothing outside it decides where anything
@@ -1463,12 +1479,30 @@ pub struct AppState {
     /// The definitions in the file on screen, for the outline panel. One list rather than one per
     /// tab: the panel only ever draws the active file, and a tab switch reparses once — which is
     /// what a cache miss would cost anyway.
-    pub outline: Vec<crate::ui::outline::Def>,
+    pub outline: Vec<kubiq_code::Def>,
     /// Which tab [`AppState::outline`] was parsed from, so a tab switch is noticed.
     outline_key: String,
     /// Bumped on every edit, so a debounce that lost the race does not install an outline for text
     /// the user has already typed past. The same device as `md_reflow_gen`.
     outline_gen: u64,
+    /// The outline panel's filter field.
+    pub outline_filter: Entity<InputState>,
+    /// The References panel's path filter field. Its text is `ReferencesState::path_filter`.
+    pub references_filter: Entity<InputState>,
+    /// The References results list's scroll, so a stepped-to row can be scrolled into view.
+    pub references_scroll: gpui::ScrollHandle,
+    /// Whether the outline lights and scrolls to the definition the caret is in.
+    pub outline_follow: bool,
+    /// Whether the outline sorts siblings by name rather than by source order.
+    pub outline_by_name: bool,
+    /// The folded outline nodes of the file in [`AppState::outline`], by name and line. Emptied
+    /// when the outline changes to another tab.
+    pub outline_folded: HashSet<(String, u32)>,
+    /// The outline list's scroll position.
+    pub outline_scroll: UniformListScrollHandle,
+    /// The definition, by index, the outline last scrolled to, so a manual scroll is not undone
+    /// every frame.
+    pub outline_scrolled: std::cell::Cell<Option<usize>>,
     /// The console's rows. Variable height once lines wrap, so it is a `gpui::list`.
     pub log_list: gpui::ListState,
     /// What `log_list` was last sized for — the first drawn row's sequence number, the row count,
@@ -1520,6 +1554,7 @@ mod catalog;
 mod chat;
 mod clipboard;
 mod clone;
+mod code_nav;
 mod editor;
 mod explorer;
 mod feedback;
@@ -1726,6 +1761,7 @@ pub fn install_key_bindings(cx: &mut App) {
         gpui::KeyBinding::new("cmd--", ZoomOut, Some("Workbench")),
         gpui::KeyBinding::new("cmd-shift-f", OpenSearch, Some("Workbench")),
         gpui::KeyBinding::new("cmd-shift-o", OpenOutline, Some("Workbench")),
+        gpui::KeyBinding::new("cmd-t", GoToSymbol, Some("Workbench")),
         // F1 opens help for whatever the window is showing. Bare, and the same key everywhere:
         // it is the one shortcut a reader tries without being told it exists.
         gpui::KeyBinding::new("f1", OpenHelp, Some("Workbench")),
@@ -1792,6 +1828,8 @@ pub fn install_key_bindings(cx: &mut App) {
     cx.bind_keys([
         gpui::KeyBinding::new("cmd-shift-f", OpenSearch, Some("Input")),
         gpui::KeyBinding::new("cmd-shift-o", OpenOutline, Some("Input")),
+        // ⌘T, go to symbol in project, from inside a buffer too.
+        gpui::KeyBinding::new("cmd-t", GoToSymbol, Some("Input")),
         // F1 means help with the caret in a field too, by the same device.
         gpui::KeyBinding::new("f1", OpenHelp, Some("Input")),
         // And ⇧F1 with the caret in a field too, by the same device.
@@ -1838,6 +1876,7 @@ pub fn install_key_bindings(cx: &mut App) {
     cx.bind_keys(crate::ui::mdview::blockedit::key_bindings());
     cx.bind_keys(crate::ui::archify::paint::key_bindings());
     cx.bind_keys(crate::ui::cells::keys::key_bindings());
+    cx.bind_keys(crate::ui::code_nav::key_bindings());
     gpui_terminal::install_key_bindings(cx);
 }
 

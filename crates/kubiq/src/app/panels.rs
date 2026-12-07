@@ -656,7 +656,7 @@ impl AppState {
     /// is revealed. Queued rather than done here, because [`Self::settle_panels`] drains the queue
     /// after the restore and after the regions it settled on have been forced back.
     fn sweep_furniture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mut sweep = vec![PanelKind::Search, PanelKind::Logs];
+        let mut sweep = vec![PanelKind::Search, PanelKind::References, PanelKind::Logs];
         if self.help.follow {
             // Only a panel that was on screen travels. Help the reader never opened, or closed,
             // is not brought up by a mode switch.

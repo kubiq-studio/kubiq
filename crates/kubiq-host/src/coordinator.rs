@@ -21,7 +21,7 @@ use kubiq_proto::conversation::{
 };
 use kubiq_proto::files::{FileError, FileVersion};
 use kubiq_proto::ids::{
-    AskId, KbSourceId, PaneId, ProjectId, SearchId, SessionId, SshProfileId, SuggestId, ToolId,
+    AskId, KbSourceId, NavId, PaneId, ProjectId, SearchId, SessionId, SshProfileId, SuggestId, ToolId,
 };
 use kubiq_proto::messages::{AgentPicks, CatalogueModel, Message, Secret, TaskField, WorkspaceInfo};
 use kubiq_proto::notifications::{Family, NotificationRequest};
@@ -112,6 +112,15 @@ enum McpSignInAsk {
         server: String,
         scope: Option<ProjectId>,
     },
+}
+
+/// One nav request still running or queued.
+struct ActiveNav {
+    /// The window that asked. Only it can cancel the request.
+    client: ClientId,
+    /// A `ProjectSymbols` request, which the same window's next one supersedes.
+    symbols: bool,
+    cancel: Arc<AtomicBool>,
 }
 
 /// What one finished runner scan hands back to the coordinator's thread.
@@ -335,6 +344,12 @@ struct Coordinator {
     search: Search,
     /// The full-text index, one open per project that keeps one.
     index: crate::index::Index,
+    /// The threads that answer the nav family: definitions, references, symbol lists.
+    nav: crate::nav::Nav,
+    /// Every nav request still running, so `CancelNav` can stop it. The flag is the search
+    /// family's: a cancel request, and "this request is over" once the worker sets it.
+    /// [`Self::reap_navs`] drops entries where it is already set, every turn of the run loop.
+    active_navs: HashMap<NavId, ActiveNav>,
     /// The thread that asks a provider how much of an account's plan is left. A probe is a
     /// blocking HTTPS call to an endpoint that rate-limits, so it never happens on this thread.
     quota: crate::quota::Quota,
@@ -425,6 +440,12 @@ struct Coordinator {
     workspace_asks: (
         flume::Sender<crate::mcp::WorkspaceAsk>,
         flume::Receiver<crate::mcp::WorkspaceAsk>,
+    ),
+    /// The agents' code navigation tools (`kubiq-nav`): the MCP listener's asks for a root's
+    /// [`crate::nav::Scope`], drained by [`Self::collect_code_asks`] every turn of the run loop.
+    code_asks: (
+        flume::Sender<crate::mcp::CodeAsk>,
+        flume::Receiver<crate::mcp::CodeAsk>,
     ),
     panes: HashMap<PaneId, Pty>,
     /// Which window owns which pane, recorded when the pane is spawned. This is the whole routing
@@ -1147,6 +1168,8 @@ impl Coordinator {
         );
         // The agents' workspace tools reach the run loop through this channel (D252).
         let workspace_asks = flume::unbounded();
+        // The agents' code navigation tools reach the run loop through this one.
+        let code_asks = flume::unbounded();
         let mcp = crate::mcp::start(
             mcp_agents.clone(),
             host.voice(),
@@ -1187,6 +1210,7 @@ impl Coordinator {
                 crate::mcp::runbook_reach(runbooks.clone()),
                 crate::mcp::notebook_reach(notebooks.clone()),
                 crate::mcp::workspaces_reach(workspace_asks.0.clone(), host.voice()),
+                crate::mcp::code_reach(code_asks.0.clone(), host.voice()),
             ],
         )
         .inspect_err(|error| {
@@ -1437,6 +1461,8 @@ impl Coordinator {
             updates,
             search: Search::start(),
             index: crate::index::Index::start(),
+            nav: crate::nav::Nav::start(),
+            active_navs: HashMap::new(),
             active_searches: HashMap::new(),
             assist,
             ai_providers,
@@ -1457,6 +1483,7 @@ impl Coordinator {
             removing: HashSet::new(),
             provisioning: HashMap::new(),
             workspace_asks,
+            code_asks,
             panes: HashMap::new(),
             owners: HashMap::new(),
             pane_addresses: HashMap::new(),
@@ -1564,6 +1591,8 @@ impl Coordinator {
             self.collect_scans();
             self.collect_workspaces();
             self.collect_workspace_asks();
+            self.collect_code_asks();
+            self.reap_navs();
             self.sync_tasks_due();
             self.remember_sessions();
             self.name_conversations();
@@ -1804,6 +1833,13 @@ impl Coordinator {
         self.browser_commands.client_gone(client);
         // And no remote call it was relaying will be answered either.
         self.remote_calls.client_gone(client);
+        // Its nav requests stop: nobody is left to read the answer.
+        self.active_navs.retain(|_, nav| {
+            if nav.client == client {
+                nav.cancel.store(true, Ordering::Relaxed);
+            }
+            nav.client != client
+        });
     }
 
     /// A project has moved to another window: everything running in it is now that window's.
@@ -4678,6 +4714,66 @@ impl Coordinator {
                     cancel.store(true, Ordering::Relaxed);
                     tracing::info!(search = %search_id, project = %project_id, "search cancelled");
                 }
+            }
+
+            // ── the nav family ──────────────────────────────────────
+            // Resolved here, answered on the nav threads. A request for a project the catalogue
+            // does not hold is answered empty at once.
+            Message::FindDefinition {
+                pane_id,
+                nav_id,
+                project_id,
+                path,
+                name,
+                kind_hint,
+                receiver,
+                qualifier,
+            } => {
+                let request = crate::nav::Request::Definition {
+                    path,
+                    name,
+                    kind_hint,
+                    receiver,
+                    qualifier,
+                };
+                self.nav_job(client, pane_id, nav_id, project_id, request);
+            }
+            Message::FindReferences {
+                pane_id,
+                nav_id,
+                project_id,
+                name,
+                text_matches,
+            } => {
+                let request = crate::nav::Request::References { name, text_matches };
+                self.nav_job(client, pane_id, nav_id, project_id, request);
+            }
+            Message::ProjectSymbols {
+                pane_id,
+                nav_id,
+                project_id,
+                query,
+            } => {
+                let request = crate::nav::Request::Symbols { query };
+                self.nav_job(client, pane_id, nav_id, project_id, request);
+            }
+            // Only the window that started a request can stop it. `project_id` routed the cancel
+            // here; the id alone names the request.
+            Message::CancelNav {
+                pane_id: _,
+                nav_id,
+                project_id: _,
+            } => {
+                if self
+                    .active_navs
+                    .get(&nav_id)
+                    .is_some_and(|nav| nav.client == client)
+                    && let Some(nav) = self.active_navs.remove(&nav_id)
+                {
+                    nav.cancel.store(true, Ordering::Relaxed);
+                }
+                self.active_navs
+                    .retain(|_, nav| !nav.cancel.load(Ordering::Relaxed));
             }
 
             // ── the browser family ──────────────────────────────────
@@ -8891,12 +8987,14 @@ impl Coordinator {
         // has open is work nobody asked for. A second open finds it already there, and a level of
         // `none` builds nothing — the watch below still runs, because what a level decides is
         // what is kept and not what is noticed.
-        if self.index_level(project_id).keeps_text() {
+        let level = self.index_level(project_id);
+        if level.keeps_text() {
             self.index.submit(crate::index::Job::Build {
                 project_id,
                 root: root.clone(),
                 home: self.projects.index_dir(project_id),
                 excludes: excludes.clone(),
+                symbols: level.keeps_symbols(),
             });
         }
 
@@ -8953,6 +9051,7 @@ impl Coordinator {
             root: PathBuf::from(&record.path),
             home: self.projects.index_dir(project_id),
             excludes,
+            symbols: level.keeps_symbols(),
         });
     }
 
@@ -9267,6 +9366,97 @@ impl Coordinator {
             cancel,
             reply_to: self.host.mailbox(To::Client(client)),
         });
+    }
+
+    /// What a nav request about `project_id` reads: its folder, the application-wide excludes
+    /// merged with its own, and its index and symbol table when it keeps them. `None` for a
+    /// project the catalogue does not hold. The window's requests and the agents' `kubiq-nav`
+    /// calls both resolve it here.
+    fn nav_scope(&self, project_id: ProjectId) -> Option<crate::nav::Scope> {
+        let record = self.projects.record(project_id)?;
+        // From memory: the settings file is not read and parsed per request.
+        let mut excludes = self.settings.host_shared().search_excludes.clone();
+        excludes.extend(record.search_excludes.iter().cloned());
+        Some(crate::nav::Scope {
+            root: PathBuf::from(&record.path),
+            excludes,
+            index: self.index.reader(project_id),
+            table: self.index.symbols(project_id),
+        })
+    }
+
+    /// Drop the nav requests that are over. The worker sets the flag when it finishes, so this
+    /// runs every turn of the run loop and an entry goes away at the next turn after its answer.
+    fn reap_navs(&mut self) {
+        self.active_navs
+            .retain(|_, nav| !nav.cancel.load(Ordering::Relaxed));
+    }
+
+    /// Answer the agents' `kubiq-nav` calls the MCP listener left: each gets its root's
+    /// [`crate::nav::Scope`] and runs the lookup on its own thread.
+    fn collect_code_asks(&mut self) {
+        while let Ok(ask) = self.code_asks.1.try_recv() {
+            let owner = self.projects.project_of(ask.project);
+            let root = self
+                .projects
+                .root_holding(owner, std::path::Path::new(&ask.cwd));
+            let scope = match self.projects.owner_record(root) {
+                None => Err("this agent's project is not in the catalogue".to_string()),
+                Some(record) if record.runs_on.is_some() => Err(
+                    "this project is served by a drone: code navigation reads only local folders"
+                        .to_string(),
+                ),
+                Some(_) => self
+                    .nav_scope(root)
+                    .ok_or_else(|| "this agent's project is not in the catalogue".to_string()),
+            };
+            let _ = ask.answer.send(scope);
+        }
+    }
+
+    /// Hand one nav request to its thread, with the project's index and symbol table when it keeps
+    /// them. The reply goes to the window that asked.
+    fn nav_job(
+        &mut self,
+        client: ClientId,
+        pane_id: PaneId,
+        nav_id: NavId,
+        project_id: ProjectId,
+        request: crate::nav::Request,
+    ) {
+        let symbols = matches!(request, crate::nav::Request::Symbols { .. });
+        // A symbol list is typed into: each keystroke supersedes the list the same window asked
+        // for before, so a queue of stale lists never runs ahead of the one the user is reading.
+        // The worker drops a cancelled job it has not started.
+        self.active_navs.retain(|_, nav| {
+            if symbols && nav.symbols && nav.client == client {
+                nav.cancel.store(true, Ordering::Relaxed);
+            }
+            !nav.cancel.load(Ordering::Relaxed)
+        });
+        let Some(scope) = self.nav_scope(project_id) else {
+            self.host.send(
+                To::Client(client),
+                crate::nav::empty_answer(pane_id, nav_id, &request),
+            );
+            return;
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.active_navs.insert(
+            nav_id,
+            ActiveNav {
+                client,
+                symbols,
+                cancel: cancel.clone(),
+            },
+        );
+        self.nav.submit(scope.job(
+            pane_id,
+            nav_id,
+            cancel,
+            self.host.mailbox(To::Client(client)),
+            request,
+        ));
     }
 
     // One argument per field of `Message::SpawnWorkspace` plus `client`, the same shape

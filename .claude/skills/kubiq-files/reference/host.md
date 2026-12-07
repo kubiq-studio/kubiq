@@ -159,6 +159,12 @@ Trigrams are computed over `chars`, not bytes, or a split multi-byte character s
 positions or frequencies, so there is no score to rank by, and sorting by path makes truncation
 deterministic. `indexable(path, len)` is the size + NUL gate.
 
+`admit.rs`: a `Job::Changed` path passes the build walk's own rules (hidden entries, nested
+`.gitignore`/`.ignore`, nested repositories) before it enters either half — the watcher checks only
+the root `.gitignore` and the excludes. A changed directory is walked again; a gone one drops every
+table entry under it. A build sorts what it walked by path before `FILES` cuts it, so the text
+index and the symbol table hold the same files.
+
 `ceiling.rs`:
 
 | Constant | Value | Means |
@@ -200,8 +206,10 @@ and has nothing to forward. One extra send per flush, downstream of the debounce
 
 ## The coordinator's part
 
-`crates/kubiq-host/src/coordinator.rs` holds `files`, `search`, `index`, `watchers`, and
-`active_searches: HashMap<ProjectId, (SearchId, Arc<AtomicBool>)>`.
+`crates/kubiq-host/src/coordinator.rs` holds `files`, `search`, `index`, `nav`, `watchers`,
+`active_searches: HashMap<ProjectId, (SearchId, Arc<AtomicBool>)>` and
+`active_navs: HashMap<NavId, Arc<AtomicBool>>`. `nav_job` hands the nav worker the project's
+`index.reader` and `index.symbols` handles, either of which may be `None`.
 
 - `watch_project(client, project_id)` — a window shows one project at a time and there is no
   `CloseProject`, so opening the next one is the only signal the previous watch is unwanted:
@@ -301,7 +309,8 @@ half-open), `SearchError::{Root, BadQuery, Walk, BadFilter}`.
   for `ignore`'s `Override`, so a leaf like `.gitkeep` matches wherever it sits.
 - `search_fallbacks` — default `["ag", "grep"]`.
 - `index_level` — `IndexLevel::{None, Light, Full}`, `Light` when unset; `keeps_text()` is
-  `Light | Full`, `keeps_symbols()` is `Full` and nothing acts on it yet (`G156`).
+  `Light | Full`, `keeps_symbols()` is `Full` and sets `index::Job::Build { symbols }`, which keeps
+  the symbol table (`index/symbols.rs`).
 
 `ProjectRecord::index: Option<IndexLevel>` is an override; `UpdateProject` carries
 `IndexChange::{Inherit, Set(level)}` because serde reads an absent field and an explicit `null`

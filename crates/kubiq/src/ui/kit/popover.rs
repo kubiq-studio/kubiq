@@ -11,8 +11,8 @@
 //! the same toggle discipline the menus follow.
 
 use gpui::{
-    AnyElement, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement as _,
-    Pixels, Styled as _, anchored, deferred, div, px,
+    AnyElement, Div, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement as _,
+    Pixels, Point, Stateful, Styled as _, anchored, deferred, div, px,
 };
 
 use crate::theme;
@@ -35,6 +35,49 @@ pub fn popover(
     on_dismiss: Option<Action>,
     children: impl IntoIterator<Item = AnyElement>,
 ) -> AnyElement {
+    deferred(
+        anchored()
+            .anchor(MENU_ANCHOR_UP)
+            .snap_to_window_with_margin(px(8.))
+            .child(panel(id, min_width, debug, on_dismiss, children)),
+    )
+    .priority(MENU_LAYER)
+    .into_any_element()
+}
+
+/// The same panel, hung below a point in window coordinates rather than above its trigger. For a
+/// panel asked for at a spot inside a surface, such as a word in a buffer. `max_width` keeps it
+/// inside that surface's width, and a row wider than that is cut. The window edges move it back
+/// on screen.
+pub fn popover_at(
+    at: Point<Pixels>,
+    id: ElementId,
+    min_width: Pixels,
+    max_width: Pixels,
+    on_dismiss: Option<Action>,
+    children: impl IntoIterator<Item = AnyElement>,
+) -> AnyElement {
+    deferred(
+        anchored()
+            .position(at)
+            .snap_to_window_with_margin(px(8.))
+            .child(
+                panel(id, min_width, None, on_dismiss, children)
+                    .max_w(max_width)
+                    .overflow_hidden(),
+            ),
+    )
+    .priority(MENU_LAYER)
+    .into_any_element()
+}
+
+fn panel(
+    id: ElementId,
+    min_width: Pixels,
+    debug: Option<&'static str>,
+    on_dismiss: Option<Action>,
+    children: impl IntoIterator<Item = AnyElement>,
+) -> Stateful<Div> {
     let mut panel = div()
         .id(id)
         .min_w(min_width)
@@ -58,12 +101,5 @@ pub fn popover(
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down_out(move |_, window, cx| dismiss(window, cx));
     }
-    deferred(
-        anchored()
-            .anchor(MENU_ANCHOR_UP)
-            .snap_to_window_with_margin(px(8.))
-            .child(panel.children(children)),
-    )
-    .priority(MENU_LAYER)
-    .into_any_element()
+    panel.children(children)
 }

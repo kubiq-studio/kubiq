@@ -50,6 +50,7 @@ pub mod overlay;
 pub mod plan;
 pub mod policy;
 pub mod prefs;
+pub mod references;
 pub mod remote;
 pub mod remote_hosts;
 pub mod run_picker;

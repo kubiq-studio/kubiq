@@ -195,9 +195,11 @@ about disk.
 
 ## Where the design is ahead of the code
 
-- **The symbol half of the index is not built.** `IndexLevel::Full` is selectable and behaves
-  exactly like `Light`; there is no `ProjectSymbols` message and no tree-sitter in
-  `crates/kubiq-host/`. Nothing on screen says so — `G156`. Do not write as if symbols exist.
+- **The symbol half of the index has no interface surface.** At `IndexLevel::Full` the index
+  thread keeps `index::symbols::Table`, and `crates/kubiq-host/src/nav/` answers the nav family
+  from it (or, below `full`, from a whole-word search and a parse of the files it names). No
+  window sends a nav message yet: Ctrl+click, the References panel and the symbol picker are the
+  interface half of phase 3 of `_docs/inbox/code-navigation-proposal.md`.
   The buffer's own outline (`crates/kubiq/src/ui/outline.rs`) is a separate thing that does exist
   and needs no host, no index and no project.
 - **A project's index is rebuilt whole on every open** — `G154`.

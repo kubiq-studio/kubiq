@@ -12,7 +12,9 @@ use kubiq_proto::ids::{ProjectId, TaskId};
 use kubiq_proto::repos::parse_repo_url;
 use kubiq_proto::work::AgentId;
 
-use crate::state::nav::{Bookmark, Destination, View};
+use kubiq_proto::nav::NavTarget;
+
+use crate::state::nav::{Bookmark, Destination, Locus, View};
 
 /// How many rows one group offers. Enough to recognise the one you meant, short enough that the
 /// list is read rather than scrolled.
@@ -41,6 +43,8 @@ pub enum Group {
     File,
     Task,
     Agent,
+    /// A definition in the project, for a query that starts with `#` (`ProjectSymbols`).
+    Symbol,
 }
 
 impl Group {
@@ -56,6 +60,7 @@ impl Group {
             Group::File => "Files",
             Group::Task => "Tasks",
             Group::Agent => "Agents",
+            Group::Symbol => "Symbols",
         }
     }
 }
@@ -106,6 +111,8 @@ pub struct NavigatorState {
 pub fn rows(
     query: &str,
     project: ProjectId,
+    // The project's definitions the host listed for a `#` query, best first.
+    symbols: &[NavTarget],
     recents: &[Destination],
     bookmarks: &[Bookmark],
     // Name, path, and whether it is a folder — the explorer's rows, already filtered by it.
@@ -116,6 +123,14 @@ pub fn rows(
     name_of: &dyn Fn(ProjectId) -> Option<String>,
 ) -> Vec<NavRow> {
     let query = query.trim();
+    // `#` is "go to symbol in project": the list is the host's answer and nothing else.
+    if query.starts_with('#') {
+        return symbols
+            .iter()
+            .take(SYMBOLS_MAX)
+            .map(|symbol| symbol_row(project, symbol))
+            .collect();
+    }
     let browser_row = crate::state::browser::nav_target(query).map(|target| NavRow {
         group: Group::Browser,
         label: "Open in internal browser".to_string(),
@@ -268,6 +283,33 @@ pub fn rows(
     );
 
     out
+}
+
+/// How many symbols a `#` query lists. The host sends at most 200, best first.
+const SYMBOLS_MAX: usize = 50;
+
+/// One project symbol: its kind sigil, name and container, and the place it is defined.
+fn symbol_row(project: ProjectId, symbol: &NavTarget) -> NavRow {
+    let sigil = crate::state::references::sigil(symbol.kind);
+    let label = match &symbol.container {
+        Some(container) => format!("{sigil}  {}  ({container})", symbol.name),
+        None => format!("{sigil}  {}", symbol.name),
+    };
+    NavRow {
+        group: Group::Symbol,
+        label,
+        detail: format!("{}:{}", symbol.path, symbol.line),
+        dest: Some(Destination {
+            project,
+            // An unprefixed tab key *is* the path, which is what a plain file opens under.
+            view: View::Ide {
+                key: symbol.path.clone(),
+            },
+            locus: Some(Locus::Line { line: symbol.line }),
+        }),
+        adrift: false,
+        action: None,
+    }
 }
 
 /// Keep a group's first [`GROUP_MAX`] matches, and stop there.

@@ -6345,6 +6345,63 @@ covered (`G505`).
 worktrees fail. A run can still delete objects or rewrite another branch's ref, which is data loss
 and not code execution.
 
+### D256 — Code navigation is tree-sitter only
+
+Go to definition, find references and the symbol list answer from each grammar's tags and scope
+queries, through `crates/kubiq-code`. No language server runs. Cross-file definitions match by
+name, narrowed by a receiver type read from the syntax and ranked by proximity
+(`crates/kubiq-host/src/nav/lookup.rs`).
+
+**Why:** no install, every grammar Kubiq highlights, a remote host with no toolchain, and code that
+does not build all work the same way.
+
+**Cost:** a call on a receiver whose type the syntax does not show matches every definition with
+the name. Overloads, trait dispatch, macros and dependency symbols resolve partially or not at all
+(`G507`).
+
+### D257 — Code navigation is its own wire family
+
+`FindDefinition`, `FindReferences`, `ProjectSymbols` and their replies form the nav family, with a
+`NavId` per request and no supersede. They do not ride the search family.
+
+**Why:** the search family keeps one live search per project. A Ctrl+click on that family would
+cancel the search the user is reading.
+
+**Cost:** a second worker and a second set of messages beside a search that reads the same files
+the same way. `crates/kubiq-host/src/nav/files.rs` reuses the search's walk and filter rather than
+its messages.
+
+### D258 — The navigation gestures are the editor's, and the host is asked only at a gesture
+
+`secondary`+click and `F12` go to definition. `secondary`+`shift`+click and `shift-F12` find
+occurrences. The buffer answers first (tier 1). A name it does not define is asked of the host:
+the definition provider answers a `kubiq:nav/project` location over any identifier, so the
+component underlines it, and the `show_document` hook sends `FindDefinition` only when the click or
+the key comes. One candidate is a jump, several are a popover, none is a popover that says so.
+Occurrences open a popover of 20 that streams, and its footer hands the whole list to the
+References panel. `cmd-t` is go to symbol in project, through the navigator on `#`
+(`crates/kubiq/src/app/code_nav.rs`).
+
+**Why:** the component calls the provider on every pointer move with `secondary` held. A request on
+each move is a host round trip for nothing. An underline for every identifier costs no request and
+says only that a click is worth trying.
+
+**Cost:** an underlined name can answer with no definition. The popover then says so instead of
+jumping. A name the buffer defines never reaches the project, so a local definition hides one with
+the same name in another file.
+
+### D259 — One leaf crate owns symbol extraction
+
+`crates/kubiq-code` is the only place that turns text into symbols. The interface calls it for the
+Outline and in-file navigation, and the host calls it for the symbol table and for classifying a
+references search.
+
+**Why:** the Outline and the project table never disagree about what a definition is.
+
+**Cost:** the host compiles the tree-sitter grammars too, behind its `index` feature. The grammar
+versions must match the interface's, or each grammar compiles twice and fails at runtime with a
+`LanguageError`.
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

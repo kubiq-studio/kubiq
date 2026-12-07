@@ -39,7 +39,7 @@ use crate::db::{
 use crate::help::HelpCatalog;
 use crate::ids::{
     AiProviderId, AnnotationId, AskId, BlockId, BrowserReqId, CloneId, CommentId, ConnectId, ConnectionId, DbConnId,
-    DbExportId, DbProbeId, DbQueryId, DbSessionId, KbSourceId, McpSignInId, NotificationId, OauthAppId, PaneId, ProjectId, RepoQueryId, SearchId, SessionId, SpawnId,
+    DbExportId, DbProbeId, DbQueryId, DbSessionId, KbSourceId, McpSignInId, NavId, NotificationId, OauthAppId, PaneId, ProjectId, RepoQueryId, SearchId, SessionId, SpawnId,
     RemoteCallId, SshProfileId, StepId, SuggestId, TaskId, TaskSrcQueryId, ToolId,
 };
 use crate::kb::{KbSource, KbSourceState, KbSourceStatus};
@@ -63,6 +63,7 @@ use crate::projects::{
 use crate::quota::{QuotaSnapshot, QuotaSource};
 use crate::remote_tools::{RemoteOp, RemoteOutput};
 use crate::repos::{CloneError, CloneRequest, CloneStage, RemoteRepo, RepoSource};
+use crate::nav::{KindHint, NavHit, NavTarget};
 use crate::search::{self, Batch, Query, Source};
 use crate::settings::{DroneModeState, SettingsLayer};
 use crate::stats::HostStats;
@@ -3734,6 +3735,89 @@ pub enum Message {
         error: search::SearchError,
     },
 
+    // ── Nav family: UI → host ───────────────────────────────────────
+    // Code navigation across a project (tier 2). Not the search family: its one-live-search per
+    // project would let an editor gesture cancel the search the user is reading. `pane_id` is the
+    // file panel that asked; the interface mints `nav_id` and discards every reply naming a
+    // request it no longer holds. An unknown project answers empty, never an error.
+    /// Find where `name` is defined, answered with one [`Message::DefinitionsFound`]. `path` is
+    /// the project-relative file the gesture is in. `receiver` is the declared type of the value
+    /// the name is called on, or the enclosing type for `self`/`this`; `qualifier` is the `Foo`
+    /// of `Foo.bar`, `Foo::bar` or `Foo->bar`. Both narrow the candidates to members of that type
+    /// and its supertypes, when any exist.
+    FindDefinition {
+        pane_id: PaneId,
+        nav_id: NavId,
+        project_id: ProjectId,
+        path: String,
+        name: String,
+        kind_hint: KindHint,
+        receiver: Option<String>,
+        qualifier: Option<String>,
+    },
+    /// Find every whole-word, case-sensitive occurrence of `name`, streamed as
+    /// [`Message::ReferencesBatch`] and closed by one [`Message::ReferencesFinished`]. Occurrences
+    /// in comments, strings and files with no grammar are sent only with `text_matches`.
+    FindReferences {
+        pane_id: PaneId,
+        nav_id: NavId,
+        project_id: ProjectId,
+        name: String,
+        text_matches: bool,
+    },
+    /// Stop a running navigation request. A `ReferencesFinished` still closes a references search.
+    /// `project_id` is the project the request named, so the cancel reaches the host serving it.
+    /// The host stops a request only for the window that started it.
+    CancelNav {
+        pane_id: PaneId,
+        nav_id: NavId,
+        project_id: ProjectId,
+    },
+    /// List the project's definitions whose name matches `query`, answered with one
+    /// [`Message::SymbolsListed`]. Exact, then prefix, then substring, then subsequence matches.
+    ProjectSymbols {
+        pane_id: PaneId,
+        nav_id: NavId,
+        project_id: ProjectId,
+        query: String,
+    },
+
+    // ── Nav family: host → UI ───────────────────────────────────────
+    /// The definitions a [`Message::FindDefinition`] found, best first, at most 50. Empty when
+    /// there is none. `partial` is true when a ceiling left files of the project unread — more
+    /// files name it than one lookup parses, or the index holds only part of the project — so a
+    /// definition may be missing.
+    DefinitionsFound {
+        pane_id: PaneId,
+        nav_id: NavId,
+        candidates: Vec<NavTarget>,
+        #[serde(default)]
+        partial: bool,
+    },
+    /// A bounded batch of occurrences, in file order inside one file.
+    ReferencesBatch {
+        pane_id: PaneId,
+        nav_id: NavId,
+        hits: Vec<NavHit>,
+    },
+    /// The references search is done. `truncated` is true when an occurrence was left out: past
+    /// the ceiling for the search or for one file, or in a file a candidate ceiling skipped.
+    ReferencesFinished {
+        pane_id: PaneId,
+        nav_id: NavId,
+        truncated: bool,
+    },
+    /// The definitions a [`Message::ProjectSymbols`] matched, best first, at most 200. `partial`
+    /// is true when a ceiling left files of the project unread, as in
+    /// [`Message::DefinitionsFound`]. The 200 cut itself does not set it.
+    SymbolsListed {
+        pane_id: PaneId,
+        nav_id: NavId,
+        symbols: Vec<NavTarget>,
+        #[serde(default)]
+        partial: bool,
+    },
+
     // ── Assist family: UI → host ────────────────────────────────────
     /// Ask whether assistance can run here at all, answered with [`Message::Assist`]. A window
     /// asks as it opens a control that would use it, because whether a model is there is a fact
@@ -4300,6 +4384,10 @@ impl Message {
             | Message::SearchProgress { project_id, .. }
             | Message::SearchFinished { project_id, .. }
             | Message::SearchError { project_id, .. }
+            | Message::FindDefinition { project_id, .. }
+            | Message::FindReferences { project_id, .. }
+            | Message::ProjectSymbols { project_id, .. }
+            | Message::CancelNav { project_id, .. }
             | Message::UntrustedProjectSettings { project_id, .. }
             | Message::TrustProjectItems { project_id, .. } => Some(*project_id),
             // The annotation family names a document rather than a project, and the project is

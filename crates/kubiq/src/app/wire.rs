@@ -597,6 +597,10 @@ impl AppState {
         let Some(message) = self.receive_search(host, message, cx) else {
             return;
         };
+        // The nav family's replies are `app/code_nav.rs`'s.
+        let Some(message) = self.receive_nav(message, cx) else {
+            return;
+        };
         let Some(message) = self.receive_assist(host, message, cx) else {
             return;
         };

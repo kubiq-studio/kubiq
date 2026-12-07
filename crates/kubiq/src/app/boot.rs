@@ -170,6 +170,10 @@ impl AppState {
 
         let search_query =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search in project\u{2026}"));
+        let references_filter =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filter by path\u{2026}"));
+        let outline_filter =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filter definitions\u{2026}"));
 
         // Seeded from the host's answer rather than here — see `sync_settings_fields`.
         let search_excludes_input = cx.new(|cx| {
@@ -856,6 +860,28 @@ impl AppState {
 
         subscriptions.push(cx.subscribe_in(
             &git_branch_query,
+            window,
+            |_this, _input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        ));
+
+        subscriptions.push(cx.subscribe_in(
+            &references_filter,
+            window,
+            |this, input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = input.read(cx).value().to_string();
+                    this.references.set_path_filter(&text);
+                    cx.notify();
+                }
+            },
+        ));
+
+        subscriptions.push(cx.subscribe_in(
+            &outline_filter,
             window,
             |_this, _input, event: &InputEvent, _window, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -1921,6 +1947,12 @@ impl AppState {
             pending_focus: None,
             pending_editor_focus: None,
             pending_goto: None,
+            code_nav: None,
+            nav_pending: None,
+            references: Default::default(),
+            symbols: Default::default(),
+            outline_menu: None,
+            nav_pane: PaneId::generate(),
             dock,
             panels,
             tab_names: HashMap::new(),
@@ -2143,6 +2175,14 @@ impl AppState {
             outline: Vec::new(),
             outline_key: String::new(),
             outline_gen: 0,
+            outline_filter,
+            references_filter,
+            references_scroll: gpui::ScrollHandle::new(),
+            outline_follow: true,
+            outline_by_name: false,
+            outline_folded: HashSet::new(),
+            outline_scroll: UniformListScrollHandle::new(),
+            outline_scrolled: std::cell::Cell::new(None),
             log_list: gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(400.)),
             log_list_key: std::cell::Cell::new((None, 0, false, 0)),
             log_search,

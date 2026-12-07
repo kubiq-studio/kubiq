@@ -172,6 +172,8 @@ impl AppState {
     pub fn activate_project(&mut self, project: ProjectId, cx: &mut Context<Self>) {
         let id = self.window_id;
         self.ensure_drone(project, cx);
+        // The navigation popover belongs to a tab of the project this window leaves.
+        self.drop_nav_off_project(Some(project));
         cx.global_mut::<WindowRegistry>().activate(id, project);
         self.send_record(Message::OpenedProject {
             project_id: project,
