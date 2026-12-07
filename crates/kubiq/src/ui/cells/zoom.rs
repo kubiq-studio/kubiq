@@ -128,7 +128,14 @@ pub fn overlay(window: &mut Window, cx: &mut Context<AppState>) -> Option<AnyEle
             .min_h(px(0.))
             .size_full()
             .font_family(theme::MONO_FONT)
-            .children(editor.as_ref().map(|e| Editor::new(e).into_any_element()))
+            // The editor fills the dialog and scrolls inside it: left to itself it is a few
+            // lines tall.
+            .children(editor.as_ref().map(|e| {
+                Editor::new(e)
+                    .h(gpui::relative(1.))
+                    .text_size(theme::font(Family::Content, Role::Body))
+                    .into_any_element()
+            }))
             .into_any_element(),
         Body::Image(image) => div()
             .flex_1()

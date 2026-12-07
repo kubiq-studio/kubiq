@@ -6,7 +6,7 @@ status: draft
 summary: The shared cell layer behind Jupyter notebooks (`.ipynb` on a native kernel) and runbooks (`*.runbook.md` cells run as fresh processes) — the `kubiq-cells` vocabulary, the host workers that own each open document, the message families, the always-served MCP servers and their run gates, binding an agent to a document and the doc queue that tells it, the cell viewers with their zoom dialog and Jupyter's keymap; then what each kind does differently.
 read_when: you are changing a notebook or a runbook — the document model, a kernel or a cell run, the run policy, an MCP tool, the bound agent, the cell viewer, its outputs, the zoom dialog or the cell keymap
 updated: 2026-12-07
-code_anchors: [crates/kubiq-cells/src/lib.rs, crates/kubiq-cells/src/process.rs, crates/kubiq/src/state/explorer/templates.rs, crates/kubiq/src/ui/cells/settings.rs, crates/kubiq-notebook/src/lib.rs, crates/kubiq-notebook/src/nbformat.rs, crates/kubiq-notebook/src/doc.rs, crates/kubiq-notebook/src/env.rs, crates/kubiq-notebook/src/wire.rs, crates/kubiq-proto/src/notebook.rs, crates/kubiq-host/src/notebook/mod.rs, crates/kubiq-host/src/notebook/kernel.rs, crates/kubiq-host/src/env_resolver.rs, crates/kubiq-host/src/cells.rs, crates/kubiq-host/src/mcp/notebook.rs, crates/kubiq-host/src/plan/queue.rs, crates/kubiq/src/ui/cells/mod.rs, crates/kubiq/src/ui/cells/zoom.rs, crates/kubiq/src/ui/cells/keys.rs, crates/kubiq/src/ui/notebook/mod.rs, crates/kubiq/src/state/notebook.rs, crates/kubiq-runbook/src/lib.rs, crates/kubiq-runbook/src/edit.rs, crates/kubiq-runbook/src/graph.rs, crates/kubiq-runbook/src/service.rs, crates/kubiq-runbook/src/shell.rs, crates/kubiq-runbook/src/structure.rs, crates/kubiq-runbook/src/evidence.rs, crates/kubiq-runbook/src/project.rs, crates/kubiq/src/app/runbook.rs, crates/kubiq-proto/src/runbook.rs, crates/kubiq-host/src/runbook.rs, crates/kubiq-host/src/mcp/runbook.rs, crates/kubiq/src/ui/runbook/mod.rs, crates/kubiq/src/state/runbook.rs]
+code_anchors: [crates/kubiq-cells/src/lib.rs, crates/kubiq-cells/src/process.rs, crates/kubiq/src/state/explorer/templates.rs, crates/kubiq/src/ui/cells/settings.rs, crates/kubiq-notebook/src/lib.rs, crates/kubiq-notebook/src/nbformat.rs, crates/kubiq-notebook/src/doc.rs, crates/kubiq-notebook/src/env.rs, crates/kubiq-notebook/src/wire.rs, crates/kubiq-proto/src/notebook.rs, crates/kubiq-host/src/notebook/mod.rs, crates/kubiq-host/src/notebook/kernel.rs, crates/kubiq-host/src/env_resolver.rs, crates/kubiq-host/src/cells.rs, crates/kubiq-host/src/mcp/notebook.rs, crates/kubiq-host/src/plan/queue.rs, crates/kubiq/src/ui/cells/mod.rs, crates/kubiq/src/ui/cells/zoom.rs, crates/kubiq/src/ui/cells/keys.rs, crates/kubiq/src/ui/notebook/mod.rs, crates/kubiq/src/state/notebook.rs, crates/kubiq-runbook/src/lib.rs, crates/kubiq-runbook/src/edit.rs, crates/kubiq-runbook/src/graph.rs, crates/kubiq-runbook/src/service.rs, crates/kubiq-runbook/src/shell.rs, crates/kubiq-runbook/src/structure.rs, crates/kubiq-runbook/src/guide.md, crates/kubiq-runbook/src/evidence.rs, crates/kubiq-runbook/src/project.rs, crates/kubiq/src/app/runbook.rs, crates/kubiq-proto/src/runbook.rs, crates/kubiq-host/src/runbook.rs, crates/kubiq-host/src/mcp/runbook.rs, crates/kubiq/src/ui/runbook/mod.rs, crates/kubiq/src/state/runbook.rs]
 depends_on: [feat-workbench-ide, tech-transport, tech-architecture]
 ---
 
@@ -344,6 +344,12 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
   if every command's hash — target included — is still the one the agent asked about
   (`service::gate_approvals`), otherwise nothing runs and the request stays pending with a note;
   *Deny* resolves it as skipped by a person. Either way the agent hears it through its doc queue.
+- **The format guide.** `runbook_guide` gives an agent the whole format as markdown, or one
+  section of it (`topic`). Its one source is the guide file in `kubiq-runbook/src` (in the code
+  anchors above), compiled in as
+  `kubiq_runbook::GUIDE`. The server's description and `write_runbook` tell the agent to read it
+  before it writes. A test parses the guide's example and requires it to lint clean, and keeps
+  the guide at 250 lines or fewer. A change to the format changes the guide in the same commit.
 - **Agent edits by id.** `move_cell`, `delete_cell` and `rename_cell` are tools of
   `kubiq-runbook` (`mcp/runbook.rs`). A move or a delete applies `structure` to the saved text and
   writes it as `write_runbook` does. Each takes an optional `rev`, the revision the agent read: a
@@ -383,7 +389,8 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
   script), a toolbar (Edit, Run, Stop, Skip, Override, Pass/Fail with a note, Accept readonly,
   the shell, `⋯`), an agent's request bar, the live tail, and each output block as a box like a
   chat tool call: a header line (chevron, cell, facts, *Open the full output* — the retained log
-  up to 2 MB in the zoom dialog — and *Delete this run*) and the excerpt under it. A prelude cell
+  up to 2 MB in the zoom dialog, its raw lines numbered by the dialog's own gutter, the editor
+  filling the dialog — and *Delete this run*) and the excerpt under it. A prelude cell
   shows a *prelude* chip instead of a state, and has no Run, Stop or Skip; the run keys skip it.
   A cell's chevron collapses it to its header line, hiding its command and its runs; the
   header's *Collapse all* / *Expand all* does every code cell. A cell's latest run is open, an

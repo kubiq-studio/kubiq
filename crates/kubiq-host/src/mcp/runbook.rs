@@ -64,6 +64,11 @@ pub fn call(
     args: &Value,
     facts: &AgentFacts,
 ) -> Result<Value, String> {
+    // The format reference names no runbook: a string result is its markdown, as is.
+    if tool == "runbook_guide" {
+        let topic = args.get("topic").and_then(Value::as_str);
+        return Ok(Value::String(kubiq_runbook::guide(topic)));
+    }
     let project_id: ProjectId = facts
         .project
         .id
@@ -216,7 +221,7 @@ pub fn call(
             Ok(json!({"attempts": snap.attempts}))
         }
         other => Err(format!(
-            "unknown tool {other}; tools: read_runbook, write_runbook, move_cell, delete_cell, rename_cell, ready_steps, runbook_changes, read_output, request_run, request_check, list_runs"
+            "unknown tool {other}; tools: runbook_guide, read_runbook, write_runbook, move_cell, delete_cell, rename_cell, ready_steps, runbook_changes, read_output, request_run, request_check, list_runs"
         )),
     }
 }

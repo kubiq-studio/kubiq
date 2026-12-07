@@ -256,7 +256,9 @@ impl AppState {
                         if slice.capped {
                             facts.push_str(" · showing the first 2 MB");
                         }
-                        zoom = Some((format!("#{cell} — output"), facts, slice.text));
+                        // The zoom's editor numbers the lines: the log's own `n | ` goes.
+                        let text = kubiq_runbook::excerpt::unnumbered(&slice.text);
+                        zoom = Some((format!("#{cell} — output"), facts, text));
                     }
                     (None, Some(error)) => tab.notice = Some((error, true)),
                     _ => {}

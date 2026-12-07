@@ -311,3 +311,39 @@ fn the_decor_draws_in_the_margins_without_moving_a_row(cx: &mut TestAppContext) 
         ]
     );
 }
+
+/// A click on a link in the prose tells the host where it goes.
+#[gpui::test]
+fn a_click_on_a_link_emits_it(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        kubiq::theme::set_mode(kubiq::app::boot_theme(), cx);
+    });
+    // A link long enough to cover the middle of its row.
+    let source = format!("[{}](other.md#top)\n\nSee **the** [guide](g.md) and `x` [two](t.md) here.\n", "link ".repeat(80));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let buffer = cx.new(|cx| EditorState::new(window, cx).default_value(source));
+        MdView::new(buffer, MdViewConfig::default(), cx)
+    });
+    let events: Rc<RefCell<Vec<MdViewEvent>>> = Rc::default();
+    let sink = events.clone();
+    let _subscription = cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &MdViewEvent, _| {
+            sink.borrow_mut().push(event.clone())
+        })
+    });
+    cx.run_until_parked();
+    let row = view
+        .read_with(cx, |view, _| view.list().bounds_for_item(0))
+        .expect("the row draws");
+    // The last row carries the page's tail padding under its text: aim at the second line.
+    let at = gpui::point(row.center().x, row.origin.y + gpui::px(40.));
+    cx.simulate_click(at, gpui::Modifiers::none());
+    assert!(
+        events
+            .borrow()
+            .contains(&MdViewEvent::LinkClicked("other.md#top".into())),
+        "{:?}",
+        events.borrow()
+    );
+}

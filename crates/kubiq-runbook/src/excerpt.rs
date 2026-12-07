@@ -141,6 +141,21 @@ pub fn count(n: u64) -> String {
     out
 }
 
+/// `text` without the `n | ` line numbers an excerpt or a read output carries, for a viewer that
+/// numbers lines itself. A line without one (an elision note) is kept as it is.
+pub fn unnumbered(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let lead = line.len() - line.trim_start_matches(' ').len();
+        let digits = line[lead..].chars().take_while(char::is_ascii_digit).count();
+        match line[lead + digits..].strip_prefix(" | ") {
+            Some(rest) if digits > 0 => out.push_str(rest),
+            _ => out.push_str(line),
+        }
+    }
+    out
+}
+
 fn render(head: &[(u64, String)], tail: &[(u64, String)], lines: u64, bytes: u64) -> String {
     let width = lines.max(1).to_string().len();
     let numbered = |(n, t): &(u64, String)| format!("{n:>width$} | {t}\n");
@@ -198,6 +213,13 @@ fn render(head: &[(u64, String)], tail: &[(u64, String)], lines: u64, bytes: u64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unnumbered_drops_the_line_numbers_only() {
+        let text = " 9 | a | b\n10 | \n… 3 lines elided\n";
+        assert_eq!(unnumbered(text), "a | b\n\n… 3 lines elided\n");
+        assert_eq!(unnumbered("x | y\n"), "x | y\n");
+    }
 
     fn collect(text: &str, chunk: usize) -> (u64, u64, String) {
         let mut c = Collector::new();

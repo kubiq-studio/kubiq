@@ -879,6 +879,66 @@ fn an_absolute_path_link_opens_the_project_file(cx: &mut TestAppContext) {
     assert_eq!(open_paths(&fixture, cx), vec!["src/main.rs".to_string()]);
 }
 
+/// A relative link in a document opens the project file it names, resolved from the document's
+/// folder, with or without a `#` fragment.
+#[gpui::test]
+fn a_relative_link_opens_the_project_file(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.with(cx, |state, _, cx| {
+        state.follow_link("docs/guide.md", "../src/main.rs#L2", cx)
+    });
+    assert_eq!(open_paths(&fixture, cx), vec!["src/main.rs".to_string()]);
+}
+
+/// A click on a link in a Markdown tab's preview opens the file it names: the whole path from the
+/// pointer to the open tab, through the window.
+#[gpui::test]
+fn a_click_on_a_preview_link_opens_the_file(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let source = format!("[{}](../src/main.rs)\n", "link ".repeat(80));
+    let bytes = source.as_bytes();
+    fixture.with(cx, |state, _, cx| {
+        state.select_file("docs/notes.md".to_string(), cx)
+    });
+    fixture.deliver(
+        Message::ProjectFileContents {
+            project_id: fixture.project,
+            rel_path: "docs/notes.md".to_string(),
+            contents: kubiq_proto::files::FileContents {
+                bytes: bytes.to_vec(),
+                len: bytes.len() as u64,
+                truncated: false,
+                is_binary: false,
+                version: Some(kubiq_proto::files::FileVersion {
+                    len: bytes.len() as u64,
+                    modified: None,
+                }),
+            },
+        },
+        cx,
+    );
+    cx.run_until_parked();
+    let md = fixture
+        .with(cx, |state, _, cx| {
+            state
+                .file("docs/notes.md", cx)
+                .and_then(|file| file.md.clone())
+        })
+        .expect("a markdown tab holding text has a markdown view");
+    let row = cx
+        .read(|cx| md.read(cx).list().bounds_for_item(0))
+        .expect("the row draws");
+    let at = gpui::point(row.center().x, row.origin.y + gpui::px(40.));
+    let mut vcx = gpui::VisualTestContext::from_window(fixture.window.into(), cx);
+    vcx.simulate_click(at, gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert!(
+        open_paths(&fixture, cx).contains(&"src/main.rs".to_string()),
+        "{:?}",
+        open_paths(&fixture, cx)
+    );
+}
+
 /// A drop that would change nothing, or that would put a folder inside itself, is refused here —
 /// so the gesture never raises a question about a move that could not happen.
 #[gpui::test]

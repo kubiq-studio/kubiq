@@ -1,0 +1,190 @@
+# Runbook guide
+
+A runbook is a markdown file named `*.runbook.md`. Its fenced code blocks with an attribute group
+are cells. A person runs the cells, one decision at a time. You write and edit the file, read the
+results and ask for runs. You never run a cell.
+
+## Front matter
+
+Optional YAML between `---` lines at the top. Kubiq reads these keys and keeps every other key.
+
+```yaml
+---
+runbook: rotate-db-credentials   # a name
+gate: every-cell                 # or readonly-auto (see Gate)
+target: local                    # where every cell runs; a cell's target= overrides it
+params:
+  env: { required: true, choices: [staging, prod] }
+  db_host: { default: "db.{{env}}.internal" }
+  admin: { secret_ref: "vault:kv/db/{{env}}/admin" }
+---
+```
+
+- `params`: each parameter has `required`, `choices`, `default` and `secret_ref`, all optional.
+  `secret_ref` names a secret. It never holds one. An edition's provider binds parameters. With
+  none, a parameter gets its literal `default` and nothing else.
+- A parameter that a cell uses and nothing binds is an error on that cell (`unbound-param`). So,
+  with no provider, a `required` parameter needs a `default`.
+- `{{name}}` is replaced in a cell's body only, not in attribute values such as `confirm=`.
+
+## Cells
+
+A cell is a fence with an attribute group: ```` ```sh {#id key=value flag} ````. The fence
+language comes first, the group in `{}` after it.
+
+- A fence with no attribute group is an example. It never runs.
+- ```` ```output ```` blocks are Kubiq's. They are never cells (see Outputs).
+- Every runnable cell needs an explicit `#id`: letters, digits, `-` and `_`, a letter or digit
+  first. Two cells with one id is an error.
+- A value with a space or a quote is quoted: `confirm="This changes prod"`.
+
+| Attribute | Meaning |
+|---|---|
+| `#id` | The cell's id. Other cells, links and tools name it. |
+| `needs=a,b` | The steps this step waits for (see Order). `needs=` (empty) waits for none. |
+| `check-of=step` | This cell checks `step`. It is a check, not a step. |
+| `manual` | On a ```` ```check ```` fence: a checklist a person marks pass or fail. |
+| `prelude` | The body runs first inside other cells (see Preludes). Not a step. |
+| `readonly` | The cell changes nothing. `gate: readonly-auto` can use it. |
+| `confirm="text"` | The person must confirm `text` a second time before it runs. |
+| `timeout=30s` | Stop it after this time (`s`, `m`, `h`, or bare seconds). |
+| `retry=10x15s` | Up to 10 tries, 15 s apart, until it passes. |
+| `expect="regex"` | For a check: it passes when its output matches, not by exit code. |
+| `shell=bash` | The interpreter. It overrides the fence language. |
+| `target=ssh:alias` | Run over ssh (see Where it runs). |
+| `interactive` | Not supported yet: an error. |
+
+## Kinds
+
+- **Step**: a code cell that is not a check and not a prelude. A step is a vertex of the graph.
+  It is done when its latest run exited 0, every check of that run passed, and the run is
+  fresh.
+- **Check**: a code cell with `check-of=step`. It passes on exit 0, or on an `expect=` match. It
+  checks the step's latest successful run.
+- **Manual check**: ```` ```check {#id check-of=step manual} ```` with a checklist body. A person
+  records the verdict. You can ask for one (`request_check`) but never record one.
+- **Prelude**: ```` ```sh {#setup prelude} ````. See Preludes.
+
+## Order
+
+- A step with no `needs=` needs the step before it in the document. Checks and preludes do not
+  count.
+- `needs=a,b` waits for `a` and `b`. `needs=` (empty) starts a parallel branch.
+- `needs=` may name only steps: not a check, not a prelude. A cycle is an error.
+- Moving a step changes what a step without `needs=` waits for.
+- A step's run is **stale** when its command changed, or a step it needs ran again after it.
+
+## Shells
+
+The fence language chooses the interpreter. `shell=` overrides it.
+
+- `sh`, `bash`, `zsh`, `fish`, `dash`, `ksh`: that shell.
+- `pwsh`, `powershell`, `ps1`, `ps`: PowerShell (`pwsh` when it is installed).
+- `cmd`, `bat`, `batch`: `cmd`.
+- Any other language (a bare fence, `console`, `shell`): `sh` on Unix, PowerShell on Windows.
+- An interpreter the host does not have is an error on the cell.
+- Each cell is a fresh process, with no terminal, in the project root. Shell state (variables,
+  `cd`, aliases) does not pass from one cell to the next. Use `$RUNBOOK_ENV` or a prelude.
+
+## Preludes
+
+A prelude cell carries the shell state that a fresh process loses: `set -e`, aliases, functions,
+`cd`, a sourced file.
+
+- It never runs on its own. A request, a skip or an override of it is refused.
+- When a cell runs, the body of every prelude of the same family goes before the cell's body, in
+  document order, in one process.
+- Families: `sh`, `bash`, `zsh`, `dash`, `ksh` are one POSIX family. A `bash` prelude also goes
+  into an `sh` cell, so use only what every shell of the family accepts. PowerShell is one family.
+  `cmd` is one family.
+- Any other interpreter (`shell=python3`, `node`, `fish`) takes no prelude. A prelude in one is a
+  warning. A prelude that no cell runs is a warning.
+- An edit to a prelude makes every cell that runs it stale.
+- `needs=`, `confirm=`, `target=`, `timeout=`, `retry=` and `expect=` on a prelude are ignored.
+
+## Values between cells
+
+- `$RUNBOOK_ENV` is the path of a file. A cell appends `KEY=value` lines to it. Every later cell
+  starts with those keys set. `export KEY=value`, quotes, `#` comments, CRLF and a BOM are
+  accepted. PowerShell: `Add-Content $env:RUNBOOK_ENV "KEY=value"`.
+- `{{name}}` in a cell's body is replaced by the parameter's value before the run. A secret shows
+  as `•••` wherever you or a person can read it. It reaches only the shell, and it is masked in
+  the output.
+
+## Where it runs
+
+- On the host that serves the project: this machine, or the drone that serves it.
+- `target=ssh:alias` runs the cell over the host's own ssh config (`BatchMode`, a key, no
+  prompt). `target=ssh:alias@windows` chooses the interpreter for Windows. `user@host` and
+  `drone:<id>` are errors.
+
+## Outputs
+
+After each run Kubiq writes ```` ```output {cell=id run=n attempt=n …} ```` blocks under the
+cell: the latest run's excerpt, earlier runs one line each, verdicts, skips and overrides.
+
+- **Never write or edit an `output` block.** Kubiq writes them again from its records after
+  every write. What you send in one is discarded.
+- The excerpt is the start and the end of the output. `read_output` pages the full log.
+
+## Links
+
+`[text](#cell-id)` in prose links to a cell. A rename (`rename_cell`) rewrites these links. It
+does not change other mentions of the id.
+
+## Gate
+
+- `gate: every-cell` (the default): every run you ask for waits for a person.
+- `gate: readonly-auto`: your request runs at once only when every cell is `readonly`, a person
+  accepted that mark for the current text, the cell is ready, it has no `confirm=`, and no value
+  or target says production (`prod`, `prd`, `production`, `live`). Anything else waits.
+- The person approves the exact command shown. An edit after that refuses the run.
+
+## What you can do
+
+- Read: `read_runbook` (text, revision, states, commands, lints, attempts), `ready_steps`,
+  `list_runs`, `read_output`, `runbook_changes`.
+- Write: `write_runbook` (the whole text, against the revision you read), `move_cell`,
+  `delete_cell`, `rename_cell` (it keeps the cell's runs). Fix every lint error you cause.
+- Ask: `request_run` (cells, why), `request_check` (a manual check, why).
+- You cannot run, stop or skip a cell, record a verdict, or delete runs. A person does those.
+
+The loop: `request_run`, end your turn or wait, then `runbook_changes` (without `since`, it starts
+where your last call ended), then `read_output` for the run, then plan the next step.
+
+## Example
+
+````markdown
+---
+runbook: deploy-api
+params:
+  env: { choices: [staging, prod], default: staging }
+---
+
+# Deploy the API
+
+Run [the build](#build) first. Roll back with `./deploy.sh --rollback`.
+
+```sh {#setup prelude}
+set -eu
+cd services/api
+```
+
+```sh {#build timeout=10m}
+make build
+echo "VERSION=$(cat VERSION)" >> "$RUNBOOK_ENV"
+```
+
+```sh {#deploy confirm="This deploys the API"}
+./deploy.sh --env {{env}} --version "$VERSION"
+```
+
+```sh {#healthy check-of=deploy retry=10x15s expect="ok"}
+curl -fsS https://api.{{env}}.example/health
+```
+
+```check {#smoke check-of=deploy manual}
+- [ ] the login page loads
+- [ ] no new errors in the dashboard
+```
+````

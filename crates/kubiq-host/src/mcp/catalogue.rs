@@ -1447,8 +1447,13 @@ pub const SERVERS: &[ServerSpec] = &[
     ServerSpec {
         name: KUBIQ_RUNBOOK,
         title: "Runbooks",
-        description: "Work on a runbook (*.runbook.md) with the user: a markdown document whose fenced cells ```sh {#id needs=a,b check-of=x readonly confirm=\"…\" timeout=30s retry=10x15s expect=\"re\"} are steps and checks of a graph, run only by the human. You write and edit cells and prose (write_runbook, revision-checked; move_cell, delete_cell and rename_cell by id), read states and outputs, and ASK for a run (request_run) or a manual verdict (request_check); you never run a cell. Every runnable cell needs an explicit #id. Without needs= a step needs the previous step; needs= (empty) starts a parallel branch. A step is done only when it exited 0 and its checks passed. ```output blocks are written by Kubiq from recorded evidence: never write them. Poll runbook_changes after a request to see what happened.",
+        description: "Work on a runbook (*.runbook.md) with the user: a markdown document whose fenced cells ```sh {#id needs=a,b check-of=x readonly confirm=\"…\" timeout=30s retry=10x15s expect=\"re\"} are steps and checks of a graph, run only by the human. You write and edit cells and prose (write_runbook, revision-checked; move_cell, delete_cell and rename_cell by id), read states and outputs, and ASK for a run (request_run) or a manual verdict (request_check); you never run a cell. Every runnable cell needs an explicit #id. Without needs= a step needs the previous step; needs= (empty) starts a parallel branch. A step is done only when it exited 0 and its checks passed. ```output blocks are written by Kubiq from recorded evidence: never write them. Poll runbook_changes after a request to see what happened. Read runbook_guide before you write a runbook: the full format (front matter, every cell attribute, shells, preludes, $RUNBOOK_ENV, {{param}}, links, outputs, the gate) and an example.",
         tools: &[
+            ToolSpec {
+                name: "runbook_guide",
+                description: "The runbook format reference, as markdown: front matter (params, secrets, gate, target), every cell attribute, step, check, manual check and prelude, shells by fence language and shell= with the prelude families, needs= order, $RUNBOOK_ENV, {{param}} substitution, where a cell runs, output blocks (never write them), [text](#id) links, the gate, what you can and cannot do, and a complete example. Read it before you write a runbook. `topic` returns one section (front matter, cells, kinds, order, shells, preludes, values, where, outputs, links, gate, what you can do, example).",
+                schema: r#"{"type": "object", "properties": {"topic": {"type": "string", "description": "A section title or its start; omit for the whole guide."}}, "additionalProperties": false}"#,
+            },
             ToolSpec {
                 name: "read_runbook",
                 description: "The runbook's text (with the output excerpts Kubiq wrote), its revision, each step's derived state (waiting, ready, running, checking, done, failed, skipped, overridden, cancelled, timed-out, interrupted, stale, invalid) with what it waits on and its checks' states, each cell's command after parameter substitution (secrets as •••), lints, pending requests, bound parameters, the attempts and $RUNBOOK_ENV.",
@@ -1456,7 +1461,7 @@ pub const SERVERS: &[ServerSpec] = &[
             },
             ToolSpec {
                 name: "write_runbook",
-                description: "Replace the whole runbook. `rev` is the revision read_runbook (or the previous write) gave; a different one is a conflict and nothing is written — read again and redo your edit. Any ```output blocks you send are replaced from the evidence. Returns the new rev and the lints (fix every error: a cell an error touches cannot run).",
+                description: "Replace the whole runbook. Read runbook_guide before you write one. `rev` is the revision read_runbook (or the previous write) gave; a different one is a conflict and nothing is written — read again and redo your edit. Any ```output blocks you send are replaced from the evidence. Returns the new rev and the lints (fix every error: a cell an error touches cannot run).",
                 schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The runbook (*.runbook.md): relative to the project root, or absolute inside it."}, "text": {"type": "string"}, "rev": {"type": "string", "description": "The revision you edited; empty only to create a new file."}}, "required": ["path", "text", "rev"], "additionalProperties": false}"#,
             },
             ToolSpec {
