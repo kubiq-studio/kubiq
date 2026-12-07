@@ -106,9 +106,34 @@ pub struct Tab {
     /// Output blocks the reader opened or closed, by `<cell>:<attempt>`. View state only: the
     /// file is not written.
     pub runs_open: HashMap<String, bool>,
+    /// Code cells the reader collapsed to their header line, by id. View state only.
+    pub shut: std::collections::HashSet<String>,
     /// The document as the host has it, taken at the last draw where the buffer was clean and the
     /// snapshot current: what a dirty buffer is compared with.
     pub saved: Option<Saved>,
+    /// The open `⋯` menu: the section and where the pointer went down.
+    pub menu: Option<(Section, (f32, f32))>,
+    /// The open shell menu: the cell and where the pointer went down.
+    pub shell_menu: Option<(String, (f32, f32))>,
+    /// A delete waiting for its confirmation.
+    pub delete: Option<Delete>,
+    /// The open rename prompt: the cell and the field.
+    pub rename: Option<(String, Entity<InputState>)>,
+}
+
+/// A section of the document: a cell by id, or a prose block by index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Section {
+    Cell(String),
+    Prose(usize),
+}
+
+/// What a confirmed delete removes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Delete {
+    Section(Section),
+    Run { cell: String, attempt: u64 },
+    Runs { cell: String },
 }
 
 /// What the host runs until the buffer is saved: the `gate:` value and each cell's command.

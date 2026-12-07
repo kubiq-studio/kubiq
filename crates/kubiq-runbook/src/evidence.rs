@@ -3,7 +3,9 @@
 //!
 //! An attempt is two records, [`Started`] and [`Finished`], so a host that dies mid-run leaves a
 //! start with no finish, which the next open closes as [`Outcome::Interrupted`]. A retry is a new
-//! attempt naming the one before it (`prev`); nothing is ever rewritten.
+//! attempt naming the one before it (`prev`); a run never rewrites a record. Two requests of a
+//! person rewrite the whole file: deleting runs ([`Evidence::remove_runs`]) and renaming a cell
+//! ([`Evidence::rename_cell`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -269,6 +271,83 @@ impl Evidence {
             .collect()
     }
 
+    /// The whole evidence as JSON lines, the shape [`Evidence::from_jsonl`] reads.
+    pub fn to_jsonl(&self) -> String {
+        self.records.iter().map(Evidence::line).collect()
+    }
+
+    /// The highest id any record introduces, 0 when none does.
+    pub fn max_id(&self) -> u64 {
+        self.records
+            .iter()
+            .filter_map(Record::id)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Whether any record names `cell`: an attempt, a verdict or a decision of it.
+    pub fn names(&self, cell: &str) -> bool {
+        self.records.iter().any(|r| match r {
+            Record::Started(s) => s.cell == cell,
+            Record::Verdict(v) => v.cell == cell,
+            Record::Decision(d) => d.cell == cell,
+            Record::Finished(_) => false,
+        })
+    }
+
+    /// Remove attempts of `cell` — `attempt`, or every one (`None`) — with both their records.
+    /// Verdicts and decisions stay. Returns the starts removed, so their logs can go too.
+    ///
+    /// **This frees ids.** [`Evidence::next_id`] would hand out a removed id again, and an old
+    /// proof (`a<id>`) or check (`of`) would then name the new attempt. A caller keeps its own
+    /// floor above [`Evidence::max_id`] as it was before the removal.
+    pub fn remove_runs(&mut self, cell: &str, attempt: Option<u64>) -> Vec<Started> {
+        let gone: Vec<Started> = self
+            .of_cell(cell)
+            .into_iter()
+            .filter(|a| attempt.is_none_or(|n| a.id() == n))
+            .map(|a| a.started)
+            .collect();
+        let ids: Vec<u64> = gone.iter().map(|s| s.attempt).collect();
+        self.records.retain(|r| match r {
+            Record::Started(s) => !ids.contains(&s.attempt),
+            Record::Finished(f) => !ids.contains(&f.attempt),
+            _ => true,
+        });
+        gone
+    }
+
+    /// Re-address every record of cell `from` to `to`: its attempts (and their log names), its
+    /// verdicts and decisions, and every prerequisite proof naming it, so a dependent stays fresh.
+    /// Returns each log renamed, as (old, new) paths relative to the evidence directory.
+    pub fn rename_cell(&mut self, from: &str, to: &str) -> Vec<(String, String)> {
+        let mut logs = Vec::new();
+        for r in &mut self.records {
+            match r {
+                Record::Started(s) => {
+                    for p in &mut s.prereqs {
+                        if p.cell == from {
+                            p.cell = to.to_string();
+                        }
+                    }
+                    if s.cell == from {
+                        s.cell = to.to_string();
+                        let old = format!("logs/{from}-{}.log", s.attempt);
+                        if s.log == old {
+                            let new = format!("logs/{to}-{}.log", s.attempt);
+                            logs.push((old, new.clone()));
+                            s.log = new;
+                        }
+                    }
+                }
+                Record::Verdict(v) if v.cell == from => v.cell = to.to_string(),
+                Record::Decision(d) if d.cell == from => d.cell = to.to_string(),
+                _ => {}
+            }
+        }
+        logs
+    }
+
     pub fn decisions(&self, cell: &str) -> Vec<&Decision> {
         self.records
             .iter()
@@ -321,5 +400,78 @@ mod tests {
         assert!(ev.attempts()[0].passed());
         assert_eq!(ev.next_id(), 2);
         assert!(ev.unfinished().is_empty());
+    }
+
+    fn start(attempt: u64, cell: &str, prereq: Option<&str>) -> Record {
+        Record::Started(Started {
+            attempt,
+            cell: cell.into(),
+            run: 1,
+            prev: None,
+            by: LOCAL_USER.into(),
+            at: "t".into(),
+            shell: "sh".into(),
+            target: None,
+            command: "true".into(),
+            hash: "h".into(),
+            of: None,
+            prereqs: prereq
+                .map(|p| {
+                    vec![Proof {
+                        cell: p.into(),
+                        token: "a1".into(),
+                    }]
+                })
+                .unwrap_or_default(),
+            forced: false,
+            request: None,
+            log: format!("logs/{cell}-{attempt}.log"),
+        })
+    }
+
+    fn finish(attempt: u64) -> Record {
+        Record::Finished(Finished {
+            attempt,
+            at: "t".into(),
+            outcome: Outcome::Exit { code: 0 },
+            passed: true,
+            took_ms: 1,
+            lines: 0,
+            bytes: 0,
+            truncated: false,
+            excerpt: String::new(),
+        })
+    }
+
+    #[test]
+    fn runs_are_removed_and_a_cell_renamed_with_its_proofs() {
+        let mut ev = Evidence {
+            records: vec![
+                start(1, "a", None),
+                finish(1),
+                start(2, "b", Some("a")),
+                finish(2),
+                start(3, "a", None),
+                finish(3),
+            ],
+        };
+        let logs = ev.rename_cell("a", "x");
+        assert_eq!(
+            logs,
+            [
+                ("logs/a-1.log".to_string(), "logs/x-1.log".to_string()),
+                ("logs/a-3.log".into(), "logs/x-3.log".into())
+            ]
+        );
+        assert!(!ev.names("a") && ev.names("x"));
+        assert_eq!(ev.of_cell("b")[0].started.prereqs[0].cell, "x");
+        let gone = ev.remove_runs("x", Some(3));
+        assert_eq!(gone.len(), 1);
+        assert_eq!(ev.max_id(), 2);
+        assert_eq!(ev.of_cell("x").len(), 1);
+        assert_eq!(ev.remove_runs("x", None).len(), 1);
+        assert!(!ev.names("x"));
+        let (back, bad) = Evidence::from_jsonl(&ev.to_jsonl());
+        assert_eq!((back, bad), (ev, 0));
     }
 }

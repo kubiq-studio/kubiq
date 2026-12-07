@@ -5,13 +5,14 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Global, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
     ObjectFit, ParentElement as _, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
     div, img, px,
 };
 use gpui_component::IconName;
-use gpui_component::text::TextView;
+use gpui_component::text::{TextView, TextViewStyle};
 
 use crate::theme::{self, Family, Role};
 use crate::ui::kit;
@@ -107,6 +108,19 @@ pub fn text_block(
     text: String,
     tone: gpui::Rgba,
 ) -> AnyElement {
+    text_block_with(id, title, facts, text, tone, false)
+}
+
+/// [`text_block`], with `tight` asking for half the code block's vertical padding and room on the
+/// right for the zoom button (the runbook's commands and runs).
+pub fn text_block_with(
+    id: String,
+    title: String,
+    facts: String,
+    text: String,
+    tone: gpui::Rgba,
+    tight: bool,
+) -> AnyElement {
     let cap = inline_lines();
     let shown: String = if text.lines().count() > cap {
         let mut s: String = text.lines().take(cap).collect::<Vec<_>>().join("\n");
@@ -132,10 +146,26 @@ pub fn text_block(
                 fenced(&shown),
             )
             .selectable(true)
-            .text_size(theme::font(Family::Content, Role::Body)),
+            .text_size(theme::font(Family::Content, Role::Body))
+            .when(tight, |view| view.style(tight_style())),
         )
         .child(zoom_button(id, title, facts, text))
         .into_any_element()
+}
+
+/// The code block of a [`text_block_with`] `tight` block: the editor's mono face and size
+/// (`Content`/`Body`) at the Markdown view's code line height, half the usual padding above and
+/// below (the spacing scale's `1.5`, `2`), and the zoom button's width kept clear on the right.
+fn tight_style() -> TextViewStyle {
+    let mut code = gpui::StyleRefinement::default();
+    code.text.font_family = Some(theme::MONO_FONT.into());
+    code.text.font_size = Some(theme::font(Family::Content, Role::Body).into());
+    code.text.line_height = Some(gpui::relative(theme::MD_CODE_LINE_HEIGHT));
+    code.padding.top = Some(gpui::rems(0.375).into());
+    code.padding.bottom = Some(gpui::rems(0.375).into());
+    code.padding.left = Some(gpui::rems(0.5).into());
+    code.padding.right = Some(gpui::rems(1.75).into());
+    TextViewStyle::default().code_block(code)
 }
 
 /// Rendered markdown (a markdown cell, a `text/markdown` output), selectable.

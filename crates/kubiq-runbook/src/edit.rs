@@ -369,9 +369,107 @@ pub fn set_gate(text: &str, gate: &str) -> String {
     out
 }
 
+/// The shells a cell's fence language may name, as `(label, language)`. The empty language is a
+/// bare fence: the target's default interpreter.
+pub const SHELLS: &[(&str, &str)] = &[
+    ("Default", ""),
+    ("sh", "sh"),
+    ("bash", "bash"),
+    ("zsh", "zsh"),
+    ("PowerShell (pwsh)", "pwsh"),
+    ("Windows PowerShell (powershell)", "powershell"),
+    ("cmd", "cmd"),
+];
+
+/// `text` with cell `id`'s fence language set to `lang` (`""`: a bare fence). The attribute group
+/// is kept as written, less a `shell=` that would override the choice. `None` when no cell has
+/// that id, or the cell is a manual ```` ```check ````: its language is what makes it one.
+pub fn set_cell_lang(text: &str, id: &str, lang: &str) -> Option<String> {
+    let book = Runbook::parse(text);
+    let cell = book.cell(id)?;
+    if cell.kind == crate::model::CellKind::Manual {
+        return None;
+    }
+    let block = &book.source.blocks[cell.block];
+    let BlockKind::Fence(fence) = &block.kind else {
+        return None;
+    };
+    let piece = &text[block.span.clone()];
+    let first = piece.find('\n').map_or(piece.len(), |n| n + 1);
+    let open = &piece[..first];
+    let line = open.trim_end_matches(['\r', '\n']);
+    let ending = &open[line.len()..];
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    let ch = line[indent..].chars().next()?;
+    let len = line[indent..].chars().take_while(|c| *c == ch).count();
+    let info = &line[indent + len..];
+    let group = match (&fence.attrs, info.find('{'), info.rfind('}')) {
+        (Some(attrs), _, _) if attrs.get("shell").is_some() => {
+            let mut attrs = attrs.clone();
+            attrs.pairs.retain(|(k, _)| k != "shell");
+            attrs.emit()
+        }
+        (_, Some(o), Some(c)) if c > o => info[o..=c].to_string(),
+        _ => String::new(),
+    };
+    let mut head = format!("{}{}{lang}", &line[..indent], &line[indent..indent + len]);
+    if !group.is_empty() {
+        head.push(' ');
+        head.push_str(&group);
+    }
+    let start = block.span.start;
+    Some(format!(
+        "{}{head}{ending}{}",
+        &text[..start],
+        &text[start + first..]
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cells_shell_is_its_fence_language_and_drops_shell_attr() {
+        let text = "x\n\n```sh {#a needs= shell=bash readonly}\necho\n```\n";
+        let out = set_cell_lang(text, "a", "pwsh").unwrap();
+        // Dropping `shell=` re-emits the group: an empty value is written quoted.
+        assert_eq!(out, "x\n\n```pwsh {#a needs=\"\" readonly}\necho\n```\n");
+        let book = Runbook::parse(&out);
+        assert_eq!(book.cell("a").unwrap().lang, "pwsh");
+        assert_eq!(book.cell("a").unwrap().shell, None);
+        assert_eq!(book.cell("a").unwrap().needs, Some(vec![]));
+        // Without `shell=` the group is kept as written.
+        let bare = set_cell_lang(&out, "a", "").unwrap();
+        assert!(bare.contains("``` {#a needs=\"\" readonly}\n"), "{bare}");
+        assert_eq!(Runbook::parse(&bare).cell("a").unwrap().lang, "");
+        let crlf = "```sh {#a}\r\necho\r\n```\r\n";
+        assert_eq!(
+            set_cell_lang(crlf, "a", "cmd").unwrap(),
+            "```cmd {#a}\r\necho\r\n```\r\n"
+        );
+        assert_eq!(set_cell_lang(text, "zz", "sh"), None);
+        let manual = "```check {#ok check-of=a manual}\n- [ ] fine\n```\n";
+        assert_eq!(set_cell_lang(manual, "ok", "sh"), None);
+    }
+
+    #[test]
+    fn the_template_title_and_intro_edit_into_the_buffer() {
+        let text = crate::template();
+        let a = Anchor::new(&text, 0).unwrap();
+        assert!(editable(&a.original).starts_with("# Untitled runbook"));
+        let out = apply(
+            &text,
+            &Target::Block(a),
+            "# Restart the API\n\nWhy and how.",
+        )
+        .unwrap()
+        .unwrap();
+        assert!(
+            out.contains("---\n\n# Restart the API\n\nWhy and how.\n\n```console {#first}"),
+            "{out}"
+        );
+    }
 
     const DOC: &str = "---\nrunbook: x\n---\n\n# Title\n\nIntro.\n\n```sh {#a}\necho hi\n```\n\n```output {cell=a run=1 attempt=1 exit=0}\nhi\n```\n\nMore.\n";
 

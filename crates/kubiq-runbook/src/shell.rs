@@ -26,25 +26,43 @@ impl Os {
     }
 }
 
-/// The interpreter family of a program name.
+/// The interpreter family of a program name: which cells share a prelude.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Family {
+    /// `sh`, `bash`, `zsh`, `dash`, `ksh`: one family, though a `bash` or `zsh` prelude may use
+    /// what plain `sh` lacks.
     Posix,
     PowerShell,
     Cmd,
 }
 
-pub fn family(program: &str) -> Family {
+fn program_name(program: &str) -> String {
     let name = program
         .rsplit(['/', '\\'])
         .next()
         .unwrap_or(program)
         .to_ascii_lowercase();
-    let name = name.trim_end_matches(".exe");
-    match name {
+    name.trim_end_matches(".exe").to_string()
+}
+
+/// How a program is invoked: PowerShell, `cmd`, or (any other program) a POSIX-style script file.
+pub fn family(program: &str) -> Family {
+    match program_name(program).as_str() {
         "pwsh" | "powershell" => Family::PowerShell,
         "cmd" => Family::Cmd,
         _ => Family::Posix,
+    }
+}
+
+/// The family whose preludes a program shares: only a known shell has one. `None` for any other
+/// program (`python3`, `node`, `fish`): such a cell takes no prelude, and such a prelude applies
+/// to no cell.
+pub fn prelude_family(program: &str) -> Option<Family> {
+    match program_name(program).as_str() {
+        "sh" | "bash" | "zsh" | "dash" | "ksh" => Some(Family::Posix),
+        "pwsh" | "powershell" => Some(Family::PowerShell),
+        "cmd" => Some(Family::Cmd),
+        _ => None,
     }
 }
 

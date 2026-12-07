@@ -127,6 +127,54 @@ impl AppState {
         cx.notify();
     }
 
+    /// Delete a cell's recorded runs: `attempt`, or every run of the cell (`None`). The host
+    /// removes them with their logs and rewrites the `output` blocks; it refuses while the cell
+    /// runs, and says why with `Refused`.
+    pub fn runbook_delete_runs(
+        &mut self,
+        key: &Key,
+        cell: &str,
+        attempt: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
+        self.runbook_send(
+            key,
+            RunbookRequest::DeleteRuns {
+                cell: cell.to_string(),
+                attempt,
+            },
+        );
+        cx.notify();
+    }
+
+    /// Rename a cell, its references and its evidence. The host rewrites the saved file, so a tab
+    /// with unsaved changes or an open editor refuses with a note: save it first.
+    pub fn runbook_rename_cell(&mut self, key: &Key, from: &str, to: &str, cx: &mut Context<Self>) {
+        let edit_open = runbooks(cx).tabs.get(key).is_some_and(|t| t.edit.is_some());
+        let dirty = self
+            .projects
+            .get(&key.0)
+            .is_some_and(|p| p.editor.open.iter().any(|f| f.path == key.1 && f.dirty()));
+        if dirty || edit_open {
+            if let Some(tab) = runbooks(cx).tabs.get_mut(key) {
+                tab.notice = Some((
+                    "Rename refused: unsaved changes. Save the tab first".into(),
+                    true,
+                ));
+            }
+            cx.notify();
+            return;
+        }
+        self.runbook_send(
+            key,
+            RunbookRequest::RenameCell {
+                from: from.to_string(),
+                to: to.to_string(),
+            },
+        );
+        cx.notify();
+    }
+
     /// Open an attempt's retained log in the zoom dialog: the host answers `Output`.
     pub fn runbook_full_output(&self, key: &Key, cell: &str, attempt: u64) {
         self.runbook_send(

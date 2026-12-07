@@ -95,6 +95,89 @@ pub struct Command {
     /// Where it runs, when not here (`ssh:<alias>[@windows]`): part of what an approval binds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    /// The prelude cells that run first, in this process, in document order. `display` and `hash`
+    /// already include their text ([`script`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prelude: Vec<String>,
+    /// This cell is a prelude: it never runs on its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_prelude: bool,
+}
+
+/// A prelude that applies to no cell is a warning: its interpreter is not a known shell
+/// (`code: prelude-shell`), or no cell of its family exists (`code: unused-prelude`).
+pub fn lint_preludes(book: &Runbook, commands: &BTreeMap<String, Command>, lints: &mut Lints) {
+    for p in book.preludes() {
+        let Some(cmd) = commands.get(&p.id) else {
+            continue;
+        };
+        let (code, message) = if crate::shell::prelude_family(&cmd.shell).is_none() {
+            (
+                "prelude-shell",
+                format!(
+                    "#{}: a prelude of {} applies to no cell; only sh, bash, zsh, dash, ksh, PowerShell and cmd cells take a prelude",
+                    p.id, cmd.shell
+                ),
+            )
+        } else if !commands.values().any(|c| c.prelude.contains(&p.id)) {
+            (
+                "unused-prelude",
+                format!(
+                    "#{}: no cell of its interpreter family runs this prelude",
+                    p.id
+                ),
+            )
+        } else {
+            continue;
+        };
+        lints.lints.push(crate::lint::Lint {
+            severity: crate::lint::Severity::Warning,
+            code: code.into(),
+            cell: Some(p.id.clone()),
+            line: p.line,
+            message,
+        });
+    }
+}
+
+/// A prelude that cannot run keeps every cell it runs in from running: add an error to each.
+pub fn block_after_preludes(
+    book: &Runbook,
+    commands: &BTreeMap<String, Command>,
+    lints: &mut Lints,
+) {
+    for cmd in commands.values() {
+        let Some(bad) = cmd.prelude.iter().find(|p| lints.blocked.contains(*p)) else {
+            continue;
+        };
+        if lints.blocked.insert(cmd.cell.clone()) {
+            lints.lints.push(crate::lint::Lint {
+                severity: crate::lint::Severity::Error,
+                code: "prelude".into(),
+                cell: Some(cmd.cell.clone()),
+                line: book.cell(&cmd.cell).map(|c| c.line).unwrap_or(0),
+                message: format!("#{}: its prelude #{bad} has an error", cmd.cell),
+            });
+        }
+    }
+}
+
+/// The raw script `cmd` runs: the bodies of its preludes, then its own body, one newline between
+/// each. Substitute it ([`params::subst`]) to get the display, hash or exec form.
+pub fn script(book: &Runbook, cmd: &Command) -> String {
+    let mut out = String::new();
+    for id in &cmd.prelude {
+        if let Some(prelude) = book.cell(id) {
+            out.push_str(&prelude.body);
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+        }
+    }
+    if let Some(cell) = book.cell(&cmd.cell) {
+        out.push_str(&cell.body);
+    }
+    out
 }
 
 /// Every cell's current command, on this machine, assuming every interpreter it names exists.
@@ -118,14 +201,13 @@ pub fn commands_on(
             let target = crate::shell::Target::parse(
                 cell.target.as_deref().or(book.front.target.as_deref()),
             );
-            let shell = match &target {
+            let shell_of = |c: &crate::model::Cell| match &target {
                 crate::shell::Target::Ssh { os: far, .. } => {
-                    crate::shell::interpreter(&cell.lang, cell.shell.as_deref(), *far, &|p| {
-                        p == "pwsh"
-                    })
+                    crate::shell::interpreter(&c.lang, c.shell.as_deref(), *far, &|p| p == "pwsh")
                 }
-                _ => crate::shell::interpreter(&cell.lang, cell.shell.as_deref(), os, exists),
+                _ => crate::shell::interpreter(&c.lang, c.shell.as_deref(), os, exists),
             };
+            let shell = shell_of(cell);
             let command = if cell.kind == CellKind::Manual {
                 Command {
                     cell: cell.id.clone(),
@@ -134,9 +216,33 @@ pub fn commands_on(
                     hash: params::short_hash(cell.body.as_bytes()),
                     unbound: vec![],
                     target: None,
+                    prelude: vec![],
+                    is_prelude: false,
                 }
             } else {
-                let (display, unbound) = params::subst(&cell.body, bindings, Form::Display);
+                // Every prelude of this cell's interpreter family, judged on this cell's target.
+                // A cell of an unknown interpreter takes none.
+                let family = crate::shell::prelude_family(&shell);
+                let prelude: Vec<String> = match family {
+                    Some(family) if !cell.prelude => book
+                        .preludes()
+                        .filter(|p| crate::shell::prelude_family(&shell_of(p)) == Some(family))
+                        .map(|p| p.id.clone())
+                        .collect(),
+                    _ => vec![],
+                };
+                let mut command = Command {
+                    cell: cell.id.clone(),
+                    shell: shell.clone(),
+                    display: String::new(),
+                    hash: String::new(),
+                    unbound: vec![],
+                    target: None,
+                    prelude,
+                    is_prelude: cell.prelude,
+                };
+                let raw = script(book, &command);
+                let (display, unbound) = params::subst(&raw, bindings, Form::Display);
                 let target = match &target {
                     crate::shell::Target::Local => None,
                     _ => cell.target.clone().or_else(|| book.front.target.clone()),
@@ -145,19 +251,15 @@ pub fn commands_on(
                     Some(t) => format!("{t}|{shell}"),
                     None => shell.clone(),
                 };
-                Command {
-                    cell: cell.id.clone(),
-                    hash: params::command_hash(
-                        &bound_to,
-                        &crate::shell::normalise(
-                            &params::subst(&cell.body, bindings, Form::Hash).0,
-                        ),
-                    ),
-                    shell,
-                    display,
-                    unbound,
-                    target,
-                }
+                // The approval binds the whole script: an edit to a prelude moves this hash too.
+                command.hash = params::command_hash(
+                    &bound_to,
+                    &crate::shell::normalise(&params::subst(&raw, bindings, Form::Hash).0),
+                );
+                command.display = display;
+                command.unbound = unbound;
+                command.target = target;
+                command
             };
             (cell.id.clone(), command)
         })
@@ -725,5 +827,90 @@ mod tests {
         let s = Sim::new("```sh {#a timeout=soon}\ntrue\n```\n```sh {#b}\ntrue\n```\n");
         assert_eq!(s.state("a"), StepState::Invalid);
         assert_eq!(s.state("b"), StepState::Waiting);
+    }
+
+    const PRELUDED: &str = "```sh {#setup prelude}\nset -e\nalias ll='ls -l'\n```\n```pwsh {#ps prelude}\n$ErrorActionPreference = 'Stop'\n```\n```sh {#a}\nll {{dir}}\n```\n```bash {#b}\ntrue\n```\n```pwsh {#c}\nGet-Date\n```\n";
+
+    #[test]
+    fn a_prelude_is_no_step_and_runs_first_in_cells_of_its_family() {
+        let mut s = Sim::new(PRELUDED);
+        let book = s.book();
+        assert_eq!(
+            book.preludes().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            ["setup", "ps"]
+        );
+        let st = s.states();
+        assert!(st.step("setup").is_none() && st.step("ps").is_none());
+        // `a` needs no prelude: the previous step of `b` is `a`, not a prelude.
+        assert_eq!(st.ready(), ["a"]);
+        let cmds = commands(&book, &Bindings::default());
+        assert_eq!(cmds["a"].prelude, ["setup"]);
+        assert_eq!(cmds["b"].prelude, ["setup"]);
+        assert_eq!(cmds["c"].prelude, ["ps"]);
+        assert!(cmds["setup"].is_prelude && cmds["setup"].prelude.is_empty());
+        assert_eq!(
+            script(&book, &cmds["a"]),
+            "set -e\nalias ll='ls -l'\nll {{dir}}\n"
+        );
+        assert!(cmds["c"].display.starts_with("$ErrorActionPreference"));
+        // Editing a prelude moves the hash of every cell of its family, and only those.
+        s.run("a", 0);
+        assert_eq!(s.state("a"), StepState::Done);
+        s.text = s.text.replace("set -e", "set -eu");
+        let edited = commands(&s.book(), &Bindings::default());
+        assert_ne!(edited["a"].hash, cmds["a"].hash);
+        assert_ne!(edited["b"].hash, cmds["b"].hash);
+        assert_eq!(edited["c"].hash, cmds["c"].hash);
+        assert_eq!(s.state("a"), StepState::Stale);
+    }
+
+    #[test]
+    fn a_cell_with_no_prelude_keeps_its_hash_and_a_bad_prelude_blocks_its_cells() {
+        let plain = "```sh {#a}\ntrue\n```\n";
+        let with = format!("```pwsh {{#ps prelude}}\nx\n```\n{plain}");
+        let one = commands(&Runbook::parse(plain), &Bindings::default());
+        let two = commands(&Runbook::parse(&with), &Bindings::default());
+        assert_eq!(one["a"].hash, two["a"].hash);
+
+        let book =
+            Runbook::parse("```sh {#p prelude timeout=soon}\nx\n```\n```sh {#a}\ntrue\n```\n");
+        let cmds = commands(&book, &Bindings::default());
+        let mut lints = lint(&book, None);
+        block_after_preludes(&book, &cmds, &mut lints);
+        assert!(lints.blocked.contains("a"));
+        assert!(lints.lints.iter().any(|l| l.code == "prelude"));
+    }
+
+    #[test]
+    fn only_known_shells_share_a_prelude() {
+        let text = "```sh {#setup prelude}\nset -e\n```\n```sh {#py prelude shell=python3}\nimport os\n```\n```cmd {#c prelude}\n@echo off\n```\n```sh {#a}\ntrue\n```\n```sh {#b shell=python3}\nprint(1)\n```\n```sh {#f shell=fish}\necho\n```\n```zsh {#z}\ntrue\n```\n";
+        let book = Runbook::parse(text);
+        let cmds = commands(&book, &Bindings::default());
+        assert_eq!(
+            cmds["a"].prelude,
+            ["setup"],
+            "no python prelude in a sh cell"
+        );
+        assert!(
+            cmds["b"].prelude.is_empty(),
+            "no sh prelude in a python cell"
+        );
+        assert!(cmds["f"].prelude.is_empty());
+        assert_eq!(cmds["z"].prelude, ["setup"], "zsh is posix");
+        let mut lints = Lints::default();
+        lint_preludes(&book, &cmds, &mut lints);
+        let codes: Vec<_> = lints
+            .lints
+            .iter()
+            .map(|l| (l.cell.clone().unwrap(), l.code.as_str()))
+            .collect();
+        assert_eq!(
+            codes,
+            [
+                ("py".to_string(), "prelude-shell"),
+                ("c".to_string(), "unused-prelude")
+            ]
+        );
+        assert!(lints.blocked.is_empty(), "warnings block nothing");
     }
 }

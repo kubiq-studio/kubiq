@@ -3,7 +3,8 @@
 //! A fence is a **cell** when it carries an attribute group and is not an `output` block, or when it
 //! is a ```` ```check ```` block. A plain fence with no attributes is an example in prose and runs
 //! nothing. `output` blocks are **host-owned**: they are projected from the evidence
-//! ([`crate::project`]) and never parsed back as facts.
+//! ([`crate::project`]) and never parsed back as facts. A code cell marked `prelude` is not a step:
+//! its body runs first inside every other cell of its interpreter family ([`crate::graph::script`]).
 
 use std::collections::BTreeMap;
 
@@ -80,6 +81,10 @@ pub struct Cell {
     /// `needs=` as written: `None` when absent (the previous step), `Some(vec![])` for `needs=`.
     pub needs: Option<Vec<String>>,
     pub check_of: Option<String>,
+    /// `prelude`: a code cell that never runs on its own. Its body runs first, in the same
+    /// process, in every other cell of the same interpreter family ([`Runbook::preludes`]).
+    #[serde(default)]
+    pub prelude: bool,
     pub readonly: bool,
     pub confirm: Option<String>,
     pub target: Option<String>,
@@ -99,8 +104,9 @@ pub struct Cell {
 }
 
 impl Cell {
+    /// A vertex of the step graph. A prelude is not one: it runs only inside other cells.
     pub fn is_step(&self) -> bool {
-        self.kind == CellKind::Step
+        self.kind == CellKind::Step && !self.prelude
     }
 }
 
@@ -167,6 +173,10 @@ fn cell_of(attrs: &Attrs, lang: &str, body: &str, line: usize, block: usize) -> 
     {
         problems.push(format!("expect={expect} is not a regular expression"));
     }
+    let prelude = attrs.has("prelude");
+    if prelude && kind != CellKind::Step {
+        problems.push("a check cannot be a prelude".to_string());
+    }
     Cell {
         id: attrs.id.clone().unwrap_or_else(|| format!("@{line}")),
         explicit: attrs.id.is_some(),
@@ -176,6 +186,7 @@ fn cell_of(attrs: &Attrs, lang: &str, body: &str, line: usize, block: usize) -> 
         check_of: attrs
             .get("check-of")
             .map(|s| s.trim_start_matches('#').to_string()),
+        prelude: prelude && kind == CellKind::Step,
         readonly: attrs.has("readonly"),
         confirm: attrs.get("confirm").map(str::to_string),
         target: attrs.get("target").map(str::to_string),
@@ -234,6 +245,12 @@ impl Runbook {
     /// The steps, in document order.
     pub fn steps(&self) -> impl Iterator<Item = &Cell> {
         self.cells.iter().filter(|c| c.is_step())
+    }
+
+    /// The prelude cells, in document order. Every prelude of one interpreter family runs, in this
+    /// order, before each other cell of that family.
+    pub fn preludes(&self) -> impl Iterator<Item = &Cell> {
+        self.cells.iter().filter(|c| c.prelude)
     }
 
     /// The checks of `step`, in document order.
@@ -310,6 +327,21 @@ psql -c "select 1"
             Some("This changes the prod password")
         );
         assert_eq!(book.checks_of("rotate").count(), 2);
+    }
+
+    #[test]
+    fn a_prelude_is_a_code_cell_that_is_not_a_step() {
+        let book = Runbook::parse(
+            "```sh {#setup prelude}\nset -e\n```\n```sh {#a}\ntrue\n```\n```check {#m check-of=a manual prelude}\n- [ ] x\n```\n",
+        );
+        let setup = book.cell("setup").unwrap();
+        assert!(setup.prelude && !setup.is_step());
+        assert_eq!(
+            book.steps().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            ["a"]
+        );
+        let m = book.cell("m").unwrap();
+        assert!(!m.prelude && !m.problems.is_empty());
     }
 
     #[test]

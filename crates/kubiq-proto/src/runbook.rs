@@ -34,6 +34,14 @@ pub enum RunbookRequest {
     },
     /// Stop a running cell: its process group is ended.
     Stop { cell: String },
+    /// Delete a cell's recorded runs: one attempt, or every run of the cell (`None`). The host
+    /// removes them from the evidence with their logs and rewrites the `output` blocks. Refused
+    /// while the cell runs.
+    DeleteRuns { cell: String, attempt: Option<u64> },
+    /// Rename a cell: the host rewrites the saved file (the `{#id}` and every `needs=`,
+    /// `check-of=` and `output` block naming it) and moves the cell's evidence and logs to the new
+    /// id, so it keeps its runs. Refused while the cell runs, or when `to` is invalid or taken.
+    RenameCell { from: String, to: String },
     /// Do not run this step; its dependents proceed. Recorded with the reason.
     Skip { cell: String, reason: String },
     /// Count this failed step as done. Recorded with the reason.

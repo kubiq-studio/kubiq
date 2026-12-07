@@ -158,6 +158,36 @@ fn generated(evidence: &Evidence) -> HashMap<String, Vec<String>> {
     out
 }
 
+/// `text` without the `output` blocks naming `cell`, and the blank separator before each. A cell
+/// left with no evidence keeps its blocks under [`project`], so deleting its runs drops them here
+/// first; the projection after it puts back what evidence remains.
+pub fn drop_outputs(text: &str, cell: &str) -> String {
+    let src = format::scan(text);
+    let mut drop = vec![false; src.blocks.len()];
+    for (i, block) in src.blocks.iter().enumerate() {
+        if let BlockKind::Fence(f) = &block.kind
+            && f.lang == OUTPUT
+            && cell_of(f.attrs.as_ref()) == Some(cell)
+        {
+            drop[i] = true;
+            if i > 0
+                && matches!(src.blocks[i - 1].kind, BlockKind::Prose)
+                && text[src.blocks[i - 1].span.clone()].trim().is_empty()
+            {
+                drop[i - 1] = true;
+            }
+        }
+    }
+    let start = src.front.as_ref().map(|(_, s)| s.end).unwrap_or(0);
+    let mut out = text[..start].to_string();
+    for (i, block) in src.blocks.iter().enumerate() {
+        if !drop[i] {
+            out.push_str(&text[block.span.clone()]);
+        }
+    }
+    out
+}
+
 /// Project `evidence` into `text`.
 pub fn project(text: &str, evidence: &Evidence) -> String {
     let mut generated = generated(evidence);
@@ -308,5 +338,15 @@ mod tests {
         assert!(out.contains("```output {cell=a run=1 exit=0}\nold\n```\n"));
         assert!(out.ends_with("```sh {#b}\ntrue\n```\n\n```output {cell=b decision=skip at=t by=local-user}\nnot needed in staging\n```\n"), "{out}");
         assert_eq!(project(&out, &ev), out);
+    }
+
+    #[test]
+    fn dropping_a_cells_outputs_leaves_the_rest() {
+        let doc = "```sh {#a}\ntrue\n```\n\n```output {cell=a run=1 exit=0}\nold\n```\n\n```sh {#b}\ntrue\n```\n\n```output {cell=b}\nx\n```\n";
+        assert_eq!(
+            drop_outputs(doc, "a"),
+            "```sh {#a}\ntrue\n```\n\n```sh {#b}\ntrue\n```\n\n```output {cell=b}\nx\n```\n"
+        );
+        assert_eq!(drop_outputs(doc, "z"), doc);
     }
 }

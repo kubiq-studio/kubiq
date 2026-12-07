@@ -20,7 +20,8 @@ pub struct Lint {
     pub severity: Severity,
     /// `missing-id`, `duplicate-id`, `unknown-need`, `needs-check`, `cycle`, `check-of-check`,
     /// `check-of-unknown`, `check-without-step`, `attribute`, `frontmatter`, `unbound-param`,
-    /// `unsupported`.
+    /// `unsupported`, `needs-prelude`, `check-of-prelude`, `prelude` (its prelude has an error),
+    /// `prelude-shell` and `unused-prelude` (a prelude that applies to no cell, `graph::lint_preludes`).
     pub code: String,
     /// The cell it is about, when it is about one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -170,6 +171,17 @@ pub fn lint(book: &Runbook, bindings: Option<&Bindings>) -> Lints {
                     cell.line,
                     format!("#{}: check-of={of} names no cell", cell.id),
                 ),
+                Some(target) if target.prelude => push(
+                    &mut out,
+                    Severity::Error,
+                    "check-of-prelude",
+                    Some(&cell.id),
+                    cell.line,
+                    format!(
+                        "#{}: check-of={of} names a prelude, which never runs on its own",
+                        cell.id
+                    ),
+                ),
                 Some(target) if !target.is_step() => push(
                     &mut out,
                     Severity::Error,
@@ -182,7 +194,33 @@ pub fn lint(book: &Runbook, bindings: Option<&Bindings>) -> Lints {
             },
             _ => {}
         }
-        if !cell.is_step() && cell.needs.is_some() {
+        if cell.prelude {
+            let ignored: Vec<&str> = [
+                ("needs=", cell.needs.is_some()),
+                ("confirm=", cell.confirm.is_some()),
+                ("target=", cell.target.is_some()),
+                ("timeout=", cell.timeout_secs.is_some()),
+                ("retry=", cell.retry.is_some()),
+                ("expect=", cell.expect.is_some()),
+            ]
+            .into_iter()
+            .filter_map(|(name, set)| set.then_some(name))
+            .collect();
+            if !ignored.is_empty() {
+                push(
+                    &mut out,
+                    Severity::Warning,
+                    "attribute",
+                    Some(&cell.id),
+                    cell.line,
+                    format!(
+                        "#{}: a prelude runs inside other cells; {} is ignored",
+                        cell.id,
+                        ignored.join(", ")
+                    ),
+                );
+            }
+        } else if !cell.is_step() && cell.needs.is_some() {
             push(
                 &mut out,
                 Severity::Warning,
@@ -208,6 +246,17 @@ pub fn lint(book: &Runbook, bindings: Option<&Bindings>) -> Lints {
                     Some(&step.id),
                     step.line,
                     format!("#{}: needs={need} names no cell", step.id),
+                ),
+                Some(c) if c.prelude => push(
+                    &mut out,
+                    Severity::Error,
+                    "needs-prelude",
+                    Some(&step.id),
+                    step.line,
+                    format!(
+                        "#{}: needs={need} names a prelude, which is not a step",
+                        step.id
+                    ),
                 ),
                 Some(c) if !c.is_step() => push(
                     &mut out,

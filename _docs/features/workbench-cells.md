@@ -6,7 +6,7 @@ status: draft
 summary: The shared cell layer behind Jupyter notebooks (`.ipynb` on a native kernel) and runbooks (`*.runbook.md` cells run as fresh processes) — the `kubiq-cells` vocabulary, the host workers that own each open document, the message families, the always-served MCP servers and their run gates, binding an agent to a document and the doc queue that tells it, the cell viewers with their zoom dialog and Jupyter's keymap; then what each kind does differently.
 read_when: you are changing a notebook or a runbook — the document model, a kernel or a cell run, the run policy, an MCP tool, the bound agent, the cell viewer, its outputs, the zoom dialog or the cell keymap
 updated: 2026-12-07
-code_anchors: [crates/kubiq-cells/src/lib.rs, crates/kubiq-cells/src/process.rs, crates/kubiq/src/state/explorer/templates.rs, crates/kubiq/src/ui/cells/settings.rs, crates/kubiq-notebook/src/lib.rs, crates/kubiq-notebook/src/nbformat.rs, crates/kubiq-notebook/src/doc.rs, crates/kubiq-notebook/src/env.rs, crates/kubiq-notebook/src/wire.rs, crates/kubiq-proto/src/notebook.rs, crates/kubiq-host/src/notebook/mod.rs, crates/kubiq-host/src/notebook/kernel.rs, crates/kubiq-host/src/env_resolver.rs, crates/kubiq-host/src/cells.rs, crates/kubiq-host/src/mcp/notebook.rs, crates/kubiq-host/src/plan/queue.rs, crates/kubiq/src/ui/cells/mod.rs, crates/kubiq/src/ui/cells/zoom.rs, crates/kubiq/src/ui/cells/keys.rs, crates/kubiq/src/ui/notebook/mod.rs, crates/kubiq/src/state/notebook.rs, crates/kubiq-runbook/src/lib.rs, crates/kubiq-runbook/src/edit.rs, crates/kubiq-runbook/src/graph.rs, crates/kubiq-runbook/src/service.rs, crates/kubiq-runbook/src/shell.rs, crates/kubiq-proto/src/runbook.rs, crates/kubiq-host/src/runbook.rs, crates/kubiq-host/src/mcp/runbook.rs, crates/kubiq/src/ui/runbook/mod.rs, crates/kubiq/src/state/runbook.rs]
+code_anchors: [crates/kubiq-cells/src/lib.rs, crates/kubiq-cells/src/process.rs, crates/kubiq/src/state/explorer/templates.rs, crates/kubiq/src/ui/cells/settings.rs, crates/kubiq-notebook/src/lib.rs, crates/kubiq-notebook/src/nbformat.rs, crates/kubiq-notebook/src/doc.rs, crates/kubiq-notebook/src/env.rs, crates/kubiq-notebook/src/wire.rs, crates/kubiq-proto/src/notebook.rs, crates/kubiq-host/src/notebook/mod.rs, crates/kubiq-host/src/notebook/kernel.rs, crates/kubiq-host/src/env_resolver.rs, crates/kubiq-host/src/cells.rs, crates/kubiq-host/src/mcp/notebook.rs, crates/kubiq-host/src/plan/queue.rs, crates/kubiq/src/ui/cells/mod.rs, crates/kubiq/src/ui/cells/zoom.rs, crates/kubiq/src/ui/cells/keys.rs, crates/kubiq/src/ui/notebook/mod.rs, crates/kubiq/src/state/notebook.rs, crates/kubiq-runbook/src/lib.rs, crates/kubiq-runbook/src/edit.rs, crates/kubiq-runbook/src/graph.rs, crates/kubiq-runbook/src/service.rs, crates/kubiq-runbook/src/shell.rs, crates/kubiq-runbook/src/structure.rs, crates/kubiq-runbook/src/evidence.rs, crates/kubiq-runbook/src/project.rs, crates/kubiq/src/app/runbook.rs, crates/kubiq-proto/src/runbook.rs, crates/kubiq-host/src/runbook.rs, crates/kubiq-host/src/mcp/runbook.rs, crates/kubiq/src/ui/runbook/mod.rs, crates/kubiq/src/state/runbook.rs]
 depends_on: [feat-workbench-ide, tech-transport, tech-architecture]
 ---
 
@@ -164,6 +164,10 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
 25. Runbook over ssh: a cell `{#up target=ssh:<alias>}` runs `uname -a` on that host through the
     host's own ssh config (a key, no prompt: BatchMode); `target=ssh:<alias>@windows` with a bare
     fence runs `Get-Date` under PowerShell there; a host without `ssh` shows a lint.
+26. Runbook prelude: add ```` ```sh {#setup prelude} ```` with `greet() { echo "hi $1"; }` and
+    `cd /tmp`, then a cell `greet you; pwd`. Run the cell: it prints `hi you` and `/tmp`. The prelude
+    is not in `ready_steps`, and a Run of it is refused with a reason. Edit the prelude: the cell
+    shows *stale*. A ```` ```pwsh ```` cell runs without the `sh` prelude.
 
 ## Contract
 
@@ -233,6 +237,7 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
   and (`live_reload`) re-reads it, and Source is the buffer. A fence with an attribute group
   `{#id needs=a,b check-of=x readonly confirm="…" timeout=30s shell=… retry=NxT expect="re"}` is a
   cell; a ```` ```check {… manual} ```` block is a manual check; a plain fence is an example.
+  `{#id prelude}` marks a code cell as a prelude (see *Prelude* below).
   `kubiq-md` keeps only a fence's language, so `kubiq_runbook::format` scans fences itself, by byte
   span, and a rewrite touches only the blocks it owns. Frontmatter: `params` (declared; bound by a
   provider, the literal `default` otherwise), `target` (`local` only), `gate`
@@ -240,7 +245,9 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
 - **Graph and states.** A step needs `needs=`, else the previous step (checks ignored); `needs=`
   empty starts a branch. Lints: missing or duplicate id, unknown need, a need on a check, cycle,
   `check-of` a check, bad attribute, unbound parameter, an interpreter this host lacks, a
-  non-local target, `interactive`. An error blocks the cells it touches, nothing else. States —
+  non-local target, `interactive`, a need on a prelude, `check-of` a prelude, a check marked
+  `prelude`. An error blocks the cells it touches, nothing else. An error on a prelude also blocks
+  every cell that runs it. States —
   waiting, ready, running, checking, done, failed, skipped, overridden, cancelled, timed-out,
   interrupted, stale, invalid — are derived on every read from the text, the bindings and the
   evidence, never stored (`graph.rs`). A step is done when its latest attempt exited 0, every check
@@ -252,6 +259,40 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
   as interrupted. The host projects the evidence into `output` blocks under each cell (latest
   excerpt, earlier runs one line each, verdicts, skips, overrides), idempotently; an `output` block
   anyone else writes is replaced, one for a cell with no evidence is left alone.
+- **Structure** (`kubiq_runbook::structure`, pure). A section is a head block and the `output`
+  blocks after it. A head is a prose run, a cell or an example fence. A section is addressed by its
+  head's block index, the index the viewer draws rows by. `move_section` swaps a section with the
+  one above or below it. `delete_section` removes a section. A cell moves and goes with its
+  `output` blocks. `move_cell` (up, down, after or before a cell) and `delete_cell` address a cell
+  by id. `rename_cell` rewrites the `{#id}` and every `needs=`, `check-of=` and `output` `cell=`
+  that names it, and each prose link to it, `[text](#id)`. Other mentions of the id in prose do
+  not change, and nothing inside a fence changes except its attribute group. A new id has letters, digits, `-` and
+  `_`, a letter or digit first, and nothing in the document names it yet. Each edit keeps the
+  file's line endings.
+- **Deleting runs and renaming a cell.** Two requests of a person rewrite the evidence file
+  atomically. A run never does. `DeleteRuns { cell, attempt }` removes one attempt, or every
+  attempt of the cell (`None`), with its log. Verdicts and decisions stay. The host then removes
+  the cell's `output` blocks and projects the evidence again. A deleted attempt's id is never used
+  again: `last-id` beside the evidence keeps the highest id issued before a delete. Without it, an
+  old proof (`a<id>`) or check (`of`) would name a new attempt. `RenameCell { from, to }` rewrites
+  the saved file through `rename_cell`, and moves every record of the cell to the new id: its
+  attempts, their logs, its verdicts and decisions, and each prerequisite proof that names it. The
+  cell keeps its runs, and its dependents stay fresh. Pending requests follow the new id. Both
+  requests are refused while the cell or a check of it runs, or the document is locked. A rename
+  is also refused when evidence already names the new id, or when the caller's revision is not the
+  current one. The window refuses a rename while the tab has unsaved changes or an open editor
+  (`AppState::runbook_rename_cell`). A provider is not told: an edition's history keeps the
+  records it was given.
+- **A rename repairs itself.** The rename is written to `renames` (one `from to` line each)
+  first. Then the evidence is rewritten, the logs move and the file is written. When a log cannot
+  move or the file cannot be written, the evidence and the logs go back. Two cases leave the file
+  naming `from` while the evidence names `to`: a crash after the evidence moved, or a buffer read
+  before the rename and saved after it. In both, the file has an explicit cell `from`, names no
+  `to`, and the evidence names `to` and not `from`. The next projection, agent read or agent write
+  then applies the rename to the file again, moves any log left under the old name, and logs a
+  `renamed` change. The journal is kept: a later rename of `to` updates its line. The cost is that
+  a person cannot give the old id back by a text edit while the runs carry the new one. A rename
+  in the viewer does it.
 - **Runs.** A fresh process per cell, no terminal, its own process group (`taskkill /T /F` on
   Windows), the interpreter by fence language and the host's OS (`shell.rs`: `sh` on Unix, `pwsh`
   then Windows PowerShell on Windows; `pwsh -NoProfile -NonInteractive -Command -`, `cmd /d /s /c`,
@@ -262,6 +303,24 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
   lines with real numbers, under 8 KB; the live tail is batched every 40 ms, at most 15 lines a
   frame. Timeout and Stop end the group (TERM, then KILL after 2 s). Cells run in parallel; output
   blocks are written one at a time.
+- **Prelude.** No shell state passes between cells. `$RUNBOOK_ENV` carries values only. A prelude
+  cell (```` ```sh {#setup prelude} ````) carries the rest: aliases, functions, `cd`, `set -e`, a
+  sourced file. A prelude is not a step. It is not in the graph, not ready and not in
+  `ready_steps`. A direct run, a request, a skip or an override of it is refused. When another
+  cell runs, the host puts the body of each prelude of the same interpreter family
+  (`shell::prelude_family`) before the cell's body, in document order, one newline between each,
+  in one process. Only known shells have a family: `sh`, `bash`, `zsh`, `dash` and `ksh` are one
+  POSIX family, PowerShell is one, `cmd` is one. So a `bash` or `zsh` prelude also goes into an
+  `sh` cell, and it must use only what each of them accepts. Any other interpreter (`shell=python3`,
+  `node`, `fish`) takes no prelude, and a prelude in one is a warning (`prelude-shell`). A prelude
+  that no cell runs is a warning too (`unused-prelude`). A prelude of another family does not
+  apply. Several preludes of one family are concatenated, with no lint. Parameters are substituted in the prelude and secrets
+  are masked the same way as in the cell. The cell's command `display` and `hash` cover the whole
+  script (`graph::script`), so an edit to a prelude makes every cell that runs it stale and
+  refuses an approval of the old text. A cell with no prelude keeps its earlier hash. The same
+  script goes to an ssh target. `Command.prelude` names the preludes a cell runs, and
+  `Command.is_prelude` marks a prelude. `read_runbook` shows both. `needs=`, `confirm=`,
+  `target=`, `timeout=`, `retry=` and `expect=` on a prelude are ignored, with a warning.
 - **Where it runs.** On the host that serves the project: this machine, a full remote host
   (`--serve`), or **the drone** serving it — the drone's relay answers `Runbook` with the same
   worker (lean `kubiq-host`), so cells run, are captured, masked and logged on the drone and only
@@ -285,6 +344,25 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
   if every command's hash — target included — is still the one the agent asked about
   (`service::gate_approvals`), otherwise nothing runs and the request stays pending with a note;
   *Deny* resolves it as skipped by a person. Either way the agent hears it through its doc queue.
+- **Agent edits by id.** `move_cell`, `delete_cell` and `rename_cell` are tools of
+  `kubiq-runbook` (`mcp/runbook.rs`). A move or a delete applies `structure` to the saved text and
+  writes it as `write_runbook` does. Each takes an optional `rev`, the revision the agent read: a
+  later change refuses the edit. Without it, the revision of the text the tool reads is used. A
+  rename goes through
+  `Service::rename_cell` and moves the evidence too. These are edits of the document, so no gate
+  applies. The agent has no tool to stop a run or to delete runs: both act on what a person ran,
+  and only the viewer sends them.
+- **Change log** (`Service::changes`, `runbook_changes`). The worker keeps the last 500 changes
+  in memory. Each change has a kind, a cell, an attempt, a sentence and, when known, `by`
+  (`local-user` or the agent's name), `person` (a window asked) and `agent` (the agent's key). A move is `moved` and a delete is `removed` (an agent's
+  tools, through `Service::write_noted`). A rename is `renamed`. Deleted runs are `deleted`, with
+  their attempts. An edit on disk is `edited`: the worker compares each explicit cell's id and
+  fence hash with the text it last saw, and names the cells added, removed and changed. Moved
+  cells are those outside the longest run of cells that kept their order. A
+  person's move or delete in the viewer arrives this way, when the tab is saved. Without `since`,
+  `runbook_changes` starts at the calling agent's own cursor, kept per agent key. The first call
+  returns everything kept. The bound agent's doc queue gets `edited`, `renamed`, `deleted`,
+  `moved` and `removed`, except a change it made itself.
 - **Provider seam.** `kubiq_host::runbook::Registry` on `Contributions::runbook_providers` (empty
   in the base): a `Provider` binds parameters (and secrets) for a document, may make it read-only (`locked`) or
   editable but not runnable (`idle`), is told
@@ -300,27 +378,54 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
   the host applies; its tooltip says what each does. A click switches the frontmatter's `gate:`
   line in the buffer, and the switch is marked *not saved* until the tab is saved. A provider's
   `locked` greys it out. Rows: prose rendered; per cell its
-  id, kind, state, needs, checks, command (selectable, zoom), controls (Edit, Run, Stop, Skip,
-  Override, Pass/Fail with a note, Accept readonly), an agent's request bar, the live tail, and
-  each output block as a box like a chat tool call: a header line (chevron, cell, facts, *Open the
-  full output* — the retained log up to 2 MB in the zoom dialog) and the excerpt under it. A cell's
-  latest run is open, an earlier one shut; a click on the header opens or shuts it. That is view
-  state: the file is not written. Keys: Shift/Ctrl-Enter approve and run the selected cell
+  chevron, id, kind, state, needs, checks, the preludes it runs after (*after #setup*), command
+  (selectable, zoom; only the cell's own part, though the zoom and the approval carry the whole
+  script), a toolbar (Edit, Run, Stop, Skip, Override, Pass/Fail with a note, Accept readonly,
+  the shell, `⋯`), an agent's request bar, the live tail, and each output block as a box like a
+  chat tool call: a header line (chevron, cell, facts, *Open the full output* — the retained log
+  up to 2 MB in the zoom dialog — and *Delete this run*) and the excerpt under it. A prelude cell
+  shows a *prelude* chip instead of a state, and has no Run, Stop or Skip; the run keys skip it.
+  A cell's chevron collapses it to its header line, hiding its command and its runs; the
+  header's *Collapse all* / *Expand all* does every code cell. A cell's latest run is open, an
+  earlier one shut; a click on the run header opens or shuts it. All of that is view state: the
+  file is not written. The command and run boxes draw with half the code block's usual padding
+  (`output::text_block_with`, `tight`); notebooks keep theirs. Keys: Shift/Ctrl-Enter approve and run the selected cell
   (answering its pending request), `I I` stops it, F zooms its command.
-- **Editing in Preview** (`kubiq_runbook::edit`). Every prose section, the title included, and
-  every cell's command is editable in place: the edit icon (on hover for prose) swaps it for a
-  text field. A double click on prose selects a word, as in any markdown. `+ Markdown` and `+ Code` after each section (shown on hover, always shown at
-  the end) open a field for a new block there: after the section's output blocks, a new cell as a
-  bare fence with a fresh `{#step-<n>}` that no cell, `needs=` or `output` block names. Save, ⌘⏎
-  or leaving the field writes the buffer, and the tab turns dirty; ⌘S writes the field first,
-  then saves the tab. Shift-Enter types a newline. Escape or Cancel writes nothing, and an empty
-  new block writes nothing. The field keeps its text apart from the buffer until it saves, so a
-  live reload does not clobber it: the save finds the block again by its text, and refuses with a
-  note when that block changed. A write keeps the file's line endings (CRLF stays CRLF). A
-  command edited but not saved shows the buffer's text with a *not saved* mark. Nothing runs
-  while a field is open, the tab is dirty, or the host has not read the saved file yet: the run
-  controls are off, and `AppState::runbook_run` refuses with a note for any button or key. A
-  provider's `locked` hides the editing controls.
+- **Prose and type.** Each prose section, and each plain fence (an example, ```` ```mermaid ````
+  included), is drawn by the Markdown view's own renderer (`ui::mdview::blocks::row`, one block at
+  a time, the page margins removed): tables, highlighted code with its toolbar, mermaid diagrams,
+  images, lists, links, the zoom dialog on a code block, table or diagram, text selection and ⌘C.
+  A link `[text](#id)` scrolls to the cell `#id` and selects it; `#slug` scrolls to a heading;
+  the cell names in *needs*, *after* and a run header jump the same way. A target that does not
+  exist leaves a note. Any other link opens as in the Markdown view. Sizes are the app's tokens:
+  prose at the Markdown view's metrics; commands, run excerpts and the live tail at the editor's
+  mono size (`Content`/`Body`) and the Markdown code line height; the toolbar, cell header, run
+  header, bars and menus at `Chrome` sizes (`Label`, `Body`), the run header as the chat's tool
+  box (one 24px row, an XSmall chevron).
+- **Editing in Preview** (`kubiq_runbook::edit`, `kubiq_runbook::structure`). Every section has a
+  toolbar: a code cell the one above, a prose section (the title included) Edit and `⋯`, shown
+  while the pointer is anywhere on the section. Edit swaps the section, or a cell's command, for
+  a text field. A double click on prose selects a word, as in any markdown. `⋯` holds *+ Code
+  after*, *+ Markdown after*, *Move up*, *Move down*, *Rename…* (a cell), *Delete all runs* (a
+  cell) and *Delete*. A new block's field opens after the section's output blocks; a new cell is a
+  bare fence with a fresh `{#step-<n>}` that no cell, `needs=` or `output` block names. Move and
+  Delete are buffer edits of the whole section, a cell with its output blocks; Delete asks first.
+  *Delete this run* and *Delete all runs* ask first, then ask the host
+  (`AppState::runbook_delete_runs`): the runs are its evidence, so an output block deleted in the
+  text comes back. *Rename…* asks for the new id (letters, digits, `-`, `_`) and the host renames
+  the cell, every reference and its evidence (`AppState::runbook_rename_cell`), on the saved file
+  only. The shell control names the cell's interpreter (*default (sh)* for a bare fence); its menu
+  (Default, sh, bash, zsh, PowerShell, Windows PowerShell, cmd) rewrites the fence language and
+  drops a `shell=` attribute. Every buffer edit turns the tab dirty, and an edited command needs a
+  new approval. Save, ⌘⏎ or leaving the field writes the buffer; ⌘S writes the field first, then
+  saves the tab. Shift-Enter types a newline. Escape or Cancel writes nothing, and an empty new
+  block writes nothing. The field keeps its text apart from the buffer until it saves, so a live
+  reload does not clobber it: the save finds the block again by its text, and refuses with a note
+  when that block changed. A write keeps the file's line endings (CRLF stays CRLF). A command
+  edited but not saved shows the buffer's text with a *not saved* mark. Nothing runs while a
+  field is open, the tab is dirty, or the host has not read the saved file yet: the run controls
+  are off, and `AppState::runbook_run` refuses with a note for any button or key. A provider's
+  `locked` hides the editing controls.
 
 ## Failure
 

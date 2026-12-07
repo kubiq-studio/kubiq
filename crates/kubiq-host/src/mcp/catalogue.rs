@@ -1447,7 +1447,7 @@ pub const SERVERS: &[ServerSpec] = &[
     ServerSpec {
         name: KUBIQ_RUNBOOK,
         title: "Runbooks",
-        description: "Work on a runbook (*.runbook.md) with the user: a markdown document whose fenced cells ```sh {#id needs=a,b check-of=x readonly confirm=\"…\" timeout=30s retry=10x15s expect=\"re\"} are steps and checks of a graph, run only by the human. You write and edit cells and prose (write_runbook, revision-checked), read states and outputs, and ASK for a run (request_run) or a manual verdict (request_check); you never run a cell. Every runnable cell needs an explicit #id. Without needs= a step needs the previous step; needs= (empty) starts a parallel branch. A step is done only when it exited 0 and its checks passed. ```output blocks are written by Kubiq from recorded evidence: never write them. Poll runbook_changes after a request to see what happened.",
+        description: "Work on a runbook (*.runbook.md) with the user: a markdown document whose fenced cells ```sh {#id needs=a,b check-of=x readonly confirm=\"…\" timeout=30s retry=10x15s expect=\"re\"} are steps and checks of a graph, run only by the human. You write and edit cells and prose (write_runbook, revision-checked; move_cell, delete_cell and rename_cell by id), read states and outputs, and ASK for a run (request_run) or a manual verdict (request_check); you never run a cell. Every runnable cell needs an explicit #id. Without needs= a step needs the previous step; needs= (empty) starts a parallel branch. A step is done only when it exited 0 and its checks passed. ```output blocks are written by Kubiq from recorded evidence: never write them. Poll runbook_changes after a request to see what happened.",
         tools: &[
             ToolSpec {
                 name: "read_runbook",
@@ -1460,13 +1460,28 @@ pub const SERVERS: &[ServerSpec] = &[
                 schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The runbook (*.runbook.md): relative to the project root, or absolute inside it."}, "text": {"type": "string"}, "rev": {"type": "string", "description": "The revision you edited; empty only to create a new file."}}, "required": ["path", "text", "rev"], "additionalProperties": false}"#,
             },
             ToolSpec {
+                name: "move_cell",
+                description: "Move a cell, with its ```output blocks, by id: `to` up or down (past the next section: a cell or a prose run), or after or before the cell `other`. Moving changes what a step without needs= needs (the previous step). Pass `rev` to refuse the move if the runbook changed since you read it. Returns the new rev and the lints.",
+                schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The runbook (*.runbook.md): relative to the project root, or absolute inside it."}, "cell": {"type": "string"}, "to": {"type": "string", "enum": ["up", "down", "after", "before"]}, "other": {"type": "string", "description": "The cell to go after or before; required for those."}, "rev": {"type": "string", "description": "The revision you read (read_runbook or your last edit). Optional: when given and the runbook changed since, nothing is done."}}, "required": ["path", "cell", "to"], "additionalProperties": false}"#,
+            },
+            ToolSpec {
+                name: "delete_cell",
+                description: "Delete a cell and its ```output blocks from the text, by id. Its recorded runs stay in the evidence. Pass `rev` to refuse it if the runbook changed since you read it. Returns the new rev and the lints (a needs= that named it is now an error).",
+                schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The runbook (*.runbook.md): relative to the project root, or absolute inside it."}, "cell": {"type": "string"}, "rev": {"type": "string", "description": "The revision you read (read_runbook or your last edit). Optional: when given and the runbook changed since, nothing is done."}}, "required": ["path", "cell"], "additionalProperties": false}"#,
+            },
+            ToolSpec {
+                name: "rename_cell",
+                description: "Rename a cell: its #id and every needs=, check-of= and output block that names it. Its recorded runs move to the new id, so it keeps them and its dependents stay done. Refused while it runs, or when the new id is invalid (letters, digits, - and _) or already used. Prose links to it, [text](#old-id), are rewritten. Other mentions of the old id are not changed. Refused while it or a check of it runs. Pass `rev` to refuse it if the runbook changed since you read it. Returns the new rev.",
+                schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The runbook (*.runbook.md): relative to the project root, or absolute inside it."}, "from": {"type": "string"}, "to": {"type": "string"}, "rev": {"type": "string", "description": "The revision you read (read_runbook or your last edit). Optional: when given and the runbook changed since, nothing is done."}}, "required": ["path", "from", "to"], "additionalProperties": false}"#,
+            },
+            ToolSpec {
                 name: "ready_steps",
                 description: "What can run now (ready steps, stale steps whose needs are done, and pending automatic checks), and what each waiting step still waits on.",
                 schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The runbook (*.runbook.md): relative to the project root, or absolute inside it."}}, "required": ["path"], "additionalProperties": false}"#,
             },
             ToolSpec {
                 name: "runbook_changes",
-                description: "What happened since `since` (0 for everything kept): edits on disk, your writes, runs started and finished with their outcome, verdicts, skips and overrides, requests filed and resolved. Returns the changes and the cursor to pass next time. This is your loop: request, then poll this, then read the output and plan the next step.",
+                description: "What happened on the runbook since you last called this (omit `since`; your first call returns everything kept), or since the cursor `since` (0 for everything kept). Changes: edits on disk with the cells they added, removed, changed or moved; writes; cells moved, deleted (`removed`) or renamed (from and to); runs deleted (cell and attempts); runs started and finished with their outcome; verdicts, skips and overrides; requests filed and resolved. Each change says who did it (`by`) when known. Returns the changes and the cursor. This is your loop: request, then poll this, then read the output and plan the next step.",
                 schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The runbook (*.runbook.md): relative to the project root, or absolute inside it."}, "since": {"type": "integer", "minimum": 0}}, "required": ["path"], "additionalProperties": false}"#,
             },
             ToolSpec {

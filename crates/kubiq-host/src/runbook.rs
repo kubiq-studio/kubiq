@@ -78,8 +78,12 @@ struct Reporter {
     bound: Bound,
 }
 
-/// The change-log kinds the bound agent is told about. Its own writes and requests are not news.
-const NEWS: &[&str] = &["finished", "verdict", "decision", "resolved", "edited"];
+/// The change-log kinds the bound agent is told about. Its own writes and requests are not news,
+/// nor is a change it made itself (`Change::agent` is its key); another agent's change is.
+const NEWS: &[&str] = &[
+    "finished", "verdict", "decision", "resolved", "edited", "renamed", "deleted", "moved",
+    "removed",
+];
 
 impl kubiq_runbook::service::Sink for Reporter {
     fn event(&self, doc: &DocRef, event: Event) {
@@ -110,6 +114,7 @@ impl kubiq_runbook::service::Sink for Reporter {
             Event::Changed(change) => {
                 if let (Some(agent_id), Some(voice)) = (bound, &self.voice)
                     && NEWS.contains(&change.kind.as_str())
+                    && change.agent != Some(agent_id.to_string())
                 {
                     voice.say(Message::QueueDocEvent {
                         project_id,
@@ -335,6 +340,13 @@ fn serve(service: &Service, bound: &Bound, job: Job) {
             Some(RunbookEvent::Ran(service.run(&doc, &approvals, &options)))
         }
         RunbookRequest::Stop { cell } => service.stop(&doc, &cell).err().map(refused),
+        RunbookRequest::DeleteRuns { cell, attempt } => {
+            service.delete_runs(&doc, &cell, attempt).err().map(refused)
+        }
+        RunbookRequest::RenameCell { from, to } => service
+            .rename_cell(&doc, &from, &to, None, &engine::service::Actor::Person)
+            .err()
+            .map(refused),
         RunbookRequest::Skip { cell, reason } => service
             .decide(&doc, &cell, engine::evidence::DecisionKind::Skip, reason)
             .err()

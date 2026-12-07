@@ -4,7 +4,8 @@
 //!
 //! **Where things are.** The document is the project's file (`DocRef::abs`). Its evidence lives
 //! beside it under the host's data for the project (`DocRef::data`, resolved by the host, never
-//! composed here): `evidence.jsonl`, `env` (`$RUNBOOK_ENV`) and `logs/<cell>-<attempt>.log`.
+//! composed here): `evidence.jsonl`, `env` (`$RUNBOOK_ENV`), `logs/<cell>-<attempt>.log`, and
+//! `last-id` once runs were deleted (the id floor: a deleted attempt's id is never reused).
 //!
 //! **A captured run** is a fresh process per cell — `sh -c` or `shell=` — with no terminal, its own
 //! process group, stdout and stderr streamed, the bound secrets masked before any byte is written,
@@ -164,13 +165,138 @@ pub const FULL_READ_CAP: usize = 2 * 1024 * 1024;
 pub struct Change {
     pub seq: u64,
     pub at: String,
-    /// `edited`, `written`, `started`, `finished`, `verdict`, `decision`, `requested`, `resolved`.
+    /// `edited` (the file changed on disk: which cells were added, removed, changed or moved),
+    /// `written`, `started`, `finished`, `verdict`, `decision`, `requested`, `resolved`,
+    /// `renamed` (a cell got a new id), `deleted` (runs were deleted), `moved` (an agent moved a
+    /// cell), `removed` (an agent deleted a cell).
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cell: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt: Option<u64>,
     pub text: String,
+    /// Who did it, when the worker knows: `local-user` for a person, the agent's name for an
+    /// agent's tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// A person did it (a window's request).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub person: bool,
+    /// The key of the agent that did it, so that agent is not told of its own change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+}
+
+/// Who asked for a change the log records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Actor {
+    /// A person, through a window.
+    Person,
+    /// An agent's tool: its key and its name.
+    Agent { key: String, name: String },
+}
+
+impl Actor {
+    fn name(&self) -> &str {
+        match self {
+            Actor::Person => LOCAL_USER,
+            Actor::Agent { name, .. } => name,
+        }
+    }
+}
+
+/// The cells of `text` in order, each with a hash of its whole fence: what an edit on disk is
+/// compared by.
+fn cell_prints(text: &str) -> Vec<(String, String)> {
+    let book = Runbook::parse(text);
+    book.cells
+        .iter()
+        .filter(|c| c.explicit)
+        .map(|c| {
+            let span = book.source.blocks[c.block].span.clone();
+            (c.id.clone(), params::short_hash(text[span].as_bytes()))
+        })
+        .collect()
+}
+
+/// What an edit on disk did to the cells, as a sentence.
+fn describe_edit(old: &[(String, String)], new: &[(String, String)]) -> String {
+    let has = |list: &[(String, String)], id: &str| list.iter().any(|(i, _)| i == id);
+    let ids = |list: Vec<&String>| {
+        list.iter()
+            .map(|i| format!("#{i}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let added: Vec<&String> = new
+        .iter()
+        .map(|(i, _)| i)
+        .filter(|i| !has(old, i))
+        .collect();
+    let removed: Vec<&String> = old
+        .iter()
+        .map(|(i, _)| i)
+        .filter(|i| !has(new, i))
+        .collect();
+    let changed: Vec<&String> = new
+        .iter()
+        .filter(|(i, h)| old.iter().any(|(o, oh)| o == i && oh != h))
+        .map(|(i, _)| i)
+        .collect();
+    // Of the cells in both, the ones that moved: all but the longest run that kept its order.
+    let kept_old: Vec<&String> = old.iter().map(|(i, _)| i).filter(|i| has(new, i)).collect();
+    let kept_new: Vec<&String> = new.iter().map(|(i, _)| i).filter(|i| has(old, i)).collect();
+    let pos: Vec<usize> = kept_new
+        .iter()
+        .map(|n| kept_old.iter().position(|o| o == n).unwrap_or(0))
+        .collect();
+    let mut len = vec![1usize; pos.len()];
+    let mut prev = vec![None; pos.len()];
+    for k in 0..pos.len() {
+        for j in 0..k {
+            if pos[j] < pos[k] && len[j] + 1 > len[k] {
+                len[k] = len[j] + 1;
+                prev[k] = Some(j);
+            }
+        }
+    }
+    let mut stays = vec![false; pos.len()];
+    let mut at = (0..pos.len()).rev().max_by_key(|k| len[*k]);
+    while let Some(k) = at {
+        stays[k] = true;
+        at = prev[k];
+    }
+    let moved: Vec<&String> = kept_new
+        .iter()
+        .zip(&stays)
+        .filter(|(_, s)| !**s)
+        .map(|(n, _)| *n)
+        .collect();
+    let mut parts = Vec::new();
+    for (word, list) in [
+        ("added", added),
+        ("removed", removed),
+        ("changed", changed),
+        ("moved", moved),
+    ] {
+        if !list.is_empty() {
+            parts.push(format!("{word} {}", ids(list)));
+        }
+    }
+    if parts.is_empty() {
+        "the document changed on disk: prose only".into()
+    } else {
+        format!("the document changed on disk: {}", parts.join("; "))
+    }
+}
+
+/// How [`Service::write_noted`] logs its write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Note {
+    pub kind: String,
+    pub cell: Option<String>,
+    pub text: String,
+    pub by: Actor,
 }
 
 /// What `write_runbook` answered.
@@ -201,12 +327,43 @@ struct DocState {
     last_rev: String,
     /// Changes not yet told to the sink.
     outbox: Vec<Change>,
+    /// The highest id ever handed out before runs were deleted (`last-id`): a deleted attempt's
+    /// id is never handed out again, so no old proof or check names a new attempt.
+    floor: u64,
+    /// The cells of the text at `last_rev` ([`cell_prints`]), so an edit on disk can say what it
+    /// changed.
+    last_cells: Vec<(String, String)>,
+    /// Each reader's change-log cursor (an agent's key): where its next `changes` call without
+    /// `since` starts.
+    cursors: HashMap<String, u64>,
 }
 
 const MAX_CHANGES: usize = 500;
 
 impl DocState {
+    /// The next free record id: above every record and above the floor.
+    fn next_id(&self) -> u64 {
+        self.evidence.next_id().max(self.floor + 1)
+    }
+
+    /// The text on disk is now `text`, written by the worker: no edit to report.
+    fn mark(&mut self, text: &str) {
+        self.last_rev = params::short_hash(text.as_bytes());
+        self.last_cells = cell_prints(text);
+    }
+
     fn change(&mut self, kind: &str, cell: Option<&str>, attempt: Option<u64>, text: String) {
+        self.change_by(kind, cell, attempt, text, None);
+    }
+
+    fn change_by(
+        &mut self,
+        kind: &str,
+        cell: Option<&str>,
+        attempt: Option<u64>,
+        text: String,
+        by: Option<&Actor>,
+    ) {
         self.seq += 1;
         let change = Change {
             seq: self.seq,
@@ -215,6 +372,12 @@ impl DocState {
             cell: cell.map(str::to_string),
             attempt,
             text,
+            by: by.map(|a| a.name().to_string()),
+            person: by == Some(&Actor::Person),
+            agent: match by {
+                Some(Actor::Agent { key, .. }) => Some(key.clone()),
+                _ => None,
+            },
         };
         self.outbox.push(change.clone());
         self.changes.push(change);
@@ -308,6 +471,10 @@ impl Service {
         doc.data.join("env")
     }
 
+    fn floor_path(doc: &DocRef) -> PathBuf {
+        doc.data.join("last-id")
+    }
+
     /// The document's state, loaded on first use. A start with no finish from an earlier process is
     /// closed as interrupted here, before anything reads the evidence.
     fn state<'a>(
@@ -329,6 +496,12 @@ impl Service {
                 next_request: 1,
                 last_rev: String::new(),
                 outbox: Vec::new(),
+                floor: std::fs::read_to_string(Self::floor_path(doc))
+                    .ok()
+                    .and_then(|s| s.trim().parse().ok())
+                    .unwrap_or(0),
+                last_cells: Vec::new(),
+                cursors: HashMap::new(),
             };
             let lost = state.evidence.unfinished();
             for started in lost {
@@ -425,6 +598,8 @@ impl Service {
                 });
             }
         }
+        graph::block_after_preludes(&book, &commands, &mut lints);
+        graph::lint_preludes(&book, &commands, &mut lints);
         let states = graph::states(&book, &commands, evidence, &lints);
         Reading {
             text,
@@ -498,11 +673,19 @@ impl Service {
     }
 
     /// Note an edit made outside the worker (the editor, an agent's own file tools).
-    fn note_rev(state: &mut DocState, rev: &str) {
-        if !state.last_rev.is_empty() && state.last_rev != rev {
-            state.change("edited", None, None, "the document changed on disk".into());
+    /// The change names the cells the edit added, removed, changed or moved.
+    fn note_rev(state: &mut DocState, text: &str) {
+        let rev = params::short_hash(text.as_bytes());
+        if state.last_rev == rev {
+            return;
         }
-        state.last_rev = rev.to_string();
+        let cells = cell_prints(text);
+        if !state.last_rev.is_empty() {
+            let what = describe_edit(&state.last_cells, &cells);
+            state.change("edited", None, None, what);
+        }
+        state.last_rev = rev;
+        state.last_cells = cells;
     }
 
     /// Open (or refresh) a document: recover, project, answer its state and publish it.
@@ -511,8 +694,7 @@ impl Service {
         let state = self.state(&mut docs, doc);
         self.project_locked(state);
         let reading = self.read(doc, &state.evidence)?;
-        let rev = params::short_hash(reading.text.as_bytes());
-        Self::note_rev(state, &rev);
+        Self::note_rev(state, &reading.text);
         self.publish(state, &reading);
         Ok(self.snapshot_of(state, &reading))
     }
@@ -521,22 +703,47 @@ impl Service {
     pub fn snapshot(&self, doc: &DocRef) -> Result<(Snapshot, String), String> {
         let mut docs = lock(&self.inner.docs);
         let state = self.state(&mut docs, doc);
+        self.repair_locked(state);
         let reading = self.read(doc, &state.evidence)?;
-        let rev = params::short_hash(reading.text.as_bytes());
-        Self::note_rev(state, &rev);
+        Self::note_rev(state, &reading.text);
         Ok((self.snapshot_of(state, &reading), reading.text))
     }
 
-    /// Rewrite the document's output blocks from the evidence, if they differ.
+    /// Project only when the file still names a cell by an id its evidence left
+    /// ([`Service::repaired`]): a read that finds nothing to repair writes nothing.
+    fn repair_locked(&self, state: &mut DocState) {
+        let Ok(text) = std::fs::read_to_string(state.doc.abs()) else {
+            return;
+        };
+        if Self::repaired(state, &text).is_some() {
+            self.project_locked(state);
+        }
+    }
+
+    /// Rewrite the document's output blocks from the evidence, if they differ, after completing
+    /// any rename the file missed ([`Service::repaired`]).
     fn project_locked(&self, state: &mut DocState) {
         let _w = lock(&self.inner.write);
         let path = state.doc.abs();
         let Ok(text) = std::fs::read_to_string(&path) else {
             return;
         };
-        let projected = crate::project::project(&text, &state.evidence);
+        // An edit someone saved is reported before the projection writes over its revision.
+        Self::note_rev(state, &text);
+        let repaired = Self::repaired(state, &text);
+        if repaired.is_some() {
+            state.change(
+                "renamed",
+                None,
+                None,
+                "the file named a cell by the id its runs left; the rename was applied again"
+                    .into(),
+            );
+        }
+        let projected =
+            crate::project::project(repaired.as_deref().unwrap_or(&text), &state.evidence);
         if projected != text && write_atomic(&path, projected.as_bytes()).is_ok() {
-            state.last_rev = params::short_hash(projected.as_bytes());
+            state.mark(&projected);
         }
     }
 
@@ -572,6 +779,11 @@ impl Service {
                 }
                 (PendingKind::Run, CellKind::Manual) => {
                     return Err(format!("#{cell} is a manual check; use request_check"));
+                }
+                (PendingKind::Run, _) if c.prelude => {
+                    return Err(format!(
+                        "#{cell} is a prelude: it never runs on its own; request the cells it prepares"
+                    ));
                 }
                 _ => {}
             }
@@ -788,6 +1000,11 @@ impl Service {
         if cell.kind == CellKind::Manual {
             return Err(format!("#{id} is a manual check: record a verdict instead"));
         }
+        if cell.prelude {
+            return Err(format!(
+                "#{id} is a prelude: it never runs on its own, it runs first in every cell of its shell"
+            ));
+        }
         if r.lints.blocked.contains(id) {
             let why = r
                 .lints
@@ -862,7 +1079,7 @@ impl Service {
                 cell.confirm.as_deref().unwrap_or_default()
             ));
         }
-        let attempt = state.evidence.next_id();
+        let attempt = state.next_id();
         Ok(Started {
             attempt,
             cell: id.clone(),
@@ -890,7 +1107,9 @@ impl Service {
         opts: &RunOptions,
     ) -> Result<(), String> {
         let cell = r.book.cell(&started.cell).cloned().expect("checked");
-        let (exec, _) = params::subst(&cell.body, &r.bindings, Form::Exec);
+        // The preludes of the cell's family, then the cell: the script its hash covers.
+        let script = graph::script(&r.book, &r.commands[&cell.id]);
+        let (exec, _) = params::subst(&script, &r.bindings, Form::Exec);
         let secrets = r.bindings.secrets();
         let control = Arc::new(Control {
             stop: AtomicBool::new(false),
@@ -1001,13 +1220,18 @@ impl Service {
                 return Err(format!("#{cell} is not a readonly cell"));
             }
             DecisionKind::AcceptReadonly => {}
+            _ if c.prelude => {
+                return Err(format!(
+                    "#{cell} is a prelude: it has no state to skip or override"
+                ));
+            }
             _ if !c.is_step() => {
                 return Err(format!("#{cell} is a check; skip or override its step"));
             }
             _ => {}
         }
         let record = Record::Decision(Decision {
-            id: state.evidence.next_id(),
+            id: state.next_id(),
             cell: cell.into(),
             kind,
             reason: reason.clone(),
@@ -1071,7 +1295,7 @@ impl Service {
             return Err(format!("#{cell} judges #{step}, which has not succeeded"));
         }
         let record = Record::Verdict(Verdict {
-            id: state.evidence.next_id(),
+            id: state.next_id(),
             cell: cell.into(),
             pass,
             note,
@@ -1097,11 +1321,281 @@ impl Service {
         Ok(())
     }
 
+    // ── structure ────────────────────────────────────────────────────────────────────────────
+
+    /// Why `cell` cannot be restructured now: it or a check of it runs, or the document is locked.
+    fn busy(state: &DocState, reading: &Reading, cell: &str) -> Option<String> {
+        if let Some(why) = &reading.status.locked {
+            return Some(format!("locked: {why}"));
+        }
+        let running = |id: &str| {
+            state
+                .evidence
+                .of_cell(id)
+                .iter()
+                .any(|a| a.finished.is_none())
+        };
+        if running(cell) {
+            return Some(format!("#{cell} is running: stop it first"));
+        }
+        reading
+            .book
+            .checks_of(cell)
+            .find(|c| running(&c.id))
+            .map(|c| format!("#{}, a check of #{cell}, is running: stop it first", c.id))
+    }
+
+    fn renames_path(doc: &DocRef) -> PathBuf {
+        doc.data.join("renames")
+    }
+
+    /// The renames this document's evidence went through, `from to` a line: what
+    /// [`Service::repaired`] completes when the file still names the old id.
+    fn renames(doc: &DocRef) -> Vec<(String, String)> {
+        std::fs::read_to_string(Self::renames_path(doc))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| {
+                let (a, b) = l.split_once(' ')?;
+                Some((a.to_string(), b.to_string()))
+            })
+            .collect()
+    }
+
+    /// The text with every rename the evidence went through and the file did not: the file has an
+    /// explicit cell `from` and names no `to`, and the evidence names `to` and not `from`. That is
+    /// a rename cut short (the evidence moved, the file was not written), or a stale buffer saved
+    /// over a finished one. A log left under its old name is moved too. `None`: nothing to do.
+    fn repaired(state: &DocState, text: &str) -> Option<String> {
+        let mut out = text.to_string();
+        let mut changed = false;
+        for (from, to) in Self::renames(&state.doc) {
+            if !state.evidence.names(&to) || state.evidence.names(&from) {
+                continue;
+            }
+            for a in state.evidence.of_cell(&to) {
+                let new = state.doc.data.join(&a.started.log);
+                let old = state
+                    .doc
+                    .data
+                    .join(format!("logs/{from}-{}.log", a.started.attempt));
+                if !new.exists() && old.exists() {
+                    let _ = std::fs::rename(old, new);
+                }
+            }
+            if let Ok(next) = crate::structure::rename_cell(&out, &from, &to) {
+                out = next;
+                changed = true;
+            }
+        }
+        changed.then_some(out)
+    }
+
+    /// Rewrite the evidence file from memory, atomically.
+    fn rewrite_evidence(doc: &DocRef, evidence: &Evidence) -> std::io::Result<()> {
+        write_atomic(&Self::evidence_path(doc), evidence.to_jsonl().as_bytes())
+    }
+
+    /// Delete a cell's recorded runs — one attempt, or all of them (`None`) — with their logs, and
+    /// rewrite the document's `output` blocks without them. A person's request only: the evidence
+    /// file is rewritten, and the ids the runs held are never handed out again.
+    pub fn delete_runs(
+        &self,
+        doc: &DocRef,
+        cell: &str,
+        attempt: Option<u64>,
+    ) -> Result<(), String> {
+        let mut docs = lock(&self.inner.docs);
+        let state = self.state(&mut docs, doc);
+        let reading = self.read(doc, &state.evidence)?;
+        if let Some(why) = Self::busy(state, &reading, cell) {
+            return Err(why);
+        }
+        let before = state.evidence.clone();
+        let floor = state.floor.max(before.max_id());
+        let gone = state.evidence.remove_runs(cell, attempt);
+        if gone.is_empty() {
+            return Err(match attempt {
+                Some(n) => format!("#{cell} has no run with attempt {n}"),
+                None => format!("#{cell} has no runs"),
+            });
+        }
+        {
+            let _w = lock(&self.inner.write);
+            let written = write_atomic(&Self::floor_path(doc), floor.to_string().as_bytes())
+                .and_then(|()| Self::rewrite_evidence(doc, &state.evidence));
+            if let Err(e) = written {
+                state.evidence = before;
+                return Err(format!("cannot delete the runs: {e}"));
+            }
+            state.floor = floor;
+            for s in &gone {
+                // Only a log under the evidence directory: the record's own relative name.
+                let rel = Path::new(&s.log);
+                if rel.is_relative()
+                    && !rel
+                        .components()
+                        .any(|c| matches!(c, std::path::Component::ParentDir))
+                {
+                    let _ = std::fs::remove_file(doc.data.join(rel));
+                }
+            }
+            if let Ok(text) = std::fs::read_to_string(doc.abs()) {
+                Self::note_rev(state, &text);
+                let projected = crate::project::project(
+                    &crate::project::drop_outputs(&text, cell),
+                    &state.evidence,
+                );
+                if projected != text && write_atomic(&doc.abs(), projected.as_bytes()).is_ok() {
+                    state.mark(&projected);
+                }
+            }
+        }
+        let ids: Vec<String> = gone.iter().map(|s| s.attempt.to_string()).collect();
+        let what = format!(
+            "#{cell}: run(s) deleted by a person, attempt(s) {}",
+            ids.join(", ")
+        );
+        state.change_by("deleted", Some(cell), attempt, what, Some(&Actor::Person));
+        let reading = self.read(doc, &state.evidence)?;
+        self.publish(state, &reading);
+        Ok(())
+    }
+
+    /// Rename cell `from` to `to` in the saved file ([`crate::structure::rename_cell`]) and move
+    /// its evidence and logs with it, so it keeps its runs and its dependents stay fresh. `base`:
+    /// the revision the asker read; a different current one refuses. Returns the new revision.
+    ///
+    /// **The order makes it self-repairing.** The rename is journalled (`renames`) first, then the
+    /// evidence is rewritten, the logs moved and the file written. A failure before the file is
+    /// written puts the evidence and logs back. A crash after the evidence moved, or a stale buffer
+    /// saved over the renamed file, leaves a file that names `from` and evidence that names `to`:
+    /// the next projection renames the file ([`Service::repaired`]).
+    pub fn rename_cell(
+        &self,
+        doc: &DocRef,
+        from: &str,
+        to: &str,
+        base: Option<&str>,
+        by: &Actor,
+    ) -> Result<String, String> {
+        let mut docs = lock(&self.inner.docs);
+        let state = self.state(&mut docs, doc);
+        let reading = self.read(doc, &state.evidence)?;
+        Self::note_rev(state, &reading.text);
+        let rev = params::short_hash(reading.text.as_bytes());
+        if let Some(base) = base.filter(|b| *b != rev) {
+            return Err(format!(
+                "conflict: the runbook changed since revision {base}; it is now {rev}. Read it again and redo the rename."
+            ));
+        }
+        if let Some(why) = Self::busy(state, &reading, from) {
+            return Err(why);
+        }
+        let text = crate::structure::rename_cell(&reading.text, from, to)?;
+        if state.evidence.names(to) {
+            return Err(format!(
+                "#{to} has recorded runs of its own: delete them or pick another id"
+            ));
+        }
+        let before = state.evidence.clone();
+        let logs = state.evidence.rename_cell(from, to);
+        if let Some((_, new)) = logs.iter().find(|(_, new)| doc.data.join(new).exists()) {
+            state.evidence = before;
+            return Err(format!("cannot rename: {new} already exists"));
+        }
+        let _w = lock(&self.inner.write);
+        // The journal: an earlier rename into `from` now ends at `to`; one back to itself goes.
+        let mut journal: Vec<(String, String)> = Self::renames(doc)
+            .into_iter()
+            .map(|(a, b)| {
+                if b == from {
+                    (a, to.to_string())
+                } else {
+                    (a, b)
+                }
+            })
+            .filter(|(a, b)| a != b && a != to)
+            .collect();
+        journal.push((from.to_string(), to.to_string()));
+        let lines: String = journal.iter().map(|(a, b)| format!("{a} {b}\n")).collect();
+        if let Err(e) = std::fs::create_dir_all(&doc.data)
+            .and_then(|()| write_atomic(&Self::renames_path(doc), lines.as_bytes()))
+        {
+            state.evidence = before;
+            return Err(format!("cannot rename: {e}"));
+        }
+        if let Err(e) = Self::rewrite_evidence(doc, &state.evidence) {
+            state.evidence = before;
+            return Err(format!("cannot rename the evidence: {e}"));
+        }
+        // Put the evidence and every log moved so far back where the file still names them.
+        let undo = |state: &mut DocState, moved: &[(&String, &String)]| {
+            for (old, new) in moved {
+                let _ = std::fs::rename(doc.data.join(new), doc.data.join(old));
+            }
+            let _ = Self::rewrite_evidence(doc, &before);
+            state.evidence = before.clone();
+        };
+        let mut moved = Vec::new();
+        for (old, new) in &logs {
+            let src = doc.data.join(old);
+            if !src.exists() {
+                continue;
+            }
+            if let Err(e) = std::fs::rename(&src, doc.data.join(new)) {
+                undo(state, &moved);
+                return Err(format!("cannot move the log {old}: {e}"));
+            }
+            moved.push((old, new));
+        }
+        let projected = crate::project::project(&text, &state.evidence);
+        if let Err(e) = write_atomic(&doc.abs(), projected.as_bytes()) {
+            undo(state, &moved);
+            return Err(format!("cannot write {}: {e}", doc.rel));
+        }
+        drop(_w);
+        let rev = params::short_hash(projected.as_bytes());
+        state.mark(&projected);
+        for p in &mut state.pending {
+            for c in &mut p.cells {
+                if c == from {
+                    *c = to.to_string();
+                }
+            }
+            if let Some(h) = p.hashes.remove(from) {
+                p.hashes.insert(to.to_string(), h);
+            }
+        }
+        state.change_by(
+            "renamed",
+            Some(to),
+            None,
+            format!("#{from} renamed #{to} by {}", by.name()),
+            Some(by),
+        );
+        let reading = self.reading(doc, projected, &state.evidence);
+        self.publish(state, &reading);
+        Ok(rev)
+    }
+
     // ── the agent's side ─────────────────────────────────────────────────────────────────────
 
     /// A whole-body write, checked against `base`. Host-owned output blocks are regenerated from
     /// the evidence whatever the text says about them.
     pub fn write(&self, doc: &DocRef, text: &str, base: &str) -> Result<WriteOutcome, String> {
+        self.write_noted(doc, text, base, None)
+    }
+
+    /// [`Service::write`], logged as `note` instead of `written`: an agent's structural edit
+    /// (`moved`, `removed`) says what it did.
+    pub fn write_noted(
+        &self,
+        doc: &DocRef,
+        text: &str,
+        base: &str,
+        note: Option<Note>,
+    ) -> Result<WriteOutcome, String> {
         let mut docs = lock(&self.inner.docs);
         let state = self.state(&mut docs, doc);
         let current = std::fs::read_to_string(doc.abs()).unwrap_or_default();
@@ -1110,40 +1604,60 @@ impl Service {
             if rev != base {
                 return Ok(WriteOutcome::Conflict { rev });
             }
+            Self::note_rev(state, &current);
             let reading = self.reading(doc, current, &state.evidence);
             if let Some(why) = &reading.status.locked {
                 return Err(format!("locked: {why}"));
             }
         }
-        let projected = crate::project::project(text, &state.evidence);
+        // A write from a copy read before a rename still names the old id.
+        let text = Self::repaired(state, text).unwrap_or_else(|| text.to_string());
+        let projected = crate::project::project(&text, &state.evidence);
         {
             let _w = lock(&self.inner.write);
             write_atomic(&doc.abs(), projected.as_bytes())
                 .map_err(|e| format!("cannot write {}: {e}", doc.rel))?;
         }
         let rev = params::short_hash(projected.as_bytes());
-        state.last_rev = rev.clone();
-        state.change("written", None, None, "the agent wrote the document".into());
+        state.mark(&projected);
+        match note {
+            Some(n) => state.change_by(&n.kind, n.cell.as_deref(), None, n.text, Some(&n.by)),
+            // `write_runbook` names no actor.
+            None => state.change("written", None, None, "the agent wrote the document".into()),
+        }
         let reading = self.reading(doc, projected, &state.evidence);
         let lints = reading.lints.clone();
         self.publish(state, &reading);
         Ok(WriteOutcome::Written { rev, lints })
     }
 
-    /// The change log after `since`, and the cursor to pass next.
-    pub fn changes(&self, doc: &DocRef, since: u64) -> Result<(Vec<Change>, u64), String> {
+    /// The change log after `since`, and the cursor to pass next. Without `since`, it starts where
+    /// `reader`'s last call ended (everything kept on its first call). Every call with a `reader`
+    /// moves that reader's cursor to the end.
+    pub fn changes(
+        &self,
+        doc: &DocRef,
+        since: Option<u64>,
+        reader: Option<&str>,
+    ) -> Result<(Vec<Change>, u64), String> {
         let mut docs = lock(&self.inner.docs);
         let state = self.state(&mut docs, doc);
+        self.repair_locked(state);
         if let Ok(text) = std::fs::read_to_string(doc.abs()) {
-            let rev = params::short_hash(text.as_bytes());
-            Self::note_rev(state, &rev);
+            Self::note_rev(state, &text);
         }
+        let since = since
+            .or_else(|| reader.and_then(|r| state.cursors.get(r).copied()))
+            .unwrap_or(0);
         let out = state
             .changes
             .iter()
             .filter(|c| c.seq > since)
             .cloned()
             .collect();
+        if let Some(r) = reader {
+            state.cursors.insert(r.to_string(), state.seq);
+        }
         Ok((out, state.seq))
     }
 
@@ -1792,6 +2306,8 @@ mod tests {
             hash: hash.into(),
             unbound: Vec::new(),
             target: None,
+            prelude: Vec::new(),
+            is_prelude: false,
         };
         let pending = Pending {
             id: 1,
@@ -1941,6 +2457,110 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
+    }
+
+    #[test]
+    fn a_renamed_cell_keeps_its_runs_and_deleted_runs_leave_no_trace() {
+        let text = "# Ops\n\n```sh {#a}\necho one\n```\n\n```sh {#b}\necho two\n```\n";
+        let f = fixture("structure", text, Limits::default(), vec![]);
+        f.run(&["a"]);
+        f.wait();
+        f.run(&["b"]);
+        f.wait();
+        f.run(&["b"]);
+        f.wait();
+        assert_eq!(f.state("b"), StepState::Done);
+
+        // Rename: the runs, the logs and the dependent's freshness follow the id.
+        let stale = f.text();
+        assert!(
+            f.service
+                .rename_cell(&f.doc, "a", "first", Some("0000"), &Actor::Person)
+                .is_err(),
+            "a stale revision refuses"
+        );
+        f.service
+            .rename_cell(&f.doc, "a", "first", None, &Actor::Person)
+            .unwrap();
+        let doc = f.text();
+        assert!(
+            doc.contains("```sh {#first}") && doc.contains("cell=first"),
+            "{doc}"
+        );
+        assert!(!doc.contains("cell=a "), "{doc}");
+        assert_eq!(f.state("first"), StepState::Done);
+        assert_eq!(
+            f.state("b"),
+            StepState::Done,
+            "b's proof follows the rename"
+        );
+        let a = f.attempt("first");
+        assert!(f.doc.data.join(&a.started.log).exists());
+        assert!(
+            f.service
+                .rename_cell(&f.doc, "first", "b", None, &Actor::Person)
+                .is_err()
+        );
+        // A buffer read before the rename is saved over it: the next read renames the file again.
+        std::fs::write(f.doc.abs(), &stale).unwrap();
+        assert_eq!(f.state("first"), StepState::Done);
+        assert!(f.text().contains("```sh {#first}"), "{}", f.text());
+        assert!(f.doc.data.join(&a.started.log).exists());
+
+        // Delete one run, then every run: the logs and the blocks go, and no id comes back.
+        let latest = f.attempt("b");
+        f.service
+            .delete_runs(&f.doc, "b", Some(latest.id()))
+            .unwrap();
+        assert!(!f.doc.data.join(&latest.started.log).exists());
+        assert!(f.text().contains("cell=b"), "the first run of b stays");
+        f.service.delete_runs(&f.doc, "b", None).unwrap();
+        assert!(!f.text().contains("cell=b"), "{}", f.text());
+        assert!(f.service.delete_runs(&f.doc, "b", None).is_err());
+        f.run(&["b"]);
+        f.wait();
+        assert!(
+            f.attempt("b").id() > latest.id(),
+            "a deleted id is not reused"
+        );
+
+        // The change log says what happened and who did it; a reader has its own cursor.
+        let (all, _) = f.service.changes(&f.doc, None, Some("agent-1")).unwrap();
+        assert!(
+            all.iter()
+                .any(|c| c.kind == "renamed" && c.by.as_deref() == Some(LOCAL_USER))
+        );
+        assert!(all.iter().any(|c| c.kind == "deleted"));
+        let (none, _) = f.service.changes(&f.doc, None, Some("agent-1")).unwrap();
+        assert!(none.is_empty(), "{none:?}");
+        // A person's edit on disk names the cells it touched.
+        let text = f.text().replace("echo two", "echo 2");
+        std::fs::write(f.doc.abs(), text).unwrap();
+        let (news, _) = f.service.changes(&f.doc, None, Some("agent-1")).unwrap();
+        assert!(
+            news.iter()
+                .any(|c| c.kind == "edited" && c.text.ends_with("changed #b")),
+            "{news:?}"
+        );
+    }
+
+    #[test]
+    fn an_edit_on_disk_names_the_cells_it_touched() {
+        let p = |ids: &[(&str, &str)]| -> Vec<(String, String)> {
+            ids.iter()
+                .map(|(i, h)| (i.to_string(), h.to_string()))
+                .collect()
+        };
+        let old = p(&[("a", "1"), ("b", "2"), ("c", "3"), ("d", "4"), ("e", "5")]);
+        let new = p(&[("b", "2"), ("c", "9"), ("d", "4"), ("a", "1"), ("f", "6")]);
+        assert_eq!(
+            describe_edit(&old, &new),
+            "the document changed on disk: added #f; removed #e; changed #c; moved #a"
+        );
+        assert_eq!(
+            describe_edit(&old, &old),
+            "the document changed on disk: prose only"
+        );
     }
 
     #[test]
@@ -2172,9 +2792,15 @@ mod tests {
         let (snap, _) = f.service.snapshot(&f.doc).unwrap();
         assert!(snap.pending.is_empty());
         assert_eq!(f.state("a"), StepState::Done);
-        let (changes, cursor) = f.service.changes(&f.doc, 0).unwrap();
+        let (changes, cursor) = f.service.changes(&f.doc, Some(0), None).unwrap();
         assert!(changes.iter().any(|c| c.kind == "finished"));
-        assert!(f.service.changes(&f.doc, cursor).unwrap().0.is_empty());
+        assert!(
+            f.service
+                .changes(&f.doc, Some(cursor), None)
+                .unwrap()
+                .0
+                .is_empty()
+        );
         // read_output pages the log and refuses the wrong cell.
         let a = f.attempt("a");
         assert!(
@@ -2182,6 +2808,28 @@ mod tests {
                 .read_output(&f.doc, a.id(), "zz", &OutputQuery::All)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_prelude_runs_first_in_the_same_process_and_never_on_its_own() {
+        let text = "```sh {#setup prelude}\ngreet() { echo \"hi $1\"; }\ncd /\n```\n```sh {#a}\ngreet there; pwd\n```\n";
+        let f = fixture("prelude", text, Limits::default(), vec![]);
+        let refused = f.run(&["setup"]);
+        assert!(refused.started.is_empty());
+        assert!(refused.refused[0].1.contains("prelude"), "{refused:?}");
+        let report = f.run(&["a"]);
+        assert_eq!(report.started.len(), 1, "{report:?}");
+        f.wait();
+        assert_eq!(f.state("a"), StepState::Done);
+        let a = f.attempt("a");
+        let log = std::fs::read_to_string(f.doc.data.join(&a.started.log)).unwrap();
+        assert!(log.contains("hi there") && log.contains("\n/\n"), "{log}");
+        assert!(a.started.command.starts_with("greet()"));
+        // An approval of the old text is refused once the prelude changes.
+        let old = f.approve(&["a"]);
+        std::fs::write(f.doc.abs(), f.text().replace("cd /", "cd /tmp")).unwrap();
+        let r = f.service.run(&f.doc, &old, &RunOptions::default());
+        assert!(r.refused[0].1.contains("changed"), "{r:?}");
     }
 
     #[cfg(target_os = "linux")]

@@ -2,13 +2,17 @@
 //!
 //! **The agent never runs a cell and never records a verdict.** It reads, writes (revision-checked;
 //! the host's `output` blocks are regenerated from the evidence whatever it sends), reads logs, and
-//! files requests the human answers in the viewer. Every path resolves inside the agent's own
+//! files requests the human answers in the viewer. It moves, deletes and renames cells by id: a
+//! move or a delete is a write of the current text, a rename also moves the cell's evidence. It
+//! does not stop a run or delete a run's evidence: both are the person's (the viewer's `Stop` and
+//! `DeleteRuns`). Every path resolves inside the agent's own
 //! project folder. Served on a thread per call ([`super::ServiceReach`]).
 
 use std::path::{Path, PathBuf};
 
 use kubiq_proto::ids::ProjectId;
-use kubiq_runbook::service::WriteOutcome;
+use kubiq_runbook::service::{Actor, Note, WriteOutcome};
+use kubiq_runbook::structure::{self, Move};
 use kubiq_runbook::view::{OutputQuery, PendingKind};
 use serde_json::{Value, json};
 
@@ -89,21 +93,53 @@ pub fn call(
         "write_runbook" => {
             let text = str_arg(args, "text")?;
             let rev = args.get("rev").and_then(Value::as_str).unwrap_or("");
-            match service.write(&doc, text, rev)? {
-                WriteOutcome::Written { rev, lints } => Ok(json!({
-                    "ok": true,
-                    "rev": rev,
-                    "lints": lints.lints,
-                })),
-                WriteOutcome::Conflict { rev } => Err(format!(
-                    "conflict: the runbook changed since revision {}; it is now {rev}. Read it again and redo your edit.",
-                    if rev.is_empty() {
-                        "(none)"
-                    } else {
-                        rev.as_str()
-                    }
-                )),
-            }
+            written(service.write(&doc, text, rev)?)
+        }
+        "move_cell" | "delete_cell" => {
+            // A structural edit is an ordinary write of the current text, addressed by id.
+            let cell = str_arg(args, "cell")?;
+            let (snap, text) = service.snapshot(&doc)?;
+            // The revision the agent read, when it names one: a later change is a conflict.
+            let base = args
+                .get("rev")
+                .and_then(Value::as_str)
+                .unwrap_or(&snap.rev)
+                .to_string();
+            let by = facts.name.clone();
+            let (new, kind, what) = if tool == "delete_cell" {
+                let new = structure::delete_cell(&text, cell)?;
+                (new, "removed", format!("#{cell} deleted by {by}"))
+            } else {
+                let other = || str_arg(args, "other").map(str::to_string);
+                let to = match str_arg(args, "to")? {
+                    "up" => Move::Up,
+                    "down" => Move::Down,
+                    "after" => Move::After(other()?),
+                    "before" => Move::Before(other()?),
+                    to => return Err(format!("unknown `to` {to}: up, down, after or before")),
+                };
+                let new = structure::move_cell(&text, cell, &to)?;
+                let place = match &to {
+                    Move::Up => "up".to_string(),
+                    Move::Down => "down".to_string(),
+                    Move::After(o) => format!("after #{o}"),
+                    Move::Before(o) => format!("before #{o}"),
+                };
+                (new, "moved", format!("#{cell} moved {place} by {by}"))
+            };
+            let note = Note {
+                kind: kind.into(),
+                cell: Some(cell.to_string()),
+                text: what,
+                by: agent(facts),
+            };
+            written(service.write_noted(&doc, &new, &base, Some(note))?)
+        }
+        "rename_cell" => {
+            let (from, to) = (str_arg(args, "from")?, str_arg(args, "to")?);
+            let base = args.get("rev").and_then(Value::as_str);
+            let rev = service.rename_cell(&doc, from, to, base, &agent(facts))?;
+            Ok(json!({"ok": true, "rev": rev}))
         }
         "ready_steps" => {
             let (snap, _) = service.snapshot(&doc)?;
@@ -117,8 +153,9 @@ pub fn call(
             Ok(json!({"ready": snap.states.ready(), "waiting": waiting}))
         }
         "runbook_changes" => {
-            let since = args.get("since").and_then(Value::as_u64).unwrap_or(0);
-            let (changes, cursor) = service.changes(&doc, since)?;
+            // Without `since`: from where this agent's last call ended.
+            let since = args.get("since").and_then(Value::as_u64);
+            let (changes, cursor) = service.changes(&doc, since, Some(&facts.key))?;
             Ok(json!({"changes": changes, "cursor": cursor}))
         }
         "read_output" => {
@@ -179,7 +216,34 @@ pub fn call(
             Ok(json!({"attempts": snap.attempts}))
         }
         other => Err(format!(
-            "unknown tool {other}; tools: read_runbook, write_runbook, ready_steps, runbook_changes, read_output, request_run, request_check, list_runs"
+            "unknown tool {other}; tools: read_runbook, write_runbook, move_cell, delete_cell, rename_cell, ready_steps, runbook_changes, read_output, request_run, request_check, list_runs"
+        )),
+    }
+}
+
+/// The calling agent, as the change log records it.
+fn agent(facts: &AgentFacts) -> Actor {
+    Actor::Agent {
+        key: facts.key.clone(),
+        name: facts.name.clone(),
+    }
+}
+
+/// A write's answer: the new revision and the lints, or the conflict to redo.
+fn written(outcome: WriteOutcome) -> Result<Value, String> {
+    match outcome {
+        WriteOutcome::Written { rev, lints } => Ok(json!({
+            "ok": true,
+            "rev": rev,
+            "lints": lints.lints,
+        })),
+        WriteOutcome::Conflict { rev } => Err(format!(
+            "conflict: the runbook changed since revision {}; it is now {rev}. Read it again and redo your edit.",
+            if rev.is_empty() {
+                "(none)"
+            } else {
+                rev.as_str()
+            }
         )),
     }
 }

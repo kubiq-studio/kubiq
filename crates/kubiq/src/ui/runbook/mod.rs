@@ -13,15 +13,22 @@
 //! Every run is a person's click on the command shown: the approval carries the command's hash,
 //! and an edit (or an unsaved buffer) refuses it.
 //!
-//! **Preview edits the buffer in place** (`kubiq_runbook::edit`): a prose section or a cell's
-//! command swaps for a text field (double click, or the edit icon), and `+ Markdown` / `+ Code`
-//! after a section opens one for a new block. Save (⌘⏎, or leaving the field) writes the buffer,
-//! which turns the tab dirty; Escape writes nothing. The field keeps its own text until then, so a
-//! live reload never clobbers it: the save finds its block again by that block's text, and refuses
-//! when the block changed. The header's gate switch rewrites the frontmatter's `gate:` line. An
-//! output block opens and shuts like a chat tool box — view state, never written.
+//! **Preview edits the buffer in place** (`kubiq_runbook::edit`, `kubiq_runbook::structure`).
+//! Every section carries a toolbar: a cell its Edit, Run, Stop, Skip, shell and `⋯`; a prose
+//! section Edit and `⋯`, shown while the pointer is on it. Edit swaps the section for a text
+//! field; `⋯` adds a block after it, moves it, renames a cell, deletes it or its runs. Save (⌘⏎,
+//! or leaving the field) writes the buffer, which turns the tab dirty; Escape writes nothing. The
+//! field keeps its own text until then, so a live reload never clobbers it: the save finds its
+//! block again by that block's text, and refuses when the block changed. Deleting runs and
+//! renaming a cell are the host's (`AppState::runbook_delete_runs`, `runbook_rename_cell`): the
+//! runs are its evidence. The header's gate switch rewrites the frontmatter's `gate:` line. A run
+//! box and a code cell open and shut — view state, never written.
 
+use std::collections::HashMap;
 use std::rc::Rc;
+
+use gpui::SharedString;
+use kubiq_md::Document;
 
 use gpui::Entity;
 use gpui::{
@@ -35,15 +42,22 @@ use kubiq_runbook::edit::{self, Anchor, Place, Target};
 use kubiq_runbook::format::BlockKind;
 use kubiq_runbook::gate::{EVERY_CELL, READONLY_AUTO};
 use kubiq_runbook::model::{CellKind, OUTPUT, Runbook};
+use kubiq_runbook::structure;
 
 use crate::app::AppState;
 use crate::ext::viewer::{self, Claim, ViewerCtx, ViewerSpec};
 use crate::ext::{Registry, ids};
 use crate::state::editor::{FileLanguage, ViewLayout};
-use crate::state::runbook::{Ask, Edit, Key, Saved, Tab, runbooks};
+use crate::state::runbook::{Ask, Delete, Edit, Key, Saved, Section, Tab, runbooks};
 use crate::theme::{self, Family, Role};
 use crate::ui::cells::{self, keys, output};
-use crate::ui::{eid, eid2, handler, kit};
+use crate::ui::mdview::{
+    self,
+    blocks::Metrics,
+    selection::Selection,
+    zoom::{Action as MdAction, BlockUi, ToolHandler, Zoom},
+};
+use crate::ui::{self, eid, eid2, handler, kit};
 
 const LAYOUTS: &[ViewLayout] = &[ViewLayout::Preview, ViewLayout::Source];
 
@@ -73,6 +87,13 @@ pub fn claims(path: &str, _head: Option<&str>) -> Claim {
     } else {
         Claim::No
     }
+}
+
+fn tab_shut(key: &Key, cell: &str, cx: &mut gpui::App) -> bool {
+    runbooks(cx)
+        .tabs
+        .get(key)
+        .is_some_and(|t| t.shut.contains(cell))
 }
 
 fn with_tab<R>(cx: &mut gpui::App, key: &Key, f: impl FnOnce(&mut Tab) -> R) -> Option<R> {
@@ -170,11 +191,14 @@ fn render(ctx: &ViewerCtx<'_>, window: &mut Window, cx: &mut Context<AppState>) 
         window,
         cx,
     );
+    let page = md_page(ctx.app, &key, window, cx);
     let body = body(
         &key,
         &text,
         &book,
         &file_key,
+        ctx.app,
+        &page,
         ctx.buffer,
         dirty || behind,
         window,
@@ -200,6 +224,18 @@ fn render(ctx: &ViewerCtx<'_>, window: &mut Window, cx: &mut Context<AppState>) 
     if let Some(zoom) = cells::zoom::overlay(window, cx) {
         layers = layers.child(zoom);
     }
+    if let Some(menu) = section_menu(&key, &book, ctx.buffer, cx) {
+        layers = layers.child(menu);
+    }
+    if let Some(menu) = shell_menu(&key, ctx.buffer, cx) {
+        layers = layers.child(menu);
+    }
+    if let Some(dialog) = dialogs(&key, ctx.buffer, window, cx) {
+        layers = layers.child(dialog);
+    }
+    if let Some(zoom) = md_zoom(&key, &page, window, cx) {
+        layers = layers.child(zoom);
+    }
     layers.into_any_element()
 }
 
@@ -215,6 +251,8 @@ fn button(
     let f = Rc::new(f);
     let icon: Icon = icon.into();
     kit::icon_button_tip(id, icon, tip, enabled, move |_, window, cx| {
+        // A button on a clickable header (a run's) acts alone.
+        cx.stop_propagation();
         let f = f.clone();
         handler(&entity, move |this, window, cx| f(this, window, cx))(window, cx)
     })
@@ -263,6 +301,46 @@ fn header(
         bar.push(kit::state_chip(role.clone(), theme::accent(), 0.8).into_any_element());
     }
     bar.push(gate_control(key, book, buffer, cx));
+    {
+        // One toggle: collapse every code cell, or expand them all when every one is collapsed.
+        let ids: Vec<String> = book
+            .cells
+            .iter()
+            .filter(|c| c.kind != CellKind::Manual)
+            .map(|c| c.id.clone())
+            .collect();
+        let all_shut = !ids.is_empty() && ids.iter().all(|c| tab_shut(key, c, cx));
+        let (entity, k) = (cx.entity(), key.clone());
+        bar.push(
+            kit::ghost_button(
+                eid("rb-collapse-all", &key.1),
+                Some(if all_shut {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronUp
+                }),
+                if all_shut {
+                    "Expand all"
+                } else {
+                    "Collapse all"
+                },
+                move |_, window, cx| {
+                    let (k, ids) = (k.clone(), ids.clone());
+                    handler(&entity, move |_this, _w, cx| {
+                        with_tab(cx, &k, |t| {
+                            if all_shut {
+                                t.shut.clear();
+                            } else {
+                                t.shut.extend(ids.iter().cloned());
+                            }
+                        });
+                        cx.notify();
+                    })(window, cx)
+                },
+            )
+            .into_any_element(),
+        );
+    }
     {
         let (entity, k, cells) = (cx.entity(), key.clone(), ready.clone());
         let label = format!("Run ready ({})", ready.len());
@@ -689,12 +767,19 @@ fn body(
     text: &str,
     book: &Runbook,
     file_key: &str,
+    app: &AppState,
+    page: &Metrics,
     buffer: &Entity<EditorState>,
     unsaved: bool,
     window: &mut Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let can_edit = editable_doc(key, cx);
+    let shut = runbooks(cx)
+        .tabs
+        .get(key)
+        .map(|t| t.shut.clone())
+        .unwrap_or_default();
     let (place, code_edit) = runbooks(cx)
         .tabs
         .get(key)
@@ -722,6 +807,8 @@ fn body(
         .collect();
 
     let mut rows: Vec<AnyElement> = Vec::new();
+    // Where each cell id and heading slug is drawn, for an in-document link.
+    let mut anchors: HashMap<String, usize> = HashMap::new();
     if place == Some(Place::Lost) {
         rows.push(editor_view(key, buffer, None, cx));
     }
@@ -740,17 +827,26 @@ fn body(
             match &block.kind {
                 BlockKind::Prose => {
                     if !piece.trim().is_empty() {
-                        rows.push(prose_row(key, i, piece, can_edit, buffer, cx));
+                        let doc = prose_doc(app, piece, page, &mut anchors, rows.len());
+                        rows.push(prose_row(key, i, doc, page, can_edit, buffer, cx));
                     }
                 }
+                // A collapsed cell hides its runs.
+                BlockKind::Fence(f)
+                    if f.lang == OUTPUT
+                        && f.attrs
+                            .as_ref()
+                            .and_then(|a| a.get("cell"))
+                            .is_some_and(|c| shut.contains(c)) => {}
                 BlockKind::Fence(f) if f.lang == OUTPUT => {
                     let open_default = latest
                         .get(f.attrs.as_ref().and_then(|a| a.get("cell")).unwrap_or(""))
                         .is_none_or(|l| *l == i);
-                    rows.push(output_block(key, i, f, open_default, cx));
+                    rows.push(output_block(key, i, f, open_default, can_edit, cx));
                 }
                 BlockKind::Fence(_) => match book.cells.iter().find(|c| c.block == i) {
                     Some(cell) => {
+                        anchors.insert(cell.id.clone(), rows.len());
                         let editing_code = code_edit && place == Some(Place::Block(i));
                         rows.push(cell_row(
                             key,
@@ -765,115 +861,391 @@ fn body(
                             cx,
                         ))
                     }
-                    None => rows.push(prose_row(key, i, piece, can_edit, buffer, cx)),
+                    None => {
+                        let doc = prose_doc(app, piece, page, &mut anchors, rows.len());
+                        rows.push(prose_row(key, i, doc, page, can_edit, buffer, cx))
+                    }
                 },
             }
         }
-        // The end of a section: the next block that is not blank is not one of its outputs.
+        // A new block opened from a section's `⋯` stands where the section ends: after the
+        // section's own output blocks.
         let next = blocks[i + 1..].iter().find(|b| !is_blank(text, b));
         let ends = !is_blank(text, block) && next.is_none_or(|b| !is_output(b));
-        if let (true, Some(h)) = (ends, head) {
-            if place == Some(Place::After(h)) {
-                rows.push(editor_view(key, buffer, None, cx));
-            } else if can_edit {
-                rows.push(inserter(key, i, Some(h), next.is_none(), buffer, cx));
-            }
+        if ends && head.is_some() && place == head.map(Place::After) {
+            rows.push(editor_view(key, buffer, None, cx));
         }
     }
     if place == Some(Place::End) {
         rows.push(editor_view(key, buffer, None, cx));
     } else if can_edit && head.is_none() {
-        rows.push(inserter(key, usize::MAX, None, true, buffer, cx));
+        // An empty document has no section to hang a menu on.
+        rows.push(first_section(key, buffer, cx));
+    }
+    let (scroll, width, selections) = {
+        let tab = md_tab(cx, key);
+        (
+            tab.scroll.clone(),
+            tab.width.clone(),
+            tab.selections.values().cloned().collect::<Vec<_>>(),
+        )
+    };
+    // A link's jump, answered now that the rows are numbered.
+    if let Some(target) = md_tab(cx, key).jump.take() {
+        match anchors.get(&target) {
+            Some(row) => {
+                scroll.scroll_to_item(*row);
+                if book.cell(&target).is_some() {
+                    with_tab(cx, key, |t| t.selected = Some(target.clone()));
+                }
+            }
+            None => {
+                with_tab(cx, key, |t| {
+                    t.notice = Some((format!("No cell or heading #{target}"), true))
+                });
+            }
+        }
     }
     div()
         .id(eid("rb-body", &key.1))
         .flex_1()
         .min_h(px(0.))
         .overflow_y_scroll()
+        .track_scroll(&scroll)
+        .relative()
         .px_3()
         .py_2()
         .flex()
         .flex_col()
-        .gap_2()
+        .gap_1p5()
         .children(rows)
+        .child(page_canvas(width, selections))
         .into_any_element()
 }
 
-/// A prose block (or an example fence) drawn as markdown. The edit icon (shown on hover) swaps it
-/// for an editor of its text. A double click stays the markdown's own: it selects a word.
+// ── prose: the Markdown view's renderer ───────────────────────────────────────────────────
+
+/// The Markdown view's per-tab state the prose sections share: each section's text selection and
+/// block toolbar settings, the zoom dialog, the body's width and scroll, a link's pending jump.
+/// View state of `ui::mdview` types, so it lives here rather than in `state/runbook.rs`.
+#[derive(Default)]
+struct MdTab {
+    selections: HashMap<usize, Selection>,
+    ui: HashMap<usize, HashMap<usize, BlockUi>>,
+    zoom: Option<Zoom>,
+    width: Rc<std::cell::Cell<f32>>,
+    scroll: gpui::ScrollHandle,
+    jump: Option<String>,
+}
+
+#[derive(Default)]
+struct MdTabs(HashMap<Key, MdTab>);
+
+impl gpui::Global for MdTabs {}
+
+fn md_tab<'a>(cx: &'a mut gpui::App, key: &Key) -> &'a mut MdTab {
+    cx.default_global::<MdTabs>()
+        .0
+        .entry(key.clone())
+        .or_default()
+}
+
+/// The page's metrics, as the Markdown view measures them, for a column as wide as the runbook's
+/// body and with no page margins of its own: the body pads, a section only sets type.
+fn md_page(app: &AppState, key: &Key, window: &mut Window, cx: &mut Context<AppState>) -> Metrics {
+    let viewport = window.viewport_size();
+    let width = match md_tab(cx, key).width.get() {
+        w if w > 0.0 => w,
+        _ => f32::from(viewport.width) * 0.6,
+    };
+    let mut m = Metrics::measure(
+        window,
+        &app.md_view_config(),
+        width,
+        f32::from(viewport.height),
+        0.0,
+    );
+    m.inset = 0.0;
+    m.margin = 0.0;
+    m.tail = 0.0;
+    m.breakout = width.max(m.column);
+    let (entity, k) = (cx.entity(), key.clone());
+    m.with_link_handler(Rc::new(move |dest: &SharedString, _window, cx| {
+        let (dest, k) = (dest.to_string(), k.clone());
+        entity.update(cx, |this, cx| match dest.strip_prefix('#') {
+            // In this runbook: a cell id or a heading's slug.
+            Some(target) => {
+                md_tab(cx, &k).jump = Some(target.to_string());
+                cx.notify();
+            }
+            None => this.follow_link(&k.1, &dest, cx),
+        });
+    }))
+}
+
+/// A prose section parsed by the Markdown engine; its mermaid fences asked for, its heading slugs
+/// recorded as anchors at `row`.
+fn prose_doc(
+    app: &AppState,
+    piece: &str,
+    page: &Metrics,
+    anchors: &mut HashMap<String, usize>,
+    row: usize,
+) -> Rc<Document> {
+    let doc = kubiq_md::parse(piece);
+    mdview::fences::publish(app, &doc, Some(page.column));
+    for block in &doc.blocks {
+        if let kubiq_md::BlockKind::Heading { slug, .. } = &block.kind {
+            anchors.entry(slug.clone()).or_insert(row);
+        }
+    }
+    Rc::new(doc)
+}
+
+/// One prose section, drawn block by block by the Markdown view (`mdview::blocks::row`): tables,
+/// code with its toolbar, mermaid, images, lists, links, the text selection and the zoom.
+fn md_section(
+    key: &Key,
+    i: usize,
+    doc: Rc<Document>,
+    page: &Metrics,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let entity = cx.entity();
+    let (selection, ui) = {
+        let tab = md_tab(cx, key);
+        let fresh = !tab.selections.contains_key(&i);
+        let selection = tab.selections.entry(i).or_default().clone();
+        if fresh {
+            let weak = entity.downgrade();
+            selection.set_notify(Rc::new(move |cx| {
+                weak.update(cx, |_, cx| cx.notify()).ok();
+            }));
+        }
+        (selection, tab.ui.get(&i).cloned().unwrap_or_default())
+    };
+    let tools: ToolHandler = {
+        let (k, doc) = (key.clone(), doc.clone());
+        Rc::new(move |at, action, _window, cx| {
+            let (k, doc) = (k.clone(), doc.clone());
+            entity.update(cx, |_this, cx| {
+                let tab = md_tab(cx, &k);
+                match action {
+                    MdAction::Expand => {
+                        let ui = tab.ui.get(&i).cloned().unwrap_or_default();
+                        tab.zoom = Zoom::find(&doc, at, &ui);
+                    }
+                    MdAction::Source => {
+                        let b = tab.ui.entry(i).or_default().entry(at).or_default();
+                        b.source = !b.source;
+                    }
+                    MdAction::Width => {
+                        let b = tab.ui.entry(i).or_default().entry(at).or_default();
+                        b.width = b.width.next();
+                    }
+                }
+                cx.notify();
+            });
+        })
+    };
+    let m = page
+        .clone()
+        .with_selection(selection)
+        .with_tools(tools, Rc::new(ui));
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .children((0..doc.blocks.len()).map(|ix| mdview::blocks::row(&doc, ix, &m, None, None)))
+        .into_any_element()
+}
+
+/// Under the body: records its width for the next frame's measure, and follows a text-selection
+/// drag on the window, as the Markdown view does — a drag leaves the block it started in.
+fn page_canvas(width: Rc<std::cell::Cell<f32>>, selections: Vec<Selection>) -> AnyElement {
+    let drag = selections.clone();
+    gpui::canvas(
+        move |bounds, window, cx| {
+            let w = f32::from(bounds.size.width);
+            if (width.get() - w).abs() > 0.5 {
+                width.set(w);
+                // Past the draw: a refresh asked for during prepaint is dropped.
+                window.defer(cx, |window, _| window.refresh());
+            }
+        },
+        move |_, _, window, _| {
+            let moving = drag.clone();
+            window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
+                if phase == gpui::DispatchPhase::Capture {
+                    for s in &moving {
+                        if event.pressed_button == Some(gpui::MouseButton::Left) {
+                            s.drag(event.position, cx);
+                        } else {
+                            s.release();
+                        }
+                    }
+                }
+            });
+            let up = drag.clone();
+            window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, _, _| {
+                if phase == gpui::DispatchPhase::Capture {
+                    for s in &up {
+                        s.release();
+                    }
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_full()
+    .into_any_element()
+}
+
+/// The Markdown view's zoom dialog on a prose block, when one is open.
+fn md_zoom(
+    key: &Key,
+    page: &Metrics,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
+    let open = md_tab(cx, key).zoom.clone()?;
+    let width = f32::from(window.viewport_size().width) * 0.94 - 40.0;
+    let body = mdview::blocks::zoom_body(&open, page, width);
+    let all = open.plain();
+    let (entity, k) = (cx.entity(), key.clone());
+    Some(mdview::zoom::overlay(
+        &open,
+        body,
+        move |_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(all.clone())),
+        move |_, cx| {
+            let k = k.clone();
+            entity.update(cx, |_this, cx| {
+                md_tab(cx, &k).zoom = None;
+                cx.notify();
+            });
+        },
+        window,
+    ))
+}
+
+/// A `#id` that jumps to the cell it names.
+fn jump_label(
+    key: &Key,
+    id: gpui::ElementId,
+    target: &str,
+    text: String,
+    colour: gpui::Rgba,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let (entity, k, t) = (cx.entity(), key.clone(), target.to_string());
+    div()
+        .id(id)
+        .flex_none()
+        .text_color(colour)
+        .cursor_pointer()
+        .hover(|s| s.underline())
+        .child(text)
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            let (k, t) = (k.clone(), t.clone());
+            handler(&entity, move |_this, _w, cx| {
+                md_tab(cx, &k).jump = Some(t.clone());
+                cx.notify();
+            })(window, cx)
+        })
+        .into_any_element()
+}
+
+/// The group every section's toolbar is shown by: hovering anywhere on the section shows it.
+const SECTION: &str = "rb-section";
+
+/// A prose block (or an example fence) drawn as markdown, with the section toolbar at its right:
+/// Edit and `⋯`, shown while the pointer is on the section or its menu is open. Edit swaps the
+/// block for an editor of its text.
 fn prose_row(
     key: &Key,
     i: usize,
-    piece: &str,
+    doc: Rc<Document>,
+    page: &Metrics,
     can_edit: bool,
     buffer: &Entity<EditorState>,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
-    let rendered = output::markdown_block(format!("rb-prose-{}-{i}", key.1), piece.to_string());
+    let rendered = md_section(key, i, doc, page, cx);
     if !can_edit {
         return rendered;
     }
-    let open = {
-        let (k, b) = (key.clone(), buffer.clone());
-        move |_this: &mut AppState, window: &mut Window, cx: &mut Context<AppState>| {
-            let text = b.read(cx).value().to_string();
-            if let Some(anchor) = Anchor::new(&text, i) {
-                let seed = edit::editable(&anchor.original).to_string();
-                open_edit(&k, &b, Target::Block(anchor), seed, window, cx);
-            }
-        }
-    };
-    let pencil = button(
+    let section = Section::Prose(i);
+    let menu_open = runbooks(cx)
+        .tabs
+        .get(key)
+        .is_some_and(|t| t.menu.as_ref().is_some_and(|(s, _)| *s == section));
+    let (k, b) = (key.clone(), buffer.clone());
+    let edit = button(
         eid2("rb-prose-edit", &key.1, i),
         kit::KubiqIcon::ActionEdit,
         "Edit this section",
         true,
         cx,
-        open,
+        move |_this, window, cx| open_block_edit(&k, &b, i, window, cx),
     );
+    let more = more_button(key, section, eid2("rb-prose-more", &key.1, i), cx);
     div()
         .id(eid2("rb-prose", &key.1, i))
+        .group(SECTION)
         .w_full()
+        .pl_2()
         .flex()
         .items_start()
         .gap_1()
+        .border_l_2()
+        .border_color(theme::pane_bg())
+        .hover(|s| s.border_color(theme::border()))
         .child(div().flex_1().min_w(px(0.)).child(rendered))
-        .child(div().opacity(0.).hover(|s| s.opacity(1.)).child(pencil))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .when(!menu_open, |d| {
+                    d.opacity(0.).group_hover(SECTION, |s| s.opacity(1.))
+                })
+                .child(edit)
+                .child(more),
+        )
         .into_any_element()
 }
 
-/// `+ Markdown` and `+ Code` after a section: each opens an editor for a new block there. Faint
-/// until hovered, except at the end of the document.
-fn inserter(
+/// Open an editor on block `i` of the buffer as it reads now.
+fn open_block_edit(
     key: &Key,
+    buffer: &Entity<EditorState>,
     i: usize,
-    head: Option<usize>,
-    last: bool,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) {
+    let text = buffer.read(cx).value().to_string();
+    if let Some(anchor) = Anchor::new(&text, i) {
+        let seed = edit::editable(&anchor.original).to_string();
+        open_edit(key, buffer, Target::Block(anchor), seed, window, cx);
+    }
+}
+
+/// `+ Markdown` and `+ Code` for a document with no section yet.
+fn first_section(
+    key: &Key,
     buffer: &Entity<EditorState>,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let add = |what: &'static str, code: bool, cx: &mut Context<AppState>| {
         let (entity, k, b) = (cx.entity(), key.clone(), buffer.clone());
         kit::ghost_button(
-            eid2("rb-add", &key.1, format!("{what}-{i}")),
+            eid2("rb-add", &key.1, what),
             Some(IconName::Plus),
             what,
             move |_, window, cx| {
                 let (k, b) = (k.clone(), b.clone());
                 handler(&entity, move |_this, window, cx| {
-                    // Anchored on the section's head as the buffer reads now.
-                    let text = b.read(cx).value().to_string();
-                    let after = head.and_then(|h| Anchor::new(&text, h));
-                    let target = if code {
-                        // A bare fence: the target's default shell, on any OS.
-                        Target::NewCode {
-                            after,
-                            lang: String::new(),
-                        }
-                    } else {
-                        Target::NewProse { after }
-                    };
-                    open_edit(&k, &b, target, String::new(), window, cx);
+                    open_new(&k, &b, None, code, window, cx)
                 })(window, cx)
             },
         )
@@ -882,14 +1254,461 @@ fn inserter(
     let md = add("Markdown", false, cx);
     let code = add("Code", true, cx);
     div()
-        .id(eid2("rb-insert", &key.1, i))
         .flex()
         .items_center()
         .gap_1()
-        .when(!last, |d| d.opacity(0.).hover(|s| s.opacity(1.)))
         .child(md)
         .child(code)
         .into_any_element()
+}
+
+/// Open an editor for a new block after the section block `head` heads (`None`: the end). A new
+/// cell is a bare fence: the target's default shell, on any OS.
+fn open_new(
+    key: &Key,
+    buffer: &Entity<EditorState>,
+    head: Option<usize>,
+    code: bool,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) {
+    let text = buffer.read(cx).value().to_string();
+    let after = head.and_then(|h| Anchor::new(&text, h));
+    let target = if code {
+        Target::NewCode {
+            after,
+            lang: String::new(),
+        }
+    } else {
+        Target::NewProse { after }
+    };
+    open_edit(key, buffer, target, String::new(), window, cx);
+}
+
+// ── section menu, shell menu, confirmations ────────────────────────────────────────────────
+
+/// The `⋯` of a section: opens its menu where the pointer went down.
+fn more_button(
+    key: &Key,
+    section: Section,
+    id: gpui::ElementId,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let (entity, k) = (cx.entity(), key.clone());
+    kit::icon_button_tip(
+        id,
+        IconName::Ellipsis,
+        "More",
+        true,
+        move |event, window, cx| {
+            let at = event.position();
+            let at: (f32, f32) = (at.x.into(), at.y.into());
+            let (k, section) = (k.clone(), section.clone());
+            handler(&entity, move |_this, _w, cx| {
+                with_tab(cx, &k, |t| t.menu = Some((section.clone(), at)));
+                cx.notify();
+            })(window, cx)
+        },
+    )
+    .into_any_element()
+}
+
+/// What a section menu row does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Verb {
+    AddCode,
+    AddMarkdown,
+    MoveUp,
+    MoveDown,
+    Rename,
+    DeleteRuns,
+    Delete,
+}
+
+/// The open `⋯` menu of a section, if any.
+fn section_menu(
+    key: &Key,
+    book: &Runbook,
+    buffer: &Entity<EditorState>,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
+    let (section, at) = runbooks(cx).tabs.get(key)?.menu.clone()?;
+    let cell = matches!(section, Section::Cell(_));
+    let mut rows: Vec<(kit::ContextItem, Option<Verb>)> = vec![
+        (
+            kit::ContextItem::new("Code after").icon(IconName::Plus),
+            Some(Verb::AddCode),
+        ),
+        (
+            kit::ContextItem::new("Markdown after").icon(IconName::Plus),
+            Some(Verb::AddMarkdown),
+        ),
+        (kit::ContextItem::separator(), None),
+        (
+            kit::ContextItem::new("Move up").icon(IconName::ArrowUp),
+            Some(Verb::MoveUp),
+        ),
+        (
+            kit::ContextItem::new("Move down").icon(IconName::ArrowDown),
+            Some(Verb::MoveDown),
+        ),
+    ];
+    if cell {
+        rows.push((
+            kit::ContextItem::new("Rename…").icon(kit::KubiqIcon::ActionEdit),
+            Some(Verb::Rename),
+        ));
+    }
+    rows.push((kit::ContextItem::separator(), None));
+    if cell {
+        rows.push((
+            kit::ContextItem::new("Delete all runs").icon(kit::KubiqIcon::ActionDelete),
+            Some(Verb::DeleteRuns),
+        ));
+    }
+    rows.push((
+        kit::ContextItem::new("Delete").icon(kit::KubiqIcon::ActionDelete),
+        Some(Verb::Delete),
+    ));
+    let verbs: Vec<Option<Verb>> = rows.iter().map(|(_, v)| *v).collect();
+    let items: Vec<kit::ContextItem> = rows.into_iter().map(|(i, _)| i).collect();
+    let head = match &section {
+        Section::Prose(i) => Some(*i),
+        Section::Cell(id) => book.cell(id).map(|c| c.block),
+    };
+    let entity = cx.entity();
+    let (k1, k2, b) = (key.clone(), key.clone(), buffer.clone());
+    Some(
+        kit::context_menu(
+            eid("rb-menu", &key.1),
+            gpui::point(px(at.0), px(at.1)),
+            items,
+            ui::indexed(&entity, move |this, index, window, cx| {
+                with_tab(cx, &k1, |t| t.menu = None);
+                if let Some(Some(verb)) = verbs.get(index) {
+                    section_verb(this, &k1, &b, &section, head, *verb, window, cx);
+                }
+                cx.notify();
+            }),
+            handler(&entity, move |_this, _w, cx| {
+                with_tab(cx, &k2, |t| t.menu = None);
+                cx.notify();
+            }),
+        )
+        .into_any_element(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn section_verb(
+    _this: &mut AppState,
+    key: &Key,
+    buffer: &Entity<EditorState>,
+    section: &Section,
+    head: Option<usize>,
+    verb: Verb,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) {
+    match verb {
+        Verb::AddCode | Verb::AddMarkdown => {
+            open_new(key, buffer, head, verb == Verb::AddCode, window, cx)
+        }
+        Verb::Delete => {
+            with_tab(cx, key, |t| {
+                t.delete = Some(Delete::Section(section.clone()))
+            });
+        }
+        Verb::DeleteRuns => {
+            if let Section::Cell(id) = section {
+                with_tab(cx, key, |t| {
+                    t.delete = Some(Delete::Runs { cell: id.clone() })
+                });
+            }
+        }
+        Verb::Rename => {
+            if let Section::Cell(id) = section {
+                let field = cx.new(|cx| InputState::new(window, cx).default_value(id.clone()));
+                field.update(cx, |s, cx| s.focus(window, cx));
+                with_tab(cx, key, |t| t.rename = Some((id.clone(), field)));
+            }
+        }
+        Verb::MoveUp | Verb::MoveDown => {
+            move_section(key, buffer, section, verb == Verb::MoveUp, window, cx);
+        }
+    }
+}
+
+/// The open shell menu, if any: the interpreters a cell's fence may name.
+fn shell_menu(
+    key: &Key,
+    buffer: &Entity<EditorState>,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
+    let (cell, at) = runbooks(cx).tabs.get(key)?.shell_menu.clone()?;
+    let items = edit::SHELLS
+        .iter()
+        .map(|(label, _)| kit::ContextItem::new(*label))
+        .collect();
+    let entity = cx.entity();
+    let (k1, k2, b) = (key.clone(), key.clone(), buffer.clone());
+    Some(
+        kit::context_menu(
+            eid("rb-shell-menu", &key.1),
+            gpui::point(px(at.0), px(at.1)),
+            items,
+            ui::indexed(&entity, move |_this, index, window, cx| {
+                with_tab(cx, &k1, |t| t.shell_menu = None);
+                if let Some((_, lang)) = edit::SHELLS.get(index) {
+                    let text = b.read(cx).value().to_string();
+                    if let Some(new) = edit::set_cell_lang(&text, &cell, lang)
+                        && new != text
+                    {
+                        b.update(cx, |s, cx| s.replace_all(new, window, cx));
+                    }
+                }
+                cx.notify();
+            }),
+            handler(&entity, move |_this, _w, cx| {
+                with_tab(cx, &k2, |t| t.shell_menu = None);
+                cx.notify();
+            }),
+        )
+        .into_any_element(),
+    )
+}
+
+/// The control naming a cell's interpreter: the fence language's, `shell=`'s, or the target's
+/// default as the host resolved it. A click opens the shell menu.
+fn shell_control(
+    key: &Key,
+    cell: &kubiq_runbook::model::Cell,
+    resolved: Option<&str>,
+    can_edit: bool,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let label = match (
+        &cell.shell,
+        kubiq_runbook::shell::names_interpreter(&cell.lang),
+    ) {
+        (Some(shell), _) => format!("{shell} (shell=)"),
+        (None, true) => edit::SHELLS
+            .iter()
+            .find(|(_, l)| *l == cell.lang)
+            .map_or_else(|| cell.lang.clone(), |(label, _)| label.to_string()),
+        (None, false) => format!("default ({})", resolved.unwrap_or("sh")),
+    };
+    let (entity, k, id) = (cx.entity(), key.clone(), cell.id.clone());
+    kit::ghost_button(
+        eid2("rb-shell", &key.1, &cell.id),
+        Some(IconName::SquareTerminal),
+        label,
+        move |event, window, cx| {
+            if !can_edit {
+                return;
+            }
+            let at = event.position();
+            let at: (f32, f32) = (at.x.into(), at.y.into());
+            let (k, id) = (k.clone(), id.clone());
+            handler(&entity, move |_this, _w, cx| {
+                with_tab(cx, &k, |t| t.shell_menu = Some((id.clone(), at)));
+                cx.notify();
+            })(window, cx)
+        },
+    )
+    .when(!can_edit, |b| b.opacity(0.5).cursor_default())
+    .tooltip(|window, cx| {
+        gpui_component::tooltip::Tooltip::new(
+            "The interpreter: the fence language. A change edits the buffer, so the command \
+             needs a new approval.",
+        )
+        .build(window, cx)
+    })
+    .into_any_element()
+}
+
+/// The open delete confirmation or rename prompt, if any.
+fn dialogs(
+    key: &Key,
+    buffer: &Entity<EditorState>,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
+    let (delete, rename) = {
+        let tab = runbooks(cx).tabs.get(key)?;
+        (tab.delete.clone(), tab.rename.clone())
+    };
+    let entity = cx.entity();
+    if let Some(delete) = delete {
+        let (title, message) = match &delete {
+            Delete::Section(Section::Cell(id)) => (
+                "Delete cell",
+                format!("Delete #{id} from the document? Its runs stay in the evidence."),
+            ),
+            Delete::Section(Section::Prose(_)) => (
+                "Delete section",
+                "Delete this markdown section from the document?".to_string(),
+            ),
+            Delete::Run { cell, attempt } => (
+                "Delete run",
+                format!("Delete run {attempt} of #{cell}, its output and its log?"),
+            ),
+            Delete::Runs { cell } => (
+                "Delete all runs",
+                format!("Delete every run of #{cell}, their outputs and their logs?"),
+            ),
+        };
+        let (k1, k2, b) = (key.clone(), key.clone(), buffer.clone());
+        return Some(kit::confirm_modal(
+            "rb-delete",
+            title,
+            &message,
+            "Delete",
+            true,
+            handler(&entity, move |this, window, cx| {
+                with_tab(cx, &k1, |t| t.delete = None);
+                confirm_delete(this, &k1, &b, &delete, window, cx);
+                cx.notify();
+            }),
+            handler(&entity, move |_this, _w, cx| {
+                with_tab(cx, &k2, |t| t.delete = None);
+                cx.notify();
+            }),
+            window,
+        ));
+    }
+    let (from, field) = rename?;
+    let to = field.read(cx).value().trim().to_string();
+    let valid = to != from && structure::valid_id(&to);
+    let (k1, k2, f) = (key.clone(), key.clone(), field.clone());
+    Some(kit::prompt_modal(
+        "rb-rename",
+        "Rename cell",
+        Some(
+            "A new id for the cell. Its runs, and every needs= and check-of= that names it, follow.",
+        ),
+        "Id",
+        &field,
+        "Rename",
+        valid,
+        handler(&entity, move |this, _w, cx| {
+            let to = f.read(cx).value().trim().to_string();
+            with_tab(cx, &k1, |t| t.rename = None);
+            rename_cell(this, &k1, &from, &to, cx);
+            cx.notify();
+        }),
+        handler(&entity, move |_this, _w, cx| {
+            with_tab(cx, &k2, |t| t.rename = None);
+            cx.notify();
+        }),
+        window,
+        cx,
+    ))
+}
+
+// ── structural verbs ───────────────────────────────────────────────────────────────────────
+
+/// A command's own part: its display less the displays of the preludes it runs after. `None` when
+/// the display does not start with them.
+fn own_display(
+    command: &kubiq_runbook::graph::Command,
+    snap: Option<&kubiq_proto::runbook::Snapshot>,
+) -> Option<String> {
+    let mut rest = command.display.as_str();
+    for id in &command.prelude {
+        let mut part = snap?.commands.get(id)?.display.clone();
+        if !part.ends_with('\n') {
+            part.push('\n');
+        }
+        rest = rest.strip_prefix(part.as_str())?;
+    }
+    Some(rest.to_string())
+}
+
+/// A section's head block in the buffer as it reads now.
+fn head_of(text: &str, section: &Section) -> Option<usize> {
+    match section {
+        Section::Prose(i) => Some(*i),
+        Section::Cell(id) => Runbook::parse(text).cell(id).map(|c| c.block),
+    }
+}
+
+/// Write a structural edit of the buffer. An open editor saves first, so the block indices hold.
+fn restructure(
+    key: &Key,
+    buffer: &Entity<EditorState>,
+    section: &Section,
+    what: &str,
+    f: impl Fn(&str, usize) -> Option<String>,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) {
+    if !commit_edit(key, buffer, window, cx) {
+        return;
+    }
+    let text = buffer.read(cx).value().to_string();
+    match head_of(&text, section).and_then(|h| f(&text, h)) {
+        Some(new) if new != text => buffer.update(cx, |s, cx| s.replace_all(new, window, cx)),
+        Some(_) => {}
+        None => {
+            with_tab(cx, key, |t| {
+                t.notice = Some((format!("{what}: not possible here"), true))
+            });
+        }
+    }
+}
+
+fn move_section(
+    key: &Key,
+    buffer: &Entity<EditorState>,
+    section: &Section,
+    up: bool,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) {
+    let dir = if up {
+        structure::Direction::Up
+    } else {
+        structure::Direction::Down
+    };
+    restructure(
+        key,
+        buffer,
+        section,
+        if up { "Move up" } else { "Move down" },
+        |text, head| structure::move_section(text, head, dir),
+        window,
+        cx,
+    );
+}
+
+fn confirm_delete(
+    this: &mut AppState,
+    key: &Key,
+    buffer: &Entity<EditorState>,
+    delete: &Delete,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) {
+    match delete {
+        Delete::Section(section) => restructure(
+            key,
+            buffer,
+            section,
+            "Delete",
+            structure::delete_section,
+            window,
+            cx,
+        ),
+        // Runs are the host's evidence: an output block deleted in the text comes back.
+        Delete::Run { cell, attempt } => this.runbook_delete_runs(key, cell, Some(*attempt), cx),
+        Delete::Runs { cell } => this.runbook_delete_runs(key, cell, None, cx),
+    }
+}
+
+/// A rename moves the cell's evidence too, so the host does it on the saved file.
+fn rename_cell(this: &mut AppState, key: &Key, from: &str, to: &str, cx: &mut Context<AppState>) {
+    this.runbook_rename_cell(key, from, to, cx);
 }
 
 // ── in-place editing ───────────────────────────────────────────────────────────────────────
@@ -1157,6 +1976,7 @@ fn output_block(
     i: usize,
     f: &kubiq_runbook::format::Fence,
     open_default: bool,
+    can_edit: bool,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let attrs = f.attrs.clone().unwrap_or_default();
@@ -1197,7 +2017,8 @@ fn output_block(
     let (entity, k, rk) = (cx.entity(), key.clone(), run_key.clone());
     let mut head = div()
         .id(eid2("rb-run-head", &key.1, i))
-        .min_h(px(24.))
+        // The chat's tool-box header: one 24px row, Label text, an XSmall chevron.
+        .min_h_6()
         .flex()
         .items_center()
         .gap_2()
@@ -1216,9 +2037,15 @@ fn output_block(
             div()
                 .flex_none()
                 .font_family(theme::MONO_FONT)
-                .text_size(theme::font(Family::Content, Role::Label))
-                .text_color(tone)
-                .child(format!("#{cell}")),
+                .text_size(theme::font(Family::Chrome, Role::Label))
+                .child(jump_label(
+                    key,
+                    eid2("rb-run-cell", &key.1, i),
+                    &cell,
+                    format!("#{cell}"),
+                    tone,
+                    cx,
+                )),
         )
         .child(
             div().flex_1().min_w(px(0.)).child(
@@ -1226,7 +2053,7 @@ fn output_block(
                     eid2("rb-run-facts", &key.1, i),
                     facts.clone(),
                     theme::text_muted(),
-                    theme::font(Family::Content, Role::Meta),
+                    theme::font(Family::Chrome, Role::Label),
                 )
                 .font_family(theme::MONO_FONT),
             ),
@@ -1250,6 +2077,24 @@ fn output_block(
                 this.runbook_full_output(&k, &c, attempt);
             },
         ));
+        if can_edit {
+            let (k, c) = (key.clone(), cell.clone());
+            head = head.child(button(
+                eid2("rb-run-delete", &key.1, i),
+                kit::KubiqIcon::ActionDelete,
+                "Delete this run",
+                true,
+                cx,
+                move |_this, _w, cx| {
+                    with_tab(cx, &k, |t| {
+                        t.delete = Some(Delete::Run {
+                            cell: c.clone(),
+                            attempt,
+                        })
+                    });
+                },
+            ));
+        }
     }
     let mut block = div()
         .w_full()
@@ -1264,12 +2109,13 @@ fn output_block(
         .border_color(theme::fade(tone, 0.5))
         .child(head);
     if open && has_body {
-        block = block.child(output::text_block(
+        block = block.child(output::text_block_with(
             format!("rb-out-{}-{i}", key.1),
             format!("#{cell} — output"),
             facts.clone(),
             f.body.clone(),
             theme::text(),
+            true,
         ));
     }
     block.into_any_element()
@@ -1292,6 +2138,7 @@ fn cell_row(
         return div().into_any_element();
     };
     let edit_open = tab.edit.is_some();
+    let shut = tab.shut.contains(&cell.id);
     // The buffer's command is not the one the host runs until the tab is saved.
     let not_saved = unsaved
         && tab
@@ -1350,12 +2197,45 @@ fn cell_row(
         CellKind::Check => "check",
         CellKind::Manual => "manual check",
     };
+    let chevron = {
+        let (entity, k, c) = (cx.entity(), key.clone(), id.clone());
+        div()
+            .id(eid2("rb-cell-chevron", &key.1, &id))
+            .flex_none()
+            .cursor_pointer()
+            .child(
+                Icon::new(if shut {
+                    IconName::ChevronRight
+                } else {
+                    IconName::ChevronDown
+                })
+                .with_size(Size::XSmall)
+                .text_color(theme::text_faint()),
+            )
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(if shut { "Expand" } else { "Collapse" })
+                    .build(window, cx)
+            })
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                let (k, c) = (k.clone(), c.clone());
+                handler(&entity, move |_this, _w, cx| {
+                    with_tab(cx, &k, |t| {
+                        if !t.shut.remove(&c) {
+                            t.shut.insert(c.clone());
+                        }
+                    });
+                    cx.notify();
+                })(window, cx)
+            })
+    };
     let mut title = div()
         .flex()
         .flex_wrap()
         .items_center()
         .gap_2()
-        .text_size(theme::font(Family::Content, Role::Label))
+        .text_size(theme::font(Family::Chrome, Role::Label))
+        .child(chevron)
         .child(
             div()
                 .font_family(theme::MONO_FONT)
@@ -1367,15 +2247,29 @@ fn cell_row(
                 .text_color(theme::text_muted())
                 .child(format!("{kind} · {}", cell.lang)),
         );
-    if let Some(step) = &step {
+    if cell.prelude {
+        // Not a step: it runs only inside the cells of its shell family.
+        title = title.child(kit::state_chip("prelude", theme::accent(), 0.8));
+    } else if let Some(step) = &step {
         let (c, w) = state_chip(step.state);
         title = title.child(kit::state_chip(w, c, 0.8));
         if !step.needs.is_empty() {
-            title = title.child(
-                div()
-                    .text_color(theme::text_muted())
-                    .child(format!("needs {}", step.needs.join(", "))),
-            );
+            let mut needs = div()
+                .flex()
+                .gap_1()
+                .text_color(theme::text_muted())
+                .child("needs");
+            for n in &step.needs {
+                needs = needs.child(jump_label(
+                    key,
+                    eid2("rb-needs", &key.1, format!("{id}-{n}")),
+                    n,
+                    format!("#{n}"),
+                    theme::text_muted(),
+                    cx,
+                ));
+            }
+            title = title.child(needs);
         }
         if !step.waits_on.is_empty() {
             title = title.child(
@@ -1398,6 +2292,24 @@ fn cell_row(
                     .child(format!("checks {of}")),
             );
         }
+    }
+    if let Some(c) = command.as_ref().filter(|c| !c.prelude.is_empty()) {
+        let mut after = div()
+            .flex()
+            .gap_1()
+            .text_color(theme::text_muted())
+            .child("after");
+        for p in &c.prelude {
+            after = after.child(jump_label(
+                key,
+                eid2("rb-after", &key.1, format!("{id}-{p}")),
+                p,
+                format!("#{p}"),
+                theme::text_muted(),
+                cx,
+            ));
+        }
+        title = title.child(after);
     }
     if not_saved {
         title = title.child(kit::badge("not saved", theme::warning()));
@@ -1441,7 +2353,7 @@ fn cell_row(
         ));
     }
     let k = key.clone();
-    if cell.kind != CellKind::Manual {
+    if cell.kind != CellKind::Manual && !cell.prelude {
         let (k1, c1) = (k.clone(), id.clone());
         let confirm = cell.confirm.clone();
         title = title.child(button(
@@ -1495,6 +2407,7 @@ fn cell_row(
         )
     };
     match cell.kind {
+        CellKind::Step if cell.prelude => {}
         CellKind::Step => {
             title = title.child(ask_button(
                 Ask::Skip,
@@ -1537,6 +2450,7 @@ fn cell_row(
     }
     if cell.readonly
         && cell.kind != CellKind::Manual
+        && !cell.prelude
         && book.front.gate.as_deref() == Some("readonly-auto")
     {
         title = title.child(ask_button(
@@ -1546,11 +2460,24 @@ fn cell_row(
             cx,
         ));
     }
+    if cell.kind != CellKind::Manual {
+        let resolved = command.as_ref().map(|c| c.shell.clone());
+        title = title.child(shell_control(key, cell, resolved.as_deref(), can_edit, cx));
+    }
+    if can_edit {
+        title = title.child(more_button(
+            key,
+            Section::Cell(id.clone()),
+            eid2("rb-cell-more", &key.1, &id),
+            cx,
+        ));
+    }
 
     // The command: what will run, secrets masked.
     // An edit not yet saved shows the buffer's text: the host's still has the saved one.
+    // The host's display carries the preludes' text first: the row shows the cell's own part.
     let shown = match &command {
-        Some(c) if !not_saved => c.display.clone(),
+        Some(c) if !not_saved => own_display(c, snap.as_ref()).unwrap_or_else(|| cell.body.clone()),
         _ => cell.body.clone(),
     };
     let facts = match &command {
@@ -1569,21 +2496,20 @@ fn cell_row(
     }
     body = if editing_code {
         body.child(editor_view(key, buffer, Some("Command"), cx))
+    } else if shut {
+        body
     } else {
         body.child(
             div()
                 .w_full()
-                .bg(theme::surface())
-                .border_1()
-                .border_color(theme::border())
-                .px_2()
                 .font_family(theme::MONO_FONT)
-                .child(output::text_block(
+                .child(output::text_block_with(
                     format!("rb-cmd-{}-{id}", key.1),
                     format!("#{id}"),
                     facts,
                     shown,
                     theme::text(),
+                    true,
                 )),
         )
     };
@@ -1681,7 +2607,7 @@ fn cell_row(
                 .px_2()
                 .py_1()
                 .bg(theme::agent_controlled_soft())
-                .text_size(theme::font(Family::Content, Role::Body))
+                .text_size(theme::font(Family::Chrome, Role::Body))
                 .child(bar),
         );
     }
@@ -1762,15 +2688,19 @@ fn cell_row(
     }
 
     // The live tail: fixed height, the newest lines, what was skipped.
-    if let Some(ring) = ring.filter(|_| running) {
+    if let Some(ring) = ring.filter(|_| running && !shut) {
+        // The editor's mono size and the code line height: TAIL_LINES lines exactly.
+        let size = theme::font(Family::Content, Role::Body);
+        let line = f32::from(size) * theme::MD_CODE_LINE_HEIGHT;
         let mut tail = div()
             .w_full()
-            .h(px(15. * 16.))
+            .h(px(line * crate::state::runbook::TAIL_LINES as f32))
             .overflow_hidden()
             .bg(theme::app_bg())
             .px_2()
             .font_family(theme::MONO_FONT)
-            .text_size(theme::font(Family::Content, Role::Dense))
+            .text_size(size)
+            .line_height(px(line))
             .flex()
             .flex_col()
             .justify_end();
@@ -1828,12 +2758,22 @@ fn actions(
         .iter()
         .map(|c| (c.id.clone(), c.confirm.clone()))
         .collect();
+    // A prelude never runs on its own: the run keys skip it, as its row has no Run.
+    let preludes: Vec<String> = book
+        .cells
+        .iter()
+        .filter(|c| c.prelude)
+        .map(|c| c.id.clone())
+        .collect();
     let run = {
         let (k, confirms) = (key.clone(), confirms.clone());
         move |this: &mut AppState, cx: &mut Context<AppState>| {
             let Some(cell) = runbooks(cx).tabs.get(&k).and_then(|t| t.selected.clone()) else {
                 return;
             };
+            if preludes.contains(&cell) {
+                return;
+            }
             // An agent's request on the cell is what this run answers.
             let request = runbooks(cx)
                 .tabs
@@ -1920,4 +2860,35 @@ fn actions(
         commit_edit(&k_save, &b_save, window, cx);
         this.save_file(&f_save, window, cx);
     }))
+    // The prose's text selections, as in the Markdown view: a press drops them (before the block
+    // under the pointer starts its own), ⌘C copies one, Escape closes the zoom.
+    .capture_any_mouse_down({
+        let k = key.clone();
+        cx.listener(move |_this, _, _w, cx| {
+            let cleared = md_tab(cx, &k)
+                .selections
+                .values()
+                .fold(false, |any, s| s.clear() || any);
+            if cleared {
+                cx.notify();
+            }
+        })
+    })
+    .on_key_down({
+        let k = key.clone();
+        cx.listener(move |_this, event: &gpui::KeyDownEvent, _w, cx| {
+            let key = event.keystroke.key.as_str();
+            let tab = md_tab(cx, &k);
+            if key == "escape" && tab.zoom.is_some() {
+                tab.zoom = None;
+                cx.stop_propagation();
+                cx.notify();
+            } else if key == "c" && event.keystroke.modifiers.secondary() {
+                let selections: Vec<Selection> = tab.selections.values().cloned().collect();
+                if selections.iter().any(|s| s.copy(cx)) {
+                    cx.stop_propagation();
+                }
+            }
+        })
+    })
 }

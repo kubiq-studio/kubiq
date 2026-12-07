@@ -5,6 +5,7 @@
 //! except [`service`] (feature `service`), the worker the host runs: files, processes, logs.
 //!
 //! - [`edit`] — the viewer's in-place edits: a block, a command, a new block, the gate line
+//! - [`structure`] — moving and deleting a section, renaming a cell and every reference to it
 //! - [`format`] — frontmatter and fences with their `{#id key=value}` attributes, as byte spans
 //! - [`model`] — the cells and the frontmatter settings
 //! - [`params`] — `{{name}}` substitution and the command hash an approval binds
@@ -32,6 +33,7 @@ pub mod redact;
 #[cfg(feature = "service")]
 pub mod service;
 pub mod shell;
+pub mod structure;
 pub mod view;
 
 /// The suffix a runbook's file name ends in.
@@ -46,6 +48,7 @@ impl kubiq_cells::CellDocument for model::Runbook {
     }
     fn kind_label(&self, id: &str) -> Option<&'static str> {
         self.cell(id).map(|c| match c.kind {
+            model::CellKind::Step if c.prelude => "prelude",
             model::CellKind::Step => "step",
             model::CellKind::Check => "check",
             model::CellKind::Manual => "manual check",
