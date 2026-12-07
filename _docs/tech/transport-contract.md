@@ -3,11 +3,11 @@ id: tech-transport
 title: Transport contract
 kind: tech
 status: draft
-summary: The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, browser, remote-tool, connector, repository, task-source, assist, notification, web asset, drone-mode and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant.
+summary: The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, browser, remote-tool, connector, repository, MCP sign-in, task-source, assist, notification, web asset, drone-mode and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant.
 read_when: you are adding, changing or removing a message, or wiring either half to the bus
-updated: 2026-12-04
+updated: 2026-12-07
 verified: 2026-11-10
-code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/drone_modes.rs]
+code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/nav.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/mcp/code_nav.rs, crates/kubiq-proto/src/workspace.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/mcp/workspaces.rs, crates/kubiq-host/src/drone_modes.rs, crates/kubiq-host/src/mcp/proxy.rs, crates/kubiq-host/src/mcp/relay.rs, crates/kubiq-host/src/mcp/auth.rs, crates/kubiq-host/src/mcp/sign_in.rs]
 depends_on: [tech-architecture]
 review_cycle: monthly
 ---
@@ -445,6 +445,86 @@ it.
 
 This is the one path in the contract the interface acts on directly rather than over the bus, and
 `architecture.md` states the rule that keeps it honest.
+
+### Workspaces
+
+A **workspace** is a folder plus a branch (`D249`). The main workspace is the project
+itself and has no record. A linked workspace is a git worktree, recorded on
+`ProjectRecord.workspaces` as a `WorkspaceRecord`, and addressed by its own `ProjectId`-typed id.
+The types are in `crates/kubiq-proto/src/workspace.rs`.
+
+| Message | Direction | Payload | Responds with |
+|---|---|---|---|
+| `ListWorkspaces` | UI → host | `project_id` | `Workspaces` or `WorkspaceError` |
+| `CreateWorkspace` | UI → host | `project_id`, `spec: NewWorkspace { branch: BranchSpec, binding? }` | `WorkspaceCreated`, `ProjectChanged` and `Workspaces` to every window, or `WorkspaceError`. A `binding` that a workspace holds answers `WorkspaceCreated` with that workspace |
+| `AdoptWorkspace` | UI → host | `project_id`, `path` | As `CreateWorkspace` |
+| `RemoveWorkspace` | UI → host | `project_id`, `workspace`, `branch: BranchDelete`, `discard_changes` | `WorkspaceRemoved`, `ProjectChanged` and `Workspaces` to every window, or `WorkspaceError` |
+| `ForgetWorkspace` | UI → host | `project_id`, `workspace` | As `RemoveWorkspace` |
+| `PruneWorkspaces` | UI → host | `project_id` | `Workspaces` to every window, or `WorkspaceError` |
+| `Workspaces` | host → UI | `project_id`, `rows: Vec<WorkspaceRow>` | — |
+| `WorkspaceCreated` | host → UI | `project_id`, `workspace` | — |
+| `WorkspaceRemoved` | host → UI | `project_id`, `workspace` | — |
+| `WorkspaceError` | host → UI | `project_id`, `agent_id?`, `error: WorkspaceRefusal` | — |
+
+**Every message of the family names the owner.** The host reads any workspace id of the project as
+its owner, and every answer carries the owner's id. `Workspaces` lists the main workspace first
+(`id` = the project's, `main: true`), then the records, then the worktrees git knows that no record
+names (`id: None`). A record whose folder is gone is `missing`.
+
+**A rooted message takes a workspace id unchanged.** The host's `Projects::record` answers a
+workspace id with the owner's record re-rooted on the workspace's folder
+(`ProjectRecord::root_record`). The file, search, index, watch, git, pane and conversation families
+therefore resolve against the worktree.
+
+**A data message keys on the owner (`D250`).** `Message::project_data_id_mut` names the KB, DB, work,
+mission and trust variants. The coordinator rewrites that id to `Projects::project_of(id)` at its
+message entry, so one project has one store, and the reply carries the owner's id. The window
+hands such a reply to the workspace it shows. `ProjectData::resolved` and `ProjectDirs::data`
+normalise a workspace id to its owner too, so a stray id never makes a data directory of its own.
+The view blob, the index and the workarea stay per workspace, under
+`<config root>/projects/<workspace id>/local/`. The coordinator also rewrites the id of eight
+project-family messages to the owner: `UpdateProject`, `SetProjectInitials`,
+`SetProjectHarnessAgents`, `SyncProjectHarnessAgents`, `SetProjectStorage`, `ForgetProject`,
+`LocateProject` and `RefreshProject`. A window that shows a linked workspace sends them with that
+workspace's id. `OpenedProject` keeps the root id. `ConversationStarted` names the root the agent
+runs in, and the window lands it in the root it shows for that project. `MissionLaunch` starts its
+agent in the root `LaunchRequest::root` names, and in the owner's main workspace when that is
+`None`, whichever root the window shows.
+
+**A binding names one workspace.** The binding lives on the `WorkspaceRecord` and never on the
+task. A create whose `binding` a recorded workspace holds makes no worktree: the host answers that
+workspace, as `WorkspaceCreated` to a window, as the root of a mission launch, or as the record to
+an agent's `create_workspace`.
+
+**Missions provision workspaces (`D252`).** `MissionSettings::workspace` is `Main`, `PerMission` or
+`PerTask`. For a launch that is not `Main` the host takes the workspace bound to the mission or the
+task, or creates one, before it sends `MissionLaunch`. `LaunchRequest::root` names that workspace.
+A refused create is a failed launch, written as a `LaunchFailed` comment, and no window is told
+`WorkspaceCreated` or `WorkspaceError` for it. The placement rules are in
+[`../features/workbench-tasks.md`](../features/workbench-tasks.md).
+
+**Agents reach workspaces through `project-info` (`D252`).** `list_workspaces` answers the rows
+`Workspaces` gives, for the agent's own project, to any agent with the server.
+`create_workspace(branch, base?, bind_task?)` creates a workspace on a new branch through the
+`CreateWorkspace` path and answers its `id`, `name`, `branch`, `base`, `path` and `bound_to`. It
+starts nothing. It is refused for an agent whose definition does not grant
+`AgentDefinition::may_create_workspace`. Both are MCP tools, not messages: the listener puts each
+call on a channel to the run loop (`mcp::WorkspaceAsk`) and wakes it. `project_info` answers the
+agent's `workspace`, `branch`, `base`, `main` and `bound_to`.
+
+**`StartConversation.workspace` makes the workspace first (`D252`).** The host creates it on the git
+thread, then starts the conversation in its root. A refusal is a `WorkspaceError` with `agent_id`
+set, and nothing starts. `ConversationStarted.project_id` is the root the conversation runs in. The
+`WorkAgent` and its `WorkSession` are registered under the owner, so `ListWork` and `AgentChanged`
+carry the owner's id. The session's `name` is the workspace's (the project's on the main one),
+`branch` is the branch checked out there, and `worktree` is true for a linked workspace.
+
+**`RemoveWorkspace` refuses before it touches git.** `Live(n)` while a pane or a conversation runs
+in that root. `Uncommitted(n)` while the worktree has changes, unless `discard_changes`. Then the
+folder is removed and git's admin entry pruned. `BranchDelete::IfMerged` deletes the branch only
+when its base holds every commit of it, and keeps it silently otherwise. Only `Force` deletes an
+unmerged branch. A drone-served project answers `Remote`, and a folder that is not a repository
+answers `NotARepository`.
 
 ## The host browse family
 
@@ -1568,7 +1648,8 @@ launch the planner.
 `coordinator` (agent definition ids, `None` is the project default), `parallel` (at least one),
 `approve` (the default for new subtasks), the planner's agent id for a resume, the coordinator's
 (`coordinator_agent`, launched or assigned) and `coordinator_inbox`, the updates it has not been given
-(`D235`). `MissionField` sets each, `CoordinatorAgent` assigning an open agent — refused with
+(`D235`), and `workspace` (`Main`, `PerMission` or `PerTask`, `D252`), which is set at creation.
+`MissionField` sets the others, `CoordinatorAgent` assigning an open agent — refused with
 `MissionError` unless it was started with `kubiq-mission` and `manage-kubiq-tasks` — and a
 replaced coordinator, or one whose driver is switched away, is stopped. A mission parent with no settings reads as
 `MissionSettings::legacy()`: `Manual`, so a mission written before the runner never launches
@@ -1586,8 +1667,9 @@ column is refused** (`MoveTask`): the phase moves only through `MissionControl`.
 mints the `AgentId`, so the runner posts `MissionLaunch` to **one** client (the one that created or
 last touched the mission) carrying a `LaunchRequest` — `id`, `role` (`Planner`, `Coordinator`,
 `Worker`, `Reviewer`, `MissionReviewer`), the task to assign the agent to, the definition, the MCP
-servers, the prompt and, for a planner or a coordinator, the conversation to resume (an assigned
-open agent is "resumed" the same way: re-assigned to the parent and prompted). The window starts or revives the
+servers, the prompt, for a planner or a coordinator the conversation to resume (an assigned
+open agent is "resumed" the same way: re-assigned to the parent and prompted), and `root`, the
+workspace the host made for the mission or the task (`None` is the main workspace). The window starts or revives the
 conversation, assigns it and answers `MissionLaunched` **after** the launch; an answer naming an
 `id` the host no longer holds is discarded. `LaunchOutcome::Failed` is written as a `LaunchFailed`
 comment and the task waits for **Start** or **Retry**.
@@ -1638,7 +1720,7 @@ is what multiplexes several of them down one channel.
 
 | Message | Direction | Payload | Responds with |
 |---|---|---|---|
-| `StartConversation` | UI → host | `agent_id`, `project_id`, `session_id`, `rel_path?`, `agent_type`, `account?`, `definition?`, `model?`, `thinking?`, `mode?`, `mcps`, `skills`, `grants`, `policies`, `spawned_by?`, `remote?` | `ConversationStarted` or `ConversationError` |
+| `StartConversation` | UI → host | `agent_id`, `project_id`, `session_id`, `rel_path?`, `agent_type`, `account?`, `definition?`, `model?`, `thinking?`, `mode?`, `mcps`, `skills`, `grants`, `policies`, `spawned_by?`, `remote?`, `workspace?` | `ConversationStarted`, `ConversationError`, or `WorkspaceError` naming `agent_id` |
 | `PromptAgent` | UI → host | `agent_id`, `text` | — |
 | `CancelTurn` | UI → host | `agent_id` | — |
 | `AnswerPermission` | UI → host | `agent_id`, `request_id`, `option_id` | — |
@@ -2162,7 +2244,7 @@ Forty-seven records travel inside payloads.
 | `McpDraftInfo` | `label`, `server` (a `CatalogMcp`), `params[]` |
 | `RegistryMcpInfo` | `name`, `title?`, `description?`, `version?`, `repository?`, `options[]` (`McpDraftInfo`) |
 | `SkillAdd` | one of: `Link{path, id?}`, `Folder{path}`, `Remote{source, path, id?}` |
-| `AgentDefinition` | `id`, `description?`, `agent_type`, `account?`, `model?`, `mode?`, `thinking?`, `max_subagents?`, `prompt?`, `mcps`, `skills`, `grants`, `mission_assistant?`, `tags`, `disabled`, `project?`, `local?` (`{ folders[] }`) |
+| `AgentDefinition` | `id`, `description?`, `agent_type`, `account?`, `model?`, `mode?`, `thinking?`, `max_subagents?`, `prompt?`, `mcps`, `skills`, `grants`, `mission_assistant?`, `tags`, `disabled`, `project?`, `local?` (`{ folders[] }`), `may_create_workspace` |
 | `PermissionOption` | `option_id`, `name`, `kind` |
 | `CliDir` | `path`, `exists`, `on_path` |
 | `PlanEntry` | `content`, `priority`, `status` |
@@ -2420,6 +2502,91 @@ branch for a drone's answer; `CancelSearch` kills the child. `Scope::Files` is t
 drone serves — tasks, chats and the knowledge base are the coordinator's own state, which a drone
 holds none of, so any other scope answers `SearchFinished` with an empty `searched` rather than an
 error. A machine with none of the three tools answers `SearchError::Walk` naming what was tried.
+
+## The nav family
+
+Code navigation across a project: go to definition, find references, list symbols (tier 2 of
+[code navigation](../inbox/code-navigation-proposal.md)). **Every variant names a pane and a
+request.** `pane_id` is the file panel that asked. `nav_id` is a `NavId` the interface mints, so a
+reply for a request the window no longer holds is discarded. Each request also names its project,
+which is how the window routes it to the host that serves the folder. Replies go to the asking
+window only.
+
+| Message | Direction | Payload | Responds with |
+|---|---|---|---|
+| `FindDefinition` | UI → host | `pane_id`, `nav_id`, `project_id`, `path`, `name`, `kind_hint`, `receiver`, `qualifier` | `DefinitionsFound` |
+| `FindReferences` | UI → host | `pane_id`, `nav_id`, `project_id`, `name`, `text_matches` | `ReferencesBatch`…, then `ReferencesFinished` |
+| `CancelNav` | UI → host | `pane_id`, `nav_id`, `project_id` | — |
+| `ProjectSymbols` | UI → host | `pane_id`, `nav_id`, `project_id`, `query` | `SymbolsListed` |
+| `DefinitionsFound` | host → UI | `pane_id`, `nav_id`, `candidates: Vec<NavTarget>`, `partial` | — |
+| `ReferencesBatch` | host → UI | `pane_id`, `nav_id`, `hits: Vec<NavHit>` | — |
+| `ReferencesFinished` | host → UI | `pane_id`, `nav_id`, `truncated` | — |
+| `SymbolsListed` | host → UI | `pane_id`, `nav_id`, `symbols: Vec<NavTarget>`, `partial` | — |
+
+The records live in `crates/kubiq-proto/src/nav.rs`. `NavTarget` is `path`, `line`, `col`, `name`,
+`kind: SymbolKind` and `container`. `NavHit` is `path`, `line`, `col`, `range`, `line_text`,
+`mark` and `role: NavRole` (`Definition`, `Reference`, `Text`). `KindHint` is `Call`, `Type` or
+`Any`. Paths are project-relative with forward slashes. Lines are one-based. `col`, `range` and
+`mark` are byte offsets: `col` into the file's line, `range` into the whole file, and `mark` into
+`line_text`.
+
+**`line_text` is a window, not always the whole line.** A line of at most 240 bytes travels whole,
+and `mark` is then `(col, col + len)`. A longer line — a minified file's one line — travels as a
+window of 240 bytes around the occurrence, cut on character boundaries. The interface draws
+`line_text` with `mark` highlighted, and jumps with `line` and `col`.
+
+**Not the search family** (`D257`). A nav request supersedes nothing, so a Ctrl+click never cancels
+the search the user is reading. Any number of requests can run at once, and `CancelNav` stops one.
+`CancelNav` names the project so it routes to the host that serves it, as the request did. The host
+stops a request only for the window that started it. One exception to "supersedes nothing": a
+window's new `ProjectSymbols` cancels its own earlier `ProjectSymbols` that has not answered, and
+that one then answers nothing.
+
+**`partial`.** `DefinitionsFound` and `SymbolsListed` set it when a ceiling left files of the
+project unread, so an answer may be missing a definition: more files name the name than one lookup
+parses (2 000, counted after the whole-word check, in path order), or the index stopped at its
+file ceiling. The 50 and 200 cuts on the list itself do not set it.
+
+**No error variant.** A request the host cannot serve — an unknown project, a drone — answers
+empty: `DefinitionsFound` and `SymbolsListed` with an empty list, or `ReferencesFinished` with no
+batch before it.
+
+**`FindDefinition`.** `kind_hint` prefers functions, methods and macros for `Call`, and classes,
+interfaces, types and modules for `Type`. `receiver` is the declared type of the value the name is
+called on, or the enclosing type for `self`/`this`. `qualifier` is the `Foo` of `Foo.bar`,
+`Foo::bar` or `Foo->bar`, and wins over `receiver`. The type narrows the candidates to its members,
+then to the members of its supertypes, nearest first. Each step applies only when it leaves a
+candidate, so a name with any definition never answers empty. Candidates are ranked: the same
+file, a file the asking file's import lines name, the same directory, the same language family,
+the rest. At most 50.
+
+**`FindReferences`.** A whole-word, case-sensitive search for the name, then a parse of each file
+that contains it. `Text` occurrences — in a comment, in a string, in a file with no grammar — are
+sent only with `text_matches`. Batches hold up to 256 occurrences or 256 KiB of text, in path order
+and then file order. A batch can end in the middle of a file. One file adds at most 1 000
+occurrences, and the search stops at 5 000. `ReferencesFinished` carries `truncated`, which is true
+only when an occurrence was left out. A PHP variable is named without its `$`; a name sent with it
+is read without it.
+
+**`ProjectSymbols`.** Definitions whose name matches `query`: exact, then prefix, then substring,
+then subsequence, ignoring case after the exact match. At most 200. Below the `full` index level
+only a substring matches, because the host parses only the files that contain the query.
+
+**A drone answers this family empty.** It keeps no symbol table and parses nothing.
+
+**Agents reach the same lookups through `kubiq-nav`.** Every hosted agent gets this Kubiq-hosted
+MCP server (`ALWAYS_MCPS`). Its three tools are `find_definition { name, path?, receiver?,
+qualifier?, kind? }`, `find_references { name, text_matches?, limit? }` and `project_symbols { query,
+limit? }`. `kind` is `any`, `call` or `type`, the `KindHint`. A call does not use this family's
+messages. The tool asks the run loop for the scope of the folder the agent works in: its linked
+workspace when its `cwd` is inside one, else the project. The scope is the folder, the merged
+excludes, the index and the symbol table, which `FindDefinition` resolves the same way. The lookup
+then runs on the call's own thread, through the code the nav threads run, with the same ceilings,
+index level and `partial`. `find_definition` answers `{candidates, partial}`, at most 50.
+`project_symbols` answers `{symbols, partial}`, 50 by default and at most 200. `find_references`
+answers `{files: [{path, hits: [{line, col, line_text, role}]}], total, truncated}`, 200 by default
+and at most 5 000. `kind` and `role` are the enum names in lower case. A project that a drone serves
+is refused with an error.
 
 ## The account family
 
@@ -2788,6 +2955,8 @@ opened from by default, `D235`) implies `kubiq-mission`,
 `kubiq-kb`. The host merges the implied set back into `mcps` on every save, whatever arrived,
 because a planner without its servers cannot plan. `planner` implies nothing. `disabled` is the one remaining flag and the simplest:
 a disabled definition is listed and editable, and offered nowhere a run is started from.
+`may_create_workspace` is off by default. It grants the `create_workspace` tool of `project-info`
+to the definition's runs (`D252`). The library records it on the profile and never reads it.
 
 **`description` is written for another agent, not for the host.** It is free-form prose — what this
 setup is for and which MCP servers it carries — and nothing in `crates/kubiq-host` reads it to
@@ -2972,6 +3141,7 @@ is unique per provider, and every consumer takes a connection id rather than a p
 | `ConnectFailed` | host → UI | `connect_id`, `error` | — |
 | `CancelConnect` | UI → host | `connect_id` | — |
 | `SubmitConnectSecret` | UI → host | `connect_id`, `secret` | `ConnectCaptured` or `ConnectFailed` |
+| `SubmitConnectRedirect` | UI → host | `connect_id`, `url` | `ConnectCaptured` or `ConnectFailed`, or `ConnectorError` when no flow waits |
 | `RenameConnection` | UI → host | `connection`, `label` | `Connections` or `ConnectorError` |
 | `DeleteConnection` | UI → host | `connection` | `Connections` or `ConnectorError` |
 | `CheckConnection` | UI → host | `connection`, `probe` | `ConnectionStatus` |
@@ -2991,10 +3161,11 @@ registration it was made under — plus the status the host read out of the toke
 instance is pinned. The log sink listens to the same bus, so the account
 family's rule applies unchanged: a token here is a token in a log a user might paste into an issue.
 
-**Two variants carry material, and the rule is the type rather than the list.**
-`SubmitConnectSecret` takes a pasted access token and `SetAppSecret` a user-supplied client secret.
-Both carry a `Secret`, whose `Debug` prints `Secret(***)` and which has no `Display`, no `Deref` and
-no `AsRef<str>` — so a whole `Message` can be logged, as both halves do, without material reaching
+**Three variants carry material, and the rule is the type rather than the list.**
+`SubmitConnectSecret` takes a pasted access token, `SetAppSecret` a user-supplied client secret and
+`SubmitConnectRedirect` a pasted redirect URL, which holds an authorization code. All carry a
+`Secret`, whose `Debug` prints `Secret(***)` and which has no `Display`, no `Deref` and no
+`AsRef<str>` — so a whole `Message` can be logged, as both halves do, without material reaching
 the sink. The rule to hold is **material crosses only in a `Secret`, and a `Secret` is never
 printed**; see [D65](./decisions.md). A client *id* is public and rides the settings blob like any
 other setting, so `SaveOauthApp` carries one in the clear while the secret keeps its own variant.
@@ -3179,6 +3350,63 @@ already persisted, versioned and round-tripped, so no new store and no new messa
 The host owns those three fields: the interface mirrors the whole record and writes the whole of it
 back, so a `SetSettings` carrying its older copy would otherwise lose a connection a flow had just
 made. `ListConnections` exists for the refresh-after-a-flow case rather than as the primary path.
+
+**A pasted redirect finishes a browser flow in place of the loopback callback** (`G490`). When the
+host runs on another machine, the browser redirects to the loopback port of the machine it runs on,
+and nothing listens there. The user copies the URL from the browser's address bar, and
+`SubmitConnectRedirect` hands it to the waiting flow. The flow reads its query exactly as it reads
+a callback's, so the `state` check applies to both paths.
+
+### The MCP sign-in family
+
+The OAuth grants of remote MCP servers (`D247`, `D248`). A server is signed in to once, on the host,
+and every harness then reaches it through the listener's proxy route with a token it never holds.
+The family follows the connector family's flow shape. `McpSignInId` is minted by the interface, on
+`ConnectId`'s discipline.
+
+| Message | Direction | Payload | Responds with |
+|---|---|---|---|
+| `McpSignIn` | UI → host | `flow`, `server`, `scope?` | `McpSignInPending`, `McpSignInAwaiting`, then `McpAuthState` or `McpSignInFailed` |
+| `McpSignInPending` | host → UI | `flow`, `stage` | — |
+| `McpSignInAwaiting` | host → UI | `flow`, `url` | `McpSignInPaste`, or the loopback callback |
+| `McpSignInPaste` | UI → host | `flow`, `redirect_url` | `McpAuthState` or `McpSignInFailed` |
+| `McpSignInCancel` | UI → host | `flow` | — |
+| `McpSignInFailed` | host → UI | `flow`, `reason` | — |
+| `McpSignOut` | UI → host | `server`, `scope?` | `McpAuthState` |
+| `McpAuthState` | host → every window | `server`, `scope?`, `state` | — |
+
+`server` is a catalog MCP id, and `scope` names its layer as the catalog messages do: a project can
+define a server with the id of an application server, so a state names both. `stage` is an
+`McpSignInStage`: `Opening`, `Discovering`, `Registering` or `Exchanging`. `state` is an
+`McpAuthStatus`: `SignedIn`, `Expired`, `Missing` or `Failed(reason)`. A flow ends with one
+`McpAuthState` `SignedIn` for its server, or with one `McpSignInFailed` for the flow. A cancelled
+flow says nothing, also when it fails after the cancel. The host never opens a browser:
+`McpSignInAwaiting` carries the URL, and the interface opens it.
+
+**No variant carries a pane id.** The family is host-level, like the connector family: rule 4 of
+the architecture governs the pane family, and a sign-in has no pane. So `pane_id_of` is untouched.
+`McpSignInPending`, `McpSignInAwaiting` and `McpSignInFailed` go to the asking window, and
+`McpAuthState` goes to every window.
+
+**`McpAuthState` goes to every window**, because every window that lists the server draws the same
+fact. It is also sent when the proxy route finds that a running agent's grant cannot be had, and
+then only when the state changes. `McpSignInPaste` carries its URL in a `Secret`, under the
+connector family's rule.
+
+**The coordinator answers through one hook, `Coordinator::mcp_sign_in`.** A sign-in and a sign-out
+run on threads of their own (`crates/kubiq-host/src/mcp/sign_in.rs`). A sign-in ends with
+`McpAuthState` `SignedIn` to every window, or `McpSignInFailed` to the asker while the flow is
+wanted. A sign-out sends `Missing` to every window, or `Failed` to the asker. A pasted redirect is
+read first: one with no `code` or `error`, or with the `state` of another flow, ends the flow with
+`McpSignInFailed`. A good one goes to the flow's own loopback listener, so one `state` check
+applies to both paths. Only the window that started a flow can paste into it or cancel it. A
+closed window cancels its flows.
+
+**The host also sends `McpAuthState` unasked.** After `ListCatalog`, the asker gets the state of each
+remote server in that layer that has an `oauth` block or a stored grant. After a catalog change,
+every window gets the same for the changed layer. At start, every window gets it for every layer.
+When the proxy route cannot get a token for a running agent, every window gets `Expired` or
+`Missing`, and the agent gets one notice in the bell (`RaiseNotification`, category `mcp sign-in`).
 
 ## The repository family
 
@@ -3944,7 +4172,8 @@ ever dropped.
    If it names an **absolute path on the host's own filesystem, with no project yet to be relative
    to**, the host browse family.
    If it names a **connection** at an external service, or a flow authenticating one, the connector
-   family. If it names a **remote repository** — listing one, or cloning one into a project that
+   family. If it names the **sign-in of a remote MCP server**, the MCP sign-in family, inside the
+   connector family's section. If it names a **remote repository** — listing one, or cloning one into a project that
    does not exist yet — the repository family. If it names a **subject Kubiq wants a sentence for**
    and carries no prompt, or configures the provider that would write it, the assist family.
    If it names **nothing in Kubiq and reports that something happened**, the notification family.

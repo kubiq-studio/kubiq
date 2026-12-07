@@ -170,6 +170,10 @@ impl AppState {
 
         let search_query =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search in project\u{2026}"));
+        let references_filter =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filter by path\u{2026}"));
+        let outline_filter =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filter definitions\u{2026}"));
 
         // Seeded from the host's answer rather than here — see `sync_settings_fields`.
         let search_excludes_input = cx.new(|cx| {
@@ -429,6 +433,10 @@ impl AppState {
         let run_tool_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter tools\u{2026}"));
         let clone_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Folder name"));
+        // The New workspace dialog's two fields. Filled whenever the dialog opens.
+        let workspace_name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("feat/name"));
+        let workspace_base_input = cx.new(|cx| InputState::new(window, cx).placeholder("main"));
 
         // The feedback modal's fields. Cleared whenever the modal closes, so a second report never
         // opens on the first one's words.
@@ -460,6 +468,9 @@ impl AppState {
             cx.new(|cx| InputState::new(window, cx).placeholder("Application id"));
         let connect_secret_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Paste the token\u{2026}"));
+        let connect_redirect_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("http://127.0.0.1:\u{2026}/callback?code=\u{2026}")
+        });
 
         // The API-provider form's typed fields. Seeded whenever the form opens — empty for a
         // provider being added, the record's own values when one is being edited — and the key box
@@ -753,6 +764,21 @@ impl AppState {
             ));
         }
 
+        // Enter in the paste field sends the redirect URL to whichever sign-in is waiting for it.
+        subscriptions.push(cx.subscribe_in(
+            &connect_redirect_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    if this.workbench.settings.connect.is_some() {
+                        this.submit_connect_redirect(window, cx);
+                    } else {
+                        this.submit_mcp_redirect(window, cx);
+                    }
+                }
+            },
+        ));
+
         subscriptions.push(cx.subscribe_in(
             &file_filter,
             window,
@@ -834,6 +860,28 @@ impl AppState {
 
         subscriptions.push(cx.subscribe_in(
             &git_branch_query,
+            window,
+            |_this, _input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        ));
+
+        subscriptions.push(cx.subscribe_in(
+            &references_filter,
+            window,
+            |this, input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = input.read(cx).value().to_string();
+                    this.references.set_path_filter(&text);
+                    cx.notify();
+                }
+            },
+        ));
+
+        subscriptions.push(cx.subscribe_in(
+            &outline_filter,
             window,
             |_this, _input, event: &InputEvent, _window, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -1669,6 +1717,7 @@ impl AppState {
             connect_instance_input.read(cx).focus_handle(cx),
             connect_client_id_input.read(cx).focus_handle(cx),
             connect_secret_input.read(cx).focus_handle(cx),
+            connect_redirect_input.read(cx).focus_handle(cx),
             ai_name_input.read(cx).focus_handle(cx),
             ai_base_url_input.read(cx).focus_handle(cx),
             ai_key_input.read(cx).focus_handle(cx),
@@ -1716,9 +1765,23 @@ impl AppState {
             kb_name_input.read(cx).focus_handle(cx),
             kb_url_input.read(cx).focus_handle(cx),
             picker_search.read(cx).focus_handle(cx),
+            workspace_name_input.read(cx).focus_handle(cx),
+            workspace_base_input.read(cx).focus_handle(cx),
         ] {
             subscriptions.push(cx.on_focus(&handle, window, |_, _, cx| cx.notify()));
             subscriptions.push(cx.on_focus_out(&handle, window, |_, _, _, cx| cx.notify()));
+        }
+        // Typing changes whether Create is ready, which the window draws.
+        for input in [&workspace_name_input, &workspace_base_input] {
+            subscriptions.push(cx.subscribe_in(
+                input,
+                window,
+                |_, _, event: &InputEvent, _window, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.notify();
+                    }
+                },
+            ));
         }
 
         for handle in catalog_inputs.handles(cx) {
@@ -1871,6 +1934,10 @@ impl AppState {
             projects: HashMap::new(),
             active_seen: None,
             parked: HashMap::new(),
+            workspaces: HashMap::new(),
+            background_roots: HashSet::new(),
+            pending_workspace: None,
+            task_workspace: None,
             teams_window: TeamsView::default(),
             teams_owner: HashMap::new(),
             session: SessionId::generate(),
@@ -1880,6 +1947,12 @@ impl AppState {
             pending_focus: None,
             pending_editor_focus: None,
             pending_goto: None,
+            code_nav: None,
+            nav_pending: None,
+            references: Default::default(),
+            symbols: Default::default(),
+            outline_menu: None,
+            nav_pane: PaneId::generate(),
             dock,
             panels,
             tab_names: HashMap::new(),
@@ -2033,6 +2106,8 @@ impl AppState {
             run_tool_input,
             clone_url_input,
             clone_name_input,
+            workspace_name_input,
+            workspace_base_input,
             feedback_title_input,
             feedback_description,
             ask_other_input,
@@ -2041,6 +2116,7 @@ impl AppState {
             connect_instance_input,
             connect_client_id_input,
             connect_secret_input,
+            connect_redirect_input,
             ai_name_input,
             ai_base_url_input,
             ai_key_input,
@@ -2099,6 +2175,14 @@ impl AppState {
             outline: Vec::new(),
             outline_key: String::new(),
             outline_gen: 0,
+            outline_filter,
+            references_filter,
+            references_scroll: gpui::ScrollHandle::new(),
+            outline_follow: true,
+            outline_by_name: false,
+            outline_folded: HashSet::new(),
+            outline_scroll: UniformListScrollHandle::new(),
+            outline_scrolled: std::cell::Cell::new(None),
             log_list: gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(400.)),
             log_list_key: std::cell::Cell::new((None, 0, false, 0)),
             log_search,

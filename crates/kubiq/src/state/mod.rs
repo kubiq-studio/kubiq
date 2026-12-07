@@ -50,6 +50,7 @@ pub mod overlay;
 pub mod plan;
 pub mod policy;
 pub mod prefs;
+pub mod references;
 pub mod remote;
 pub mod remote_hosts;
 pub mod run_picker;
@@ -75,6 +76,7 @@ pub mod when;
 pub mod windows;
 pub mod work;
 pub mod workbench;
+pub mod workspace;
 pub mod zoom;
 
 pub use agents::{AgentsView, BenchRow, Column};

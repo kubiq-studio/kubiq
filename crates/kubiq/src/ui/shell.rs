@@ -55,6 +55,14 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         .on_action(cx.listener(AppState::close_active_editor))
         .on_action(cx.listener(AppState::open_search))
         .on_action(cx.listener(AppState::open_outline))
+        .on_action(cx.listener(AppState::open_references))
+        .on_action(cx.listener(AppState::go_to_symbol))
+        .on_action(cx.listener(|this, _: &crate::ui::code_nav::ReferencesNext, _, cx| {
+            this.step_references(true, cx)
+        }))
+        .on_action(cx.listener(|this, _: &crate::ui::code_nav::ReferencesPrev, _, cx| {
+            this.step_references(false, cx)
+        }))
         .on_action(cx.listener(|this, _: &OpenHelp, window, cx| this.reveal_help(window, cx)))
         .on_action(cx.listener(|this, _: &PointAtSomething, _, cx| this.open_help_target(cx)))
         .on_action(cx.listener(AppState::back))
@@ -170,6 +178,11 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                         .children(
                             (app.workbench.rail_mode == RailMode::GIT && app.project(cx).is_some())
                                 .then(|| git::toolbar(app, cx)),
+                        )
+                        .children(
+                            (app.workbench.rail_mode == RailMode::GIT)
+                                .then(|| crate::ui::workspace::handoff_row(app, cx))
+                                .flatten(),
                         )
                         .children(crate::ui::trust::strip(app, cx))
                         .child(app.dock().clone())
@@ -420,6 +433,20 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 .as_ref()
                 .map(|_| crate::ui::clone::render(app, window, cx)),
         )
+        // The workspace dialogs, on `Layer::Workspace`'s rung just above the clone modal. Raised
+        // from the workspace menu, which is a window-root menu.
+        .children(
+            app.workbench
+                .new_workspace
+                .as_ref()
+                .map(|_| crate::ui::workspace::new_dialog(app, window, cx)),
+        )
+        .children(
+            app.workbench
+                .remove_workspace
+                .as_ref()
+                .map(|_| crate::ui::workspace::remove_dialog(app, window, cx)),
+        )
         // The task-import dialog, over the project settings page that raises it and over the board
         // that raises it too.
         .children(
@@ -622,6 +649,11 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         .children(
             (app.workbench.open_menu == Some(crate::state::MenuId::Overflow))
                 .then(|| crate::ui::overflow_menu::overlay(app, window, cx)),
+        )
+        // The workspace menu, named a point by whichever of its three triggers was clicked.
+        .children(
+            (app.workbench.open_menu == Some(crate::state::MenuId::Workspace))
+                .then(|| crate::ui::workspace::menu_overlay(app, window, cx)),
         )
         // The titlebar's remote-host chevron menu, painted here for the same reason.
         .children(
@@ -891,6 +923,9 @@ fn overlaid(app: &AppState, cx: &App) -> bool {
         || workbench.settings.open
         || workbench.new_agent.is_some()
         || workbench.clone_project.is_some()
+        || workbench.new_workspace.is_some()
+        || workbench.remove_workspace.is_some()
+        || workbench.workspace_menu.is_some()
         || workbench.all_projects.is_some()
         || workbench.file_dialog.is_some()
         || workbench.size_prompt.is_some()

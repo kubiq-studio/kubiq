@@ -551,10 +551,17 @@ impl AppState {
     /// The families are disjoint, so each helper answers with the message back when it is
     /// none of its own and the next one is offered it.
     pub(super) fn receive(&mut self, host: HostRef, message: Message, cx: &mut Context<Self>) {
+        let mut message = message;
+        // A data-family reply names the owner project. It lands in the root this window shows for
+        // that project (D250).
+        self.route_project_data(&mut message, cx);
         let Some(message) = self.receive_pane(host, message, cx) else {
             return;
         };
         let Some(message) = self.receive_project(host, message, cx) else {
+            return;
+        };
+        let Some(message) = self.receive_workspace(message, cx) else {
             return;
         };
         let Some(message) = self.receive_file(host, message, cx) else {
@@ -588,6 +595,10 @@ impl AppState {
             return;
         };
         let Some(message) = self.receive_search(host, message, cx) else {
+            return;
+        };
+        // The nav family's replies are `app/code_nav.rs`'s.
+        let Some(message) = self.receive_nav(message, cx) else {
             return;
         };
         let Some(message) = self.receive_assist(host, message, cx) else {
@@ -747,6 +758,7 @@ impl AppState {
                     let id = project.record.id;
                     let before = self.bus.host_of_project(id);
                     self.bus.note_project(id, host);
+                    self.note_workspace_hosts(&project.record, host);
                     if host == HostRef::Local {
                         let was = self.bus.is_pinned(id);
                         self.bus.note_pinned(id, project.record.runs_on.is_some());
@@ -765,6 +777,7 @@ impl AppState {
                 // A catalogue that no longer names a project this window held takes it away, so
                 // what the window holds is reconciled before anything is drawn from it.
                 self.sync_projects(cx);
+                self.settle_pending_workspace(cx);
                 for id in moved {
                     self.ask_root_tree(id);
                     self.revive_deferred(id);
@@ -775,6 +788,7 @@ impl AppState {
                 let id = project.record.id;
                 let root = project.record.path.clone();
                 self.bus.note_project(id, host);
+                self.note_workspace_hosts(&project.record, host);
                 if host == HostRef::Local {
                     self.bus.note_pinned(id, project.record.runs_on.is_some());
                     self.serve_if_pinned(&project.record);
@@ -814,6 +828,7 @@ impl AppState {
 
             Message::ProjectChanged { project } => {
                 self.bus.note_project(project.record.id, host);
+                self.note_workspace_hosts(&project.record, host);
                 if host == HostRef::Local {
                     self.bus
                         .note_pinned(project.record.id, project.record.runs_on.is_some());
@@ -822,6 +837,10 @@ impl AppState {
                 }
                 self.note_definition_scope(&project.record);
                 cx.global_mut::<WindowRegistry>().apply(project);
+                // A workspace that left the record leaves the window too, and one this window
+                // asked for may have just arrived.
+                self.sync_projects(cx);
+                self.settle_pending_workspace(cx);
                 cx.notify();
             }
 
@@ -862,6 +881,14 @@ impl AppState {
                     cx.global_mut::<WindowRegistry>().mark_unreadable(id, error);
                     cx.notify();
                     return None;
+                }
+                // A pending task create for this project ends with the message, so its
+                // "Creating workspace" line does not wait for an answer that will not come.
+                if let Some((_, owner, refusal)) = self.task_workspace.as_mut()
+                    && refusal.is_none()
+                    && project_id == Some(*owner)
+                {
+                    *refusal = Some(kubiq_proto::workspace::WorkspaceRefusal::Git(error.clone()));
                 }
                 self.workbench.project_error = Some(error);
                 self.adding = false;
@@ -2538,6 +2565,18 @@ impl AppState {
                 }
                 cx.notify();
             }
+            // A start that asked for a new workspace was refused (D252). The New agent form that
+            // sent it stays up and shows why. Any other workspace refusal is the workspace
+            // family's.
+            Message::WorkspaceError {
+                project_id,
+                agent_id: Some(agent_id),
+                error,
+            } => {
+                if !self.new_agent_workspace_refused(agent_id, error.clone(), cx) {
+                    tracing::warn!("workspace refused for {project_id:?}: {error}");
+                }
+            }
             Message::ConversationStarted {
                 project_id,
                 agent,
@@ -2546,6 +2585,8 @@ impl AppState {
             } => {
                 // Its follow-ups name no project: they go to the host that runs it.
                 self.bus.note_agent(agent.id, host);
+                // A New agent form waiting on a new workspace for this start goes now (D252).
+                self.new_agent_conversation_started(agent.id);
                 self.workbench.work_error = None;
                 // The default account (no id) has no accounts-page row to ask for its plan, so the
                 // first conversation on it does — from the host's cache unless nothing is held.
@@ -2562,7 +2603,11 @@ impl AppState {
                         fresh: false,
                     });
                 }
-                let open = self.projects.get_mut(&project_id)?;
+                // The host names the root the agent runs in. It lands in the root this window
+                // shows for that project, with the agents screen, and the sidebar draws it under
+                // its workspace's heading (D250).
+                let root = self.shown_root_of(project_id, cx);
+                let open = self.projects.get_mut(&root)?;
                 let id = agent.id;
                 let harness = agent.harness.clone();
                 let account = agent.account.clone();
@@ -3010,10 +3055,16 @@ impl AppState {
             // the list, and a shell that has been uninstalled has to leave the menu. Only the host
             // last asked (`ask_shells`) is taken: the menu offers what the host a new terminal
             // starts on has — a drone's shells for a project it serves, never this machine's.
+            // A list that arrives before any ask is taken when it is from that same host.
             Message::ShellList { shells } => {
-                if self.workbench.shells_from != Some(host) {
+                let expected = self
+                    .workbench
+                    .shells_from
+                    .unwrap_or_else(|| self.shells_host(cx));
+                if expected != host {
                     return None;
                 }
+                self.workbench.shells_from = Some(host);
                 self.workbench.shells = shells;
                 cx.notify();
             }
@@ -3434,6 +3485,38 @@ impl AppState {
                     };
                     cx.notify();
                 }
+            }
+            // The MCP sign-in family (`D248`). Stages are matched against the flow the panel
+            // holds, the connector family's discipline above.
+            Message::McpSignInPending { flow, stage } => {
+                if let Some(signin) = &mut self.workbench.settings.mcp_signin
+                    && signin.flow == flow
+                {
+                    signin.stage = stage;
+                    cx.notify();
+                }
+            }
+            Message::McpSignInAwaiting { flow, url } => {
+                if let Some(signin) = &mut self.workbench.settings.mcp_signin
+                    && signin.flow == flow
+                {
+                    // The host never opens a browser: this window does. Only a web address is
+                    // opened: the URL comes from a remote server's metadata.
+                    if super::is_web_url(&url) {
+                        cx.open_url(&url);
+                    }
+                    signin.url = Some(url);
+                    self.reset_mcp_redirect_later(true, cx);
+                    cx.notify();
+                }
+            }
+            Message::McpAuthState {
+                server,
+                scope,
+                state,
+            } => self.apply_mcp_auth_state(scope, server, state, cx),
+            Message::McpSignInFailed { flow, reason } => {
+                self.apply_mcp_sign_in_failed(flow, reason, cx)
             }
             Message::ConnectCaptured {
                 connect_id,

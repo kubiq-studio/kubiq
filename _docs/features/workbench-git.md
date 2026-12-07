@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The rail's Git mode — the refs explorer of branches, remotes, tags, stashes and submodules with the repositories a project holds above them, the paged commit history with its painted lanes, the conflicted, staged and unstaged change lists with the commit box, the diff under them, and the strip of icon actions and the HEAD pill.
 read_when: you are changing the Git screen — its refs, history, change lists, commit box or diff — or the strip above it
-updated: 2026-12-04
+updated: 2026-12-06
 verified: 2026-10-25
 code_anchors: [crates/kubiq/src/state/git.rs, crates/kubiq/src/app/git.rs, crates/kubiq/src/ui/git/mod.rs, crates/kubiq/src/ui/git/refs.rs, crates/kubiq/src/ui/git/history.rs, crates/kubiq/src/ui/git/changes.rs, crates/kubiq/src/ui/git/diff.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/tests/git.rs]
 depends_on: [feat-workbench, tech-ui, tech-version-control]
@@ -74,6 +74,20 @@ it the screen's repository: the refs, the history, the change lists, the commit 
 every write are that repository's only, never mixed with another's, and what belonged to the one
 before — its selection, its diff, its history cursor — is dropped. The choice is kept per project
 for the life of the window and is not saved.
+
+**The Repositories section lists the project's linked workspaces, indented under its repository.**
+A project with linked workspaces has the section even with a single repository. A worktree row
+shows its branch and its ahead/behind, and a click switches the window to that workspace. On a
+linked workspace the root row stands for main: it shows main's branch faint and main's change
+count, and a click switches back to main.
+
+**A linked workspace's Git screen opens with a hand-off row under the strip.** It reads
+`<branch> · N ahead, M behind <base> · clean|K changes`, and offers Push, Open pull request, Copy
+branch name and Open in main. Push shows the workspace's Git screen and pushes its branch there.
+Open pull request opens the provider's new pull request page from the branch into its base, and is
+drawn only when the default remote has a page (`git::pr_url`). Open in main switches to main in Git
+mode. When the branch changed files under `.kubiq/`, a warning
+row under it says that a merge changes the project's tasks, definitions or sources.
 
 **The uncommitted row is the top row of the history, and it is there only while something is
 uncommitted.** With no changes the row is not drawn; otherwise it reads `Uncommitted changes (N)`, N being the changed files a commit would take (ignored paths left out, a file both staged and modified counted once).
@@ -229,8 +243,8 @@ theirs. `last_error` holds a `GitError::Failed` reason until the next working-tr
  graph's painted lanes, the column header and the commits, `changes.rs` the right region's three lists, the `+` / `-` on each path and the
 commit box, `diff.rs` the comparison under the history, which hands the hunks to
 `ui/viewer/diff.rs` rather than drawing them again. `refs.rs`'s `repositories()` draws the
-Repositories section above the five ref sections, from `state/git.rs`'s `repo_entries()`; it is
-absent when that returns nothing, and capped in height so a project of many clones scrolls it.
+Repositories section above the five ref sections, from `state/git.rs`'s `repo_entries_all()` and
+the project's `WorkspaceRow`s; it is absent when both return nothing, and capped in height so a project of many clones scrolls it.
 `git::toolbar()` is the strip itself,
 painted by `ui/shell.rs` above the dock while the rail is on Git; it carries the HEAD pill, the
 icon buttons — each a `kit::icon_button_tip`, an icon button that names itself in a tooltip and

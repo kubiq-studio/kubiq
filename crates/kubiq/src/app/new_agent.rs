@@ -8,10 +8,12 @@
 use super::*;
 use crate::state::new_agent::{
     NewAgentForm, NewAgentOpen, NewAgentTab, OpenList, Purpose, TASK_ASSIGN_MCPS, Target,
-    fold_preamble, task_assignment_prompt, task_feedback_prefix,
+    WorkspaceChoices, WorkspacePick, fold_preamble, suggested_branch, task_assignment_prompt,
+    task_feedback_prefix,
 };
 use crate::state::prefs::LastStart;
 use kubiq_proto::messages::{TAG_COORDINATOR, TAG_WORKER};
+use kubiq_proto::workspace::{BranchSpec, NewWorkspace, WorkspaceBinding, WorkspaceRefusal};
 
 impl AppState {
     /// The form on screen, whichever raised it. The New agent modal is painted over the settings
@@ -145,6 +147,40 @@ impl AppState {
     ) {
         let tags = vec![TAG_COORDINATOR.to_string(), TAG_WORKER.to_string()];
         self.prefill_task_assignment(task_id, Some(tags), None, window, cx);
+        self.aim_new_agent_at_task_workspace(task_id, window, cx);
+    }
+
+    /// The Workspace row of a task assignment (D252): the workspace bound to the task, else **New
+    /// workspace…** with the task's branch, bound to the task when the start sends it. A project
+    /// with no Workspace row keeps the form as it is.
+    fn aim_new_agent_at_task_workspace(
+        &mut self,
+        task_id: TaskId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(choices) = self.new_agent_workspace_choices(cx) else {
+            return;
+        };
+        let bound = self
+            .bound_workspace(choices.owner, WorkspaceBinding::Task(task_id), cx)
+            .filter(|record| choices.roots.iter().any(|(_, root)| *root == record.id));
+        if let Some(record) = bound {
+            self.pick_new_agent_workspace(WorkspacePick::Root(record.id), window, cx);
+            return;
+        }
+        let Some(name) = self
+            .work(cx)
+            .and_then(|work| work.task(task_id))
+            .map(|task| {
+                crate::state::workspace::task_branch(task.key.as_deref(), task_id, &task.title)
+            })
+        else {
+            return;
+        };
+        self.pick_new_agent_workspace(WorkspacePick::New, window, cx);
+        self.workspace_name_input
+            .update(cx, |state, cx| state.set_value(name, window, cx));
     }
 
     /// The task panel's *Feedback to an agent* when nobody linked can take it: the assignment
@@ -386,7 +422,13 @@ impl AppState {
     /// conversation to arrive from somewhere else. Since nothing is created until
     /// `Message::ConversationStarted` lands, dropping the aim is the whole of it.
     pub fn close_new_agent(&mut self, cx: &mut Context<Self>) {
-        self.workbench.new_agent = None;
+        // A refused new-workspace start parked its first turn and its links under an id nothing
+        // will start now. A start still waiting on the host keeps them: it may yet arrive.
+        if let Some(form) = self.workbench.new_agent.take()
+            && let (Some(id), Some(_)) = (form.workspace_start, form.workspace_error)
+        {
+            self.forget_parked_start(id);
+        }
         self.clear_aim();
         cx.notify();
     }
@@ -443,6 +485,12 @@ impl AppState {
         // them too.
         let for_task = form.for_task;
         let (ask_for_feedback, plan_mode) = (form.ask_for_feedback, form.plan_mode);
+        // Nor is where it runs (D252).
+        let workspace = (
+            form.workspace,
+            form.workspace_start,
+            form.workspace_error.clone(),
+        );
         match (&target, definition) {
             (_, Some(definition)) => {
                 let models = std::mem::take(&mut form.models);
@@ -491,6 +539,7 @@ impl AppState {
         }
         if let Some(form) = self.new_agent_form_mut() {
             form.tick_opened_mcps();
+            (form.workspace, form.workspace_start, form.workspace_error) = workspace;
         }
         if for_task.is_some()
             && let Some(form) = self.new_agent_form_mut()
@@ -661,6 +710,14 @@ impl AppState {
         cx.notify();
     }
 
+    /// Flip the definition form's **May create workspaces** tick (D252).
+    pub fn toggle_new_agent_may_create_workspace(&mut self, cx: &mut Context<Self>) {
+        if let Some(form) = self.new_agent_form_mut() {
+            form.may_create_workspace = !form.may_create_workspace;
+        }
+        cx.notify();
+    }
+
     /// Flip the definition form's **Local agent** tick (`D233`). Only a project-scoped form
     /// whose project shows its harness agents takes it: anywhere else a local agent would be
     /// written where nothing lists it.
@@ -750,6 +807,7 @@ impl AppState {
             Some(_) => std::mem::take(&mut form.mcps),
             None => Vec::new(),
         };
+        let workspace_error = form.workspace_error.take();
         *form = NewAgentForm {
             tab,
             models,
@@ -760,6 +818,9 @@ impl AppState {
             mcps,
             tag_filter,
             opened_mcps,
+            workspace: form.workspace,
+            workspace_start: form.workspace_start,
+            workspace_error,
             ..NewAgentForm::new(purpose)
         };
         form.tick_opened_mcps();
@@ -1059,11 +1120,29 @@ impl AppState {
             .value()
             .trim()
             .to_string();
+        // A start that asked for a new workspace waits for the host: a second Start would ask
+        // twice.
+        if self
+            .workbench
+            .new_agent
+            .as_ref()
+            .is_some_and(NewAgentForm::workspace_waiting)
+        {
+            return None;
+        }
+        let (root, workspace) = self.new_agent_root(cx)?;
         let (form, project_id, definition, drone) = self.take_startable_new_agent(false, cx)?;
-        let agent_id = AgentId::generate();
+        // A retry after a refusal sends the refused id again: nothing started under it, and what
+        // the first try parked under it is still owed.
+        let agent_id = match (&workspace, form.workspace_start) {
+            (Some(_), Some(id)) => id,
+            _ => AgentId::generate(),
+        };
         self.bus.send(Message::StartConversation {
             agent_id,
-            project_id,
+            // The Workspace row's root, else the project the start is aimed at. Only the start
+            // carries it: everything parked below is the project's.
+            project_id: root.unwrap_or(project_id),
             session_id: self.session,
             rel_path: None,
             agent_type: form.agent_type.clone(),
@@ -1086,6 +1165,7 @@ impl AppState {
             // The user started this one, so nobody asked for it. `spawned_by` is only ever set
             // where a window answers a `MissionSpawnRequest`.
             spawned_by: None,
+            workspace: workspace.clone(),
         });
         // The *Persistent* tick is the three-dots *Make persistent*, said up front: the same
         // message, right behind the start, which the host handles in order — so the row it marks
@@ -1150,8 +1230,195 @@ impl AppState {
             form.max_subagents,
             cx,
         );
+        // **A start that creates a workspace keeps the form up** (D252). The host may refuse the
+        // workspace, and the refusal is answered in place: `ConversationStarted` for this id
+        // closes the form, a `WorkspaceError` for it shows why under the Workspace row.
+        if workspace.is_some() {
+            let mut form = form;
+            form.workspace_start = Some(agent_id);
+            form.workspace_error = None;
+            form.open = None;
+            self.workbench.new_agent = Some(form);
+        }
         cx.notify();
         Some(agent_id)
+    }
+
+    /// The Workspace row of the New agent form (D252): what it offers, for the project the start is
+    /// aimed at. `None` hides the row: a start that is not a start, a project that is not a git
+    /// repository, and a project a drone serves (workspaces are local only).
+    pub fn new_agent_workspace_choices(&self, cx: &App) -> Option<WorkspaceChoices> {
+        let form = self.workbench.new_agent.as_ref()?;
+        if form.purpose != Purpose::Start {
+            return None;
+        }
+        let active = self.new_agent_target_project(cx)?;
+        let registry = WindowRegistry::read(cx);
+        let owner = registry.project_of(active);
+        let record = &registry.project(owner)?.record;
+        if record.runs_on.is_some() || self.bus.project_host(owner) != HostRef::Local {
+            return None;
+        }
+        // Not a repository: the host answered the overview with nothing.
+        let git = |id: ProjectId| self.projects.get(&id).and_then(|open| open.git.as_ref());
+        git(active)?;
+        let rows = self
+            .workspaces
+            .get(&owner)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let main_branch = rows
+            .iter()
+            .find(|row| row.main)
+            .and_then(|row| row.branch.clone())
+            .or_else(|| match git(owner).map(|overview| &overview.head) {
+                Some(kubiq_proto::git::GitHead::Branch(name)) => Some(name.clone()),
+                _ => None,
+            });
+        Some(WorkspaceChoices::new(record, active, main_branch, rows))
+    }
+
+    /// Answer the Workspace row. **New workspace…** fills the inline line: the branch from the
+    /// agent's name, the base from the active workspace's branch.
+    pub fn pick_new_agent_workspace(
+        &mut self,
+        pick: WorkspacePick,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let choices = self.new_agent_workspace_choices(cx);
+        let Some(form) = self.workbench.new_agent.as_mut() else {
+            return;
+        };
+        let fresh = pick == WorkspacePick::New && form.workspace != Some(WorkspacePick::New);
+        form.workspace = match pick {
+            WorkspacePick::Root(id) if choices.as_ref().is_some_and(|c| c.active == id) => None,
+            pick => Some(pick),
+        };
+        form.workspace_error = None;
+        let name = match &form.target {
+            Some(Target::AgentDefinition(id)) => id.clone(),
+            Some(Target::Harness { agent_type, .. }) => agent_type.clone(),
+            None => "agent".to_string(),
+        };
+        if fresh {
+            let base = choices.and_then(|c| c.active_branch).unwrap_or_default();
+            self.workspace_name_input.update(cx, |state, cx| {
+                state.set_value(suggested_branch(&name), window, cx)
+            });
+            self.workspace_base_input
+                .update(cx, |state, cx| state.set_value(base, window, cx));
+        }
+        self.close_new_agent_list(window, cx);
+    }
+
+    /// The fix a `CheckedOutIn` refusal offers: a new branch named after the one taken.
+    pub fn rename_new_agent_workspace_branch(
+        &mut self,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.workspace_name_input
+            .update(cx, |state, cx| state.set_value(name, window, cx));
+        if let Some(form) = self.workbench.new_agent.as_mut() {
+            form.workspace_error = None;
+        }
+        cx.notify();
+    }
+
+    /// Where the Workspace row sends this start: a root to start in instead of the project it is
+    /// aimed at, and a workspace for the host to create first. `None` refuses the start: a new
+    /// workspace with no branch named.
+    fn new_agent_root(&self, cx: &App) -> Option<(Option<ProjectId>, Option<NewWorkspace>)> {
+        let Some(form) = self.workbench.new_agent.as_ref() else {
+            return Some((None, None));
+        };
+        let Some(choices) = self.new_agent_workspace_choices(cx) else {
+            return Some((None, None));
+        };
+        match form.workspace {
+            None => Some((None, None)),
+            Some(WorkspacePick::Root(id)) => Some((
+                choices
+                    .roots
+                    .iter()
+                    .any(|(_, root)| *root == id)
+                    .then_some(id),
+                None,
+            )),
+            Some(WorkspacePick::New) => {
+                let name = self
+                    .workspace_name_input
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .to_string();
+                if name.is_empty() {
+                    return None;
+                }
+                let base = self
+                    .workspace_base_input
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .to_string();
+                Some((
+                    Some(choices.owner),
+                    Some(NewWorkspace {
+                        branch: BranchSpec::New {
+                            name,
+                            base: (!base.is_empty()).then_some(base),
+                        },
+                        // A task assignment's new workspace is the task's (D252, by hand).
+                        binding: form.for_task.map(WorkspaceBinding::Task),
+                    }),
+                ))
+            }
+        }
+    }
+
+    /// `ConversationStarted` for the start the form is waiting on: the workspace exists and the
+    /// agent runs in it, so the form goes.
+    pub(super) fn new_agent_conversation_started(&mut self, agent_id: AgentId) {
+        if self
+            .workbench
+            .new_agent
+            .as_ref()
+            .is_some_and(|form| form.workspace_start == Some(agent_id))
+        {
+            self.workbench.new_agent = None;
+        }
+    }
+
+    /// A `WorkspaceError` naming an agent: the refusal of a new-workspace start. Shown under the
+    /// form's Workspace row when it is this form's start. `false` when no form waits on it.
+    pub(super) fn new_agent_workspace_refused(
+        &mut self,
+        agent_id: AgentId,
+        error: WorkspaceRefusal,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(form) = self
+            .workbench
+            .new_agent
+            .as_mut()
+            .filter(|form| form.workspace_start == Some(agent_id))
+        else {
+            return false;
+        };
+        form.workspace_error = Some(error);
+        cx.notify();
+        true
+    }
+
+    /// Drop what a start parked under an id that will never start.
+    fn forget_parked_start(&mut self, agent_id: AgentId) {
+        self.workbench.agent_preambles.remove(&agent_id);
+        self.workbench.agent_initial_prompts.remove(&agent_id);
+        self.workbench.agent_assignments.remove(&agent_id);
+        self.workbench.agent_names.remove(&agent_id);
+        self.workbench.doc_binds.remove(&agent_id);
     }
 
     /// Start the same harness, the same identity and the same levers, but as a real terminal pane
@@ -1163,6 +1430,11 @@ impl AppState {
     /// there is no first turn to fold anything in front of. The opening prompt and the subagent
     /// ceiling the form carries are simply not said.
     pub fn start_new_agent_in_terminal(&mut self, cx: &mut Context<Self>) {
+        // An existing workspace is a root id. **New workspace…** is a chat start only: a pane has
+        // no form left open to show the host's refusal in, so the button is drawn dead for it.
+        let Some((root, None)) = self.new_agent_root(cx) else {
+            return;
+        };
         let Some((form, project_id, definition, _)) = self.take_startable_new_agent(true, cx)
         else {
             return;
@@ -1178,7 +1450,18 @@ impl AppState {
             grants: form.grants.clone(),
             policies: form.policy_picks.clone(),
         };
-        self.spawn_pane(Some(form.agent_type.clone()), Vec::new(), picks, cx);
+        match root {
+            // The Workspace row named another root: the pane runs there.
+            Some(root) => self.bus.send(Message::SpawnWorkspace {
+                session_id: self.session,
+                project_id: root,
+                rel_path: None,
+                agent_type: Some(form.agent_type.clone()),
+                args: Vec::new(),
+                picks,
+            }),
+            None => self.spawn_pane(Some(form.agent_type.clone()), Vec::new(), picks, cx),
+        }
         // **Release the aim.** A form raised from a chat header or the sink wrote down where the
         // conversation it was about to produce should land, and the only place that claim is spent
         // is the `ConversationStarted` arm in `wire`. This start produces a pane instead, so

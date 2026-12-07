@@ -29,10 +29,11 @@ use kubiq_proto::ids::{ProjectId, SpawnId, TaskId};
 use kubiq_proto::messages::{Message, TaskField};
 use kubiq_proto::mission::{
     Driver, HistoryEntry, HistoryKind, InitialPlan, LaunchOutcome, LaunchRequest, LaunchRole,
-    MissionAction, MissionField, MissionSnapshot, MissionTaskAction, NewMission, Phase, RunEvent,
-    is_human,
+    MissionAction, MissionField, MissionSnapshot, MissionTaskAction, MissionWorkspace, NewMission,
+    Phase, RunEvent, is_human,
 };
 use kubiq_proto::work::{AgentId, Attachment, Level, Status, TaskRecord};
+use kubiq_proto::workspace::WorkspaceBinding;
 
 use crate::mcp::catalogue;
 use crate::plan::{Saver, Target};
@@ -89,7 +90,45 @@ pub struct Ctx<'a> {
 pub struct Effects {
     pub replies: Vec<Reply>,
     pub launches: Vec<(ClientId, Message)>,
+    /// Launches that run in a linked workspace (D252). The coordinator sends each one once the
+    /// workspace exists.
+    pub provisions: Vec<Provision>,
     pub unload: Vec<AgentId>,
+}
+
+/// A launch that waits for a workspace (D252). The coordinator takes the workspace bound to
+/// `binding`, or creates one on `branch`, and then sends `launch` with
+/// [`LaunchRequest::root`] set to it. A refused creation is answered as a failed launch.
+#[derive(Debug)]
+pub struct Provision {
+    pub client: ClientId,
+    pub project: ProjectId,
+    pub mission: TaskId,
+    /// The launch's id, for the failure.
+    pub id: SpawnId,
+    pub binding: WorkspaceBinding,
+    /// The branch a new workspace takes.
+    pub branch: String,
+    /// The [`Message::MissionLaunch`], with no root yet.
+    pub launch: Message,
+}
+
+/// The branch of a mission's workspace: [`kubiq_proto::workspace::mission_branch`]. A title whose
+/// slug is `workspace` takes the last six characters of the mission's id too, so two such
+/// missions do not ask for one branch.
+pub fn mission_branch(parent: &TaskRecord) -> String {
+    let branch = kubiq_proto::workspace::mission_branch(&parent.title);
+    if branch != "kubiq/workspace" {
+        return branch;
+    }
+    let id = parent.id.to_string();
+    format!("{branch}-{}", id[id.len().saturating_sub(6)..].to_lowercase())
+}
+
+/// The branch of a task's workspace: [`kubiq_proto::workspace::task_branch`], the name the
+/// window asks for too.
+pub fn task_branch(task: &TaskRecord) -> String {
+    kubiq_proto::workspace::task_branch(task.key.as_deref(), task.id, &task.title)
 }
 
 impl Effects {
@@ -294,6 +333,12 @@ impl Missions {
         if !client.is_host_voice() {
             self.launch_client.insert((project, mission), client);
         }
+    }
+
+    /// Whether the launch `id` is still waiting for its window's answer. A launch that was
+    /// abandoned, answered or whose window went is not.
+    pub fn launch_pending(&self, id: SpawnId) -> bool {
+        self.launches.contains_key(&id)
     }
 
     /// The window that last spoke for the mission.
@@ -739,24 +784,94 @@ impl Missions {
                 carried: 0,
             },
         );
-        eff.launches.push((
-            client,
-            Message::MissionLaunch {
-                project_id: project,
-                task_id: mission,
-                request: Box::new(LaunchRequest {
-                    id,
-                    role,
-                    task,
-                    definition,
-                    mcps: mcps.iter().map(|m| (*m).to_string()).collect(),
-                    prompt,
-                    resume,
-                    persistent: matches!(role, LaunchRole::Planner | LaunchRole::Coordinator),
-                }),
-            },
-        ));
+        let launch = Message::MissionLaunch {
+            project_id: project,
+            task_id: mission,
+            request: Box::new(LaunchRequest {
+                id,
+                role,
+                task,
+                definition,
+                mcps: mcps.iter().map(|m| (*m).to_string()).collect(),
+                prompt,
+                resume,
+                persistent: matches!(role, LaunchRole::Planner | LaunchRole::Coordinator),
+                root: None,
+            }),
+        };
+        match self.placement(project, mission, task, role) {
+            Some((binding, branch)) => eff.provisions.push(Provision {
+                client,
+                project,
+                mission,
+                id,
+                binding,
+                branch,
+                launch,
+            }),
+            None => eff.launches.push((client, launch)),
+        }
         true
+    }
+
+    /// The workspace a launch runs in (D252), as the binding to find it by and the branch to
+    /// create it on. `None` is the main workspace.
+    ///
+    /// `PerMission` puts every role in the mission's workspace. `PerTask` puts a worker in its
+    /// task's workspace and a reviewer in the workspace of the task it reviews. The planner, the
+    /// coordinator and the mission reviewer of a `PerTask` mission run in the main workspace.
+    fn placement(
+        &self,
+        project: ProjectId,
+        mission: TaskId,
+        task: TaskId,
+        role: LaunchRole,
+    ) -> Option<(WorkspaceBinding, String)> {
+        let tasks = self.tasks(project);
+        let parent = tasks.iter().find(|t| t.id == mission)?;
+        match settings_of(parent).workspace {
+            MissionWorkspace::Main => None,
+            MissionWorkspace::PerMission => {
+                Some((WorkspaceBinding::Mission(mission), mission_branch(parent)))
+            }
+            MissionWorkspace::PerTask => {
+                let record = tasks.iter().find(|t| t.id == task)?;
+                let worked = match role {
+                    LaunchRole::Worker => record,
+                    LaunchRole::Reviewer => match record.review_of {
+                        Some(of) => tasks.iter().find(|t| t.id == of)?,
+                        None => record,
+                    },
+                    LaunchRole::Planner
+                    | LaunchRole::Coordinator
+                    | LaunchRole::MissionReviewer => return None,
+                };
+                Some((WorkspaceBinding::Task(worked.id), task_branch(worked)))
+            }
+        }
+    }
+
+    /// A launch whose workspace could not be made (D252): answered as the window answers a launch
+    /// that failed, so it is a `LaunchFailed` line and, under the coordinator driver, a line in
+    /// its inbox.
+    pub fn provision_failed(
+        &mut self,
+        project: ProjectId,
+        mission: TaskId,
+        id: SpawnId,
+        reason: String,
+        ctx: &Ctx,
+    ) -> Effects {
+        self.launched(
+            project,
+            mission,
+            id,
+            LaunchOutcome::Failed(format!(
+                "the workspace could not be made: {}",
+                reason.trim().trim_end_matches('.')
+            )),
+            ctx,
+        )
     }
 
     /// A worker's or reviewer's prompt; `retry` wraps it in the "continue…" prompt with the

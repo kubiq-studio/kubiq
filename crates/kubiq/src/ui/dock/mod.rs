@@ -52,7 +52,7 @@ use crate::state::settings::TabClose;
 use crate::theme;
 use crate::ui::{
     agents, board, browser, chat, db, editor, empty, explorer, git, help, kb, logs, mission,
-    outline, rail, search, terminal,
+    outline, rail, references, search, terminal,
 };
 
 /// The version a saved layout is written under. It travels with the preferences schema, because
@@ -229,6 +229,10 @@ impl WorkbenchPanel {
             }
             PanelKind::Search => TabInfo {
                 label: "Search".into(),
+                ..TabInfo::default()
+            },
+            PanelKind::References => TabInfo {
+                label: "References".into(),
                 ..TabInfo::default()
             },
             PanelKind::Outline => TabInfo {
@@ -814,6 +818,7 @@ fn body(
         PanelKind::Terminal(pane_id) => terminal::pane(app, *pane_id, cx),
         PanelKind::Logs => logs::render(app, window, cx),
         PanelKind::Search => search::render(app, window, cx),
+        PanelKind::References => references::render(app, window, cx),
         PanelKind::Outline => outline::render(app, window, cx),
         PanelKind::Explorer => explorer::render(app, window, cx),
         PanelKind::Chat(id) => {
@@ -1294,7 +1299,8 @@ pub fn displayed(dock: &Entity<DockArea>, cx: &App) -> Vec<PanelId> {
             let Some(node) = tree.find_panel_node(id) else {
                 continue;
             };
-            if let Some(PaneRef::Tabs { panels, active_ix }) = tree.find_node(node).map(|n| n.kind())
+            if let Some(PaneRef::Tabs { panels, active_ix }) =
+                tree.find_node(node).map(|n| n.kind())
                 && let Some(active) = panels.get(active_ix)
                 && !shown.contains(active)
             {

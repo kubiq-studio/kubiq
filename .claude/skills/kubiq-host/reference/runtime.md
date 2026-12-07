@@ -207,5 +207,6 @@ work nobody asked for (`D77`).
 means two things at once: *cancel me*, set by `CancelSearch` / `CancelSuggest` or by a second
 request for the same project; and *I am over*, set by the worker on its way out. An entry whose flag
 is already set is reaped by the next request that mints one — the only place either map is
-collected. Nothing is timed except a suggestion (`SUGGEST_DEADLINE`, 60s), which bounds the wait
+collected. `active_navs` works the same way, and `reap_navs` also drops its set entries every turn
+of the run loop, so a finished nav request does not wait for the next one. Nothing is timed except a suggestion (`SUGGEST_DEADLINE`, 60s), which bounds the wait
 rather than the work, because generation cannot be interrupted.

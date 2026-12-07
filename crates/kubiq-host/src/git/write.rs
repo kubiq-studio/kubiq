@@ -134,6 +134,22 @@ fn resolve_commit<'a>(repo: &'a Repository, rev: &str) -> Result<git2::Commit<'a
 /// leaves `HEAD` detached at the commit.
 fn checkout(repo: &Repository, rev: &str, force: bool) -> Result<(), GitError> {
     let commit = resolve_commit(repo, rev)?;
+    // D251: git does not check out one branch in two worktrees. The check runs before the tree is
+    // written, so a refusal leaves the files as they were.
+    if repo.find_branch(rev.trim(), BranchType::Local).is_ok()
+        && let Some(holder) = super::worktree::holder_of(repo, rev.trim())
+    {
+        let here = repo.workdir().map(super::observe::canonical);
+        if here.as_deref() != Some(super::observe::canonical(&holder.path).as_path()) {
+            let workspace = holder
+                .name
+                .unwrap_or_else(|| "the main workspace".to_string());
+            return Err(GitError::Failed(format!(
+                "{} is checked out in {workspace}. Git does not check out one branch twice.",
+                rev.trim()
+            )));
+        }
+    }
     let mut opts = CheckoutBuilder::new();
     if force {
         opts.force();

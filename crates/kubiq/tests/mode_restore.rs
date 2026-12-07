@@ -264,6 +264,7 @@ fn a_project() -> ProjectSnapshot {
             definitions_use_global: true,
             definitions_allowed: Vec::new(),
             harness_agents: Default::default(),
+            workspaces: Vec::new(),
         },
         health: ProjectHealth::Ok,
         open_panes: 0,

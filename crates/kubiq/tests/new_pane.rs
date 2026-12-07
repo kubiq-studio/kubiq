@@ -200,6 +200,7 @@ fn a_project() -> ProjectSnapshot {
             definitions_use_global: true,
             definitions_allowed: Vec::new(),
             harness_agents: Default::default(),
+            workspaces: Vec::new(),
         },
         health: ProjectHealth::Ok,
         open_panes: 0,
@@ -941,6 +942,7 @@ fn picking_a_harness_on_a_definition_form_keeps_its_scope_and_words(cx: &mut Tes
     let _ = fixture.said();
     let project = fixture.project;
     let definition = kubiq_proto::messages::AgentDefinition {
+        may_create_workspace: false,
         id: "mine".to_string(),
         description: Some("for reviews".to_string()),
         agent_type: "claude-code".to_string(),

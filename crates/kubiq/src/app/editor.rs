@@ -828,6 +828,8 @@ impl AppState {
         if let Some(path) = open.editor.active_path() {
             open.explorer.selected = Some(path);
         }
+        let key = open.editor.active_file().map(|file| file.key());
+        self.drop_code_nav_if(|_, of| Some(of) != key.as_deref());
         self.follow_active_file(cx);
         self.remember(project, cx);
         cx.notify();
@@ -867,6 +869,7 @@ impl AppState {
             return;
         };
         open.editor.close(at);
+        self.drop_code_nav_if(|_, of| of == key);
         // A web panel is a session over this buffer, so it goes with the buffer. The browser
         // window may still be on screen; nothing it posts is read from here on.
         self.close_web_session(key);
@@ -901,6 +904,7 @@ impl AppState {
         {
             open.explorer.selected = Some(path);
         }
+        self.drop_code_nav_if(|_, of| of != key);
         self.follow_active_file(cx);
         // A file panel becoming the displayed tab asks for the keyboard, which the frame grants
         // once it has a window and the file has a buffer — see [`Self::take_editor_focus`].
@@ -940,6 +944,7 @@ impl AppState {
         if let Some(open) = self.projects.get_mut(&project) {
             open.editor.close(at);
         }
+        self.drop_code_nav_if(|_, of| of == key);
         self.close_web_session(key);
         self.panels.remove(&PanelKind::File(key.to_string()));
         self.remember(project, cx);
@@ -1442,15 +1447,20 @@ impl AppState {
     /// so `send` alone would ask `active`, which need not be where `SpawnWorkspace` lands. A list
     /// from a different host than the last ask is cleared first, never shown as this one's.
     pub(crate) fn ask_shells(&mut self, cx: &App) {
-        let host = match self.project(cx) {
-            Some(project_id) => self.bus.host_of_project(project_id),
-            None => self.bus.active(),
-        };
+        let host = self.shells_host(cx);
         if self.workbench.shells_from != Some(host) {
             self.workbench.shells.clear();
             self.workbench.shells_from = Some(host);
         }
         self.bus.send_to(host, Message::ListShells);
+    }
+
+    /// The host a new terminal starts on: the current project's, else the active host.
+    pub(crate) fn shells_host(&self, cx: &App) -> crate::app::HostRef {
+        match self.project(cx) {
+            Some(project_id) => self.bus.host_of_project(project_id),
+            None => self.bus.active(),
+        }
     }
 
     /// Open the titlebar's run picker, anchored where the chevron was clicked: a filter field with
@@ -1822,7 +1832,7 @@ impl AppState {
 
     /// Rebuild the outline once the typing stops.
     ///
-    /// The parse is a second one over the same bytes — see `ui::outline::extract` — so it is worth
+    /// The parse is a second one over the same bytes — see `kubiq_code::extract` — so it is worth
     /// neither doing per keystroke nor doing at all while the panel is put away. The generation
     /// token is `md_reflow_gen`'s device: a debounce that lost the race installs nothing.
     pub(super) fn schedule_outline(&mut self, cx: &mut Context<Self>) {
@@ -1839,10 +1849,13 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(OUTLINE_DEBOUNCE).await;
             let defs = cx
-                .background_spawn(async move { ui::outline::extract(&text, &ext) })
+                .background_spawn(async move { kubiq_code::extract(&text, &ext) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if token == this.outline_gen {
+                    if key != this.outline_key {
+                        this.outline_folded.clear();
+                    }
                     this.outline = defs;
                     this.outline_key = key;
                     cx.notify();
@@ -1862,15 +1875,18 @@ impl AppState {
         }
         match self.active_buffer_text(cx) {
             Some((key, _, _)) if key == self.outline_key => {}
+            // The folds name a definition by name and line, which means nothing in another file.
             Some((key, text, ext)) => {
-                self.outline = ui::outline::extract(&text, &ext);
+                self.outline = kubiq_code::extract(&text, &ext);
                 self.outline_key = key;
+                self.outline_folded.clear();
                 cx.notify();
             }
             None => {
                 if !self.outline.is_empty() {
                     self.outline = Vec::new();
                     self.outline_key = String::new();
+                    self.outline_folded.clear();
                     cx.notify();
                 }
             }
@@ -1895,7 +1911,7 @@ impl AppState {
         Some((
             tab_key(&file.path, Subject::File),
             text,
-            ui::outline::extension(&file.path),
+            kubiq_code::extension(&file.path),
         ))
     }
 
@@ -2518,6 +2534,10 @@ impl AppState {
             .get(&project)
             .and_then(|open| open.editor.open.iter().find(|file| file.path == path))
             .is_some_and(|file| file.doc.is_some());
+        // A file in a language with a grammar gets in-file go to definition (`app/code_nav.rs`).
+        let ext = kubiq_code::extension(&path);
+        let navigable = ui::code_nav::navigable(&ext);
+        let app = self.this.clone();
         let buffer = cx.new(|cx| {
             let mut state = EditorState::new(window, cx)
                 .language(ui::editor::highlighter_language(language))
@@ -2537,6 +2557,11 @@ impl AppState {
                 state.lsp_mut().completion_provider =
                     Some(std::rc::Rc::new(ui::editor::SlashCommands));
             }
+            if navigable {
+                let hook = AppState::code_nav_show_document(app, cx.weak_entity());
+                ui::editor::SymbolMarks::install(&mut state, ext, cx);
+                state.lsp_mut().show_document = Some(hook);
+            }
             state
         });
 
@@ -2550,6 +2575,9 @@ impl AppState {
                 if !matches!(event, InputEvent::Change) {
                     return;
                 }
+                // An edit moves the text the navigation popover lists, and the name a pending go
+                // to definition was asked at.
+                this.drop_code_nav_if(|of, _| of == project);
                 let typed = buffer.read(cx).value().to_string();
                 if let Some(open) = this.projects.get_mut(&project) {
                     let key = tab_key(&watched, Subject::File);

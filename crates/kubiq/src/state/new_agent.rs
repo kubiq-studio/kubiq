@@ -11,6 +11,8 @@ use kubiq_proto::messages::{
     AgentDefinition, AgentTypeInfo, CatalogueModel, TAG_COORDINATOR, TAG_DOC, TAG_WORKER,
 };
 use kubiq_proto::settings::Grant;
+use kubiq_proto::work::AgentId;
+use kubiq_proto::workspace::WorkspaceRefusal;
 
 /// What the form is for. The same fields answer both questions, so the same form asks them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +101,8 @@ pub enum OpenList {
     Skills,
     /// The sandbox policies checklist, on the MCP one's terms.
     Policies,
+    /// The workspace a start runs in (D252).
+    Workspace,
 }
 
 impl OpenList {
@@ -147,6 +151,10 @@ pub struct NewAgentForm {
     /// Drawn only under [`Purpose::AgentDefinition`]: a bare start has nothing to save the flag onto, and
     /// the new-mission dialog's picker is what reads it back.
     pub mission_assistant: bool,
+    /// Whether this definition's runs may create a linked workspace through the `project-info`
+    /// MCP server — [`AgentDefinition::may_create_workspace`] (D252). Drawn only under
+    /// [`Purpose::AgentDefinition`].
+    pub may_create_workspace: bool,
     /// What this definition is tagged as — [`AgentDefinition::tags`], in the order they were
     /// added. `coordinator` and `worker` are roles: the host re-asserts the MCP servers each
     /// implies on every save, so the form never has to hold that set itself.
@@ -238,6 +246,93 @@ pub struct NewAgentForm {
     /// Dropped with the form's other answers whenever the tab changes, so entering the tab starts
     /// at `None`.
     pub history_harness: Option<String>,
+    /// The Workspace row's answer (D252). `None` is the window's active workspace. Kept across a
+    /// target pick and a tab change: where the agent runs is not part of what runs.
+    pub workspace: Option<WorkspacePick>,
+    /// The id of a start that asked for a new workspace, while the host creates it or after it
+    /// refused. The form stays up until `ConversationStarted` names this id, and a retry after a
+    /// refusal sends the same id again.
+    pub workspace_start: Option<AgentId>,
+    /// The host's refusal of that start, drawn under the Workspace row.
+    pub workspace_error: Option<WorkspaceRefusal>,
+}
+
+/// Which workspace a start runs in (D252).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspacePick {
+    /// An existing root: the main workspace (the project's own id) or a linked one.
+    Root(ProjectId),
+    /// A workspace the host creates before it starts the agent.
+    New,
+}
+
+/// What the Workspace row offers for one project.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceChoices {
+    /// The root the row defaults to: the window's active workspace.
+    pub active: ProjectId,
+    /// The project that owns every root here.
+    pub owner: ProjectId,
+    /// The active root first, then the others in the order main, linked. Each with its label.
+    pub roots: Vec<(String, ProjectId)>,
+    /// The active workspace's branch: the default base of a new workspace.
+    pub active_branch: Option<String>,
+}
+
+impl WorkspaceChoices {
+    /// Build the choices from the owner's catalogue record. `main_branch` is the main workspace's
+    /// branch where the window knows it, and `rows` the host's last `Workspaces` list (may be
+    /// empty). A linked workspace's live branch comes from `rows`, else from its record.
+    pub fn new(
+        owner: &kubiq_proto::projects::ProjectRecord,
+        active: ProjectId,
+        main_branch: Option<String>,
+        rows: &[kubiq_proto::workspace::WorkspaceRow],
+    ) -> Self {
+        let mut all: Vec<(ProjectId, Option<String>)> = vec![(owner.id, main_branch)];
+        all.extend(owner.workspaces.iter().map(|ws| {
+            let live = rows
+                .iter()
+                .find(|row| row.id == Some(ws.id))
+                .and_then(|row| row.branch.clone());
+            (ws.id, live.or_else(|| ws.branch.clone()))
+        }));
+        let label = |id: ProjectId, branch: &Option<String>| match (id == owner.id, branch) {
+            (_, Some(branch)) => format!("\u{2387} {branch}"),
+            (true, None) => "\u{2387} main".to_string(),
+            (false, None) => owner
+                .workspace(id)
+                .map(|ws| format!("\u{2387} {}", ws.name))
+                .unwrap_or_default(),
+        };
+        let active_branch = all
+            .iter()
+            .find(|(id, _)| *id == active)
+            .and_then(|(_, branch)| branch.clone());
+        let mut roots: Vec<(String, ProjectId)> = Vec::new();
+        if let Some((id, branch)) = all.iter().find(|(id, _)| *id == active) {
+            roots.push((label(*id, branch), *id));
+        }
+        roots.extend(
+            all.iter()
+                .filter(|(id, _)| *id != active)
+                .map(|(id, branch)| (label(*id, branch), *id)),
+        );
+        Self {
+            active,
+            owner: owner.id,
+            roots,
+            active_branch,
+        }
+    }
+}
+
+/// The branch a new workspace for an agent is prefilled with: `kubiq/<agent-name-slug>`.
+pub fn suggested_branch(agent_name: &str) -> String {
+    format!(
+        "kubiq/{}",
+        kubiq_proto::workspace::slug(&agent_name.to_lowercase())
+    )
 }
 
 /// How the New agent modal is asked to open — `AppState::open_new_agent`'s one argument.
@@ -388,6 +483,7 @@ impl NewAgentForm {
             persistent: false,
             remote: None,
             mission_assistant: false,
+            may_create_workspace: false,
             tags: Vec::new(),
             disabled: false,
             max_subagents: Some(DEFAULT_SUBAGENTS),
@@ -411,7 +507,16 @@ impl NewAgentForm {
             tag_filter: Vec::new(),
             opened_mcps: Vec::new(),
             history_harness: None,
+            workspace: None,
+            workspace_start: None,
+            workspace_error: None,
         }
+    }
+
+    /// Whether a start that asked for a new workspace is out and not answered yet. Start does
+    /// nothing meanwhile.
+    pub fn workspace_waiting(&self) -> bool {
+        self.workspace_start.is_some() && self.workspace_error.is_none()
     }
 
     /// Tick the servers the form was opened with ([`Self::opened_mcps`]) that are not ticked yet,
@@ -448,6 +553,7 @@ impl NewAgentForm {
             policy_picks: definition.policies.clone(),
             prompt: definition.prompt.clone().unwrap_or_default(),
             mission_assistant: definition.mission_assistant.unwrap_or(false),
+            may_create_workspace: definition.may_create_workspace,
             tags: definition.tags.clone(),
             disabled: definition.disabled,
             // Editing keeps the scope it was found in: a project definition saved from its own
@@ -465,6 +571,7 @@ impl NewAgentForm {
     /// (`original_id`) to the new name.
     pub fn as_definition(&self, id: String) -> AgentDefinition {
         AgentDefinition {
+            may_create_workspace: self.may_create_workspace,
             id,
             description: (!self.description.trim().is_empty())
                 .then(|| self.description.trim().to_string()),
@@ -897,6 +1004,7 @@ mod tests {
 
     fn a_definition(mission_assistant: Option<bool>) -> AgentDefinition {
         AgentDefinition {
+            may_create_workspace: false,
             id: "reviewer".to_string(),
             description: None,
             agent_type: "claude-code".to_string(),
@@ -916,6 +1024,18 @@ mod tests {
             policies: Vec::new(),
             local: None,
         }
+    }
+
+    #[test]
+    fn saving_a_definition_carries_the_workspace_grant_forward() {
+        let mut definition = a_definition(None);
+        definition.may_create_workspace = true;
+        let form = NewAgentForm::from_definition(&definition, Purpose::AgentDefinition);
+        assert!(form.may_create_workspace);
+        assert!(
+            form.as_definition("reviewer".to_string())
+                .may_create_workspace
+        );
     }
 
     #[test]

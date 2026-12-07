@@ -24,6 +24,7 @@ features:
 | `tui` | `ratatui`, `crossterm` | the interactive TUI front end |
 | `pty` | `portable-pty`, `crossterm`, `signal-hook` | spawning the harness in a real PTY and forwarding a tty (`src/run.rs`) |
 | `inproc-mcp` | `tiny_http` | hosting an embedder-registered in-process MCP server over loopback HTTP |
+| `mcp-auth` (in `cli`) | `ureq`, `sha2`, `tiny_http`, `base64`, `url` | the OAuth sign-in of a remote MCP server, its grant store and its refresh (`mcp::oauth`) |
 | `frontend` (default) | `cli` + `tui` | the standalone binary — **not** what a lib-mode embedder wants |
 
 An embedder depends on the crate with `default-features = false`:
@@ -291,6 +292,44 @@ FS impl: `session::FsSessionStore`/`FsSessionRecorder`, writing
   directly. Every harness that takes an http MCP server carries the header:
   Claude Code, Codex (`env_http_headers`, the value in the launch environment
   and never in argv), opencode, Copilot, Grok and an ACP `session/new`.
+- **`mcp::oauth`** (feature `mcp-auth`, `D247`) — the OAuth sign-in of a
+  remote MCP server. `discover(server_url, www_authenticate)` follows the MCP
+  2025-11-25 order and returns a `Discovery` with the canonical `resource`.
+  `begin(server, discovery, &LoginOptions)` returns a `Pending`: show
+  `authorize_url()`, then call `wait(timeout, cancel)` for the loopback
+  redirect or `finish_with_redirect(pasted_url)`. Both give a `Grant`, whose
+  `Debug` hides every token. `fresh_token(store, resource, skew)` takes the
+  store's lock, refreshes a grant that expires within `skew`, saves it and
+  returns the access token. It fails with `AuthError::NoGrant`,
+  `ReauthRequired` or `Transient`. The store is the `GrantStore` trait
+  (`load`, `save`, `delete`, `lock`). `SecretGrantStore` implements it over
+  any `SecretStore`, under the harness id `mcp`, named by the hex SHA-256 of
+  the resource, and locks with a file. An embedder with its own secret store
+  implements `GrantStore` itself. The client is `oauth.client_id` (with
+  `LoginOptions::client_secret`), else the client id metadata document URL of
+  `LoginOptions::cimd_client_id` when the embedder gives one and the
+  authorization server accepts it, else dynamic registration. The crate
+  publishes no such document of its own. `refresh_rejected(store, resource,
+  token)` refreshes after a 401, whatever the expiry, unless another process
+  already replaced `token`. A `Grant` names the server URL it was issued for
+  (`server_url`), and `find_grant(store, url)` returns only a grant that
+  `serves(url)`: a grant of another server on the same origin never matches.
+  `McpOAuth::redirect_uri` is a redirect URI registered in advance, on
+  `localhost` or `127.0.0.1`, which `begin` sends as it is.
+  `bridge::run(server, store, input, output)` is the bridge of `am mcp
+  bridge`: it returns at the end of input, and answers a request it cannot
+  deliver with `bridge::NEEDS_SIGN_IN` (`-32001`) or `bridge::UPSTREAM_FAILED`
+  (`-32000`). Each request runs on its own thread, an expired session starts
+  again, and an SSE stream that ends early is resumed with `Last-Event-ID`.
+  `relay::RelayHost::start(servers, store)` runs that bridge for each loopback
+  TCP connection that presents its token (`port()`, `token()`), in the
+  process that holds the store. `relay::relay(port, server_id, token, input,
+  output)` is the other end, for a child that must not hold a grant, such as
+  a confined run: it copies bytes and makes no HTTP request.
+- **`provision`** puts `127.0.0.1`, `localhost`, `::1` and `[::1]` in `NO_PROXY` and
+  `no_proxy` of every launch it returns, after the entries already there
+  (`Launch::bypass_proxy_for_loopback`). A confined launch gets the same value,
+  because the policy takes the launch environment as given.
 - **`Harness::list_sessions(config_home, cwd)`** — the resumable conversations a harness
   kept on disk, as `history::HarnessSession` rows (`id`, `cwd`, `title`, `model`,
   `updated_at_ms`, `context_tokens`, `context_window`), run in `cwd` or below it, newest first.

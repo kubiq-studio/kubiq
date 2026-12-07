@@ -1654,6 +1654,7 @@ fn start_conversation(
         grants: Vec::new(),
         policies: Vec::new(),
         remote: None,
+        workspace: None,
     });
     agent_id
 }
@@ -1821,6 +1822,7 @@ fn spawned_by_sets_the_new_agents_parent() {
         grants: Vec::new(),
         policies: Vec::new(),
         remote: None,
+        workspace: None,
     });
     expect_conversation_started(&ui, spawned);
     expect_model_config_options(&ui, spawned);
@@ -2652,4 +2654,49 @@ fn a_projects_harness_agents_are_listed_synced_and_deleted() {
     assert!(!listed.iter().any(|it| it.id == "helper"));
     assert!(!own.join("helper.md").exists());
     assert!(!path.join(NEUTRAL_DIR).join("helper.md").exists());
+}
+
+// ── the nav family ──────────────────────────────────────────────────
+
+/// A nav request reads the application-wide excludes from memory, and a `SetSettings` write
+/// replaces what it reads.
+#[test]
+fn a_nav_request_follows_the_excludes_a_settings_write_changed() {
+    let (_hub, ui) = coordinator();
+    let (project_id, path) = a_project(&ui);
+    std::fs::write(path.join("a.rs"), "fn walk() {}\n").unwrap();
+    std::fs::create_dir(path.join("gen")).unwrap();
+    std::fs::write(path.join("gen/b.rs"), "fn walk() {}\n").unwrap();
+    let find = |ui: &Client| -> Vec<String> {
+        let nav_id = kubiq_proto::ids::NavId::generate();
+        ui.send(Message::FindDefinition {
+            pane_id: PaneId::generate(),
+            nav_id,
+            project_id,
+            path: "a.rs".to_string(),
+            name: "walk".to_string(),
+            kind_hint: kubiq_proto::nav::KindHint::Any,
+            receiver: None,
+            qualifier: None,
+        });
+        expect(ui, |message| match message {
+            Message::DefinitionsFound {
+                nav_id: answered,
+                candidates,
+                ..
+            } if answered == nav_id => Some(candidates.into_iter().map(|c| c.path).collect()),
+            _ => None,
+        })
+    };
+    assert_eq!(find(&ui), vec!["a.rs", "gen/b.rs"]);
+
+    let host = HostSettings {
+        search_excludes: vec!["gen".to_string()],
+        ..Default::default()
+    };
+    ui.send(Message::SetSettings {
+        layer: SettingsLayer::Host,
+        value: serde_json::to_string(&host).unwrap(),
+    });
+    assert_eq!(find(&ui), vec!["a.rs"]);
 }

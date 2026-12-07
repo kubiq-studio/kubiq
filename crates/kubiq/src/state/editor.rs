@@ -59,6 +59,7 @@ pub enum FileLanguage {
     GraphQL,
     Proto,
     Lua,
+    Php,
     Plain,
 }
 
@@ -95,6 +96,7 @@ impl FileLanguage {
             FileLanguage::GraphQL => "GraphQL",
             FileLanguage::Proto => "Protobuf",
             FileLanguage::Lua => "Lua",
+            FileLanguage::Php => "PHP",
             FileLanguage::Plain => "Plain Text",
         }
     }
@@ -154,6 +156,7 @@ impl FileLanguage {
             "graphql" | "gql" => FileLanguage::GraphQL,
             "proto" => FileLanguage::Proto,
             "lua" => FileLanguage::Lua,
+            "php" | "phtml" => FileLanguage::Php,
             _ => FileLanguage::Plain,
         }
     }
@@ -1694,7 +1697,9 @@ pub fn control_pictures(bytes: &[u8], truncated: bool) -> Option<Pictured> {
         if is_control(c) {
             shown.controls = true;
             // `c` is below 0x20, so adding it to U+2400 is always a valid control picture.
-            shown.text.push(char::from_u32(0x2400 + c as u32).unwrap_or(c));
+            shown
+                .text
+                .push(char::from_u32(0x2400 + c as u32).unwrap_or(c));
         } else {
             // A picture already in the file cannot be told from one this function drew.
             shown.ambiguous |= is_picture(c);
@@ -1733,6 +1738,57 @@ pub fn restore_controls(text: &str) -> String {
             false => c,
         })
         .collect()
+}
+
+/// The in-file navigation popover: definitions to choose from, or the places a name occurs.
+///
+/// One per window. It belongs to the tab `key` of `project` and is drawn by that tab's buffer only.
+/// An edit, a scroll, a tab switch, a tab close or a project switch ends it.
+pub struct CodeNav {
+    pub project: ProjectId,
+    pub key: String,
+    pub title: String,
+    pub list: NavList,
+    /// An index into [`NavList::picks`].
+    pub selected: usize,
+    /// The word it was asked for, as a byte range. The popover hangs below it.
+    pub word: Range<usize>,
+    /// The buffer's scroll offset when it opened. The popover is not drawn at any other.
+    pub scroll: Point<Pixels>,
+}
+
+/// What the popover lists.
+pub enum NavList {
+    /// Places in the same buffer (tier 1).
+    Local(Vec<kubiq_code::NavLine>),
+    /// Definitions across the project, from a `DefinitionsFound`. Empty is the note that there is
+    /// none.
+    Definitions(Vec<kubiq_proto::nav::NavTarget>),
+    /// Occurrences across the project, streamed in. The popover draws the first
+    /// [`NAV_POPOVER_ROWS`] and keeps them all, so the References panel can take the list over.
+    Occurrences(super::references::ProjectHits),
+}
+
+/// The most places the popover draws.
+pub const NAV_POPOVER_ROWS: usize = 20;
+
+impl NavList {
+    /// How many rows the keyboard can pick.
+    pub fn picks(&self) -> usize {
+        match self {
+            NavList::Local(rows) => rows.len().min(NAV_POPOVER_ROWS),
+            NavList::Definitions(targets) => targets.len().min(NAV_POPOVER_ROWS),
+            NavList::Occurrences(hits) => hits.len().min(NAV_POPOVER_ROWS),
+        }
+    }
+
+    /// The streamed list, while it may still be running.
+    pub fn running(&self) -> Option<&super::references::ProjectHits> {
+        match self {
+            NavList::Occurrences(hits) if !hits.finished => Some(hits),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1816,6 +1872,7 @@ mod tests {
             ("q.graphql", FileLanguage::GraphQL),
             ("a.proto", FileLanguage::Proto),
             ("init.lua", FileLanguage::Lua),
+            ("index.php", FileLanguage::Php),
             ("notes.txt", FileLanguage::Plain),
         ];
         for (path, want) in cases {

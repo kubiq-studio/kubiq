@@ -168,6 +168,9 @@ gpui::actions!(
     [
         OpenSearch,
         OpenOutline,
+        // The References panel, and the navigator on `#` (`app/code_nav.rs`).
+        OpenReferences,
+        GoToSymbol,
         OpenHelp,
         PointAtSomething,
         SaveFile,
@@ -713,6 +716,22 @@ pub struct AppState {
     /// What a project left behind when it was closed here, so reopening it in the same session
     /// restores its furniture with no round trip and no debounce to race.
     parked: HashMap<ProjectId, prefs::ViewPrefs>,
+    /// The workspaces of each project, as the host last listed them, by owner id
+    /// (D254). Replaced whole by every `Workspaces`.
+    pub(crate) workspaces: HashMap<ProjectId, Vec<kubiq_proto::workspace::WorkspaceRow>>,
+    /// Roots this window keeps open but does not show: the workspace a switch left, so its
+    /// terminals and agents keep running. A root goes when its project leaves the window.
+    background_roots: HashSet<ProjectId>,
+    /// A workspace the host created for this window, to show once the catalogue knows it.
+    pending_workspace: Option<ProjectId>,
+    /// A task's **Create workspace** on its way to the host, and the host's refusal once it
+    /// answers with one (D252, by hand). Drawn in the task detail. The middle id is the owner the
+    /// `CreateWorkspace` went to: only that project's answer is for this create.
+    pub task_workspace: Option<(
+        TaskId,
+        ProjectId,
+        Option<kubiq_proto::workspace::WorkspaceRefusal>,
+    )>,
 
     /// The window span's own Teams view, beside the per-project ones in [`OpenProject::teams`].
     /// Two spans are two arrangements over two different sets of cards, so a shared view would
@@ -744,6 +763,19 @@ pub struct AppState {
     /// A tab key and the spot in it a destination asked for, waiting on the file's bytes. Taken
     /// when they land, so a link into a file that was not open still arrives at its line.
     pub(super) pending_goto: Option<(String, Locus)>,
+    /// The in-file navigation popover, when one is up (`app/code_nav.rs`).
+    pub code_nav: Option<crate::state::editor::CodeNav>,
+    /// A `FindDefinition` waiting on its answer (`app/code_nav.rs`).
+    pub nav_pending: Option<crate::state::references::PendingDefinition>,
+    /// The References panel (`ui/references.rs`).
+    pub references: crate::state::references::ReferencesState,
+    /// The navigator's project symbols, for a query that starts with `#`.
+    pub symbols: crate::state::references::SymbolsState,
+    /// The outline row a right-click menu is open on.
+    pub outline_menu: Option<crate::state::references::OutlineMenu>,
+    /// The pane id the window's nav requests carry. Minted once: no file panel has a pane id of
+    /// its own, and the host only echoes it.
+    pub nav_pane: PaneId,
 
     /// The window's whole arrangement: a tree of tabbed groups the user rearranges by dragging.
     /// Every area of the workbench is a panel in it, and nothing outside it decides where anything
@@ -1286,6 +1318,10 @@ pub struct AppState {
     pub run_tool_input: Entity<InputState>,
     pub clone_url_input: Entity<InputState>,
     pub clone_name_input: Entity<InputState>,
+    /// The New workspace dialog's two fields: the branch name (or the ref, when detached) and the
+    /// base a new branch starts at.
+    pub workspace_name_input: Entity<InputState>,
+    pub workspace_base_input: Entity<InputState>,
     /// The feedback modal's two fields: what the report is called, and what it says. Mirrored
     /// into the form per keystroke, because what the send button does is decided by the title.
     pub feedback_title_input: Entity<InputState>,
@@ -1308,6 +1344,9 @@ pub struct AppState {
     // ponytail: this kit has no masked field, so a pasted token is on screen until the modal
     // closes. Add masking to `kit::field` if that ceiling ever matters.
     pub connect_secret_input: Entity<InputState>,
+    /// The "Paste the redirect URL" box of a sign-in waiting for its browser callback — a
+    /// connector's or an MCP server's (`G490`). Cleared when it is submitted or the flow ends.
+    pub connect_redirect_input: Entity<InputState>,
     /// The API-provider form's five typed fields: what the provider is called, the endpoint it
     /// lives at, the key, and the two model ids. Read at save time rather than mirrored per
     /// keystroke, for the reason `connect_instance_input` is.
@@ -1440,12 +1479,30 @@ pub struct AppState {
     /// The definitions in the file on screen, for the outline panel. One list rather than one per
     /// tab: the panel only ever draws the active file, and a tab switch reparses once — which is
     /// what a cache miss would cost anyway.
-    pub outline: Vec<crate::ui::outline::Def>,
+    pub outline: Vec<kubiq_code::Def>,
     /// Which tab [`AppState::outline`] was parsed from, so a tab switch is noticed.
     outline_key: String,
     /// Bumped on every edit, so a debounce that lost the race does not install an outline for text
     /// the user has already typed past. The same device as `md_reflow_gen`.
     outline_gen: u64,
+    /// The outline panel's filter field.
+    pub outline_filter: Entity<InputState>,
+    /// The References panel's path filter field. Its text is `ReferencesState::path_filter`.
+    pub references_filter: Entity<InputState>,
+    /// The References results list's scroll, so a stepped-to row can be scrolled into view.
+    pub references_scroll: gpui::ScrollHandle,
+    /// Whether the outline lights and scrolls to the definition the caret is in.
+    pub outline_follow: bool,
+    /// Whether the outline sorts siblings by name rather than by source order.
+    pub outline_by_name: bool,
+    /// The folded outline nodes of the file in [`AppState::outline`], by name and line. Emptied
+    /// when the outline changes to another tab.
+    pub outline_folded: HashSet<(String, u32)>,
+    /// The outline list's scroll position.
+    pub outline_scroll: UniformListScrollHandle,
+    /// The definition, by index, the outline last scrolled to, so a manual scroll is not undone
+    /// every frame.
+    pub outline_scrolled: std::cell::Cell<Option<usize>>,
     /// The console's rows. Variable height once lines wrap, so it is a `gpui::list`.
     pub log_list: gpui::ListState,
     /// What `log_list` was last sized for — the first drawn row's sequence number, the row count,
@@ -1497,6 +1554,7 @@ mod catalog;
 mod chat;
 mod clipboard;
 mod clone;
+mod code_nav;
 mod editor;
 mod explorer;
 mod feedback;
@@ -1584,6 +1642,7 @@ pub mod unix_connect {
 mod vim;
 mod web_panel;
 mod wire;
+mod workspace;
 
 /// A comma-separated line as a list: trimmed, and without the empties a trailing comma leaves.
 pub fn comma_list(text: &str) -> Vec<String> {
@@ -1702,6 +1761,7 @@ pub fn install_key_bindings(cx: &mut App) {
         gpui::KeyBinding::new("cmd--", ZoomOut, Some("Workbench")),
         gpui::KeyBinding::new("cmd-shift-f", OpenSearch, Some("Workbench")),
         gpui::KeyBinding::new("cmd-shift-o", OpenOutline, Some("Workbench")),
+        gpui::KeyBinding::new("cmd-t", GoToSymbol, Some("Workbench")),
         // F1 opens help for whatever the window is showing. Bare, and the same key everywhere:
         // it is the one shortcut a reader tries without being told it exists.
         gpui::KeyBinding::new("f1", OpenHelp, Some("Workbench")),
@@ -1768,6 +1828,8 @@ pub fn install_key_bindings(cx: &mut App) {
     cx.bind_keys([
         gpui::KeyBinding::new("cmd-shift-f", OpenSearch, Some("Input")),
         gpui::KeyBinding::new("cmd-shift-o", OpenOutline, Some("Input")),
+        // ⌘T, go to symbol in project, from inside a buffer too.
+        gpui::KeyBinding::new("cmd-t", GoToSymbol, Some("Input")),
         // F1 means help with the caret in a field too, by the same device.
         gpui::KeyBinding::new("f1", OpenHelp, Some("Input")),
         // And ⇧F1 with the caret in a field too, by the same device.
@@ -1814,6 +1876,7 @@ pub fn install_key_bindings(cx: &mut App) {
     cx.bind_keys(crate::ui::mdview::blockedit::key_bindings());
     cx.bind_keys(crate::ui::archify::paint::key_bindings());
     cx.bind_keys(crate::ui::cells::keys::key_bindings());
+    cx.bind_keys(crate::ui::code_nav::key_bindings());
     gpui_terminal::install_key_bindings(cx);
 }
 
@@ -2219,6 +2282,13 @@ fn absolute_path(root: &str, rel: &str) -> String {
     } else {
         joined
     }
+}
+
+/// Whether `url` is a web address: only `http` and `https` are handed to the system's opener.
+/// A sign-in URL comes from a remote server, and another scheme could start any local handler.
+pub(crate) fn is_web_url(url: &str) -> bool {
+    let url = url.trim_start().to_ascii_lowercase();
+    url.starts_with("http://") || url.starts_with("https://")
 }
 
 /// Open a URL in the system's default browser.

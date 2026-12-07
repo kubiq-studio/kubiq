@@ -33,6 +33,7 @@ Re-exports live in `state/mod.rs`; the work's own records are **not** re-exporte
 | `navigator.rs` | The ⌘K navigator: one field over everywhere the window can go |
 | `prefs.rs` | What the interface remembers between runs, and the schema it owns |
 | `teams.rs` | The Teams graph's view: selection, session and state filters, zoom, what the pointer has hold of, and `live_work` |
+| `references.rs` | Code navigation across a project: `ProjectHits` (one name's streamed occurrences), `by_file`, the References panel's `ReferencesState`, `PendingDefinition`, `SymbolsState`, `OutlineMenu` |
 | `remote.rs` | The "Connect to a remote host" modal's state and its pure parsing |
 | `run_picker.rs` | The run picker's rows (`rows`, `Section`), favourites and recents helpers; `RECENT_SHOWN`, `RECENTS_MAX` |
 | `scene.rs` | An Excalidraw file parsed into something a painter walks without asking a question |
@@ -77,6 +78,7 @@ this far: a pane is an ID, a title, and an emulator reading one end of the bus.
 | `chat.rs`, `panels.rs` | Chat tabs, and the dock's panels |
 | `plan.rs` | The annotated document: open (dialog or tab), save, the `DocumentWire` trait (every plan-family message), `document_md_event` (each `MdViewEvent` to a verb), `refresh_document_decor`, the composer and the rail's focus |
 | `editor.rs`, `explorer.rs`, `picker.rs`, `nav.rs` | Files: open/save, the tree, the picker, navigation and bookmarks |
+| `code_nav.rs` | Go to definition and find occurrences, in the file and across the project: the buffer's `show_document` hook, the nav family's requests (`FindDefinition`, `FindReferences`, `ProjectSymbols`, `CancelNav`) and replies (`receive_nav`), the syntax hints, the popover's state changes, the References panel's mutators, the outline's right-click menu, `go_to_symbol`, one history entry for each jump |
 | `git.rs` | The Git screen |
 | `browser.rs` | The browser tab's lifecycle, the drain of the page's events, and the API the `kubiq-browser` handler calls |
 | `db/` | DB mode's behaviour — `mod.rs` (every `Db*` request has one sender here; `receive_db` is called from `wire.rs`), `explorer.rs`, `table.rs`, `sql.rs`, `settings.rs` (the connection form, Test, New database) |
@@ -129,13 +131,15 @@ process, a path on disk or a file descriptor.
 | Module | Draws |
 |---|---|
 | `explorer.rs` | The file tree panel |
-| `editor.rs` | One open file — and `welcome(app)`, the no-file page: Kubiq's mark at 200px, half opacity, blue on light and white on dark |
+| `editor.rs` | One open file — and `welcome(app)`, the no-file page: Kubiq's mark at 200px, half opacity, blue on light and white on dark. Also the code buffer's providers: `LocalDefinitions` (go to definition) and `SymbolMarks` (the soft marks on the caret's and the pointer's name) |
+| `code_nav.rs` | A code buffer's wrapper: `f12`/`shift-f12`, the `secondary`+`shift`+click, the pointer mark's clear on leave, and the popover of definitions or occurrences — in-file lines, project candidates, or project hits grouped by file with the `alt-enter` footer |
 | `outline.rs` | The definitions in the buffer on screen. Parses the buffer a *second* time on `cx.background_spawn` behind a 200ms debounce, because the library's tree is unreachable (`G153`) |
 | `terminal.rs` | One pane's terminal. `config()` builds the emulator palette — the only place in the UI that converts a token into anything but a GPUI colour |
 | `chat/` | `mod.rs` the panel, `sidebar.rs` the tab's head |
 | `conversation/mod.rs` | One live agent's conversation, drawn once for every surface that shows one. `ConversationView` carries `header`/`footer`/`composer` flags; `lifecycle` and `lifecycle_menu_enabled` are read in exactly one place regardless of caller |
 | `logs.rs` | The log console, a dock panel like any other |
-| `search.rs` | The project search panel |
+| `search.rs` | The project search panel. `hit_line`/`nav_hit_line` draw a hit line for the References panel too |
+| `references.rs` | The References panel (`PanelKind::References`): one name's occurrences grouped by file, the role filters, the status line |
 | `document.rs` | The annotated-document surface — the page (`DocumentEditor::md`) and the chat-like thread rail with its composer, drawn inside a markdown tab in `ViewLayout::Annotation` (a file's, or a plan or mission document's) |
 | `mdview/` | **A markdown view — a file tab's Preview/Split/Annotation, and a plan tab's page**: `view.rs` the `MdView` entity (one per tab, `OpenFile::md`, over the tab's shared buffer — reparse, split scroll link, minimap drag, navigator popover), `blocks.rs`/`prose.rs`/`inline.rs` one root block per `list()` row, `blockedit.rs` the in-place block editor, `minimap.rs` the structural strip, `outline.rs` + `structure.rs` the heading navigator, `fences.rs` diagrams and images, `sync.rs` block-index scroll mapping, `annotation.rs` the margin's annotation layer (count marker, action stack, mark menu), `highlight.rs` the highlight dot and `●` menu, `selection.rs` the one-block text selection and Cmd+C, `zoom.rs` the expand button and full-window dialog for code fences and tables, `search.rs` find state, `events.rs` `MdViewEvent` |
 | `viewer/` | What draws a file when it is not plain text — `mod.rs` the header (layout toggle, navigator, Edit chip, the `⋯` with "Open with") and dispatch, including a contributed viewer's body (`ext/viewer.rs`, `D204`), `markdown.rs` (the `TextView` renderer, left for help, the docs fixture and the non-preview fallback), `diff.rs`, `image.rs`, `image_edit.rs`, `diagram.rs`, `scene.rs` (paints a scene's own colours straight through), `viewport.rs` (fills its panel, starts fitted, wheel zooms, drag pans) |
@@ -167,6 +171,8 @@ One file per area (`agents`, `board`, `chat`, `conversation`, `dock`, `explorer`
 `navigator`, `search`, `teams`, `teams_view`, `settings`, `sink`, `stats`, `vim`, `windows`, …), plus
 the ones that assert a convention: `dismiss.rs` (every modal has a rung in the Escape ladder),
 `panel_reentrancy.rs`, `mode_restore.rs`, `when.rs`.
+`capture.rs` is the one test about pixels: `#[ignore]`d, run by `just shots`, it draws the real
+window headless over a seeded fake bus and writes PNGs to `target/shots/`.
 `db_agent.rs` drives an agent-controlled SQL tab: the tab a host-side shared editor opens, its text
 adopted without echoing back as an edit, one `DbEditorEdit` in flight at a time (T-292), and its
 placement in the centre.

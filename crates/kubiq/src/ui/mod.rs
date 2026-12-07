@@ -20,6 +20,7 @@ pub mod catalog;
 pub mod cells;
 pub mod chat;
 pub mod clone;
+pub mod code_nav;
 pub mod conversation;
 pub mod db;
 pub mod devtools;
@@ -58,6 +59,7 @@ pub mod policy;
 pub mod project_face;
 pub mod project_menu;
 pub mod rail;
+pub mod references;
 pub mod remote_connect;
 pub mod remote_hosts;
 pub mod ribbon;
@@ -82,6 +84,7 @@ pub mod tunnels;
 pub mod viewer;
 pub mod web_view;
 pub mod work;
+pub mod workspace;
 
 use gpui::{App, ClickEvent, Context, ElementId, Entity, SharedString, Window};
 

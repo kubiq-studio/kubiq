@@ -39,11 +39,11 @@ use crate::db::{
 use crate::help::HelpCatalog;
 use crate::ids::{
     AiProviderId, AnnotationId, AskId, BlockId, BrowserReqId, CloneId, CommentId, ConnectId, ConnectionId, DbConnId,
-    DbExportId, DbProbeId, DbQueryId, DbSessionId, KbSourceId, NotificationId, OauthAppId, PaneId, ProjectId, RepoQueryId, SearchId, SessionId, SpawnId,
+    DbExportId, DbProbeId, DbQueryId, DbSessionId, KbSourceId, McpSignInId, NavId, NotificationId, OauthAppId, PaneId, ProjectId, RepoQueryId, SearchId, SessionId, SpawnId,
     RemoteCallId, SshProfileId, StepId, SuggestId, TaskId, TaskSrcQueryId, ToolId,
 };
 use crate::kb::{KbSource, KbSourceState, KbSourceStatus};
-use crate::mcp::McpInfo;
+use crate::mcp::{McpAuthStatus, McpInfo, McpSignInStage};
 use crate::mission::{
     HistoryEntry, LaunchOutcome, LaunchRequest, MissionAction, MissionField, MissionSnapshot,
     MissionTaskAction, NewMission,
@@ -63,6 +63,7 @@ use crate::projects::{
 use crate::quota::{QuotaSnapshot, QuotaSource};
 use crate::remote_tools::{RemoteOp, RemoteOutput};
 use crate::repos::{CloneError, CloneRequest, CloneStage, RemoteRepo, RepoSource};
+use crate::nav::{KindHint, NavHit, NavTarget};
 use crate::search::{self, Batch, Query, Source};
 use crate::settings::{DroneModeState, SettingsLayer};
 use crate::stats::HostStats;
@@ -944,6 +945,17 @@ pub enum Message {
         connect_id: ConnectId,
         secret: Secret,
     },
+    /// Finish a [`ConnectStage::AwaitingCallback`] with the URL the browser was redirected to,
+    /// pasted by the user, instead of the loopback callback.
+    ///
+    /// This is the only way a browser flow finishes when the host runs on another machine: the
+    /// browser redirects to the loopback port of the machine it runs on, where nothing listens
+    /// (`G490`). The URL carries the authorization code, so it crosses in a [`Secret`]. The flow
+    /// checks its `state` exactly as it checks a callback's.
+    SubmitConnectRedirect {
+        connect_id: ConnectId,
+        url: Secret,
+    },
     /// Rename a connection. The label is the user's; the id is what everything else references, so
     /// nothing else changes. Answered with [`Message::Connections`] or [`Message::ConnectorError`].
     RenameConnection {
@@ -1047,6 +1059,71 @@ pub enum Message {
     /// Something in the connector family went wrong, outside any one flow.
     ConnectorError {
         error: String,
+    },
+
+    // ── MCP sign-in family: the OAuth grants of remote MCP servers (`D248`) ──
+    /// Sign in to the remote MCP server `server`, in a flow of its own.
+    ///
+    /// `server` is a catalog MCP id, looked up in the layer `scope` names (`None` is the
+    /// application's layer). `flow` is minted by the interface, on [`ConnectId`]'s discipline.
+    /// Answered with any number of [`Message::McpSignInPending`], one
+    /// [`Message::McpSignInAwaiting`], and then either [`Message::McpAuthState`] `SignedIn` for
+    /// the server, to every window, or [`Message::McpSignInFailed`] for the flow, to the asker.
+    /// A cancelled flow gets neither. The host never opens a browser.
+    McpSignIn {
+        flow: McpSignInId,
+        server: String,
+        #[serde(default)]
+        scope: Option<ProjectId>,
+    },
+    /// How far the sign-in named by `flow` has got. To the asker.
+    McpSignInPending {
+        flow: McpSignInId,
+        stage: McpSignInStage,
+    },
+    /// The sign-in waits for the browser. The interface opens `url`. The host waits for the
+    /// loopback callback, or for a [`Message::McpSignInPaste`].
+    McpSignInAwaiting {
+        flow: McpSignInId,
+        url: String,
+    },
+    /// Finish a waiting sign-in with the URL the browser was redirected to, pasted by the user.
+    /// The only path when the host runs on another machine (`G490`). The URL carries the
+    /// authorization code, so it crosses in a [`Secret`]. A URL that is not a redirect of this
+    /// flow, its `state` included, ends the flow with [`Message::McpSignInFailed`]. A flow that
+    /// another window started ignores it.
+    McpSignInPaste {
+        flow: McpSignInId,
+        redirect_url: Secret,
+    },
+    /// Abandon a sign-in. Drops the loopback listener. Nothing is stored and nothing is answered.
+    /// Only the window that started the flow can cancel it.
+    McpSignInCancel {
+        flow: McpSignInId,
+    },
+    /// Delete the stored grant of `server`. Answered with [`Message::McpAuthState`] `Missing`.
+    McpSignOut {
+        server: String,
+        #[serde(default)]
+        scope: Option<ProjectId>,
+    },
+    /// The sign-in state of one remote MCP server, to every window.
+    ///
+    /// `scope` is the catalog layer of `server` (`None` is the application's layer), because a
+    /// project can define a server with the id of an application server. Sent when a flow
+    /// succeeds, after a sign-out, and when the proxy route finds that a running agent's grant
+    /// cannot be had. The proxy route sends it only when the state changes.
+    McpAuthState {
+        server: String,
+        #[serde(default)]
+        scope: Option<ProjectId>,
+        state: McpAuthStatus,
+    },
+    /// The sign-in named by `flow` failed. The text says why. To the asker, and only while the flow
+    /// is wanted: a cancelled flow is never told.
+    McpSignInFailed {
+        flow: McpSignInId,
+        reason: String,
     },
 
     // ── Repository family: UI → host ────────────────────────────────
@@ -3330,6 +3407,11 @@ pub enum Message {
         /// `<project>/.kubiq/remote/<label>/`. Absent is an ordinary local agent.
         #[serde(default)]
         remote: Option<String>,
+        /// A workspace to create first (D252). The host creates it, then starts the agent in its
+        /// root. A refusal is a [`Message::WorkspaceError`] naming `agent_id`, and nothing starts.
+        /// Absent starts in `project_id`, which may already be a workspace id.
+        #[serde(default)]
+        workspace: Option<crate::workspace::NewWorkspace>,
     },
     /// A turn. Nothing is appended by the sender: the line is drawn when it comes back as a
     /// [`ConvUpdate::UserChunk`], which is what the harness actually received.
@@ -3651,6 +3733,89 @@ pub enum Message {
         project_id: ProjectId,
         search_id: SearchId,
         error: search::SearchError,
+    },
+
+    // ── Nav family: UI → host ───────────────────────────────────────
+    // Code navigation across a project (tier 2). Not the search family: its one-live-search per
+    // project would let an editor gesture cancel the search the user is reading. `pane_id` is the
+    // file panel that asked; the interface mints `nav_id` and discards every reply naming a
+    // request it no longer holds. An unknown project answers empty, never an error.
+    /// Find where `name` is defined, answered with one [`Message::DefinitionsFound`]. `path` is
+    /// the project-relative file the gesture is in. `receiver` is the declared type of the value
+    /// the name is called on, or the enclosing type for `self`/`this`; `qualifier` is the `Foo`
+    /// of `Foo.bar`, `Foo::bar` or `Foo->bar`. Both narrow the candidates to members of that type
+    /// and its supertypes, when any exist.
+    FindDefinition {
+        pane_id: PaneId,
+        nav_id: NavId,
+        project_id: ProjectId,
+        path: String,
+        name: String,
+        kind_hint: KindHint,
+        receiver: Option<String>,
+        qualifier: Option<String>,
+    },
+    /// Find every whole-word, case-sensitive occurrence of `name`, streamed as
+    /// [`Message::ReferencesBatch`] and closed by one [`Message::ReferencesFinished`]. Occurrences
+    /// in comments, strings and files with no grammar are sent only with `text_matches`.
+    FindReferences {
+        pane_id: PaneId,
+        nav_id: NavId,
+        project_id: ProjectId,
+        name: String,
+        text_matches: bool,
+    },
+    /// Stop a running navigation request. A `ReferencesFinished` still closes a references search.
+    /// `project_id` is the project the request named, so the cancel reaches the host serving it.
+    /// The host stops a request only for the window that started it.
+    CancelNav {
+        pane_id: PaneId,
+        nav_id: NavId,
+        project_id: ProjectId,
+    },
+    /// List the project's definitions whose name matches `query`, answered with one
+    /// [`Message::SymbolsListed`]. Exact, then prefix, then substring, then subsequence matches.
+    ProjectSymbols {
+        pane_id: PaneId,
+        nav_id: NavId,
+        project_id: ProjectId,
+        query: String,
+    },
+
+    // ── Nav family: host → UI ───────────────────────────────────────
+    /// The definitions a [`Message::FindDefinition`] found, best first, at most 50. Empty when
+    /// there is none. `partial` is true when a ceiling left files of the project unread — more
+    /// files name it than one lookup parses, or the index holds only part of the project — so a
+    /// definition may be missing.
+    DefinitionsFound {
+        pane_id: PaneId,
+        nav_id: NavId,
+        candidates: Vec<NavTarget>,
+        #[serde(default)]
+        partial: bool,
+    },
+    /// A bounded batch of occurrences, in file order inside one file.
+    ReferencesBatch {
+        pane_id: PaneId,
+        nav_id: NavId,
+        hits: Vec<NavHit>,
+    },
+    /// The references search is done. `truncated` is true when an occurrence was left out: past
+    /// the ceiling for the search or for one file, or in a file a candidate ceiling skipped.
+    ReferencesFinished {
+        pane_id: PaneId,
+        nav_id: NavId,
+        truncated: bool,
+    },
+    /// The definitions a [`Message::ProjectSymbols`] matched, best first, at most 200. `partial`
+    /// is true when a ceiling left files of the project unread, as in
+    /// [`Message::DefinitionsFound`]. The 200 cut itself does not set it.
+    SymbolsListed {
+        pane_id: PaneId,
+        nav_id: NavId,
+        symbols: Vec<NavTarget>,
+        #[serde(default)]
+        partial: bool,
     },
 
     // ── Assist family: UI → host ────────────────────────────────────
@@ -3983,6 +4148,70 @@ pub enum Message {
         accepted: bool,
         reason: Option<String>,
     },
+    // ── Workspaces (D249) ──────────────────────────────────────────────────────
+    //
+    // Every message of the family names the project; any workspace id of it is accepted and read
+    // as its owner. A binding change rides `UpdateProject`.
+    /// The project's workspaces: the main one, the linked ones, and the worktrees git knows that
+    /// Kubiq has not opened. Answered with [`Message::Workspaces`].
+    ListWorkspaces {
+        project_id: ProjectId,
+    },
+    /// The answer to [`Message::ListWorkspaces`], to the asker. Also sent to every window after
+    /// a create, a remove or a prune. `project_id` is the owner's.
+    Workspaces {
+        project_id: ProjectId,
+        rows: Vec<crate::workspace::WorkspaceRow>,
+    },
+    /// Create a linked worktree and record it (D251). Answered with [`Message::WorkspaceCreated`]
+    /// or [`Message::WorkspaceError`]. The catalogue snapshot then carries the record.
+    CreateWorkspace {
+        project_id: ProjectId,
+        spec: crate::workspace::NewWorkspace,
+    },
+    /// Record a worktree git lists and Kubiq did not make, by its folder (D251). Answered like
+    /// [`Message::CreateWorkspace`].
+    AdoptWorkspace {
+        project_id: ProjectId,
+        path: String,
+    },
+    /// `git worktree remove`, then drop the record (D251). Refused while anything runs there, and
+    /// with uncommitted changes unless `discard_changes`.
+    RemoveWorkspace {
+        project_id: ProjectId,
+        workspace: ProjectId,
+        branch: crate::workspace::BranchDelete,
+        discard_changes: bool,
+    },
+    /// Drop the record only. The folder and the branch stay.
+    ForgetWorkspace {
+        project_id: ProjectId,
+        workspace: ProjectId,
+    },
+    /// Prune every worktree git reports prunable.
+    PruneWorkspaces {
+        project_id: ProjectId,
+    },
+    /// A create or an adopt succeeded. `workspace` is the new root id.
+    WorkspaceCreated {
+        project_id: ProjectId,
+        workspace: ProjectId,
+    },
+    /// A remove or a forget succeeded, to every window. A window that shows the workspace goes
+    /// back to the main one.
+    WorkspaceRemoved {
+        project_id: ProjectId,
+        workspace: ProjectId,
+    },
+    /// A workspace operation was refused, to the asker. `agent_id` is set when the refusal came
+    /// from a [`Message::StartConversation`] that asked for a new workspace, so the New agent form
+    /// can stay open and show it.
+    WorkspaceError {
+        project_id: ProjectId,
+        #[serde(default)]
+        agent_id: Option<AgentId>,
+        error: crate::workspace::WorkspaceRefusal,
+    },
     /// Are you still there? Sent by either end on an idle carrier; answered with a
     /// [`Message::Pong`] carrying the same `nonce`.
     ///
@@ -4155,6 +4384,10 @@ impl Message {
             | Message::SearchProgress { project_id, .. }
             | Message::SearchFinished { project_id, .. }
             | Message::SearchError { project_id, .. }
+            | Message::FindDefinition { project_id, .. }
+            | Message::FindReferences { project_id, .. }
+            | Message::ProjectSymbols { project_id, .. }
+            | Message::CancelNav { project_id, .. }
             | Message::UntrustedProjectSettings { project_id, .. }
             | Message::TrustProjectItems { project_id, .. } => Some(*project_id),
             // The annotation family names a document rather than a project, and the project is
@@ -4221,6 +4454,123 @@ impl Message {
             Message::ProjectError { project_id, .. } => *project_id,
             Message::ToolError { project_id, .. } => *project_id,
             Message::ListTools { project_id, .. } => *project_id,
+            Message::ListWorkspaces { project_id }
+            | Message::Workspaces { project_id, .. }
+            | Message::CreateWorkspace { project_id, .. }
+            | Message::AdoptWorkspace { project_id, .. }
+            | Message::RemoveWorkspace { project_id, .. }
+            | Message::ForgetWorkspace { project_id, .. }
+            | Message::PruneWorkspaces { project_id }
+            | Message::WorkspaceCreated { project_id, .. }
+            | Message::WorkspaceRemoved { project_id, .. }
+            | Message::WorkspaceError { project_id, .. } => Some(*project_id),
+            _ => None,
+        }
+    }
+
+    /// The project id of a message of the **data** families, which key on the project and never
+    /// on a workspace (D250): KB, DB, tasks and boards, missions, trust. `None`
+    /// for every other message, the rooted families included.
+    ///
+    /// Two readers. The host rewrites a workspace id here to its owner before it handles the
+    /// message, so one project has one store. The window rewrites the owner's id to the workspace
+    /// it shows for that project, so the answer lands where the user looks.
+    pub fn project_data_id_mut(&mut self) -> Option<&mut ProjectId> {
+        match self {
+            Message::KbSources { project_id, .. }
+            | Message::SetKbSources { project_id, .. }
+            | Message::KbTree { project_id, .. }
+            | Message::ReadKbFile { project_id, .. }
+            | Message::SyncKbSource { project_id, .. }
+            | Message::WriteKbFile { project_id, .. }
+            | Message::CreateKbEntry { project_id, .. }
+            | Message::RenameKbEntry { project_id, .. }
+            | Message::DeleteKbEntry { project_id, .. }
+            | Message::RevealKbPath { project_id, .. }
+            | Message::AskKbPath { project_id, .. }
+            | Message::UnlockKbSource { project_id, .. }
+            | Message::ChangeKbPassword { project_id, .. }
+            | Message::KbPasswordAnswer { project_id, .. }
+            | Message::KbSourcesListed { project_id, .. }
+            | Message::KbSourceChanged { project_id, .. }
+            | Message::KbTreeListing { project_id, .. }
+            | Message::KbFileContents { project_id, .. }
+            | Message::KbFileError { project_id, .. }
+            | Message::KbChanged { project_id, .. }
+            | Message::KbPath { project_id, .. }
+            | Message::DbConnections { project_id, .. }
+            | Message::SaveDbConnection { project_id, .. }
+            | Message::DeleteDbConnection { project_id, .. }
+            | Message::TestDbConnection { project_id, .. }
+            | Message::DbPassword { project_id, .. }
+            | Message::DbTree { project_id, .. }
+            | Message::DbTablePage { project_id, .. }
+            | Message::DbQuery { project_id, .. }
+            | Message::DbApplyEdits { project_id, .. }
+            | Message::DbCancel { project_id, .. }
+            | Message::DbCloseSession { project_id, .. }
+            | Message::DbDisconnect { project_id, .. }
+            | Message::CreateDbFile { project_id, .. }
+            | Message::DbExportDbml { project_id, .. }
+            | Message::DbDbmlReady { project_id, .. }
+            | Message::DbConnectionsListed { project_id, .. }
+            | Message::DbTested { project_id, .. }
+            | Message::DbConnectionState { project_id, .. }
+            | Message::DbTreeListing { project_id, .. }
+            | Message::DbTablePageResult { project_id, .. }
+            | Message::DbQueryResult { project_id, .. }
+            | Message::DbEditsApplied { project_id, .. }
+            | Message::DbFileCreated { project_id, .. }
+            | Message::DbFileError { project_id, .. }
+            | Message::DbEditors { project_id, .. }
+            | Message::DbEditorEdit { project_id, .. }
+            | Message::DbEditorsListed { project_id, .. }
+            | Message::DbEditorChanged { project_id, .. }
+            | Message::DbAgentRun { project_id, .. }
+            | Message::ListWork { project_id, .. }
+            | Message::CreateTask { project_id, .. }
+            | Message::UpdateTask { project_id, .. }
+            | Message::SetTaskField { project_id, .. }
+            | Message::MoveTask { project_id, .. }
+            | Message::AssignTask { project_id, .. }
+            | Message::DeleteTask { project_id, .. }
+            | Message::ArchiveTasks { project_id, .. }
+            | Message::AddStep { project_id, .. }
+            | Message::RenameStep { project_id, .. }
+            | Message::RemoveStep { project_id, .. }
+            | Message::MoveStep { project_id, .. }
+            | Message::ToggleStep { project_id, .. }
+            | Message::AddComment { project_id, .. }
+            | Message::AssignAgent { project_id, .. }
+            | Message::SendToAgent { project_id, .. }
+            | Message::ListBoards { project_id, .. }
+            | Message::CreateBoard { project_id, .. }
+            | Message::SetBoardEnabled { project_id, .. }
+            | Message::DeleteBoard { project_id, .. }
+            | Message::Boards { project_id, .. }
+            | Message::WorkList { project_id, .. }
+            | Message::TaskCreated { project_id, .. }
+            | Message::TaskChanged { project_id, .. }
+            | Message::TaskDeleted { project_id, .. }
+            | Message::AgentChanged { project_id, .. }
+            | Message::WorkError { project_id, .. }
+            | Message::ListMissions { project_id, .. }
+            | Message::CreateMission { project_id, .. }
+            | Message::SetMissionField { project_id, .. }
+            | Message::MissionControl { project_id, .. }
+            | Message::MissionTask { project_id, .. }
+            | Message::AddGuidance { project_id, .. }
+            | Message::LoadHistory { project_id, .. }
+            | Message::MissionLaunched { project_id, .. }
+            | Message::MissionSchedule { project_id, .. }
+            | Message::MissionLaunch { project_id, .. }
+            | Message::MissionHistory { project_id, .. }
+            | Message::MissionList { project_id, .. }
+            | Message::MissionChanged { project_id, .. }
+            | Message::MissionDeleted { project_id, .. }
+            | Message::MissionError { project_id, .. }
+            | Message::UntrustedProjectSettings { project_id, .. }
+            | Message::TrustProjectItems { project_id, .. } => Some(project_id),
             _ => None,
         }
     }
@@ -4623,6 +4973,11 @@ pub struct AgentDefinition {
     /// definition that was one moves it back into Kubiq's store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local: Option<LocalAgent>,
+    /// Whether this definition's runs may create a linked workspace through the
+    /// `create_workspace` tool of the `project-info` MCP server (D252). Default off. A run
+    /// without it gets a refusal from that tool.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub may_create_workspace: bool,
 }
 
 /// Where a harness agent lives: the project folders, relative to the project root and as

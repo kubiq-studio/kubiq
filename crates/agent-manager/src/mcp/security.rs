@@ -215,7 +215,7 @@ fn is_loopback_host(host: &str, port: u16) -> bool {
 }
 
 /// Compare two byte strings in time that depends only on their lengths.
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }

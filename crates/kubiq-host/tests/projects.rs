@@ -46,6 +46,7 @@ fn record(name: &str, path: &str) -> ProjectRecord {
         definitions_use_global: true,
         definitions_allowed: Vec::new(),
         harness_agents: Default::default(),
+        workspaces: Vec::new(),
         storage: StorageMode::KubiqManaged,
     }
 }

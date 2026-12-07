@@ -27,7 +27,7 @@ use crate::ui::kit::{
     primary_button, removable_tag,
 };
 use crate::ui::{handler, indexed};
-use kubiq_proto::mission::Driver;
+use kubiq_proto::mission::{Driver, MissionWorkspace};
 
 const CONTROL_WIDTH: f32 = 230.;
 
@@ -136,6 +136,10 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             ))
             .into_any_element(),
     ));
+
+    if form.workspace_offered {
+        body = body.child(workspace_row(&form, cx));
+    }
 
     let definitions = app.new_mission_definitions(cx);
     body = body.child(definition_row(
@@ -531,6 +535,67 @@ fn initial_plan(
             )
         })
         .into_any_element()
+}
+
+/// *Workspace* (D252): where the mission's agents run. Drawn only for a local git project. One
+/// workspace per task needs more than one worker at a time, and its pill says so while it is off.
+fn workspace_row(
+    form: &crate::state::new_mission::NewMissionForm,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let per_task = form.per_task_allowed();
+    let pill = |id: &'static str, label: &'static str, workspace: MissionWorkspace| {
+        choice_pill(
+            id,
+            label,
+            form.workspace == workspace,
+            cx.listener(move |this, _, _, cx| this.set_new_mission_workspace(workspace, cx)),
+        )
+    };
+    hint_row(
+        "new-mission-workspace-hint",
+        "Workspace",
+        "Main runs every agent in the project's folder. Mission creates one workspace, \
+         kubiq/<mission>, for the planner, the workers and the coordinator. Per task gives each \
+         worker a workspace of its own. Per task makes no mission branch: each task workspace \
+         branches from the main workspace's branch. Each branch merges back by hand.",
+        div()
+            .flex()
+            .flex_none()
+            .justify_end()
+            .items_center()
+            .gap_1p5()
+            .w(px(CONTROL_WIDTH))
+            .child(pill(
+                "new-mission-workspace-main",
+                "Main",
+                MissionWorkspace::Main,
+            ))
+            .child(pill(
+                "new-mission-workspace-mission",
+                "Mission",
+                MissionWorkspace::PerMission,
+            ))
+            .child(
+                pill(
+                    "new-mission-workspace-task",
+                    "Per task",
+                    MissionWorkspace::PerTask,
+                )
+                .when(!per_task, |pill| pill.opacity(0.5).cursor_default())
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(match per_task {
+                        true => "One workspace per task",
+                        false => {
+                            "Needs Parallel above 1: one worker at a time shares one \
+                                      workspace"
+                        }
+                    })
+                    .build(window, cx)
+                }),
+            )
+            .into_any_element(),
+    )
 }
 
 /// *More*: parallel and approve, folded away until asked for.

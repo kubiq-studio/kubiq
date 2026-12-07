@@ -3,29 +3,32 @@ id: wip-indexing
 title: Indexing a project
 kind: wip
 status: current
-summary: What Kubiq keeps about a project so a search need not re-read it — a per-project level defaulting from an application setting, and a full-text index that selects candidate files for the existing content search rather than answering it. The full-text half is built; the symbol half the `full` level names is not, which is the gap this document exists to record.
+summary: What Kubiq keeps about a project so a search need not re-read it — a per-project level defaulting from an application setting, a full-text index that selects candidate files for the existing content search rather than answering it, and at `full` an in-memory symbol table the nav worker answers go-to-definition from. Both halves are built on the host; no interface surface reads the symbol half yet.
 read_when: you are changing what Kubiq indexes, how a content search is answered, or what the indexing level means
-updated: 2026-10-23
-verified: 2026-10-23
-code_anchors: [crates/kubiq-host/src/index/mod.rs, crates/kubiq-host/src/index/text.rs, crates/kubiq-host/src/index/ceiling.rs, crates/kubiq-host/src/search/worker.rs, crates/kubiq-host/src/search/hits.rs, crates/kubiq-host/src/search/walk.rs, crates/kubiq-host/src/watch/mod.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ui/sink/project.rs]
+updated: 2026-12-07
+verified: 2026-12-07
+code_anchors: [crates/kubiq-host/src/index/mod.rs, crates/kubiq-host/src/mcp/code_nav.rs, crates/kubiq-host/src/index/admit.rs, crates/kubiq-host/src/nav/references.rs, crates/kubiq-code/src/project.rs, crates/kubiq-host/src/index/text.rs, crates/kubiq-host/src/index/symbols.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/nav/lookup.rs, crates/kubiq-host/src/index/ceiling.rs, crates/kubiq-host/src/search/worker.rs, crates/kubiq-host/src/search/hits.rs, crates/kubiq-host/src/search/walk.rs, crates/kubiq-host/src/watch/mod.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ui/sink/project.rs]
 depends_on: [tech-architecture, tech-transport, tech-structure, feat-workbench]
 ---
 
 # Indexing a project
 
 This replaces the proposal that stood in `inbox/`. That document argued for one index — a table of
-definitions extracted with each grammar's `tags.scm` — and against a full-text index. **Both halves
-of that argument were reversed**: the full-text index is built and the symbol table is not.
+definitions extracted with each grammar's `tags.scm` — and against a full-text index. The full-text
+index was built first. The symbol table followed, as phase 3 of the
+[code navigation proposal](../inbox/code-navigation-proposal.md).
 
 ## What is built, and what is not
 
 **Built:** the level, and the full-text index behind `light`. A content search on an indexed
 project reads only the files that could match, refreshed as the watcher reports changes.
 
-**Not built:** the symbol table. `full` is selectable and behaves exactly like `light` — it keeps
-no symbols, because nothing extracts any. There is no `ProjectSymbols` message, no tree-sitter
-dependency in `crates/kubiq-host/`, no outline fed from a project-wide table. **A user who picks
-"Full text + symbols" today gets full text and no symbols, and nothing says so** (`G156`).
+**Built:** the symbol table behind `full`, and the nav family that reads it (`FindDefinition`,
+`FindReferences`, `ProjectSymbols`). See "The symbol table" below.
+
+**Not built:** an interface surface that sends a nav message. Cross-file Ctrl+click, the References
+panel and the symbol picker are the interface half of phase 3. Until they land, picking `full`
+costs a parse of every file and nothing on screen reads the result.
 
 The buffer's own outline is a separate thing and does exist: `crates/kubiq/src/ui/outline.rs` parses
 the file in front of the user with tree-sitter in the interface crate, needs no host, no index and
@@ -40,7 +43,7 @@ Indexing is a per-project choice, defaulting from an application-wide setting. T
 |---|---|---|
 | `none` | the live walk, as before any index existed | — |
 | `light` (the default) | the full-text index | — |
-| `full` | the full-text index | *not built* |
+| `full` | the full-text index | the symbol table, in memory |
 
 Tantivy carries the content half at both `light` and `full`, for every kind of file — including
 the ones a grammar exists for. A symbol table answers questions about *names* and never about
@@ -78,6 +81,60 @@ with no record to override.
 
 A change is sent on the click rather than held until the dialog closes, and the host acts on it at
 once: turning indexing off frees the disk while the dialog is still up.
+
+## The symbol table
+
+`crates/kubiq-host/src/index/symbols.rs`, `Table`. Per file: the definitions
+`kubiq_code::symbols` finds (name, kind, line, column, container) and the supertypes
+`kubiq_code::supertypes` records by name (`extends`, `implements`, a base list, `impl Trait for`,
+a trait's bounds, Go's embedded types, Python's bases). Two maps beside them, name → files and
+type → files, make a lookup one hash probe. It is the same extraction the Outline runs, so the
+table and the Outline agree about what a definition is. The project tier parses under its own
+limits, not the Outline's: a file up to `kubiq_code::PROJECT_MAX_BYTES` (1 MiB, the index's own
+`MAX_FILE_BYTES`) and up to `PROJECT_MAX_DEFS` (50 000) definitions, counted in reading order after
+a method that the grammar also names a function is counted once. The Outline keeps its 512 KiB and
+2 000. Supertypes are read for the phase-2 languages only. Swift's and C++'s base lists are not.
+
+**It lives on the index thread.** `Job::Build` carries `symbols: bool`, which the coordinator
+sets from `IndexLevel::keeps_symbols`. A fresh build at `full` fills the text index and then the
+table, each by its own walk of the same files, with the parse on the walk's threads. Both sort what
+their walk found by path before `FILES` cuts it, so both halves hold the same files on every
+build. A table cut short says so, and every lookup it answers is `partial`. Keys are
+project-relative and forward-slashed on every platform, as the watcher reports them. A second
+`Build` for an open project builds or drops only the table, so `light` ↔ `full` never rebuilds
+the text half. A truncated burst rebuilds both.
+
+**A change goes through the build's rules.** The watcher filters by the root `.gitignore` and the
+excludes only. `index/admit.rs` applies the rest of what the walk applies — hidden entries, every
+nested `.gitignore` and `.ignore`, a nested repository's own rules — one directory at a time, so a
+change to a file the build skips never enters either half. A path that is a directory is walked
+again: what is under it is written, and what the table held under it and the walk no longer finds
+is removed. A path that is gone removes the file, and every table entry under it when it was a
+directory. Each other path is read once and written to both halves.
+
+**It is in memory only.** Nothing is written to disk and nothing is stamped. A project that opens
+builds it again. The table is published, behind an `RwLock`, only once it is complete, so the nav
+worker never reads a half-built one.
+
+**Below `full` the answer is the same, only slower.** The nav worker (`crates/kubiq-host/src/nav/`)
+runs a whole-word search for the name — narrowed by the full-text index at `light`, a walk at
+`none` — and parses only the files it names into a temporary table of the same shape. Receiver
+narrowing asks for each supertype the same way. So the walk stays the answer when the index cannot
+be one. The one difference is `ProjectSymbols`: below `full` it finds substring matches only,
+because the files are chosen by the query's text.
+
+The whole-word check runs before any ceiling: the nav worker asks the index for every candidate,
+not content search's first `CANDIDATES`, matches each file again, and only then keeps the first
+`MAX_PARSED` (2 000) in path order. A lookup that had to stop there answers `partial` rather than
+quietly differing from `full`. A table answer is not re-read, but a file that no longer exists is
+never offered.
+
+**Agents read the same answers.** The `kubiq-nav` MCP server (`crates/kubiq-host/src/mcp/code_nav.rs`)
+gives every hosted agent `find_definition`, `find_references` and `project_symbols`. The run loop
+resolves the scope of the agent's folder as it does for a window's request: the folder, the excludes,
+the index reader and the table. The call's own thread then runs `nav::lookup` and
+`nav::references::collect`. So an agent gets the same ceilings, the same index level and the same
+`partial` as the window (`_docs/tech/transport-contract.md`).
 
 ## The full-text index selects candidates; it never produces hits
 
@@ -193,7 +250,10 @@ same sink and the same accumulator.
 | The index is stale | A candidate that no longer matches contributes nothing; a file that *became* a match is missed until it is touched or the project reopens |
 | A project is closed or forgotten | The handle is dropped; the directory goes with the project's own |
 | Two windows hold one project | Two watches, so every change is reported twice. Delete-then-add is idempotent, so the cost is a wasted read (`G155`) |
-| The level is `full` | The same as `light`. The symbol half is not built (`G156`) |
+| The level is `full` | The full-text index, plus the symbol table once its build finishes. Until then the nav worker searches and parses |
+| The symbol table is building, or rebuilding after a truncated burst | Unpublished. The nav worker searches and parses, and the answer is the same |
+| `FILES` is hit at `full`, or a lookup below it names more than `MAX_PARSED` files | `DefinitionsFound` and `SymbolsListed` carry `partial` |
+| A nav thread panics on a request | The request answers empty, and the thread goes on to the next one |
 
 ## Rules this adds
 
@@ -209,24 +269,16 @@ same sink and the same accumulator.
 
 ## What remains
 
-The symbol half, which is what `full` names and does not yet keep. In the order it would be built:
-
-1. **The table.** A host `index/symbols` module with direct tree-sitter dependencies pinned to the
-   versions already in `Cargo.lock`, extraction through each grammar's own `TAGS_QUERY`, and a
-   vendored markdown headings query. Nine grammars ship a `TAGS_QUERY`; markdown and Kotlin do not.
-   A version skew would compile every grammar twice and fail at *runtime* with a `LanguageError`
-   rather than at compile time, so the check is that `Cargo.lock`'s tree-sitter entries do not grow.
-2. **Two file-family messages** — `ProjectSymbols` and `SymbolsListed` — with bounded replies and
-   an `indexed` flag, so a project below `full` answers rather than errors. Deliberately not the
-   search family, whose one-live-search-per-project supersede would let an editor gesture cancel
-   the search the user is reading.
-3. **Goto-definition and a symbol picker**, both routed through the `navigate` path that already
-   opens a file at a line. Find-references stays a whole-word content search at every level.
+1. **The table** — done: `index/symbols.rs`, through `crates/kubiq-code`, whose grammars are the
+   versions the interface already compiles. Headings are left out of the table.
+2. **The messages** — done, as their own nav family rather than the file family, with no
+   `indexed` flag: a project below `full` gives the same answer, so the interface has nothing to
+   draw differently (`_docs/tech/transport-contract.md`).
+3. **Goto-definition, the References panel and a symbol picker** in the interface, routed through
+   the `navigate` path that opens a file at a line. Phase 3 of the code navigation proposal.
 4. **Definition anchors in the web export.** The export's page is highlighted by highlight.js,
    which replaces `innerHTML` and destroys any anchor injected into the `<code>` block, so the
    anchors go in the existing `{{TOC}}` slot and the line ids are added after highlighting runs.
-
-Until (1) lands, the `full` option is a promise the build does not keep (`G156`).
 
 ## Related docs
 

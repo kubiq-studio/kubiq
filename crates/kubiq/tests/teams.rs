@@ -80,7 +80,8 @@ impl Fixture {
     /// titlebar still pointed at the first. `open_in` points the window at what it just opened, so
     /// the first is put back in front — widening the canvas is not moving the window.
     fn hold_a_second(&self, cx: &mut TestAppContext) -> ProjectId {
-        let snapshot = a_project_named("other");
+        // Not the length of "kubiq": the colour is the name's length.
+        let snapshot = a_project_named("elsewhere");
         let second = snapshot.record.id;
         cx.update(|cx| {
             let registry = cx.global_mut::<WindowRegistry>();
@@ -177,6 +178,7 @@ fn a_project_named(name: &str) -> ProjectSnapshot {
             definitions_use_global: true,
             definitions_allowed: Vec::new(),
             harness_agents: Default::default(),
+            workspaces: Vec::new(),
         },
         health: ProjectHealth::Ok,
         open_panes: 0,

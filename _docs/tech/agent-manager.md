@@ -5,9 +5,9 @@ kind: tech
 status: draft
 summary: What the embedded harness-management library owns, what Kubiq owns, how the application consumes it, and the rule that keeps the two from growing into each other.
 read_when: you are about to write code that launches a harness, drives one as a conversation, names a harness config path, or touches accounts, skills or MCP servers
-updated: 2026-12-03
+updated: 2026-12-06
 verified: 2026-11-05
-code_anchors: [crates/agent-manager/src/harness_agents.rs, crates/kubiq-host/src/harness_agents.rs, crates/kubiq-host/src/catalog.rs, crates/agent-manager/src/harness/claude.rs, crates/agent-manager/src/harness/registry.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/agent.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/lib.rs, crates/agent-manager/src/main.rs, crates/agent-manager/src/session.rs, crates/agent-manager/src/harness/mod.rs, crates/agent-manager/src/quota.rs, crates/agent-manager/src/credentials/mod.rs, crates/agent-manager/src/provision.rs, crates/agent-manager/src/spec.rs, crates/agent-manager/src/resolve.rs, crates/agent-manager/src/profile.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/examples/confined_shell_probe.rs, crates/agent-manager/src/io/structured.rs, crates/kubiq-app/src/lib.rs, crates/agent-manager/src/io/mod.rs, crates/agent-manager/src/io/acp.rs, crates/agent-manager/src/io/acp_caps.rs, crates/agent-manager/src/io/acp_client.rs, crates/kubiq-host/src/mcp/mod.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/ask.rs, crates/agent-manager/src/policy.rs, crates/kubiq-host/src/policy.rs]
+code_anchors: [crates/agent-manager/src/harness_agents.rs, crates/kubiq-host/src/harness_agents.rs, crates/kubiq-host/src/catalog.rs, crates/agent-manager/src/harness/claude.rs, crates/agent-manager/src/harness/registry.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/agent.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/lib.rs, crates/agent-manager/src/main.rs, crates/agent-manager/src/session.rs, crates/agent-manager/src/harness/mod.rs, crates/agent-manager/src/quota.rs, crates/agent-manager/src/credentials/mod.rs, crates/agent-manager/src/provision.rs, crates/agent-manager/src/spec.rs, crates/agent-manager/src/resolve.rs, crates/agent-manager/src/profile.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/examples/confined_shell_probe.rs, crates/agent-manager/src/io/structured.rs, crates/kubiq-app/src/lib.rs, crates/agent-manager/src/io/mod.rs, crates/agent-manager/src/io/acp.rs, crates/agent-manager/src/io/acp_caps.rs, crates/agent-manager/src/io/acp_client.rs, crates/kubiq-host/src/mcp/mod.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/ask.rs, crates/agent-manager/src/policy.rs, crates/kubiq-host/src/policy.rs, crates/agent-manager/src/mcp/oauth/mod.rs, crates/agent-manager/src/mcp/oauth/bridge.rs, crates/agent-manager/src/mcp/oauth/relay.rs]
 depends_on: [tech-structure]
 review_cycle: monthly
 ---
@@ -613,6 +613,25 @@ The request guard is the library's, not Kubiq's. `agent_manager::mcp::security` 
 calls `McpSecurity::authorize` with the library's default policy and no feature. The token is
 Kubiq's: `crate::mcp::Registry::token` mints one per agent, and `agent.rs` writes it as
 `Authorization: Bearer <token>` into each injected server's `headers` (`D246`).
+
+**A remote MCP server that needs OAuth is signed in to once, by the library** (`D247`).
+`agent_manager::mcp::oauth` (feature `mcp-auth`, which `cli` turns on) discovers the authorization
+server, registers a client, takes the redirect and keeps the `Grant` in a `GrantStore`.
+`fresh_token` refreshes a grant before it expires, under the store's lock. A catalog server carries
+its OAuth settings as `McpServer.oauth` (`McpOAuth`: a client id, scopes, a callback port, a
+redirect URI registered in advance) and never a secret. A grant names the server URL it was issued
+for, and `find_grant` matches that URL exactly. The standalone tool signs in with
+`am mcp login <id>`. `am <harness>` then hosts the bridge for the run in its own process
+(`mcp::oauth::relay::RelayHost`, on a loopback port with a random token), and rewrites each remote
+server with an `oauth` block or a stored grant into the stdio server `am mcp relay <id>`. The relay
+copies stdio to the host and holds no grant, so a confined run gets no refresh token
+(`mcp::oauth::relay`, `mcp::oauth::bridge`). `provision` puts the loopback addresses in `NO_PROXY`
+and `no_proxy` of every launch, so a harness behind a proxy still reaches a loopback MCP server.
+An embedder turns `mcp-auth` on over `default-features = false` and implements `GrantStore` over
+its own secret store. Claude's `.credentials.json` keeps MCP tokens under `mcpOAuth` beside the
+login. `credential_validity` and `login_is_usable` read only `claudeAiOauth` when it is there, so
+an MCP token never makes an expired login read as valid.
+
 The catalogue includes `project-info`, `manage-kubiq-tasks`, `use-task`, `kubiq-kb` and `kubiq-ask`.
 The middle three share the host's `Work` and `Kb` through handles, so an agent reaches what a window
 does (`D120`). `kubiq-ask` shares neither: its one tool, `ask_user_question`, answers no fact the host

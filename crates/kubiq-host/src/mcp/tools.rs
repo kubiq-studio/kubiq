@@ -47,6 +47,11 @@ pub fn call(
     match (server, tool) {
         (PROJECT_INFO, "project_info") => Ok(project_info(facts)),
         (PROJECT_INFO, "whoami") => Ok(whoami(facts)),
+        // Answered by [`super::workspaces`] when the listener has its service. Only a build
+        // with none lands here.
+        (PROJECT_INFO, "list_workspaces" | "create_workspace") => {
+            Err("this host has no workspaces for agents to reach".to_string())
+        }
         (MANAGE_KUBIQ_TASKS, _) => {
             let access =
                 work.ok_or_else(|| "this host has no task board for agents to use".to_string())?;
@@ -128,13 +133,19 @@ fn sql_call(
     Err("this host has no databases for agents to reach".to_string())
 }
 
-/// The project this agent was started in. No description field: the record has none.
+/// The project this agent was started in, and the workspace it runs in (D252). `id` is the
+/// project's, whichever workspace. No description field: the record has none.
 fn project_info(facts: &AgentFacts) -> Value {
     json!({
         "id": facts.project.id,
         "name": facts.project.name,
         "path": facts.project.path,
         "colour": facts.project.colour,
+        "workspace": facts.project.workspace,
+        "branch": facts.project.branch,
+        "base": facts.project.base,
+        "main": facts.project.main,
+        "bound_to": facts.project.bound_to,
     })
 }
 

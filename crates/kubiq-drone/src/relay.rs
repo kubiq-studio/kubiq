@@ -1070,6 +1070,7 @@ fn record_for(root: &Root) -> ProjectRecord {
         definitions_use_global: true,
         definitions_allowed: Vec::new(),
         harness_agents: Default::default(),
+        workspaces: Vec::new(),
         // A drone writes nothing down at all, so the mode that decides *where* it would is the
         // plain one — there is no `.kubiq/` to make on the far machine and nobody to make it.
         storage: kubiq_proto::projects::StorageMode::KubiqManaged,
@@ -1368,6 +1369,32 @@ fn refusal(message: &Message) -> Option<Message> {
             project_id: *project_id,
             path: path.clone(),
             message: NOT_HERE.to_string(),
+        },
+
+        // ── code navigation: a drone keeps no symbol table and parses nothing ──
+        // The family has no error variant, so the refusal is the empty answer.
+        FindDefinition {
+            pane_id, nav_id, ..
+        } => DefinitionsFound {
+            pane_id: *pane_id,
+            nav_id: *nav_id,
+            candidates: Vec::new(),
+            partial: false,
+        },
+        FindReferences {
+            pane_id, nav_id, ..
+        } => ReferencesFinished {
+            pane_id: *pane_id,
+            nav_id: *nav_id,
+            truncated: false,
+        },
+        ProjectSymbols {
+            pane_id, nav_id, ..
+        } => SymbolsListed {
+            pane_id: *pane_id,
+            nav_id: *nav_id,
+            symbols: Vec::new(),
+            partial: false,
         },
 
         // Everything left is either something only a host says — an answer arriving at the wrong

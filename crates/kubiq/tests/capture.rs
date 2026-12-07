@@ -1,0 +1,1429 @@
+//! Headless screenshots of the real window, for a machine with no display.
+//!
+//! The window is the app's own `Root` over an `AppState`, fed through a fake host bus (`seed`), and
+//! drawn by GPUI's `HeadlessAppContext` through wgpu. On Linux with no GPU, wgpu uses Mesa's
+//! software Vulkan driver (lavapipe). Text is shaped by cosmic-text with the system's Inter.
+//!
+//! Run it with `just shots`, which prepares the machine first (`_tools/headless-shots.sh`). PNGs go
+//! to `$KUBIQ_SHOTS`, default `target/shots/`, at scale 2. The test is `#[ignore]`: `just test`
+//! never runs it, because it needs a Vulkan driver.
+//!
+//! To photograph another state: send the host messages that build it in `seed`, switch with
+//! `Fx::mode`, and call `Fx::shot` and `crop` (crop rectangles are in logical pixels).
+
+use std::sync::Arc;
+
+use chrono::Utc;
+use gpui::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, px, size};
+use gpui_component::Root;
+use kubiq::app::{AppState, BusHub};
+use kubiq::state::new_agent::{NewAgentTab, OpenList, Target, WorkspacePick};
+use kubiq::state::dock::Region;
+use kubiq::state::{RailMode, WindowRegistry};
+use kubiq::theme::ThemeId;
+use kubiq_proto::bus::{self, To};
+use kubiq_proto::files::{DirEntry, DirListing, EntryKind};
+use kubiq_proto::git::{
+    GitCommit, GitCounts, GitEntry, GitHead, GitNested, GitPathChange, GitRef, GitRefKind, GitWho,
+    RepoOverview,
+};
+use kubiq_proto::ids::TaskId;
+use kubiq_proto::ids::{ProjectId, SessionId};
+use kubiq_proto::messages::AgentTypeInfo;
+use kubiq_proto::messages::Message;
+use kubiq_proto::nav::{NavHit, NavRole, NavTarget, SymbolKind};
+use kubiq_proto::projects::{ProjectHealth, ProjectRecord, ProjectSnapshot};
+use kubiq_proto::work::{Activity, AgentId, WorkAgent, WorkSession};
+use kubiq_proto::work::{Priority, Status, TaskRecord};
+use kubiq_proto::workspace::{
+    WorkspaceBinding, WorkspaceOrigin, WorkspaceRecord, WorkspaceRefusal, WorkspaceRow,
+};
+
+const W: f32 = 1440.;
+const H: f32 = 900.;
+
+struct Assets;
+
+impl gpui::AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        if let Some(bytes) = kubiq::ui::kit::icons::bytes(path) {
+            return Ok(Some(std::borrow::Cow::Borrowed(bytes)));
+        }
+        gpui::AssetSource::load(&gpui_kit_assets::Assets, path)
+    }
+
+    fn list(&self, path: &str) -> gpui::Result<Vec<gpui::SharedString>> {
+        gpui::AssetSource::list(&gpui_kit_assets::Assets, path)
+    }
+}
+
+fn out_dir() -> std::path::PathBuf {
+    let dir = std::env::var("KUBIQ_SHOTS")
+        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/shots").to_string());
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.into()
+}
+
+fn snapshot() -> ProjectSnapshot {
+    ProjectSnapshot {
+        record: ProjectRecord {
+            id: ProjectId::generate(),
+            name: "kubiq".to_string(),
+            path: "/tmp/kubiq".to_string(),
+            colour: 2,
+            custom_colour: None,
+            storage: Default::default(),
+            temporary: false,
+            created_at: Utc::now(),
+            last_opened_at: None,
+            search_excludes: Vec::new(),
+            index: None,
+            mission_term: None,
+            tools: Vec::new(),
+            managed_repos: vec!["vendor/gpui-terminal".to_string()],
+            lanes: Vec::new(),
+            runs_on: None,
+            initials: String::new(),
+            definitions_use_global: true,
+            definitions_allowed: Vec::new(),
+            harness_agents: Default::default(),
+            workspaces: Vec::new(),
+        },
+        health: ProjectHealth::Ok,
+        open_panes: 0,
+        ephemeral: false,
+        workarea: "/tmp/kubiq-workarea".to_string(),
+    }
+}
+
+fn entry(parent: &str, name: &str, kind: EntryKind) -> DirEntry {
+    DirEntry {
+        name: name.to_string(),
+        rel_path: if parent.is_empty() {
+            name.to_string()
+        } else {
+            format!("{parent}/{name}")
+        },
+        size: matches!(kind, EntryKind::File).then_some(1024),
+        kind,
+        symlink: false,
+    }
+}
+
+fn listing(rel_path: &str, entries: Vec<DirEntry>) -> DirListing {
+    DirListing {
+        rel_path: rel_path.to_string(),
+        entries,
+        truncated: false,
+    }
+}
+
+fn overview(head: &str) -> RepoOverview {
+    RepoOverview {
+        scoped_to: String::new(),
+        head: GitHead::Branch(head.to_string()),
+        upstream: Some("origin/main".to_string()),
+        ahead: Some(2),
+        behind: None,
+        operation: None,
+        counts: Some(GitCounts {
+            staged: 1,
+            modified: 2,
+            untracked: 1,
+            conflicted: 0,
+        }),
+        is_bare: false,
+        generation: 1,
+        remotes: Vec::new(),
+        submodules: Vec::new(),
+    }
+}
+
+fn gref(name: &str, kind: GitRefKind, current: bool) -> GitRef {
+    GitRef {
+        name: name.to_string(),
+        kind,
+        target: "abc123d".to_string(),
+        current,
+        ahead: current.then_some(2),
+        behind: None,
+    }
+}
+
+fn who(time: i64) -> GitWho {
+    GitWho {
+        name: "Marco De Nittis".to_string(),
+        email: "marco@example.test".to_string(),
+        time,
+        offset: 0,
+    }
+}
+
+fn commit(short: &str, summary: &str, parent: Option<&str>, refs: Vec<String>) -> GitCommit {
+    GitCommit {
+        id: format!("{short}000000000"),
+        short_id: short.to_string(),
+        summary: summary.to_string(),
+        author: who(1_765_000_000),
+        committer: who(1_765_000_000),
+        parents: parent
+            .map(|p| vec![format!("{p}000000000")])
+            .unwrap_or_default(),
+        lane: 0,
+        merges: Vec::new(),
+        refs,
+        mine: true,
+    }
+}
+
+fn gentry(path: &str, index: Option<GitPathChange>, wt: Option<GitPathChange>) -> GitEntry {
+    GitEntry {
+        rel_path: path.to_string(),
+        index,
+        worktree: wt,
+        conflicted: false,
+        ignored: false,
+    }
+}
+
+fn agent(
+    name: &str,
+    session: SessionId,
+    branch: &str,
+    activity: Activity,
+    harness: &str,
+) -> WorkAgent {
+    WorkAgent {
+        id: AgentId::generate(),
+        session,
+        task: None,
+        parent: None,
+        name: name.to_string(),
+        summary: Some(format!("{name} working")),
+        title: Some(format!("{name}: refactor the store")),
+        definition: None,
+        activity,
+        branch: branch.to_string(),
+        tokens: 12_400.0,
+        harness: harness.to_string(),
+        account: "work".to_string(),
+        model: "claude-opus".to_string(),
+        context_pct: 37,
+        persistent: false,
+        accept_all: false,
+        restorable: false,
+        debug_dump: None,
+        run_dir: None,
+        config_dir: None,
+        thread: Vec::new(),
+    }
+}
+
+struct Fx {
+    cx: HeadlessAppContext,
+    window: AnyWindowHandle,
+    state: Entity<AppState>,
+    host: bus::HostEnd,
+    project: ProjectId,
+}
+
+impl Fx {
+    fn send(&mut self, message: Message) {
+        self.host.send(To::Everyone, message);
+        self.cx.run_until_parked();
+    }
+
+    fn mode(&mut self, mode: RailMode) {
+        let state = self.state.clone();
+        state.update(&mut self.cx, |state, cx| state.set_rail_mode(mode, cx));
+        self.cx.run_until_parked();
+    }
+
+    fn theme(&mut self, id: ThemeId) {
+        self.cx.update(|cx| {
+            kubiq::theme::set_mode(id, cx);
+            cx.refresh_windows();
+        });
+        self.cx.run_until_parked();
+    }
+
+    fn shot(&mut self, name: &str) -> image::RgbaImage {
+        // Two frames: layout-dependent measurements settle on the second.
+        for _ in 0..2 {
+            self.cx
+                .update_window(self.window, |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
+            self.cx.run_until_parked();
+        }
+        let img = self.cx.capture_screenshot(self.window).expect("capture");
+        let path = out_dir().join(format!("{name}.png"));
+        img.save(&path).unwrap();
+        println!(
+            "wrote {} ({}x{})",
+            path.display(),
+            img.width(),
+            img.height()
+        );
+        img
+    }
+}
+
+/// Crop in logical pixels (the test window is scale 2).
+fn crop(img: &image::RgbaImage, name: &str, x: u32, y: u32, w: u32, h: u32) {
+    let s = img.width() / W as u32;
+    let (x, y) = (x * s, y * s);
+    let w = (w * s).min(img.width() - x);
+    let h = (h * s).min(img.height() - y);
+    let sub = image::imageops::crop_imm(img, x, y, w, h).to_image();
+    let path = out_dir().join(format!("{name}.png"));
+    sub.save(&path).unwrap();
+    println!("wrote {}", path.display());
+}
+
+fn open() -> Fx {
+    let text = Arc::new(gpui_wgpu::CosmicTextSystem::new("Inter"));
+    let mut cx = HeadlessAppContext::with_platform(text, Arc::new(Assets), || {
+        gpui_wgpu::WgpuHeadlessRenderer::new()
+            .map(|r| Some(Box::new(r) as Box<dyn gpui::PlatformHeadlessRenderer>))
+    });
+    let snap = snapshot();
+    let project = snap.record.id;
+    let (hub, host) = bus::hub();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        kubiq::theme::set_mode(ThemeId::DARK, cx);
+        BusHub::install(hub, cx);
+        WindowRegistry::install(cx);
+        cx.global_mut::<WindowRegistry>().apply(snap);
+    });
+    let held: std::rc::Rc<std::cell::RefCell<Option<Entity<AppState>>>> = Default::default();
+    let taken = held.clone();
+    let window = cx
+        .open_window(size(px(W), px(H)), move |window, cx| {
+            let state = cx.new(|cx| AppState::for_project(Some(project), 'A', window, cx));
+            *taken.borrow_mut() = Some(state.clone());
+            cx.new(|cx| Root::new(state, window, cx))
+        })
+        .expect("window");
+    cx.run_until_parked();
+    let state = held.borrow_mut().take().unwrap();
+    Fx {
+        cx,
+        window: window.into(),
+        state,
+        host,
+        project,
+    }
+}
+
+fn seed(fx: &mut Fx) {
+    let p = fx.project;
+    use EntryKind::{Dir, File};
+    fx.send(Message::ProjectTreeListing {
+        project_id: p,
+        rel_path: String::new(),
+        listings: vec![listing(
+            "",
+            vec![
+                entry("", ".github", Dir),
+                entry("", "crates", Dir),
+                entry("", "docs", Dir),
+                entry("", "vendor", Dir),
+                entry("", "Cargo.toml", File),
+                entry("", "Justfile", File),
+                entry("", "README.md", File),
+            ],
+        )],
+    });
+    fx.send(Message::ProjectTreeListing {
+        project_id: p,
+        rel_path: "crates".to_string(),
+        listings: vec![listing(
+            "crates",
+            vec![
+                entry("crates", "kubiq", Dir),
+                entry("crates", "kubiq-host", Dir),
+                entry("crates", "kubiq-proto", Dir),
+            ],
+        )],
+    });
+    fx.send(Message::GitOverview {
+        project_id: p,
+        repo: String::new(),
+        overview: Some(overview("main")),
+    });
+    fx.send(Message::GitRefs {
+        project_id: p,
+        repo: String::new(),
+        refs: vec![
+            gref("main", GitRefKind::Local, true),
+            gref("feat/auth", GitRefKind::Local, false),
+            gref("fix/terminal-refit", GitRefKind::Local, false),
+            gref("origin/main", GitRefKind::Remote, false),
+            gref("origin/feat/auth", GitRefKind::Remote, false),
+            gref("v0.3.0", GitRefKind::Tag, false),
+        ],
+    });
+    fx.send(Message::GitLogPage {
+        project_id: p,
+        repo: String::new(),
+        cursor: None,
+        commits: vec![
+            commit(
+                "9f3a10c",
+                "Refit the terminal on resize",
+                Some("4c8b221"),
+                vec!["main".into()],
+            ),
+            commit(
+                "4c8b221",
+                "Add the session store",
+                Some("1aa5c62"),
+                Vec::new(),
+            ),
+            commit("1aa5c62", "Cut 0.3.0", None, vec!["v0.3.0".into()]),
+        ],
+        next_cursor: None,
+    });
+    fx.send(Message::GitWorkingTree {
+        project_id: p,
+        generation: 1,
+        entries: vec![
+            gentry(
+                "crates/kubiq/src/app.rs",
+                Some(GitPathChange::Modified),
+                None,
+            ),
+            gentry("Cargo.toml", None, Some(GitPathChange::Modified)),
+            gentry("README.md", None, Some(GitPathChange::Modified)),
+            gentry("docs/notes.md", None, Some(GitPathChange::Untracked)),
+        ],
+        rollups: Vec::new(),
+        repos: vec![
+            GitNested {
+                rel_path: "vendor/gpui-terminal".to_string(),
+                head: GitHead::Branch("main".to_string()),
+                submodule: false,
+                counts: Some(GitCounts {
+                    staged: 0,
+                    modified: 1,
+                    untracked: 0,
+                    conflicted: 0,
+                }),
+                ahead: None,
+                behind: Some(3),
+                managed: true,
+            },
+            GitNested {
+                rel_path: "vendor/zed-docs".to_string(),
+                head: GitHead::Branch("feat/auth".to_string()),
+                submodule: false,
+                counts: None,
+                ahead: Some(1),
+                behind: None,
+                managed: true,
+            },
+        ],
+        truncated: false,
+    });
+    let main = WorkSession {
+        id: SessionId::generate(),
+        name: "kubiq".to_string(),
+        branch: "main".to_string(),
+        worktree: false,
+    };
+    let auth = WorkSession {
+        id: SessionId::generate(),
+        name: "auth rework".to_string(),
+        branch: "feat/auth".to_string(),
+        worktree: true,
+    };
+    let agents = vec![
+        agent(
+            "planner",
+            main.id,
+            "main",
+            Activity::Thinking,
+            "Claude Code",
+        ),
+        agent("reviewer", main.id, "main", Activity::NeedsYou, "Codex"),
+        agent(
+            "auth-impl",
+            auth.id,
+            "feat/auth",
+            Activity::Writing,
+            "Claude Code",
+        ),
+        agent(
+            "auth-tests",
+            auth.id,
+            "feat/auth",
+            Activity::Tools,
+            "Gemini CLI",
+        ),
+    ];
+    // An agent is drawn only once this window holds a live conversation for it.
+    for a in &agents {
+        let session = if a.session == main.id {
+            main.clone()
+        } else {
+            auth.clone()
+        };
+        fx.send(Message::ConversationStarted {
+            project_id: p,
+            agent: Box::new(a.clone()),
+            session,
+            accepts_input: true,
+        });
+    }
+    fx.send(Message::WorkList {
+        project_id: p,
+        sessions: vec![main, auth],
+        agents,
+        tasks: Vec::new(),
+    });
+}
+
+#[test]
+#[ignore]
+fn capture() {
+    let mut fx = open();
+    seed(&mut fx);
+
+    for (theme, tag) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
+        fx.theme(theme);
+
+        fx.mode(RailMode::IDE);
+        let img = fx.shot(&format!("{tag}-ide"));
+        crop(&img, &format!("{tag}-ide-explorer-header"), 0, 0, 420, 140);
+        crop(&img, &format!("{tag}-ide-explorer"), 0, 0, 420, 520);
+        crop(&img, &format!("{tag}-titlebar"), 0, 0, W as u32, 48);
+
+        fx.mode(RailMode::GIT);
+        let img = fx.shot(&format!("{tag}-git"));
+        crop(&img, &format!("{tag}-git-refs"), 0, 0, 420, 700);
+
+        fx.mode(RailMode::AGENTS);
+        let img = fx.shot(&format!("{tag}-agents"));
+        crop(&img, &format!("{tag}-agents-sidebar"), 0, 0, 420, 700);
+    }
+
+    // Workspaces (D254): one linked workspace and one unadopted worktree.
+    let ws = seed_workspaces(&mut fx);
+    for (theme, tag) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
+        fx.theme(theme);
+        workspace_scenes(&mut fx, ws, tag);
+    }
+
+    // Agents and workspaces (D252, §6 Agents): the sidebar's workspace headings, and the New agent
+    // form's Workspace row.
+    seed_agent_workspaces(&mut fx, ws);
+    for (theme, tag) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
+        fx.theme(theme);
+        agent_workspace_scenes(&mut fx, ws, tag);
+    }
+
+    // Tasks, missions and Teams with workspaces (D252, §3, §6): the board's Create and Open, the
+    // task detail's hand-off, the mission dialog's Workspace row, the mission panel's chip and
+    // Review hand-off, and a Teams card's branch chip.
+    let tasks = seed_task_workspaces(&mut fx, ws);
+    for (theme, tag) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
+        fx.theme(theme);
+        task_workspace_scenes(&mut fx, &tasks, tag);
+    }
+
+    // The Outline panel and the code-navigation popovers.
+    seed_code_nav(&mut fx);
+    for (theme, tag) in [(ThemeId::DARK, "dark"), (ThemeId::LIGHT, "light")] {
+        fx.theme(theme);
+        code_nav_scenes(&mut fx, tag);
+    }
+}
+
+const NAV_PATH: &str = "src/geom.rs";
+const NAV_SRC: &str = "mod outer {
+    pub struct Point {
+        pub x: f64,
+        pub y: f64,
+    }
+
+    impl Point {
+        pub fn new(x: f64, y: f64) -> Point {
+            Point { x, y }
+        }
+
+        pub fn dist(&self, other: &Point) -> f64 {
+            let dx = self.x - other.x;
+            let dy = self.y - other.y;
+            (dx * dx + dy * dy).sqrt() + dx.abs() * 0.0
+        }
+    }
+}
+
+fn main() {
+    let p = outer::Point::new(1.0, 2.0);
+    println!(\"{}\", p.dist(&p));
+}
+";
+
+/// Open [`NAV_PATH`] in the editor, answered the way the host answers a read.
+fn seed_code_nav(fx: &mut Fx) {
+    fx.mode(RailMode::IDE);
+    let state = fx.state.clone();
+    state.update(&mut fx.cx, |s, cx| s.select_file(NAV_PATH.to_string(), cx));
+    fx.cx.run_until_parked();
+    let len = NAV_SRC.len() as u64;
+    fx.send(Message::ProjectFileContents {
+        project_id: fx.project,
+        rel_path: NAV_PATH.to_string(),
+        contents: kubiq_proto::files::FileContents {
+            bytes: NAV_SRC.as_bytes().to_vec(),
+            len,
+            truncated: false,
+            is_binary: false,
+            version: Some(kubiq_proto::files::FileVersion {
+                len,
+                modified: None,
+            }),
+        },
+    });
+    // The arrival is applied on a draw.
+    fx.shot("code-nav-warmup");
+}
+
+fn code_nav_scenes(fx: &mut Fx, tag: &str) {
+    let state = fx.state.clone();
+    let window = fx.window;
+    fx.mode(RailMode::IDE);
+    // The caret on the first `dx` use inside `dist`.
+    let dx_decl = NAV_SRC.find("let dx").unwrap() + 4;
+    let key = state.read_with(&fx.cx, |s, cx| {
+        s.editor(cx)
+            .and_then(|e| e.active_file())
+            .map(|f| f.key())
+            .expect("the file is open")
+    });
+    state.update(&mut fx.cx, |s, cx| {
+        let buffer = s.file(&key, cx).and_then(|f| f.buffer()).cloned().unwrap();
+        buffer.update(cx, |b, cx| b.set_selected_range(dx_decl..dx_decl, cx));
+    });
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| s.reveal_outline(w, cx))
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+    let img = fx.shot(&format!("{tag}-outline"));
+    crop(&img, &format!("{tag}-outline-crop"), 0, 40, 420, 520);
+
+    let filter = state.read_with(&fx.cx, |s, _| s.outline_filter.clone());
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            filter.update(cx, |f, cx| f.set_value("di", w, cx))
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+    let img = fx.shot(&format!("{tag}-outline-filter"));
+    crop(&img, &format!("{tag}-outline-filter-crop"), 0, 40, 420, 520);
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            filter.update(cx, |f, cx| f.set_value("", w, cx))
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+
+    // `secondary`+`shift`+click on a word far below the first line finds that word: the pointer is
+    // mapped through the lines as painted, scroll and gutter included.
+    let at = NAV_SRC.find("dx * dx").unwrap();
+    let point = state
+        .read_with(&fx.cx, |s, cx| {
+            let buffer = s.file(&key, cx).and_then(|f| f.buffer())?.read(cx);
+            buffer.range_to_bounds(&(at..at + 2)).map(|b| b.center())
+        })
+        .expect("the word is on screen");
+    let opened = fx
+        .cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| s.code_nav_click(&key, point, w, cx))
+        })
+        .unwrap();
+    assert!(opened, "the click opens the occurrences of `dx`");
+    let word = state.read_with(&fx.cx, |s, _| s.code_nav.as_ref().map(|n| n.word.clone()));
+    assert_eq!(word, Some(at..at + 2));
+    fx.cx.run_until_parked();
+    let img = fx.shot(&format!("{tag}-nav-click"));
+    crop(&img, &format!("{tag}-nav-click-crop"), 300, 200, 1000, 560);
+    state.update(&mut fx.cx, |s, cx| s.close_code_nav(cx));
+
+    // Occurrences of `dx`, as shift-F12 opens them.
+    let nav = |fx: &mut Fx, occurrences: bool| {
+        state.update(&mut fx.cx, |s, cx| {
+            let off = NAV_SRC.find("dx * dx").unwrap();
+            s.open_code_nav(&key, off, occurrences, cx);
+            cx.notify();
+        });
+        fx.cx.run_until_parked();
+    };
+    nav(fx, true);
+    let img = fx.shot(&format!("{tag}-nav-occurrences"));
+    crop(&img, &format!("{tag}-nav-occurrences-crop"), 300, 200, 1000, 560);
+    state.update(&mut fx.cx, |s, cx| s.close_code_nav(cx));
+
+    nav(fx, false);
+    let img = fx.shot(&format!("{tag}-nav-definitions"));
+    crop(&img, &format!("{tag}-nav-definitions-crop"), 300, 200, 1000, 560);
+    state.update(&mut fx.cx, |s, cx| s.close_code_nav(cx));
+    fx.cx.run_until_parked();
+
+    // The caret on a use of `dx`: every occurrence is marked, the definition a step stronger.
+    let caret = |fx: &mut Fx, at: usize| {
+        state.update(&mut fx.cx, |s, cx| {
+            let buffer = s.file(&key, cx).and_then(|f| f.buffer()).cloned().unwrap();
+            buffer.update(cx, |b, cx| b.set_selected_range(at..at, cx));
+        });
+        fx.cx.run_until_parked();
+        fx.cx.advance_clock(std::time::Duration::from_millis(200));
+        fx.cx.run_until_parked();
+    };
+    caret(fx, NAV_SRC.find("dx * dx").unwrap() + 1);
+    let img = fx.shot(&format!("{tag}-nav-highlight"));
+    crop(&img, &format!("{tag}-nav-highlight-crop"), 300, 200, 1000, 560);
+
+    // The pointer resting on `other`, with the caret on no name: that word only is marked.
+    caret(fx, 0);
+    let at = NAV_SRC.find("other.x").unwrap();
+    let point = state
+        .read_with(&fx.cx, |s, cx| {
+            let buffer = s.file(&key, cx).and_then(|f| f.buffer())?.read(cx);
+            buffer.range_to_bounds(&(at..at + 5)).map(|b| b.center())
+        })
+        .expect("the word is on screen");
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            w.dispatch_event(
+                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                    position: point,
+                    pressed_button: None,
+                    modifiers: gpui::Modifiers::default(),
+                }),
+                cx,
+            )
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+    fx.cx.advance_clock(std::time::Duration::from_millis(300));
+    fx.cx.run_until_parked();
+    let img = fx.shot(&format!("{tag}-nav-pointer"));
+    crop(&img, &format!("{tag}-nav-pointer-crop"), 300, 200, 1000, 560);
+
+    project_nav_scenes(fx, &key, tag);
+}
+
+/// A definition somewhere in the project, as the host names one.
+fn target(path: &str, line: u32, name: &str, kind: SymbolKind, container: Option<&str>) -> NavTarget {
+    NavTarget {
+        path: path.to_string(),
+        line,
+        col: 4,
+        name: name.to_string(),
+        kind,
+        container: container.map(str::to_string),
+    }
+}
+
+/// An occurrence of `name` on `line_text`, as the host sends one.
+fn hit(path: &str, line: u32, line_text: &str, name: &str, role: NavRole) -> NavHit {
+    let col = line_text.find(name).unwrap() as u32;
+    let len = name.len() as u32;
+    NavHit {
+        path: path.to_string(),
+        line,
+        col,
+        range: (col, col + len),
+        line_text: line_text.to_string(),
+        mark: (col, col + len),
+        role,
+    }
+}
+
+/// Navigation across the project (`D258`): the candidates popover, the occurrences popover, the
+/// References panel and the symbol picker, each fed the host's answer by hand.
+fn project_nav_scenes(fx: &mut Fx, key: &str, tag: &str) {
+    let state = fx.state.clone();
+    let window = fx.window;
+    let project = fx.project;
+    let pane = state.read_with(&fx.cx, |s, _| s.nav_pane);
+    let bottom_open = state.read_with(&fx.cx, |s, cx| s.regions_open(cx).1);
+
+    // Go to definition of `sqrt`, which the file does not define: two candidates.
+    let at = NAV_SRC.find("sqrt").unwrap();
+    let asked = state.update(&mut fx.cx, |s, cx| s.find_definition_in_project(key, at, cx));
+    assert!(asked, "`sqrt` is asked of the project");
+    let nav_id = state
+        .read_with(&fx.cx, |s, _| s.nav_pending.as_ref().map(|p| p.nav_id))
+        .expect("a pending definition");
+    fx.send(Message::DefinitionsFound {
+        pane_id: pane,
+        nav_id,
+        candidates: vec![
+            target("src/math.rs", 12, "sqrt", SymbolKind::Function, None),
+            target("src/fixed.rs", 40, "sqrt", SymbolKind::Method, Some("Fixed")),
+        ],
+        partial: false,
+    });
+    let img = fx.shot(&format!("{tag}-nav-xfile-candidates"));
+    crop(&img, &format!("{tag}-nav-xfile-candidates-crop"), 300, 200, 1000, 560);
+    state.update(&mut fx.cx, |s, cx| s.close_code_nav(cx));
+
+    // Find occurrences of `sqrt`: the popover streams, grouped by file.
+    let opened = state.update(&mut fx.cx, |s, cx| {
+        s.find_occurrences_in_project(key, at, false, cx)
+    });
+    assert!(opened, "the occurrences popover opens at once");
+    let nav_id = state
+        .read_with(&fx.cx, |s, _| {
+            s.code_nav.as_ref().and_then(|n| n.list.running().map(|h| h.nav_id))
+        })
+        .expect("a running occurrences search");
+    let math = "pub fn sqrt(x: f64) -> f64 {";
+    fx.send(Message::ReferencesBatch {
+        pane_id: pane,
+        nav_id,
+        hits: vec![
+            hit("src/math.rs", 12, math, "sqrt", NavRole::Definition),
+            hit("src/math.rs", 30, "    let r = sqrt(a * a + b * b);", "sqrt", NavRole::Reference),
+        ],
+    });
+    fx.send(Message::ReferencesBatch {
+        pane_id: pane,
+        nav_id,
+        hits: vec![hit(
+            NAV_PATH,
+            16,
+            "(dx * dx + dy * dy).sqrt() + dx.abs() * 0.0",
+            "sqrt",
+            NavRole::Reference,
+        )],
+    });
+    let img = fx.shot(&format!("{tag}-nav-xfile-occurrences"));
+    crop(&img, &format!("{tag}-nav-xfile-occurrences-crop"), 300, 200, 1000, 560);
+    state.update(&mut fx.cx, |s, cx| s.close_code_nav(cx));
+
+    // The References panel for `dist`, two files, every role.
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| {
+                s.find_references(project, "dist".to_string(), cx);
+                s.reveal_references(w, cx);
+            })
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+    let nav_id = state
+        .read_with(&fx.cx, |s, _| s.references.query.as_ref().map(|q| q.nav_id))
+        .expect("a references query");
+    fx.send(Message::ReferencesBatch {
+        pane_id: pane,
+        nav_id,
+        hits: vec![
+            hit(
+                NAV_PATH,
+                12,
+                "        pub fn dist(&self, other: &Point) -> f64 {",
+                "dist",
+                NavRole::Definition,
+            ),
+            hit(NAV_PATH, 22, "    println!(\"{}\", p.dist(&p));", "dist", NavRole::Reference),
+        ],
+    });
+    fx.send(Message::ReferencesBatch {
+        pane_id: pane,
+        nav_id,
+        hits: vec![
+            hit("src/route.rs", 8, "    let total: f64 = legs.iter().map(|l| l.a.dist(&l.b)).sum();", "dist", NavRole::Reference),
+            hit("src/route.rs", 3, "/// The summed dist of every leg.", "dist", NavRole::Text),
+        ],
+    });
+    fx.send(Message::ReferencesFinished {
+        pane_id: pane,
+        nav_id,
+        truncated: false,
+    });
+    let img = fx.shot(&format!("{tag}-references-panel"));
+    crop(&img, &format!("{tag}-references-panel-crop"), 300, 560, 1140, 340);
+
+    // The path filter on `geom`, text matches shown, and F4 pressed twice: the second hit of the
+    // visible order is the current row.
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| {
+                s.references.show_text = true;
+                s.references.set_path_filter("geom");
+                let field = s.references_filter.clone();
+                field.update(cx, |f, cx| f.set_value("geom", w, cx));
+                s.step_references(true, cx);
+                s.step_references(true, cx);
+            })
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+    let img = fx.shot(&format!("{tag}-references-filter"));
+    crop(&img, &format!("{tag}-references-filter-crop"), 300, 560, 1140, 380);
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| {
+                s.references.show_text = false;
+                s.references.set_path_filter("");
+                s.references.current = None;
+                let field = s.references_filter.clone();
+                field.update(cx, |f, cx| f.set_value("", w, cx));
+            })
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+
+    // Go to symbol in project: the navigator on `#`, answered by `SymbolsListed`.
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| s.go_to_symbol(&kubiq::app::GoToSymbol, w, cx))
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+    // The request waits for the typing to pause.
+    fx.cx.advance_clock(std::time::Duration::from_millis(200));
+    fx.cx.run_until_parked();
+    let nav_id = state
+        .read_with(&fx.cx, |s, _| s.symbols.asked.as_ref().map(|(id, ..)| *id))
+        .expect("a symbols query");
+    fx.send(Message::SymbolsListed {
+        pane_id: pane,
+        nav_id,
+        symbols: vec![
+            target(NAV_PATH, 2, "Point", SymbolKind::Class, Some("outer")),
+            target(NAV_PATH, 12, "dist", SymbolKind::Method, Some("Point")),
+            target("src/math.rs", 12, "sqrt", SymbolKind::Function, None),
+            target("src/route.rs", 5, "Route", SymbolKind::Class, None),
+            target("src/route.rs", 20, "ROUTE_MAX", SymbolKind::Constant, None),
+        ],
+        partial: false,
+    });
+    let img = fx.shot(&format!("{tag}-symbol-picker"));
+    crop(&img, &format!("{tag}-symbol-picker-crop"), 300, 0, 900, 420);
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| {
+                s.close_navigator(cx);
+                let field = s.command_input.clone();
+                field.update(cx, |f, cx| f.set_value("", w, cx));
+            })
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+
+    // Leave the window as the scenes found it, so the next palette's shots match this one's: the
+    // References panel empty and its region put back, no symbols on hand, the keyboard in the
+    // buffer, the pointer off the text.
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| {
+                s.references.query = None;
+                s.symbols.answered = None;
+                if s.regions_open(cx).1 && !bottom_open {
+                    s.toggle_region(Region::Bottom, w, cx);
+                }
+                if let Some(buffer) = s.file(key, cx).and_then(|f| f.buffer()).cloned() {
+                    buffer.update(cx, |b, cx| b.focus(w, cx));
+                }
+                cx.notify();
+            });
+            w.dispatch_event(
+                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                    position: gpui::point(px(40.), px(1000.)),
+                    pressed_button: None,
+                    modifiers: gpui::Modifiers::default(),
+                }),
+                cx,
+            );
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+}
+
+/// The ids [`seed_task_workspaces`] makes.
+struct TaskWorkspaces {
+    /// A task with no workspace.
+    plain: TaskId,
+    /// A task in review, bound to `feat-auth`.
+    review: TaskId,
+    /// A mission in Review, bound to `kubiq/ship-v2`.
+    mission: TaskId,
+}
+
+fn a_task(key: &str, title: &str, status: Status) -> TaskRecord {
+    let mut task = TaskRecord::new(title.to_string(), None, Utc::now());
+    task.key = Some(key.to_string());
+    task.status = status;
+    task
+}
+
+/// `feat-auth` bound to a task in review, `ship-v2` bound to a mission, and the board's tasks.
+fn seed_task_workspaces(fx: &mut Fx, ws: ProjectId) -> TaskWorkspaces {
+    let p = fx.project;
+    update(fx, |s, _, cx| s.switch_workspace(p, cx));
+    let plain = a_task("T-40", "Rate-limit the login endpoint", Status::Ready);
+    let review = a_task("T-41", "Token check on every request", Status::InReview);
+    let mut mission = a_task("M-2", "Ship v2", Status::InProgress);
+    mission.level = Some(kubiq_proto::work::Level::Mission);
+    let mut sub = a_task("T-43", "Write the migration notes", Status::InProgress);
+    sub.parent = Some(mission.id);
+    let ids = TaskWorkspaces {
+        plain: plain.id,
+        review: review.id,
+        mission: mission.id,
+    };
+    let mission_ws = ProjectId::generate();
+    let mut snap = snapshot();
+    snap.record.id = p;
+    snap.record.workspaces = vec![
+        WorkspaceRecord {
+            id: ws,
+            name: "feat-auth".to_string(),
+            path: "/tmp/kubiq.worktrees/feat-auth".to_string(),
+            branch: Some("feat/auth".to_string()),
+            base: Some("main".to_string()),
+            origin: WorkspaceOrigin::Created,
+            binding: Some(WorkspaceBinding::Task(ids.review)),
+        },
+        WorkspaceRecord {
+            id: mission_ws,
+            name: "kubiq-ship-v2".to_string(),
+            path: "/tmp/kubiq.worktrees/kubiq-ship-v2".to_string(),
+            branch: Some("kubiq/ship-v2".to_string()),
+            base: Some("main".to_string()),
+            origin: WorkspaceOrigin::Created,
+            binding: Some(WorkspaceBinding::Mission(ids.mission)),
+        },
+    ];
+    fx.send(Message::ProjectChanged { project: snap });
+    let mut rows = workspace_rows(p, ws);
+    rows[1].binding = Some(WorkspaceBinding::Task(ids.review));
+    rows.push(WorkspaceRow {
+        id: Some(mission_ws),
+        name: "kubiq-ship-v2".to_string(),
+        path: "/tmp/kubiq.worktrees/kubiq-ship-v2".to_string(),
+        branch: Some("kubiq/ship-v2".to_string()),
+        head: "5d0e9a1".to_string(),
+        changes: Some(0),
+        base: Some("main".to_string()),
+        ahead_behind: Some((7, 0)),
+        binding: Some(WorkspaceBinding::Mission(ids.mission)),
+        ..Default::default()
+    });
+    fx.send(Message::Workspaces {
+        project_id: p,
+        rows,
+    });
+    for task in [plain, review, mission, sub] {
+        fx.send(Message::TaskCreated {
+            project_id: p,
+            task,
+        });
+    }
+    fx.send(Message::MissionChanged {
+        project_id: p,
+        mission: Box::new(kubiq_proto::mission::MissionSnapshot {
+            project_id: p,
+            task_id: ids.mission,
+            phase: kubiq_proto::mission::Phase::Review,
+            settings: kubiq_proto::mission::MissionSettings {
+                workspace: kubiq_proto::mission::MissionWorkspace::PerMission,
+                ..Default::default()
+            },
+            documents: Vec::new(),
+            open_threads: 0,
+            needs_you: Vec::new(),
+            running: Vec::new(),
+            next: Vec::new(),
+            agents: Vec::new(),
+            replan_at: None,
+        }),
+    });
+    ids
+}
+
+fn task_workspace_scenes(fx: &mut Fx, ids: &TaskWorkspaces, tag: &str) {
+    let p = fx.project;
+    update(fx, |s, _, cx| s.switch_workspace(p, cx));
+
+    // The board: Create workspace on a card, the bound branch on another.
+    fx.mode(RailMode::TASKS);
+    update(fx, |s, _, cx| s.select_task(ids.plain, cx));
+    let img = fx.shot(&format!("{tag}-ws-board"));
+    crop(&img, &format!("{tag}-ws-board-cards"), 0, 40, 1000, 420);
+    // The task in review: its detail's hand-off row.
+    update(fx, |s, _, cx| s.select_task(ids.review, cx));
+    fx.shot(&format!("{tag}-ws-task-handoff"));
+
+    // The mission panel: the workspace chip and the Review hand-off.
+    update(fx, |s, _, cx| s.open_mission_panel(ids.mission, cx));
+    fx.shot(&format!("{tag}-ws-mission-panel"));
+
+    // The mission dialog's Workspace row.
+    update(fx, |s, window, cx| s.open_new_mission(window, cx));
+    fx.shot(&format!("{tag}-ws-mission-dialog"));
+    update(fx, |s, _, cx| s.close_new_mission(cx));
+
+    // Teams: the auth agents run on `feat/auth` and wear the branch chip.
+    fx.mode(RailMode::TEAMS);
+    fx.shot(&format!("{tag}-ws-teams"));
+}
+
+/// `feat-auth` bound to a task, the task itself, and a harness to start.
+fn seed_agent_workspaces(fx: &mut Fx, ws: ProjectId) {
+    let p = fx.project;
+    update(fx, |s, _, cx| s.switch_workspace(p, cx));
+    let task = TaskId::generate();
+    let mut snap = snapshot();
+    snap.record.id = p;
+    snap.record.workspaces = vec![WorkspaceRecord {
+        id: ws,
+        name: "feat-auth".to_string(),
+        path: "/tmp/kubiq.worktrees/feat-auth".to_string(),
+        branch: Some("feat/auth".to_string()),
+        base: Some("main".to_string()),
+        origin: WorkspaceOrigin::Created,
+        binding: Some(WorkspaceBinding::Task(task)),
+    }];
+    fx.send(Message::ProjectChanged { project: snap });
+    let now = Utc::now();
+    fx.send(Message::TaskCreated {
+        project_id: p,
+        task: TaskRecord {
+            id: task,
+            session: None,
+            status: Status::InProgress,
+            priority: Priority::Normal,
+            shape: None,
+            kind: None,
+            level: None,
+            parent: None,
+            references: Vec::new(),
+            prerequisites: Vec::new(),
+            attachments: Vec::new(),
+            complexity: None,
+            key: Some("T-41".to_string()),
+            link: None,
+            assigned_to: None,
+            labels: Vec::new(),
+            colour: None,
+            title: "Token check on every request".to_string(),
+            description: String::new(),
+            steps: Vec::new(),
+            comments: Vec::new(),
+            approve: false,
+            review_of: None,
+            worker: None,
+            auto_fails: 0,
+            mission: None,
+            created_at: now,
+            updated_at: now,
+        },
+    });
+    fx.send(Message::AgentTypes {
+        agent_types: vec![AgentTypeInfo {
+            id: "claude-code".to_string(),
+            label: "Claude Code".to_string(),
+            command: "claude".to_string(),
+            available: true,
+            chat: true,
+            acp: false,
+            modes: Vec::new(),
+            unattended_mode: None,
+            keeps_sessions: true,
+            quota: Default::default(),
+            shares_home: false,
+            steers: false,
+            device_login: false,
+        }],
+    });
+}
+
+fn agent_workspace_scenes(fx: &mut Fx, ws: ProjectId, tag: &str) {
+    let p = fx.project;
+    update(fx, |s, _, cx| s.switch_workspace(p, cx));
+    fx.mode(RailMode::AGENTS);
+    let img = fx.shot(&format!("{tag}-ws-agents"));
+    crop(&img, &format!("{tag}-ws-agents-sidebar"), 0, 0, 420, 500);
+
+    // The New agent form with the Workspace dropdown open.
+    update(fx, |s, window, cx| {
+        s.open_new_agent(Default::default(), window, cx);
+        s.set_new_agent_tab(NewAgentTab::Harness, window, cx);
+        s.pick_new_agent_target(
+            Target::Harness {
+                agent_type: "claude-code".to_string(),
+                account: None,
+            },
+            window,
+            cx,
+        );
+        s.toggle_new_agent_list(OpenList::Workspace, window, cx);
+    });
+    fx.shot(&format!("{tag}-ws-agent-row"));
+
+    // **New workspace…** chosen: the branch and base line.
+    update(fx, |s, window, cx| {
+        s.pick_new_agent_workspace(WorkspacePick::New, window, cx)
+    });
+    fx.shot(&format!("{tag}-ws-agent-new"));
+
+    // Start, refused: the branch is checked out in `feat-auth`.
+    let mut agent = None;
+    update(fx, |s, _, cx| agent = s.start_new_agent(cx));
+    fx.send(Message::WorkspaceError {
+        project_id: p,
+        agent_id: agent,
+        error: WorkspaceRefusal::CheckedOutIn {
+            branch: "kubiq/claude-code".to_string(),
+            workspace: "feat-auth".to_string(),
+            id: Some(ws),
+        },
+    });
+    fx.shot(&format!("{tag}-ws-agent-refused"));
+    update(fx, |s, _, cx| s.close_new_agent(cx));
+}
+
+fn workspace_rows(p: ProjectId, ws: ProjectId) -> Vec<WorkspaceRow> {
+    vec![
+        WorkspaceRow {
+            id: Some(p),
+            name: "kubiq".to_string(),
+            path: "/tmp/kubiq".to_string(),
+            branch: Some("main".to_string()),
+            head: "9f3a10c".to_string(),
+            main: true,
+            changes: Some(4),
+            ..Default::default()
+        },
+        WorkspaceRow {
+            id: Some(ws),
+            name: "feat-auth".to_string(),
+            path: "/tmp/kubiq.worktrees/feat-auth".to_string(),
+            branch: Some("feat/auth".to_string()),
+            head: "4c8b221".to_string(),
+            changes: Some(3),
+            base: Some("main".to_string()),
+            ahead_behind: Some((4, 1)),
+            kubiq_changed: true,
+            ..Default::default()
+        },
+        WorkspaceRow {
+            id: None,
+            name: "review".to_string(),
+            path: "/tmp/kubiq.worktrees/review".to_string(),
+            branch: Some("fix/terminal-refit".to_string()),
+            head: "1aa5c62".to_string(),
+            ..Default::default()
+        },
+    ]
+}
+
+/// The project's catalogue record with one linked workspace and its rows. Answers the
+/// workspace's id.
+fn seed_workspaces(fx: &mut Fx) -> ProjectId {
+    let p = fx.project;
+    let ws = ProjectId::generate();
+    let mut snap = snapshot();
+    snap.record.id = p;
+    snap.record.workspaces = vec![WorkspaceRecord {
+        id: ws,
+        name: "feat-auth".to_string(),
+        path: "/tmp/kubiq.worktrees/feat-auth".to_string(),
+        branch: Some("feat/auth".to_string()),
+        base: Some("main".to_string()),
+        origin: WorkspaceOrigin::Created,
+        binding: None,
+    }];
+    fx.send(Message::ProjectChanged { project: snap });
+    fx.send(Message::Workspaces {
+        project_id: p,
+        rows: workspace_rows(p, ws),
+    });
+    ws
+}
+
+/// The linked root's own tree and Git state, as its host would send them once it opens.
+fn seed_linked_root(fx: &mut Fx, ws: ProjectId) {
+    use EntryKind::{Dir, File};
+    fx.send(Message::ProjectTreeListing {
+        project_id: ws,
+        rel_path: String::new(),
+        listings: vec![listing(
+            "",
+            vec![
+                entry("", "crates", Dir),
+                entry("", "docs", Dir),
+                entry("", "Cargo.toml", File),
+                entry("", "README.md", File),
+            ],
+        )],
+    });
+    let mut over = overview("feat/auth");
+    over.upstream = None;
+    over.ahead = Some(4);
+    over.behind = Some(1);
+    over.remotes = vec![kubiq_proto::git::GitRemote {
+        name: "origin".into(),
+        url: "git@github.com:acme/kubiq.git".into(),
+        is_default: true,
+    }];
+    fx.send(Message::GitOverview {
+        project_id: ws,
+        repo: String::new(),
+        overview: Some(over),
+    });
+    fx.send(Message::GitRefs {
+        project_id: ws,
+        repo: String::new(),
+        refs: vec![
+            gref("main", GitRefKind::Local, false),
+            gref("feat/auth", GitRefKind::Local, true),
+            gref("origin/main", GitRefKind::Remote, false),
+        ],
+    });
+    fx.send(Message::GitLogPage {
+        project_id: ws,
+        repo: String::new(),
+        cursor: None,
+        commits: vec![
+            commit(
+                "77ab012",
+                "Check the token on every request",
+                Some("9f3a10c"),
+                vec!["feat/auth".into()],
+            ),
+            commit(
+                "9f3a10c",
+                "Refit the terminal on resize",
+                None,
+                vec!["main".into()],
+            ),
+        ],
+        next_cursor: None,
+    });
+    fx.send(Message::GitWorkingTree {
+        project_id: ws,
+        generation: 1,
+        entries: vec![gentry(
+            "crates/kubiq/src/auth.rs",
+            None,
+            Some(GitPathChange::Modified),
+        )],
+        rollups: Vec::new(),
+        repos: Vec::new(),
+        truncated: false,
+    });
+}
+
+fn update(
+    fx: &mut Fx,
+    f: impl FnOnce(&mut AppState, &mut gpui::Window, &mut gpui::Context<AppState>),
+) {
+    let state = fx.state.clone();
+    fx.cx
+        .update_window(fx.window, |_, window, cx| {
+            state.update(cx, |state, cx| f(state, window, cx))
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+}
+
+fn workspace_scenes(fx: &mut Fx, ws: ProjectId, tag: &str) {
+    let p = fx.project;
+    // Start every theme on the main workspace.
+    update(fx, |s, _, cx| s.switch_workspace(p, cx));
+    fx.mode(RailMode::IDE);
+
+    // The explorer header's dropdown, open.
+    update(fx, |s, _, cx| {
+        s.open_workspace_menu(p, (64., 110.), false, cx)
+    });
+    fx.send(Message::Workspaces {
+        project_id: p,
+        rows: workspace_rows(p, ws),
+    });
+    let img = fx.shot(&format!("{tag}-ws-menu"));
+    crop(&img, &format!("{tag}-ws-menu-crop"), 0, 0, 460, 320);
+    update(fx, |s, _, cx| s.close_menu(cx));
+
+    // The New workspace dialog, then the same with a `CheckedOutIn` refusal.
+    update(fx, |s, window, cx| s.open_new_workspace(p, window, cx));
+    fx.shot(&format!("{tag}-ws-new"));
+    update(fx, |s, window, cx| {
+        s.workspace_name_input
+            .update(cx, |input, cx| input.set_value("main", window, cx));
+        s.set_new_workspace_mode(kubiq::state::workspace::BranchMode::Detached, cx);
+        s.set_new_workspace_mode(kubiq::state::workspace::BranchMode::Existing, cx);
+        s.pick_new_workspace_branch("main".to_string(), cx);
+        s.create_workspace(cx);
+    });
+    fx.send(Message::WorkspaceError {
+        project_id: p,
+        agent_id: None,
+        error: WorkspaceRefusal::CheckedOutIn {
+            branch: "main".to_string(),
+            workspace: "kubiq".to_string(),
+            id: Some(p),
+        },
+    });
+    fx.shot(&format!("{tag}-ws-new-refused"));
+    update(fx, |s, _, cx| s.close_new_workspace(cx));
+
+    // The Remove dialog, with an `Uncommitted` refusal.
+    update(fx, |s, _, cx| s.open_remove_workspace(p, ws, cx));
+    fx.shot(&format!("{tag}-ws-remove"));
+    update(fx, |s, _, cx| s.remove_workspace(false, cx));
+    fx.send(Message::WorkspaceError {
+        project_id: p,
+        agent_id: None,
+        error: WorkspaceRefusal::Uncommitted(3),
+    });
+    fx.shot(&format!("{tag}-ws-remove-refused"));
+    update(fx, |s, _, cx| s.close_remove_workspace(cx));
+
+    // On the linked workspace: the IDE, the status bar, the rail badge and the Git screen.
+    update(fx, |s, _, cx| s.switch_workspace(ws, cx));
+    seed_linked_root(fx, ws);
+    fx.send(Message::Workspaces {
+        project_id: p,
+        rows: workspace_rows(p, ws),
+    });
+    fx.mode(RailMode::IDE);
+    let img = fx.shot(&format!("{tag}-ws-linked-ide"));
+    crop(&img, &format!("{tag}-ws-linked-header"), 0, 0, 460, 140);
+    crop(
+        &img,
+        &format!("{tag}-ws-status"),
+        W as u32 - 720,
+        H as u32 - 40,
+        720,
+        40,
+    );
+    crop(&img, &format!("{tag}-ws-rail"), 0, H as u32 - 200, 120, 200);
+    update(fx, |s, _, cx| {
+        s.open_workspace_menu(p, (W - 420., H - 30.), true, cx)
+    });
+    let img = fx.shot(&format!("{tag}-ws-status-menu"));
+    crop(
+        &img,
+        &format!("{tag}-ws-status-menu-crop"),
+        W as u32 - 760,
+        H as u32 - 300,
+        760,
+        300,
+    );
+    update(fx, |s, _, cx| s.close_menu(cx));
+    fx.mode(RailMode::GIT);
+    let img = fx.shot(&format!("{tag}-ws-git"));
+    crop(&img, &format!("{tag}-ws-git-top"), 0, 0, W as u32, 260);
+}

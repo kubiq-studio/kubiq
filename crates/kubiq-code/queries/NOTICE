@@ -1,0 +1,14 @@
+Third-party query files in this directory
+=========================================
+
+The `locals.scm` files under `bash/`, `c_sharp/`, `go/`, `java/`, `php/`, `python/` and `rust/`
+come from nvim-treesitter:
+
+    https://github.com/nvim-treesitter/nvim-treesitter
+    branch master, commit cf12346a3414fa1b06af75c79faebe7f76df080a, path queries/<lang>/locals.scm
+
+nvim-treesitter is licensed under the Apache License, Version 2.0. The full text is in
+`LICENSE-Apache-2.0` beside this file. Each file names its source and lists the changes made to it
+in its header comment.
+
+The other query files in this directory (`markdown/tags.scm`, `bash/tags.scm`) are Kubiq's own.

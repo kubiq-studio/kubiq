@@ -17,7 +17,9 @@ use gpui::{
 use gpui_component::input::Input;
 
 use crate::app::AppState;
-use crate::state::git::{GitMenuKind, RefRow, RefSection, RefTreeKind, RepoEntry, repo_entries};
+use crate::state::git::{
+    GitMenuKind, RefRow, RefSection, RefTreeKind, RepoEntry, repo_entries, repo_entries_all,
+};
 use crate::theme;
 use crate::theme::{Family, Role};
 use crate::ui::eid;
@@ -27,6 +29,7 @@ use crate::ui::kit::{
 };
 use crate::ui::status_bar::capped;
 use crate::ui::{handler, indexed};
+use kubiq_proto::workspace::WorkspaceRow;
 
 pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
     // The repository's remotes by name: a Remotes folder whose path is one of these is a remote,
@@ -159,17 +162,42 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
 const REPO_LIST_ROWS: f32 = 6.0;
 
 /// The Repositories section: one row per repository the project holds, the selected one marked,
-/// each carrying what wants attention in it. Absent for a project with a single repository.
+/// each carrying what wants attention in it. Absent for a project with a single repository and no
+/// linked workspace. A project's linked workspaces are listed under its own repository, indented
+/// one step, and picking one switches the window to it (D254).
 fn repositories(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyElement> {
     let open = app.open_project(cx)?;
+    let root = app.project(cx)?;
     let name = app
         .project_snapshot(cx)
         .map(|project| project.record.name.clone())
         .unwrap_or_default();
-    let entries = repo_entries(open.git.as_ref(), &open.git_repos, &open.git_repo, &name);
+    let rows_of = app.workspace_rows(root, cx).unwrap_or_default();
+    let linked: Vec<WorkspaceRow> = rows_of
+        .iter()
+        .filter(|row| !row.main && row.id.is_some())
+        .cloned()
+        .collect();
+    let main_row = rows_of.iter().find(|row| row.main).cloned();
+    let on_linked = app.is_workspace(root, cx);
+    let owner = app.project_of(root, cx);
+    let mut entries = match linked.is_empty() {
+        true => repo_entries(open.git.as_ref(), &open.git_repos, &open.git_repo, &name),
+        false => repo_entries_all(open.git.as_ref(), &open.git_repos, &open.git_repo, &name),
+    };
     if entries.is_empty() {
         return None;
     }
+    // On a linked workspace the project's own row stands for the main workspace: its marks are
+    // the main workspace's, and it is not the one on screen.
+    if on_linked && let Some(first) = entries.first_mut() {
+        first.selected = false;
+        first.changes = main_row.as_ref().and_then(|row| row.changes).unwrap_or(0);
+        first.conflicted = 0;
+        first.ahead = 0;
+        first.behind = 0;
+    }
+    let count = entries.len() + linked.len();
     let shown = app.git_view(cx).is_some_and(|git| git.repos_open());
 
     let mut rows = div()
@@ -180,7 +208,21 @@ fn repositories(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyElement
         .overflow_y_scroll();
     if shown {
         for (index, entry) in entries.iter().enumerate() {
-            rows = rows.child(repo_row(index, entry, cx));
+            let main_branch = (index == 0 && !linked.is_empty())
+                .then(|| main_row.as_ref().map(crate::state::workspace::branch_label))
+                .flatten();
+            rows = rows.child(repo_row(
+                index,
+                entry,
+                main_branch,
+                (index == 0 && on_linked).then_some(owner),
+                cx,
+            ));
+            if index == 0 {
+                for ws in &linked {
+                    rows = rows.child(worktree_row(ws, Some(root) == ws.id, cx));
+                }
+            }
         }
     }
 
@@ -192,7 +234,7 @@ fn repositories(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyElement
             .child(disclosure(
                 "git-repos-section",
                 "Repositories",
-                mono(format!("{}", entries.len()), theme::text_faint())
+                mono(format!("{count}"), theme::text_faint())
                     .text_size(theme::font(Family::Chrome, Role::Meta)),
                 shown,
                 cx.listener(|this, _, _, cx| this.toggle_git_repos(cx)),
@@ -202,9 +244,68 @@ fn repositories(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyElement
     )
 }
 
+/// One linked workspace, under its repository: `⎇ branch` with the marks a repository row has. A
+/// click switches the window to it.
+fn worktree_row(row: &WorkspaceRow, selected: bool, cx: &mut Context<AppState>) -> AnyElement {
+    let Some(id) = row.id else {
+        return div().into_any_element();
+    };
+    let label = crate::state::workspace::branch_label(row);
+    let (ahead, behind) = row.ahead_behind.unwrap_or((0, 0));
+    file_row(
+        eid("git-worktree", id),
+        1,
+        selected,
+        false,
+        false,
+        row_font(),
+    )
+    .child(status_dot(
+        if selected {
+            theme::accent()
+        } else {
+            theme::text_faint()
+        },
+        theme::pane_bg(),
+    ))
+    .child(crate::ui::workspace::branch_mark(theme::text_faint()))
+    .child(elided_with(
+        eid("git-worktree-name", id),
+        label.clone(),
+        format!("{label} \u{b7} {}", row.path),
+        if selected {
+            theme::text()
+        } else {
+            theme::text_muted()
+        },
+        theme::font(theme::Family::Chrome, theme::Role::Body),
+    ))
+    .children(
+        (row.changes.unwrap_or(0) > 0).then(|| status_dot(theme::warning(), theme::pane_bg())),
+    )
+    .children((ahead > 0).then(|| {
+        mono(format!("\u{2191}{}", capped(ahead)), theme::success())
+            .text_size(theme::font(Family::Chrome, Role::Meta))
+    }))
+    .children((behind > 0).then(|| {
+        mono(format!("\u{2193}{}", capped(behind)), theme::warning())
+            .text_size(theme::font(Family::Chrome, Role::Meta))
+    }))
+    .on_click(cx.listener(move |this, _, _, cx| this.switch_workspace(id, cx)))
+    .into_any_element()
+}
+
 /// One repository. The marks at the end are the ones a ref row's are: a dot for pending changes,
-/// `!` for conflicts, and the current branch's counts against its upstream.
-fn repo_row(index: usize, entry: &RepoEntry, cx: &mut Context<AppState>) -> AnyElement {
+/// `!` for conflicts, and the current branch's counts against its upstream. `main_branch` is the
+/// main workspace's branch, drawn faint once the project has linked workspaces. `main` is the
+/// project's id when the window shows a linked workspace: the row then switches back to it.
+fn repo_row(
+    index: usize,
+    entry: &RepoEntry,
+    main_branch: Option<String>,
+    main: Option<kubiq_proto::ids::ProjectId>,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let repo = entry.repo.clone();
     file_row(
         eid("git-repo", index),
@@ -233,6 +334,9 @@ fn repo_row(index: usize, entry: &RepoEntry, cx: &mut Context<AppState>) -> AnyE
         },
         theme::font(theme::Family::Chrome, theme::Role::Body),
     ))
+    .children(main_branch.map(|branch| {
+        mono(branch, theme::text_faint()).text_size(theme::font(Family::Chrome, Role::Meta))
+    }))
     .children((entry.changes > 0).then(|| status_dot(theme::warning(), theme::pane_bg())))
     .children(
         (entry.conflicted > 0)
@@ -249,7 +353,10 @@ fn repo_row(index: usize, entry: &RepoEntry, cx: &mut Context<AppState>) -> AnyE
         )
         .text_size(theme::font(Family::Chrome, Role::Meta))
     }))
-    .on_click(cx.listener(move |this, _, _, cx| this.select_git_repo(repo.clone(), cx)))
+    .on_click(cx.listener(move |this, _, _, cx| match main {
+        Some(project) => this.switch_workspace(project, cx),
+        None => this.select_git_repo(repo.clone(), cx),
+    }))
     .into_any_element()
 }
 

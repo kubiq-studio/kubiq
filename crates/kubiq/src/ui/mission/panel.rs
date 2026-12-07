@@ -39,6 +39,7 @@ use crate::ui::kit::{
 use crate::ui::mission::full::doc_row;
 use crate::ui::work::work_state_colour;
 use crate::ui::{eid, eid2};
+use kubiq_proto::workspace::WorkspaceBinding;
 
 /// The five steps of the stepper. `Paused` sits on *Running* and `Abandoned` on none of them —
 /// [`Phase::step`] says which.
@@ -127,7 +128,8 @@ pub fn render(
 
     panel()
         .child(header(app, task_id, work, &term, task, mission, cx))
-        .child(phase_line(mission))
+        .child(phase_line(app, task_id, mission, cx))
+        .children(review_handoff(app, task_id, mission, cx))
         .child(progress(work, task_id, mission, cx))
         .child(sections)
         .child(guidance(app, task_id, view.guidance_to_running, window, cx))
@@ -309,13 +311,21 @@ pub(super) fn phase_steps(phase: Phase) -> impl IntoElement {
         .children(steps)
 }
 
-fn phase_line(mission: &MissionSnapshot) -> impl IntoElement {
+/// The stepper, and at its right the chip of the mission's workspace when it has one (D252).
+fn phase_line(
+    app: &AppState,
+    task_id: TaskId,
+    mission: &MissionSnapshot,
+    cx: &mut Context<AppState>,
+) -> impl IntoElement {
     let phase = mission.phase;
+    let chip = workspace_chip(app, task_id, cx);
     div()
         .px_3()
         .py_2()
         .flex()
         .flex_none()
+        .flex_wrap()
         .items_center()
         .gap_2()
         .child(match phase {
@@ -327,6 +337,62 @@ fn phase_line(mission: &MissionSnapshot) -> impl IntoElement {
         .when(phase == Phase::Paused, |row| {
             row.child(state_chip(phase.label(), phase_colour(phase), 1.0))
         })
+        .when_some(chip, |row, chip| row.child(div().ml_auto().child(chip)))
+}
+
+/// The mission's workspace as a chip: the branch mark and `kubiq/<slug>`, found through the
+/// catalogue's `Mission` binding. A click switches the window to that workspace.
+pub(super) fn workspace_chip(
+    app: &AppState,
+    task_id: TaskId,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
+    let root = app.project(cx)?;
+    let binding = WorkspaceBinding::Mission(task_id);
+    let (_, branch) = app.bound_branch(root, binding, cx)?;
+    Some(
+        div()
+            .id(eid("mission-workspace", task_id))
+            .h(px(20.))
+            .px_1p5()
+            .flex()
+            .min_w(px(0.))
+            .max_w(px(220.))
+            .items_center()
+            .gap_1()
+            .border_1()
+            .border_color(theme::border())
+            .cursor_pointer()
+            .hover(|this| this.bg(theme::hover()))
+            .child(crate::ui::workspace::branch_mark(theme::accent()))
+            .child(
+                mono(branch, theme::text_muted())
+                    .text_size(theme::font(Family::Chrome, Role::Meta))
+                    .min_w(px(0.))
+                    .truncate(),
+            )
+            .tooltip(|window, cx| {
+                gpui_component::tooltip::Tooltip::new("Open workspace").build(window, cx)
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.open_bound_workspace(binding, cx)))
+            .into_any_element(),
+    )
+}
+
+/// The hand-off row of the mission's workspace, once the mission reaches Review (§3).
+fn review_handoff(
+    app: &AppState,
+    task_id: TaskId,
+    mission: &MissionSnapshot,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
+    if mission.phase != Phase::Review {
+        return None;
+    }
+    let root = app.project(cx)?;
+    let row = app.bound_workspace_row(root, WorkspaceBinding::Mission(task_id), cx)?;
+    let pr = app.workspace_pr_url(&row, cx);
+    Some(crate::ui::workspace::handoff("mission", &row, pr, true, cx))
 }
 
 /// The driver switch, usable mid-run: `Auto`, `Manual` or `Coordinator`, one `SetMissionField`.

@@ -38,6 +38,7 @@ fn record(id: ProjectId, path: &Path, temporary: bool) -> ProjectRecord {
         definitions_use_global: true,
         definitions_allowed: Vec::new(),
         harness_agents: Default::default(),
+        workspaces: Vec::new(),
         storage: Default::default(),
     }
 }

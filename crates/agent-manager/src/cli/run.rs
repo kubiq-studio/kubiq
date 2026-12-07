@@ -116,6 +116,19 @@ pub(super) fn run_harness(harness: &dyn Harness, args: &[String]) -> Result<()> 
 
     spec.io = parse_io_mode(run_args.io.as_deref())?;
 
+    // A remote MCP server that needs OAuth is reached through the bridge this process hosts for
+    // the run, with the stored grant (`D247`), so the harness never starts its own sign-in. The
+    // host lives until this process exits with the run.
+    let exe = std::env::current_exe().context("locating the am executable")?;
+    let relays = super::mcp::relay_oauth_servers(
+        &mut spec.mcps,
+        &exe,
+        &*super::mcp::stored_grant_lookup(&settings),
+        &|servers| {
+            crate::mcp::oauth::relay::RelayHost::start(servers, super::mcp::open_grants(&settings))
+        },
+    )?;
+
     // The home is the account's (`D194`): whichever account this run resolved to, from a
     // `--account` pick or a profile's, names the one home every run as it shares.
     let homes = build_home_store();
@@ -145,12 +158,12 @@ pub(super) fn run_harness(harness: &dyn Harness, args: &[String]) -> Result<()> 
     // config dir the provisioner just populated. The launch itself is left
     // alone: what confinement replaces is the argv at spawn, not the harness's
     // own idea of how it is started.
-    let confined = crate::isolate::plan(
-        &provisioned.launch,
-        &spec,
-        &provisioned.dir,
-        &isolate_options(&settings, harness, &spec)?,
-    )?;
+    let mut options = isolate_options(&settings, harness, &spec)?;
+    // The harness starts `am mcp relay` inside the sandbox: it must be able to run this binary.
+    if relays.is_some() && !options.extra_ro.contains(&exe) {
+        options.extra_ro.push(exe.clone());
+    }
+    let confined = crate::isolate::plan(&provisioned.launch, &spec, &provisioned.dir, &options)?;
 
     if run_args.print_config {
         print_config(&provisioned.dir, &provisioned.launch, run_args.keep_config);
@@ -172,7 +185,7 @@ pub(super) fn run_harness(harness: &dyn Harness, args: &[String]) -> Result<()> 
         OutputMode::Events
     };
 
-    run_provisioned(
+    let result = run_provisioned(
         harness,
         &spec,
         &mut provisioned,
@@ -183,7 +196,9 @@ pub(super) fn run_harness(harness: &dyn Harness, args: &[String]) -> Result<()> 
             keep_config: run_args.keep_config,
             confined: confined.as_ref(),
         },
-    )
+    );
+    drop(relays);
+    result
 }
 
 /// The config strategy `am <harness>` runs with (`D194`), or `None` to keep the per-run dir.

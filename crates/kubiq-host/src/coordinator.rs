@@ -21,7 +21,7 @@ use kubiq_proto::conversation::{
 };
 use kubiq_proto::files::{FileError, FileVersion};
 use kubiq_proto::ids::{
-    AskId, KbSourceId, PaneId, ProjectId, SearchId, SessionId, SshProfileId, SuggestId, ToolId,
+    AskId, KbSourceId, NavId, PaneId, ProjectId, SearchId, SessionId, SshProfileId, SuggestId, ToolId,
 };
 use kubiq_proto::messages::{AgentPicks, CatalogueModel, Message, Secret, TaskField, WorkspaceInfo};
 use kubiq_proto::notifications::{Family, NotificationRequest};
@@ -94,10 +94,47 @@ type KbResolved = (
     Option<Arc<kb::vault::Key>>,
 );
 
+/// One MCP sign-in message, as [`Coordinator::mcp_sign_in`] takes it.
+enum McpSignInAsk {
+    Begin {
+        flow: kubiq_proto::ids::McpSignInId,
+        server: String,
+        scope: Option<ProjectId>,
+    },
+    Paste {
+        flow: kubiq_proto::ids::McpSignInId,
+        redirect_url: Secret,
+    },
+    Cancel {
+        flow: kubiq_proto::ids::McpSignInId,
+    },
+    SignOut {
+        server: String,
+        scope: Option<ProjectId>,
+    },
+}
+
+/// One nav request still running or queued.
+struct ActiveNav {
+    /// The window that asked. Only it can cancel the request.
+    client: ClientId,
+    /// A `ProjectSymbols` request, which the same window's next one supersedes.
+    symbols: bool,
+    cancel: Arc<AtomicBool>,
+}
+
 /// What one finished runner scan hands back to the coordinator's thread.
 struct Scanned {
     project_id: ProjectId,
     tools: Vec<(String, ToolDef)>,
+}
+
+/// One asker waiting for the workspace bound to a binding while it is being made (D252).
+enum BoundWaiter {
+    /// A mission launch, sent with the workspace as its root.
+    Launch(Box<crate::mission::Provision>),
+    /// An agent's `create_workspace` call, answered with the record.
+    Tool(flume::Sender<Result<kubiq_proto::workspace::WorkspaceRecord, String>>),
 }
 
 /// A project's discovered runner targets and when they were read.
@@ -238,6 +275,10 @@ struct Coordinator {
     /// on this thread; everything that touches a network runs as a flow of its own, for the same
     /// reason a search and a git status do.
     connectors: Connectors,
+    /// The grants of remote MCP servers (`D248`): shared with the proxy route and the agents.
+    mcp_grants: Arc<crate::mcp::auth::Grants>,
+    /// The MCP sign-in flows, each on a thread of its own (`D248`).
+    mcp_sign_ins: crate::mcp::sign_in::SignIns,
     /// Cloning a repository into a project, and the listings that find one. Holds a sender per
     /// clone and nothing else — every call it makes is on a thread of its own, for the same reason
     /// a connector flow is.
@@ -303,6 +344,12 @@ struct Coordinator {
     search: Search,
     /// The full-text index, one open per project that keeps one.
     index: crate::index::Index,
+    /// The threads that answer the nav family: definitions, references, symbol lists.
+    nav: crate::nav::Nav,
+    /// Every nav request still running, so `CancelNav` can stop it. The flag is the search
+    /// family's: a cancel request, and "this request is over" once the worker sets it.
+    /// [`Self::reap_navs`] drops entries where it is already set, every turn of the run loop.
+    active_navs: HashMap<NavId, ActiveNav>,
     /// The thread that asks a provider how much of an account's plan is left. A probe is a
     /// blocking HTTPS call to an endpoint that rate-limits, so it never happens on this thread.
     quota: crate::quota::Quota,
@@ -374,6 +421,32 @@ struct Coordinator {
     /// Where a scan's worker leaves its answer; drained by [`Self::collect_scans`] every turn of
     /// the run loop, and woken by a voice message so it is not left until the next tick.
     scans: (flume::Sender<Scanned>, flume::Receiver<Scanned>),
+    /// Where a workspace create, adopt or remove leaves its outcome; drained by
+    /// [`Self::collect_workspaces`] every turn of the run loop (D249).
+    workspace_done: (
+        flume::Sender<git::worktree::Done>,
+        flume::Receiver<git::worktree::Done>,
+    ),
+    /// Workspace roots with a remove queued on the git thread. A pane or a conversation that
+    /// starts in one is refused, because its folder is about to go. An id is added when the job
+    /// is queued and taken away in [`Self::collect_workspaces`] on either outcome.
+    removing: HashSet<ProjectId>,
+    /// Mission launches and agents' bound `create_workspace` calls waiting for the workspace
+    /// bound to the key while it is being made (D252), so one create serves them all. Taken in
+    /// [`Self::workspace_ready`] or [`Self::workspace_failed`].
+    provisioning: HashMap<(ProjectId, kubiq_proto::workspace::WorkspaceBinding), Vec<BoundWaiter>>,
+    /// The agents' workspace tools (D252): the MCP listener's asks, drained by
+    /// [`Self::collect_workspace_asks`] every turn of the run loop.
+    workspace_asks: (
+        flume::Sender<crate::mcp::WorkspaceAsk>,
+        flume::Receiver<crate::mcp::WorkspaceAsk>,
+    ),
+    /// The agents' code navigation tools (`kubiq-nav`): the MCP listener's asks for a root's
+    /// [`crate::nav::Scope`], drained by [`Self::collect_code_asks`] every turn of the run loop.
+    code_asks: (
+        flume::Sender<crate::mcp::CodeAsk>,
+        flume::Receiver<crate::mcp::CodeAsk>,
+    ),
     panes: HashMap<PaneId, Pty>,
     /// Which window owns which pane, recorded when the pane is spawned. This is the whole routing
     /// table: everything a pane emits goes to its owner, and nobody else may drive it.
@@ -1093,6 +1166,10 @@ impl Coordinator {
             host.mailbox(To::Everyone),
             host.voice(),
         );
+        // The agents' workspace tools reach the run loop through this channel (D252).
+        let workspace_asks = flume::unbounded();
+        // The agents' code navigation tools reach the run loop through this one.
+        let code_asks = flume::unbounded();
         let mcp = crate::mcp::start(
             mcp_agents.clone(),
             host.voice(),
@@ -1132,6 +1209,8 @@ impl Coordinator {
             vec![
                 crate::mcp::runbook_reach(runbooks.clone()),
                 crate::mcp::notebook_reach(notebooks.clone()),
+                crate::mcp::workspaces_reach(workspace_asks.0.clone(), host.voice()),
+                crate::mcp::code_reach(code_asks.0.clone(), host.voice()),
             ],
         )
         .inspect_err(|error| {
@@ -1142,7 +1221,7 @@ impl Coordinator {
         // A run directory outlives its pane only when Kubiq did not get to close it, and no pane
         // from a previous process is still running, so the sweep happens once here.
         let acp_voice = host.voice();
-        let agents = {
+        let mut agents = {
             let host = settings.host();
             let mut agents = Agents::new(root.path.clone(), host.isolate_agents);
             agents.set_policy(host.agent_home.clone(), host.extra_grants.clone());
@@ -1173,6 +1252,31 @@ impl Coordinator {
         }
         let connectors = Connectors::new(settings.clone(), &root.path);
         let repos = Repos::new(settings.clone(), connectors.store());
+        // The grants of remote MCP servers, in the connector family's store (`D248`). The proxy
+        // route spends them, and the composition reads their index, which is read here, before
+        // the coordinator takes a launch. A thread tells every window the state of every remote
+        // server in every catalog layer this host knows.
+        let mcp_grants = Arc::new(crate::mcp::auth::Grants::open(
+            connectors.store(),
+            &root.path,
+        ));
+        mcp_agents.set_proxy_target(Arc::new(crate::mcp::auth::HostProxy::new(
+            mcp_grants.clone(),
+            mcp_agents.clone(),
+            Catalog::new(root.path.clone()),
+            host.mailbox(To::Everyone),
+            host.voice(),
+        )));
+        agents.set_mcp_grants(mcp_grants.clone());
+        crate::mcp::auth::announce(
+            mcp_grants.clone(),
+            Catalog::new(root.path.clone()),
+            std::iter::once(None)
+                .chain(projects.records().iter().map(|record| Some(record.id)))
+                .collect(),
+            host.mailbox(To::Everyone),
+        );
+        let mcp_sign_ins = crate::mcp::sign_in::SignIns::new(mcp_grants.clone(), root.path.clone());
         // The task-source sync worker: the **third** holder of the work handle, after this thread
         // and the MCP listener, and for the same reason (`D120`). It polls each bound project's
         // board on that binding's own interval and writes what it pulls through `Work`, so a
@@ -1334,6 +1438,8 @@ impl Coordinator {
             missions,
             settings,
             connectors,
+            mcp_grants,
+            mcp_sign_ins,
             repos,
             tasksrc,
             tasksrc_service,
@@ -1355,6 +1461,8 @@ impl Coordinator {
             updates,
             search: Search::start(),
             index: crate::index::Index::start(),
+            nav: crate::nav::Nav::start(),
+            active_navs: HashMap::new(),
             active_searches: HashMap::new(),
             assist,
             ai_providers,
@@ -1371,6 +1479,11 @@ impl Coordinator {
             scanning: HashSet::new(),
             tool_askers: HashMap::new(),
             scans: flume::unbounded(),
+            workspace_done: flume::unbounded(),
+            removing: HashSet::new(),
+            provisioning: HashMap::new(),
+            workspace_asks,
+            code_asks,
             panes: HashMap::new(),
             owners: HashMap::new(),
             pane_addresses: HashMap::new(),
@@ -1476,6 +1589,10 @@ impl Coordinator {
                 None => {}
             }
             self.collect_scans();
+            self.collect_workspaces();
+            self.collect_workspace_asks();
+            self.collect_code_asks();
+            self.reap_navs();
             self.sync_tasks_due();
             self.remember_sessions();
             self.name_conversations();
@@ -1584,6 +1701,43 @@ impl Coordinator {
         )
     }
 
+    /// The hook every MCP sign-in message goes through (`D248`). A sign-in and a sign-out run on
+    /// threads of their own ([`crate::mcp::sign_in`]); a paste and a cancel only reach a flow.
+    fn mcp_sign_in(&mut self, client: ClientId, ask: McpSignInAsk) {
+        match ask {
+            McpSignInAsk::Begin {
+                flow,
+                server,
+                scope,
+            } => {
+                let (asker, everyone) = self.sinks(client);
+                let replies = self
+                    .mcp_sign_ins
+                    .begin(client, flow, server, scope, asker, everyone);
+                self.answer(client, replies);
+            }
+            McpSignInAsk::Paste { flow, redirect_url } => {
+                self.mcp_sign_ins.paste(client, flow, redirect_url);
+            }
+            McpSignInAsk::Cancel { flow } => self.mcp_sign_ins.cancel(client, flow),
+            McpSignInAsk::SignOut { server, scope } => {
+                let (asker, everyone) = self.sinks(client);
+                self.mcp_sign_ins.sign_out(server, scope, asker, everyone);
+            }
+        }
+    }
+
+    /// Tell `to` the sign-in state of the remote MCP servers in `scope`'s catalog layer, from a
+    /// thread of its own (`D248`).
+    fn announce_mcp_auth(&self, scope: Option<ProjectId>, to: kubiq_proto::bus::Mailbox) {
+        crate::mcp::auth::announce(
+            self.mcp_grants.clone(),
+            Catalog::new(self.root.path.clone()),
+            vec![scope],
+            to,
+        );
+    }
+
     /// Say what the catalogue answered, to whoever it is for.
     fn answer(&self, client: ClientId, replies: Vec<Reply>) {
         for reply in replies {
@@ -1607,6 +1761,11 @@ impl Coordinator {
         self.focused.remove(&client);
         // Its mission launches will never be answered, and it can be addressed no more.
         self.missions.lock().client_gone(client);
+        for waiting in self.provisioning.values_mut() {
+            waiting.retain(|waiter| {
+                !matches!(waiter, BoundWaiter::Launch(provision) if provision.client == client)
+            });
+        }
         self.tool_askers.remove(&client);
         // Dropping a watch stops its `notify` handle and ends its debounce thread.
         let dropped: Vec<ProjectId> = self
@@ -1662,6 +1821,7 @@ impl Coordinator {
         // A flow whose window has gone has nobody left to answer its next question, and neither
         // has a clone: dropping its sender is what stops the transfer mid-fetch.
         self.connectors.client_gone(client);
+        self.mcp_sign_ins.client_gone(client);
         self.repos.client_gone(client);
         // A bundle fetch is not cancelled with the window that asked: another window may be
         // waiting on the same one, and the bytes are worth having whoever wanted them. This only
@@ -1673,6 +1833,13 @@ impl Coordinator {
         self.browser_commands.client_gone(client);
         // And no remote call it was relaying will be answered either.
         self.remote_calls.client_gone(client);
+        // Its nav requests stop: nobody is left to read the answer.
+        self.active_navs.retain(|_, nav| {
+            if nav.client == client {
+                nav.cancel.store(true, Ordering::Relaxed);
+            }
+            nav.client != client
+        });
     }
 
     /// A project has moved to another window: everything running in it is now that window's.
@@ -1711,9 +1878,11 @@ impl Coordinator {
             }
         }
 
+        // Conversations key on the project, so adopting any of its workspaces takes them (D250).
+        let project = self.projects.project_of(project_id);
         let mut agents = 0usize;
         for (owner, owned_by_project) in self.conversation_owners.values_mut() {
-            if *owned_by_project == project_id && *owner != client {
+            if *owned_by_project == project && *owner != client {
                 *owner = client;
                 agents += 1;
             }
@@ -1787,7 +1956,11 @@ impl Coordinator {
         taken.extend(
             self.pane_handles
                 .iter()
-                .filter(|(pane, _)| self.pane_projects.get(pane) == Some(&project_id))
+                .filter(|(pane, _)| {
+                    self.pane_projects
+                        .get(pane)
+                        .is_some_and(|root| self.projects.project_of(*root) == project_id)
+                })
                 .map(|(_, handle)| handle.clone()),
         );
         taken
@@ -1830,8 +2003,28 @@ impl Coordinator {
         }
     }
 
-    fn dispatch(&mut self, client: ClientId, message: Message) {
+    fn dispatch(&mut self, client: ClientId, mut message: Message) {
         self.capture_inbound(&message);
+        // D250: a data message keys on the project, never on a workspace, so one project has one
+        // store and the answer names the owner. The window redirects it to the workspace it shows.
+        if let Some(id) = message.project_data_id_mut() {
+            *id = self.projects.project_of(*id);
+        }
+        // The project family acts on the project record, never on a root. The window sends the
+        // root it shows, which may be a linked workspace, so the id becomes the owner's here.
+        match &mut message {
+            Message::UpdateProject { project_id, .. }
+            | Message::SetProjectInitials { project_id, .. }
+            | Message::SetProjectHarnessAgents { project_id, .. }
+            | Message::SyncProjectHarnessAgents { project_id, .. }
+            | Message::SetProjectStorage { project_id, .. }
+            | Message::ForgetProject { project_id, .. }
+            | Message::LocateProject { project_id, .. }
+            | Message::RefreshProject { project_id, .. } => {
+                *project_id = self.projects.project_of(*project_id);
+            }
+            _ => {}
+        }
         match message {
             Message::SpawnWorkspace {
                 session_id,
@@ -2016,6 +2209,19 @@ impl Coordinator {
                 self.answer(client, replies);
             }
             Message::ForgetProject { project_id } => {
+                // Its linked workspaces' roots go with it: their records, git handles, watches
+                // and indexes. Their folders stay.
+                let workspaces: Vec<ProjectId> = self
+                    .projects
+                    .record(project_id)
+                    .map(|record| record.workspaces.iter().map(|ws| ws.id).collect())
+                    .unwrap_or_default();
+                for workspace in workspaces {
+                    self.git_forget(client, workspace);
+                    self.watchers
+                        .retain(|(_, watched), _| *watched != workspace);
+                    self.index.submit(crate::index::Job::Drop(workspace));
+                }
                 let replies = self.projects.forget(project_id);
                 // The catalogue went first and took the project's directory with it, so the
                 // tasks on disk are already gone. This is the memory that was left, and this
@@ -2117,6 +2323,7 @@ impl Coordinator {
                 // counts panes, and this one counts the agents in the chat panel. Together they
                 // are the whole of "something is running in this project" — the two routing
                 // tables the coordinator already keeps to decide where a message goes.
+                // Conversations key on the owner, so one in a linked workspace counts here (D250).
                 if self
                     .conversation_owners
                     .values()
@@ -2140,10 +2347,13 @@ impl Coordinator {
                 self.git_forget(client, project_id);
                 self.answer(client, replies);
             }
-            Message::OpenedProject { project_id } => {
-                let replies = self.projects.opened(project_id);
+            Message::OpenedProject { project_id: root } => {
+                // A workspace is watched as its own root, and its project answers the rest: the
+                // stamp, the harness agents and trust (D250).
+                let replies = self.projects.opened(root);
                 self.answer(client, replies);
-                self.watch_project(client, project_id);
+                self.watch_project(client, root);
+                let project_id = self.projects.project_of(root);
                 if let Some((root, flags)) = self.harness_agents_of(project_id)
                     && flags.sync
                 {
@@ -2178,6 +2388,87 @@ impl Coordinator {
                 let replies = self.projects.refresh(project_id);
                 self.answer(client, replies);
             }
+
+            // ── workspaces (D249) ──────────────────────
+            // Any workspace id of the project is accepted and read as its owner. The git work
+            // runs on the git thread; a record change comes back through `collect_workspaces`.
+            Message::ListWorkspaces { project_id } => {
+                self.workspace_job(client, project_id, git::worktree::Op::List, git::worktree::Then::Answer);
+            }
+            Message::CreateWorkspace { project_id, spec } => {
+                self.workspace_job(client, project_id, git::worktree::Op::Create(spec), git::worktree::Then::Answer);
+            }
+            Message::AdoptWorkspace { project_id, path } => {
+                self.workspace_job(client, project_id, git::worktree::Op::Adopt(path), git::worktree::Then::Answer);
+            }
+            Message::PruneWorkspaces { project_id } => {
+                self.workspace_job(client, project_id, git::worktree::Op::Prune, git::worktree::Then::Answer);
+            }
+            Message::RemoveWorkspace {
+                project_id,
+                workspace,
+                branch,
+                discard_changes,
+            } => {
+                let owner = self.projects.project_of(project_id);
+                let Some(record) = self
+                    .projects
+                    .record(owner)
+                    .and_then(|record| record.workspace(workspace))
+                    .cloned()
+                else {
+                    self.workspace_refused(
+                        client,
+                        owner,
+                        None,
+                        kubiq_proto::workspace::WorkspaceRefusal::NoSuchWorkspace,
+                    );
+                    return;
+                };
+                let live = self.live_in(workspace);
+                if live > 0 {
+                    self.workspace_refused(
+                        client,
+                        owner,
+                        None,
+                        kubiq_proto::workspace::WorkspaceRefusal::Live(live),
+                    );
+                    return;
+                }
+                self.workspace_job(
+                    client,
+                    owner,
+                    git::worktree::Op::Remove {
+                        workspace: record,
+                        branch,
+                        discard_changes,
+                    },
+                    git::worktree::Then::Answer,
+                );
+            }
+            Message::ForgetWorkspace {
+                project_id,
+                workspace,
+            } => {
+                let owner = self.projects.project_of(project_id);
+                let known = self
+                    .projects
+                    .record(owner)
+                    .is_some_and(|record| record.workspace(workspace).is_some());
+                if !known {
+                    self.workspace_refused(
+                        client,
+                        owner,
+                        None,
+                        kubiq_proto::workspace::WorkspaceRefusal::NoSuchWorkspace,
+                    );
+                    return;
+                }
+                self.workspace_gone(client, owner, workspace);
+            }
+            // The git thread's wake-up after a workspace operation: the run loop drains its outcome
+            // after this event. Nothing else says it here — a carrier answers a window's own.
+            Message::Ping { .. } if client.is_host_voice() => {}
             Message::GetPreferences { scope } => {
                 let reply = self.projects.get_preferences(scope);
                 self.answer(client, vec![reply]);
@@ -2442,7 +2733,12 @@ impl Coordinator {
                             error: format!("{error:#}"),
                         })
                 };
+                let listed = matches!(answer, Message::Catalog { .. });
                 self.host.send(To::Client(client), answer);
+                // The layer's remote servers carry a sign-in state the listing does not (`D248`).
+                if listed {
+                    self.announce_mcp_auth(scope, self.host.mailbox(To::Client(client)));
+                }
             }
             Message::AddSkill {
                 scope,
@@ -2648,6 +2944,10 @@ impl Coordinator {
                 let replies = self.connectors.answer(connect_id, Answer::Secret(secret));
                 self.answer(client, replies);
             }
+            Message::SubmitConnectRedirect { connect_id, url } => {
+                let replies = self.connectors.answer(connect_id, Answer::Redirect(url));
+                self.answer(client, replies);
+            }
             Message::TrustCertificate {
                 connect_id,
                 origin,
@@ -2700,6 +3000,28 @@ impl Coordinator {
             Message::ClearAppSecret { app } => {
                 let replies = self.connectors.clear_app_secret(app);
                 self.answer(client, replies);
+            }
+
+            // ── MCP sign-in family (`D248`) ──
+            // A sign-in talks to a network, so it runs as a flow on a thread of its own. Every arm
+            // goes through one hook, `mcp_sign_in` ([`crate::mcp::sign_in`]).
+            Message::McpSignIn {
+                flow,
+                server,
+                scope,
+            } => self.mcp_sign_in(client, McpSignInAsk::Begin { flow, server, scope }),
+            Message::McpSignInPaste { flow, redirect_url } => self.mcp_sign_in(
+                client,
+                McpSignInAsk::Paste {
+                    flow,
+                    redirect_url,
+                },
+            ),
+            Message::McpSignInCancel { flow } => {
+                self.mcp_sign_in(client, McpSignInAsk::Cancel { flow })
+            }
+            Message::McpSignOut { server, scope } => {
+                self.mcp_sign_in(client, McpSignInAsk::SignOut { server, scope })
             }
 
             // ── Repository family: cloning one into a project ──
@@ -3955,7 +4277,38 @@ impl Coordinator {
                 grants,
                 policies,
                 remote,
+                workspace,
             } => {
+                // D252: the workspace is made first, on the git thread, and the start runs in its
+                // root once it exists. A refusal starts nothing.
+                if let Some(spec) = workspace {
+                    let start = Message::StartConversation {
+                        agent_id,
+                        project_id,
+                        session_id,
+                        rel_path,
+                        agent_type,
+                        account,
+                        definition,
+                        model,
+                        thinking,
+                        mode,
+                        mcps,
+                        skills,
+                        spawned_by,
+                        grants,
+                        policies,
+                        remote,
+                        workspace: None,
+                    };
+                    self.workspace_job(
+                        client,
+                        project_id,
+                        git::worktree::Op::Create(spec),
+                        git::worktree::Then::Start(Box::new(start)),
+                    );
+                    return;
+                }
                 self.start_conversation(
                     client,
                     agent_id,
@@ -4363,6 +4716,66 @@ impl Coordinator {
                 }
             }
 
+            // ── the nav family ──────────────────────────────────────
+            // Resolved here, answered on the nav threads. A request for a project the catalogue
+            // does not hold is answered empty at once.
+            Message::FindDefinition {
+                pane_id,
+                nav_id,
+                project_id,
+                path,
+                name,
+                kind_hint,
+                receiver,
+                qualifier,
+            } => {
+                let request = crate::nav::Request::Definition {
+                    path,
+                    name,
+                    kind_hint,
+                    receiver,
+                    qualifier,
+                };
+                self.nav_job(client, pane_id, nav_id, project_id, request);
+            }
+            Message::FindReferences {
+                pane_id,
+                nav_id,
+                project_id,
+                name,
+                text_matches,
+            } => {
+                let request = crate::nav::Request::References { name, text_matches };
+                self.nav_job(client, pane_id, nav_id, project_id, request);
+            }
+            Message::ProjectSymbols {
+                pane_id,
+                nav_id,
+                project_id,
+                query,
+            } => {
+                let request = crate::nav::Request::Symbols { query };
+                self.nav_job(client, pane_id, nav_id, project_id, request);
+            }
+            // Only the window that started a request can stop it. `project_id` routed the cancel
+            // here; the id alone names the request.
+            Message::CancelNav {
+                pane_id: _,
+                nav_id,
+                project_id: _,
+            } => {
+                if self
+                    .active_navs
+                    .get(&nav_id)
+                    .is_some_and(|nav| nav.client == client)
+                    && let Some(nav) = self.active_navs.remove(&nav_id)
+                {
+                    nav.cancel.store(true, Ordering::Relaxed);
+                }
+                self.active_navs
+                    .retain(|_, nav| !nav.cancel.load(Ordering::Relaxed));
+            }
+
             // ── the browser family ──────────────────────────────────
             // A runbook request is the runbook thread's: resolved against the project's local folder
             // here, served there, in order. A drone-served project has no local folder to run in.
@@ -4724,6 +5137,18 @@ impl Coordinator {
                 (workdir, Some(RemoteBinding { id, label }))
             }
         };
+        // A root with a remove queued is about to lose its folder (see `Self::removing`).
+        let root = self
+            .projects
+            .root_holding(self.projects.project_of(project_id), &cwd);
+        if self.removing.contains(&root) {
+            self.refuse_conversation(
+                client,
+                agent_id,
+                "this workspace is being removed".to_string(),
+            );
+            return;
+        }
 
         if !self.agents.is_agent_type(&agent_type) {
             // A shell is a pane, not a conversation: there is nothing on the other end of a pipe
@@ -4765,7 +5190,11 @@ impl Coordinator {
             .agents
             .command_of(&agent_type)
             .unwrap_or_else(|| agent_type.clone());
-        let name = unique_name(&base, &self.taken_names(project_id));
+        // A conversation in a linked workspace belongs to its project's work (D250): the projection,
+        // the owner table and the recipe key on the owner, and only the folder is the workspace's.
+        let owner = self.projects.project_of(project_id);
+        let name = unique_name(&base, &self.taken_names(owner));
+        let (session_name, branch, worktree) = self.workspace_facts(project_id);
 
         let agent = WorkAgent {
             id: agent_id,
@@ -4780,7 +5209,7 @@ impl Coordinator {
             definition: definition.clone(),
             summary: None,
             activity: Activity::Thinking,
-            branch: String::new(),
+            branch: branch.clone(),
             tokens: 0.0,
             harness: label,
             // No run has happened yet to say which identity actually answered, so this reports
@@ -4808,21 +5237,17 @@ impl Coordinator {
         };
         // The window's own session, named after the project it is open on: the work's sessions are
         // invented and this one is not, so nothing else in the list would account for this agent.
+        // D252: the workspace it runs in, named truthfully — the project's name on the main one.
         let session = WorkSession {
             id: session_id,
-            name: self
-                .projects
-                .record(project_id)
-                .map(|record| record.name.clone())
-                .unwrap_or_else(|| "session".to_string()),
-            branch: String::new(),
-            worktree: false,
+            name: session_name,
+            branch,
+            worktree,
         };
         self.work
             .lock()
-            .add_live_agent(project_id, agent.clone(), session.clone());
-        self.conversation_owners
-            .insert(agent_id, (client, project_id));
+            .add_live_agent(owner, agent.clone(), session.clone());
+        self.conversation_owners.insert(agent_id, (client, owner));
 
         // Whether this harness can be conversed with is a fact of the harness, not of a running
         // process, so it is known without a bridge — the library answers it.
@@ -4868,7 +5293,7 @@ impl Coordinator {
         self.pending_conversations.insert(
             agent_id,
             PendingConversation {
-                project_id,
+                project_id: owner,
                 agent_type: agent_type.clone(),
                 account,
                 definition,
@@ -4974,14 +5399,45 @@ impl Coordinator {
     /// pipe to write a prompt into afterwards. A multi-turn harness passes `None` and is prompted
     /// over its bridge once it is running, which is what keeps its launch byte-identical to what
     /// it was.
+    /// The workspace a root id names, as a session shows it (D252): its name (the project's for the
+    /// main workspace), the branch checked out there now, and whether it is a linked worktree.
+    /// Reading `HEAD` opens the repository and walks nothing.
+    fn workspace_facts(&self, root: ProjectId) -> (String, String, bool) {
+        let Some(record) = self.projects.record(root) else {
+            return ("session".to_string(), String::new(), false);
+        };
+        let linked = self
+            .projects
+            .owner_record(root)
+            .and_then(|owner| owner.workspace(root));
+        let name = linked
+            .map(|ws| ws.name.clone())
+            .unwrap_or_else(|| record.name.clone());
+        let branch = match record.runs_on {
+            Some(_) => None,
+            None => git::worktree::head_branch(std::path::Path::new(&record.path)),
+        }
+        .or_else(|| linked.and_then(|ws| ws.branch.clone()))
+        .unwrap_or_default();
+        (name, branch, linked.is_some())
+    }
+
     /// A project's [`crate::mcp::ProjectFacts`], as both [`Self::launch`] and
     /// [`Self::spawn_workspace`] register them for an agent's MCP row — one reading of the
     /// record is what keeps the two from drifting apart. `Default::default()` for a project
     /// that has gone missing between the spawn and the register, same as either caller lived
     /// with before this was shared.
-    fn project_facts(&self, project_id: ProjectId) -> crate::mcp::ProjectFacts {
+    ///
+    /// `root` is the folder's id: the project's, or a linked workspace's. The facts name the
+    /// owner, and the workspace fields name the root (D252).
+    fn project_facts(&self, root: ProjectId) -> crate::mcp::ProjectFacts {
+        let (workspace, branch, linked) = self.workspace_facts(root);
+        let record_of_root = self
+            .projects
+            .owner_record(root)
+            .and_then(|owner| owner.workspace(root));
         self.projects
-            .record(project_id)
+            .owner_record(root)
             .map(|record| crate::mcp::ProjectFacts {
                 id: record.id.to_string(),
                 name: record.name.clone(),
@@ -4997,6 +5453,16 @@ impl Coordinator {
                     None => record.path.clone(),
                 },
                 colour: record.colour,
+                workspace,
+                branch,
+                base: record_of_root.and_then(|ws| ws.base.clone()),
+                main: !linked,
+                bound_to: record_of_root
+                    .and_then(|ws| ws.binding)
+                    .map(|binding| match binding {
+                        kubiq_proto::workspace::WorkspaceBinding::Mission(task)
+                        | kubiq_proto::workspace::WorkspaceBinding::Task(task) => task.to_string(),
+                    }),
             })
             .unwrap_or_default()
     }
@@ -5031,11 +5497,16 @@ impl Coordinator {
             .live_agent_mut(pending.project_id, agent_id)
             .map(|agent| (agent.title_or_handle().to_string(), agent.harness.clone()))
             .unwrap_or_else(|| (pending.agent_type.clone(), pending.agent_type.clone()));
-        let project = self.project_facts(pending.project_id);
+        let root = self.projects.root_holding(pending.project_id, &pending.cwd);
+        let project = self.project_facts(root);
         // Which mission this run is in, settled before the harness exists to ask — the mission
         // server resolves it from the URL identity alone and there is no later moment to fill it
         // for the first call.
         let mission = self.settle_mission(pending.project_id, agent_id);
+        let may_create_workspace = pending.definition.as_deref().is_some_and(|id| {
+            self.agents
+                .definition_may_create_workspace(id, Some(pending.project_id))
+        });
         self.agents.mcp_agents().register(crate::mcp::AgentFacts {
             key: agent_id.to_string(),
             name,
@@ -5050,6 +5521,7 @@ impl Coordinator {
             project,
             mission,
             remote: pending.remote.as_ref().map(|binding| binding.id.clone()),
+            may_create_workspace,
         });
 
         let (composed, bridge) = match self.agents.converse(
@@ -5065,7 +5537,8 @@ impl Coordinator {
                 // Which definitions this run can even see: the project's own, over the global
                 // ones. A conversation always belongs to a project, so this is never absent.
                 project: Some(pending.project_id),
-                project_root: self.project_root(pending.project_id),
+                // A definition's project-relative grant means this checkout's folder (D252).
+                project_root: self.project_root(root),
                 local_agents: self.local_agents(pending.project_id),
                 prompt: first_prompt,
                 resume: pending.resume.clone(),
@@ -5625,6 +6098,11 @@ impl Coordinator {
         // fresh one does rather than trusting what a row on disk says.
         // A drone-served project's folder is not here, and its agents' scratch folder is not inside
         // it: the start below places the run again from the binding.
+        // A conversation comes back in the workspace it ran in, whichever of the project's ids
+        // the window names: its folder says which root holds it.
+        let project_id = self
+            .projects
+            .root_holding(self.projects.project_of(project_id), &cwd);
         let rel_path = match self.projects.record(project_id) {
             Some(record) if record.runs_on.is_some() => None,
             Some(record) => match cwd.strip_prefix(&record.path) {
@@ -6853,6 +7331,9 @@ impl Coordinator {
         for (to, message) in effects.launches {
             self.host.send(To::Client(to), message);
         }
+        for provision in effects.provisions {
+            self.provision(provision);
+        }
         for agent in effects.unload {
             if let Some((owner, _)) = self.conversation_owners.get(&agent).copied() {
                 self.unload_conversation(owner, agent);
@@ -7908,11 +8389,18 @@ impl Coordinator {
         let catalog = Catalog::new(self.root.path.clone());
         let asker = self.host.mailbox(To::Client(client));
         let everyone = self.host.mailbox(To::Everyone);
+        let grants = self.mcp_grants.clone();
         let run = move || match work(&catalog).and_then(|()| catalog.snapshot(scope)) {
-            Ok(layer) => everyone.send(layer),
-            Err(error) => asker.send(Message::CatalogError {
-                error: format!("{error:#}"),
-            }),
+            Ok(layer) => {
+                everyone.send(layer);
+                // A server added or changed may need a sign-in, or have one (`D248`).
+                crate::mcp::auth::announce(grants, catalog, vec![scope], everyone);
+            }
+            Err(error) => {
+                asker.send(Message::CatalogError {
+                    error: format!("{error:#}"),
+                });
+            }
         };
         if background {
             thread::Builder::new()
@@ -7968,6 +8456,499 @@ impl Coordinator {
         });
     }
 
+    /// Panes and conversations running in one root: a pane spawned with its id, a conversation
+    /// whose folder is inside it. The main root counts only what is not in a linked workspace.
+    fn live_in(&self, root: ProjectId) -> u32 {
+        let panes = self
+            .pane_projects
+            .values()
+            .filter(|held| **held == root)
+            .count();
+        let owner = self.projects.project_of(root);
+        let conversations = self
+            .conversation_owners
+            .iter()
+            .filter(|(_, (_, project))| *project == owner)
+            .filter_map(|(agent, _)| self.pending_conversations.get(agent))
+            .filter(|pending| self.projects.root_holding(owner, &pending.cwd) == root)
+            .count();
+        (panes + conversations) as u32
+    }
+
+    /// Tell the asker a workspace operation was refused.
+    fn workspace_refused(
+        &self,
+        client: ClientId,
+        project_id: ProjectId,
+        agent_id: Option<AgentId>,
+        error: kubiq_proto::workspace::WorkspaceRefusal,
+    ) {
+        self.host.send(
+            To::Client(client),
+            Message::WorkspaceError {
+                project_id,
+                agent_id,
+                error,
+            },
+        );
+    }
+
+    /// What the git thread needs to know of a local project, or the refusal for a project that is
+    /// gone or drone-served.
+    fn worktree_context(
+        &self,
+        owner: ProjectId,
+    ) -> Result<git::worktree::Context, kubiq_proto::workspace::WorkspaceRefusal> {
+        let Some(record) = self.projects.record(owner) else {
+            return Err(kubiq_proto::workspace::WorkspaceRefusal::NoSuchWorkspace);
+        };
+        // A drone-served project's folder is on the far machine: workspaces are local for now.
+        if record.runs_on.is_some() {
+            return Err(kubiq_proto::workspace::WorkspaceRefusal::Remote);
+        }
+        let mut live: HashMap<ProjectId, u32> = HashMap::new();
+        live.insert(owner, self.live_in(owner));
+        for ws in &record.workspaces {
+            live.insert(ws.id, self.live_in(ws.id));
+        }
+        Ok(git::worktree::Context {
+            project_id: owner,
+            project_name: record.name.clone(),
+            main: PathBuf::from(&record.path),
+            records: record.workspaces.clone(),
+            live,
+        })
+    }
+
+    /// The linked workspace of `owner` bound to `binding`, if one is recorded and usable. A record
+    /// with a remove queued, or whose folder is not a directory, is skipped, so the asker makes a
+    /// fresh one.
+    fn bound_workspace(
+        &self,
+        owner: ProjectId,
+        binding: kubiq_proto::workspace::WorkspaceBinding,
+    ) -> Option<&kubiq_proto::workspace::WorkspaceRecord> {
+        self.projects
+            .record(owner)?
+            .workspaces
+            .iter()
+            .find(|ws| {
+                ws.binding == Some(binding)
+                    && !self.removing.contains(&ws.id)
+                    && std::path::Path::new(&ws.path).is_dir()
+            })
+    }
+
+    /// Hand one workspace operation to the git thread, with what it needs to know of the project.
+    /// `then` says what follows a create: tell the window, start a conversation in the new root
+    /// (D252), send the mission launches that wait for it (D252), or answer an agent's tool (D252).
+    ///
+    /// A create bound to a task or a mission that has a workspace makes no second worktree. It
+    /// answers the bound one as if it were just made.
+    fn workspace_job(
+        &mut self,
+        client: ClientId,
+        project_id: ProjectId,
+        op: git::worktree::Op,
+        then: git::worktree::Then,
+    ) {
+        let owner = self.projects.project_of(project_id);
+        let ctx = match self.worktree_context(owner) {
+            Ok(ctx) => ctx,
+            Err(error) => {
+                self.workspace_failed(client, owner, then, error);
+                return;
+            }
+        };
+        if let git::worktree::Op::Create(spec) | git::worktree::Op::Provision(spec) = &op
+            && let Some(binding) = spec.binding
+            && let Some(bound) = self.bound_workspace(owner, binding)
+        {
+            let bound = bound.id;
+            self.workspace_ready(client, owner, bound, then);
+            return;
+        }
+        let root = ctx.main.clone();
+        let removing = match &op {
+            git::worktree::Op::Remove { workspace, .. } => Some(workspace.id),
+            _ => None,
+        };
+        let reply = git::worktree::Reply {
+            asker: self.host.mailbox(To::Client(client)),
+            everyone: self.host.mailbox(To::Everyone),
+            done: self.workspace_done.0.clone(),
+            wake: self.host.voice(),
+            asked: git::worktree::Asked {
+                client,
+                then,
+                removing,
+            },
+        };
+        if let Some(workspace) = removing {
+            self.removing.insert(workspace);
+        }
+        self.git.submit(git::Job {
+            project_id: owner,
+            root,
+            managed_repos: Vec::new(),
+            repo: String::new(),
+            request: git::Request::Workspace(Box::new((ctx, op, reply))),
+            reply_to: self.host.mailbox(To::Client(client)),
+        });
+    }
+
+    /// Say the project's workspaces again to every window, after a change.
+    fn broadcast_workspaces(&self, client: ClientId, project_id: ProjectId) {
+        let Ok(ctx) = self.worktree_context(project_id) else {
+            return;
+        };
+        let root = ctx.main.clone();
+        let everyone = self.host.mailbox(To::Everyone);
+        let reply = git::worktree::Reply {
+            asker: everyone.clone(),
+            everyone: everyone.clone(),
+            done: self.workspace_done.0.clone(),
+            wake: self.host.voice(),
+            asked: git::worktree::Asked {
+                client,
+                then: git::worktree::Then::Answer,
+                removing: None,
+            },
+        };
+        self.git.submit(git::Job {
+            project_id,
+            root,
+            managed_repos: Vec::new(),
+            repo: String::new(),
+            request: git::Request::Workspace(Box::new((ctx, git::worktree::Op::List, reply))),
+            reply_to: everyone,
+        });
+    }
+
+    /// Drop a workspace's record and everything this host holds for its root: the git handle,
+    /// the watches, the index. Its folder is git's business.
+    fn workspace_gone(&mut self, client: ClientId, owner: ProjectId, workspace: ProjectId) {
+        let replies = self.projects.drop_workspace(owner, workspace);
+        self.answer(client, replies);
+        self.git_forget(client, workspace);
+        self.watchers
+            .retain(|(_, watched), _| *watched != workspace);
+        self.index.submit(crate::index::Job::Drop(workspace));
+        self.host.send(
+            To::Everyone,
+            Message::WorkspaceRemoved {
+                project_id: owner,
+                workspace,
+            },
+        );
+        self.broadcast_workspaces(client, owner);
+    }
+
+    /// Apply the outcomes the git thread left: record a new workspace, drop a removed one, or say
+    /// the refusal.
+    fn collect_workspaces(&mut self) {
+        while let Ok(done) = self.workspace_done.1.try_recv() {
+            let git::worktree::Done {
+                project_id,
+                asked,
+                result,
+            } = done;
+            let git::worktree::Asked {
+                client,
+                then,
+                removing,
+            } = asked;
+            if let Some(workspace) = removing {
+                self.removing.remove(&workspace);
+            }
+            match result {
+                Err(error) => self.workspace_failed(client, project_id, then, error),
+                Ok(git::worktree::Change::Removed(workspace)) => {
+                    self.workspace_gone(client, project_id, workspace);
+                }
+                Ok(git::worktree::Change::Created(record)) => {
+                    // An adopt of a folder already recorded answers the record that is there.
+                    let held = self
+                        .projects
+                        .record(project_id)
+                        .is_some_and(|owner| owner.workspace(record.id).is_some());
+                    let workspace = record.id;
+                    if !held {
+                        let replies = self.projects.add_workspace(project_id, record);
+                        let refused = replies
+                            .iter()
+                            .any(|reply| matches!(reply.message(), Message::ProjectError { .. }));
+                        self.answer(client, replies);
+                        if refused {
+                            // The window was told by the catalogue. A launch or a tool waits.
+                            if matches!(
+                                then,
+                                git::worktree::Then::Launch(_) | git::worktree::Then::Tool(_)
+                            ) {
+                                self.workspace_failed(
+                                    client,
+                                    project_id,
+                                    then,
+                                    kubiq_proto::workspace::WorkspaceRefusal::Git(
+                                        "the workspace could not be recorded".to_string(),
+                                    ),
+                                );
+                            }
+                            continue;
+                        }
+                    }
+                    self.broadcast_workspaces(client, project_id);
+                    self.workspace_ready(client, project_id, workspace, then);
+                }
+            }
+        }
+    }
+
+    /// A workspace exists for what `then` waits on: tell the window, start the conversation in
+    /// its root (D252), send the mission launches with it as their root (D252), or answer the tool
+    /// (D252).
+    fn workspace_ready(
+        &mut self,
+        client: ClientId,
+        owner: ProjectId,
+        workspace: ProjectId,
+        then: git::worktree::Then,
+    ) {
+        match then {
+            git::worktree::Then::Answer => self.host.send(
+                To::Client(client),
+                Message::WorkspaceCreated {
+                    project_id: owner,
+                    workspace,
+                },
+            ),
+            git::worktree::Then::Start(start) => {
+                self.host.send(
+                    To::Client(client),
+                    Message::WorkspaceCreated {
+                        project_id: owner,
+                        workspace,
+                    },
+                );
+                let mut start = *start;
+                if let Message::StartConversation { project_id, .. } = &mut start {
+                    *project_id = workspace;
+                }
+                self.dispatch(client, start);
+            }
+            git::worktree::Then::Launch(binding) => {
+                for waiter in self
+                    .provisioning
+                    .remove(&(owner, binding))
+                    .unwrap_or_default()
+                {
+                    match waiter {
+                        BoundWaiter::Launch(provision) => {
+                            self.send_provisioned(*provision, workspace);
+                        }
+                        BoundWaiter::Tool(answer) => self.answer_tool(owner, workspace, answer),
+                    }
+                }
+            }
+            git::worktree::Then::Tool(answer) => self.answer_tool(owner, workspace, answer),
+        }
+    }
+
+    /// Answer an agent's `create_workspace` call with the record of `workspace` (D252).
+    fn answer_tool(
+        &self,
+        owner: ProjectId,
+        workspace: ProjectId,
+        answer: flume::Sender<Result<kubiq_proto::workspace::WorkspaceRecord, String>>,
+    ) {
+        let record = self
+            .projects
+            .record(owner)
+            .and_then(|record| record.workspace(workspace))
+            .cloned()
+            .ok_or_else(|| kubiq_proto::workspace::WorkspaceRefusal::NoSuchWorkspace.to_string());
+        let _ = answer.send(record);
+    }
+
+    /// A workspace operation was refused: tell the window, or fail the launches or the tool call
+    /// that waited for it.
+    fn workspace_failed(
+        &mut self,
+        client: ClientId,
+        owner: ProjectId,
+        then: git::worktree::Then,
+        error: kubiq_proto::workspace::WorkspaceRefusal,
+    ) {
+        match then {
+            git::worktree::Then::Answer => self.workspace_refused(client, owner, None, error),
+            git::worktree::Then::Start(start) => {
+                let agent_id = match *start {
+                    Message::StartConversation { agent_id, .. } => Some(agent_id),
+                    _ => None,
+                };
+                self.workspace_refused(client, owner, agent_id, error);
+            }
+            git::worktree::Then::Launch(binding) => {
+                for waiter in self
+                    .provisioning
+                    .remove(&(owner, binding))
+                    .unwrap_or_default()
+                {
+                    match waiter {
+                        BoundWaiter::Launch(provision) => {
+                            self.provision_failed(*provision, error.to_string());
+                        }
+                        BoundWaiter::Tool(answer) => {
+                            let _ = answer.send(Err(error.to_string()));
+                        }
+                    }
+                }
+            }
+            git::worktree::Then::Tool(answer) => {
+                let _ = answer.send(Err(error.to_string()));
+            }
+        }
+    }
+
+    /// Place a mission launch in its workspace (D252): the one bound to the launch's binding, or a
+    /// new one on its branch. Launches that need the same workspace while it is being made wait
+    /// together, so one worktree is made, and an agent's bound `create_workspace` waits with them.
+    /// A task's workspace branches from the mission's branch when the mission has a workspace,
+    /// else from the main workspace's branch. A branch that exists is checked out, not refused
+    /// ([`git::worktree::provision`]).
+    fn provision(&mut self, provision: crate::mission::Provision) {
+        let owner = self.projects.project_of(provision.project);
+        let binding = provision.binding;
+        if let Some(bound) = self.bound_workspace(owner, binding) {
+            let bound = bound.id;
+            self.send_provisioned(provision, bound);
+            return;
+        }
+        if let Some(waiting) = self.provisioning.get_mut(&(owner, binding)) {
+            waiting.push(BoundWaiter::Launch(Box::new(provision)));
+            return;
+        }
+        let base = match binding {
+            kubiq_proto::workspace::WorkspaceBinding::Task(_) => self
+                .bound_workspace(
+                    owner,
+                    kubiq_proto::workspace::WorkspaceBinding::Mission(provision.mission),
+                )
+                .and_then(|ws| ws.branch.clone()),
+            kubiq_proto::workspace::WorkspaceBinding::Mission(_) => None,
+        };
+        let spec = kubiq_proto::workspace::NewWorkspace {
+            branch: kubiq_proto::workspace::BranchSpec::New {
+                name: provision.branch.clone(),
+                base,
+            },
+            binding: Some(binding),
+        };
+        let client = provision.client;
+        self.provisioning
+            .insert((owner, binding), vec![BoundWaiter::Launch(Box::new(provision))]);
+        self.workspace_job(
+            client,
+            owner,
+            git::worktree::Op::Provision(spec),
+            git::worktree::Then::Launch(binding),
+        );
+    }
+
+    /// Send a mission launch with its workspace as the root. A launch the mission no longer waits
+    /// for (abandoned, or its window gone) is dropped. The workspace stays.
+    fn send_provisioned(&self, provision: crate::mission::Provision, root: ProjectId) {
+        if !self.missions.lock().launch_pending(provision.id) {
+            tracing::info!(launch = %provision.id, "a provisioned launch is no longer pending; not sent");
+            return;
+        }
+        let mut launch = provision.launch;
+        if let Message::MissionLaunch { request, .. } = &mut launch {
+            request.root = Some(root);
+        }
+        self.host.send(To::Client(provision.client), launch);
+    }
+
+    /// A mission launch whose workspace could not be made: the mission hears it as a failed
+    /// launch.
+    fn provision_failed(&mut self, provision: crate::mission::Provision, reason: String) {
+        let live = self.live_set();
+        let ctx = crate::mission::Ctx {
+            live: &|a| live.contains(&a),
+            client: Some(provision.client),
+        };
+        let effects = self.missions.lock().provision_failed(
+            provision.project,
+            provision.mission,
+            provision.id,
+            reason,
+            &ctx,
+        );
+        self.apply_effects(None, effects);
+    }
+
+    /// Answer the agents' workspace tools (D252) the MCP listener left: a listing gets what the
+    /// git read needs and runs on the caller's thread, and a create runs as a window's does.
+    fn collect_workspace_asks(&mut self) {
+        while let Ok(ask) = self.workspace_asks.1.try_recv() {
+            match ask {
+                crate::mcp::WorkspaceAsk::List { project, answer } => {
+                    let owner = self.projects.project_of(project);
+                    let _ = answer.send(
+                        self.worktree_context(owner)
+                            .map_err(|error| error.to_string()),
+                    );
+                }
+                crate::mcp::WorkspaceAsk::Create {
+                    project,
+                    spec,
+                    answer,
+                } => {
+                    let owner = self.projects.project_of(project);
+                    if let Some(
+                        kubiq_proto::workspace::WorkspaceBinding::Task(task)
+                        | kubiq_proto::workspace::WorkspaceBinding::Mission(task),
+                    ) = spec.binding
+                    {
+                        let (_, tasks) = self.work.lock().tasks(owner);
+                        if !tasks.iter().any(|t| t.id == task) {
+                            let _ = answer.send(Err(format!("there is no task {task} in this project")));
+                            continue;
+                        }
+                    }
+                    // A bound create waits with the mission launches for the same binding, so the
+                    // tool and a provision make one worktree between them.
+                    let Some(binding) = spec.binding else {
+                        self.workspace_job(
+                            kubiq_proto::bus::HOST_VOICE,
+                            owner,
+                            git::worktree::Op::Create(spec),
+                            git::worktree::Then::Tool(answer),
+                        );
+                        continue;
+                    };
+                    if let Some(bound) = self.bound_workspace(owner, binding) {
+                        let bound = bound.id;
+                        self.answer_tool(owner, bound, answer);
+                        continue;
+                    }
+                    if let Some(waiting) = self.provisioning.get_mut(&(owner, binding)) {
+                        waiting.push(BoundWaiter::Tool(answer));
+                        continue;
+                    }
+                    self.provisioning
+                        .insert((owner, binding), vec![BoundWaiter::Tool(answer)]);
+                    self.workspace_job(
+                        kubiq_proto::bus::HOST_VOICE,
+                        owner,
+                        git::worktree::Op::Create(spec),
+                        git::worktree::Then::Launch(binding),
+                    );
+                }
+            }
+        }
+    }
+
     fn git_forget(&self, client: ClientId, project_id: ProjectId) {
         self.git.submit(git::Job {
             project_id,
@@ -8006,12 +8987,14 @@ impl Coordinator {
         // has open is work nobody asked for. A second open finds it already there, and a level of
         // `none` builds nothing — the watch below still runs, because what a level decides is
         // what is kept and not what is noticed.
-        if self.index_level(project_id).keeps_text() {
+        let level = self.index_level(project_id);
+        if level.keeps_text() {
             self.index.submit(crate::index::Job::Build {
                 project_id,
                 root: root.clone(),
                 home: self.projects.index_dir(project_id),
                 excludes: excludes.clone(),
+                symbols: level.keeps_symbols(),
             });
         }
 
@@ -8068,6 +9051,7 @@ impl Coordinator {
             root: PathBuf::from(&record.path),
             home: self.projects.index_dir(project_id),
             excludes,
+            symbols: level.keeps_symbols(),
         });
     }
 
@@ -8384,6 +9368,97 @@ impl Coordinator {
         });
     }
 
+    /// What a nav request about `project_id` reads: its folder, the application-wide excludes
+    /// merged with its own, and its index and symbol table when it keeps them. `None` for a
+    /// project the catalogue does not hold. The window's requests and the agents' `kubiq-nav`
+    /// calls both resolve it here.
+    fn nav_scope(&self, project_id: ProjectId) -> Option<crate::nav::Scope> {
+        let record = self.projects.record(project_id)?;
+        // From memory: the settings file is not read and parsed per request.
+        let mut excludes = self.settings.host_shared().search_excludes.clone();
+        excludes.extend(record.search_excludes.iter().cloned());
+        Some(crate::nav::Scope {
+            root: PathBuf::from(&record.path),
+            excludes,
+            index: self.index.reader(project_id),
+            table: self.index.symbols(project_id),
+        })
+    }
+
+    /// Drop the nav requests that are over. The worker sets the flag when it finishes, so this
+    /// runs every turn of the run loop and an entry goes away at the next turn after its answer.
+    fn reap_navs(&mut self) {
+        self.active_navs
+            .retain(|_, nav| !nav.cancel.load(Ordering::Relaxed));
+    }
+
+    /// Answer the agents' `kubiq-nav` calls the MCP listener left: each gets its root's
+    /// [`crate::nav::Scope`] and runs the lookup on its own thread.
+    fn collect_code_asks(&mut self) {
+        while let Ok(ask) = self.code_asks.1.try_recv() {
+            let owner = self.projects.project_of(ask.project);
+            let root = self
+                .projects
+                .root_holding(owner, std::path::Path::new(&ask.cwd));
+            let scope = match self.projects.owner_record(root) {
+                None => Err("this agent's project is not in the catalogue".to_string()),
+                Some(record) if record.runs_on.is_some() => Err(
+                    "this project is served by a drone: code navigation reads only local folders"
+                        .to_string(),
+                ),
+                Some(_) => self
+                    .nav_scope(root)
+                    .ok_or_else(|| "this agent's project is not in the catalogue".to_string()),
+            };
+            let _ = ask.answer.send(scope);
+        }
+    }
+
+    /// Hand one nav request to its thread, with the project's index and symbol table when it keeps
+    /// them. The reply goes to the window that asked.
+    fn nav_job(
+        &mut self,
+        client: ClientId,
+        pane_id: PaneId,
+        nav_id: NavId,
+        project_id: ProjectId,
+        request: crate::nav::Request,
+    ) {
+        let symbols = matches!(request, crate::nav::Request::Symbols { .. });
+        // A symbol list is typed into: each keystroke supersedes the list the same window asked
+        // for before, so a queue of stale lists never runs ahead of the one the user is reading.
+        // The worker drops a cancelled job it has not started.
+        self.active_navs.retain(|_, nav| {
+            if symbols && nav.symbols && nav.client == client {
+                nav.cancel.store(true, Ordering::Relaxed);
+            }
+            !nav.cancel.load(Ordering::Relaxed)
+        });
+        let Some(scope) = self.nav_scope(project_id) else {
+            self.host.send(
+                To::Client(client),
+                crate::nav::empty_answer(pane_id, nav_id, &request),
+            );
+            return;
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.active_navs.insert(
+            nav_id,
+            ActiveNav {
+                client,
+                symbols,
+                cancel: cancel.clone(),
+            },
+        );
+        self.nav.submit(scope.job(
+            pane_id,
+            nav_id,
+            cancel,
+            self.host.mailbox(To::Client(client)),
+            request,
+        ));
+    }
+
     // One argument per field of `Message::SpawnWorkspace` plus `client`, the same shape
     // `start_conversation`'s own mirror of its message takes.
     #[allow(clippy::too_many_arguments)]
@@ -8399,6 +9474,15 @@ impl Coordinator {
     ) {
         // A pane runs in a project's folder, so everything about that folder is settled before a
         // pseudo-terminal exists. A spawn that fails here leaves nothing on screen to close.
+        if self.removing.contains(&project_id) {
+            self.refuse_spawn(
+                client,
+                project_id,
+                "this workspace is being removed".to_string(),
+                false,
+            );
+            return;
+        }
         let cwd = match self.resolve_cwd(client, project_id, rel_path.as_deref()) {
             Some(cwd) => cwd,
             None => return,
@@ -8421,10 +9505,11 @@ impl Coordinator {
             mode: picks.mode,
             definition: picks.definition,
             // A terminal pane runs in a project's folder, so a definition scoped to that project
-            // resolves here exactly as it does for a conversation.
-            project: Some(project_id),
+            // resolves here exactly as it does for a conversation. A linked workspace's pane
+            // reads its project's definitions, and its grants resolve against its own folder.
+            project: Some(self.projects.project_of(project_id)),
             project_root: self.project_root(project_id),
-            local_agents: self.local_agents(project_id),
+            local_agents: self.local_agents(self.projects.project_of(project_id)),
             mcps: picks.mcps,
             skills: picks.skills,
             extra_rw: rw_paths(picks.grants),
@@ -8459,7 +9544,7 @@ impl Coordinator {
         if let Some(composed) = &composed {
             self.report_run_problems(client, &agent_type, &composed.problems);
             if !composed.untrusted.is_empty() {
-                self.send_untrusted(client, project_id);
+                self.send_untrusted(client, self.projects.project_of(project_id));
             }
         }
 
@@ -8473,7 +9558,10 @@ impl Coordinator {
                 .agents
                 .command_of(&agent_type)
                 .unwrap_or_else(|| agent_type.clone());
-            unique_name(&base, &self.taken_names(project_id))
+            unique_name(
+                &base,
+                &self.taken_names(self.projects.project_of(project_id)),
+            )
         });
         if let (Some(composed), Some(handle)) = (&composed, &handle) {
             let project = self.project_facts(project_id);
@@ -8493,6 +9581,7 @@ impl Coordinator {
                 mission: None,
                 // Nor is it ever bound to a remote: only a conversation is (`D226`).
                 remote: None,
+                may_create_workspace: false,
             });
         }
 
@@ -11480,5 +12569,187 @@ mod tests {
             )),
             "only the dialog that was drawn is worth a message: {messages:?}"
         );
+    }
+
+    // ── bound workspaces (D252) ──────────────────────────────────────
+
+    /// A project on a git repository with one commit on `main`, and one task in it.
+    fn project_with_a_task(
+        coordinator: &mut Coordinator,
+        client: &kubiq_proto::bus::Client,
+    ) -> (ProjectId, kubiq_proto::ids::TaskId) {
+        let dir = tempfile::TempDir::new().unwrap().keep();
+        let main = dir.join("proj");
+        std::fs::create_dir(&main).unwrap();
+        let repo = git2::Repository::init(&main).unwrap();
+        repo.set_head("refs/heads/main").unwrap();
+        std::fs::write(main.join("a.txt"), "a").unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(std::path::Path::new("a.txt")).unwrap();
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let sig = git2::Signature::now("t", "t@example.com").unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "first", &tree, &[])
+            .unwrap();
+        let replies = coordinator.projects.add(
+            &main.to_string_lossy(),
+            None,
+            None,
+            None,
+            false,
+            Default::default(),
+        );
+        let project_id = replies
+            .iter()
+            .find_map(|reply| match reply.message() {
+                Message::ProjectAdded { project } => Some(project.record.id),
+                _ => None,
+            })
+            .expect("the project was added");
+        coordinator.dispatch(
+            client.id(),
+            Message::CreateTask {
+                project_id,
+                title: "bound".to_string(),
+                session: None,
+            },
+        );
+        let (_, tasks) = coordinator.work.lock().tasks(project_id);
+        (project_id, tasks[0].id)
+    }
+
+    /// Wait for the git thread's outcomes and apply them.
+    fn settle_workspaces(coordinator: &mut Coordinator) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while coordinator.workspace_done.1.is_empty() {
+            assert!(Instant::now() < deadline, "no workspace outcome in time");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        coordinator.collect_workspaces();
+    }
+
+    fn a_provision(
+        client: ClientId,
+        project: ProjectId,
+        binding: kubiq_proto::workspace::WorkspaceBinding,
+    ) -> crate::mission::Provision {
+        crate::mission::Provision {
+            client,
+            project,
+            mission: kubiq_proto::ids::TaskId::generate(),
+            id: kubiq_proto::ids::SpawnId::generate(),
+            binding,
+            branch: "kubiq/bound".to_string(),
+            launch: Message::Ping { nonce: 7 },
+        }
+    }
+
+    #[test]
+    fn a_bound_tool_create_waits_for_the_provision_of_the_same_task() {
+        let (mut coordinator, client) = test_coordinator();
+        let (project, task) = project_with_a_task(&mut coordinator, &client);
+        let binding = kubiq_proto::workspace::WorkspaceBinding::Task(task);
+
+        // The mission asks first. Its launch is not pending in the missions state.
+        coordinator.provision(a_provision(client.id(), project, binding));
+        let (answer, answered) = flume::unbounded();
+        coordinator
+            .workspace_asks
+            .0
+            .send(crate::mcp::WorkspaceAsk::Create {
+                project,
+                spec: kubiq_proto::workspace::NewWorkspace {
+                    branch: kubiq_proto::workspace::BranchSpec::New {
+                        name: "feat/tool".to_string(),
+                        base: None,
+                    },
+                    binding: Some(binding),
+                },
+                answer,
+            })
+            .unwrap();
+        coordinator.collect_workspace_asks();
+        assert_eq!(
+            coordinator.provisioning[&(project, binding)].len(),
+            2,
+            "the tool waits with the launch"
+        );
+
+        settle_workspaces(&mut coordinator);
+        let record = answered.try_recv().unwrap().expect("the tool gets the record");
+        assert_eq!(record.binding, Some(binding));
+        assert_eq!(record.branch.as_deref(), Some("kubiq/bound"));
+        let workspaces = &coordinator.projects.record(project).unwrap().workspaces;
+        assert_eq!(workspaces.len(), 1, "one worktree between them");
+        assert!(coordinator.provisioning.is_empty());
+        // The launch was abandoned before the workspace was ready: it is not sent.
+        assert!(
+            !drain_all(&client)
+                .iter()
+                .any(|m| matches!(m, Message::Ping { nonce: 7 })),
+            "a launch no longer pending is dropped"
+        );
+    }
+
+    #[test]
+    fn a_gone_windows_launches_stop_waiting_for_their_workspace() {
+        let (mut coordinator, client) = test_coordinator();
+        let owner = ProjectId::generate();
+        let binding =
+            kubiq_proto::workspace::WorkspaceBinding::Task(kubiq_proto::ids::TaskId::generate());
+        let other = kubiq_proto::bus::HOST_VOICE;
+        coordinator.provisioning.insert(
+            (owner, binding),
+            vec![
+                BoundWaiter::Launch(Box::new(a_provision(client.id(), owner, binding))),
+                BoundWaiter::Launch(Box::new(a_provision(other, owner, binding))),
+            ],
+        );
+        coordinator.client_gone(client.id());
+        let left = &coordinator.provisioning[&(owner, binding)];
+        assert_eq!(left.len(), 1);
+        assert!(matches!(&left[0], BoundWaiter::Launch(p) if p.client == other));
+    }
+
+    #[test]
+    fn a_bound_workspace_being_removed_or_without_its_folder_is_not_answered() {
+        let (mut coordinator, client) = test_coordinator();
+        let (project, task) = project_with_a_task(&mut coordinator, &client);
+        let binding = kubiq_proto::workspace::WorkspaceBinding::Task(task);
+        coordinator.workspace_job(
+            client.id(),
+            project,
+            git::worktree::Op::Create(kubiq_proto::workspace::NewWorkspace {
+                branch: kubiq_proto::workspace::BranchSpec::New {
+                    name: "feat/bound".to_string(),
+                    base: None,
+                },
+                binding: Some(binding),
+            }),
+            git::worktree::Then::Answer,
+        );
+        settle_workspaces(&mut coordinator);
+        let record = coordinator
+            .bound_workspace(project, binding)
+            .cloned()
+            .expect("the bound workspace is answered");
+
+        coordinator.removing.insert(record.id);
+        assert!(coordinator.bound_workspace(project, binding).is_none());
+        coordinator.removing.remove(&record.id);
+
+        std::fs::remove_dir_all(&record.path).unwrap();
+        assert!(coordinator.bound_workspace(project, binding).is_none());
+
+        // A provision now makes a fresh one. The old worktree still holds the branch.
+        let mut provision = a_provision(client.id(), project, binding);
+        provision.branch = "feat/bound".to_string();
+        coordinator.provision(provision);
+        settle_workspaces(&mut coordinator);
+        let fresh = coordinator
+            .bound_workspace(project, binding)
+            .expect("a fresh workspace is bound");
+        assert_ne!(fresh.id, record.id);
+        assert_eq!(fresh.branch.as_deref(), Some("feat/bound-2"));
     }
 }

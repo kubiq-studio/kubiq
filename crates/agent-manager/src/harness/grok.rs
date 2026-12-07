@@ -755,6 +755,7 @@ mod tests {
             env: BTreeMap::new(),
             url: None,
             headers: BTreeMap::new(),
+            oauth: None,
         }));
         spec.mcps.push(McpRef::Inline(McpServer {
             id: "docs".to_string(),
@@ -764,6 +765,7 @@ mod tests {
             env: BTreeMap::new(),
             url: Some("https://example.com/mcp/".to_string()),
             headers: BTreeMap::new(),
+            oauth: None,
         }));
 
         let grok = Grok::new();
@@ -953,6 +955,7 @@ mod tests {
             env: BTreeMap::new(),
             url: None,
             headers: BTreeMap::new(),
+            oauth: None,
         }));
         spec.mcp_as_skill.push(McpAsSkill {
             id: "postgres".to_string(),
@@ -994,6 +997,7 @@ mod tests {
             env: BTreeMap::new(),
             url: None,
             headers: BTreeMap::new(),
+            oauth: None,
         })
     }
 

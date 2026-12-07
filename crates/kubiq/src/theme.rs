@@ -2102,6 +2102,22 @@ pub fn agent_edit_flash() -> Rgba {
     fade(agent_controlled(), 0.28)
 }
 
+/// The fill behind each reference to the name at the caret in a code buffer, and behind the name
+/// under a resting pointer: the reader sees that the name can be navigated. Derived from the body
+/// text in every palette, so it is a neutral shade under the syntax colours and never reads as the
+/// selection or a search match.
+pub fn symbol_highlight() -> Rgba {
+    fade(text(), SYMBOL_HIGHLIGHT_ALPHA)
+}
+
+/// The same fill behind the name's definitions, one step stronger than [`symbol_highlight`].
+pub fn symbol_highlight_def() -> Rgba {
+    fade(text(), SYMBOL_HIGHLIGHT_DEF_ALPHA)
+}
+
+const SYMBOL_HIGHLIGHT_ALPHA: f32 = 0.10;
+const SYMBOL_HIGHLIGHT_DEF_ALPHA: f32 = 0.18;
+
 /// The plan node that cost the most.
 pub fn db_plan_hot() -> Rgba {
     Theme::current().palette.status.db_plan_hot

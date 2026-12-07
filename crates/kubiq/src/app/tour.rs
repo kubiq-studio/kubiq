@@ -183,6 +183,7 @@ fn reset(s: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) {
     s.close_all_projects(cx);
     for kind in [
         PanelKind::Search,
+        PanelKind::References,
         PanelKind::Logs,
         PanelKind::Help,
         PanelKind::Outline,

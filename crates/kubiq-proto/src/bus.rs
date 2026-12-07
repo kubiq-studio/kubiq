@@ -124,7 +124,7 @@ pub fn hub() -> (Hub, HostEnd) {
 ///
 /// It is never in the routing table, so an answer addressed to it goes nowhere — which is the
 /// point: what a voice says is either a broadcast or nothing anybody is waiting for.
-const HOST_VOICE: ClientId = ClientId(u64::MAX);
+pub const HOST_VOICE: ClientId = ClientId(u64::MAX);
 
 /// A way for host-side code on a thread of its own to *say* something to the host, rather than to
 /// answer a window.

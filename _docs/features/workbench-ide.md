@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The rail's IDE mode — the project's file explorer and its right-click menu, the editor tabs each open file is a panel of, the viewer that draws one by kind, Markdown reading width and its minimap, diagrams and Excalidraw scenes, the image editor over any picture, and how a file is saved.
 read_when: you are changing the explorer tree, the editor tabs, what a file panel draws, which viewer draws it, how a diagram is rendered or cached, capturing the window, editing a picture, or saving a file
-updated: 2026-12-03
+updated: 2026-12-07
 verified: 2026-12-03
 code_anchors: [crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/app/explorer.rs, crates/kubiq/src/state/explorer/mod.rs, crates/kubiq/src/state/explorer/tree.rs, crates/kubiq/src/state/explorer/rows.rs, crates/kubiq/src/state/explorer/menu.rs, crates/kubiq/tests/explorer.rs, crates/kubiq/tests/files_changed.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/editor.rs, crates/kubiq/src/state/editor.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/app/mark.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/markdown.rs, crates/kubiq/src/ui/mdview/view.rs, crates/kubiq/src/ui/mdview/search.rs, crates/kubiq/src/ui/mdview/minimap.rs, crates/kubiq/src/ui/mdview/outline.rs, crates/kubiq/src/ui/mdview/blockedit.rs, crates/kubiq/src/ui/mdview/blocks.rs, crates/kubiq/src/ui/mdview/prose.rs, crates/kubiq/src/ui/mdview/selection.rs, crates/kubiq/src/ui/mdview/zoom.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/viewer/diagram.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/src/ui/viewer/viewport.rs, crates/kubiq/src/ui/viewer/image.rs, crates/kubiq/src/ui/viewer/image_edit.rs, crates/kubiq/src/ui/viewer/web.rs, crates/kubiq/src/app/capture.rs, crates/kubiq/src/app/tour.rs, crates/kubiq/src/app/feedback.rs, crates/kubiq/src/state/feedback.rs, crates/kubiq/src/ui/feedback.rs, crates/kubiq/src/app/image_edit.rs, crates/kubiq/src/state/image_edit.rs, crates/kubiq/tests/image_gestures.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/state/diagrams.rs, crates/kubiq/src/state/viewport.rs, crates/kubiq/src/state/scene.rs, crates/kubiq-draw/src/model.rs, crates/kubiq-draw/src/excalidraw.rs, crates/kubiq-draw/src/drawio.rs, crates/kubiq/tests/diagrams.rs, crates/kubiq/tests/viewport.rs, crates/kubiq/tests/scene.rs, crates/kubiq/tests/viewer_kind.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/state/web_panel.rs, crates/kubiq/src/ext/viewer.rs, crates/kubiq/tests/viewer_container.rs]
 depends_on: [feat-workbench, tech-ui]
@@ -923,7 +923,8 @@ it, the `Diff` the host computed, `Binary`, or a `Failed` read. Dirtiness is tha
 the host's bytes, cached off the buffer's own change event rather than recomputed per frame.
 `FileLanguage::of()` picks a highlighter from the path's file name or extension (`Justfile`, `.env`, `Dockerfile`
 and the like by name), and where no grammar is bundled borrows a close one — JSON Lines as JSON, XML
-as HTML, INI as TOML, a Justfile as Make, a Dockerfile and `.env` as shell. Anything it does not
+as HTML, INI as TOML, a Justfile as Make, a Dockerfile and `.env` as shell. PHP (`.php`, `.phtml`)
+highlights through gpui-component's `tree-sitter-php` feature. Anything it does not
 recognise opens as plain text, which is the general case rather than a fallback. `Subject` is what a
 tab is looking at — the file, or a comparison made from it — and `tab_key()` and `from_tab_key()`
 are what keep those two tabs rather than one: the key is the path for the file itself and the path
@@ -1112,7 +1113,7 @@ open. `install_key_bindings()` binds `⌘S`, `cmd-w`/`ctrl-w` (`close_active_edi
 equivalent of the active tab's ×, which closes a displayed database tab first), `cmd-=` and `cmd-shift-=` (zoom in), `cmd--` (zoom out),
 `ctrl--`, `ctrl-shift--`, `cmd-alt-k` and `cmd-k` for navigation, and `cmd-shift-o` (`OpenOutline` →
 `AppState::open_outline`/`reveal_outline`, bound in both `Workbench` and `Input` contexts, beside
-`OpenSearch` on `cmd-shift-f`), and `cmd-alt-y`/`cmd-alt-n` (`AllowPermission`/`RejectPermission` →
+`OpenSearch` on `cmd-shift-f`, and `cmd-t` for `GoToSymbol` in both contexts), and `cmd-alt-y`/`cmd-alt-n` (`AllowPermission`/`RejectPermission` →
 `AppState::allow_permission`/`reject_permission`, in both contexts for the same reason: a permission
 prompt blocks the turn and the chat composer holds the keyboard while it is up), and `cmd-v`/`ctrl-v`
 (`PasteClipboardImage` → the clipboard's image as an untitled picture, in `Workbench` only so a
@@ -1120,9 +1121,211 @@ field's own paste wins the tie — and a focused terminal wins it too, since `gp
 both paste chords in its own deeper `Terminal` context and the image goes to the harness instead),
 and `cmd-1`..`cmd-9`/`ctrl-1`..`ctrl-9` (`ProjectSlot1..9`/`RailSlot1..9` →
 `AppState::activate_project_slot`/`activate_rail_mode_slot`, eighteen actions and bindings for the
-digit shortcuts) in the `Workbench` key context, then the file picker's, the navigator's and
-the explorer's keys — each bound for the surface and for the field inside it, after the component
+digit shortcuts) in the `Workbench` key context, then the file picker's, the navigator's,
+the explorer's and the code buffer's (`f12`, `shift-f12` and the navigation popover's) keys — each bound for the surface and for the field inside it, after the component
 library's own so they win — and the binary calls it beside its own quit binding.
+
+**The outline is symbols from the open buffer, and it nests.** `kubiq_code::extract(text, ext)`
+(`crates/kubiq-code/src/lib.rs`, a leaf with no GPUI) parses the text with the grammar for the
+extension and runs that grammar's tags query. Each `Def` carries its name `line`, the
+`start_line` and `end_line` of the whole definition, a `parent` index and a `depth`. The nesting
+comes from the byte range of the `@definition.*` node: the parent is the innermost definition whose
+range strictly contains the child's. One name node gives one row, so two definitions with one name
+on one line are two rows. A name that runs over several lines is joined into one line.
+`enclosing(defs, line)` is exact by range — the deepest definition whose `start_line..=end_line`
+contains the line. It reads every definition, because byte order is not line order (C's `typedef
+struct Foo { … } Foo_t;` names `Foo_t` after `Foo`). `enclosing_index` gives the same answer as an
+index. A line in no definition falls back to the last definition that starts above it.
+`symbol_at(text, ext, byte)` returns the identifier under a byte offset. A buffer past 512 KiB gives
+no symbols, and `symbol_at` and `resolve_local` answer nothing for it. Each tags and locals query is
+compiled once for the life of the process. Bash and PHP have an outline too. `tree-sitter-bash`
+ships no tags query, so `crates/kubiq-code/queries/bash/tags.scm` names its functions. Markdown
+headings nest by level: `queries/markdown/tags.scm` captures the grammar's `section` around an ATX
+heading, so an `h2` is a child of the `h1` before it and a heading ends where its section ends. A
+setext heading opens no section and covers its own lines only. The panel
+(`ui/outline.rs`) draws a nested tree. `tree_rows(defs, filter, by_name, folded)` is the pure
+function that computes the rows. A node with children has a fold chevron. Fold state is kept in
+`AppState::outline_folded`, keyed by name and line. It is emptied when the outline changes to
+another tab. The filter bar holds a case-insensitive name filter. A match keeps its ancestors, and
+folds are ignored while a filter is set. Two toggles sit in the filter bar. `F` is "Follow cursor",
+on by default: it lights the row of `enclosing_index(defs, caret_line)` and scrolls it to the
+centre when the caret moves to another definition. When a fold hides that row, the nearest ancestor
+on screen is lit. A row is keyed by its definition's index, not its line. `Az` sorts siblings by name
+and keeps the nesting. Both toggles live in memory only. A click on a row still goes to its line.
+
+**A name resolves inside its file.** `kubiq_code::resolve_local(text, ext, byte)` takes the
+identifier under the offset and returns a `Local`: the byte ranges of its definitions, and every
+`Occurrence` of it with a `Role` of `Definition` or `Reference`. The grammar's locals query answers
+first. Its `@local.scope` captures nest, and the definition in the innermost scope that holds the
+offset wins, so a shadowing definition hides the outer one. A definition of a function, method,
+type or class that opens its own scope belongs to the scope outside it. In Python, the names a
+class body defines are not visible inside the functions nested in it. A member, a field or a keyword
+argument is never a local: `p.width`, `W { width: 0 }`, `this.width`, `$this->width` and
+`f(width=1)` do not bind to a local `width` and are not its occurrences. The shorthand `W { width }`
+is a reference to the local. In Bash, a command's argument is not a name, so `echo qq` does not
+mention the function `qq`. When the locals query has no binding for the name, the tags query
+answers: the file's definitions with that exact name, with no cap on their number, and every
+identifier node with that name. A comment or a string never counts. Locals queries exist for
+Rust, Python, JavaScript, TypeScript (and TSX), Go, Java, C#, Bash and PHP. JavaScript and
+TypeScript use the ones their grammar crates export. The others are vendored from nvim-treesitter
+under `crates/kubiq-code/queries/<lang>/locals.scm`. `queries/NOTICE` names the source commit and the
+Apache-2.0 licence, and each file lists its changes.
+
+**Navigation inside a file.** A buffer whose extension `ui::code_nav::navigable` accepts gets a
+`DefinitionProvider` and a `show_document` hook (`app/editor.rs`, next to the completion provider).
+`navigable` accepts an extension with a `kubiq_code` grammar, except Markdown. A text, JSON or
+Markdown buffer gets neither, and no wrapper. The provider is `ui::editor::LocalDefinitions`. It
+calls `resolve_local` on the buffer's text, unsaved edits included, and `Local::jump(offset)` chooses
+the answer. One definition gives one location in the same buffer, and the component moves the caret
+there and selects the name. Several definitions give one location with the URI
+`kubiq:nav/definitions`. A caret already on a definition gives `kubiq:nav/occurrences`. The selection
+of a `kubiq:nav/…` location is the word itself. No match gives no location, so the word gets no
+underline. The component takes the first location only, so the answer is always one location or
+none. `AppState::code_nav_show_document` (`app/code_nav.rs`) catches a `kubiq:nav/…` URI and opens a
+popover instead of a jump. The hook holds its buffer, not a tab key, and finds the tab when it runs,
+so a renamed tab still gets its popover. The popover resolves the word again from the buffer, so no
+candidate list is kept between the two calls. The gestures and keys:
+
+| Gesture | Result |
+|---|---|
+| The caret on a name | Marks every occurrence of the name: `symbol_highlight` behind each reference, `symbol_highlight_def` behind each definition |
+| Hover, no modifier | Marks the name under the pointer with `symbol_highlight`, that word only |
+| `secondary` + hover | Underlines a word that has a definition in the file (the component's own), and any other identifier, which another file may define |
+| `secondary` + click, `F12`, `cmd-alt-b` (`ctrl-alt-b` off macOS) | Go to definition. Several definitions: a popover of them. On the definition: the occurrences popover. A name the file does not define: asked of the project |
+| `secondary` + `shift` + click | The occurrences popover for the word under the pointer, across the project when the file does not define it. On no such word: the selection extends, as with `shift` + click |
+| `F4`, `shift-F4` | The next or previous hit of the References panel, from the editor or the panel. See the panel below |
+| `shift-F12` | The occurrences popover for the word at the caret. A caret off screen hangs it at the buffer's top left |
+| `up`, `down`, `enter`, a click | Move in the popover and go to a row. A row in the same buffer selects its range; a row elsewhere goes through `AppState::navigate` |
+| `alt-enter`, the footer row | A project occurrences popover: show all of them in the References panel |
+| `escape`, a click outside | Close the popover. A popover with no row to pick binds no key: any key or click closes it and goes on to the buffer |
+| `cmd-t` | Go to symbol in project: the navigator, on `#` |
+
+**A pointer and a caret read an offset differently.** The component asks the provider with the
+pointer's offset while `secondary` is held. Its click jumps only when the click offset is inside the
+underlined range, end excluded. So the provider answers a pointer only on a character of the name,
+and the underline and the click agree. The component asks with the caret, and without `secondary`,
+for `F12` and the context menu. Then a caret just after a name counts as on it. The provider reads
+`window.modifiers()` to tell the two apart.
+
+**The provider parses once for each name.** The component asks it on every pointer move. It answers
+nothing, before any copy of the text, for a buffer past `kubiq_code::MAX_BYTES` and for an offset
+that is not on a name character. It keeps one answer for the pointer and one for the caret, so
+neither evicts the other. An answer holds the text version and the run of name characters it was made
+for. The version is a revision and the text length, never the text. `SymbolMarks` bumps the revision
+when a hash of the text changes, so an edit and a same-length reload both count. A move inside the
+same run, with the same version, uses that answer again.
+
+**A name that can be navigated is marked before it is clicked.** `ui::editor::SymbolMarks::install`
+gives a navigable buffer the definition provider and two of the component's range decoration
+collections, filled under the selection and the text. The marks follow edits by themselves. The
+caret marks follow `observe_self` on the buffer. A blink notifies the buffer too, so the marks ask
+again only when the caret or the text version changed. They wait 100 ms after the caret stops, then
+parse off the window thread, unless the provider's last answer holds for the name. A caret off any
+name clears them. The pointer mark comes from a `HoverProvider`. The component calls it after its
+own 150 ms hover delay, with the pointer's offset, and only without `secondary`. The provider
+answers no hover, so no popover opens. A rest on a new name parses off the window thread, like the
+caret. The mark is set when the parse returns, and a new rest or the pointer leaving drops the
+pending parse. The mark is set through `App::defer`, because the component asks from inside its own
+update of the buffer. The component tells no provider that the pointer
+left the buffer, so the wrapper's `on_hover` clears the mark then. Both marks use the provider's
+last answer and its `MAX_BYTES` guard. The colours are `theme::symbol_highlight` and
+`theme::symbol_highlight_def`, the body text at two fixed alphas, so every palette has them. A mark
+keeps the colour it was set with. So the observer compares the colour on each notify of the buffer,
+and after a palette switch sets both marks again in the new palette. A buffer that does not notify
+after the switch, such as one with no focus and no edit, keeps the old colour until it does. No hint text says which modifier does what: a popover on each resting
+pointer would cover the code the reader is looking at.
+
+The component's click handler reads `secondary` and ignores `shift`, so it would also jump on
+`secondary`+`shift`+click. `ui::code_nav::wrap` puts a capture-phase mouse-down handler on the
+buffer's wrapper (`ui/viewer/mod.rs`, for the editor and for a contributed viewer's buffer). It
+ignores a click with `alt`, which is the component's multi-cursor modifier. It maps the pointer to a
+byte offset, opens the popover, and stops the event only when the popover opened. A click that
+opened nothing goes on to the buffer. The component maps a pointer in private code, and its public
+`character_index_for_point` is an input method helper that ignores the line offsets and the scroll.
+So `offset_at` in `app/code_nav.rs` asks `range_to_bounds` where each caret position of the lines on
+screen is painted. That answer holds the scroll, the gutter, soft wrap and folds. Only the line
+under the pointer is walked character by character. The component ships `GoToDefinition` but binds
+no key, so `F12`, `cmd-alt-b` and `ctrl-alt-b` are bound for `CodeBuffer > Input`. `shift-F12` is bound for the same context.
+
+The popover is `kit::popover_at`, hung below the word, no wider than the buffer, with up to 20 rows:
+the line number, a marker for a definition (its kind's sigil, or `def`), and the line with the name
+marked. Its title says the count. `kubiq_code::nav_lines` builds the rows and `AppState::code_nav`
+holds them, with the project, the tab key, the word's range and the buffer's scroll offset.
+`AppState::code_nav_live` draws the popover only for the same project, tab and scroll, and the
+anchor is computed on each frame from the word's range. The popover's keys are bound for
+`CodeNav > Input`, and the wrapper adds `CodeNav` to its key context only while the popover is live,
+so a stale popover binds no key. An edit in the project, a close of its tab, a switch to another tab
+and a switch to another project clear it. A `secondary`+`shift`+click or a `shift-F12` that finds no
+name also clears it. Every jump is a new entry in the window's history (`History::jump`), so `ctrl--`
+returns to the spot before the jump. `settle_nav` alone keeps one entry per file and would fold the
+jump into it.
+
+**Navigation across the project (`D258`).** When `resolve_local` has no binding for a name,
+`LocalDefinitions` asks `kubiq_code::symbol_at` whether the offset is on an identifier node. A
+keyword, a comment, a string and punctuation are not. For an identifier it answers one location
+with the URI `kubiq:nav/project` over the word, so the component underlines it. The host is not
+asked on a pointer move. It is asked at the gesture: `code_nav_show_document` catches the URI and
+`AppState::find_definition_in_project` sends `FindDefinition` with a `NavId` the window mints
+(the nav family, [transport contract](../tech/transport-contract.md)). The request carries hints
+read from the text around the name (`hints` in `app/code_nav.rs`): a name before `(` or `!` is a
+`Call`; a capitalised name, or one after a single `:` or a return type's `->`, is a `Type`. The
+qualifier is the name before `::`, or a capitalised name before `.` or `->`. For `self`, `this`,
+`Self` or `$this`, the receiver is the type the gesture is inside of: the innermost class,
+interface or type, or the container of the method around it (a Rust `impl` block's type). The
+container is read from `kubiq_code::symbols`, matched to the definition by name and line, and only
+when a method or function needs it. The
+answer, `DefinitionsFound`, lands in `AppState::receive_nav`. One candidate is a jump to
+`path:line` through `AppState::navigate`, which records it; an open file of the window's project
+also gets the name selected at its column. Several candidates open the popover with a row each: the
+kind's sigil, the name, the container, and `path:line`. None opens the same popover with only its
+title, `No definition of … found`, which the next click or key takes away. A pending request is held
+in `AppState::nav_pending`, and a reply for any other `NavId` is dropped. The hooks that close the
+popover (a tab switch or close, an edit, a project switch) also send `CancelNav` for a pending
+request, and so do `AppState::navigate`, an outline jump and a jump inside the buffer. An answer
+that arrives when the tab is no longer the active one, the caret moved, or the text at the name no
+longer reads the name is dropped.
+
+`secondary`+`shift`+click and `shift-F12` on such a name send `FindReferences` without text
+matches, and the popover opens at once with `searching…` in its title. `ReferencesBatch` replies
+extend it as they arrive. The popover groups the hits by file under a path row, draws the first 20,
+and keeps all of them. Its footer row, `Show all in References` (`alt-enter`), hands the list and
+the running request to the References panel, so the stream goes on there. A new gesture, a closed
+popover and a stale popover send `CancelNav` for a request still running.
+
+**The References panel** (`PanelKind::References`, `kubiq.references`, bottom dock,
+`ui/references.rs`) lists every occurrence of one name. Its state is `AppState::references`
+(`state/references.rs`): one query at a time, so a new one replaces the view and cancels the old
+one while it runs. The query belongs to one project. When the window shows another project, or the
+project closes, the query is cleared and cancelled while it runs. `ProjectHits` groups the hits by
+file as each batch arrives and keeps the counts for each role and each file, so a frame reads the
+groups and never groups again. The header names the symbol and holds three filters, each with its count:
+Definitions, References and Text matches. Text matches are off by default. Turning them on for a
+query that did not ask for them asks again with `text_matches`. The body groups the hits by file:
+a path row with its count, then a row for each hit with the line number, a role marker (`def`,
+`txt`, or none for a reference) and the line with the name marked. A definition's mark is
+`symbol_highlight_def`, any other `accent_soft`. The rows are drawn as the search panel draws a
+hit (`ui::search::nav_hit_line` over `hit_line`), and like it the panel stops at
+`SHOWN_HITS`. A click on a row or a path goes there. A path filter field under the header hides the files whose
+path does not contain its text (case-insensitive substring, `ReferencesState::path_filter`). The
+role counts in the header and the status line count what the role and path filters leave.
+`F4` and `shift-F4` (bound at `Workbench`) step through the visible hits in the order drawn, with
+wrap-around, through `AppState::step_references`. A step opens the file through `goto_nav_place`,
+which records the jump, marks the row with `selected` and scrolls it into view once. They do
+nothing while the panel holds no hit. The Search panel binds no `F4`, so there is no tie to break.
+The status line counts what is shown, and says
+`searching…` until `ReferencesFinished` and `truncated` when the host stopped at its ceiling. The
+panel opens from the popover footer, from the outline's right-click **Find occurrences**, and from
+the `OpenReferences` action. The outline offers **Find occurrences** only for a code file
+(`ui::code_nav::navigable`), not for Markdown headings.
+
+**Go to symbol in project.** `cmd-t` (`GoToSymbol`, in `Workbench` and `Input`) puts `#` in the
+titlebar field and opens the navigator. A query that starts with `#` lists only the project's
+symbols. When the text after `#` stays unchanged for 120 ms, `ProjectSymbols` goes out with it,
+and `SymbolsListed` replaces the list (`AppState::symbols`). A query already answered, or in flight,
+is not sent again. A new request stops one still running for an older query, and closing the
+navigator stops it too (`CancelNav`). A row is the kind's sigil, the name, the container, and
+`path:line`. Enter or a click goes to that line through `AppState::navigate`. Only the answer to the
+query typed now is shown: while the next answer is on its way, the list has no symbol rows.
 
 ## Failure
 

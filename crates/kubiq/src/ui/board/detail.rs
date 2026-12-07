@@ -20,6 +20,7 @@ use gpui_component::text::TextView;
 use gpui_component::{Icon, IconName, Sizable as _, Size};
 
 use kubiq_proto::work::{CommentAuthor, Level, Status, StepState, TaskRecord};
+use kubiq_proto::workspace::WorkspaceBinding;
 
 use crate::app::AppState;
 use crate::state::board::Field;
@@ -147,10 +148,10 @@ fn body(
     let done = task.done();
     let total = task.steps.len();
 
-    let worktree = task
-        .session
-        .and_then(|id| work.session(id))
-        .is_some_and(|session| session.worktree);
+    let bound = app
+        .project(cx)
+        .and_then(|root| app.bound_branch(root, WorkspaceBinding::Task(task.id), cx))
+        .map(|(_, branch)| branch);
 
     // Which facts a task has nothing to say about, and whether the panel is saying so. The eye in
     // the bar is one answer for the whole window (T-255); a fact with a value is never subject to
@@ -474,13 +475,22 @@ fn body(
                         .flex()
                         .items_center()
                         .gap_1p5()
-                        // Which session is a picker; whether that session is a worktree is a fact
-                        // about it, and stays one — reported beside the control rather than
-                        // offered as a choice.
+                        // Which session is a picker. The workspace bound to the task is a fact
+                        // about it, reported beside the control as its branch (D252).
                         .child(form::session(app, task, cx))
-                        .children(worktree.then(|| {
-                            mono("(worktree)", theme::text_faint())
-                                .text_size(theme::font(Family::Chrome, Role::Meta))
+                        .children(bound.map(|branch| {
+                            div()
+                                .flex()
+                                .min_w(px(0.))
+                                .items_center()
+                                .gap_1()
+                                .child(crate::ui::workspace::branch_mark(theme::text_faint()))
+                                .child(
+                                    mono(branch, theme::text_faint())
+                                        .text_size(theme::font(Family::Chrome, Role::Meta))
+                                        .min_w(px(0.))
+                                        .truncate(),
+                                )
                         })),
                 )
                 .into_any_element()
@@ -827,7 +837,111 @@ fn footer(app: &AppState, task: &TaskRecord, cx: &mut Context<AppState>) -> impl
                     cx.listener(move |this, _, _, cx| this.open_task_chat(agent, cx)),
                 ))
         }))
+        .children(workspace_line(app, task, cx))
         .child(footer_actions(app, task, actions, cx))
+}
+
+/// The footer's workspace line (D252, by hand): **Open workspace** with the bound workspace's
+/// branch, or **Create workspace**. A task in review with a bound workspace shows the hand-off
+/// row instead of the branch (§3). A Create on its way says so, and the host's refusal is shown in
+/// place.
+fn workspace_line(
+    app: &AppState,
+    task: &TaskRecord,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
+    let root = app.project(cx)?;
+    let task_id = task.id;
+    let binding = WorkspaceBinding::Task(task_id);
+    if let Some((_, branch)) = app.bound_branch(root, binding, cx) {
+        let open = ghost_button(
+            "board-open-workspace",
+            Some(IconName::ExternalLink),
+            "Open workspace",
+            cx.listener(move |this, _, _, cx| this.open_bound_workspace(binding, cx)),
+        );
+        let handoff = (task.status == Status::InReview)
+            .then(|| app.bound_workspace_row(root, binding, cx))
+            .flatten();
+        return Some(match handoff {
+            Some(row) => div()
+                .flex()
+                .flex_col()
+                .child(crate::ui::workspace::handoff(
+                    "board-task",
+                    &row,
+                    app.workspace_pr_url(&row, cx),
+                    true,
+                    cx,
+                ))
+                .child(div().px_3().pt_1().flex().child(open))
+                .into_any_element(),
+            None => div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .pt_2()
+                .child(crate::ui::workspace::branch_mark(theme::accent()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .truncate()
+                        .child(mono(branch, theme::text())),
+                )
+                .child(open)
+                .into_any_element(),
+        });
+    }
+    let offered = !app.board_is_named(cx)
+        && task.level != Some(Level::Mission)
+        && !matches!(task.status, Status::Done | Status::Abandoned)
+        && app.workspaces_available(root, cx);
+    if !offered {
+        return None;
+    }
+    let pending = app
+        .task_workspace
+        .as_ref()
+        .filter(|(id, _, _)| *id == task_id)
+        .map(|(_, _, refusal)| refusal.clone());
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_3()
+            .pt_2()
+            .child(
+                div().flex().items_center().gap_2().child(match &pending {
+                    Some(None) => crate::ui::kit::loading(
+                        "board-workspace-creating",
+                        Some("Creating workspace\u{2026}"),
+                    )
+                    .into_any_element(),
+                    _ => ghost_button(
+                        "board-create-workspace",
+                        Some(IconName::Plus),
+                        "Create workspace",
+                        cx.listener(move |this, _, _, cx| this.create_task_workspace(task_id, cx)),
+                    )
+                    .into_any_element(),
+                }),
+            )
+            .children(pending.flatten().map(|refusal| {
+                div()
+                    .px_2()
+                    .py_1()
+                    .bg(theme::danger_soft())
+                    .border_l(px(theme::accent_edge()))
+                    .border_color(theme::danger())
+                    .text_size(theme::font(Family::Chrome, Role::Label))
+                    .text_color(theme::text())
+                    .child(format!("Workspace not created: {refusal}"))
+            }))
+            .into_any_element(),
+    )
 }
 
 /// The footer's second line: the status's own offer, then Open plan, then Delete at the far end.

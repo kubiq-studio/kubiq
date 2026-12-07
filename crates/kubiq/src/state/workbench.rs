@@ -370,6 +370,8 @@ pub enum MenuId {
     /// The database explorer's right-click menu. Which row is on `DbState::menu`. Its own id for
     /// `Kb`'s reason: another explorer can be on screen and only one menu is open.
     Db,
+    /// An outline row's right-click menu. Which definition is on `AppState::outline_menu`.
+    OutlineRow,
     /// A SQL tab's connection or database picker. Which tab and which picker is on its
     /// `DbSqlTab`, on `AgentBench`'s precedent.
     DbSql,
@@ -450,6 +452,11 @@ pub enum MenuId {
     /// A right-click on a Git screen row — a changed path, a commit or a ref. Which row, and where,
     /// is `GitView::menu`.
     Git,
+    /// The workspace menu: the project's workspaces, git's unopened worktrees, New workspace… and
+    /// Prune… (D254). Where it opened is `WorkbenchState::workspace_menu`.
+    Workspace,
+    /// The New workspace dialog's branch picker, in Existing mode.
+    WorkspaceBranch,
     /// The status bar's file-kind readout: which viewer draws the open tab. It hangs off its own
     /// trigger and carries no position, and the override it picks lasts only as long as the tab.
     ViewerKind,
@@ -780,6 +787,13 @@ pub struct WorkbenchState {
     /// clone has no project yet, and the two questions — "which repository" and "what is this
     /// project called here" — are asked in different places.
     pub clone_project: Option<CloneState>,
+    /// The workspace menu (D254), while it is open. `Some` exactly while
+    /// `open_menu` is `MenuId::Workspace`.
+    pub workspace_menu: Option<crate::state::workspace::WorkspaceMenu>,
+    /// The New workspace dialog, while it is up.
+    pub new_workspace: Option<crate::state::workspace::NewWorkspaceForm>,
+    /// The Remove workspace dialog, while it is up.
+    pub remove_workspace: Option<crate::state::workspace::RemoveWorkspaceForm>,
     /// The feedback modal, while it is up. Beside `clone_project` for its reason: a question
     /// raised over the window, answered once, carrying its own dropdown's open state.
     pub feedback: Option<crate::state::feedback::FeedbackForm>,
@@ -1143,6 +1157,9 @@ impl Default for WorkbenchState {
             row_action: None,
             project_settings: None,
             clone_project: None,
+            workspace_menu: None,
+            new_workspace: None,
+            remove_workspace: None,
             feedback: None,
             feedback_offer: kubiq_proto::feedback::FeedbackOffer::default(),
             updates: crate::state::updates::UpdatesState::default(),
@@ -1497,6 +1514,7 @@ mod tests {
 
     fn definition(id: &str, agent_type: &str) -> AgentDefinition {
         AgentDefinition {
+            may_create_workspace: false,
             id: id.to_string(),
             description: None,
             agent_type: agent_type.to_string(),

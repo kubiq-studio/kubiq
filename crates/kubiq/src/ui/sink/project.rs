@@ -463,7 +463,7 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
                 "Skills",
                 &["catalog", "catalogue", "agent skills"],
                 || Icon::new(IconName::BookOpen),
-                |ctx, _, cx| project_catalog(ctx, CatalogPage::Skills, cx),
+                |ctx, window, cx| project_catalog(ctx, CatalogPage::Skills, window, cx),
             )
         },
     );
@@ -477,7 +477,7 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
                 "MCP servers",
                 &["mcp", "tools", "servers", "catalog", "catalogue"],
                 || Icon::new(IconName::Network),
-                |ctx, _, cx| project_catalog(ctx, CatalogPage::Mcp, cx),
+                |ctx, window, cx| project_catalog(ctx, CatalogPage::Mcp, window, cx),
             )
         },
     );
@@ -2315,6 +2315,7 @@ enum CatalogPage {
 fn project_catalog(
     ctx: &SectionCtx<'_>,
     page: CatalogPage,
+    window: &Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let project = form_project(ctx.app, ctx.form, cx);
@@ -2323,7 +2324,7 @@ fn project_catalog(
             crate::ui::catalog::skills_page(ctx.app, Some(project), "project-skills", cx)
         }
         (Some(project), CatalogPage::Mcp) => {
-            crate::ui::catalog::mcp_page(ctx.app, Some(project), "project-mcp", cx)
+            crate::ui::catalog::mcp_page(ctx.app, Some(project), "project-mcp", window, cx)
         }
         (None, page) => div()
             .flex()

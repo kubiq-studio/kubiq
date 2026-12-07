@@ -60,6 +60,12 @@ pub struct WindowRegistry {
     /// The host's catalogue, as this process last heard it. A `BTreeMap` because a ULID sorts by
     /// creation time, so iteration is the order projects were added, at no cost.
     projects: BTreeMap<ProjectId, ProjectSnapshot>,
+    /// A root snapshot for every linked workspace of every project (D250): the
+    /// owner's snapshot with [`kubiq_proto::projects::ProjectRecord::root_record`] as its record.
+    /// [`Self::project`] answers a workspace id from here, and [`Self::all`] never lists one.
+    roots: BTreeMap<ProjectId, ProjectSnapshot>,
+    /// The owner of every workspace id in `roots`.
+    owners: BTreeMap<ProjectId, ProjectId>,
     /// One slot per live window, in the order they were opened.
     pub windows: Vec<WindowSlot>,
 }
@@ -107,13 +113,33 @@ impl WindowRegistry {
         self.windows.iter().find(|w| w.id == id)
     }
 
-    /// The window a project is open in, if any.
+    /// The window a project is open in, if any. A window that shows one of the project's linked
+    /// workspaces holds the project.
     pub fn holder(&self, project: ProjectId) -> Option<&WindowSlot> {
-        self.windows.iter().find(|w| w.holds(project))
+        let owner = self.project_of(project);
+        self.windows
+            .iter()
+            .find(|w| w.projects.iter().any(|p| self.project_of(*p) == owner))
     }
 
+    /// A project's snapshot, or a linked workspace's root snapshot.
     pub fn project(&self, id: ProjectId) -> Option<&ProjectSnapshot> {
-        self.projects.get(&id)
+        self.projects.get(&id).or_else(|| self.roots.get(&id))
+    }
+
+    /// The project that owns a root id: the owner for a linked workspace, the id itself otherwise.
+    pub fn project_of(&self, id: ProjectId) -> ProjectId {
+        self.owners.get(&id).copied().unwrap_or(id)
+    }
+
+    /// Whether an id names a linked workspace rather than a project.
+    pub fn is_workspace(&self, id: ProjectId) -> bool {
+        self.owners.contains_key(&id)
+    }
+
+    /// Whether the registry knows an id, as a project or as a linked workspace.
+    fn knows(&self, id: ProjectId) -> bool {
+        self.projects.contains_key(&id) || self.roots.contains_key(&id)
     }
 
     /// Every project, in creation order.
@@ -174,17 +200,67 @@ impl WindowRegistry {
             }
         }
         self.projects = kept;
-        let known: Vec<ProjectId> = self.projects.keys().copied().collect();
-        for slot in &mut self.windows {
-            slot.projects.retain(|id| known.contains(id));
-            slot.active = slot.active.min(slot.projects.len().saturating_sub(1));
-        }
+        let owners = std::mem::take(&mut self.owners);
+        self.rebuild_roots();
+        self.settle_slots(&owners);
     }
 
     /// Apply one snapshot, whether it is new or a change to one already held.
     pub fn apply(&mut self, mut project: ProjectSnapshot) {
         keep_far_mark(self.projects.get(&project.record.id), &mut project);
         self.projects.insert(project.record.id, project);
+        let owners = self.owners.clone();
+        self.rebuild_roots();
+        self.settle_slots(&owners);
+    }
+
+    /// Rebuild every linked workspace's root snapshot from the projects held.
+    fn rebuild_roots(&mut self) {
+        self.roots.clear();
+        self.owners.clear();
+        for project in self.projects.values() {
+            for ws in &project.record.workspaces {
+                let Some(record) = project.record.root_record(ws.id) else {
+                    continue;
+                };
+                self.owners.insert(ws.id, project.record.id);
+                self.roots.insert(
+                    ws.id,
+                    ProjectSnapshot {
+                        record,
+                        ..project.clone()
+                    },
+                );
+            }
+        }
+    }
+
+    /// Point every slot entry the catalogue no longer knows at what is left: a workspace that went
+    /// away gives way to its project's main workspace, and anything else is dropped. `before` is
+    /// the owner map from before the change.
+    fn settle_slots(&mut self, before: &BTreeMap<ProjectId, ProjectId>) {
+        let projects = &self.projects;
+        let roots = &self.roots;
+        for slot in &mut self.windows {
+            let mut settled: Vec<ProjectId> = Vec::new();
+            for id in slot.projects.iter().copied() {
+                let id = if projects.contains_key(&id) || roots.contains_key(&id) {
+                    Some(id)
+                } else {
+                    before
+                        .get(&id)
+                        .copied()
+                        .filter(|owner| projects.contains_key(owner))
+                };
+                if let Some(id) = id
+                    && !settled.contains(&id)
+                {
+                    settled.push(id);
+                }
+            }
+            slot.projects = settled;
+            slot.active = slot.active.min(slot.projects.len().saturating_sub(1));
+        }
     }
 
     /// A row nothing can read right now, with the sentence that says why.
@@ -204,10 +280,9 @@ impl WindowRegistry {
     /// The host has forgotten a project. Every window that held it is left pointed at whatever else
     /// it holds, or at nothing.
     pub fn forget(&mut self, id: ProjectId) {
+        self.release(id);
         self.projects.remove(&id);
-        for slot in &mut self.windows {
-            remove(slot, id);
-        }
+        self.rebuild_roots();
     }
 
     // ── which window holds what ─────────────────────────────────────
@@ -217,7 +292,7 @@ impl WindowRegistry {
     /// A project the catalogue does not hold is dropped rather than registered, so the window opens
     /// on nothing instead of on an id nothing can answer for.
     pub fn register(&mut self, id: WindowId, label: char, project: Option<ProjectId>) {
-        let project = project.filter(|p| self.projects.contains_key(p));
+        let project = project.filter(|p| self.knows(*p));
         if let Some(project) = project {
             self.release(project);
         }
@@ -239,7 +314,7 @@ impl WindowRegistry {
     /// Answers whether it happened: a project the catalogue does not hold cannot be opened, and the
     /// caller must not then tell the host that a window pointed at it.
     pub fn open_in(&mut self, id: WindowId, project: ProjectId) -> bool {
-        if !self.projects.contains_key(&project) {
+        if !self.knows(project) {
             return false;
         }
         self.release(project);
@@ -260,6 +335,36 @@ impl WindowRegistry {
         {
             slot.active = at;
         }
+    }
+
+    /// Show one root of a project in a window that holds the project: the entry for that project
+    /// is replaced in place, so the project keeps its place in the list, and the window points at
+    /// it. Answers the root it showed before, or `None` when the window does not hold the project
+    /// or the registry does not know the root.
+    pub fn show_in(&mut self, id: WindowId, root: ProjectId) -> Option<ProjectId> {
+        if !self.knows(root) {
+            return None;
+        }
+        let owner = self.project_of(root);
+        let owners = &self.owners;
+        let slot = self.windows.iter_mut().find(|w| w.id == id)?;
+        let at = slot
+            .projects
+            .iter()
+            .position(|p| owners.get(p).copied().unwrap_or(*p) == owner)?;
+        let before = std::mem::replace(&mut slot.projects[at], root);
+        slot.active = at;
+        Some(before)
+    }
+
+    /// The root a window shows for a project, when the window holds it.
+    pub fn shown_root(&self, id: WindowId, project: ProjectId) -> Option<ProjectId> {
+        let owner = self.project_of(project);
+        self.slot(id)?
+            .projects
+            .iter()
+            .copied()
+            .find(|p| self.project_of(*p) == owner)
     }
 
     /// Close a project in a window. The window stays, pointed at whatever else it holds, or at
@@ -334,8 +439,18 @@ impl WindowRegistry {
     /// Take a project out of whatever window holds it. A project is open in one window at a time,
     /// so every open goes through here first.
     fn release(&mut self, project: ProjectId) {
+        let owner = self.project_of(project);
+        let owners = &self.owners;
         for slot in &mut self.windows {
-            remove(slot, project);
+            let held: Vec<ProjectId> = slot
+                .projects
+                .iter()
+                .copied()
+                .filter(|p| owners.get(p).copied().unwrap_or(*p) == owner)
+                .collect();
+            for p in held {
+                remove(slot, p);
+            }
         }
     }
 }

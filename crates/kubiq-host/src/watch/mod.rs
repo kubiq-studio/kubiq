@@ -134,6 +134,16 @@ pub fn start(mut job: Job) -> notify::Result<Watcher> {
         }
     })?;
     watcher.watch(&job.root, RecursiveMode::Recursive)?;
+    // D253: a linked worktree keeps its `HEAD` and index in an admin dir outside its folder, and its
+    // branches in the common dir's `refs/`. Both are watched too, so a commit there refreshes the
+    // Git screen. A watch that will not start costs only that refresh.
+    let outside = outside_git_dirs(&job.root);
+    for (dir, mode) in &outside {
+        if let Err(error) = watcher.watch(dir, *mode) {
+            tracing::debug!("no watch on {}: {error}", dir.display());
+        }
+    }
+    let outside: Vec<PathBuf> = outside.into_iter().map(|(dir, _)| dir).collect();
     // An open: what is known of nested repositories starts again.
     crate::search::walk::invalidate(&job.root);
 
@@ -145,7 +155,7 @@ pub fn start(mut job: Job) -> notify::Result<Watcher> {
 
     thread::Builder::new()
         .name(format!("kubiq-watch-{}", job.project_id))
-        .spawn(move || debounce(job, id, rules, queue))
+        .spawn(move || debounce(job, id, rules, queue, outside))
         .expect("the watch thread");
 
     Ok(Watcher {
@@ -154,8 +164,51 @@ pub fn start(mut job: Job) -> notify::Result<Watcher> {
     })
 }
 
+/// The git directories of a linked worktree that sit outside its folder (D253): its admin dir,
+/// watched alone, and the common dir's `refs/`, watched with what is under it. Empty for anything
+/// else.
+#[cfg(feature = "git")]
+fn outside_git_dirs(root: &Path) -> Vec<(PathBuf, RecursiveMode)> {
+    match crate::git::worktree::outside_dirs(root) {
+        Some((admin, refs)) => vec![
+            (canonical_or(admin), RecursiveMode::NonRecursive),
+            (canonical_or(refs), RecursiveMode::Recursive),
+        ],
+        None => Vec::new(),
+    }
+}
+
+#[cfg(not(feature = "git"))]
+fn outside_git_dirs(_root: &Path) -> Vec<(PathBuf, RecursiveMode)> {
+    Vec::new()
+}
+
+#[cfg(feature = "git")]
+fn canonical_or(path: PathBuf) -> PathBuf {
+    path.canonicalize().unwrap_or(path)
+}
+
+/// Whether an event outside the root, in one of `outside`, is a repository move: `HEAD`, `index`
+/// or `MERGE_HEAD` in the admin dir, or anything under `refs/`.
+fn outside_move(outside: &[PathBuf], path: &Path) -> bool {
+    outside.iter().any(|dir| {
+        path.strip_prefix(dir).is_ok_and(|rest| {
+            dir.file_name().is_some_and(|name| name == "refs")
+                || rest.file_name().is_some_and(|name| {
+                    matches!(name.to_str(), Some("HEAD" | "MERGE_HEAD" | "index"))
+                })
+        })
+    })
+}
+
 /// Accumulate until the project goes quiet, then send. Ends when the watcher is dropped.
-fn debounce(job: Job, id: u64, mut rules: Arc<Rules>, queue: flume::Receiver<notify::Event>) {
+fn debounce(
+    job: Job,
+    id: u64,
+    mut rules: Arc<Rules>,
+    queue: flume::Receiver<notify::Event>,
+    outside: Vec<PathBuf>,
+) {
     let mut changed: HashSet<String> = HashSet::new();
     let mut repository = false;
     // When the oldest change still held was noticed. `None` means there is nothing to send.
@@ -196,6 +249,13 @@ fn debounce(job: Job, id: u64, mut rules: Arc<Rules>, queue: flume::Receiver<not
                     publish(id, &rules);
                 }
                 for path in &event.paths {
+                    if !outside.is_empty() && !path.starts_with(&job.root) {
+                        if outside_move(&outside, path) {
+                            repository = true;
+                            since = since.or_else(|| Some(Instant::now()));
+                        }
+                        continue;
+                    }
                     match classify(&job.root, path, rules.for_path(path)) {
                         Some(Change::Repository) => repository = true,
                         Some(Change::File(rel)) => {

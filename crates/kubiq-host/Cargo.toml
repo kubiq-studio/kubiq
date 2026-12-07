@@ -47,6 +47,10 @@ num_cpus = "1"
 # which would otherwise drag `zstd-sys` and a C compile in to squeeze a stored path. `mmap` stays
 # because that is what an on-disk index is. Draws nothing; `just host` stays green. Behind `index`.
 tantivy = { version = "0.26", default-features = false, features = ["mmap"], optional = true }
+# The code engine: the symbol table the `full` index level keeps, and the parse code navigation
+# classifies a references search with. A leaf of tree-sitter grammars, the same versions the
+# interface already compiles, so no grammar is built twice. Draws nothing. Behind `index`.
+kubiq-code = { path = "../kubiq-code", optional = true }
 # Filesystem watch: one recursive handle per open project. Already in the workspace build graph
 # through `gpui-component`, so a direct edge here is a manifest line, not a new crate to vet.
 notify = "8"
@@ -175,13 +179,16 @@ hostname = "0.4"
 default = ["full"]
 # Version control: `git/`, `repos/`, and a project's diff.
 git = ["dep:git2", "dep:similar"]
-# The full-text index: `index/`.
-index = ["dep:tantivy"]
+# The full-text index and the symbol table: `index/`, and `nav/`, which answers from both.
+index = ["dep:tantivy", "dep:kubiq-code"]
 # The harness library and everything that drives a conversation through it: `agent`,
 # `conversation`, `conversation_record`, `gc`, `quota`, `mcp`, `assist`, `cli_shortcut`, `work`, and
 # the usage meter's SQLite store. It turns on the library's `remote` feature too, for the catalog's
 # MCP registry search — that is the one HTTP client `harness` brings, and the lean build has none.
-harness = ["dep:agent-manager", "agent-manager/remote", "dep:rusqlite", "dep:kubiq-archify", "dep:sha2"]
+#
+# `agent-manager/mcp-auth` is the MCP OAuth sign-in, its grant and its refresh (`D247`), which the
+# host's grant store and proxy route build on (`D248`).
+harness = ["dep:agent-manager", "agent-manager/remote", "agent-manager/mcp-auth", "dep:rusqlite", "dep:kubiq-archify", "dep:sha2"]
 # The remote listener and everything that answers on it: `remote`, `connectors`, `web_assets`.
 # `links` stays out: it is a byte scanner with no dependency of its own, so a lean build carries
 # it for nothing rather than forking `pty`'s read loop around it.
@@ -243,6 +250,14 @@ name = "coordinator"
 required-features = ["full"]
 
 [[test]]
+name = "workspaces"
+required-features = ["full"]
+
+[[test]]
+name = "workspace_flow"
+required-features = ["full"]
+
+[[test]]
 name = "usage"
 required-features = ["harness"]
 
@@ -283,6 +298,10 @@ name = "watch"
 required-features = ["index"]
 
 [[test]]
+name = "nav"
+required-features = ["index"]
+
+[[test]]
 name = "remote"
 required-features = ["listener"]
 
@@ -301,6 +320,11 @@ required-features = ["listener"]
 # that has one of them compiles neither the module nor this.
 [[test]]
 name = "tasksrc_sync"
+required-features = ["harness", "listener"]
+
+[[test]]
+# The MCP sign-in (`D248`): the grant store sits on the connector store, so both halves.
+name = "mcp_auth"
 required-features = ["harness", "listener"]
 
 [[test]]

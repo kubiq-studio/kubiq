@@ -304,19 +304,8 @@ fn body(
                     .flex_1()
                     .min_w(px(0.))
                     .min_h(px(0.))
-                    .child(
-                        div()
-                            .px_3()
-                            .py_1()
-                            .child(mono(reason, colour)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_h(px(0.))
-                            .child(inner),
-                    )
+                    .child(div().px_3().py_1().child(mono(reason, colour)))
+                    .child(div().flex().flex_1().min_h(px(0.)).child(inner))
                     .into_any_element(),
                 None => inner,
             }
@@ -347,18 +336,16 @@ fn contributed(
         buffer: state,
         layout: file.layout,
     };
+    // The buffer carries in-file navigation here too, as `drawn` draws it.
+    let buf = |cx: &mut Context<AppState>| crate::ui::code_nav::wrap(app, file, buffer(state), cx);
     match file.layout {
-        ViewLayout::Source => buffer(state),
+        ViewLayout::Source => buf(cx),
         ViewLayout::Split => div()
             .flex()
             .flex_1()
             .min_w(px(0.))
             .min_h(px(0.))
-            .child(
-                half(buffer(state))
-                    .border_r_1()
-                    .border_color(theme::border()),
-            )
+            .child(half(buf(cx)).border_r_1().border_color(theme::border()))
             .child(half((spec.render)(&ctx, window, cx)))
             .into_any_element(),
         _ => (spec.render)(&ctx, window, cx),
@@ -376,7 +363,8 @@ fn drawn(
     // own lands here and gets the highlighted buffer.
     let key = file.key();
 
-    let buf = || buffer(state);
+    // A buffer carries in-file navigation (`ui/code_nav.rs`) wherever this function draws it.
+    let buf = |cx: &mut Context<AppState>| crate::ui::code_nav::wrap(app, file, buffer(state), cx);
 
     // A viewer with no source/preview toggle draws one thing only. The editor is the general
     // case; an image's bytes are its body. The buffer is only cloned out in the branches that
@@ -384,7 +372,7 @@ fn drawn(
     // it every frame was pure waste.
     if !file.viewer.has_preview() {
         return match file.viewer {
-            ViewerKind::Editor => buf(),
+            ViewerKind::Editor => buf(cx),
             // `body` draws a contributed viewer before it ever reaches here.
             ViewerKind::Image | ViewerKind::Contributed(_) => {
                 note("Nothing to draw", theme::text_faint())
@@ -401,6 +389,8 @@ fn drawn(
         };
     }
 
+    // Built before `preview` borrows the context, and only for the layouts that draw it.
+    let source = matches!(file.layout, ViewLayout::Source | ViewLayout::Split).then(|| buf(cx));
     let mut preview = || match file.viewer {
         ViewerKind::Markdown => match &file.md {
             Some(md) => document(app, md, cx),
@@ -428,7 +418,7 @@ fn drawn(
     };
 
     match file.layout {
-        ViewLayout::Source => warned(app, file, buf(), cx),
+        ViewLayout::Source => warned(app, file, source.unwrap_or_else(|| buf(cx)), cx),
         ViewLayout::Preview => preview(),
         // Only Excalidraw and Drawio offer `Edit`, and only Mermaid offers `Interactive`: each is
         // the web component the viewer hosts.
@@ -446,7 +436,11 @@ fn drawn(
                 .flex_1()
                 .min_w(px(0.))
                 .min_h(px(0.))
-                .child(half(buf()).border_r_1().border_color(theme::border()))
+                .child(
+                    half(source.unwrap_or_else(|| note("Nothing to draw", theme::text_faint())))
+                        .border_r_1()
+                        .border_color(theme::border()),
+                )
                 .child(half(preview()))
                 .into_any_element(),
             cx,

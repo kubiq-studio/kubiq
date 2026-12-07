@@ -164,11 +164,26 @@ ulid_id! {
 }
 
 ulid_id! {
+    /// One code navigation request — a definition lookup, a references search or a symbol list —
+    /// from the request to its last reply. Minted by the interface, on [`SearchId`]'s discipline:
+    /// a reply naming a request the window no longer holds is discarded. `CancelNav` names it too.
+    NavId
+}
+
+ulid_id! {
     /// One connect flow, from `BeginConnect` to the single `ConnectCaptured` or `ConnectFailed`
     /// that ends it. Minted by the interface, on [`SearchId`]'s discipline: a stage naming an id
     /// the interface no longer holds is discarded rather than drawn, which is what keeps a modal
     /// the user closed from being reopened by an answer still in flight.
     ConnectId
+}
+
+ulid_id! {
+    /// One MCP sign-in flow, from `McpSignIn` to the `McpAuthState` or `McpSignInFailed` that ends
+    /// it.
+    /// Minted by the interface, on [`ConnectId`]'s discipline: a stage naming an id the interface
+    /// no longer holds is discarded rather than drawn.
+    McpSignInId
 }
 
 ulid_id! {

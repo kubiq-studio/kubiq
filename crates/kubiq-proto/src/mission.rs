@@ -172,6 +172,26 @@ pub struct MissionSettings {
     /// turn the coordinator was given. Host-written.
     #[serde(default)]
     pub coordinator_inbox: Vec<String>,
+    /// Where the mission's agents run (D252). [`MissionWorkspace::Main`] for a
+    /// mission written before the field existed.
+    #[serde(default)]
+    pub workspace: MissionWorkspace,
+}
+
+/// Where a mission's agents run (D252).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MissionWorkspace {
+    /// The project's main workspace.
+    #[default]
+    Main,
+    /// One linked workspace for the whole mission, `kubiq/<mission-slug>`, created at Start
+    /// mission from the main workspace's branch and bound to the mission.
+    PerMission,
+    /// One linked workspace per task, bound to the task. A `PerTask` mission makes no mission
+    /// branch, so each task workspace branches from the main workspace's branch. A reviewer runs
+    /// in the task it reviews.
+    PerTask,
 }
 
 impl Default for MissionSettings {
@@ -186,6 +206,7 @@ impl Default for MissionSettings {
             coordinator: None,
             coordinator_agent: None,
             coordinator_inbox: Vec::new(),
+            workspace: MissionWorkspace::Main,
         }
     }
 }
@@ -306,6 +327,10 @@ pub struct LaunchRequest {
     /// Whether the conversation stays loaded between turns. True for the planner.
     #[serde(default)]
     pub persistent: bool,
+    /// The root the window starts the conversation in: a linked workspace the host created for
+    /// the mission or the task (D252). `None` is the project's main workspace.
+    #[serde(default)]
+    pub root: Option<ProjectId>,
 }
 
 /// What became of a [`LaunchRequest`], as the window reports it.

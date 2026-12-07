@@ -193,6 +193,39 @@ fn answer(
     }
 }
 
+/// The panel header: `panel_header`'s shape, with the workspace dropdown in the label's slot when
+/// the folder is a git repository (D254). The buttons to its right do not move.
+fn header(trigger: Option<AnyElement>, actions: impl IntoElement) -> AnyElement {
+    let Some(trigger) = trigger else {
+        return panel_header("Explorer", actions).into_any_element();
+    };
+    div()
+        .h(px(38.))
+        .px_3()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .items_center()
+                .child(trigger),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_1()
+                .child(actions),
+        )
+        .into_any_element()
+}
+
 pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
     // With no project there is no folder to list. The panel stays, so the emptiness is explained
     // and the width the user dragged survives a project opening.
@@ -295,8 +328,8 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
         }))
         .border_r_1()
         .border_color(theme::border())
-        .child(panel_header(
-            "Explorer",
+        .child(header(
+            crate::ui::workspace::explorer_trigger(app, cx),
             div()
                 .flex()
                 .items_center()

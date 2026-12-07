@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: The GPUI rendering model, the complete theme token set and the rule that no colour escapes it, how a palette is switched, the shape every surface, modal and dialog is drawn in, the page every primitive is looked at on, and the design assets screens are built against.
 read_when: you are building or restyling a screen, adding a colour or a size, switching or extending a palette, raising a modal or the file picker, looking at a primitive on the style reference, or looking for the wireframe a layout came from
-updated: 2026-11-05
+updated: 2026-12-06
 verified: 2026-12-02
 code_anchors: [crates/kubiq/src/theme.rs, crates/kubiq/src/ui/onboarding/mod.rs, assets/icons/icons.yaml, _tools/icons.py, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/mod.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/ui/work.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq/src/ui/board/mod.rs, crates/kubiq/src/state/board.rs, crates/kubiq/src/ui/kit/mod.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/ui/kit/colour.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/kit/menu.rs, crates/kubiq/src/ui/kit/canvas.rs, crates/kubiq/src/ui/kit/blocks.rs, crates/kubiq/src/ui/kit/overlay.rs, crates/kubiq/src/state/overlay.rs, crates/kubiq/src/ui/kit/ribbon.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/src/ui/kit/popover.rs, crates/kubiq/src/ui/size.rs, crates/kubiq/src/app/size.rs, crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/src/ui/sink/style.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/src/ui/navigator.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/tests/dismiss.rs, crates/kubiq/src/ui/remote_hosts.rs]
 depends_on: [tech-architecture]
@@ -88,6 +88,7 @@ a palette swap changes every surface consistently.
 | Border | `border`, `border_focus` | Ordinary separation, and the focused pane's edge |
 | Status | `danger`, `success`, `warning`, `info`, each with a `_soft` variant | Agent and process states, and the fills behind them — a diff line, a status chip, a state dot's ring |
 | Agent edit | `agent_edit_flash()` | The tint a markdown row takes when another writer changed it under the reader, faded out over ~1.8 s with `fade` (`D208`) — derived from `agent_controlled`, so it has a value in every palette |
+| Symbol | `symbol_highlight()`, `symbol_highlight_def()` | The fill behind each occurrence of the name at the caret in a code buffer, and behind the name under a resting pointer. The definitions take the stronger one. Derived from `text` at two alphas declared in `theme.rs`, so every palette has both, and neither reads as the selection or a search match |
 | Provenance | `edit_human`, `edit_agent`, `edit_origin(is_human)` | Who last rewrote a line of an annotated document — the underline under a changed run in a plan or mission document's tab. Two hues nothing else on that surface uses, because the annotated passages under the same text take `info_soft` and `success_soft` |
 | Ribbon | `ribbon_alpha`, `ribbon_beta`, `ribbon_ink`, `ribbon_experimental`, `ribbon_experimental_ink` | The build-channel ribbon in the window's bottom-left corner (the experimental pair is unused since Git lost its ribbon) — the same values in every palette, because they mark the build or the screen rather than the mood |
 | Highlight | `highlight(colour)`, `highlight_ink(colour)` | A block highlight on an annotated document (`HighlightColour`): the soft fill, and the full-strength ink of the margin dot and the `●` chip. Derived from the status group — yellow `warning`, green `success`, blue `info`, red `danger` — with purple mixed halfway between red and blue, so every palette has all five without a written value |
@@ -654,8 +655,8 @@ what accent means on every other surface, so the addition is a shape, not a shad
 **The outline panel parses the buffer a second time.** The component library's `SyntaxHighlighter`
 holds a tree-sitter tree, with a public `tree()` accessor, but the instance sits inside a
 private `TreeSitterInputHighlighter` behind `Box<dyn InputHighlighter>` with no downcast, and
-`EditorState::highlighter()` is `pub(super)` — unreachable from `ui/outline.rs`. So the panel parses
-the same bytes again, with its own grammar set, on `cx.background_spawn` behind a 200ms debounce.
+`EditorState::highlighter()` is `pub(super)` — unreachable from `kubiq-code`. So the panel parses
+the same bytes again, with `kubiq-code`'s own grammar set, on `cx.background_spawn` behind a 200ms debounce.
 `G153` names the gap; it closes the day `InputHighlighter` grows a tree accessor.
 
 **A dialog is worked from the keyboard, and a binding against a field has to be registered late.**

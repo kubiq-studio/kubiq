@@ -75,8 +75,14 @@ pub const KUBIQ_SQL_WRITE: &str = "kubiq-sql-write";
 pub const KUBIQ_RUNBOOK: &str = "kubiq-runbook";
 
 /// The servers every hosted agent gets, whatever its definition names: binding an agent to a
-/// document decides who hears that document's events, not who may reach it.
-pub const ALWAYS_MCPS: &[&str] = &[KUBIQ_RUNBOOK, KUBIQ_NOTEBOOK];
+/// document decides who hears that document's events, not who may reach it. Code navigation only
+/// reads, so every agent gets it too.
+pub const ALWAYS_MCPS: &[&str] = &[KUBIQ_RUNBOOK, KUBIQ_NOTEBOOK, KUBIQ_NAV];
+
+/// The slug of the code navigation server: go to definition, find references and list symbols
+/// across the folder the agent works in, the window's own lookups (`crate::nav`). Served to every
+/// hosted agent ([`ALWAYS_MCPS`]).
+pub const KUBIQ_NAV: &str = "kubiq-nav";
 
 /// The slug of the notebook server: read, edit and run the cells of a `.ipynb` on the live
 /// document and kernel every window shows (`crate::notebook`), runs gated by the notebook's
@@ -508,6 +514,24 @@ pub const SERVERS: &[ServerSpec] = &[
                 name: "whoami",
                 description: "This agent's own metadata: harness, account, model, mode and cwd.",
                 schema: r#"{"type": "object", "properties": {}}"#,
+            },
+            ToolSpec {
+                name: "list_workspaces",
+                description: "Every workspace of this project: the main one and each linked worktree, with its branch, uncommitted changes, ahead/behind its base and what it is bound to.",
+                schema: r#"{"type": "object", "properties": {}}"#,
+            },
+            ToolSpec {
+                name: "create_workspace",
+                description: "Create a linked workspace (a git worktree) on a new branch. Returns its id and branch and starts nothing. Only for an agent whose definition grants it.",
+                schema: r#"{
+                    "type": "object",
+                    "properties": {
+                        "branch": {"type": "string", "description": "The new branch, e.g. feat/auth."},
+                        "base": {"type": "string", "description": "The ref to branch from. Default: the main workspace's branch."},
+                        "bind_task": {"type": "string", "description": "A task id to bind the workspace to. A task with a bound workspace answers that one."}
+                    },
+                    "required": ["branch"]
+                }"#,
             },
         ],
     },
@@ -1515,6 +1539,56 @@ pub const SERVERS: &[ServerSpec] = &[
         ],
     },
     ServerSpec {
+        name: KUBIQ_NAV,
+        title: "Code navigation",
+        description: "Navigate the code of the folder you work in as the user does in Kubiq's editor: go to a symbol's definition, find its references, and list the symbols whose name matches a query. Each answer comes from a parse of the code, so it tells a definition from a use, and a use from the same word in a comment or a string. Use these tools before grep or a text search when you look for where a function, a method, a type or a constant is defined or used. Use grep for any other text. Paths are relative to the folder, lines are one-based, and columns are byte offsets into the line. `partial` true means a size limit left some files unread, so a definition can be missing.",
+        tools: &[
+            ToolSpec {
+                name: "find_definition",
+                description: "Where a symbol is defined. Give the name. Give `path`, the file you read the name in, to rank the candidates: that file first, then a file it imports, then its directory, then the same language. Give `qualifier` (the Foo of Foo.bar, Foo::bar or Foo->bar) or `receiver` (the declared type of the value a method is called on) to keep the members of that type and of its supertypes. `kind` prefers functions, methods and macros (call) or classes, interfaces and types (type). Returns {candidates:[{path, line, col, name, kind, container}], partial}, best first, at most 50. A name with any definition never answers empty.",
+                schema: r#"{
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "The symbol's name, exactly as the code spells it."},
+                        "path": {"type": "string", "description": "The file the name is used in, relative to the folder. Ranks the candidates."},
+                        "receiver": {"type": "string", "description": "The declared type of the value the name is called on."},
+                        "qualifier": {"type": "string", "description": "The type or module before the name: Foo in Foo.bar, Foo::bar or Foo->bar. Wins over receiver."},
+                        "kind": {"type": "string", "enum": ["any", "call", "type"], "default": "any"}
+                    },
+                    "required": ["name"],
+                    "additionalProperties": false
+                }"#,
+            },
+            ToolSpec {
+                name: "find_references",
+                description: "Every occurrence of a name as a whole word, exact case, with what each one is: a definition or a reference. Comments and strings are left out unless `text_matches` is true. Returns {files:[{path, hits:[{line, col, line_text, role}]}], total, truncated}, in path order and then line order. `line_text` is the line, or a 240-byte window of a longer one. At most `limit` occurrences (default 200, at most 5000); `truncated` true means more were left out.",
+                schema: r#"{
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "The symbol's name, exactly as the code spells it."},
+                        "text_matches": {"type": "boolean", "default": false, "description": "Also the occurrences in comments, strings and files with no grammar."},
+                        "limit": {"type": "integer", "minimum": 1, "maximum": 5000, "default": 200}
+                    },
+                    "required": ["name"],
+                    "additionalProperties": false
+                }"#,
+            },
+            ToolSpec {
+                name: "project_symbols",
+                description: "The definitions whose name matches a query, best match first: functions, methods, types, constants and the rest, with where each is. Use it to find a symbol when you know only part of its name. Returns {symbols:[{path, line, col, name, kind, container}], partial}, at most `limit` (default 50, at most 200).",
+                schema: r#"{
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "Part of the name, in any case."},
+                        "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}
+                    },
+                    "required": ["query"],
+                    "additionalProperties": false
+                }"#,
+            },
+        ],
+    },
+    ServerSpec {
         name: KUBIQ_BROWSER,
         title: "Browser",
         description: "Drive the project's internal browser tabs in Kubiq, in the window the user is watching: open and navigate pages, go back and forward, read a page's text or HTML, run JavaScript in it, wait for a load, take a screenshot of it, and lay it out at a phone, tablet or desktop width. `tab` is the id browser_list_tabs or browser_open gave; omit it for the active browser tab. Every call fails with 'no browser window' when no Kubiq window has this project open.",
@@ -2141,6 +2215,23 @@ mod tests {
             .map(|s| s.to_string())
             .collect();
         assert_eq!(schema("archify_guide", "topic"), topics);
+    }
+
+    #[cfg(feature = "index")]
+    #[test]
+    fn the_nav_server_is_always_served_and_its_limits_are_the_worker_s() {
+        assert!(ALWAYS_MCPS.contains(&KUBIQ_NAV));
+        let spec = server(KUBIQ_NAV).unwrap();
+        let maximum = |tool: &str| -> u64 {
+            let tool = spec.tools.iter().find(|t| t.name == tool).unwrap();
+            let schema: Value = serde_json::from_str(tool.schema).unwrap();
+            schema["properties"]["limit"]["maximum"].as_u64().unwrap()
+        };
+        assert_eq!(
+            maximum("find_references"),
+            crate::nav::MAX_REFERENCES as u64
+        );
+        assert_eq!(maximum("project_symbols"), crate::nav::MAX_SYMBOLS as u64);
     }
 
     #[test]

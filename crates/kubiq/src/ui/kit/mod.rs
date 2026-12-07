@@ -55,10 +55,9 @@ pub use colour::{HsvAction, colour_picker};
 pub use controls::{
     RowAction, RowActionButton, badge, card, check_box, check_label, choice_pill, disclosure,
     elided, elided_with, field, ghost_button, hex_mark, icon_button, icon_button_tip, loading,
-    meter, mono,
-    pill, primary_button, progress_ring, progress_ring_in, progress_ring_pair, pulse_animation,
-    removable_tag, row_action, section_label, slab, state_chip, status_dot, stepper, tag,
-    toggle_pill,
+    meter, mono, pill, primary_button, progress_ring, progress_ring_in, progress_ring_pair,
+    pulse_animation, removable_tag, row_action, section_label, slab, state_chip, status_dot,
+    stepper, tag, toggle_pill,
 };
 pub use files::{
     file_row, filter_bar, kind_icon, row_font, row_height, row_indent, twisty, view_switch,
@@ -72,7 +71,7 @@ pub use overlay::{
     confirm_modal, modal, modal_locked, modal_note, modal_sized, modal_sized_pinned, prompt_modal,
 };
 pub use panel::{Tab, panel, panel_header, tab_strip};
-pub use popover::popover;
+pub use popover::{popover, popover_at};
 pub use quota::quota_ring;
 pub use ribbon::{RIBBON_SIZE, Ribbon, RibbonCorner, ribbon};
 pub use settings::{

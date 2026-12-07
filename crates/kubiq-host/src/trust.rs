@@ -612,6 +612,7 @@ mod tests {
                 env: BTreeMap::new(),
                 url: None,
                 headers: BTreeMap::new(),
+                oauth: None,
             },
             expose: agent_manager::registry::McpExpose::Tools,
             summary: None,
@@ -630,6 +631,7 @@ mod tests {
 
     fn definition(id: &str, project: Option<ProjectId>) -> AgentDefinition {
         AgentDefinition {
+            may_create_workspace: false,
             id: id.to_string(),
             description: None,
             agent_type: "claude-code".to_string(),
@@ -954,6 +956,7 @@ mod tests {
             definitions_use_global: true,
             definitions_allowed: Vec::new(),
             harness_agents: Default::default(),
+            workspaces: Vec::new(),
             storage: StorageMode::KubiqManaged,
         };
         change_mode(root.path(), &record, StorageMode::ProjectManaged).unwrap();

@@ -47,12 +47,23 @@
 //!   through [`crate::db::agent::AgentDb`] and answering in TOON — each call on a thread of its own,
 //!   at most eight at once, like the other threaded calls (`D202`)
 //!
+//! - `workspaces`: `project-info`'s `list_workspaces` and `create_workspace` (D252), answered by a
+//!   round trip to the run loop on a thread of their own; `create_workspace` only for a definition
+//!   that grants `may_create_workspace`
+//!
+//! - `code_nav`: the `kubiq-nav` server, code navigation for every hosted agent —
+//!   `find_definition`, `find_references` and `project_symbols` — answered on the call's own thread
+//!   by [`crate::nav`]'s lookups, against the scope the run loop resolves for the agent's folder
+//!
 //! - `browser`: the `kubiq-browser` server, driving the project's internal browser tabs: each call
 //!   says [`kubiq_proto::messages::Message::BrowserCommand`], parks on [`crate::browser::Commands`]
 //!   on a thread of its own, and returns what the window replied — or a timeout
 //! - `remote`: the `kubiq-remote` server, an agent bound to a drone working on the far machine on
 //!   the browser's shape: each call says [`kubiq_proto::messages::Message::RemoteToolCall`], parks
 //!   on [`RemoteCalls`], and returns the drone's relayed result as compact text (`D226`)
+//! - `proxy`, `relay`, `auth`, `sign_in`: a remote MCP server that needs an OAuth sign-in (`D248`) —
+//!   the `/proxy/<agent>/<server>` route, the stdio relay for an ACP agent, the grants and the
+//!   composition rewrite, and the sign-in flow
 //!
 //! The boundary this sits inside is the ordinary one: nothing here draws. A notification a tool
 //! raised goes through [`kubiq_proto::bus::Voice`] as
@@ -62,21 +73,28 @@
 
 mod archify;
 mod ask;
+pub mod auth;
 mod browser;
 pub mod catalogue;
+#[cfg(feature = "index")]
+pub mod code_nav;
 mod help;
 mod kb;
 mod mission;
 mod notebook;
 mod plan;
+pub mod proxy;
 pub mod registry;
+pub mod relay;
 pub mod remote;
 mod runbook;
 pub mod server;
+pub mod sign_in;
 #[cfg(feature = "db")]
 pub mod sql;
 mod tasks;
 mod tools;
+pub mod workspaces;
 
 use std::sync::Arc;
 
@@ -94,11 +112,14 @@ pub use sql::SqlReach;
 pub enum SqlReach {}
 
 pub use catalogue::{canonical, catalogue, knows};
+#[cfg(feature = "index")]
+pub use code_nav::{CodeAsk, reach as code_reach};
 pub use registry::{AgentFacts, ProjectFacts, Registry};
 pub use remote::RemoteCalls;
 pub use notebook::reach as notebook_reach;
 pub use runbook::reach as runbook_reach;
 pub use server::{Serving, start};
+pub use workspaces::{WorkspaceAsk, reach as workspaces_reach};
 
 /// How the task tools reach the board, and how they tell every window what they changed.
 ///

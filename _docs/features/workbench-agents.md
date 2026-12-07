@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The rail's Agents mode — a row of parallel columns, each a transcript and a composer over one live conversation, tabs that group agents into a column, the bench of agents no column is showing, the sidebar that lists every conversation the window holds, the three-dots menu over a live agent, and the New agent form all three surfaces raise.
 read_when: you are changing the agents screen — its columns, its tabs, what a tab drag means, the bench, the sidebar, a column's composer or footer, or the New agent form
-updated: 2026-12-04
+updated: 2026-12-06
 verified: 2026-12-02
 code_anchors: [crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/agents.rs, crates/kubiq/src/app/agents.rs, crates/kubiq/src/state/new_agent.rs, crates/kubiq/src/app/new_agent.rs, crates/kubiq/src/ui/new_agent.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/tests/conversation.rs, crates/kubiq/src/ui/agents/mod.rs, crates/kubiq/src/ui/agents/sidebar.rs, crates/kubiq/src/ui/agents/column.rs, crates/kubiq/src/state/status.rs, crates/kubiq/src/ui/work.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/tests/agents.rs, crates/kubiq/src/app/mission.rs]
 depends_on: [feat-workbench, tech-ui, feat-chat]
@@ -94,7 +94,7 @@ forward rather than opening it twice.
 agent definition is the same form saved. It is a modal, `state::new_agent::NewAgentForm`,
 painted by the shell over whatever is underneath — the same treatment the clone and remote-connect
 modals get, and for the same reason: it is raised from the workbench rather than from any one page.
-Its rows, top to bottom, are the target, then the harness and its identity, the model, the
+Its rows, top to bottom, are the target, the workspace, then the harness and its identity, the model, the
 reasoning level, the permission mode, a subagent ceiling, a persistence checkbox and an opening
 prompt. **Every row is one line**, the label and a hint mark on the left and the control on the
 right, with the explanation on the mark's hover rather than under the row — eight notes is what
@@ -126,6 +126,30 @@ to run on is drawn faint, with `<id> not startable: <cause>` on hover
 **Customize** button, which turns the harness, model, thinking-effort and mode rows back on so
 this one start can override them; until it is pressed those rows are not drawn, because the
 definition has already answered them.
+
+**The Workspace row picks where the agent runs** (`D252`). It comes right after the
+target. It is a dropdown: the window's active workspace first (the default), then the project's
+other workspaces, the main one read `⎇ <branch>` and each linked one `⎇ <branch>`, then **New
+workspace…**. An existing workspace sends its root id as `StartConversation::project_id`. **New
+workspace…** opens a line under the row with two fields: the branch, prefilled
+`kubiq/<agent-name-slug>`, and the base, prefilled with the active workspace's branch. Start then
+sends the owner project's id and `workspace: Some(NewWorkspace { branch: BranchSpec::New, .. })`,
+and the host creates the workspace before it launches. **The form stays up while the host works.**
+A second Start does nothing meanwhile. `ConversationStarted` for that start closes the form. A
+`WorkspaceError` for it shows the refusal under the row, and the form stays open. For a branch that
+is taken (`CheckedOutIn`, `BranchExists`) the line offers `Use <branch>-<n>`, a free name. For a
+branch held by a Kubiq workspace it also offers `Start in <workspace>`. A retry sends the same agent
+id again. **The agent lands in the root the window shows.** The host answers `ConversationStarted`
+with the root id the agent runs in. The window puts the conversation in the root it shows for that
+root's project (`AppState::shown_root_of`). It does not open the chosen root for it. The sidebar
+then lists the agent under its workspace's heading. `Start in terminal` spawns the pane in the chosen root. It is drawn faint and does
+nothing for **New workspace…**, which is a chat start only. The row is not drawn for a project that is not a git repository, for a project a drone
+serves, or on the definition form. The row's answer survives a target pick and a tab change. **A board card's `Assign to an agent` aims the row
+at the task** (`AppState::assign_task_to_agent`). The default is the workspace bound to the task
+(`WorkspaceBinding::Task`). With none, the default is **New workspace…** with the branch
+`kubiq/<key-or-short-id>-<slug(title)>`, and Start sends `NewWorkspace.binding = Task(id)`. A New
+workspace… start from any task assignment (`NewAgentForm::for_task`) binds the new workspace to that
+task.
 
 **Resume conversation** is the third tab. It lists the harness conversations kept on disk for the
 project, newest first: Claude Code, Codex and ACP agents (`Message::ListHarnessHistory`, answered
@@ -249,6 +273,11 @@ a start sends them as `grants`; the mission launchers send none. A folder that d
 created when a confined run starts, and one that cannot be created is left out of that run with a
 log warning rather than failing it (`Agents::rw_folder_ready`). A conversation's launch folders
 and picked policies are written on its row, so a revive after a restart is confined with them.
+
+**The form's footer warns about a server that needs a sign-in.** One line appears when a ticked
+catalog MCP server is `Missing`, `Expired` or `Failed` in `settings.mcp_auth`. The state is looked
+up in the layer that defines the server: the project's when it holds the id, else the
+application's. The line names the servers and sends the user to Settings, MCP servers (`D248`).
 
 **Sandbox policies are picked from a checklist behind the Policies button, beside Extra folders.** The
 button reads `Policies`, and carries the pick count (`Policies · 2`). It is live only while isolation
@@ -592,7 +621,14 @@ in that session, read off the work rather than carried on the session, because a
 description on the wire. A session with no agents in it is not drawn at all. One click reveals: an
 agent in a column comes to the front of it, and a benched one opens a column of its own — or joins
 the focused column when the row is already full. The row folds its session, and the header's one
-control folds every session or opens every one. **Each agent row carries the hexagon status mark** (`ui::teams::status::status_mark`), a status chip showing the agent's current activity (`status.chip()`) in the status's color, and — for agents with live conversations — the shared three-dots lifecycle menu (`lifecycle_menu`).
+control folds every session or opens every one. **Once a linked workspace has agents, the sessions
+group under a workspace heading** (`D254`). The heading has the `MISSIONS`
+heading's style: a fold chevron, `⎇ <branch>`, the bound task's or mission's title faint after it,
+and the count of its agents. The session groups sit under it with no further indent, and each keeps
+its coloured bar. The main workspace's heading comes first, then the linked ones in the catalogue's
+order. A click on the heading's label switches the window to that workspace. A project with no
+linked workspace with agents draws no heading. A session header carries no `WORKTREE` tag: the
+heading says it. **Each agent row carries the hexagon status mark** (`ui::teams::status::status_mark`), a status chip showing the agent's current activity (`status.chip()`) in the status's color, and — for agents with live conversations — the shared three-dots lifecycle menu (`lifecycle_menu`).
 
 **A Missions section sits above the sessions (M14).** One row per mission not `Done` or
 `Abandoned`, most recently active first — closed ones sort last and draw only once the header's
@@ -614,7 +650,9 @@ live conversation here is silent rather than drawn wrong.
 **A live conversation is a family of its own, and every message in it names an agent.** Going out:
 `StartConversation`, `PromptAgent`, `CancelTurn`, `AnswerPermission`, `SetAgentConfig` and
 `EndConversation`, with `ListAgentTypes` behind the `New agent` menu. Coming back:
-`ConversationStarted`, `ConversationUpdate`, `ConversationEnded` and `ConversationError`. An update
+`ConversationStarted`, `ConversationUpdate`, `ConversationEnded` and `ConversationError`. A start
+from the Workspace row's **New workspace…** carries `StartConversation::workspace`, and its refusal
+comes back as `WorkspaceError` with `agent_id` set. An update
 is a delta rather than a record, so the transcript is a fold the window keeps and the host never
 re-sends; the family's payloads and its ordering rule belong to the transport contract.
 
@@ -687,6 +725,16 @@ would drift apart again — plus `start_new_agent()`, `send_prompt()` and `take_
 too. `WorkbenchState` holds the live form as `new_agent`, the `+` menu as `new_agent_menu`
 (`NewAgentMenu`: where it opened, which `NewAgentSurface` asked, and whether the attach stage is
 drawn), and the held preambles as `agent_preambles`, one entry per conversation, taken on first use.
+The Workspace row is `NewAgentForm::workspace` (a `WorkspacePick`), `workspace_start` and
+`workspace_error`. `WorkspaceChoices::new` builds its rows from the owner's catalogue record and
+`suggested_branch` the prefilled branch. `AppState::new_agent_workspace_choices` answers `None` to
+hide the row. `start_new_agent` reads the branch and base from the New workspace dialog's two
+fields, `workspace_name_input` and `workspace_base_input`, because the two dialogs are never up at
+once. `wire.rs` hands `ConversationStarted` to `new_agent_conversation_started` and a
+`WorkspaceError` with an `agent_id` to `new_agent_workspace_refused`. The sidebar's grouping is
+`state::agents::workspace_groups`, a pure reading of the drawn sessions, the owner record and the
+main branch. A heading's fold is `AgentsView::collapsed_workspaces`. Tests:
+`crates/kubiq/tests/workspace_agents.rs`.
 
 `state/conversation.rs` is one live agent's transcript as the window holds it. `Conversation::apply`
 folds a delta in — a chunk extends the block its message id names, a change of id starts a new one, a

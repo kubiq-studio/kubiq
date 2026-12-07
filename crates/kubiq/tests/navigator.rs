@@ -50,6 +50,7 @@ fn ask(
     rows(
         query,
         project,
+        &[],
         recents,
         marks,
         &files,

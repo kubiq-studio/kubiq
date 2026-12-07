@@ -234,6 +234,8 @@ impl Catalog {
                 env: mcp.env.clone(),
                 url: mcp.url.clone().filter(|it| !it.is_empty()),
                 headers: mcp.headers.clone(),
+                // The form does not edit the sign-in block, so an edit keeps it (`D248`).
+                oauth: kept.as_ref().and_then(|it| it.def.oauth.clone()),
             },
             expose: kept.as_ref().map_or(McpExpose::Tools, |it| it.expose),
             summary: kept.and_then(|it| it.summary),
@@ -615,6 +617,7 @@ mod tests {
                     env: BTreeMap::new(),
                     url: None,
                     headers: BTreeMap::new(),
+                    oauth: None,
                 },
                 expose: McpExpose::Skill,
                 summary: Some("a summary".into()),

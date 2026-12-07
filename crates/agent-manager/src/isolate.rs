@@ -1269,6 +1269,16 @@ fn context(run: &RunSpec, options: &IsolateOptions) -> isol8::Context {
 fn read_write_grants(dir: &Path, run: &RunSpec, options: &IsolateOptions) -> Vec<String> {
     let mut grants = vec![path_string(dir), path_string(&run.cwd)];
 
+    // A linked worktree commits into git data outside its folder.
+    if let Some(git) = linked_worktree(&run.cwd) {
+        for path in worktree_rw_grants(&git) {
+            let grant = path_string(&path);
+            if !grants.contains(&grant) {
+                grants.push(grant);
+            }
+        }
+    }
+
     // The same value `Context.real_home` carries, so a grant and a `~`
     // expansion in a layer cannot disagree about where the home is.
     let real_home = isol8::home::real_home();
@@ -1348,12 +1358,147 @@ fn read_only_grants(run: &RunSpec, options: &IsolateOptions) -> Vec<String> {
             grants.push(grant);
         }
     }
+    // A linked worktree reads its main repository's git dir.
+    if let Some(git) = linked_worktree(&run.cwd) {
+        let grant = path_string(&git.common);
+        if !grants.contains(&grant) {
+            grants.push(grant);
+        }
+    }
 
     grants
 }
 
 fn path_string(path: &Path) -> String {
     path.display().to_string()
+}
+
+/// The git data of a linked worktree, both folders canonical.
+///
+/// `admin` is `<common>/worktrees/<name>`: this worktree's `HEAD` and index.
+/// `common` is the main repository's git dir.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeGit {
+    /// This worktree's admin dir, `<common>/worktrees/<name>`.
+    pub admin: PathBuf,
+    /// The main repository's git dir.
+    pub common: PathBuf,
+}
+
+/// The git data a linked worktree at `cwd` writes outside it, or `None` when
+/// `cwd` is not one.
+///
+/// Plain file reads only: no git library and no `git` process. A folder with no
+/// `.git` file gives `None` without a word. Once a `.git` file exists, every
+/// failed check gives `None` and one warning that names the reason. The checks
+/// matter because a cloned repository can hold a `.git` file that points at any
+/// folder, and the grants made from it are read-write.
+pub fn linked_worktree(cwd: &Path) -> Option<WorktreeGit> {
+    let dot_git = cwd.join(".git");
+    if !dot_git.is_file() {
+        return None;
+    }
+    match check_worktree(cwd, &dot_git) {
+        Ok(found) => Some(found),
+        Err(reason) => {
+            tracing::warn!(
+                cwd = %cwd.display(),
+                "not granting git data for {}: {reason}",
+                dot_git.display()
+            );
+            None
+        }
+    }
+}
+
+fn check_worktree(cwd: &Path, dot_git: &Path) -> std::result::Result<WorktreeGit, String> {
+    let text = std::fs::read_to_string(dot_git).map_err(|e| format!("cannot read it: {e}"))?;
+    let target = text
+        .lines()
+        .next()
+        .and_then(|line| line.strip_prefix("gitdir:"))
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .ok_or("the first line is not `gitdir: <path>`")?;
+    let admin = canonical_from(cwd, target).map_err(|e| format!("gitdir {target}: {e}"))?;
+
+    let commondir = std::fs::read_to_string(admin.join("commondir"))
+        .map_err(|_| "the gitdir has no commondir, so it is not a linked worktree".to_string())?;
+    let common = canonical_from(&admin, commondir.trim())
+        .map_err(|e| format!("commondir {}: {e}", commondir.trim()))?;
+
+    let back = std::fs::read_to_string(admin.join("gitdir"))
+        .map_err(|e| format!("the gitdir has no back-link: {e}"))?;
+    let back = canonical_from(&admin, back.trim())
+        .map_err(|e| format!("back-link {}: {e}", back.trim()))?;
+    let own = dot_git
+        .canonicalize()
+        .map_err(|e| format!("cannot resolve it: {e}"))?;
+    if back != own {
+        return Err(format!(
+            "the back-link names {}, not this folder",
+            back.display()
+        ));
+    }
+
+    if admin.parent() != Some(common.join("worktrees").as_path()) {
+        return Err(format!(
+            "the gitdir is not directly under {}",
+            common.join("worktrees").display()
+        ));
+    }
+    if !common.join("objects").is_dir() || !common.join("HEAD").is_file() {
+        return Err(format!(
+            "{} is not a git dir (no objects or HEAD)",
+            common.display()
+        ));
+    }
+    for name in WORKTREE_RW_DIRS {
+        check_inside_common(&common, name)?;
+    }
+    Ok(WorktreeGit { admin, common })
+}
+
+/// The common-dir folders a linked worktree writes to, granted read-write.
+const WORKTREE_RW_DIRS: [&str; 3] = ["objects", "refs", "logs"];
+
+/// Refuses `<common>/<name>` when it is a symlink or resolves outside `common`.
+/// `is_dir` follows links, so a forged common dir could otherwise name any
+/// folder as its `objects` and get it granted read-write. A missing folder
+/// passes: the sandbox cannot create it, because the common dir is read-only.
+fn check_inside_common(common: &Path, name: &str) -> std::result::Result<(), String> {
+    let path = common.join(name);
+    let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        return Ok(());
+    };
+    if meta.file_type().is_symlink() {
+        return Err(format!("{} is a symlink", path.display()));
+    }
+    let resolved = path
+        .canonicalize()
+        .map_err(|e| format!("cannot resolve {}: {e}", path.display()))?;
+    if resolved != path {
+        return Err(format!(
+            "{} resolves to {}, outside {}",
+            path.display(),
+            resolved.display(),
+            common.display()
+        ));
+    }
+    Ok(())
+}
+
+/// `path` canonicalised, a relative one resolved against `base`.
+fn canonical_from(base: &Path, path: &str) -> std::io::Result<PathBuf> {
+    base.join(path).canonicalize()
+}
+
+/// The read-write grants for a linked worktree: never `hooks/`, `config` or the
+/// common dir itself.
+fn worktree_rw_grants(git: &WorktreeGit) -> Vec<PathBuf> {
+    std::iter::once(git.admin.clone())
+        .chain(WORKTREE_RW_DIRS.iter().map(|name| git.common.join(name)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -1401,6 +1546,184 @@ mod tests {
         let rw = confined.spec.add_dirs_rw;
         assert!(rw.contains(&cfg_dir.path().display().to_string()));
         assert!(rw.contains(&cwd.path().display().to_string()));
+    }
+
+    /// A hand-made linked worktree: `<root>/main/.git` (common) and
+    /// `<root>/wt` (the worktree). Returns `(root, common, wt, admin)`, all
+    /// canonical.
+    fn worktree_layout() -> (TempDir, PathBuf, PathBuf, PathBuf) {
+        let root = TempDir::new().expect("root");
+        let base = root.path().canonicalize().expect("canonical root");
+        let common = base.join("main/.git");
+        let admin = common.join("worktrees/feat");
+        let wt = base.join("wt");
+        for dir in [
+            common.join("objects"),
+            common.join("refs"),
+            common.join("logs"),
+            common.join("hooks"),
+            admin.clone(),
+            wt.clone(),
+        ] {
+            std::fs::create_dir_all(dir).expect("mkdir");
+        }
+        std::fs::write(common.join("HEAD"), "ref: refs/heads/main\n").expect("HEAD");
+        std::fs::write(common.join("config"), "").expect("config");
+        std::fs::write(admin.join("commondir"), "../..\n").expect("commondir");
+        std::fs::write(admin.join("gitdir"), format!("{}\n", wt.join(".git").display()))
+            .expect("back-link");
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", admin.display()))
+            .expect("gitlink");
+        (root, common, wt, admin)
+    }
+
+    fn grants_for(cwd: &Path) -> (Vec<String>, Vec<String>) {
+        let state = TempDir::new().expect("state dir");
+        let cfg = TempDir::new().expect("config dir");
+        let run = sandboxed_run(cwd, "");
+        let options = IsolateOptions::new(state.path().to_path_buf());
+        (
+            read_write_grants(cfg.path(), &run, &options),
+            read_only_grants(&run, &options),
+        )
+    }
+
+    // 1. A linked worktree grants its git data: read-write on the admin dir,
+    // objects, refs and logs, read-only on the common dir. Never hooks or config.
+    #[test]
+    fn linked_worktree_grants_git_data_without_hooks_or_config() {
+        let (_root, common, wt, admin) = worktree_layout();
+        let found = linked_worktree(&wt).expect("a linked worktree");
+        assert_eq!(found, WorktreeGit { admin: admin.clone(), common: common.clone() });
+
+        let (rw, ro) = grants_for(&wt);
+        for path in [&admin, &common.join("objects"), &common.join("refs"), &common.join("logs")] {
+            assert!(rw.contains(&path_string(path)), "rw misses {}", path.display());
+        }
+        assert!(ro.contains(&path_string(&common)));
+        assert!(!rw.contains(&path_string(&common)));
+        for path in [common.join("hooks"), common.join("config")] {
+            let grant = path_string(&path);
+            assert!(!rw.contains(&grant) && !ro.contains(&grant));
+        }
+    }
+
+    // 2. A normal repository and a plain folder add nothing.
+    #[test]
+    fn plain_folder_and_normal_repo_get_no_git_grants() {
+        let plain = TempDir::new().expect("plain");
+        assert!(linked_worktree(plain.path()).is_none());
+
+        let repo = TempDir::new().expect("repo");
+        std::fs::create_dir(repo.path().join(".git")).expect(".git dir");
+        assert!(linked_worktree(repo.path()).is_none());
+
+        let (rw, ro) = grants_for(repo.path());
+        assert!(!rw.iter().any(|g| g.contains(".git")));
+        assert!(!ro.iter().any(|g| g.contains(".git")));
+    }
+
+    // 3. A `.git` file that points outside `worktrees/`, or whose back-link
+    // disagrees, grants nothing.
+    #[test]
+    fn forged_gitlinks_get_no_grant() {
+        // Points at a folder that is no worktree admin dir.
+        let (_root, _common, wt, _admin) = worktree_layout();
+        let victim = TempDir::new().expect("victim");
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", victim.path().display()))
+            .expect("gitlink");
+        assert!(linked_worktree(&wt).is_none());
+        let (rw, _) = grants_for(&wt);
+        assert!(!rw.contains(&path_string(victim.path())));
+
+        // Admin dir outside `<common>/worktrees/`.
+        let (_root, common, wt, admin) = worktree_layout();
+        let moved = common.join("elsewhere");
+        std::fs::rename(&admin, &moved).expect("move admin");
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", moved.display()))
+            .expect("gitlink");
+        assert!(linked_worktree(&wt).is_none());
+
+        // Back-link names another folder.
+        let (_root, _common, wt, admin) = worktree_layout();
+        std::fs::write(admin.join("gitdir"), "/somewhere/else/.git\n").expect("back-link");
+        assert!(linked_worktree(&wt).is_none());
+    }
+
+    // 3b. A common dir whose `objects`, `refs` or `logs` is a symlink grants
+    // nothing: the link target would otherwise be granted read-write.
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_common_subdir_gets_no_grant() {
+        for name in WORKTREE_RW_DIRS {
+            let (_root, common, wt, _admin) = worktree_layout();
+            let outside = TempDir::new().expect("outside");
+            let link = common.join(name);
+            std::fs::remove_dir(&link).expect("rm dir");
+            std::os::unix::fs::symlink(outside.path(), &link).expect("symlink");
+            assert!(linked_worktree(&wt).is_none(), "{name} symlink accepted");
+            let (rw, ro) = grants_for(&wt);
+            let target = path_string(&outside.path().canonicalize().unwrap());
+            assert!(!rw.iter().any(|g| g.starts_with(&target)), "rw holds {target}");
+            assert!(!ro.iter().any(|g| g.starts_with(&target)), "ro holds {target}");
+        }
+    }
+
+    // 4. A submodule gitlink has no `commondir`.
+    #[test]
+    fn submodule_gitlink_gets_no_grant() {
+        let root = TempDir::new().expect("root");
+        let modules = root.path().join("super/.git/modules/sub");
+        std::fs::create_dir_all(&modules).expect("modules");
+        let sub = root.path().join("super/sub");
+        std::fs::create_dir_all(&sub).expect("sub");
+        std::fs::write(sub.join(".git"), format!("gitdir: {}\n", modules.display()))
+            .expect("gitlink");
+        assert!(linked_worktree(&sub).is_none());
+    }
+
+    // 5. A relative `gitdir:` resolves against `cwd`.
+    #[test]
+    fn relative_gitdir_resolves_against_cwd() {
+        let (_root, common, wt, admin) = worktree_layout();
+        std::fs::write(wt.join(".git"), "gitdir: ../main/.git/worktrees/feat\n")
+            .expect("gitlink");
+        let found = linked_worktree(&wt).expect("a linked worktree");
+        assert_eq!(found, WorktreeGit { admin, common });
+    }
+
+    // A real `git worktree add` produces a layout the checks accept.
+    #[test]
+    fn real_git_worktree_is_detected() {
+        let git = |dir: &Path, args: &[&str]| {
+            std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .current_dir(dir)
+                .output()
+        };
+        let root = TempDir::new().expect("root");
+        let main = root.path().join("main");
+        std::fs::create_dir(&main).expect("main");
+        let Ok(init) = git(&main, &["init", "-q"]) else {
+            return; // git is not installed
+        };
+        if !init.status.success() {
+            return;
+        }
+        let wt = root.path().join("wt");
+        let added = git(
+            &main,
+            &["commit", "-q", "--allow-empty", "-m", "x"],
+        )
+        .and_then(|_| git(&main, &["worktree", "add", "-q", "-b", "feat", wt.to_str().unwrap()]))
+        .expect("git runs");
+        assert!(added.status.success(), "{added:?}");
+
+        let found = linked_worktree(&wt).expect("a linked worktree");
+        assert_eq!(found.common, main.join(".git").canonicalize().unwrap());
+        assert!(found.admin.starts_with(found.common.join("worktrees")));
+        assert!(linked_worktree(&main).is_none());
     }
 
     // 3. Every Source::Dir a run's skills and profile overlays

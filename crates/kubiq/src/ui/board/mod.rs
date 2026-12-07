@@ -42,6 +42,7 @@ use gpui_component::{Icon, IconName, Sizable as _, Size};
 use kubiq_proto::ids::TaskId;
 use kubiq_proto::mission::{self, MissionSnapshot, Phase};
 use kubiq_proto::work::{Level, Status, TaskRecord};
+use kubiq_proto::workspace::WorkspaceBinding;
 
 use crate::app::AppState;
 use crate::state::MenuId;
@@ -1051,13 +1052,28 @@ fn task_card(
                 })
                 .child(title),
         )
-        .children(shape_line(app, task, view, window, cx));
+        .children(shape_line(app, task, view, window, cx))
+        .children(bound_branch_line(app, task, view, window, cx));
 
     if !folded {
         if !task.steps.is_empty() {
             root = root.child(meter(work::fraction(task), colour));
         }
-        root = root.child(now_line(app, task, view, window, cx));
+        root = root.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .overflow_hidden()
+                        .truncate()
+                        .child(now_line(app, task, view, window, cx)),
+                )
+                .children(create_workspace_control(app, task, view, window, cx)),
+        );
         root = root.children(comment_mark(task));
     }
 
@@ -1105,6 +1121,101 @@ fn task_card(
             })
         })
         .into_any_element()
+}
+
+/// The card's bound workspace (D252): a line with its branch. A click opens the workspace.
+fn bound_branch_line(
+    app: &AppState,
+    task: &TaskRecord,
+    view: &Entity<AppState>,
+    window: &Window,
+    cx: &App,
+) -> Option<AnyElement> {
+    let root = app.project(cx)?;
+    let id = task.id;
+    let (_, branch) = app.bound_branch(root, WorkspaceBinding::Task(id), cx)?;
+    Some(
+        div()
+            .flex()
+            .flex_none()
+            .min_w(px(0.))
+            .child(
+                div()
+                    .id(eid("board-task-workspace", id))
+                    .flex()
+                    .min_w(px(0.))
+                    .ml(px(-4.))
+                    .items_center()
+                    .gap_1()
+                    .px_1()
+                    .cursor_pointer()
+                    .hover(|this| this.bg(theme::hover()))
+                    .child(crate::ui::workspace::branch_mark(theme::accent()))
+                    .child(
+                        mono(branch, theme::text_muted())
+                            .text_size(theme::font(Family::Chrome, Role::Meta))
+                            .min_w(px(0.))
+                            .truncate(),
+                    )
+                    .tooltip(|window, cx| {
+                        gpui_component::tooltip::Tooltip::new("Open workspace").build(window, cx)
+                    })
+                    .on_click(window.listener_for(view, move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.open_bound_workspace(WorkspaceBinding::Task(id), cx);
+                    })),
+            )
+            .into_any_element(),
+    )
+}
+
+/// The card's **Create workspace** (D252, by hand), at the end of its last line. A task with a bound
+/// workspace, a named board, a mission parent, a closed task and a project that cannot have linked
+/// workspaces offer none.
+fn create_workspace_control(
+    app: &AppState,
+    task: &TaskRecord,
+    view: &Entity<AppState>,
+    window: &Window,
+    cx: &App,
+) -> Option<AnyElement> {
+    let root = app.project(cx)?;
+    let id = task.id;
+    if app
+        .bound_workspace(root, WorkspaceBinding::Task(id), cx)
+        .is_some()
+    {
+        return None;
+    }
+    let offered = !app.board_is_named(cx)
+        && task.level != Some(Level::Mission)
+        && !matches!(task.status, Status::Done | Status::Abandoned)
+        && app.workspaces_available(root, cx);
+    offered.then(|| {
+        div()
+            .id(eid("board-task-create-workspace", id))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_0p5()
+            .px_1()
+            .cursor_pointer()
+            .hover(|this| this.bg(theme::hover()))
+            .child(crate::ui::workspace::branch_mark(theme::text_faint()))
+            .child(
+                Icon::new(IconName::Plus)
+                    .with_size(Size::XSmall)
+                    .text_color(theme::text_faint()),
+            )
+            .tooltip(|window, cx| {
+                gpui_component::tooltip::Tooltip::new("Create workspace").build(window, cx)
+            })
+            .on_click(window.listener_for(view, move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.create_task_workspace(id, cx);
+            }))
+            .into_any_element()
+    })
 }
 
 /// How the agents on the task are arranged, whose work it is, and the issue it stands for.

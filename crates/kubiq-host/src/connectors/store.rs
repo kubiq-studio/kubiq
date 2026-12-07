@@ -1,10 +1,11 @@
 //! Where a connection's token lives, and what it says about itself.
 //!
-//! Six kinds of secret are filed here, in six namespaces that cannot collide: a connection's
+//! Seven kinds of secret are filed here, in seven namespaces that cannot collide: a connection's
 //! token ([`key`]), the client secret of an OAuth registration Kubiq authenticates *as*
 //! ([`app_key`]), an API provider's key ([`ai_key`]), the passphrase or password an SSH
 //! profile authenticates with ([`ssh_key`]), the key that seals saved database passwords
-//! ([`db_key`]), and a protected wiki's password ([`wiki_key`]). One store rather than six, because
+//! ([`db_key`]), a protected wiki's password ([`wiki_key`]), and the OAuth grant of a remote MCP
+//! server ([`grant_key`], `D248`). One store rather than seven, because
 //! whether the platform's keychain works at all is one fact and [`Store::usable`] answers it once —
 //! and because a second [`OsSecretStore`] over the same directory would be a second answer to it.
 //!
@@ -18,17 +19,21 @@
 //! [`credential_validity`] work here unmodified: it looks for a numeric `*expire*` field anywhere in
 //! a blob's JSON, so `expires_at` is found without either half knowing about the other.
 
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use agent_manager::Validity;
 use agent_manager::credentials::{
     CredentialBlob, CredentialId, OsSecretStore, SecretStore, credential_validity,
 };
+use agent_manager::mcp::oauth::{Grant, grant_name};
 use serde::{Deserialize, Serialize};
 use kubiq_proto::connectors::ProviderId;
 use kubiq_proto::ids::{AiProviderId, ConnectionId, KbSourceId, OauthAppId, SshProfileId};
 use kubiq_proto::messages::LoginStatus;
+
+use super::refresh::{Flight, Flights};
 
 /// The one file a connection's credential is made of.
 const BLOB: &str = "token.json";
@@ -55,22 +60,64 @@ pub struct Token {
 
 /// The connector family's secret store.
 pub struct Store {
-    inner: OsSecretStore,
+    inner: Box<dyn SecretStore>,
     /// Whether the platform's store actually works, answered once.
     ///
     // ponytail: probed on first use rather than at construction, so building a host does no
     // keychain I/O and a test that never connects never touches the user's login keychain. Every
     // flow asks before it does anything, which is still before a browser opens.
     usable: OnceLock<Result<(), String>>,
+    /// The credentials being refreshed now: one refresh at a time for each
+    /// ([`super::refresh::Flights`]).
+    flights: Arc<Flights>,
+    /// Connector tokens refreshed but not stored, because the store refused the write. The
+    /// provider may have rotated the refresh token, so the new one is kept here and stored at the
+    /// next use ([`super::refresh::access_token`]).
+    unsaved: Mutex<HashMap<ConnectionId, Token>>,
 }
 
 impl Store {
     /// The store under Kubiq's config root. Constructing does no I/O.
     pub fn open(root: &Path) -> Self {
+        Self::with_secrets(Box::new(OsSecretStore::new(root.join("keychain"))))
+    }
+
+    /// The store over another secret store. For a test, which gives it a memory store: the
+    /// application itself always opens the platform's store with [`Self::open`].
+    pub fn with_secrets(secrets: Box<dyn SecretStore>) -> Self {
         Self {
-            inner: OsSecretStore::new(root.join("keychain")),
+            inner: secrets,
             usable: OnceLock::new(),
+            flights: Arc::default(),
+            unsaved: Mutex::default(),
         }
+    }
+
+    /// The token of connection `id` that was refreshed and not stored, if any.
+    pub fn unsaved(&self, id: ConnectionId) -> Option<Token> {
+        self.unsaved
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&id)
+            .cloned()
+    }
+
+    /// Keep `token` as the unsaved token of connection `id`, or drop the one kept with `None`.
+    pub fn keep_unsaved(&self, id: ConnectionId, token: Option<Token>) {
+        let mut unsaved = self
+            .unsaved
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match token {
+            Some(token) => unsaved.insert(id, token),
+            None => unsaved.remove(&id),
+        };
+    }
+
+    /// Hold the refresh gate of one credential, named by `key`, until the [`Flight`] drops. Blocks
+    /// while another thread holds it. A worker thread's call only.
+    pub fn hold(&self, key: &str) -> Flight {
+        self.flights.hold(key)
     }
 
     /// Whether a token can actually be kept. A round trip, because a store that lists and cannot
@@ -100,6 +147,7 @@ impl Store {
     }
 
     pub fn delete(&self, provider: ProviderId, id: ConnectionId) -> Result<(), String> {
+        self.keep_unsaved(id, None);
         self.inner
             .delete(&key(provider, id))
             .map_err(|error| error.to_string())
@@ -257,6 +305,49 @@ impl Store {
         let blobs = self.inner.get(&app_key(app)).ok().flatten()?;
         let blob = blobs.first()?;
         String::from_utf8(blob.bytes.clone()).ok()
+    }
+
+    /// The MCP grant stored for the canonical `resource`, or `None`. A grant whose blob names
+    /// another resource is `None` too: the key is a hash, and the URL inside is the check.
+    pub fn grant(&self, resource: &str) -> Result<Option<Grant>, String> {
+        let Some(blobs) = self
+            .inner
+            .get(&grant_key(resource))
+            .map_err(|error| error.to_string())?
+        else {
+            return Ok(None);
+        };
+        let Some(blob) = blobs.iter().find(|blob| blob.name == BLOB) else {
+            return Ok(None);
+        };
+        let grant: Grant = serde_json::from_slice(&blob.bytes)
+            .map_err(|error| format!("the stored MCP sign-in is not readable: {error}"))?;
+        Ok((grant.resource == resource).then_some(grant))
+    }
+
+    /// Keep an MCP grant under its own resource, in place of any grant there.
+    pub fn put_grant(&self, grant: &Grant) -> Result<(), String> {
+        let bytes = serde_json::to_vec(grant).map_err(|error| error.to_string())?;
+        self.inner
+            .set(&grant_key(&grant.resource), &[blob(bytes)])
+            .map_err(|error| error.to_string())
+    }
+
+    /// Remove the MCP grant of `resource`. Succeeds when there is none.
+    pub fn delete_grant(&self, resource: &str) -> Result<(), String> {
+        self.inner
+            .delete(&grant_key(resource))
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// Where the OAuth grant of a remote MCP server is filed — a seventh namespace, `mcp:grant`,
+/// keyed by the hex SHA-256 of the canonical resource (`D248`). The resource URL is kept inside the
+/// grant, so the key needs no escaping and leaks nothing.
+pub fn grant_key(resource: &str) -> CredentialId {
+    CredentialId {
+        harness: "mcp:grant".to_string(),
+        name: grant_name(resource),
     }
 }
 

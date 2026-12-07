@@ -134,6 +134,11 @@ pub struct ProjectRecord {
     /// (`D233`). Both off by default, and for every record written before the field existed.
     #[serde(default, skip_serializing_if = "HarnessAgents::is_off")]
     pub harness_agents: HarnessAgents,
+    /// The project's linked workspaces, each a git worktree (D249). The main
+    /// workspace is implicit: it is this record. Purely additive, so the catalogue version does
+    /// not move.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspaces: Vec<crate::workspace::WorkspaceRecord>,
 }
 
 /// A project's two answers about **harness agents** — the subagent files each harness reads from
@@ -237,6 +242,24 @@ impl LanePref {
 }
 
 impl ProjectRecord {
+    /// The linked workspace with this id.
+    pub fn workspace(&self, id: ProjectId) -> Option<&crate::workspace::WorkspaceRecord> {
+        self.workspaces.iter().find(|ws| ws.id == id)
+    }
+
+    /// The record a linked workspace answers to as a root (D250): this record with the workspace's
+    /// id and folder, and no workspaces of its own. Everything that roots on a folder reads it
+    /// unchanged. `None` when `id` is not one of this project's workspaces.
+    pub fn root_record(&self, id: ProjectId) -> Option<ProjectRecord> {
+        let ws = self.workspace(id)?;
+        Some(ProjectRecord {
+            id: ws.id,
+            path: ws.path.clone(),
+            workspaces: Vec::new(),
+            ..self.clone()
+        })
+    }
+
     /// What this project says about one lane, which is [`LanePref::plain`] for a lane it has never
     /// been asked about.
     pub fn lane(&self, status: Status) -> LanePref {
@@ -598,6 +621,7 @@ mod tests {
             definitions_use_global: true,
             definitions_allowed: Vec::new(),
             harness_agents: Default::default(),
+            workspaces: Vec::new(),
         }
     }
 

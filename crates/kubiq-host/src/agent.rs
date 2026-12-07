@@ -14,6 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use agent_manager::Validity;
 use agent_manager::account::{Account, AccountStore, FsAccountStore};
@@ -332,6 +333,10 @@ pub struct Agents {
     /// [`park_agent`](Self::park_agent). Hooking the coordinator's arms one at a time would mean
     /// finding them all again the next time one is added.
     mcp_agents: crate::mcp::Registry,
+    /// The grants of remote MCP servers (`D248`). A run's remote server with an `oauth` block or a
+    /// cached grant is composed with the listener's proxy route. `None` composes every server as
+    /// the catalog names it.
+    mcp_grants: Option<Arc<crate::mcp::auth::Grants>>,
 }
 
 /// A run composed and ready to spawn: what to exec, where its configuration
@@ -551,6 +556,7 @@ impl Agents {
             commands: BTreeMap::new(),
             mcp_base: None,
             mcp_agents: crate::mcp::Registry::new(),
+            mcp_grants: None,
         }
     }
 
@@ -563,6 +569,12 @@ impl Agents {
     pub fn set_mcp(&mut self, base_url: String, agents: crate::mcp::Registry) {
         self.mcp_base = Some(base_url);
         self.mcp_agents = agents;
+    }
+
+    /// Compose remote MCP servers that need a sign-in through the proxy route, with `grants` as the
+    /// cache that says which servers have one (`D248`).
+    pub fn set_mcp_grants(&mut self, grants: Arc<crate::mcp::auth::Grants>) {
+        self.mcp_grants = Some(grants);
     }
 
     /// The table the listener answers from, for the coordinator to write an agent's facts into
@@ -946,6 +958,7 @@ impl Agents {
                     mission_assistant: record.mission_assistant,
                     tags: record.tags,
                     disabled: record.disabled.unwrap_or(false),
+                    may_create_workspace: record.may_create_workspace.unwrap_or(false),
                     grants: record
                         .extra_rw
                         .into_iter()
@@ -1058,6 +1071,16 @@ impl Agents {
             .and_then(|defaults| defaults.skills)
     }
 
+    /// Whether a definition grants `create_workspace` (D252), with its `extends` chain folded in
+    /// and scoped as [`Self::definition_mcps`] is. False for an id the store does not hold.
+    pub fn definition_may_create_workspace(&self, id: &str, project: Option<ProjectId>) -> bool {
+        let global = self.definition_store();
+        let scoped = project.map(|project| self.project_definition_store(project));
+        let store =
+            ScopedProfileStore::new(&global, scoped.as_ref().map(|it| it as &dyn ProfileStore));
+        flattened(&store, id).is_some_and(|record| record.may_create_workspace == Some(true))
+    }
+
     /// The named definition's `defaults` with its `extends` chain folded in, through the run's scope.
     #[cfg(test)]
     fn definition_defaults(&self, id: &str, project: Option<ProjectId>) -> Option<ProfileDefaults> {
@@ -1150,6 +1173,7 @@ impl Agents {
                 mission_assistant: definition.mission_assistant,
                 tags: definition.tags,
                 disabled: definition.disabled.then_some(true),
+                may_create_workspace: definition.may_create_workspace.then_some(true),
                 extra_rw: definition
                     .grants
                     .into_iter()
@@ -1348,6 +1372,7 @@ impl Agents {
             ),
         ] {
             self.save_definition(AgentDefinition {
+                may_create_workspace: false,
                 id: id.to_string(),
                 description: Some(description.to_string()),
                 agent_type: harness.clone(),
@@ -1506,6 +1531,12 @@ impl Agents {
         let mut options = IsolateOptions::new(self.root.join("isol8"));
         options.grant_toolchains(|name| self.environment.lookup(name));
         options.extra_ro.extend(self.environment.path_dirs());
+        // A confined ACP run reaches a remote MCP server through `kubiq mcp-relay`, which is this
+        // executable (`D248`). A read-only grant lets the run execute it. Landlock grants the
+        // folder that holds it.
+        if let Ok(exe) = std::env::current_exe() {
+            options.extra_ro.push(exe);
+        }
         for grant in self.environment.grants.iter().chain(&self.extra_grants) {
             let path = expand_home(&grant.path);
             if grant.write {
@@ -2106,6 +2137,28 @@ impl Agents {
                 .permission_mode = Some(mode.to_string());
         }
 
+        // A remote server that needs an OAuth sign-in goes through the listener's proxy route, so
+        // the harness never holds the token and never starts a sign-in of its own (`D248`). Read
+        // from the grant index only, which the host read at start: this is the coordinator's
+        // thread, so no keychain read and no gate. An ACP agent's servers go
+        // through the stdio relay, because an adapter's HTTP support is known only after
+        // `initialize`.
+        if let (Some(base), Some(grants)) = (&self.mcp_base, &self.mcp_grants) {
+            let relay = structured && harness.io_support().acp;
+            crate::mcp::auth::route_through_proxy(
+                &mut spec.mcps,
+                key,
+                base,
+                relay,
+                &self.mcp_agents,
+                |server| {
+                    server.oauth.is_some()
+                        || crate::mcp::auth::remote_url(server)
+                            .is_some_and(|url| grants.known(url))
+                },
+            );
+        }
+
         // Kubiq's own servers, inline rather than from the catalog: there is no file behind them
         // to name, only a port this process bound at startup. The run's own key rides in the
         // path, which says which agent is calling. The bearer token minted for that key proves
@@ -2126,6 +2179,7 @@ impl Agents {
                             .iter()
                             .map(|value| ("Authorization".to_string(), value.clone()))
                             .collect(),
+                        oauth: None,
                     }));
                 }
             }
@@ -2936,6 +2990,7 @@ mod tests {
         let project = ProjectId::generate();
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 project: Some(project),
                 ..a_definition("taken2")
             })
@@ -2981,6 +3036,7 @@ mod tests {
         let other = ProjectId::generate();
 
         let info = |id: &str, project: Option<ProjectId>| AgentDefinition {
+            may_create_workspace: false,
             project,
             ..a_definition(id)
         };
@@ -3050,6 +3106,7 @@ mod tests {
         let other = ProjectId::generate();
 
         let info = |mcps: &[&str], project: Option<ProjectId>| AgentDefinition {
+            may_create_workspace: false,
             mcps: mcps.iter().map(|it| it.to_string()).collect(),
             project,
             ..a_definition("review")
@@ -3091,6 +3148,7 @@ mod tests {
             write: true,
         };
         let info = |paths: &[&str], project: Option<ProjectId>| AgentDefinition {
+            may_create_workspace: false,
             grants: paths.iter().map(|path| grant(path)).collect(),
             project,
             ..a_definition("review")
@@ -3134,6 +3192,7 @@ mod tests {
         let project = ProjectId::generate();
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 project: Some(project),
                 ..a_definition("review")
             })
@@ -3170,6 +3229,7 @@ mod tests {
         let project = ProjectId::generate();
         let folder = Path::new("/work/demo");
         let definition = AgentDefinition {
+            may_create_workspace: false,
             grants: ["/work/demo/target", "/data/a"]
                 .iter()
                 .map(|path| Grant {
@@ -3211,12 +3271,14 @@ mod tests {
 
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 skills: vec!["pdf".to_string(), "review".to_string()],
                 ..a_definition("wrote")
             })
             .unwrap();
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 skills: vec!["local".to_string()],
                 project: Some(project),
                 ..a_definition("wrote")
@@ -3275,6 +3337,7 @@ mod tests {
         link(Some(project), folder("project", "review", "PROJECT-REVIEW"));
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 skills: vec!["review".to_string()],
                 ..a_definition("setup")
             })
@@ -3368,6 +3431,7 @@ mod tests {
         }
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 skills: vec!["x".to_string()],
                 ..a_definition("parent")
             })
@@ -3463,6 +3527,7 @@ mod tests {
 
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 tags: vec![
                     TAG_COORDINATOR.to_string(),
                     TAG_WORKER.to_string(),
@@ -3498,6 +3563,7 @@ mod tests {
 
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 tags: vec![TAG_DOC.to_string()],
                 mcps: vec!["kubiq-help".to_string()],
                 ..a_definition("writer")
@@ -3517,6 +3583,7 @@ mod tests {
 
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 description: Some("Reviews pull requests against the style guide.".to_string()),
                 ..a_definition("reviewer")
             })
@@ -3546,12 +3613,36 @@ mod tests {
 
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 disabled: true,
                 ..a_definition("retired")
             })
             .unwrap();
 
         assert!(agents.definitions().unwrap()[0].disabled);
+    }
+
+    /// `may_create_workspace` is kept like `disabled`, and the run's MCP facts read it (D252).
+    #[test]
+    fn the_create_workspace_grant_is_kept_and_read() {
+        let root = tempfile::TempDir::new().unwrap();
+        let agents = with_a_harness(root.path());
+
+        agents
+            .save_definition(AgentDefinition {
+                may_create_workspace: true,
+                ..a_definition("builder")
+            })
+            .unwrap();
+        agents.save_definition(a_definition("plain")).unwrap();
+
+        let saved = agents.definitions().unwrap();
+        let of = |id: &str| saved.iter().find(|d| d.id == id).unwrap().may_create_workspace;
+        assert!(of("builder"));
+        assert!(!of("plain"));
+        assert!(agents.definition_may_create_workspace("builder", None));
+        assert!(!agents.definition_may_create_workspace("plain", None));
+        assert!(!agents.definition_may_create_workspace("nobody", None));
     }
 
     /// A clone is a copy under a new name in the same scope, and it never overwrites: the thing
@@ -3562,6 +3653,7 @@ mod tests {
         let agents = with_a_harness(root.path());
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 mcps: vec!["kubiq-kb".to_string()],
                 tags: vec![TAG_WORKER.to_string()],
                 ..a_definition("worker")
@@ -3712,6 +3804,7 @@ mod tests {
             .unwrap();
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 mode: Some("plan".to_string()),
                 ..worker
             })
@@ -3807,6 +3900,7 @@ mod tests {
 
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 disabled: true,
                 ..scoped[0].clone()
             })
@@ -3841,6 +3935,7 @@ mod tests {
 
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 project: Some(project),
                 prompt: Some("be brief".to_string()),
                 ..a_definition("mine")
@@ -3856,6 +3951,7 @@ mod tests {
 
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 project: Some(project),
                 agent_type: "codex".to_string(),
                 prompt: Some("be brief".to_string()),
@@ -3871,6 +3967,7 @@ mod tests {
 
     fn a_definition(id: &str) -> AgentDefinition {
         AgentDefinition {
+            may_create_workspace: false,
             id: id.to_string(),
             description: None,
             agent_type: "claude-code".to_string(),
@@ -4047,6 +4144,7 @@ mod tests {
         agents.policy_store().set_default("always", true).unwrap();
         agents
             .save_definition(AgentDefinition {
+                may_create_workspace: false,
                 grants: vec![Grant {
                     path: at("from-definition"),
                     write: true,

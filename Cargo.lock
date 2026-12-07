@@ -135,6 +135,7 @@ name = "agent-manager"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "clap",
  "crossterm",
  "directories",
@@ -155,6 +156,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ureq 3.4.2",
+ "url",
  "walkdir",
  "win32job",
 ]
@@ -3667,6 +3669,7 @@ dependencies = [
  "tree-sitter-lua",
  "tree-sitter-make",
  "tree-sitter-md",
+ "tree-sitter-php",
  "tree-sitter-proto",
  "tree-sitter-python",
  "tree-sitter-rust",
@@ -5393,6 +5396,7 @@ dependencies = [
  "gpui-kit-assets",
  "gpui-pre",
  "gpui-pre-platform",
+ "gpui-pre-wgpu",
  "gpui-terminal",
  "gpui-wry",
  "ignore",
@@ -5400,6 +5404,7 @@ dependencies = [
  "keyring",
  "kubiq-archify",
  "kubiq-cells",
+ "kubiq-code",
  "kubiq-db",
  "kubiq-draw",
  "kubiq-md",
@@ -5436,16 +5441,8 @@ dependencies = [
  "tiny_http",
  "tracing",
  "tree-sitter",
- "tree-sitter-c",
  "tree-sitter-c-sharp",
- "tree-sitter-go",
- "tree-sitter-java",
- "tree-sitter-javascript",
- "tree-sitter-md",
- "tree-sitter-python",
- "tree-sitter-rust",
  "tree-sitter-swift",
- "tree-sitter-typescript",
  "ureq 3.4.2",
  "uuid",
  "webview2-com",
@@ -5495,6 +5492,25 @@ dependencies = [
  "libc",
  "serde",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "kubiq-code"
+version = "0.1.0"
+dependencies = [
+ "tree-sitter",
+ "tree-sitter-bash",
+ "tree-sitter-c",
+ "tree-sitter-c-sharp",
+ "tree-sitter-go",
+ "tree-sitter-java",
+ "tree-sitter-javascript",
+ "tree-sitter-md",
+ "tree-sitter-php",
+ "tree-sitter-python",
+ "tree-sitter-rust",
+ "tree-sitter-swift",
+ "tree-sitter-typescript",
 ]
 
 [[package]]
@@ -5565,6 +5581,7 @@ dependencies = [
  "keyring",
  "kubiq-archify",
  "kubiq-cells",
+ "kubiq-code",
  "kubiq-db",
  "kubiq-notebook",
  "kubiq-proto",
@@ -12056,6 +12073,16 @@ name = "tree-sitter-md"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2efd398be546456c814598ee56c0f51769a77241511b4a58077815d120afa882"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-php"
+version = "0.24.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0d8c17c3ab69052c5eeaa7ff5cd972dd1bc25d1b97ee779fec391ad3b5df5592"
 dependencies = [
  "cc",
  "tree-sitter-language",

@@ -145,7 +145,7 @@ pub fn credential_validity(blobs: &[CredentialBlob], now_ms: i64) -> Validity {
     let mut max_expiry: Option<i64> = None;
     for blob in blobs {
         if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&blob.bytes)
-            && let Some(ms) = max_expiry_ms(&v)
+            && let Some(ms) = max_expiry_ms(login_scope(&v))
         {
             max_expiry = Some(max_expiry.map_or(ms, |cur| cur.max(ms)));
         }
@@ -211,8 +211,22 @@ pub fn login_is_usable(bytes: &[u8]) -> bool {
         return true;
     };
     let (mut found, mut any_set) = (false, false);
-    tokens(&v, &mut found, &mut any_set);
+    tokens(login_scope(&v), &mut found, &mut any_set);
     !found || any_set
+}
+
+/// The part of a parsed blob that holds the harness login.
+///
+/// Claude Code keeps its login under `claudeAiOauth` and, in the same `.credentials.json`, the
+/// tokens of the remote MCP servers it signed in to under `mcpOAuth`. An MCP token is not the
+/// login: a live one next to an expired or blanked `claudeAiOauth` must not make the account read
+/// as signed in (`D247`). So a blob with a `claudeAiOauth` object is judged on that object alone.
+/// Every other blob is judged whole, as before.
+fn login_scope(v: &serde_json::Value) -> &serde_json::Value {
+    match v.get("claudeAiOauth") {
+        Some(login @ serde_json::Value::Object(_)) => login,
+        _ => v,
+    }
 }
 
 /// Recursively find the maximum numeric [`is_expiry`] value in `v`, normalized
@@ -418,6 +432,49 @@ mod tests {
             v,
             Validity::Expired {
                 expires_at_ms: past
+            }
+        );
+    }
+
+    #[test]
+    fn an_mcp_token_does_not_make_an_expired_claude_login_valid() {
+        let past = 1_000_000_000_000i64;
+        let far_future = 5_000_000_000_000i64;
+        let bytes = format!(
+            "{{\"claudeAiOauth\":{{\"accessToken\":\"a\",\"refreshToken\":\"r\",\"expiresAt\":{past}}},\
+             \"mcpOAuth\":{{\"srv|1\":{{\"accessToken\":\"m\",\"expiresAt\":{far_future}}}}}}}"
+        );
+        let v = credential_validity(&[blob(bytes.as_bytes())], 2_000_000_000_000);
+        assert_eq!(
+            v,
+            Validity::Expired {
+                expires_at_ms: past
+            }
+        );
+    }
+
+    #[test]
+    fn an_mcp_token_does_not_make_a_blanked_claude_login_usable() {
+        let far_future = 5_000_000_000_000i64;
+        let bytes = format!(
+            "{{\"claudeAiOauth\":{{\"accessToken\":\"\",\"refreshToken\":\"\",\"expiresAt\":0}},\
+             \"mcpOAuth\":{{\"srv|1\":{{\"accessToken\":\"m\",\"expiresAt\":{far_future}}}}}}}"
+        );
+        assert!(!login_is_usable(bytes.as_bytes()));
+        let v = credential_validity(&[blob(bytes.as_bytes())], 1_000_000_000_000);
+        assert_eq!(v, Validity::Empty);
+    }
+
+    #[test]
+    fn a_blob_without_claude_login_is_still_read_whole() {
+        let future = 5_000_000_000_000i64;
+        let bytes = format!("{{\"tokens\":{{\"access_token\":\"a\",\"expires_at\":{future}}}}}");
+        assert!(login_is_usable(bytes.as_bytes()));
+        let v = credential_validity(&[blob(bytes.as_bytes())], 1_000_000_000_000);
+        assert_eq!(
+            v,
+            Validity::Valid {
+                expires_at_ms: Some(future)
             }
         );
     }

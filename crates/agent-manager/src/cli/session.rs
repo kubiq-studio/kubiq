@@ -155,7 +155,18 @@ fn cmd_resume(id: &str) -> Result<()> {
     };
 
     let meta = session::load(&root, id)?;
-    let spec = rebuild_spec(&meta)?;
+    let mut spec = rebuild_spec(&meta)?;
+    // As `am <harness>` does: a remote server that needs OAuth goes through the bridge this
+    // process hosts for the run.
+    let settings = super::mcp::settings()?;
+    let relays = super::mcp::relay_oauth_servers(
+        &mut spec.mcps,
+        &std::env::current_exe()?,
+        &*super::mcp::stored_grant_lookup(&settings),
+        &|servers| {
+            crate::mcp::oauth::relay::RelayHost::start(servers, super::mcp::open_grants(&settings))
+        },
+    )?;
 
     let Some(harness) = crate::harness::resolve(&meta.harness) else {
         bail!(
@@ -189,7 +200,9 @@ fn cmd_resume(id: &str) -> Result<()> {
             // original policy is a row in `_docs/open-points.md`.
             confined: None,
         },
-    )
+    )?;
+    drop(relays);
+    Ok(())
 }
 
 /// Reconstruct a minimal [`RunSpec`] to resume `meta`'s harness-native
