@@ -57,6 +57,12 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         .on_action(cx.listener(AppState::open_outline))
         .on_action(cx.listener(AppState::open_references))
         .on_action(cx.listener(AppState::go_to_symbol))
+        .on_action(cx.listener(|this, _: &crate::ui::code_nav::ReferencesNext, _, cx| {
+            this.step_references(true, cx)
+        }))
+        .on_action(cx.listener(|this, _: &crate::ui::code_nav::ReferencesPrev, _, cx| {
+            this.step_references(false, cx)
+        }))
         .on_action(cx.listener(|this, _: &OpenHelp, window, cx| this.reveal_help(window, cx)))
         .on_action(cx.listener(|this, _: &PointAtSomething, _, cx| this.open_help_target(cx)))
         .on_action(cx.listener(AppState::back))

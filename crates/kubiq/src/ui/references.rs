@@ -6,10 +6,12 @@
 //! and turning them on asks the host again with `text_matches`. A row is drawn the way a search
 //! hit is (`ui/search.rs`), and a click goes to it through `AppState::navigate`.
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, FontWeight, HighlightStyle, InteractiveElement, IntoElement,
-    ParentElement, StatefulInteractiveElement, Styled, StyledText, div, px,
+    AnyElement, Context, Focusable, FontWeight, HighlightStyle, InteractiveElement, IntoElement,
+    ParentElement, StatefulInteractiveElement, Styled, StyledText, Window, div, px,
 };
+use gpui_component::input::Input;
 use kubiq_proto::nav::NavRole;
 
 use crate::app::AppState;
@@ -17,13 +19,14 @@ use crate::state::references::ProjectHits;
 use crate::theme::{self, Family, Role};
 use crate::ui::code_nav::role_marker;
 use crate::ui::empty::empty_panel;
-use crate::ui::kit::{mono, panel, row_height};
+use crate::ui::kit::{filter_bar, mono, panel, row_height};
 use crate::ui::search::{SHOWN_HITS, nav_hit_line};
 
-pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
     let Some(query) = &app.references.query else {
         return panel()
             .child(header(app, None, cx))
+            .child(path_filter(app, window, cx))
             .child(empty_panel(
                 "Find occurrences of a name: secondary+shift+click or shift-F12 in a code file.",
             ))
@@ -40,6 +43,7 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     };
     panel()
         .child(header(app, Some(query), cx))
+        .child(path_filter(app, window, cx))
         .child(body)
         .child(status(app, query))
         .into_any_element()
@@ -47,8 +51,8 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
 
 /// The symbol's name and the three filters, each with its count.
 fn header(app: &AppState, query: Option<&ProjectHits>, cx: &mut Context<AppState>) -> AnyElement {
-    let (defs, refs, text) = query.map_or((0, 0, 0), ProjectHits::counts);
     let refs_state = &app.references;
+    let (defs, refs, text) = query.map_or((0, 0, 0), |q| refs_state.counts(q));
     let filters = [
         (
             NavRole::Definition,
@@ -96,6 +100,21 @@ fn header(app: &AppState, query: Option<&ProjectHits>, cx: &mut Context<AppState
     bar.into_any_element()
 }
 
+/// The path filter field: a case-insensitive substring of a file's path.
+fn path_filter(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    let focused = app
+        .references_filter
+        .read(cx)
+        .focus_handle(cx)
+        .is_focused(window);
+    filter_bar(
+        Input::new(&app.references_filter).appearance(false),
+        div(),
+        focused,
+    )
+    .into_any_element()
+}
+
 /// One role filter: its label and count, lit when on.
 fn filter(
     role: NavRole,
@@ -139,6 +158,7 @@ fn results(app: &AppState, query: &ProjectHits, cx: &mut Context<AppState>) -> A
     let project = query.project;
     let mut rows: Vec<AnyElement> = Vec::new();
     let mut drawn = 0usize;
+    let mut at_current = None;
     let refs = &app.references;
     for group in query.groups() {
         if drawn >= SHOWN_HITS {
@@ -219,12 +239,20 @@ fn results(app: &AppState, query: &ProjectHits, cx: &mut Context<AppState>) -> A
                 ),
             ];
             let (to, line, col, len) = (hit.path.clone(), hit.line, hit.col, span(hit));
+            // The hit F4 stopped on: marked, and scrolled to once.
+            let current = refs.current.as_ref().is_some_and(|(path, l, c)| {
+                *path == hit.path && *l == hit.line && *c == hit.col
+            });
+            if current {
+                at_current = Some(rows.len());
+            }
             rows.push(
                 div()
                     .id(gpui::ElementId::Name(
                         format!("references-hit-{}-{}-{}", hit.path, hit.line, hit.col).into(),
                     ))
                     .cursor_pointer()
+                    .when(current, |this| this.bg(theme::selected()))
                     .hover(|this| this.bg(theme::hover()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.goto_nav_place(project, &to, line, col, len, cx)
@@ -249,8 +277,14 @@ fn results(app: &AppState, query: &ProjectHits, cx: &mut Context<AppState>) -> A
             );
         }
     }
+    if let Some(at) = at_current
+        && refs.scroll_to_current.take()
+    {
+        app.references_scroll.scroll_to_item(at);
+    }
     div()
         .id("references-results")
+        .track_scroll(&app.references_scroll)
         .flex()
         .flex_col()
         .flex_1()
@@ -269,7 +303,7 @@ fn span(hit: &kubiq_proto::nav::NavHit) -> usize {
 /// host stopped at its ceiling.
 fn status(app: &AppState, query: &ProjectHits) -> AnyElement {
     let refs = &app.references;
-    let (defs, uses, text) = query.counts();
+    let (defs, uses, text) = refs.counts(query);
     let hits = [
         (NavRole::Definition, defs),
         (NavRole::Reference, uses),

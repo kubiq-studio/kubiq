@@ -135,6 +135,13 @@ pub struct ReferencesState {
     pub show_references: bool,
     /// Off by default. Turning it on asks again with `text_matches`.
     pub show_text: bool,
+    /// The path filter, lower case. A file whose path does not contain it is hidden. Empty shows
+    /// every file.
+    pub path_filter: String,
+    /// The hit the last F4 or shift-F4 stopped on: path, line and column. The panel marks it.
+    pub current: Option<(String, u32, u32)>,
+    /// Set when `current` moved, so the next frame scrolls its row into view once.
+    pub scroll_to_current: std::cell::Cell<bool>,
 }
 
 impl Default for ReferencesState {
@@ -144,11 +151,71 @@ impl Default for ReferencesState {
             show_definitions: true,
             show_references: true,
             show_text: false,
+            path_filter: String::new(),
+            current: None,
+            scroll_to_current: Default::default(),
         }
     }
 }
 
 impl ReferencesState {
+    /// Whether the path filter lets this file through.
+    pub fn shows_path(&self, path: &str) -> bool {
+        self.path_filter.is_empty() || path.to_lowercase().contains(&self.path_filter)
+    }
+
+    /// Set the path filter from the field's text.
+    pub fn set_path_filter(&mut self, text: &str) {
+        self.path_filter = text.trim().to_lowercase();
+    }
+
+    /// How many hits of each role the role and path filters leave: definitions, references,
+    /// text matches.
+    pub fn counts(&self, query: &ProjectHits) -> (usize, usize, usize) {
+        let mut sum = [0usize; 3];
+        for group in query.groups().iter().filter(|g| self.shows_path(&g.path)) {
+            for (total, n) in sum.iter_mut().zip(group.counts) {
+                *total += n;
+            }
+        }
+        (sum[0], sum[1], sum[2])
+    }
+
+    /// The hits the panel draws, in its order: by file, then by arrival, under every filter.
+    /// At most `limit`, the panel's own ceiling.
+    pub fn visible<'a>(
+        &'a self,
+        query: &'a ProjectHits,
+        limit: usize,
+    ) -> impl Iterator<Item = &'a NavHit> {
+        query
+            .groups()
+            .iter()
+            .filter(|group| self.shows_path(&group.path))
+            .flat_map(|group| group.hits.iter().map(|&index| query.hit(index)))
+            .filter(|hit| self.shows(hit.role))
+            .take(limit)
+    }
+
+    /// The hit one step from the current one in the visible order, wrapping at the ends. With no
+    /// current hit, or one the filters hide, the first (forward) or the last (back). `None` when
+    /// nothing is visible.
+    pub fn step(&self, forward: bool, limit: usize) -> Option<&NavHit> {
+        let query = self.query.as_ref()?;
+        let hits: Vec<&NavHit> = self.visible(query, limit).collect();
+        let at = self.current.as_ref().and_then(|(path, line, col)| {
+            hits.iter()
+                .position(|h| h.path == *path && h.line == *line && h.col == *col)
+        });
+        let next = match (at, forward) {
+            (Some(i), true) => (i + 1) % hits.len(),
+            (Some(i), false) => (i + hits.len() - 1) % hits.len(),
+            (None, true) => 0,
+            (None, false) => hits.len().checked_sub(1)?,
+        };
+        hits.get(next).copied()
+    }
+
     /// Whether the filters draw a hit of this role.
     pub fn shows(&self, role: NavRole) -> bool {
         match role {
@@ -160,6 +227,9 @@ impl ReferencesState {
 
     /// How many hits of `file` the filters draw.
     pub fn shown_in(&self, file: &FileHits) -> usize {
+        if !self.shows_path(&file.path) {
+            return 0;
+        }
         [NavRole::Definition, NavRole::Reference, NavRole::Text]
             .into_iter()
             .filter(|role| self.shows(*role))
@@ -251,6 +321,35 @@ mod tests {
             mark: (0, 1),
             role,
         }
+    }
+
+    #[test]
+    fn step_walks_the_visible_hits_and_wraps() {
+        let mut list = ProjectHits::new(NavId::generate(), ProjectId::generate(), "x".into(), true);
+        list.extend([
+            hit("src/b.rs", 1, NavRole::Reference),
+            hit("tests/a.rs", 2, NavRole::Reference),
+            hit("src/b.rs", 3, NavRole::Reference),
+        ]);
+        let mut state = ReferencesState {
+            query: Some(list),
+            ..Default::default()
+        };
+        let walk = |state: &mut ReferencesState, forward: bool| {
+            let hit = state.step(forward, 100).map(|h| (h.path.clone(), h.line));
+            state.current = hit.as_ref().map(|(p, l)| (p.clone(), *l, 0));
+            hit
+        };
+        assert_eq!(walk(&mut state, true), Some(("src/b.rs".into(), 1)));
+        assert_eq!(walk(&mut state, true), Some(("src/b.rs".into(), 3)));
+        assert_eq!(walk(&mut state, true), Some(("tests/a.rs".into(), 2)));
+        assert_eq!(walk(&mut state, true), Some(("src/b.rs".into(), 1)), "wraps");
+        assert_eq!(walk(&mut state, false), Some(("tests/a.rs".into(), 2)));
+        state.set_path_filter(" SRC ");
+        assert_eq!(walk(&mut state, true), Some(("src/b.rs".into(), 1)));
+        assert_eq!(state.counts(state.query.as_ref().unwrap()), (0, 2, 0));
+        state.set_path_filter("nothing");
+        assert_eq!(walk(&mut state, true), None);
     }
 
     #[test]

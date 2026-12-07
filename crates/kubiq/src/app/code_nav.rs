@@ -19,6 +19,7 @@ use kubiq_proto::nav::{KindHint, NavRole};
 use crate::state::editor::{CodeNav, NAV_POPOVER_ROWS, NavList};
 use crate::state::references::{OutlineMenu, PendingDefinition, ProjectHits};
 use crate::ui::editor::{NAV_DEFINITIONS, NAV_OCCURRENCES, NAV_PROJECT};
+use crate::ui::search::SHOWN_HITS;
 
 /// How long the navigator's `#` query must stay unchanged before the symbols are asked for.
 const SYMBOLS_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(120);
@@ -590,6 +591,25 @@ impl AppState {
         if let Some((project, name)) = again {
             self.find_references(project, name, cx);
         }
+        cx.notify();
+    }
+
+    /// F4 and shift-F4: go to the next or previous hit in the References panel, in the order and
+    /// under the filters the panel draws. The file opens through [`Self::goto_nav_place`], which
+    /// records the jump, and the panel marks the row and scrolls to it. A no-op while the panel
+    /// holds no hit. The Search panel binds no F4, so there is no tie to break.
+    pub fn step_references(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let Some(project) = self.references.query.as_ref().map(|query| query.project) else {
+            return;
+        };
+        let Some(hit) = self.references.step(forward, SHOWN_HITS) else {
+            return;
+        };
+        let (path, line, col) = (hit.path.clone(), hit.line, hit.col);
+        let len = hit.range.1.saturating_sub(hit.range.0) as usize;
+        self.references.current = Some((path.clone(), line, col));
+        self.references.scroll_to_current.set(true);
+        self.goto_nav_place(project, &path, line, col, len, cx);
         cx.notify();
     }
 

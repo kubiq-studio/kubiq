@@ -5,7 +5,7 @@
 //! Only a buffer whose extension [`navigable`] accepts gets the wrapper, and only such a buffer
 //! gets the definition provider (`app/editor.rs`). A text, JSON or Markdown buffer gets neither.
 //!
-//! Keys: `f12` and `shift-f12` are bound for `CodeBuffer > Input`, and `CodeBuffer` is on the
+//! Keys: `f12` (and `cmd-alt-b`, `ctrl-alt-b`) and `shift-f12` are bound for `CodeBuffer > Input`, and `CodeBuffer` is on the
 //! wrapper only. The popover's `escape`, `up`, `down`, `enter` and `alt-enter` (show all in the
 //! References panel) are bound for `CodeNav > Input`.
 //! `CodeNav` is on the wrapper only while the popover is drawn for that tab, which
@@ -41,6 +41,8 @@ actions!(
     code_nav,
     [
         FindOccurrences,
+        ReferencesNext,
+        ReferencesPrev,
         CodeNavClose,
         CodeNavUp,
         CodeNavDown,
@@ -53,7 +55,7 @@ const BUFFER_CONTEXT: &str = "CodeBuffer";
 const OPEN_CONTEXT: &str = "CodeBuffer CodeNav";
 
 /// The keys, for `app::install_key_bindings` to register after the library's own.
-pub fn key_bindings() -> [KeyBinding; 7] {
+pub fn key_bindings() -> [KeyBinding; 11] {
     [
         // F12 is the component's own go to definition. It ships the action but binds no key.
         KeyBinding::new(
@@ -61,7 +63,22 @@ pub fn key_bindings() -> [KeyBinding; 7] {
             gpui_component::input::GoToDefinition,
             Some("CodeBuffer > Input"),
         ),
+        // The same action by name, as the other editors bind it. `secondary` is `cmd` on macOS
+        // and `ctrl` elsewhere, and this crate spells both out.
+        KeyBinding::new(
+            "cmd-alt-b",
+            gpui_component::input::GoToDefinition,
+            Some("CodeBuffer > Input"),
+        ),
+        KeyBinding::new(
+            "ctrl-alt-b",
+            gpui_component::input::GoToDefinition,
+            Some("CodeBuffer > Input"),
+        ),
         KeyBinding::new("shift-f12", FindOccurrences, Some("CodeBuffer > Input")),
+        // Step through the References panel's hits from wherever the keyboard is.
+        KeyBinding::new("f4", ReferencesNext, Some("Workbench")),
+        KeyBinding::new("shift-f4", ReferencesPrev, Some("Workbench")),
         KeyBinding::new("escape", CodeNavClose, Some("CodeNav > Input")),
         KeyBinding::new("up", CodeNavUp, Some("CodeNav > Input")),
         KeyBinding::new("down", CodeNavDown, Some("CodeNav > Input")),

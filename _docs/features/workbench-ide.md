@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The rail's IDE mode — the project's file explorer and its right-click menu, the editor tabs each open file is a panel of, the viewer that draws one by kind, Markdown reading width and its minimap, diagrams and Excalidraw scenes, the image editor over any picture, and how a file is saved.
 read_when: you are changing the explorer tree, the editor tabs, what a file panel draws, which viewer draws it, how a diagram is rendered or cached, capturing the window, editing a picture, or saving a file
-updated: 2026-12-06
+updated: 2026-12-07
 verified: 2026-11-28
 code_anchors: [crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/app/explorer.rs, crates/kubiq/src/state/explorer/mod.rs, crates/kubiq/src/state/explorer/tree.rs, crates/kubiq/src/state/explorer/rows.rs, crates/kubiq/src/state/explorer/menu.rs, crates/kubiq/tests/explorer.rs, crates/kubiq/tests/files_changed.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/editor.rs, crates/kubiq/src/state/editor.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/app/mark.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/markdown.rs, crates/kubiq/src/ui/mdview/view.rs, crates/kubiq/src/ui/mdview/search.rs, crates/kubiq/src/ui/mdview/minimap.rs, crates/kubiq/src/ui/mdview/outline.rs, crates/kubiq/src/ui/mdview/blockedit.rs, crates/kubiq/src/ui/mdview/blocks.rs, crates/kubiq/src/ui/mdview/prose.rs, crates/kubiq/src/ui/mdview/selection.rs, crates/kubiq/src/ui/mdview/zoom.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/viewer/diagram.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/src/ui/viewer/viewport.rs, crates/kubiq/src/ui/viewer/image.rs, crates/kubiq/src/ui/viewer/image_edit.rs, crates/kubiq/src/ui/viewer/web.rs, crates/kubiq/src/app/capture.rs, crates/kubiq/src/app/tour.rs, crates/kubiq/src/app/feedback.rs, crates/kubiq/src/state/feedback.rs, crates/kubiq/src/ui/feedback.rs, crates/kubiq/src/app/image_edit.rs, crates/kubiq/src/state/image_edit.rs, crates/kubiq/tests/image_gestures.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/state/diagrams.rs, crates/kubiq/src/state/viewport.rs, crates/kubiq/src/state/scene.rs, crates/kubiq-draw/src/model.rs, crates/kubiq-draw/src/excalidraw.rs, crates/kubiq-draw/src/drawio.rs, crates/kubiq/tests/diagrams.rs, crates/kubiq/tests/viewport.rs, crates/kubiq/tests/scene.rs, crates/kubiq/tests/viewer_kind.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/state/web_panel.rs, crates/kubiq/src/ext/viewer.rs, crates/kubiq/tests/viewer_container.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq-code/src/lib.rs, crates/kubiq/src/app/code_nav.rs, crates/kubiq/src/ui/code_nav.rs, crates/kubiq/src/ui/references.rs, crates/kubiq/src/state/references.rs]
 depends_on: [feat-workbench, tech-ui]
@@ -1183,8 +1183,9 @@ candidate list is kept between the two calls. The gestures and keys:
 | The caret on a name | Marks every occurrence of the name: `symbol_highlight` behind each reference, `symbol_highlight_def` behind each definition |
 | Hover, no modifier | Marks the name under the pointer with `symbol_highlight`, that word only |
 | `secondary` + hover | Underlines a word that has a definition in the file (the component's own), and any other identifier, which another file may define |
-| `secondary` + click, `F12` | Go to definition. Several definitions: a popover of them. On the definition: the occurrences popover. A name the file does not define: asked of the project |
+| `secondary` + click, `F12`, `cmd-alt-b` (`ctrl-alt-b` off macOS) | Go to definition. Several definitions: a popover of them. On the definition: the occurrences popover. A name the file does not define: asked of the project |
 | `secondary` + `shift` + click | The occurrences popover for the word under the pointer, across the project when the file does not define it. On no such word: the selection extends, as with `shift` + click |
+| `F4`, `shift-F4` | The next or previous hit of the References panel, from the editor or the panel. See the panel below |
 | `shift-F12` | The occurrences popover for the word at the caret. A caret off screen hangs it at the buffer's top left |
 | `up`, `down`, `enter`, a click | Move in the popover and go to a row. A row in the same buffer selects its range; a row elsewhere goes through `AppState::navigate` |
 | `alt-enter`, the footer row | A project occurrences popover: show all of them in the References panel |
@@ -1236,7 +1237,7 @@ opened nothing goes on to the buffer. The component maps a pointer in private co
 So `offset_at` in `app/code_nav.rs` asks `range_to_bounds` where each caret position of the lines on
 screen is painted. That answer holds the scroll, the gutter, soft wrap and folds. Only the line
 under the pointer is walked character by character. The component ships `GoToDefinition` but binds
-no key, so `F12` is bound for `CodeBuffer > Input`. `shift-F12` is bound for the same context.
+no key, so `F12`, `cmd-alt-b` and `ctrl-alt-b` are bound for `CodeBuffer > Input`. `shift-F12` is bound for the same context.
 
 The popover is `kit::popover_at`, hung below the word, no wider than the buffer, with up to 20 rows:
 the line number, a marker for a definition (its kind's sigil, or `def`), and the line with the name
@@ -1296,7 +1297,14 @@ a path row with its count, then a row for each hit with the line number, a role 
 `txt`, or none for a reference) and the line with the name marked. A definition's mark is
 `symbol_highlight_def`, any other `accent_soft`. The rows are drawn as the search panel draws a
 hit (`ui::search::nav_hit_line` over `hit_line`), and like it the panel stops at
-`SHOWN_HITS`. A click on a row or a path goes there. The status line counts what is shown, and says
+`SHOWN_HITS`. A click on a row or a path goes there. A path filter field under the header hides the files whose
+path does not contain its text (case-insensitive substring, `ReferencesState::path_filter`). The
+role counts in the header and the status line count what the role and path filters leave.
+`F4` and `shift-F4` (bound at `Workbench`) step through the visible hits in the order drawn, with
+wrap-around, through `AppState::step_references`. A step opens the file through `goto_nav_place`,
+which records the jump, marks the row with `selected` and scrolls it into view once. They do
+nothing while the panel holds no hit. The Search panel binds no `F4`, so there is no tie to break.
+The status line counts what is shown, and says
 `searching…` until `ReferencesFinished` and `truncated` when the host stopped at its ceiling. The
 panel opens from the popover footer, from the outline's right-click **Find occurrences**, and from
 the `OpenReferences` action. The outline offers **Find occurrences** only for a code file

@@ -170,6 +170,8 @@ impl AppState {
 
         let search_query =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search in project\u{2026}"));
+        let references_filter =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filter by path\u{2026}"));
         let outline_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter definitions\u{2026}"));
 
@@ -861,6 +863,18 @@ impl AppState {
             window,
             |_this, _input, event: &InputEvent, _window, cx| {
                 if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        ));
+
+        subscriptions.push(cx.subscribe_in(
+            &references_filter,
+            window,
+            |this, input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = input.read(cx).value().to_string();
+                    this.references.set_path_filter(&text);
                     cx.notify();
                 }
             },
@@ -2162,6 +2176,8 @@ impl AppState {
             outline_key: String::new(),
             outline_gen: 0,
             outline_filter,
+            references_filter,
+            references_scroll: gpui::ScrollHandle::new(),
             outline_follow: true,
             outline_by_name: false,
             outline_folded: HashSet::new(),

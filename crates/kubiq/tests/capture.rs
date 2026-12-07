@@ -852,6 +852,36 @@ fn project_nav_scenes(fx: &mut Fx, key: &str, tag: &str) {
     let img = fx.shot(&format!("{tag}-references-panel"));
     crop(&img, &format!("{tag}-references-panel-crop"), 300, 560, 1140, 340);
 
+    // The path filter on `geom`, text matches shown, and F4 pressed twice: the second hit of the
+    // visible order is the current row.
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| {
+                s.references.show_text = true;
+                s.references.set_path_filter("geom");
+                let field = s.references_filter.clone();
+                field.update(cx, |f, cx| f.set_value("geom", w, cx));
+                s.step_references(true, cx);
+                s.step_references(true, cx);
+            })
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+    let img = fx.shot(&format!("{tag}-references-filter"));
+    crop(&img, &format!("{tag}-references-filter-crop"), 300, 560, 1140, 380);
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            state.update(cx, |s, cx| {
+                s.references.show_text = false;
+                s.references.set_path_filter("");
+                s.references.current = None;
+                let field = s.references_filter.clone();
+                field.update(cx, |f, cx| f.set_value("", w, cx));
+            })
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+
     // Go to symbol in project: the navigator on `#`, answered by `SymbolsListed`.
     fx.cx
         .update_window(window, |_, w, cx| {

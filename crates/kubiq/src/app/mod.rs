@@ -1487,6 +1487,10 @@ pub struct AppState {
     outline_gen: u64,
     /// The outline panel's filter field.
     pub outline_filter: Entity<InputState>,
+    /// The References panel's path filter field. Its text is `ReferencesState::path_filter`.
+    pub references_filter: Entity<InputState>,
+    /// The References results list's scroll, so a stepped-to row can be scrolled into view.
+    pub references_scroll: gpui::ScrollHandle,
     /// Whether the outline lights and scrolls to the definition the caret is in.
     pub outline_follow: bool,
     /// Whether the outline sorts siblings by name rather than by source order.
