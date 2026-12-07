@@ -75,7 +75,8 @@ crates/kubiq-proto/src/
 ├── remote_tools.rs
 ├── tunnel.rs
 ├── notebook.rs
-└── runbook.rs
+├── runbook.rs
+└── history.rs
 
 crates/kubiq-host/src/
 ├── pty/
@@ -260,7 +261,9 @@ crates/kubiq-host/src/
 │   └── zmtp.rs
 ├── cells.rs
 ├── env_resolver.rs
-└── runbook.rs
+├── runbook.rs
+├── .DS_Store
+└── history.rs
 
 crates/kubiq/src/
 ├── state/
@@ -673,16 +676,17 @@ crates/kubiq/src/
 │   ├── drone.rs
 │   ├── remote.rs
 │   └── titlebar.rs
-└── devtools/
-    ├── codec.rs
-    ├── detect.rs
-    ├── diff.rs
-    ├── hash.rs
-    ├── jwt.rs
-    ├── lorem.rs
-    ├── mod.rs
-    ├── time.rs
-    └── uuids.rs
+├── devtools/
+│   ├── codec.rs
+│   ├── detect.rs
+│   ├── diff.rs
+│   ├── hash.rs
+│   ├── jwt.rs
+│   ├── lorem.rs
+│   ├── mod.rs
+│   ├── time.rs
+│   └── uuids.rs
+└── .DS_Store
 
 crates/kubiq-app/src/
 ├── main.rs            three lines: `run(Boot::default())`
@@ -826,6 +830,7 @@ the documents in its row.
 | `crates/kubiq-host/src/git/observe.rs` | [`architecture.md`](./architecture.md), [`version-control.md`](./version-control.md) |
 | `crates/kubiq-host/src/git/write.rs` | [`version-control.md`](./version-control.md) |
 | `crates/kubiq-host/src/harness_agents.rs` | [`agent-manager.md`](./agent-manager.md) |
+| `crates/kubiq-host/src/history.rs` | [`features/sessions-and-workspaces.md`](../features/sessions-and-workspaces.md) |
 | `crates/kubiq-host/src/index/ceiling.rs` | [`wip/indexing.md`](../wip/indexing.md) |
 | `crates/kubiq-host/src/index/mod.rs` | [`wip/indexing.md`](../wip/indexing.md) |
 | `crates/kubiq-host/src/index/text.rs` | [`wip/indexing.md`](../wip/indexing.md) |
@@ -1016,6 +1021,7 @@ the documents in its row.
 | `crates/kubiq/src/app/tasksrc.rs` | [`features/workbench-tasks.md`](../features/workbench-tasks.md), [`inbox/task-sources-proposal.md`](../inbox/task-sources-proposal.md) |
 | `crates/kubiq/src/app/teams.rs` | [`features/workbench-teams.md`](../features/workbench-teams.md), [`components.md`](./components.md), [`wip/teams-cross-project.md`](../wip/teams-cross-project.md) |
 | `crates/kubiq/src/app/teams_span.rs` | [`features/workbench-teams.md`](../features/workbench-teams.md) |
+| `crates/kubiq/src/app/tour.rs` | [`features/workbench-ide.md`](../features/workbench-ide.md) |
 | `crates/kubiq/src/app/tunnels.rs` | [`features/drone.md`](../features/drone.md), [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq/src/app/unix_connect.rs` | [`features/drone.md`](../features/drone.md), [`features/workbench.md`](../features/workbench.md) |
 | `crates/kubiq/src/app/updates.rs` | [`features/workbench.md`](../features/workbench.md) |
@@ -1377,6 +1383,7 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq-host/src/work/mock.rs` |
 | `crates/kubiq-proto/src/acp.rs` |
 | `crates/kubiq-proto/src/help.rs` |
+| `crates/kubiq-proto/src/history.rs` |
 | `crates/kubiq-proto/src/merge.rs` |
 | `crates/kubiq-proto/src/search.rs` |
 | `crates/kubiq/src/app/db/explorer.rs` |

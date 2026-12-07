@@ -274,3 +274,58 @@ fn a_change_is_reported_while_an_ignored_directory_keeps_churning() {
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     churn.join().unwrap();
 }
+
+// ── What the watch does not keep fresh ──────────────────────────
+//
+// A listing names the folders the live watch drops, so the explorer can mark them. These pin the
+// marks against a real watch; nothing is marked while no watch runs.
+
+/// An ignored folder is marked, only the topmost one, and a folder past the entry ceiling is
+/// marked with how many entries it holds.
+#[test]
+fn a_listing_names_the_topmost_folders_the_watch_drops() {
+    use kubiq_host::files;
+    use kubiq_proto::files::Unwatched;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join(".gitignore"), "build/\n").unwrap();
+    fs::create_dir_all(root.join("build/out/deep")).unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("many")).unwrap();
+    for n in 0..2_001 {
+        fs::write(root.join(format!("many/{n}.txt")), "").unwrap();
+    }
+
+    let unmarked = files::listing(&root, "", 1).unwrap();
+    assert!(unmarked[0].unwatched.is_empty(), "no watch, no marks");
+
+    let (hub, host) = bus::hub();
+    let client = hub.connect();
+    let watcher = watch::start(watch::Job {
+        project_id: ProjectId::generate(),
+        root: root.clone(),
+        excludes: Vec::new(),
+        index: None,
+        reply_to: host.mailbox(To::Client(client.id())),
+    })
+    .expect("the watch to start");
+
+    let top = files::listing(&root, "", 1).unwrap();
+    assert_eq!(top[0].unwatched, vec![("build".to_string(), Unwatched::Ignored)]);
+
+    // Inside the marked folder nothing is marked again.
+    let inside = files::listing(&root, "build", 2).unwrap();
+    assert!(inside.iter().all(|listing| listing.unwatched.is_empty()), "{inside:?}");
+
+    let many = files::listing(&root, "many", 1).unwrap();
+    assert!(many[0].truncated);
+    assert_eq!(
+        many[0].unwatched,
+        vec![("many".to_string(), Unwatched::TooMany { count: 2_001 })]
+    );
+
+    drop(watcher);
+    let after = files::listing(&root, "", 1).unwrap();
+    assert!(after[0].unwatched.is_empty(), "a dropped watch marks nothing");
+}

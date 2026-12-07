@@ -325,6 +325,7 @@ fn the_composers_picker_draws_with_the_rail_off_the_sink(cx: &mut gpui::TestAppC
                     },
                 ],
                 truncated: false,
+                unwatched: Vec::new(),
             }],
         },
     );

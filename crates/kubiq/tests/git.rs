@@ -1358,6 +1358,30 @@ fn ref_menu_gates_checkout_merge_delete_by_section_and_current() {
         assert!(!enabled(dead, GitAction::Merge), "row {dead}");
         assert!(!enabled(dead, GitAction::Delete), "row {dead}");
     }
+
+    // `Fetch` is a branch's: local or remote-tracking, never a tag, a stash or a submodule.
+    for live in [0, 1, 2] {
+        assert!(enabled(live, GitAction::Fetch), "row {live}");
+    }
+    for dead in [3, 4, 5] {
+        assert!(!enabled(dead, GitAction::Fetch), "row {dead}");
+    }
+
+    // A remote's folder row offers `Fetch all` for that remote.
+    let remote = GitMenu {
+        epoch: 0,
+        kind: GitMenuKind::Remote {
+            name: "origin".to_string(),
+        },
+        x: 0.,
+        y: 0.,
+    };
+    assert!(
+        remote
+            .entries(false, false, &refs, false)
+            .iter()
+            .any(|entry| entry.action == GitAction::FetchAll && entry.enabled)
+    );
 }
 
 /// The Change menu's `Discard` and `Open` are always offered on the row that raised them, and

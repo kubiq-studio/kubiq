@@ -332,3 +332,89 @@ fn page_two_lanes_continue_page_ones_rather_than_restarting() {
          not restart from lane 0"
     );
 }
+
+#[test]
+fn the_log_spans_every_remote_and_labels_their_branches() {
+    let dir = repository();
+    // Two remotes, each with a branch one commit past `main` that no local branch holds.
+    for (remote, file) in [("origin", "a.txt"), ("upstream", "b.txt")] {
+        git(dir.path(), &["checkout", "-q", "-b", "tmp", "main"]);
+        fs::write(dir.path().join(file), b"x\n").unwrap();
+        git(dir.path(), &["add", file]);
+        git(dir.path(), &["commit", "-q", "-m", &format!("on {remote}")]);
+        git(
+            dir.path(),
+            &["update-ref", &format!("refs/remotes/{remote}/feature"), "tmp"],
+        );
+        git(dir.path(), &["checkout", "-q", "main"]);
+        git(dir.path(), &["branch", "-q", "-D", "tmp"]);
+    }
+    let repo = open(dir.path());
+
+    // Page size one forces the cursor path to carry the remote tips across pages.
+    let mut lanes = lanes();
+    let mut seen = Vec::new();
+    let mut from: Option<String> = None;
+    loop {
+        let (page, cursor) = match from.as_deref() {
+            None => history::log(&repo, "", LogFrom::Head, 1, None, false, &mut lanes),
+            Some(c) => history::log(&repo, "", LogFrom::Cursor(c), 1, None, false, &mut lanes),
+        }
+        .unwrap();
+        seen.extend(page);
+        match cursor {
+            Some(c) => from = Some(c),
+            None => break,
+        }
+    }
+    let summaries: Vec<&str> = seen.iter().map(|c| c.summary.as_str()).collect();
+    assert_eq!(seen.len(), 3, "{summaries:?}");
+    for want in ["first", "on origin", "on upstream"] {
+        assert!(summaries.contains(&want), "{want} missing: {summaries:?}");
+    }
+    let labels: Vec<&String> = seen.iter().flat_map(|c| &c.refs).collect();
+    assert!(labels.iter().any(|l| l.as_str() == "origin/feature"));
+    assert!(labels.iter().any(|l| l.as_str() == "upstream/feature"));
+}
+
+#[test]
+fn a_remote_branch_forked_from_older_history_appears_once_across_pages() {
+    let dir = repository();
+    for i in 0..3 {
+        fs::write(dir.path().join("file.txt"), format!("v{i}\n")).unwrap();
+        git(dir.path(), &["commit", "-q", "-am", &format!("main {i}")]);
+    }
+    // A remote branch of three commits that forks from the oldest commit, "first".
+    git(dir.path(), &["checkout", "-q", "-b", "tmp", "main~3"]);
+    for i in 0..3 {
+        fs::write(dir.path().join(format!("r{i}.txt")), b"x\n").unwrap();
+        git(dir.path(), &["add", "."]);
+        git(dir.path(), &["commit", "-q", "-m", &format!("remote {i}")]);
+    }
+    git(dir.path(), &["update-ref", "refs/remotes/upstream/work", "tmp"]);
+    git(dir.path(), &["checkout", "-q", "main"]);
+    git(dir.path(), &["branch", "-q", "-D", "tmp"]);
+    let repo = open(dir.path());
+
+    let mut lanes = lanes();
+    let mut ids = Vec::new();
+    let mut from: Option<String> = None;
+    loop {
+        let (page, cursor) = match from.as_deref() {
+            None => history::log(&repo, "", LogFrom::Head, 1, None, false, &mut lanes),
+            Some(c) => history::log(&repo, "", LogFrom::Cursor(c), 1, None, false, &mut lanes),
+        }
+        .unwrap();
+        ids.extend(page.into_iter().map(|c| c.id));
+        match cursor {
+            Some(c) => from = Some(c),
+            None => break,
+        }
+    }
+    // first + 3 main + 3 remote.
+    assert_eq!(ids.len(), 7, "{ids:?}");
+    let mut unique = ids.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), 7, "a commit repeated: {ids:?}");
+}

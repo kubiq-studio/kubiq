@@ -49,6 +49,8 @@ pub fn apply(
             commit(repo, message, *amend)
         }
         GitWriteOp::FetchAll => fetch_all(repo),
+        GitWriteOp::FetchRemote { remote } => fetch_remote(repo, remote, &[]),
+        GitWriteOp::FetchBranch { name } => fetch_branch(repo, name),
         GitWriteOp::Pull => {
             refuse_if_busy(repo)?;
             pull(repo)
@@ -709,9 +711,69 @@ fn fetch_all(repo: &Repository) -> Result<(), GitError> {
         return Err(GitError::Failed("no remotes to fetch".into()));
     }
     for name in &names {
-        fetch_remote(repo, name)?;
+        fetch_remote(repo, name, &[])?;
     }
     Ok(())
+}
+
+/// Fetch one branch, named as a full ref. A local branch (`refs/heads/…`) goes to its upstream:
+/// the source is the upstream's merge ref, the destination its remote-tracking ref. A
+/// remote-tracking branch (`refs/remotes/…`) goes to the remote its name starts with, the longest
+/// match first, so a remote whose name holds a `/` still resolves. Both refspecs are forced, so a
+/// branch the remote rewrote still moves.
+fn fetch_branch(repo: &Repository, name: &str) -> Result<(), GitError> {
+    if let Some(short) = name.strip_prefix("refs/heads/") {
+        let no_upstream = || GitError::Failed(format!("{short} has no upstream to fetch from"));
+        let remote = repo
+            .branch_upstream_remote(name)
+            .map_err(|_| no_upstream())?;
+        let remote = remote
+            .as_str()
+            .map_err(|_| GitError::Failed("upstream remote is not utf-8".into()))?
+            .to_string();
+        if remote == "." {
+            return Err(GitError::Failed(format!(
+                "{short} tracks a local branch, so there is nothing to fetch"
+            )));
+        }
+        let merge = repo.branch_upstream_merge(name).map_err(|_| no_upstream())?;
+        let source = merge.as_str().map_err(|_| no_upstream())?.to_string();
+        let destination = repo
+            .branch_upstream_name(name)
+            .map_err(|_| no_upstream())?;
+        let destination = destination.as_str().map_err(|_| no_upstream())?.to_string();
+        let spec = format!("+{source}:{destination}");
+        return fetch_remote(repo, &remote, &[&spec]);
+    }
+    let Some(tracking) = name.strip_prefix("refs/remotes/") else {
+        return Err(GitError::Failed(format!(
+            "{name} is not a branch that can be fetched"
+        )));
+    };
+    let mut remotes = remote_names(repo)?;
+    remotes.sort_by_key(|remote| std::cmp::Reverse(remote.len()));
+    let (remote, short) = remotes
+        .iter()
+        .find_map(|remote| {
+            tracking
+                .strip_prefix(remote.as_str())
+                .and_then(|rest| rest.strip_prefix('/'))
+                .map(|short| (remote.clone(), short.to_string()))
+        })
+        .ok_or_else(|| GitError::Failed(format!("{tracking} names no remote")))?;
+    let spec = format!("+refs/heads/{short}:refs/remotes/{remote}/{short}");
+    fetch_remote(repo, &remote, &[&spec])
+}
+
+/// `url` with any userinfo taken out of its authority, so a token written into a remote URL never
+/// reaches the log. Every URL this module logs goes through here.
+pub fn redact_url(url: &str) -> String {
+    let start = url.find("://").map_or(0, |at| at + 3);
+    let end = url[start..].find('/').map_or(url.len(), |at| start + at);
+    match url[start..end].rfind('@') {
+        Some(at) => format!("{}{}", &url[..start], &url[start + at + 1..]),
+        None => url.to_string(),
+    }
 }
 
 fn pull(repo: &Repository) -> Result<(), GitError> {
@@ -729,7 +791,7 @@ fn pull(repo: &Repository) -> Result<(), GitError> {
         .map_err(|_| GitError::Failed("upstream remote is not utf-8".into()))?
         .to_string();
 
-    fetch_remote(repo, &remote_name)?;
+    fetch_remote(repo, &remote_name, &[])?;
 
     let branch = repo
         .find_branch(&branch_name, BranchType::Local)
@@ -806,20 +868,63 @@ fn push(repo: &Repository) -> Result<(), GitError> {
     let refspec = format!("{local_ref}:{dest}");
     let mut opts = PushOptions::new();
     opts.remote_callbacks(remote_auth());
-    remote
-        .push(&[&refspec], Some(&mut opts))
-        .map_err(map_error)?;
+    tracing::info!("git push {remote_name} {refspec}: started");
+    // A transport error is the reason, never `Denied`: an OS-class "failed to connect" is not a
+    // repository that could not be read.
+    remote.push(&[&refspec], Some(&mut opts)).map_err(|error| {
+        tracing::warn!("git push {remote_name} {refspec}: failed: {}", error.message());
+        GitError::Failed(format!("push {remote_name} failed: {}", error.message()))
+    })?;
     Ok(())
 }
 
-fn fetch_remote(repo: &Repository, name: &str) -> Result<(), GitError> {
+/// Fetch `name` with `specs`, or with the remote's configured refspecs when `specs` is empty.
+/// Logs the command, what the remote printed on its side band, and the outcome.
+fn fetch_remote(repo: &Repository, name: &str, specs: &[&str]) -> Result<(), GitError> {
     let mut remote = repo.find_remote(name).map_err(map_error)?;
+    let url = redact_url(remote.url().unwrap_or(""));
+    let shown = if specs.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", specs.join(" "))
+    };
+    tracing::info!("git fetch {name}{shown} ({url}): started");
+    let mut callbacks = remote_auth();
+    callbacks.sideband_progress(|text| {
+        for line in String::from_utf8_lossy(text).lines() {
+            let line = line.trim();
+            if !line.is_empty() {
+                tracing::debug!("git fetch: remote: {line}");
+            }
+        }
+        true
+    });
     let mut opts = FetchOptions::new();
-    opts.remote_callbacks(remote_auth());
-    remote
-        .fetch(&[] as &[&str], Some(&mut opts), None)
-        .map_err(map_error)?;
-    Ok(())
+    opts.remote_callbacks(callbacks);
+    let started = std::time::Instant::now();
+    match remote.fetch(specs, Some(&mut opts), None) {
+        Ok(()) => {
+            let stats = remote.stats();
+            tracing::info!(
+                "git fetch {name}{shown}: done in {:?}, {} objects received, {} bytes",
+                started.elapsed(),
+                stats.received_objects(),
+                stats.received_bytes()
+            );
+            Ok(())
+        }
+        Err(error) => {
+            tracing::warn!(
+                "git fetch {name}{shown}: failed after {:?}: {}",
+                started.elapsed(),
+                error.message()
+            );
+            Err(GitError::Failed(format!(
+                "fetch {name} failed: {}",
+                error.message()
+            )))
+        }
+    }
 }
 
 fn remote_names(repo: &Repository) -> Result<Vec<String>, GitError> {
@@ -845,13 +950,24 @@ fn remote_auth() -> RemoteCallbacks<'static> {
     callbacks
 }
 
+/// Every credential source is offered once. libgit2 calls the callback again after each rejected
+/// credential and stops only when the callback fails, so a source offered twice — a credential
+/// helper holding a stale token — loops for ever and the fetch never answers.
 #[derive(Default)]
 struct Auth {
+    calls: usize,
+    tried_username: bool,
     tried_agent: bool,
     tried_key: usize,
+    tried_helper: bool,
+    tried_default: bool,
 }
 
 const SSH_KEYS: &[&str] = &["id_ed25519", "id_rsa", "id_ecdsa"];
+
+/// A ceiling on callback calls, above the number of sources, in case a source is added without
+/// its own `tried_` flag.
+const MAX_AUTH_CALLS: usize = 8;
 
 impl Auth {
     fn cred(
@@ -860,10 +976,19 @@ impl Auth {
         username: Option<&str>,
         allowed: git2::CredentialType,
     ) -> Result<git2::Cred, git2::Error> {
+        self.calls += 1;
+        if self.calls > MAX_AUTH_CALLS {
+            tracing::warn!(
+                "git auth for {}: gave up after {MAX_AUTH_CALLS} attempts",
+                redact_url(url)
+            );
+            return Err(git2::Error::from_str("authentication failed"));
+        }
         let user = username.unwrap_or("git");
 
         // libgit2 asks for a username before any key when the URL did not carry one.
-        if allowed.contains(git2::CredentialType::USERNAME) {
+        if allowed.contains(git2::CredentialType::USERNAME) && !self.tried_username {
+            self.tried_username = true;
             return git2::Cred::username(user);
         }
 
@@ -890,17 +1015,22 @@ impl Auth {
             }
         }
 
-        if allowed.contains(git2::CredentialType::USER_PASS_PLAINTEXT)
-            && let Ok(config) = git2::Config::open_default()
-            && let Ok(cred) = git2::Cred::credential_helper(&config, url, username)
-        {
-            return Ok(cred);
+        if allowed.contains(git2::CredentialType::USER_PASS_PLAINTEXT) && !self.tried_helper {
+            self.tried_helper = true;
+            if let Ok(config) = git2::Config::open_default()
+                && let Ok(cred) = git2::Cred::credential_helper(&config, url, username)
+            {
+                tracing::debug!("git auth for {}: credential helper", redact_url(url));
+                return Ok(cred);
+            }
         }
 
-        if allowed.contains(git2::CredentialType::DEFAULT) {
+        if allowed.contains(git2::CredentialType::DEFAULT) && !self.tried_default {
+            self.tried_default = true;
             return git2::Cred::default();
         }
 
+        tracing::warn!("git auth for {}: no credential left to try", redact_url(url));
         Err(git2::Error::from_str("authentication failed"))
     }
 }
@@ -919,5 +1049,28 @@ mod tests {
             git2::Version::get().ssh(),
             "git@host:path remotes need libgit2's ssh transport"
         );
+    }
+
+    #[test]
+    fn redact_url_drops_userinfo_only() {
+        use super::redact_url;
+        assert_eq!(
+            redact_url("https://user:tok3n@github.com/a/b.git"),
+            "https://github.com/a/b.git"
+        );
+        assert_eq!(
+            redact_url("https://x-access-token:t@ghe.example:8443/a@b.git"),
+            "https://ghe.example:8443/a@b.git"
+        );
+        assert_eq!(
+            redact_url("ssh://git@host:22/repo.git"),
+            "ssh://host:22/repo.git"
+        );
+        assert_eq!(redact_url("git@github.com:a/b.git"), "github.com:a/b.git");
+        assert_eq!(
+            redact_url("https://github.com/a/b.git"),
+            "https://github.com/a/b.git"
+        );
+        assert_eq!(redact_url("/srv/repos/a.git"), "/srv/repos/a.git");
     }
 }

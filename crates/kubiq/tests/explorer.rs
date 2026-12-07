@@ -8,7 +8,7 @@ use kubiq::state::explorer::{
     ExplorerAction, ExplorerKey, ExplorerPressed, ExplorerState, ExplorerView, GitStatus, NodeKind,
     Presence, Toggle, menu_entries,
 };
-use kubiq_proto::files::{DirEntry, DirListing, EntryKind};
+use kubiq_proto::files::{DirEntry, DirListing, EntryKind, Unwatched};
 use kubiq_proto::git::{GitEntry, GitHead, GitMark, GitNested, GitPathChange, GitRollup};
 
 fn rel(parent: &str, name: &str) -> String {
@@ -54,6 +54,7 @@ fn listing(rel_path: &str, entries: Vec<DirEntry>) -> DirListing {
         rel_path: rel_path.to_string(),
         entries,
         truncated: false,
+        unwatched: Vec::new(),
     }
 }
 
@@ -486,6 +487,7 @@ fn a_truncated_listing_is_marked_on_the_folder() {
         rel_path: "huge".to_string(),
         entries: vec![file("huge", "one")],
         truncated: true,
+        unwatched: Vec::new(),
     });
 
     let huge = tree
@@ -495,6 +497,40 @@ fn a_truncated_listing_is_marked_on_the_folder() {
         .expect("the folder is drawn");
     assert!(huge.truncated);
     assert!(!huge.loading, "the answer has arrived");
+}
+
+/// The marks a listing carries land on the rows they name, and the next listing of the same folder
+/// replaces them — a mark is never left behind once the host stops saying it.
+#[test]
+fn a_folder_the_watch_drops_is_marked_until_a_listing_says_otherwise() {
+    let mut tree = ExplorerState::empty();
+    tree.merge(DirListing {
+        unwatched: vec![("target".to_string(), Unwatched::Ignored)],
+        ..listing("", vec![dir("", "huge"), dir("", "target")])
+    });
+    tree.toggle("huge");
+    tree.merge(DirListing {
+        truncated: true,
+        unwatched: vec![("huge".to_string(), Unwatched::TooMany { count: 5_000 })],
+        ..listing("huge", vec![file("huge", "one")])
+    });
+
+    let mark = |tree: &ExplorerState, path: &str| {
+        tree.rows("")
+            .into_iter()
+            .find(|row| row.path == path)
+            .and_then(|row| row.unwatched)
+    };
+    assert_eq!(mark(&tree, "target"), Some(Unwatched::Ignored));
+    assert_eq!(mark(&tree, "huge"), Some(Unwatched::TooMany { count: 5_000 }));
+    assert_eq!(mark(&tree, "huge/one"), None);
+
+    // The root's re-listing settles `target` and leaves `huge`'s own mark to `huge`'s listing.
+    tree.merge(listing("", vec![dir("", "huge"), dir("", "target")]));
+    assert_eq!(mark(&tree, "target"), None);
+    assert_eq!(mark(&tree, "huge"), Some(Unwatched::TooMany { count: 5_000 }));
+    tree.merge(listing("huge", vec![file("huge", "one")]));
+    assert_eq!(mark(&tree, "huge"), None);
 }
 
 /// A folder waiting for its listing says so, so it does not read as an empty folder.

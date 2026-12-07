@@ -32,7 +32,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use kubiq_proto::files::{DirEntry, DirListing, EntryKind, WALK_SKIP};
+use kubiq_proto::files::{DirEntry, DirListing, EntryKind, Unwatched, WALK_SKIP};
 use kubiq_proto::git::{GitEntry, GitMark, GitNested, GitRollup};
 
 /// What a folder that is a repository of its own draws after its name.
@@ -498,6 +498,8 @@ pub struct Row {
     pub loading: bool,
     /// The host's ceiling cut this folder's listing short.
     pub truncated: bool,
+    /// Set when the row is the topmost folder the host's watch does not keep fresh.
+    pub unwatched: Option<Unwatched>,
     pub git: Option<GitStatus>,
     /// Set when the row is a folder that is a repository of its own: the branch icon and the head
     /// label drawn after the name. Not `trailing`, which is the list's parent-path suffix.
@@ -665,6 +667,9 @@ pub struct ExplorerState {
     /// Paths the host reported as untracked or ignored directories. Expanding one inherits that
     /// status onto every child: git does not look inside, and a child not in the map is not clean.
     git_inherit: HashSet<String>,
+    /// Folders the host's watch does not keep fresh, and why — the topmost of each run only, as
+    /// the listings named them (`DirListing::unwatched`).
+    unwatched: HashMap<String, Unwatched>,
     /// Whether a working-tree map has arrived. Without it every row is unmarked because nothing
     /// has been read; with it a row not in `git_marks` is clean.
     git_known: bool,

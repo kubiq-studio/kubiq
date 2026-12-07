@@ -166,6 +166,7 @@ fn listing(rel_path: &str, entries: Vec<DirEntry>) -> DirListing {
         rel_path: rel_path.to_string(),
         entries,
         truncated: false,
+        unwatched: Vec::new(),
     }
 }
 

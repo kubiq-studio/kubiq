@@ -589,7 +589,8 @@ fn hidden(rel_path: &str) -> bool {
 fn rollups_of(entries: &[GitEntry]) -> Vec<GitRollup> {
     let mut best: HashMap<String, GitMark> = HashMap::new();
     for entry in entries {
-        let Some(mark) = entry.mark() else {
+        // An ignored path says nothing about its parents: a tracked folder stays clean.
+        let Some(mark) = entry.mark().filter(|mark| *mark != GitMark::Ignored) else {
             continue;
         };
         let mut rest = entry.rel_path.as_str();

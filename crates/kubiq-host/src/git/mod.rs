@@ -345,6 +345,9 @@ fn answer(state: &mut State, mut job: Job) {
                     return;
                 }
             };
+            let label = op_label(op);
+            tracing::info!("git write {project_id} [{repo}]: {label}: started");
+            let started = std::time::Instant::now();
             let written = inner_op(repo, op).and_then(|op| {
                 let held = &state.repos[&(project_id, repo.to_string())].repo;
                 // A nested repository has nothing nested to route into: its paths are already
@@ -357,9 +360,17 @@ fn answer(state: &mut State, mut job: Job) {
                 write::apply(held, &root, managed, &op)
             });
             if let Err(error) = written {
+                tracing::warn!(
+                    "git write {project_id} [{repo}]: {label}: failed after {:?}: {error}",
+                    started.elapsed()
+                );
                 job.reply_to.send(git_error(project_id, repo, error));
                 return;
             }
+            tracing::info!(
+                "git write {project_id} [{repo}]: {label}: done in {:?}",
+                started.elapsed()
+            );
             // A nested repository's own head moved, and the project's merged map — which the
             // explorer's badges draw from — is read again as after any write.
             if !repo.is_empty() {
@@ -472,6 +483,23 @@ fn inner_path(repo: &str, path: Option<String>) -> Result<Option<String>, GitErr
     match path {
         Some(path) if path != repo => inner_rel(repo, &path).map(Some),
         _ => Ok(None),
+    }
+}
+
+/// What the log says a write is: the variant's name, plus the remote or the branch for a fetch.
+/// Never the fields themselves — a commit's message and a path stay out of the log.
+fn op_label(op: &GitWriteOp) -> String {
+    match op {
+        GitWriteOp::FetchRemote { remote } => format!("FetchRemote {remote}"),
+        GitWriteOp::FetchBranch { name } => format!("FetchBranch {name}"),
+        other => {
+            let shown = format!("{other:?}");
+            shown
+                .split([' ', '{', '('])
+                .next()
+                .unwrap_or_default()
+                .to_string()
+        }
     }
 }
 

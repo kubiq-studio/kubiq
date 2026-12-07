@@ -11,7 +11,8 @@
 
 use gpui::{
     AnyElement, ClickEvent, Context, Focusable, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement, StatefulInteractiveElement, Styled, Window, div, point, px,
+    MouseDownEvent, ParentElement, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder as _, point, px,
 };
 use gpui_component::input::Input;
 
@@ -28,6 +29,12 @@ use crate::ui::status_bar::capped;
 use crate::ui::{handler, indexed};
 
 pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    // The repository's remotes by name: a Remotes folder whose path is one of these is a remote,
+    // at whatever depth a `/` in its name puts it.
+    let remotes: Vec<String> = app
+        .git_overview(cx)
+        .map(|overview| overview.remotes.iter().map(|r| r.name.clone()).collect())
+        .unwrap_or_default();
     let Some(git) = app.git_view(cx) else {
         return div().into_any_element();
     };
@@ -72,7 +79,14 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
         }
         if matches!(section, RefSection::Local | RefSection::Remotes) {
             for item in git.ref_tree(section) {
-                body = body.child(tree_row(section, &item, &git.refs, git.selected_ref, cx));
+                body = body.child(tree_row(
+                    section,
+                    &item,
+                    &git.refs,
+                    git.selected_ref,
+                    &remotes,
+                    cx,
+                ));
             }
         } else {
             for &(index, row) in rows {
@@ -110,7 +124,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
         .child(body);
 
     if let Some(menu) = menu
-        && let GitMenuKind::Ref { .. } = menu.kind
+        && matches!(menu.kind, GitMenuKind::Ref { .. } | GitMenuKind::Remote { .. })
     {
         let epoch = menu.epoch;
         let items: Vec<ContextItem> = menu
@@ -244,11 +258,15 @@ fn tree_row(
     item: &crate::state::git::RefTreeRow,
     refs: &[RefRow],
     selected_ref: Option<usize>,
+    remotes: &[String],
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     match &item.kind {
         RefTreeKind::Folder { path, open, leaves } => {
             let path = path.clone();
+            // A Remotes folder that is a remote's whole name: its menu fetches that remote.
+            let remote = (section == RefSection::Remotes && remotes.contains(&path))
+                .then(|| path.clone());
             file_row(
                 eid("git-folder", path.clone()),
                 item.depth,
@@ -281,6 +299,18 @@ fn tree_row(
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.toggle_git_folder(section, path.clone(), cx);
             }))
+            .when_some(remote, |line, name| {
+                line.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        this.open_git_menu(
+                            GitMenuKind::Remote { name: name.clone() },
+                            (f32::from(event.position.x), f32::from(event.position.y)),
+                            cx,
+                        );
+                    }),
+                )
+            })
             .into_any_element()
         }
         RefTreeKind::Leaf {

@@ -1306,6 +1306,7 @@ mod tests {
                 })
                 .collect(),
             truncated: false,
+            unwatched: Vec::new(),
         }
     }
 

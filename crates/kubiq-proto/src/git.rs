@@ -347,6 +347,12 @@ pub enum GitWriteOp {
     Commit { message: String, amend: bool },
     /// Fetch every remote.
     FetchAll,
+    /// Fetch every branch of one remote, named as the repository's config names it.
+    FetchRemote { remote: String },
+    /// Fetch one branch, named as a full ref so a local branch called `origin/foo` cannot shadow
+    /// the remote-tracking one. `refs/heads/…` is fetched from its upstream; `refs/remotes/…` is
+    /// fetched from the remote its name starts with. Forced, so a rewritten branch still moves.
+    FetchBranch { name: String },
     /// Fetch the current branch's upstream and fast-forward `HEAD` to it.
     Pull,
     /// Push the current branch to its upstream, or to the default remote under the same name.

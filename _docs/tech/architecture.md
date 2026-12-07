@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: The two halves — coordinator and UI — the single bus between them, the rules neither may break, and why the split is drawn before it is needed.
 read_when: you are about to add a capability that crosses the UI/coordinator line, or you want to know why the code is shaped this way
-updated: 2026-11-02
+updated: 2026-12-03
 verified: 2026-11-02
 code_anchors: [crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq/src/lib.rs, crates/kubiq/src/ext/mod.rs, crates/kubiq/src/ext/id.rs, crates/kubiq/src/ext/registry.rs, crates/kubiq/src/ext/ids.rs, crates/kubiq/src/ext/settings.rs, crates/kubiq/src/ext/rail.rs, crates/kubiq/src/ext/menu.rs, crates/kubiq/src/version.rs, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/main.rs, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/boot.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/hosts.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq/src/app/ssh_connect.rs, crates/kubiq/src/state/remote.rs, crates/kubiq/src/state/windows.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/log.rs, crates/kubiq-host/src/lib.rs, crates/kubiq-proto/src/lib.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-host/src/files/mod.rs, crates/kubiq-host/src/files/diff.rs, crates/kubiq-host/src/kb/mod.rs, crates/kubiq-host/src/git/mod.rs, crates/kubiq-host/src/git/observe.rs, crates/kubiq-host/src/repos/mod.rs, crates/kubiq-host/src/projects.rs, crates/kubiq-host/src/settings.rs, crates/kubiq-host/src/store/mod.rs, crates/kubiq-host/src/store/file.rs, crates/kubiq-host/src/store/memory.rs, crates/kubiq-host/src/watch/mod.rs, crates/kubiq-host/src/links.rs, crates/kubiq/src/web_export/mod.rs, crates/kubiq-host/src/mcp/mod.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-drone/src/lib.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq/src/ext/runner.rs, crates/kubiq/src/ext/viewer.rs]
 review_cycle: quarterly
@@ -269,7 +269,10 @@ debounce thread; the coordinator keys one per `(client, project)` and drops it w
 opens another project or leaves, so a dropped handle is the whole of stopping a watch. What crosses
 is `ProjectFilesChanged` — project-relative paths and a flag for the git directory, never content
 and never an absolute path, on the same rule a search hit follows. A watch that will not start is
-logged and the project simply has none.
+logged and the project simply has none. An event that says the platform dropped events names no
+path, and is sent as a burst. The rules a live watch applies are kept in a process-wide registry
+(`watch::live_rules`), so the files worker marks the folders the watch drops on each listing with the
+same rules the watch uses.
 
 **The debounce window is a floor, not the only trigger.** Events are coalesced over a 150ms quiet
 window, and a change waits 1.2s at the very most however busy the project stays: a build writing

@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The rail's Agents mode — a row of parallel columns, each a transcript and a composer over one live conversation, tabs that group agents into a column, the bench of agents no column is showing, the sidebar that lists every conversation the window holds, the three-dots menu over a live agent, and the New agent form all three surfaces raise.
 read_when: you are changing the agents screen — its columns, its tabs, what a tab drag means, the bench, the sidebar, a column's composer or footer, or the New agent form
-updated: 2026-11-14
+updated: 2026-12-04
 verified: 2026-12-02
 code_anchors: [crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/agents.rs, crates/kubiq/src/app/agents.rs, crates/kubiq/src/state/new_agent.rs, crates/kubiq/src/app/new_agent.rs, crates/kubiq/src/ui/new_agent.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/tests/conversation.rs, crates/kubiq/src/ui/agents/mod.rs, crates/kubiq/src/ui/agents/sidebar.rs, crates/kubiq/src/ui/agents/column.rs, crates/kubiq/src/state/status.rs, crates/kubiq/src/ui/work.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/tests/agents.rs, crates/kubiq/src/app/mission.rs]
 depends_on: [feat-workbench, tech-ui, feat-chat]
@@ -537,7 +537,9 @@ field. A block is markdown, a thinking block, or a tool call whose header carrie
 tool's kind, its target and its status, and which expands onto its output or its diff. Each message
 block carries its own copy control in its lower right, hidden until the pointer is over that
 message: the clipboard gets the block's own text, and a control drawn on every line at rest would
-read as a toolbar rather than a conversation.
+read as a toolbar rather than a conversation. Each fenced code block in an agent or user message
+carries its own copy control in its top-right corner, shown in the same hover. The clipboard gets
+the block's raw text, without the fences. The block's language label sits beside the control.
 
 **Nothing writes into a transcript.** The composer sends `PromptAgent` and appends nothing itself;
 the user's own line appears when the harness

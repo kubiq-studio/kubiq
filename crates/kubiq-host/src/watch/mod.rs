@@ -20,9 +20,15 @@
 //! `target/` without a 150ms gap for as long as the build runs, and every one of those events is
 //! dropped here rather than reported — so a window measured from the last event alone would hold a
 //! real change back until the noise stopped. A change waits [`LATEST`] at the very most.
+//!
+//! An event that says the platform dropped events (`need_rescan`) names no path, and is flushed as
+//! a burst. The rules a live watch applies are kept in [`LIVE`], so a listing can name the folders
+//! the watch drops ([`live_rules`], `DirListing::unwatched`).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -67,6 +73,41 @@ pub struct Watcher {
     /// Held only to be dropped: dropping it closes the event channel, which is what ends the
     /// thread below.
     _watcher: notify::RecommendedWatcher,
+    /// This watch's slot in [`LIVE`], removed on drop.
+    id: u64,
+}
+
+impl Drop for Watcher {
+    fn drop(&mut self) {
+        if let Ok(mut live) = LIVE.lock() {
+            live.retain(|(id, _)| *id != self.id);
+        }
+    }
+}
+
+/// The rules of every live watch, by watch, so a listing can say which folders the watch drops
+/// (`DirListing::unwatched`). The rules the listing reads are the ones the watch applies, so the
+/// two cannot disagree.
+static LIVE: Mutex<Vec<(u64, Arc<Rules>)>> = Mutex::new(Vec::new());
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+/// The rules of a live watch on `root`, or `None` when nothing watches it.
+pub(crate) fn live_rules(root: &Path) -> Option<Arc<Rules>> {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let live = LIVE.lock().ok()?;
+    live.iter()
+        .find(|(_, rules)| rules.root == root)
+        .map(|(_, rules)| Arc::clone(rules))
+}
+
+/// Replace a live watch's rules. A watch already dropped is not put back.
+fn publish(id: u64, rules: &Arc<Rules>) {
+    if let Ok(mut live) = LIVE.lock()
+        && let Some(slot) = live.iter_mut().find(|(at, _)| *at == id)
+    {
+        slot.1 = Arc::clone(rules);
+    }
 }
 
 /// Start watching `job.root`. Fails only if the platform watcher refuses the root.
@@ -79,29 +120,42 @@ pub fn start(mut job: Job) -> notify::Result<Watcher> {
         job.root = canonical;
     }
     let (events, queue) = flume::unbounded::<notify::Event>();
+    let project_id = job.project_id;
     let mut watcher = notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
-        if let Ok(event) = result {
-            let _ = events.send(event);
+        match result {
+            Ok(event) => {
+                let _ = events.send(event);
+            }
+            // The platform watcher could not follow part of the tree — on Linux, the inotify
+            // watch limit (`MaxFilesWatch`). What it cannot follow it does not name.
+            Err(error) => {
+                tracing::warn!(project = %project_id, %error, "the filesystem watch lost part of the tree");
+            }
         }
     })?;
     watcher.watch(&job.root, RecursiveMode::Recursive)?;
     // An open: what is known of nested repositories starts again.
     crate::search::walk::invalidate(&job.root);
 
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let rules = Arc::new(Rules::load(&job.root, &job.excludes));
+    if let Ok(mut live) = LIVE.lock() {
+        live.push((id, Arc::clone(&rules)));
+    }
+
     thread::Builder::new()
         .name(format!("kubiq-watch-{}", job.project_id))
-        .spawn(move || debounce(job, queue))
+        .spawn(move || debounce(job, id, rules, queue))
         .expect("the watch thread");
 
-    Ok(Watcher { _watcher: watcher })
+    Ok(Watcher {
+        _watcher: watcher,
+        id,
+    })
 }
 
 /// Accumulate until the project goes quiet, then send. Ends when the watcher is dropped.
-fn debounce(job: Job, queue: flume::Receiver<notify::Event>) {
-    let ignore = ignore(&job.root, &job.excludes);
-    // Repositories nested in the project, each with its own rules: the root's `.gitignore` very
-    // often lists them, and a change inside one is a project file all the same.
-    let mut nested = Nested::load(&job);
+fn debounce(job: Job, id: u64, mut rules: Arc<Rules>, queue: flume::Receiver<notify::Event>) {
     let mut changed: HashSet<String> = HashSet::new();
     let mut repository = false;
     // When the oldest change still held was noticed. `None` means there is nothing to send.
@@ -116,6 +170,17 @@ fn debounce(job: Job, queue: flume::Receiver<notify::Event>) {
         };
         match queue.recv_timeout(wait) {
             Ok(event) => {
+                // The platform dropped events (FSEvents `MustScanSubDirs`, an inotify queue
+                // overflow). Such an event names no path, so nothing below would see it: it is a
+                // burst, and the reader re-lists everything it shows.
+                if event.need_rescan() {
+                    changed.clear();
+                    since = None;
+                    if !flush(&job, Vec::new(), true, std::mem::take(&mut repository)) {
+                        return;
+                    }
+                    continue;
+                }
                 // A `.git` appearing or going is a repository nested or un-nested: the list is
                 // renewed. Plumbing moving inside one is not, and costs no rescan.
                 if matches!(
@@ -127,11 +192,11 @@ fn debounce(job: Job, queue: flume::Receiver<notify::Event>) {
                     .any(|path| path.file_name().is_some_and(|name| name == ".git"))
                 {
                     crate::search::walk::invalidate(&job.root);
-                    nested = Nested::load(&job);
+                    rules = Arc::new(Rules::load(&job.root, &job.excludes));
+                    publish(id, &rules);
                 }
                 for path in &event.paths {
-                    let rules = nested.rules_for(path).unwrap_or(ignore.as_ref());
-                    match classify(&job.root, path, rules) {
+                    match classify(&job.root, path, rules.for_path(path)) {
                         Some(Change::Repository) => repository = true,
                         Some(Change::File(rel)) => {
                             changed.insert(rel);
@@ -174,32 +239,58 @@ fn debounce(job: Job, queue: flume::Receiver<notify::Event>) {
     }
 }
 
-/// The nested repositories of one watched project and the ignore rules each one keeps.
-struct Nested {
-    repos: Vec<(PathBuf, Option<ignore::gitignore::Gitignore>)>,
+/// What one watch drops: the project's own ignore rules, and those of every repository nested in
+/// it — the root's `.gitignore` very often lists them, and a change inside one is a project file
+/// all the same.
+pub(crate) struct Rules {
+    /// The project root, canonical.
+    root: PathBuf,
+    ignore: Option<ignore::gitignore::Gitignore>,
+    nested: Vec<(PathBuf, Option<ignore::gitignore::Gitignore>)>,
 }
 
-impl Nested {
-    fn load(job: &Job) -> Self {
-        let repos = crate::search::walk::nested_repos(&job.root, &job.excludes)
+impl Rules {
+    /// `root` must be canonical, as `notify` reports paths.
+    pub(crate) fn load(root: &Path, excludes: &[String]) -> Self {
+        let nested = crate::search::walk::nested_repos(root, excludes)
             .unwrap_or_default()
             .into_iter()
             .map(|repo| {
-                let rules = ignore(&repo, &job.excludes);
+                let rules = ignore(&repo, excludes);
                 (repo, rules)
             })
             .collect();
-        Nested { repos }
+        Rules {
+            root: root.to_path_buf(),
+            ignore: ignore(root, excludes),
+            nested,
+        }
     }
 
-    /// The rules of the innermost nested repository holding `path`; `None` when it is in none, so
-    /// the project's own apply.
-    fn rules_for(&self, path: &Path) -> Option<Option<&ignore::gitignore::Gitignore>> {
-        self.repos
+    /// The rules of the innermost nested repository holding `path`, else the project's own.
+    fn for_path(&self, path: &Path) -> Option<&ignore::gitignore::Gitignore> {
+        self.nested
             .iter()
             .filter(|(repo, _)| path.starts_with(repo))
             .max_by_key(|(repo, _)| repo.as_os_str().len())
-            .map(|(_, rules)| rules.as_ref())
+            .map_or(self.ignore.as_ref(), |(_, rules)| rules.as_ref())
+    }
+
+    /// Whether the watch drops a change to the project-relative folder `rel_path`, or to anything
+    /// under it. The root never is.
+    pub(crate) fn drops_dir(&self, rel_path: &str) -> bool {
+        if rel_path.is_empty() {
+            return false;
+        }
+        if under_git_dir(rel_path).is_some() {
+            return true;
+        }
+        let path = self.root.join(rel_path);
+        self.for_path(&path).is_some_and(|ignore| {
+            ignore
+                .matched_path_or_any_parents(&path, true)
+                .is_ignore()
+        })
     }
 }
 

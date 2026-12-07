@@ -338,6 +338,7 @@ fn the_explorer_open_with_stage_opens_the_file_in_the_picked_viewer(cx: &mut Tes
                     symlink: false,
                 }],
                 truncated: false,
+                unwatched: Vec::new(),
             }],
         },
         cx,

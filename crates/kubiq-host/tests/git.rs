@@ -427,6 +427,29 @@ fn an_ignored_directory_does_not_outrank_a_modified_sibling() {
     );
 }
 
+#[test]
+fn an_ignored_child_does_not_roll_up_its_tracked_parent() {
+    let dir = repository();
+    fs::create_dir(dir.path().join("area")).unwrap();
+    fs::write(dir.path().join("area/file.txt"), b"first\n").unwrap();
+    fs::write(dir.path().join(".gitignore"), b"area/target/\n").unwrap();
+    git(dir.path(), &["add", "."]);
+    git(dir.path(), &["commit", "-q", "-m", "area"]);
+    fs::create_dir(dir.path().join("area/target")).unwrap();
+    fs::write(dir.path().join("area/target/a"), b"a\n").unwrap();
+
+    let tree = observe(dir.path(), 1, true, &[])
+        .unwrap()
+        .tree
+        .expect("a working tree");
+    assert!(
+        tree.rollups.iter().all(|r| r.rel_path != "area"),
+        "an ignored child rolled up: {:?}",
+        tree.rollups
+    );
+    assert_eq!(entry(&tree, "area/target").mark(), Some(GitMark::Ignored));
+}
+
 // ── Repositories inside the project ─────────────────────────────
 //
 // A project may hold repositories below it: submodules the outer one pins, and independent trees
@@ -1653,6 +1676,123 @@ fn fetch_all_updates_the_remote_tracking_ref() {
         .overview
         .expect("a repository");
     assert_eq!(overview.behind, Some(1));
+}
+
+/// `FetchRemote` fetches one remote, and `FetchBranch` fetches one branch by its full local ref or
+/// by its full remote-tracking ref. Each moves the remote-tracking ref the overview counts against.
+#[test]
+fn fetch_remote_and_fetch_branch_update_the_remote_tracking_ref() {
+    let ops = [
+        GitWriteOp::FetchRemote {
+            remote: "origin".into(),
+        },
+        GitWriteOp::FetchBranch {
+            name: "refs/heads/main".into(),
+        },
+        GitWriteOp::FetchBranch {
+            name: "refs/remotes/origin/main".into(),
+        },
+    ];
+    for op in ops {
+        let origin = repository();
+        let local = TempDir::new().unwrap();
+        git(
+            local.path(),
+            &["clone", "-q", origin.path().to_str().unwrap(), "."],
+        );
+        identity(local.path());
+        fs::write(origin.path().join("file.txt"), b"from origin\n").unwrap();
+        git(origin.path(), &["commit", "-q", "-am", "origin moved"]);
+
+        write::apply_at(local.path(), &[], &op).unwrap();
+
+        let overview = observe(local.path(), 1, false, &[])
+            .unwrap()
+            .overview
+            .expect("a repository");
+        assert_eq!(overview.behind, Some(1), "{op:?}");
+    }
+}
+
+/// `FetchBranch` is forced: a branch the remote rewrote still moves its remote-tracking ref.
+/// The ref is named in full, so a local branch literally called `origin/main` does not shadow
+/// the remote-tracking `origin/main`.
+#[test]
+fn fetch_branch_is_forced_and_not_shadowed_by_a_local_name() {
+    let origin = repository();
+    let local = TempDir::new().unwrap();
+    git(
+        local.path(),
+        &["clone", "-q", origin.path().to_str().unwrap(), "."],
+    );
+    identity(local.path());
+    // A local branch with no upstream whose name reads like the remote-tracking one.
+    git(local.path(), &["branch", "origin/main"]);
+    // Rewrite origin's main: the old tip is no longer an ancestor of the new one.
+    fs::write(origin.path().join("file.txt"), b"rewritten\n").unwrap();
+    git(origin.path(), &["commit", "-q", "-a", "--amend", "-m", "rewritten"]);
+
+    write::apply_at(
+        local.path(),
+        &[],
+        &GitWriteOp::FetchBranch {
+            name: "refs/remotes/origin/main".into(),
+        },
+    )
+    .unwrap();
+
+    let read = |dir: &Path, rev: &str| {
+        let out = Command::new("git")
+            .current_dir(dir)
+            .args(["rev-parse", rev])
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    assert_eq!(
+        read(local.path(), "refs/remotes/origin/main"),
+        read(origin.path(), "HEAD")
+    );
+}
+
+/// A local branch whose upstream is another local branch (remote `.`) has nothing to fetch, and
+/// says so rather than claiming it has no upstream.
+#[test]
+fn fetch_branch_refuses_a_local_upstream_with_a_reason() {
+    let dir = repository();
+    git(dir.path(), &["branch", "--track", "topic", "main"]);
+    let error = write::apply_at(
+        dir.path(),
+        &[],
+        &GitWriteOp::FetchBranch {
+            name: "refs/heads/topic".into(),
+        },
+    )
+    .unwrap_err();
+    match error {
+        GitError::Failed(reason) => assert!(reason.contains("local branch"), "{reason}"),
+        other => panic!("expected Failed, got {other:?}"),
+    }
+}
+
+/// A transport failure is a `Failed` with the reason, never `Denied`: the Git screen shows a
+/// `Failed` and clears its status word, and a fetch that cannot connect must say so.
+#[test]
+fn fetch_that_cannot_connect_fails_with_a_reason() {
+    let dir = repository();
+    git(
+        dir.path(),
+        &["remote", "add", "origin", "ssh://127.0.0.1:1/nobody/none.git"],
+    );
+    let error = write::apply_at(
+        dir.path(),
+        &[],
+        &GitWriteOp::FetchRemote {
+            remote: "origin".into(),
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(error, GitError::Failed(_)), "{error:?}");
 }
 
 #[test]

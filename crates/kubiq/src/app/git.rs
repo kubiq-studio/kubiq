@@ -302,7 +302,9 @@ impl AppState {
                 GitWriteOp::StageAll => GitPending::StageAll,
                 GitWriteOp::UnstageAll => GitPending::UnstageAll,
                 GitWriteOp::Commit { .. } => GitPending::Commit,
-                GitWriteOp::FetchAll => GitPending::FetchAll,
+                GitWriteOp::FetchAll
+                | GitWriteOp::FetchRemote { .. }
+                | GitWriteOp::FetchBranch { .. } => GitPending::FetchAll,
                 GitWriteOp::Pull => GitPending::Pull,
                 GitWriteOp::Push => GitPending::Push,
                 GitWriteOp::CreateBranch { .. } => GitPending::CreateBranch,
@@ -748,6 +750,33 @@ impl AppState {
                 {
                     git.ask_confirm(GitConfirm::DeleteRef { name });
                 }
+            }
+            (GitMenuKind::Ref { index }, GitAction::Fetch) => {
+                // A full ref, so a local branch named like a remote-tracking one is not mistaken
+                // for it.
+                if let Some(name) = self
+                    .git_view(cx)
+                    .and_then(|git| git.refs.get(*index))
+                    .and_then(|row| match row.section {
+                        RefSection::Local => Some(format!("refs/heads/{}", row.name)),
+                        RefSection::Remotes => Some(format!("refs/remotes/{}", row.name)),
+                        _ => None,
+                    })
+                {
+                    self.write_git(GitWriteOp::FetchBranch { name }, true, cx);
+                }
+            }
+            (GitMenuKind::Remote { name }, GitAction::FetchAll) => {
+                self.write_git(
+                    GitWriteOp::FetchRemote {
+                        remote: name.clone(),
+                    },
+                    true,
+                    cx,
+                );
+            }
+            (GitMenuKind::Remote { name }, GitAction::CopyName) => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(name.clone()));
             }
             (GitMenuKind::Ref { index }, GitAction::CopyName) => {
                 if let Some(name) = self

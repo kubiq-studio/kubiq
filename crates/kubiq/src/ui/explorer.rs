@@ -15,6 +15,8 @@ use gpui_component::InteractiveElementExt;
 use gpui_component::input::Input;
 use gpui_component::{Icon, IconName, Sizable as _, Size};
 
+use kubiq_proto::files::Unwatched;
+
 use crate::app::{AppState, MIN_QUERY};
 use crate::state::{ExplorerKey, ExplorerView, Follow, GitStatus, MenuId, Row};
 use crate::theme;
@@ -579,6 +581,42 @@ fn line(
             mono("+", theme::text_faint())
                 .text_size(theme::font(theme::Family::Content, theme::Role::Meta))
                 .flex_none(),
+        );
+    }
+
+    // The topmost folder the host's watch does not keep fresh says so at the row's far end. A
+    // folder cut short is a warning; an ignored folder is only a note.
+    if let Some(reason) = row.unwatched {
+        let (tip, colour): (SharedString, _) = match reason {
+            Unwatched::Ignored => (
+                "Not refreshed automatically: the ignore rules exclude this folder. \
+                 Refresh by hand."
+                    .into(),
+                theme::text_faint(),
+            ),
+            Unwatched::TooMany { count } => (
+                format!(
+                    "Not refreshed completely: too many items ({count}). The tree shows only \
+                     the first ones read, so new items can be missing."
+                )
+                .into(),
+                theme::warning(),
+            ),
+        };
+        line = line.child(
+            div()
+                .id(eid("explorer-unwatched", &row.path))
+                .flex()
+                .flex_none()
+                .items_center()
+                .child(
+                    Icon::new(IconName::EyeOff)
+                        .with_size(Size::XSmall)
+                        .text_color(colour),
+                )
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                }),
         );
     }
 

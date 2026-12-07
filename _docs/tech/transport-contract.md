@@ -5,7 +5,7 @@ kind: tech
 status: draft
 summary: The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, browser, remote-tool, connector, repository, task-source, assist, notification, web asset, drone-mode and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant.
 read_when: you are adding, changing or removing a message, or wiring either half to the bus
-updated: 2026-12-03
+updated: 2026-12-04
 verified: 2026-11-10
 code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/drone_modes.rs]
 depends_on: [tech-architecture]
@@ -562,7 +562,8 @@ never contents, so a reader that wants what changed asks for it the normal way �
 has the project open, because that window's own watch is what produced it. `changed` is
 project-relative paths on this family's rule, coalesced by path over a 150ms quiet window;
 `truncated` means the burst outgrew the batch, so `changed` is empty and the reader re-lists the
-subtree instead of patching names; `repository` means the git directory moved — `HEAD`,
+subtree instead of patching names — the platform reporting dropped events (`need_rescan`) is sent the
+same way; `repository` means the git directory moved — `HEAD`,
 `MERGE_HEAD`, the index or a ref — and is independent of `changed`, so a message may carry only it.
 
 **The interface holds project-relative paths only.** A `rel_path` is forward-slashed, has no leading
@@ -581,6 +582,14 @@ names a depth walk does not descend into; an explicit listing of one of them is 
 full. `LIST_HIDE` is the leaf names omitted from every listing, including an explicit one — junk
 files that are never user content, `.DS_Store` today. A directory over the host's entry ceiling
 comes back `truncated` rather than quietly short.
+
+**A listing names the folders the watch does not keep fresh.** `DirListing.unwatched` is a list of
+`(rel_path, Unwatched)` pairs. `Ignored` names a folder entry that the live watch's rules drop — the
+project's `.gitignore`, the merged excludes, a nested repository's own `.gitignore`, or a `.git`
+folder. `TooMany { count }` names the listed folder itself when the entry ceiling cut it short, with
+the number of entries the host found. Only the topmost folder is named: a listing of a folder the
+watch drops carries no marks. The pair list is empty when no watch runs for the project, and a
+listing is the authority for its own folder's `TooMany` mark and for its entries' `Ignored` marks.
 
 **Contents cross as bytes**, on the same discipline that keeps terminal bytes uninterpreted: a read
 cut short at the ceiling can sever a multi-byte sequence, a binary file has no text at all, and which
@@ -720,7 +729,13 @@ was refused, which is always `Failed` with a reason.
 `Unstage` name one path, relative to the project; `Commit` carries the message and whether it amends;
 `CreateBranch` carries a name and checks the new branch out at `HEAD`; `Stash` shelves the
 uncommitted changes, untracked files with them; `UndoCommit` soft-resets to the first parent and
-refuses a root commit; `FetchAll`, `Pull` and `Push` name nothing else. `Checkout` names a rev and
+refuses a root commit; `FetchAll`, `Pull` and `Push` name nothing else. `FetchRemote` names one
+remote and fetches all its branches. `FetchBranch` names one branch as a full ref, so a local
+branch called `origin/foo` cannot shadow the remote-tracking one. A `refs/heads/…` branch is
+fetched from its upstream's merge ref into its remote-tracking ref, and an upstream on remote `.`
+is refused with a reason. A `refs/remotes/…` branch is fetched from the remote its name starts
+with. Both refspecs are forced, so a branch the remote rewrote still moves. A
+fetch or a push that fails is always `Failed` with the transport's reason, never `Denied`. `Checkout` names a rev and
 whether to `force` past local changes; `Merge` names a rev and fast-forwards or commits a real
 merge, leaving unmerged index entries and `GitOperation::Merge` on the overview when there are
 conflicts; `DeleteRef` names a branch or a tag as the refs panel spells it, and whether to `force`
@@ -776,7 +791,9 @@ single status is a projection of that pair, stated on `GitEntry::mark` so two wi
 disagree: conflicted, else worktree untracked, else a worktree change, else an index change, else
 ignored. A file both staged and modified draws as modified. Directories get a rollup of the
 children's worst case, sent by the host because the explorer expands one level at a time and cannot
-derive a folder's badge from children it has not asked for. Past the entry ceiling the map is
+derive a folder's badge from children it has not asked for. Ignored paths do not roll up: a tracked
+folder stays clean when only an ignored item sits below it, and an ignored folder keeps its own
+entry. Past the entry ceiling the map is
 `truncated`. `.DS_Store` is omitted from the map the way it is omitted from a listing.
 
 **A reply carries a generation**, bumped when a full refresh starts. The interface discards an older
@@ -2098,7 +2115,8 @@ Forty-seven records travel inside payloads.
 | `ProjectRecord` | `id`, `name`, `path`, `colour`, `custom_colour?`, `temporary`, `created_at`, `last_opened_at?`, `search_excludes[]`, `index?`, `mission_term?`, `tools[]`, `managed_repos[]`, `initials`, `definitions_use_global`, `definitions_allowed[]`, `harness_agents?` |
 | `ProjectSnapshot` | a `ProjectRecord`, flattened, plus `health`, `open_panes`, `workarea` and `ephemeral` |
 | `DirEntry` | `name`, `rel_path`, `kind`, `size?`, `symlink` |
-| `DirListing` | `rel_path`, `entries[]`, `truncated` |
+| `DirListing` | `rel_path`, `entries[]`, `truncated`, `unwatched[]` |
+| `Unwatched` | `Ignored`, or `TooMany { count }` |
 | `FileContents` | `bytes`, `len`, `truncated`, `is_binary`, `version?` |
 | `FileVersion` | `len`, `modified?` |
 | `DiffRow` | `kind`, `old_line?`, `new_line?`, `text` |

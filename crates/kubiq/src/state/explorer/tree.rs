@@ -100,6 +100,15 @@ impl ExplorerState {
     /// Answers false when the listing names a folder the tree does not hold, which is what a
     /// listing for a folder collapsed away while it was in flight looks like.
     pub fn merge(&mut self, listing: DirListing) -> bool {
+        // A listing is the authority on two marks: its own folder cut short, and its folder
+        // entries the watch drops. Both are replaced, whatever was said before.
+        self.unwatched.retain(|path, reason| match reason {
+            Unwatched::TooMany { .. } => *path != listing.rel_path,
+            Unwatched::Ignored => {
+                path.rsplit_once('/').map_or("", |(parent, _)| parent) != listing.rel_path
+            }
+        });
+        self.unwatched.extend(listing.unwatched.iter().cloned());
         let ok = if listing.rel_path.is_empty() {
             merge_children(cow(&mut self.root), listing.entries);
             self.root_listed = true;

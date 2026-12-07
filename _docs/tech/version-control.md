@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: How the host reads a project's repositories and how the Git screen writes them — cloning, upward discovery and scope, the bounded downward walk that finds the repositories inside a project and merges them into one map, the git worker's two queues and its per-project caches, the three shapes it answers with, the commit-graph lane engine, the refresh discipline that narrows the staleness window, and the ceilings and assumptions the model rests on.
 read_when: you are extending version control, adding a write, touching how a clone runs, working on a project that holds more than one repository, or wondering why the commit graph's lane engine is hand-rolled rather than a dependency
-updated: 2026-09-29
+updated: 2026-12-04
 verified: 2026-09-29
 code_anchors: [crates/kubiq-proto/src/git.rs, crates/kubiq-host/src/git/mod.rs, crates/kubiq-host/src/git/observe.rs, crates/kubiq-host/src/git/write.rs, crates/kubiq-host/src/git/nested.rs, crates/kubiq-host/src/files/ignored.rs, crates/kubiq-host/src/git/history.rs, crates/kubiq-host/src/git/graph.rs, crates/kubiq-host/src/files/diff.rs, crates/kubiq-host/src/watch/mod.rs, crates/kubiq/src/state/git.rs, crates/kubiq/src/app/git.rs, crates/kubiq-host/src/repos/mod.rs, crates/kubiq-host/src/repos/clone.rs, crates/kubiq-host/src/repos/list.rs]
 depends_on: [tech-architecture, tech-transport, tech-decisions, feat-workbench]
@@ -374,7 +374,11 @@ they change a shape rather than fill a hole.
    branch is a terminal, not a merge. There is no confirmation surface, no stash apply or pop, and
    no undo of a write.
    Fetch, pull and push over https use git's credential helper, not a connector (`G145`); over ssh
-   they use the ssh agent and the default identity files (`D123`).
+   they use the ssh agent and the default identity files (`D123`). Each credential source is
+   offered once, and the callback stops after eight calls. libgit2 calls it again after every
+   rejected credential, so a source offered twice — a helper holding a stale token — would loop
+   and the write would never answer. No server timeout is set: a remote that accepts the
+   connection and then sends nothing still holds the git worker.
 6. **What is left of `G125`.** The working-tree map is done: repositories below the project are
    found, walked and merged (`D99`). What is open is a linked worktree read as if it were the only
    repository, and the repository *above* the project whose `.git` sits outside the watched root.

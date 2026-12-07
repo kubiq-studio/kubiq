@@ -734,6 +734,11 @@ pub enum GitMenuKind {
     Ref {
         index: usize,
     },
+    /// A remote's folder row in the Remotes section. `name` is the remote, as its refs are
+    /// prefixed with it.
+    Remote {
+        name: String,
+    },
 }
 
 /// One row of a Git context menu, matched by index the way the explorer's is.
@@ -773,6 +778,10 @@ pub enum GitAction {
     Checkout,
     Merge,
     Delete,
+    /// Fetch one branch from its remote.
+    Fetch,
+    /// Fetch every branch of one remote.
+    FetchAll,
     CopyName,
     Separator,
 }
@@ -795,6 +804,8 @@ impl GitAction {
             GitAction::Checkout => "Checkout",
             GitAction::Merge => "Merge",
             GitAction::Delete => "Delete",
+            GitAction::Fetch => "Fetch",
+            GitAction::FetchAll => "Fetch all",
             GitAction::CopyName => "Copy name",
             GitAction::Separator => "",
         }
@@ -853,14 +864,25 @@ impl GitMenu {
                 // detached HEAD outright. At most one row is `current`, and none is exactly when
                 // HEAD is detached or unborn — so an attached HEAD is what the list itself says.
                 let attached = refs.iter().any(|row| row.current);
+                // A branch fetches from its remote: a local one through its upstream, which the
+                // host resolves and refuses when there is none.
+                let fetchable = target
+                    .is_some_and(|row| matches!(row.section, RefSection::Local | RefSection::Remotes));
                 vec![
                     row(GitAction::Checkout, checkoutable),
                     row(GitAction::Merge, manageable && !current && attached),
                     row(GitAction::Delete, manageable),
                     row(GitAction::Separator, false),
+                    row(GitAction::Fetch, fetchable),
+                    row(GitAction::Separator, false),
                     row(GitAction::CopyName, true),
                 ]
             }
+            GitMenuKind::Remote { .. } => vec![
+                row(GitAction::FetchAll, true),
+                row(GitAction::Separator, false),
+                row(GitAction::CopyName, true),
+            ],
         }
     }
 }

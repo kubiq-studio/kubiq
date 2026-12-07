@@ -190,7 +190,15 @@ re-registered every time a directory appears:
 - everything else is dropped if the project's ignore rules exclude it.
 
 `QUIET` = 150ms (coalesced by path), `BOUND` = 64 paths — at which the batch flushes with
-`truncated` and the reader re-lists the subtree instead of patching names.
+`truncated` and the reader re-lists the subtree instead of patching names. An event with
+`need_rescan()` (the platform dropped events) names no path and flushes as the same burst.
+
+`watch::Rules` is what one watch drops (root `.gitignore` + excludes + each nested repository's
+rules + any `.git` folder). Each live watch publishes its rules in the static `LIVE`, removed when
+the `Watcher` drops. `files::one_level` reads them through `watch::live_rules(root)` and fills
+`DirListing.unwatched`: `Ignored` on a folder entry the rules drop, `TooMany { count }` on the
+listed folder when `MAX_ENTRIES` bit — topmost only, nothing inside a dropped folder. No live
+watch, no marks. The explorer draws an `EyeOff` icon at the row's end (`ui/explorer.rs`).
 
 `Job.index: Option<flume::Sender<index::Job>>` is a **second destination, not a relay**: the watch
 thread pushes `ProjectFilesChanged` straight to its client, so the coordinator never sees a change

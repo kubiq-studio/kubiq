@@ -1268,7 +1268,7 @@ fn one_block(
                 ix,
                 body,
                 *at,
-                markdown
+                code_copy(markdown, view, ix)
                     .on_link_click(on_agent_link(root.clone(), id))
                     .into_any_element(),
             )
@@ -1876,6 +1876,33 @@ fn copyable(
         .into_any_element()
 }
 
+/// A copy control on every code block of a message's markdown, in the block's top-right corner.
+/// It shows with the message's own copy control — the same hover group as [`copyable`] — and puts
+/// the block's raw text on the clipboard, without its fences. The view draws the block's language
+/// label only where no action is given, so the label is drawn here beside the button.
+fn code_copy(markdown: TextView, view: &ConversationView, ix: usize) -> TextView {
+    let group = SharedString::from(format!("{}-msg-{ix}", view.id));
+    markdown.code_block_actions(move |block, _, _| {
+        let code = block.code().to_string();
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .invisible()
+            .group_hover(group.clone(), |this| this.visible())
+            .children(block.lang().filter(|lang| !lang.is_empty()).map(|lang| {
+                mono(lang, theme::text_faint())
+                    .text_size(theme::font(theme::Family::Conversation, theme::Role::Meta))
+            }))
+            .child(
+                icon_button("code-copy", IconName::Copy, false, move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
+                })
+                .size(px(22.)),
+            )
+    })
+}
+
 /// A message's time in `zone`, as the hover draws it: `HH:MM`, and the full
 /// `YYYY-MM-DD HH:MM:SS ±HH:MM` its tooltip says. `None` for a time no calendar holds.
 pub fn message_time<Tz: chrono::TimeZone>(at_ms: i64, zone: &Tz) -> Option<(String, String)>
@@ -1927,7 +1954,7 @@ fn user_turn(
         .border_color(theme::accent())
         .text_size(theme::font(theme::Family::Conversation, theme::Role::Body))
         .text_color(theme::text())
-        .child(markdown.on_link_click(on_agent_link(root.clone(), agent)));
+        .child(code_copy(markdown, view, ix).on_link_click(on_agent_link(root.clone(), agent)));
 
     if !files.is_empty() {
         said = said.child(sent_attachment_tags(agent, ix, files, preview, view, cx));

@@ -92,6 +92,23 @@ pub struct DirListing {
     /// Whether the entry ceiling cut the listing short. The interface says so on the row rather
     /// than drawing a folder as smaller than it is.
     pub truncated: bool,
+    /// The folders in this listing that the filesystem watch does not keep fresh, and why: the
+    /// listed folder itself (`rel_path`), or one of its folder entries. Only the topmost such
+    /// folder is named — a folder inside one already named is never named again. Empty when the
+    /// project has no live watch.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unwatched: Vec<(String, Unwatched)>,
+}
+
+/// Why the filesystem watch does not keep a folder fresh in the explorer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Unwatched {
+    /// The project's ignore rules or excludes leave the folder out of the watch, or it is a `.git`
+    /// folder. A change inside it is dropped, so the tree shows it only after a refresh by hand.
+    Ignored,
+    /// The folder holds more entries than one listing carries. A re-listing still shows only the
+    /// first ones read, so a new entry can be missing. `count` is how many the host found.
+    TooMany { count: u64 },
 }
 
 /// One entry in a listing of an absolute host path, with no project in scope yet.

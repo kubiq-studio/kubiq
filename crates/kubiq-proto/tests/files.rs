@@ -70,6 +70,7 @@ fn a_listing_round_trips_with_its_entries() {
             },
         ],
         truncated: false,
+        unwatched: Vec::new(),
     };
 
     let json = serde_json::to_string(&listing).unwrap();

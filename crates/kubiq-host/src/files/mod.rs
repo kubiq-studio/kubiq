@@ -29,7 +29,7 @@ use std::thread;
 use kubiq_proto::bus::Mailbox;
 use kubiq_proto::files::{
     DiffBase, DirEntry, DirListing, EntryKind, FileContents, FileError, FileVersion, ImportMode,
-    LIST_HIDE, PathOp, WALK_SKIP, copy_name,
+    LIST_HIDE, PathOp, Unwatched, WALK_SKIP, copy_name,
 };
 use kubiq_proto::ids::{KbSourceId, ProjectId};
 use kubiq_proto::kb::KbSource;
@@ -156,11 +156,14 @@ fn one_level(root: &Path, rel_path: &str) -> Result<DirListing, FileError> {
         return Err(FileError::WrongKind);
     }
 
-    let reader = fs::read_dir(&dir).map_err(from_io)?;
+    let mut reader = fs::read_dir(&dir).map_err(from_io)?;
     let mut entries = Vec::new();
     let mut truncated = false;
+    // How many entries the folder holds, which is more than `entries` once the ceiling bites. The
+    // rest are counted by name only, with no stat, so the row can say how many there are.
+    let mut total: u64 = 0;
 
-    for found in reader {
+    for found in reader.by_ref() {
         let found = match found {
             Ok(found) => found,
             // One unreadable entry is not a reason to lose the directory around it.
@@ -178,8 +181,15 @@ fn one_level(root: &Path, rel_path: &str) -> Result<DirListing, FileError> {
             truncated = true;
             break;
         }
+        total += 1;
         let child_rel = path::child(rel_path, &name);
         entries.push(classify(root, &found, name, child_rel));
+    }
+    if truncated {
+        total += 1 + reader
+            .flatten()
+            .filter(|found| !LIST_HIDE.contains(&found.file_name().to_string_lossy().as_ref()))
+            .count() as u64;
     }
 
     // Directories first, then names compared without case, with the raw name breaking a tie so the
@@ -187,11 +197,46 @@ fn one_level(root: &Path, rel_path: &str) -> Result<DirListing, FileError> {
     // re-sorts what the host sent.
     entries.sort_by(|a, b| dir_first_then_name(a.kind, &a.name, b.kind, &b.name));
 
-    Ok(DirListing {
+    let mut listing = DirListing {
         rel_path: rel_path.to_string(),
         entries,
         truncated,
-    })
+        unwatched: Vec::new(),
+    };
+    if let Some(rules) = crate::watch::live_rules(root) {
+        listing.unwatched = unwatched(&rules, &listing, total);
+    }
+    Ok(listing)
+}
+
+/// The folders in `listing` the live watch does not keep fresh — only the topmost of each run.
+///
+/// A folder inside one the watch drops is never named: its topmost ancestor already carries the
+/// mark, and a mark on every descendant would say the same thing many times. A folder the ceiling
+/// cut short is named for itself, with how many entries it holds.
+pub(crate) fn unwatched(
+    rules: &crate::watch::Rules,
+    listing: &DirListing,
+    total: u64,
+) -> Vec<(String, Unwatched)> {
+    if rules.drops_dir(&listing.rel_path) {
+        return Vec::new();
+    }
+    let mut marks = Vec::new();
+    if listing.truncated {
+        marks.push((
+            listing.rel_path.clone(),
+            Unwatched::TooMany { count: total },
+        ));
+    }
+    marks.extend(
+        listing
+            .entries
+            .iter()
+            .filter(|entry| entry.kind == EntryKind::Dir && rules.drops_dir(&entry.rel_path))
+            .map(|entry| (entry.rel_path.clone(), Unwatched::Ignored)),
+    );
+    marks
 }
 
 /// Directories first, then names compared without case, with the raw name breaking a tie so the

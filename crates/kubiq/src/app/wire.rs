@@ -1459,6 +1459,11 @@ impl AppState {
                 if !repo.is_empty() && !selected {
                     return None;
                 }
+                // Whatever the kind, a failure for the repository on screen answers the write
+                // in flight. A kind that left `pending` set kept its status word up for ever.
+                if selected && !matches!(error, GitFailure::Interrupted) {
+                    open.git_view.pending = None;
+                }
                 match error {
                     GitFailure::Corrupt | GitFailure::NotFound => {
                         if repo.is_empty() {
@@ -1474,6 +1479,9 @@ impl AppState {
                         open.git_view.checkout_in_flight = None;
                     }
                     GitFailure::Interrupted => {}
+                    GitFailure::Denied if selected => {
+                        open.git_view.last_error = Some(GitFailure::Denied.to_string());
+                    }
                     GitFailure::Denied => {}
                     // A failure of the project's own repository is not the screen's while a
                     // nested one is showing: its write and its error are the nested one's.

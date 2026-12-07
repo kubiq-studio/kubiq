@@ -110,6 +110,25 @@ pub enum LogFrom<'a> {
     Cursor(&'a str),
 }
 
+/// Marks a cursor of a walk that spans HEAD and every remote-tracking branch. The text after it
+/// is the next commit, then every other commit the walk has seen as a parent or a tip and not
+/// emitted yet (its frontier), comma separated. The interface keeps a cursor opaque.
+const ALL_CURSOR: &str = "all:";
+
+/// The tip of every remote-tracking branch of every remote.
+fn remote_tips(repo: &git2::Repository) -> Result<Vec<Oid>, GitError> {
+    let mut tips = Vec::new();
+    for branch in repo.branches(Some(BranchType::Remote)).map_err(map_error)? {
+        let (branch, _) = branch.map_err(map_error)?;
+        if let Ok(commit) = branch.get().peel_to_commit() {
+            if !tips.contains(&commit.id()) {
+                tips.push(commit.id());
+            }
+        }
+    }
+    Ok(tips)
+}
+
 /// One page of history, newest first.
 ///
 /// Returns the page and the id of the commit after it, which is the next cursor. `lanes` carries
@@ -128,28 +147,57 @@ pub fn log(
     walk.set_sorting(Sort::TIME | Sort::TOPOLOGICAL)
         .map_err(map_error)?;
 
+    // Only a walk that started at HEAD spans the remotes. A walk of one named rev stays on it.
+    // `frontier` holds the commits the walk has queued and not emitted: the remote tips and the
+    // parents of every emitted commit. A walk emits a commit only after every commit that has it
+    // as a parent, so the next page can push the whole frontier again without repeating a commit.
+    let mut spans_remotes = false;
+    let mut frontier: Vec<Oid> = Vec::new();
     match from {
         LogFrom::Cursor(id) => {
-            let oid = Oid::from_str(id).map_err(map_error)?;
-            walk.push(oid).map_err(map_error)?;
+            let mut parts = id.split(',');
+            let first = parts.next().unwrap_or_default();
+            let (first, all) = match first.strip_prefix(ALL_CURSOR) {
+                Some(rest) => (rest, true),
+                None => (first, false),
+            };
+            let first = Oid::from_str(first).map_err(map_error)?;
+            walk.push(first).map_err(map_error)?;
+            if all {
+                spans_remotes = true;
+                frontier.push(first);
+                for tip in parts {
+                    let tip = Oid::from_str(tip).map_err(map_error)?;
+                    walk.push(tip).map_err(map_error)?;
+                    frontier.push(tip);
+                }
+            }
         }
         LogFrom::Rev(rev) => {
             let object = repo.revparse_single(rev).map_err(map_error)?;
             let commit = object.peel_to_commit().map_err(map_error)?;
             walk.push(commit.id()).map_err(map_error)?;
         }
-        LogFrom::Head => match walk.push_head() {
-            Ok(()) => {}
-            // An unborn HEAD (a fresh `git init`, no commit yet) fails here rather than on
-            // `head()` — libgit2 reports it as a missing reference, not a distinct code.
-            Err(error)
-                if error.code() == git2::ErrorCode::UnbornBranch
-                    || error.class() == git2::ErrorClass::Reference =>
-            {
-                return Ok((Vec::new(), None));
+        LogFrom::Head => {
+            spans_remotes = true;
+            match walk.push_head() {
+                Ok(()) => {}
+                // An unborn HEAD (a fresh `git init`, no commit yet) fails here rather than on
+                // `head()` — libgit2 reports it as a missing reference, not a distinct code. The
+                // remotes may still have history to show.
+                Err(error)
+                    if error.code() == git2::ErrorCode::UnbornBranch
+                        || error.class() == git2::ErrorClass::Reference => {}
+                Err(error) => return Err(map_error(error)),
             }
-            Err(error) => return Err(map_error(error)),
-        },
+            for tip in remote_tips(repo)? {
+                walk.push(tip).map_err(map_error)?;
+                frontier.push(tip);
+            }
+            if let Ok(head) = repo.head().and_then(|head| head.peel_to_commit()) {
+                frontier.push(head.id());
+            }
+        }
     }
 
     if first_parent {
@@ -167,11 +215,28 @@ pub fn log(
     for found in walk {
         let oid = found.map_err(map_error)?;
         if commits.len() >= page_size {
-            next_cursor = Some(oid.to_string());
+            next_cursor = Some(if spans_remotes {
+                let mut cursor = format!("{ALL_CURSOR}{oid}");
+                for tip in frontier.iter().filter(|tip| **tip != oid) {
+                    cursor.push_str(&format!(",{tip}"));
+                }
+                cursor
+            } else {
+                oid.to_string()
+            });
             break;
         }
 
         let commit = repo.find_commit(oid).map_err(map_error)?;
+        if spans_remotes {
+            frontier.retain(|queued| *queued != oid);
+            let taken = if first_parent { 1 } else { usize::MAX };
+            for parent in commit.parent_ids().take(taken) {
+                if !frontier.contains(&parent) {
+                    frontier.push(parent);
+                }
+            }
+        }
 
         if let Some(path) = &full_path {
             scanned += 1;

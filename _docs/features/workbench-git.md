@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The rail's Git mode — the refs explorer of branches, remotes, tags, stashes and submodules with the repositories a project holds above them, the paged commit history with its painted lanes, the conflicted, staged and unstaged change lists with the commit box, the diff under them, and the strip of icon actions and the HEAD pill.
 read_when: you are changing the Git screen — its refs, history, change lists, commit box or diff — or the strip above it
-updated: 2026-10-25
+updated: 2026-12-04
 verified: 2026-10-25
 code_anchors: [crates/kubiq/src/state/git.rs, crates/kubiq/src/app/git.rs, crates/kubiq/src/ui/git/mod.rs, crates/kubiq/src/ui/git/refs.rs, crates/kubiq/src/ui/git/history.rs, crates/kubiq/src/ui/git/changes.rs, crates/kubiq/src/ui/git/diff.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/tests/git.rs]
 depends_on: [feat-workbench, tech-ui, tech-version-control]
@@ -129,13 +129,22 @@ for the branch already checked out, and dead on every row while `HEAD` is detach
 branch to merge onto) and delete (behind the confirm), plus copying its name; a
 remote-tracking branch offers checkout and the copy only — merge and delete stay dead, because
 neither means anything against a ref this screen does not own the way it owns a local branch or a
-tag. A stash or a submodule row offers only the copy — checkout too stays dead, because neither
-names a rev this screen checks out.
+tag. Every branch, local or remote-tracking, also offers `Fetch`: that one branch, from its
+upstream for a local branch and from the remote it names for a remote-tracking one. A local
+branch with no upstream is refused with a reason. A remote's own folder row in the Remotes section
+offers `Fetch all` for that remote, plus copying its name. A folder is a remote's when its whole
+path is a remote name in the overview, so a remote named `team/origin` is its inner folder. A stash or a submodule row offers only
+the copy — checkout too stays dead, because neither names a rev this screen checks out.
 
 **Whatever the screen is waiting on is named, not just spun.** `GitView::in_progress()` reads
 whichever of a write, a history page or a two-commit comparison is still in flight and the toolbar
 prints its word — `Staging…`, `Committing…`, `Loading history…` — beside the branch strip,
-so a click that has not answered yet is a state the user can read rather than a guess.
+so a click that has not answered yet is a state the user can read rather than a guess. Every
+`GitError` for the repository on screen, whatever its kind, clears the write's word; a `Failed`
+or a `Denied` shows its reason in the error line. Every write is in the log window: the host logs
+its kind, its start, its outcome and its duration, never a commit message or a path. A fetch or a
+push also logs the remote, the URL with its userinfo removed, the refspecs, what the remote printed
+and the transport's reason on failure.
 
 **A diff's rows are one height, so a long line is scrolled to rather than wrapped.** The body is a
 virtual list over the hunks flattened into one row per header, line or side-by-side pair, which is
@@ -161,7 +170,7 @@ confirm rule applies). A tag, stash or submodule row keeps its own click, which 
 the commit it points at. A search field above the sidebar's sections narrows every one of
 them — local branches, remotes, tags, stashes and submodules — to names that match, as it is typed;
 a section a search leaves empty is not drawn, and searching opens every folder the tree would
-otherwise keep shut, so a match is never left behind a twisty. The commit log pages
+otherwise keep shut, so a match is never left behind a twisty. The first page of the log starts at HEAD and at the tip of every remote-tracking branch of every remote, so a commit only a remote holds is in the history and carries its `remote/branch` label. A log of one named rev stays on that rev. The cursor of the first kind of walk starts with `all:` and lists the commits the walk queued but did not yet emit, so the host can rebuild the start set. The interface keeps it opaque. The commit log pages
 in from `ProjectGitLog`, oldest page first and newest commit within it, and pages as far as it is
 read: the view stores `log_cursor` and `log_done` (`state/git.rs`), and the list itself asks for the
 next page as the reader's scroll comes within reach of the bottom of what has loaded, before they
