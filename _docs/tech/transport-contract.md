@@ -1066,8 +1066,10 @@ the person saw), `Stop`, `DeleteRuns { cell, attempt: Option<u64> }`, `RenameCel
 `NotifyAgent`,
 `ReadOutput { cell, attempt, query }` and `Action { action, fields }` (a provider's, `D242`).
 `State { snapshot, bound }`, `Tail` (at most 15 lines a frame) and `Finished` go to every window;
-`Ran` (started and refused cells), `Output`, `ActionDone` and `Refused` answer the asker. A project
-served by a drone is answered by that drone, which advertises `CAP_RUNBOOK` (`D243`). The host's worker posts `QueueDocEvent` for the bound agent when a
+`Ran` (started and refused cells), `Output`, `ActionDone` and `Refused` answer the asker.
+`Output` echoes the `query` it answers (`None` from an older host). A project
+served by a drone is answered by that drone, which advertises `CAP_RUNBOOK` (`D243`), and
+`CAP_RUNBOOK_EXCERPT` when it answers `OutputQuery::Excerpt`. The host's worker posts `QueueDocEvent` for the bound agent when a
 run finishes, a verdict or decision is recorded, a request is resolved or the file changes. With
 `AutoNotify { on: false }` that news waits until `NotifyAgent` sends it in one message.
 

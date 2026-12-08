@@ -115,6 +115,9 @@ pub struct Tab {
     /// Earlier runs' recorded excerpts, by (cell, attempt), asked for when the reader opens one
     /// (its block in the file is one line). `None` while the host has not answered.
     pub excerpts: HashMap<(String, u64), Option<String>>,
+    /// When each excerpt was last asked for: a request with no answer after a while is given up,
+    /// and opening the box asks again.
+    pub excerpts_asked: HashMap<(String, u64), std::time::Instant>,
     /// Code cells the reader collapsed to their header line, by id. View state only.
     pub shut: std::collections::HashSet<String>,
     /// The document as the host has it, taken at the last draw where the buffer was clean and the

@@ -422,9 +422,214 @@ pub fn rename_cell(text: &str, from: &str, to: &str) -> Result<String, String> {
     Ok(out)
 }
 
+// ── edits by id, for an agent ───────────────────────────────────────────────────────────────
+
+/// The block and the opening-line range of explicit cell `id`.
+fn cell_line(text: &str, id: &str) -> Result<(Range<usize>, Range<usize>), String> {
+    let book = Runbook::parse(text);
+    let cell = book
+        .cells
+        .iter()
+        .find(|c| c.explicit && c.id == id)
+        .ok_or_else(|| format!("no cell #{id}"))?;
+    let span = book.source.blocks[cell.block].span.clone();
+    let end = text[span.clone()]
+        .find('\n')
+        .map_or(span.end, |n| span.start + n);
+    let end = if text[..end].ends_with('\r') {
+        end - 1
+    } else {
+        end
+    };
+    Ok((span.clone(), span.start..end))
+}
+
+/// `text` with cell `id`'s command (or checklist) replaced by `body`.
+pub fn set_cell_body(text: &str, id: &str, body: &str) -> Result<String, String> {
+    let (span, _) = cell_line(text, id)?;
+    Ok(edit::replace_fence_body(text, span, body))
+}
+
+/// `text` with cell `id`'s attribute group replaced by `attrs` (`needs=a,b readonly`), its id
+/// kept. A new id is [`rename_cell`]'s, so `attrs` may not name one.
+pub fn set_cell_attrs(text: &str, id: &str, attrs: &str) -> Result<String, String> {
+    let attrs = attrs
+        .trim()
+        .trim_start_matches('{')
+        .trim_end_matches('}')
+        .trim();
+    if format::parse_attrs(attrs).id.is_some() {
+        return Err("attrs may not hold an #id: rename the cell with rename_cell".into());
+    }
+    let (_, line) = cell_line(text, id)?;
+    let open = &text[line.clone()];
+    let group = if attrs.is_empty() {
+        format!("{{#{id}}}")
+    } else {
+        format!("{{#{id} {attrs}}}")
+    };
+    let (at, to) = match (open.find('{'), open.rfind('}')) {
+        (Some(a), Some(b)) if b > a => (line.start + a, line.start + b + 1),
+        _ => (line.end, line.end),
+    };
+    let lead = if at == line.end { " " } else { "" };
+    Ok(format!("{}{lead}{group}{}", &text[..at], &text[to..]))
+}
+
+/// A heading's anchor: lowercase, letters and digits kept, spaces and `-` as `-`.
+pub fn slug(heading: &str) -> String {
+    heading
+        .trim()
+        .trim_start_matches('#')
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter_map(|c| match c {
+            c if c.is_alphanumeric() => Some(c),
+            ' ' | '-' | '_' => Some('-'),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The prose section `section` names: the head block index of a prose run ([`sections`]), or
+/// the slug of a heading in it.
+pub fn prose_section(text: &str, section: &str) -> Result<usize, String> {
+    let src = format::scan(text);
+    let prose: Vec<usize> = sections(text)
+        .into_iter()
+        .map(|s| s.head)
+        .filter(|h| matches!(src.blocks[*h].kind, BlockKind::Prose))
+        .collect();
+    if let Ok(n) = section.parse::<usize>() {
+        return prose
+            .contains(&n)
+            .then_some(n)
+            .ok_or_else(|| format!("block {n} is not a prose section"));
+    }
+    let want = slug(section);
+    prose
+        .into_iter()
+        .find(|h| {
+            text[src.blocks[*h].span.clone()]
+                .lines()
+                .any(|l| l.starts_with('#') && slug(l) == want)
+        })
+        .ok_or_else(|| format!("no prose section with a heading {section}"))
+}
+
+/// `text` with the prose run at block `index` replaced by `body`, the blank lines around it kept.
+pub fn set_prose(text: &str, index: usize, body: &str) -> Result<String, String> {
+    let src = format::scan(text);
+    let block = src
+        .blocks
+        .get(index)
+        .filter(|b| matches!(b.kind, BlockKind::Prose))
+        .ok_or_else(|| format!("block {index} is not prose"))?;
+    Ok(edit::replace_block(text, block.span.clone(), body))
+}
+
+/// Where [`insert`] puts a new block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum At {
+    /// After this cell and its `output` blocks.
+    After(String),
+    /// Before this cell.
+    Before(String),
+    End,
+}
+
+/// `text` with `chunk` (a fence or prose) inserted at `at`, a blank line around it.
+pub fn insert(text: &str, at: &At, chunk: &str) -> Result<String, String> {
+    let offset = match at {
+        At::End => text.len(),
+        At::After(id) => {
+            let head = cell_block(text, id)?;
+            edit::section_end(text, &format::scan(text), head)
+        }
+        At::Before(id) => {
+            let head = cell_block(text, id)?;
+            sections(text)
+                .into_iter()
+                .find(|s| s.head == head)
+                .map(|s| s.span.start)
+                .ok_or_else(|| format!("no cell #{id}"))?
+        }
+    };
+    Ok(edit::insert_at(text, offset, chunk))
+}
+
+/// A new cell's fence: `lang`, then `{#id attrs}`, then the body. `id` must be valid and unused.
+pub fn new_fence(
+    text: &str,
+    id: &str,
+    lang: &str,
+    attrs: &str,
+    body: &str,
+) -> Result<String, String> {
+    if !valid_id(id) {
+        return Err(format!(
+            "#{id} is not a valid id: use letters, digits, - and _, a letter or digit first"
+        ));
+    }
+    if used_ids(&Runbook::parse(text)).contains(id) {
+        return Err(format!("#{id} is already used in this runbook"));
+    }
+    let attrs = attrs
+        .trim()
+        .trim_start_matches('{')
+        .trim_end_matches('}')
+        .trim();
+    let mut parsed = format::parse_attrs(attrs);
+    if parsed.id.is_some() {
+        return Err("attrs may not hold an #id: pass `id`".into());
+    }
+    parsed.id = Some(id.to_string());
+    let mut body = body.replace("\r\n", "\n");
+    if !body.is_empty() && !body.ends_with('\n') {
+        body.push('\n');
+    }
+    Ok(format::emit_fence(lang, Some(&parsed), &body))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cell_is_edited_by_id_and_a_new_one_inserted() {
+        let out = set_cell_body(DOC, "a", "echo A").unwrap();
+        assert!(out.contains("```sh {#a}\necho A\n```"), "{out}");
+        let out = set_cell_attrs(DOC, "b", "needs= readonly").unwrap();
+        assert!(out.contains("```sh {#b needs= readonly}\n"), "{out}");
+        assert_eq!(Runbook::parse(&out).cell("b").unwrap().needs, Some(vec![]));
+        assert!(set_cell_attrs(DOC, "b", "#c").is_err());
+        let bare = set_cell_attrs("```sh\nx\n```\n", "x", "y");
+        assert!(bare.is_err(), "no explicit cell");
+        let at = prose_section(DOC, "title").unwrap();
+        assert_eq!(at, 0);
+        let out = set_prose(DOC, at, "# New\n\nText.").unwrap();
+        assert!(out.contains("---\n\n# New\n\nText.\n\n```sh {#a}"), "{out}");
+        assert!(prose_section(DOC, "nothing").is_err());
+        let fence = new_fence(DOC, "c", "bash", "needs=b timeout=5s", "make").unwrap();
+        assert_eq!(fence, "```bash {#c needs=b timeout=5s}\nmake\n```\n");
+        assert!(new_fence(DOC, "a", "sh", "", "x").is_err(), "taken");
+        let out = insert(DOC, &At::After("a".into()), &fence).unwrap();
+        let book = Runbook::parse(&out);
+        let ids: Vec<_> = book.cells.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["a", "c", "b"]);
+        assert!(
+            out.contains("a\n```\n\n```bash {#c"),
+            "after a's outputs: {out}"
+        );
+        let out = insert(DOC, &At::Before("a".into()), "Before a.").unwrap();
+        assert!(out.contains("Intro.\n\nBefore a.\n\n```sh {#a}"), "{out}");
+        let out = insert(DOC, &At::End, "End.").unwrap();
+        assert!(out.ends_with("More.\n\nEnd.\n"), "{out}");
+        let crlf = DOC.replace('\n', "\r\n");
+        let out = set_cell_attrs(&crlf, "a", "readonly").unwrap();
+        assert!(out.contains("```sh {#a readonly}\r\n"), "{out:?}");
+    }
 
     const DOC: &str = "---\nrunbook: x\n---\n\n# Title\n\nIntro.\n\n```sh {#a}\necho a\n```\n\n```output {cell=a run=1 attempt=1 exit=0}\na\n```\n\n```sh {#b needs=a}\necho b\n```\n\nMore.\n";
 

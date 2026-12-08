@@ -110,6 +110,10 @@ pub enum RunbookEvent {
         attempt: u64,
         slice: Option<OutputSlice>,
         error: Option<String>,
+        /// The query this answers, so a window routes an excerpt and a full log apart. `None`
+        /// from a host older than the field.
+        #[serde(default)]
+        query: Option<OutputQuery>,
     },
     /// What an action did. To the asker.
     ActionDone {

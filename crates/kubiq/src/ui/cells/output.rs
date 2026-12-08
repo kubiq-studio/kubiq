@@ -26,7 +26,7 @@ pub fn set_inline_lines(lines: usize) {
     INLINE_LINES.store(lines.max(10), std::sync::atomic::Ordering::Relaxed);
 }
 
-fn inline_lines() -> usize {
+pub fn inline_lines() -> usize {
     INLINE_LINES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
@@ -310,17 +310,18 @@ pub fn numbered_block(
         );
         run.clear();
     };
+    // The cap counts numbered lines only, as the find does (`inline_lines`).
     let mut shown = 0;
-    for (number, line) in lines {
-        if shown == cap {
+    for (at, (number, line)) in lines.iter().enumerate() {
+        if shown == cap && number.is_some() {
             flush(&mut run, &mut parts);
-            parts.push(note(format!(
-                "… {} more lines: zoom to read all",
-                lines.len() - shown
-            )));
+            let more = lines[at..].iter().filter(|(n, _)| n.is_some()).count();
+            parts.push(note(format!("… {more} more lines: zoom to read all")));
             break;
         }
-        shown += 1;
+        if number.is_some() {
+            shown += 1;
+        }
         match number {
             Some(n) => run.push((*n, line)),
             None => {

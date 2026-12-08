@@ -1161,24 +1161,50 @@ mod tests {
             .expect("the answer is JSON")
     }
 
+    /// The answer, marked with whether its server [`speaks_toon`] (the URL's last segment), so
+    /// [`answered`] decodes TOON for those servers only.
     fn call(url: &str, tool: &str, arguments: Value) -> Value {
-        post(
+        let mut response = post(
             url,
             json!({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
                    "params": {"name": tool, "arguments": arguments}}),
-        )
+        );
+        let slug = url.rsplit('/').next().unwrap_or_default();
+        response["test_toon"] = json!(speaks_toon(slug));
+        response
     }
 
-    /// The text a tool answered, parsed back out of MCP's content block.
+    /// The text a tool answered, parsed back out of MCP's content block: TOON from a server that
+    /// speaks it, JSON from any other (a JSON server answering TOON reads as `Null`).
     fn answered(response: &Value) -> Value {
         let text = response["result"]["content"][0]["text"]
             .as_str()
             .unwrap_or_default();
-        // The doc server answers in TOON, the rest in JSON.
         serde_json::from_str(text).unwrap_or_else(|_| {
-            toon_format::decode(text, &toon_format::DecodeOptions::default())
-                .unwrap_or(Value::Null)
+            if response["test_toon"] == json!(true) {
+                toon_format::decode(text, &toon_format::DecodeOptions::default())
+                    .unwrap_or(Value::Null)
+            } else {
+                Value::Null
+            }
         })
+    }
+
+    #[test]
+    fn toon_keeps_strings_that_look_like_numbers_or_booleans_as_strings() {
+        let value = json!({
+            "rev": "0123",
+            "id": "1",
+            "flag": "true",
+            "none": "null",
+            "n": 1,
+            "rows": [{"cell": "007", "ok": "false"}, {"cell": "8", "ok": "yes"}],
+        });
+        let result = tool_result_for(catalogue::KUBIQ_RUNBOOK, Ok(value.clone()));
+        let text = result["content"][0]["text"].as_str().unwrap();
+        let back: Value =
+            toon_format::decode(text, &toon_format::DecodeOptions::default()).unwrap();
+        assert_eq!(back, value, "{text}");
     }
 
     #[test]

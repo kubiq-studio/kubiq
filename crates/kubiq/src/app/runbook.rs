@@ -187,8 +187,41 @@ impl AppState {
         );
     }
 
+    /// Open an earlier run's excerpt in its run box: mark it pending in `Tab::excerpts` and ask the
+    /// host. The answer (`Output` with `query: Excerpt`) fills the mark, an error clears it. A
+    /// drone too old for the query (no `CAP_RUNBOOK_EXCERPT`) is not asked: the box keeps its
+    /// summary and a note says why.
+    pub fn runbook_open_excerpt(
+        &mut self,
+        key: &Key,
+        cell: &str,
+        attempt: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let old = self
+            .bus
+            .serving_drone_lacks(key.0, kubiq_proto::carrier::CAP_RUNBOOK_EXCERPT);
+        if let Some(tab) = runbooks(cx).tabs.get_mut(key) {
+            if old {
+                tab.excerpts.remove(&(cell.to_string(), attempt));
+                tab.notice = Some((
+                    "This drone is too old to show an earlier run here: open the full output"
+                        .into(),
+                    true,
+                ));
+            } else {
+                tab.excerpts.insert((cell.to_string(), attempt), None);
+            }
+        }
+        if !old {
+            self.runbook_read_excerpt(key, cell, attempt);
+        }
+        cx.notify();
+    }
+
     /// Ask for an attempt's recorded excerpt, raw (an earlier run, whose block in the file is one
-    /// line). The host answers `Output` with it; `excerpt::lines` numbers it.
+    /// line). The host answers `Output` with it; `excerpt::lines` numbers it. Prefer
+    /// [`AppState::runbook_open_excerpt`], which also keeps the run box's pending mark.
     pub fn runbook_read_excerpt(&self, key: &Key, cell: &str, attempt: u64) {
         self.runbook_send(
             key,
@@ -271,16 +304,21 @@ impl AppState {
                     attempt,
                     slice,
                     error,
+                    query,
                 } => match (slice, error) {
-                    // The excerpt an opened run box asked for goes into that box, not the zoom.
-                    (Some(slice), _)
-                        if matches!(tab.excerpts.get(&(cell.clone(), attempt)), Some(None)) =>
-                    {
+                    // An excerpt goes into the run box that asked for it, never the zoom. A
+                    // failed one clears the box's pending mark: it shows its summary again and
+                    // a click asks once more. Only an excerpt answer touches that cache.
+                    (Some(slice), _) if query == Some(OutputQuery::Excerpt) => {
                         tab.excerpts.insert((cell, attempt), Some(slice.text));
                     }
-                    (None, Some(error)) if tab.excerpts.contains_key(&(cell.clone(), attempt)) => {
-                        tab.excerpts.remove(&(cell, attempt));
-                        tab.notice = Some((error, true));
+                    (_, error) if query == Some(OutputQuery::Excerpt) => {
+                        if matches!(tab.excerpts.get(&(cell.clone(), attempt)), Some(None)) {
+                            tab.excerpts.remove(&(cell, attempt));
+                        }
+                        if let Some(error) = error {
+                            tab.notice = Some((error, true));
+                        }
                     }
                     (Some(slice), _) => {
                         let mut facts = format!(
@@ -317,7 +355,11 @@ impl AppState {
                     (None, Some(error)) => tab.notice = Some((error, true)),
                     _ => {}
                 },
-                RunbookEvent::Refused { reason } => tab.notice = Some((reason, true)),
+                RunbookEvent::Refused { reason } => {
+                    // A refused request may be an excerpt read: no box waits on it for ever.
+                    tab.excerpts.retain(|_, text| text.is_some());
+                    tab.notice = Some((reason, true));
+                }
             }
         }
         if let Some((title, facts, text)) = zoom {

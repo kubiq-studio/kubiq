@@ -24,11 +24,18 @@ impl Shown {
     /// The text the find searches: what is drawn, the numbered lines without their notes.
     pub(super) fn searchable(&self) -> Option<String> {
         match self {
-            Shown::Plain(text) => Some(text.clone()),
+            Shown::Plain(text) => Some(
+                text.lines()
+                    .take(output::inline_lines())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+            // Only the lines the box draws: numbered ones, up to the inline cap.
             Shown::Numbered(text) => Some(
                 kubiq_runbook::excerpt::lines(text)
                     .into_iter()
                     .filter(|(n, _)| n.is_some())
+                    .take(output::inline_lines())
                     .map(|(_, l)| l)
                     .collect::<Vec<_>>()
                     .join("\n"),
@@ -68,19 +75,44 @@ pub(super) fn run_shown(
     }
     let summary = attrs.flags.iter().any(|f| f == "collapsed");
     let attempt: Option<u64> = attrs.get("attempt").and_then(|a| a.parse().ok());
-    let fetched = attempt
-        .filter(|_| summary)
-        .and_then(|a| tab.and_then(|t| t.excerpts.get(&(cell.to_string(), a)).cloned()));
+    let asked = attempt.filter(|_| summary).map(|a| (cell.to_string(), a));
+    let fetched = asked
+        .as_ref()
+        .and_then(|k| tab.and_then(|t| t.excerpts.get(k).cloned()));
+    let waiting = asked
+        .as_ref()
+        .is_some_and(|k| tab.is_some_and(|t| in_flight(t, k)));
     let has_body = !f.body.trim().is_empty();
     let shown = match fetched {
         Some(Some(text)) => Shown::Numbered(text),
-        Some(None) => Shown::Loading,
-        // A summary line not asked for yet (opened before this view): the line itself.
-        None if has_body && summary => Shown::Plain(f.body.clone()),
-        None if has_body => Shown::Numbered(f.body.clone()),
-        None => Shown::Nothing,
+        Some(None) if waiting => Shown::Loading,
+        // Not asked yet, failed (the answer removed the request) or never answered: the summary
+        // line itself.
+        _ if has_body && summary => Shown::Plain(f.body.clone()),
+        // A verdict or a decision (no attempt) is a note, not a log: no line numbers.
+        _ if has_body && attempt.is_none() => Shown::Plain(f.body.clone()),
+        _ if has_body => Shown::Numbered(f.body.clone()),
+        _ => Shown::Nothing,
     };
     (true, shown)
+}
+
+/// How long an excerpt request may wait for its answer before the box gives up on it.
+const EXCERPT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Whether the excerpt of `run` was asked for and its answer may still come.
+fn in_flight(tab: &Tab, run: &(String, u64)) -> bool {
+    matches!(tab.excerpts.get(run), Some(None))
+        && tab
+            .excerpts_asked
+            .get(run)
+            .is_some_and(|at| at.elapsed() < EXCERPT_WAIT)
+}
+
+/// Whether opening the run box must ask the host for the excerpt of `run`: nothing has it and no
+/// request is in flight (never asked, failed, or asked too long ago).
+fn needs_excerpt(tab: Option<&Tab>, run: &(String, u64)) -> bool {
+    tab.is_none_or(|t| !matches!(t.excerpts.get(run), Some(Some(_))) && !in_flight(t, run))
 }
 
 /// A host-written `output` block as a box like the chat's tool calls: one header line (a chevron,
@@ -123,16 +155,13 @@ pub(super) fn output_block(
     let (open, shown) = run_shown(runbooks(cx).tabs.get(key), i, f, open_default);
     let summary = attrs.flags.iter().any(|f| f == "collapsed");
     let fetch = attempt.filter(|_| summary).map(|a| (cell.clone(), a));
-    let fetched = fetch.as_ref().is_some_and(|f| {
-        runbooks(cx)
-            .tabs
-            .get(key)
-            .is_some_and(|t| t.excerpts.contains_key(f))
-    });
+    let needed = fetch
+        .as_ref()
+        .is_some_and(|f| needs_excerpt(runbooks(cx).tabs.get(key), f));
     let marks = find_marks(key, Spot::Run(i), cx);
 
     let (entity, k, rk) = (cx.entity(), key.clone(), run_key.clone());
-    let ask = fetch.clone().filter(|_| !open && !fetched);
+    let ask = fetch.clone().filter(|_| !open && needed);
     let mut head = div()
         .id(eid2("rb-run-head", &key.1, i))
         // The chat's tool-box header: one 24px row, Label text, an XSmall chevron.
@@ -182,9 +211,11 @@ pub(super) fn output_block(
                 with_tab(cx, &k, |t| t.runs_open.insert(rk.clone(), !open));
                 if let Some((cell, attempt)) = &ask {
                     with_tab(cx, &k, |t| {
-                        t.excerpts.insert((cell.clone(), *attempt), None)
+                        t.excerpts_asked
+                            .insert((cell.clone(), *attempt), std::time::Instant::now())
                     });
-                    this.runbook_read_excerpt(&k, cell, *attempt);
+                    // Marks the box pending and asks, or notes that an old drone cannot answer.
+                    this.runbook_open_excerpt(&k, cell, *attempt, cx);
                 }
                 cx.notify();
             })(window, cx)

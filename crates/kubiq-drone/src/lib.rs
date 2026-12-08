@@ -61,6 +61,7 @@ pub fn capabilities() -> Vec<&'static str> {
         kubiq_proto::carrier::CAP_TOOLS,
         kubiq_proto::carrier::CAP_TUNNEL,
         kubiq_proto::carrier::CAP_RUNBOOK,
+        kubiq_proto::carrier::CAP_RUNBOOK_EXCERPT,
     ];
     if search::probe().is_some() {
         names.push("search");

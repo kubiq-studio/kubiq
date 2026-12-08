@@ -78,6 +78,9 @@ pub fn call(
     let rel = relative(&root, str_arg(args, "path")?)?;
     let doc = runbooks.doc(project_id, &root, &rel)?;
     let service = runbooks.service();
+    // First, so an edit this agent made to the file with its own tools, read below, counts as
+    // its own (`Service::touch`, `AGENT_GRACE`) and is not sent back to it.
+    service.touch(&doc, agent(facts));
     match tool {
         "read_runbook" => {
             let (snap, text) = service.snapshot(&doc)?;
@@ -98,7 +101,123 @@ pub fn call(
         "write_runbook" => {
             let text = str_arg(args, "text")?;
             let rev = args.get("rev").and_then(Value::as_str).unwrap_or("");
-            written(service.write(&doc, text, rev)?)
+            let note = Note {
+                kind: "written".into(),
+                cell: None,
+                text: format!("the document was written by {}", facts.name),
+                by: agent(facts),
+            };
+            written(service.write_noted(&doc, text, rev, Some(note))?)
+        }
+        "edit_cell" => {
+            let (snap, mut text) = service.snapshot(&doc)?;
+            let base = args
+                .get("rev")
+                .and_then(Value::as_str)
+                .unwrap_or(&snap.rev)
+                .to_string();
+            let opt = |key: &str| args.get(key).and_then(Value::as_str);
+            let (what, cell) = match (opt("cell"), opt("section")) {
+                (Some(cell), None) => {
+                    if let Some(body) = opt("body") {
+                        text = structure::set_cell_body(&text, cell, body)?;
+                    }
+                    if let Some(attrs) = opt("attrs") {
+                        text = structure::set_cell_attrs(&text, cell, attrs)?;
+                    }
+                    if let Some(lang) = opt("lang") {
+                        text = kubiq_runbook::edit::set_cell_lang(&text, cell, lang)
+                            .ok_or_else(|| {
+                                format!("#{cell}: no such cell, or a manual check (its language is `check`)")
+                            })?;
+                    }
+                    (
+                        format!("#{cell} edited by {}", facts.name),
+                        Some(cell.to_string()),
+                    )
+                }
+                (None, Some(section)) => {
+                    let at = structure::prose_section(&text, section)?;
+                    let body = opt("body").ok_or("`body` is required to edit a prose section")?;
+                    text = structure::set_prose(&text, at, body)?;
+                    (
+                        format!("prose section {section} edited by {}", facts.name),
+                        None,
+                    )
+                }
+                _ => return Err("name exactly one of `cell` and `section`".into()),
+            };
+            let note = Note {
+                kind: "cell-edited".into(),
+                cell,
+                text: what,
+                by: agent(facts),
+            };
+            written(service.write_noted(&doc, &text, &base, Some(note))?)
+        }
+        "insert_cell" => {
+            let (snap, text) = service.snapshot(&doc)?;
+            let base = args
+                .get("rev")
+                .and_then(Value::as_str)
+                .unwrap_or(&snap.rev)
+                .to_string();
+            let opt = |key: &str| args.get(key).and_then(Value::as_str);
+            let at = match (opt("after"), opt("before")) {
+                (Some(id), None) => structure::At::After(id.to_string()),
+                (None, Some(id)) => structure::At::Before(id.to_string()),
+                (None, None) => structure::At::End,
+                _ => return Err("name at most one of `after` and `before`".into()),
+            };
+            let body = opt("body").unwrap_or("");
+            let kind = opt("kind").unwrap_or("code");
+            let (chunk, id) = if kind == "markdown" {
+                if body.trim().is_empty() {
+                    return Err("a markdown block needs a `body`".into());
+                }
+                (body.to_string(), None)
+            } else {
+                let book = kubiq_runbook::model::Runbook::parse(&text);
+                let id = opt("id")
+                    .map(str::to_string)
+                    .unwrap_or_else(|| kubiq_runbook::edit::new_cell_id(&book));
+                let (lang, attrs) = match kind {
+                    "code" => (
+                        opt("lang").unwrap_or("").to_string(),
+                        opt("attrs").unwrap_or("").to_string(),
+                    ),
+                    "check" => {
+                        let attrs = opt("attrs").unwrap_or("");
+                        let manual = kubiq_runbook::format::parse_attrs(attrs).has("manual");
+                        let attrs = if manual {
+                            attrs.to_string()
+                        } else {
+                            format!("{attrs} manual")
+                        };
+                        ("check".to_string(), attrs)
+                    }
+                    other => return Err(format!("unknown kind {other}: code, check or markdown")),
+                };
+                (
+                    structure::new_fence(&text, &id, &lang, &attrs, body)?,
+                    Some(id),
+                )
+            };
+            let new = structure::insert(&text, &at, &chunk)?;
+            let note = Note {
+                kind: "cell-added".into(),
+                cell: id.clone(),
+                text: match &id {
+                    Some(id) => format!("#{id} added by {}", facts.name),
+                    None => format!("a prose block added by {}", facts.name),
+                },
+                by: agent(facts),
+            };
+            let mut answer = written(service.write_noted(&doc, &new, &base, Some(note))?)?;
+            if let Some(id) = id {
+                answer["id"] = json!(id);
+            }
+            Ok(answer)
         }
         "move_cell" | "delete_cell" => {
             // A structural edit is an ordinary write of the current text, addressed by id.
@@ -226,7 +345,7 @@ pub fn call(
             Ok(json!({"attempts": snap.attempts}))
         }
         other => Err(format!(
-            "unknown tool {other}; tools: runbook_guide, read_runbook, write_runbook, move_cell, delete_cell, rename_cell, ready_steps, runbook_changes, read_output, request_run, request_check, list_runs"
+            "unknown tool {other}; tools: runbook_guide, read_runbook, write_runbook, edit_cell, insert_cell, move_cell, delete_cell, rename_cell, ready_steps, runbook_changes, read_output, request_run, request_check, list_runs"
         )),
     }
 }

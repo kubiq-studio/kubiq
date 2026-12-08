@@ -26,14 +26,17 @@ pub(super) struct MdTab {
 }
 
 #[derive(Default)]
-pub(super) struct MdTabs(pub(super) HashMap<Key, MdTab>);
+/// Keyed by the runbook and the window (its `AppState` entity): each window keeps its own scroll,
+/// row heights, find and navigator over the same runbook.
+pub(super) struct MdTabs(pub(super) HashMap<(Key, gpui::EntityId), MdTab>);
 
 impl gpui::Global for MdTabs {}
 
-pub(super) fn md_tab<'a>(cx: &'a mut gpui::App, key: &Key) -> &'a mut MdTab {
+pub(super) fn md_tab<'a>(cx: &'a mut Context<AppState>, key: &Key) -> &'a mut MdTab {
+    let window = cx.entity_id();
     cx.default_global::<MdTabs>()
         .0
-        .entry(key.clone())
+        .entry((key.clone(), window))
         .or_default()
 }
 

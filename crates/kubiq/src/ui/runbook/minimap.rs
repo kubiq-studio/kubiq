@@ -56,20 +56,62 @@ pub(super) fn menu(
 #[derive(Default)]
 pub(super) struct Mini {
     heights: Vec<f32>,
+    /// The layout `heights` is counted for (`Layout::serial`).
+    serial: Option<u64>,
+    /// Each row's colour, and the layout and snapshot they were taken from.
+    tones: Rc<Vec<gpui::Rgba>>,
+    tones_of: Option<(u64, usize)>,
     bounds: Option<Bounds<Pixels>>,
     pub(super) dragging: bool,
 }
 
-/// The rows' heights: measured where the list has measured them, the last known or an estimate
-/// elsewhere.
-fn heights(mini: &mut Mini, list: &ListState, rows: usize) -> Vec<f32> {
+/// Bring the rows' heights up to date: every row once for each layout, then only the rows the
+/// list can have measured again since — those on screen and in its overdraw.
+fn heights(mini: &mut Mini, list: &ListState) {
+    let rows = list.item_count();
+    let fresh = mini.heights.len() != rows;
     mini.heights.resize(rows, ESTIMATE);
-    for (ix, h) in mini.heights.iter_mut().enumerate() {
-        if let Some(b) = list.bounds_for_item(ix) {
-            *h = f32::from(b.size.height);
+    let measure = |ix: usize| list.bounds_for_item(ix).map(|b| f32::from(b.size.height));
+    if fresh {
+        for ix in 0..rows {
+            if let Some(h) = measure(ix) {
+                mini.heights[ix] = h;
+            }
+        }
+        return;
+    }
+    let reach = f32::from(list.viewport_bounds().size.height) * 2. + 600.;
+    let mut seen = 0.;
+    for ix in list.logical_scroll_top().item_ix..rows {
+        if let Some(h) = measure(ix) {
+            mini.heights[ix] = h;
+        }
+        seen += mini.heights[ix];
+        if seen > reach {
+            break;
         }
     }
-    mini.heights.clone()
+}
+
+/// The rows' colours, taken again only when the layout or the snapshot changed.
+pub(super) fn tones_for(
+    mini: &Rc<RefCell<Mini>>,
+    layout: &Layout,
+    book: &Runbook,
+    snap: Option<&Rc<kubiq_proto::runbook::Snapshot>>,
+) -> Rc<Vec<gpui::Rgba>> {
+    let key = (layout.serial, snap.map_or(0, |s| Rc::as_ptr(s) as usize));
+    let mut m = mini.borrow_mut();
+    if m.tones_of != Some(key) {
+        m.tones = Rc::new(tones(layout, book, snap.map(|s| &**s)));
+        m.tones_of = Some(key);
+    }
+    if m.serial != Some(layout.serial) {
+        // A new layout: the row indices moved, so every row is counted again.
+        m.serial = Some(layout.serial);
+        m.heights.clear();
+    }
+    m.tones.clone()
 }
 
 /// Scroll the list so the document point under `y` (a window coordinate on the strip) is in the
@@ -79,8 +121,8 @@ pub(super) fn scrub(mini: &Rc<RefCell<Mini>>, list: &ListState, y: Pixels) {
     let Some(bounds) = m.bounds else {
         return;
     };
-    let rows = list.item_count();
-    let hs = heights(&mut m, list, rows);
+    heights(&mut m, list);
+    let hs = &m.heights;
     let total: f32 = hs.iter().sum();
     let inner = f32::from(bounds.size.height) - 2. * PAD;
     if total <= 0. || inner <= 0. {
@@ -106,7 +148,7 @@ pub(super) fn strip(
     key: &Key,
     mini: Rc<RefCell<Mini>>,
     list: ListState,
-    tones: Vec<gpui::Rgba>,
+    tones: Rc<Vec<gpui::Rgba>>,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let (paint_mini, paint_list) = (mini.clone(), list.clone());
@@ -125,8 +167,8 @@ pub(super) fn strip(
                 move |bounds, (), window, _| {
                     let mut m = paint_mini.borrow_mut();
                     m.bounds = Some(bounds);
-                    let hs = heights(&mut m, &paint_list, tones.len());
-                    paint(&hs, &tones, &paint_list, bounds, window);
+                    heights(&mut m, &paint_list);
+                    paint(&m.heights, &tones, &paint_list, bounds, window);
                 },
             )
             .size_full(),
@@ -184,7 +226,7 @@ fn paint(
 
 /// Each row's colour on the strip: prose and an example light, a cell its state's colour, the
 /// open editor the accent.
-pub(super) fn tones(
+fn tones(
     layout: &Layout,
     book: &Runbook,
     snap: Option<&kubiq_proto::runbook::Snapshot>,

@@ -6,7 +6,7 @@
 //! are drawn inside its row, so a cell is one row with its results.
 
 use super::*;
-use gpui::{ListAlignment, ListOffset, ListState, list};
+use gpui::{ListAlignment, ListState, list};
 
 /// Pixels built past each edge of the viewport, so a scroll does not show a row appear.
 const OVERDRAW: f32 = 300.;
@@ -46,6 +46,51 @@ pub(super) struct Layout {
     pub(super) diagrams: Vec<Rc<Document>>,
     /// Every heading of the prose sections: its row, its level and its text, for the navigator.
     pub(super) headings: Vec<(usize, u8, String)>,
+    /// Each row's text, hashed: what the next layout compares to splice only the rows that moved.
+    signatures: Vec<u64>,
+    /// Unique to this layout: what a cache built on its rows (the find's hits) is keyed by.
+    pub(super) serial: u64,
+}
+
+/// The layouts built so far: each gets the next number as its serial.
+static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A row's text, hashed: its kind and the bytes of every block it draws.
+fn signature(row: &Row, text: &str, blocks: &[kubiq_runbook::format::Block]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut piece = |i: usize| {
+        if let Some(b) = blocks.get(i) {
+            text[b.span.clone()].hash(&mut h);
+        }
+    };
+    match row {
+        Row::Prose { block, .. } | Row::Run { block } => piece(*block),
+        Row::Cell { block, runs, .. } => {
+            piece(*block);
+            for &r in runs {
+                piece(r);
+            }
+        }
+        Row::Editor | Row::First => {}
+    }
+    std::mem::discriminant(row).hash(&mut h);
+    h.finish()
+}
+
+/// The rows of `new` that differ from `old`, as `ListState::splice` takes them: the range of old
+/// rows to replace and how many new rows stand there. `None` when every row is the same.
+fn changed(old: &[u64], new: &[u64]) -> Option<(std::ops::Range<usize>, usize)> {
+    let head = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    let tail = old[head..]
+        .iter()
+        .rev()
+        .zip(new[head..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let range = head..old.len() - tail;
+    let count = new.len() - head - tail;
+    (!range.is_empty() || count > 0).then_some((range, count))
 }
 
 /// The rows of `parsed` with the editor open on `target`, if any.
@@ -149,7 +194,10 @@ fn build(parsed: &Parsed, target: Option<&Target>) -> Layout {
         // An empty document has no section to hang a menu on.
         rows.push(Row::First);
     }
+    let signatures = rows.iter().map(|r| signature(r, text, blocks)).collect();
     Layout {
+        signatures,
+        serial: SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         generation: parsed.generation,
         target: target.cloned(),
         place,
@@ -205,22 +253,23 @@ pub(super) fn body(
             Some(l) if l.generation == parsed.generation && l.target == target => l.clone(),
             _ => {
                 let l = Rc::new(build(parsed, target.as_ref()));
-                tab.layout = Some(l.clone());
-                let len = l.rows.len();
-                if state.item_count() != len {
-                    // `reset` drops the scroll position: the reader's place is put back.
-                    let at = state.logical_scroll_top();
-                    state.reset(len);
-                    if at.item_ix > 0 && len > 0 {
-                        state.scroll_to(ListOffset {
-                            item_ix: at.item_ix.min(len - 1),
-                            offset_in_item: at.offset_in_item,
-                        });
-                    }
+                // Only the rows whose text moved are spliced: the others keep their measured
+                // height, and the list keeps the reader's place across rows added above it.
+                let old: &[u64] = match &tab.layout {
+                    Some(o) if state.item_count() == o.signatures.len() => &o.signatures,
+                    _ => &[],
+                };
+                let old = if old.is_empty() && state.item_count() > 0 {
+                    // No layout the list's rows were counted from: replace them all.
+                    state.reset(l.rows.len());
+                    None
                 } else {
-                    // Same rows, new text: a row's height may have moved.
-                    state.remeasure_items(0..len);
+                    changed(old, &l.signatures)
+                };
+                if let Some((range, count)) = old {
+                    state.splice(range, count);
                 }
+                tab.layout = Some(l.clone());
                 l
             }
         };
@@ -258,8 +307,8 @@ pub(super) fn body(
     let find_bar = find_bar(key, cx);
     let strip = minimap::shown(file_key, cx).then(|| {
         let snap = runbooks(cx).tabs.get(key).and_then(|t| t.snapshot.clone());
-        let tones = minimap::tones(&layout, &parsed.book, snap.as_deref());
         let mini = md_tab(cx, key).mini.clone();
+        let tones = minimap::tones_for(&mini, &layout, &parsed.book, snap.as_ref());
         minimap::strip(key, mini, state.clone(), tones, cx)
     });
     let rows = Rc::new(RowCtx {
@@ -362,4 +411,21 @@ fn row(r: &RowCtx, ix: usize, window: &mut Window, cx: &mut Context<AppState>) -
         .map(|d| if last { d.pb_2() } else { d.pb_1p5() })
         .child(drawn)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::changed;
+
+    #[test]
+    fn only_the_rows_that_moved_are_spliced() {
+        assert_eq!(changed(&[1, 2, 3], &[1, 2, 3]), None);
+        // A row inserted above the reader's place.
+        assert_eq!(changed(&[1, 2, 3], &[1, 9, 2, 3]), Some((1..1, 1)));
+        // A row's text changed.
+        assert_eq!(changed(&[1, 2, 3], &[1, 7, 3]), Some((1..2, 1)));
+        // A row removed at the end, and the first build.
+        assert_eq!(changed(&[1, 2, 3], &[1, 2]), Some((2..3, 0)));
+        assert_eq!(changed(&[], &[1, 2]), Some((0..0, 2)));
+    }
 }

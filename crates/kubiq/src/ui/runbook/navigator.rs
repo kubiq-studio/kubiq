@@ -19,6 +19,8 @@ pub(super) struct Nav {
     focus: Option<FocusHandle>,
     /// The cell drawn at each row, for a pick to select.
     cells: HashMap<usize, String>,
+    /// The layout `cells` was taken from (`Layout::serial`).
+    serial: Option<u64>,
 }
 
 impl Nav {
@@ -170,12 +172,17 @@ pub(super) fn nav_entity(
                 list: None,
                 focus: None,
                 cells: HashMap::new(),
+                serial: None,
             });
             let watch = cx.observe(&nav, |_this, _, cx| cx.notify());
             md_tab(cx, key).nav = Some((nav.clone(), watch));
             nav
         }
     };
+    // Taken once for each layout: the list, the focus and the rows do not change between them.
+    if nav.read(cx).serial == Some(layout.serial) {
+        return nav;
+    }
     let list = md_tab(cx, key).list.clone();
     let focus = runbooks(cx).tabs.get(key).and_then(|t| t.focus.clone());
     let cells: HashMap<usize, String> = layout
@@ -187,10 +194,12 @@ pub(super) fn nav_entity(
             _ => None,
         })
         .collect();
+    let serial = layout.serial;
     nav.update(cx, |n, _| {
         n.list = list;
         n.focus = focus;
         n.cells = cells;
+        n.serial = Some(serial);
     });
     nav
 }
@@ -238,8 +247,9 @@ pub(super) fn control(
         return div().into_any_element();
     }
     let key: Key = (project, file.path.clone());
+    let window = cx.entity_id();
     let Some((nav, counts)) = cx.try_global::<MdTabs>().and_then(|tabs| {
-        let tab = tabs.0.get(&key)?;
+        let tab = tabs.0.get(&(key.clone(), window))?;
         let layout = tab.layout.as_ref()?;
         let cells = layout
             .rows

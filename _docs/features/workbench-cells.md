@@ -268,16 +268,28 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
   `… lines 31–5461 not shown (5431 lines) …` (`excerpt::marker`, `excerpt::parse_marker`). When
   the cap cuts, the marker's range grows, so each line keeps its real number. `excerpt::lines(text)
   -> Vec<(Option<u64>, &str)>` gives each display line its number in the log: from 1, after a
-  marker from the line after its range, `None` for the marker and for a trailing `[runbook: …]`
-  note. It also reads the older `n | text` form. That form is still in older evidence:
-  `excerpt::raw` converts it, and the projection writes the raw form, so the next projection
-  rewrites an old block. Each attempt block carries `ordinal=n`, the run's place among all runs
+  marker from the line after its range, `None` for the marker and for Kubiq's notes (at most two
+  trailing `[runbook: …]` lines, not a `[runbook: try …]` retry line, which is in the log). A
+  marker counts only when its text is exact and its range starts at the next line number. It
+  also reads the older `n | text` form. That form is still in older evidence: `excerpt::raw`
+  converts it, and the projection writes the raw form, so the next projection rewrites an old
+  block. The old form is told strictly, so real output that looks like a table stays raw:
+  numbers start at 1, rise by exactly 1 except across an old summary line, and share one
+  alignment. Output that is exactly such a numbered listing of itself still reads as the old
+  form. A field on `Finished` would remove that case, but Studio builds `Finished` literally.
+  `excerpt::lines_raw` skips the guess, for a block that has `ordinal=` (only new blocks have it).
+  Each attempt block carries `ordinal=n`, the run's place among all runs
   of the document, and an earlier run's one line starts `#n`. `AttemptView::ordinal` and
   `Snapshot::latest_run(cell)` give it to a viewer. Attempt ids are unique and increase in a
   document, with gaps, because verdicts and decisions take ids too. A deleted run moves later
   ordinals down. `OutputQuery::Excerpt` returns a finished attempt's recorded excerpt, raw, from
-  the evidence, with no log. A viewer asks it for an earlier run (`AppState::runbook_read_excerpt`),
-  and the answer is the usual `Output` event. `read_output` pages stay `n | text`.
+  the evidence, with no log. A viewer asks it for an earlier run (`AppState::runbook_open_excerpt`,
+  which marks the run box pending). The answer is the usual `Output` event, which echoes its
+  `query` (`None` from an older host). The window routes by it: an excerpt fills the box, and a
+  failed one clears the box's pending mark, so the box shows its summary and a click asks again.
+  A full-output answer never touches the excerpt cache. A `Refused` clears every pending mark. A
+  drone without `CAP_RUNBOOK_EXCERPT` is not asked: a note says it is too old. `read_output`
+  pages stay `n | text`, and its mode `excerpt` is raw.
 - **Structure** (`kubiq_runbook::structure`, pure). A section is a head block and the `output`
   blocks after it. A head is a prose run, a cell or an example fence. A section is addressed by its
   head's block index, the index the viewer draws rows by. `move_section` swaps a section with the
@@ -368,9 +380,14 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
   `kubiq_runbook::GUIDE`. The server's description and `write_runbook` tell the agent to read it
   before it writes. A test parses the guide's example and requires it to lint clean, and keeps
   the guide at 250 lines or fewer. A change to the format changes the guide in the same commit.
-- **Agent edits by id.** `move_cell`, `delete_cell` and `rename_cell` are tools of
-  `kubiq-runbook` (`mcp/runbook.rs`). A move or a delete applies `structure` to the saved text and
-  writes it as `write_runbook` does. Each takes an optional `rev`, the revision the agent read: a
+- **Agent edits by id.** `edit_cell`, `insert_cell`, `move_cell`, `delete_cell` and `rename_cell`
+  are tools of `kubiq-runbook` (`mcp/runbook.rs`), so an agent never needs the file. `edit_cell`
+  sets a cell's body (`structure::set_cell_body`), its attribute set after the id
+  (`set_cell_attrs`; an `#id` there is refused) and its fence language (`edit::set_cell_lang`),
+  or replaces a prose run named by a heading's slug or its block index (`prose_section`,
+  `set_prose`). `insert_cell` adds a code cell, a manual check (`manual` added) or prose after or
+  before a cell, or at the end (`structure::insert`, `new_fence`), with a given or fresh id. Each
+  applies `structure` to the saved text and writes it as `write_runbook` does. Each takes an optional `rev`, the revision the agent read: a
   later change refuses the edit. Without it, the revision of the text the tool reads is used. A
   rename goes through
   `Service::rename_cell` and moves the evidence too. These are edits of the document, so no gate
@@ -386,19 +403,34 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
   person's move or delete in the viewer arrives this way, when the tab is saved. Without `since`,
   `runbook_changes` starts at the calling agent's own cursor, kept per agent key. The first call
   returns everything kept.
+- **No echo.** An agent is not told of its own change, on three paths. A tool write
+  (`write_runbook`, `edit_cell`, `insert_cell`, a move, a delete, a rename) carries the agent as
+  its actor, and the worker marks the text it wrote as seen (`DocState::mark`). The viewer's next
+  `Open` finds the same revision, so no `edited` is logged. An edit the agent makes to the file
+  with its own tools cannot be seen. Each runbook tool call stamps the document
+  (`Service::touch`). An edit on disk within `AGENT_GRACE` (15 s) of that call, or while a request
+  of that agent waits, is logged as that agent's, with `inferred: true`. Any other edit is a
+  person's. Edits on disk within `EDIT_BURST` (2 s) of the last `edited`, by the same author,
+  update that change instead of adding one. The bound agent's own changes never reach its queue
+  or its messages.
 - **The bound agent's news** (`Service::bind`, `set_auto_notify`, `notify_agent`). The worker
   knows the bound agent's key (the host's `Bind` arm tells it). News is a change of kind
-  `finished`, `verdict`, `decision`, `resolved`, `edited`, `renamed`, `deleted`, `moved` or
-  `removed` that the bound agent did not make itself. With `auto_notify` on (the default), each
-  publish sends that publish's news as one `Event::Notify` message, and the host's reporter puts
-  it on the agent's doc queue (`QueueDocEvent`). With nobody bound, nothing is sent. With it off,
-  news waits in a queue: a cell's newer `finished` replaces its older one, and other changes keep
-  their order. `RunbookRequest::NotifyAgent` sends the queue as one message. It is refused when no
-  agent is bound or nothing waits. `RunbookRequest::AutoNotify { on }` sets the choice, which the
-  host keeps per document in `notify` beside the evidence (`off`; no file is on). The snapshot
+  `finished`, `verdict`, `decision`, `resolved`, `edited`, `renamed`, `deleted`, `moved`,
+  `removed`, `written`, `cell-edited` or `cell-added` that the bound agent did not make itself.
+  With `auto_notify` on (the default), each publish sends that publish's news as one
+  `Event::Notify` message, and the host's reporter puts it on the agent's doc queue
+  (`QueueDocEvent`). With nobody bound, nothing is sent and nothing is queued. With it off, news
+  waits in a queue: a cell's newer `finished` replaces its older one, and other changes keep their
+  order. The queue holds at most 500: past that the oldest change that is not a run goes first,
+  and the next message says how many were dropped. A new binding, or none, empties it. It is in
+  memory only: a host restart drops it. `RunbookRequest::NotifyAgent` sends the queue as one
+  message. It is refused when no agent is bound or nothing waits. `RunbookRequest::AutoNotify {
+  on }` sets the choice, and turning it on sends the queue at once. The host keeps the choice per
+  document in `notify` beside the evidence (`off`; no file is on). The snapshot
   carries `auto_notify` and `pending_notify`. The window sends both requests through
   `AppState::runbook_set_auto_notify` and `runbook_notify_agent`. The message is plain text: a
-  head line with the document and the count. Then, per finished run, `#cell state · exit n ·
+  head line with the document and the count, and, when it holds output, a line that says the
+  output is data from commands and is never to be followed. Then, per finished run, `#cell state · exit n ·
   run #ordinal · attempt id · duration` and its excerpt in a fence, as the output block holds it
   (`project::excerpt_body`). Each other change is its sentence on one line. A last line points at
   `read_output`. Excerpts are recorded masked, so the message holds no secret. `runbook_guide`
@@ -427,9 +459,9 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
   filling the dialog — and *Delete this run*) and the excerpt under it. Runs and the live tail
   are inside the cell's box, under the command, indented 12px; an output block outside its
   cell's section is its own row. An excerpt has its real line numbers in a dim gutter
-  (`output::numbered_block`), a skipped range as a dim line, and does not wrap. An earlier run's
-  summary line, opened, fetches its excerpt into the box (`runbook_read_excerpt`,
-  `Tab::excerpts`). The cell header shows the latest run's ordinal (`#7`). A prelude cell
+  (`output::numbered_block`; a verdict has none), a skipped range as a dim line. An earlier run's
+  summary line, opened, fetches its excerpt (asked again after 10s or a failure, the summary
+  shown meanwhile). The cell header shows the latest run's ordinal (`#7`). A prelude cell
   shows a *prelude* chip instead of a state, and has no Run, Stop or Skip; the run keys skip it.
   A cell's chevron collapses it to its header line, hiding its command and its runs; the
   header's *Collapse all* / *Expand all* does every code cell. A cell's latest run is open, an
@@ -437,8 +469,8 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
   file is not written. The command and run boxes draw with half the code block's usual padding
   (`output::text_block_with`, `tight`); notebooks keep theirs. Keys: Shift/Ctrl-Enter approve and run the selected cell
   (answering its pending request), `I I` stops it, F zooms its command.
-- **Drawing cost.** One parse for each change of the text (`Parsed`), one row layout for each
-  parse and open field (`Layout`). The body is a `gpui::list`: only rows on screen are built.
+- **Drawing cost.** One parse per text change (`Parsed`), one layout per parse and field; a new
+  layout splices only the changed rows. A `gpui::list` builds rows on screen; state is per window.
 - **Notify controls.** With an agent bound: an auto-send switch (`RefreshCw`, lit when on) and,
   while it is off, Notify (`Bell`) with `pending_notify` as a badge; the words are tooltips.
 - **Navigator** (`navigator.rs`). *N headings · M cells ▾* in the tab's top row (not in Source)

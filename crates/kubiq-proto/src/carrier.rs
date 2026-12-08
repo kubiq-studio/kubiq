@@ -56,6 +56,10 @@ pub const CAP_TUNNEL: &str = "tunnel";
 /// for an answer that will not come.
 pub const CAP_RUNBOOK: &str = "runbook";
 
+/// The capability a drone advertises when its runbooks answer `OutputQuery::Excerpt`. A drone
+/// without it cannot read that query, so the window does not ask.
+pub const CAP_RUNBOOK_EXCERPT: &str = "runbook-excerpt";
+
 /// What a pump should do with one frame it has just read.
 #[derive(Debug)]
 pub enum Beat {

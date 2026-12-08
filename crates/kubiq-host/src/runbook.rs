@@ -384,12 +384,14 @@ fn serve(service: &Service, bound: &Bound, job: Job) {
                 attempt,
                 slice: Some(slice),
                 error: None,
+                query: Some(query),
             },
             Err(error) => RunbookEvent::Output {
                 cell,
                 attempt,
                 slice: None,
                 error: Some(error),
+                query: Some(query),
             },
         }),
         RunbookRequest::Action { action, fields } => {

@@ -51,7 +51,16 @@ pub(super) fn cell_row(
     let not_saved = not_saved(tab, cell, unsaved);
     let snap = tab.snapshot.clone();
     let selected = tab.selected.as_deref() == Some(cell.id.as_str());
-    let ring = tab.tails.get(&cell.id).cloned();
+    // The live tail is copied only for a cell that draws it: running and not collapsed.
+    let draws_tail = !shut
+        && snap.as_ref().is_some_and(|s| {
+            s.attempts
+                .iter()
+                .any(|a| a.cell == cell.id && a.status == "running")
+        });
+    let ring = draws_tail
+        .then(|| tab.tails.get(&cell.id).cloned())
+        .flatten();
     let ask = tab.ask.clone().filter(|(c, _, _)| *c == cell.id);
     let locked = snap.as_ref().and_then(|s| s.status.no_runs().cloned());
     // An open editor may save into the buffer on the click itself (blur saves): no run then.

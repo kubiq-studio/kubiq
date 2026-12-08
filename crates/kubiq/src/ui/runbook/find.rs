@@ -147,14 +147,16 @@ pub(super) fn refresh(
         let f = &md_tab(cx, key).find;
         (f.open, f.input(), f.options, f.stamp)
     };
-    let query = text_of(input, cx);
     if !open {
         return;
     }
+    let query = text_of(input, cx);
     let tab = runbooks(cx).tabs.get(key);
     let stamp = {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         parsed.generation.hash(&mut h);
+        // The rows themselves: an open editor adds or replaces one, and moves the indices.
+        layout.serial.hash(&mut h);
         query.hash(&mut h);
         (options.case_sensitive, options.whole_word).hash(&mut h);
         unsaved.hash(&mut h);
@@ -290,7 +292,7 @@ fn current_at(f: &FindState, spot: Spot) -> Option<usize> {
 
 /// The Markdown view's find state for prose section `block`: its matches and its current one, for
 /// `mdview::blocks::row` to highlight. `None` when the bar is shut or the section has no hit.
-pub(super) fn prose_find(key: &Key, block: usize, cx: &mut gpui::App) -> Option<Find> {
+pub(super) fn prose_find(key: &Key, block: usize, cx: &mut Context<AppState>) -> Option<Find> {
     let f = &md_tab(cx, key).find;
     if !f.open {
         return None;
@@ -306,7 +308,11 @@ pub(super) fn prose_find(key: &Key, block: usize, cx: &mut gpui::App) -> Option<
 }
 
 /// What a command or a run box highlights, or `None` when the bar is shut or empty.
-pub(super) fn find_marks(key: &Key, spot: Spot, cx: &mut gpui::App) -> Option<output::Marks> {
+pub(super) fn find_marks(
+    key: &Key,
+    spot: Spot,
+    cx: &mut Context<AppState>,
+) -> Option<output::Marks> {
     let query = {
         let f = &md_tab(cx, key).find;
         if !f.open || f.hits.is_empty() {

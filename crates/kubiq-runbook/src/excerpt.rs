@@ -165,12 +165,13 @@ pub fn marker(from: u64, to: u64) -> String {
 }
 
 /// The range a [`marker`] line names.
+/// The line must be exactly what [`marker`] writes: the count must match the range.
 pub fn parse_marker(line: &str) -> Option<(u64, u64)> {
-    let rest = line.trim_end().strip_prefix("… lines ")?;
+    let rest = line.strip_prefix("… lines ")?;
     let (from, rest) = rest.split_once('–')?;
-    let (to, rest) = rest.split_once(' ')?;
-    let (from, to) = (from.parse().ok()?, to.parse().ok()?);
-    (rest.starts_with("not shown (") && rest.ends_with(" …") && from <= to).then_some((from, to))
+    let (to, _) = rest.split_once(' ')?;
+    let (from, to): (u64, u64) = (from.parse().ok()?, to.parse().ok()?);
+    (from <= to && line == marker(from, to)).then_some((from, to))
 }
 
 /// The head and the tail as raw lines with a [`marker`] between them, cut to [`MAX_BYTES`] by
@@ -214,60 +215,87 @@ fn render(head: &[(u64, String)], tail: &[(u64, String)], lines: u64) -> String 
     out
 }
 
-/// The old excerpt form (`n | text` lines, before the raw form): every line is numbered or a note
-/// (`… `, `[runbook: `).
+/// A line of the old form: `n | text`, the number right-aligned. Answers the number, the text and
+/// where ` | ` starts (the alignment).
+fn old_row(line: &str) -> Option<(u64, &str, usize)> {
+    let lead = line.len() - line.trim_start_matches(' ').len();
+    let digits = line[lead..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .count();
+    let n = line[lead..lead + digits].parse().ok()?;
+    let rest = &line[lead + digits..];
+    let text = rest.strip_prefix(" | ").or((rest == " |").then_some(""))?;
+    Some((n, text, lead + digits))
+}
+
+/// An old summary line, exactly as the old form wrote it.
+fn old_summary(line: &str) -> bool {
+    line.starts_with("… ")
+        && (line.ends_with(" elided — open full output") || line.contains(" excerpt capped at "))
+}
+
+/// How many of the last lines are Kubiq's own notes, appended after the output by the projection:
+/// at most two `[runbook: …]` lines. A retry note (`[runbook: try …`) is a line of the log.
+fn trailing_notes(rows: &[&str]) -> usize {
+    rows.iter()
+        .rev()
+        .take(2)
+        .take_while(|l| {
+            l.starts_with("[runbook: ") && l.ends_with(']') && !l.starts_with("[runbook: try ")
+        })
+        .count()
+}
+
+/// The old excerpt form (`n | text` lines, before the raw form), told strictly so real output
+/// that looks like a table stays raw: numbers start at 1 and rise by exactly 1, except across an
+/// old summary line, and are all right-aligned to one width. Only Kubiq's trailing notes may be
+/// unnumbered. Output that is exactly such a listing of itself cannot be told apart.
 fn numbered_form(text: &str) -> bool {
-    let mut any = false;
-    for line in text.lines() {
-        if line.starts_with("… ") || line.starts_with("[runbook: ") {
+    let rows: Vec<&str> = text.lines().collect();
+    let body = &rows[..rows.len() - trailing_notes(&rows)];
+    let (mut prev, mut gap, mut width) = (0u64, false, None);
+    for line in body {
+        if old_summary(line) {
+            if prev == 0 {
+                return false;
+            }
+            gap = true;
             continue;
         }
-        let lead = line.len() - line.trim_start_matches(' ').len();
-        let digits = line[lead..]
-            .chars()
-            .take_while(char::is_ascii_digit)
-            .count();
-        let rest = &line[lead + digits..];
-        if digits == 0 || !(rest.starts_with(" | ") || rest == " |") {
+        let Some((n, _, at)) = old_row(line) else {
+            return false;
+        };
+        let follows = n == prev + 1 || (gap && n > prev + 1);
+        if !follows || *width.get_or_insert(at) != at {
             return false;
         }
-        any = true;
+        (prev, gap) = (n, false);
     }
-    any
+    prev > 0
 }
 
 /// Each display line of an excerpt with its real line number in the log: `None` for a note (the
 /// [`marker`], a `[runbook: …]` line Kubiq added after the output). Reads both forms: the raw one
 /// (numbers counted from 1, a marker skipping its range) and the older `n | text` one.
 pub fn lines(text: &str) -> Vec<(Option<u64>, &str)> {
-    let rows: Vec<&str> = text.lines().collect();
     if numbered_form(text) {
-        return rows
-            .into_iter()
-            .map(|line| {
-                let lead = line.len() - line.trim_start_matches(' ').len();
-                let digits = line[lead..]
-                    .chars()
-                    .take_while(char::is_ascii_digit)
-                    .count();
-                let rest = &line[lead + digits..];
-                match (
-                    line[lead..lead + digits].parse().ok(),
-                    rest.strip_prefix(" | "),
-                ) {
-                    (Some(n), Some(t)) => (Some(n), t),
-                    (Some(n), None) if rest == " |" => (Some(n), ""),
-                    _ => (None, line),
-                }
+        return text
+            .lines()
+            .map(|line| match old_row(line) {
+                Some((n, t, _)) => (Some(n), t),
+                None => (None, line),
             })
             .collect();
     }
-    // Kubiq's own notes after the output: a trailing run of `[runbook: ` lines.
-    let notes = rows
-        .iter()
-        .rev()
-        .take_while(|l| l.starts_with("[runbook: "))
-        .count();
+    lines_raw(text)
+}
+
+/// [`lines`] for a text known to be in the raw form (an `output` block that has `ordinal=`): no
+/// guess about the old form.
+pub fn lines_raw(text: &str) -> Vec<(Option<u64>, &str)> {
+    let rows: Vec<&str> = text.lines().collect();
+    let notes = trailing_notes(&rows);
     let mut next = 1;
     rows.iter()
         .enumerate()
@@ -379,6 +407,36 @@ mod tests {
         assert_eq!(after.map(|(n, _)| *n), Some(Some(to + 1)), "{marker}");
         assert_eq!(numbered[0].0, Some(1));
         assert!(from > 1);
+    }
+
+    #[test]
+    fn output_that_only_looks_numbered_stays_raw() {
+        let raw_rows = |text: &str| -> Vec<Option<u64>> {
+            assert_eq!(raw(text), text, "raw() must not rewrite it");
+            super::lines(text).into_iter().map(|(n, _)| n).collect()
+        };
+        // A gap with no summary line, a start past 1, a misaligned column.
+        assert_eq!(raw_rows("1 | a\n3 | b\n"), [Some(1), Some(2)]);
+        assert_eq!(raw_rows("2 | x\n3 | y\n"), [Some(1), Some(2)]);
+        assert_eq!(raw_rows(" 9 | a\n10 | b\n 11 | c\n").len(), 3);
+        assert_eq!(raw_rows("1 | a\nplain\n"), [Some(1), Some(2)]);
+        // A marker lookalike: a wrong count, or a range that does not follow on.
+        assert_eq!(
+            raw_rows("x\n… lines 2–4 not shown (9 lines) …\ny\n"),
+            [Some(1), Some(2), Some(3)]
+        );
+        assert_eq!(
+            raw_rows("… lines 5–9 not shown (5 lines) …\ny\n"),
+            [Some(1), Some(2)]
+        );
+        // A retry note is a line of the log; a note Kubiq appended is not.
+        assert_eq!(raw_rows("a\n[runbook: try 2 of 3]\n"), [Some(1), Some(2)]);
+        assert_eq!(raw_rows("a\n[runbook: no shell]\n"), [Some(1), None]);
+        // Only the last two lines can be notes.
+        assert_eq!(
+            raw_rows("[runbook: a]\n[runbook: b]\n[runbook: c]\n"),
+            [Some(1), None, None]
+        );
     }
 
     #[test]
