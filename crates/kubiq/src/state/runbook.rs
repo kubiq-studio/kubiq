@@ -102,6 +102,9 @@ pub struct Tab {
     pub form_inputs: HashMap<String, Entity<InputState>>,
     /// The last notice (a refusal, a finished run) and whether it is an error.
     pub notice: Option<(String, bool)>,
+    /// The cell the notice names, with the notice text it belongs to: the banner draws `#id` as a
+    /// link while the notice is still that text.
+    pub notice_cell: Option<(String, String)>,
     /// A provider's report (Runs, Compare, Promote, History), shown until closed.
     pub report: Option<(String, String)>,
     pub focus: Option<gpui::FocusHandle>,

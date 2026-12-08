@@ -286,7 +286,9 @@ impl AppState {
                     tab.tails.entry(tail.cell.clone()).or_default().push(tail);
                 }
                 RunbookEvent::Finished { cell, label, .. } => {
-                    tab.notice = Some((format!("#{cell} finished: {label}"), false));
+                    let text = format!("#{cell} finished: {label}");
+                    tab.notice_cell = Some((text.clone(), cell));
+                    tab.notice = Some((text, false));
                 }
                 RunbookEvent::Ran(report) => {
                     if !report.refused.is_empty() {
@@ -296,6 +298,10 @@ impl AppState {
                             .map(|(_, why)| why.clone())
                             .collect::<Vec<_>>()
                             .join("\n");
+                        // One refused cell: the banner links to it.
+                        if let [(cell, _)] = report.refused.as_slice() {
+                            tab.notice_cell = Some((text.clone(), cell.clone()));
+                        }
                         tab.notice = Some((text, true));
                     }
                 }

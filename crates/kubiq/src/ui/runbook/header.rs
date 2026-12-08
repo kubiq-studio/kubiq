@@ -17,6 +17,7 @@ pub(super) fn header(
     let snap = tab.snapshot.clone();
     let (bound, agents_open) = (tab.bound, tab.agents_open);
     let notice = tab.notice.clone();
+    let notice_cell = tab.notice_cell.clone();
     let confirm = tab.confirm.clone();
     let report = tab.report.clone();
     let form = tab.form.clone();
@@ -112,6 +113,7 @@ pub(super) fn header(
         bar.push(run_ready.into_any_element());
     }
     if !running.is_empty() {
+        bar.push(running_indicator(key, snap.as_deref(), cx));
         let k = key.clone();
         bar.push(button(
             eid("rb-stop-all", &key.1),
@@ -264,7 +266,7 @@ pub(super) fn header(
                 .pl_2()
                 .bg(soft)
                 .text_size(theme::font(Family::Chrome, Role::Body))
-                .child(div().flex_1().min_w(px(0.)).child(text))
+                .child(notice_text(key, text, notice_cell, cx))
                 .child(button(
                     eid("rb-notice-x", &key.1),
                     IconName::Close,
@@ -363,6 +365,140 @@ pub(super) fn header(
         );
     }
     col.into_any_element()
+}
+
+/// The notice's words. When it names a cell (`Tab::notice_cell`, for this same text), its `#id`
+/// is a link that scrolls to the cell and selects it, as the running indicator does.
+fn notice_text(
+    key: &Key,
+    text: String,
+    cell: Option<(String, String)>,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let row = div().flex_1().min_w(px(0.)).flex().flex_wrap().gap_1();
+    let Some((_, cell)) = cell.filter(|(t, _)| *t == text) else {
+        return row.child(text).into_any_element();
+    };
+    let tag = format!("#{cell}");
+    let rest = text
+        .strip_prefix(tag.as_str())
+        .unwrap_or(&text)
+        .trim_start();
+    row.child(div().underline().child(jump_label(
+        key,
+        eid("rb-notice-cell", &key.1),
+        &cell,
+        tag.clone(),
+        theme::link_underline(),
+        cx,
+    )))
+    .child(rest.to_string())
+    .into_any_element()
+}
+
+/// While cells run: a dot in the running colour, `#id` (or `3 running`) and how long the oldest
+/// has run. A click jumps to a running cell and selects it, the next one on each click. A timer
+/// draws the header again each second, so the time moves while a cell prints nothing.
+fn running_indicator(
+    key: &Key,
+    snap: Option<&kubiq_proto::runbook::Snapshot>,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let running: Vec<(String, String)> = snap
+        .map(|s| {
+            s.attempts
+                .iter()
+                .filter(|a| a.status == "running")
+                .map(|a| (a.cell.clone(), a.at.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let elapsed = running
+        .iter()
+        .filter_map(|(_, at)| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .min()
+        .map(|start| {
+            let secs = (chrono::Utc::now() - start.with_timezone(&chrono::Utc))
+                .num_seconds()
+                .max(0);
+            if secs >= 3600 {
+                format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
+            } else {
+                format!("{}:{:02}", secs / 60, secs % 60)
+            }
+        });
+    let label = match running.as_slice() {
+        [(cell, _)] => format!("#{cell}"),
+        many => format!("{} running", many.len()),
+    };
+    // One tick at a time: the timer redraws, and the next draw starts the next.
+    if elapsed.is_some() && !std::mem::replace(&mut md_tab(cx, key).ticking, true) {
+        let k = key.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(1))
+                .await;
+            this.update(cx, |_this, cx| {
+                md_tab(cx, &k).ticking = false;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+    let cells: Vec<String> = running.into_iter().map(|(c, _)| c).collect();
+    let tip = if cells.len() == 1 {
+        "Go to the running cell".to_string()
+    } else {
+        format!(
+            "Go to the next running cell: {}",
+            cells
+                .iter()
+                .map(|c| format!("#{c}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    let (entity, k) = (cx.entity(), key.clone());
+    div()
+        .id(eid("rb-running", &key.1))
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .px_1()
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::hover()))
+        .text_size(theme::font(Family::Chrome, Role::Label))
+        .text_color(theme::info())
+        .child(
+            div()
+                .size(px(7.))
+                .flex_none()
+                .rounded_full()
+                .bg(theme::info()),
+        )
+        .child(div().font_family(theme::MONO_FONT).child(label))
+        .children(elapsed.map(|e| {
+            div()
+                .font_family(theme::MONO_FONT)
+                .text_color(theme::text_muted())
+                .child(e)
+        }))
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+        })
+        .on_click(move |_, window, cx| {
+            let (k, cells) = (k.clone(), cells.clone());
+            handler(&entity, move |_this, _w, cx| {
+                // The link jump: scrolls the list to the cell's row and selects it.
+                let tab = md_tab(cx, &k);
+                let at = tab.running_at % cells.len().max(1);
+                tab.running_at = at + 1;
+                tab.jump = cells.get(at).cloned();
+                cx.notify();
+            })(window, cx)
+        })
+        .into_any_element()
 }
 
 /// Beside the bound agent: the auto-send switch, and while it is off the Notify button with the

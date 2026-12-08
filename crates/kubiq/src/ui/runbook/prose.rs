@@ -21,6 +21,10 @@ pub(super) struct MdTab {
     pub(super) find: FindState,
     /// The navigator's host entity, and the window's watch on it.
     pub(super) nav: Option<(Entity<Nav>, gpui::Subscription)>,
+    /// The running indicator: which running cell its next click goes to, and whether its
+    /// one-second redraw is pending.
+    pub(super) running_at: usize,
+    pub(super) ticking: bool,
     /// The minimap's state.
     pub(super) mini: Rc<std::cell::RefCell<Mini>>,
 }

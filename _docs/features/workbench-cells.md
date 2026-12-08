@@ -444,7 +444,7 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
   cap and the timeout of a cell that names none, sent with each run (`RunOptions`).
 - **Viewer**, `ui/runbook/` and `state/runbook.rs`, claimed over the Markdown view with
   `Claim::Specific`, one module for each part. Header: role, the gate switch, Run ready (n),
-  Stop, the provider's actions, parameters, the bound agent, the agent's notify controls, a notice (one row, × at the right), the confirmation bar, an action
+  Stop, the provider's actions, parameters, the bound agent, the agent's notify controls, while cells run a running indicator (a dot, `#id` or *n running*, the time; a click goes to the next running cell), a notice (one row, × at the right, a named cell's `#id` a link), the confirmation bar, an action
   form, a provider report. The gate switch reads *Agent runs: ask every time* (`every-cell`) or
   *Agent runs: read-only cells auto* (`readonly-auto`). It names the saved gate, which is the one
   the host applies; its tooltip says what each does. A click switches the frontmatter's `gate:`
