@@ -33,8 +33,11 @@ mod actions;
 mod body;
 mod cell;
 mod editing;
+mod find;
 mod header;
 mod menu;
+mod minimap;
+mod navigator;
 mod prose;
 mod runs;
 
@@ -42,8 +45,11 @@ use actions::*;
 use body::*;
 use cell::*;
 use editing::*;
+use find::*;
 use header::*;
 use menu::*;
+use minimap::Mini;
+use navigator::Nav;
 use prose::*;
 use runs::*;
 
@@ -96,8 +102,8 @@ pub fn register(reg: &mut Registry<ViewerSpec>) {
             language: Some(FileLanguage::Markdown),
             live_reload: true,
             render,
-            menu: None,
-            header_left: None,
+            menu: Some(minimap::menu),
+            header_left: Some(navigator::control),
             header_right: None,
         },
     );
@@ -232,8 +238,24 @@ fn render(ctx: &ViewerCtx<'_>, window: &mut Window, cx: &mut Context<AppState>) 
         cx,
     );
     let focus = runbooks(cx).tabs.get(&key).and_then(|t| t.focus.clone());
-    // An open editor is edit mode: the letter keys type instead of acting on cells.
-    let mode = if editing(&key, cx) { "edit" } else { "command" };
+    // An open editor, the find field or the navigator's field is edit mode: the letter keys type
+    // instead of acting on cells.
+    let (layout, nav) = match md_tab(cx, &key).layout.clone() {
+        Some(layout) => {
+            let nav = navigator::nav_entity(&key, &layout, book, cx);
+            (Some(layout), Some(nav))
+        }
+        None => (None, None),
+    };
+    let find_input = md_tab(cx, &key).find.typing_input();
+    let typing = find_input
+        .is_some_and(|i| gpui::Focusable::focus_handle(i.read(cx), cx).is_focused(window))
+        || nav.as_ref().is_some_and(|n| n.read(cx).is_open());
+    let mode = if editing(&key, cx) || typing {
+        "edit"
+    } else {
+        "command"
+    };
     let mut root = div()
         .id(eid("rb", &key.1))
         .key_context(format!("{} mode={mode}", keys::CONTEXT).as_str())
@@ -262,6 +284,11 @@ fn render(ctx: &ViewerCtx<'_>, window: &mut Window, cx: &mut Context<AppState>) 
     }
     if let Some(zoom) = md_zoom(&key, &page, window, cx) {
         layers = layers.child(zoom);
+    }
+    if let (Some(layout), Some(nav)) = (&layout, &nav)
+        && let Some(popover) = navigator::overlay(&key, nav, layout, book, window, cx)
+    {
+        layers = layers.child(popover);
     }
     layers.into_any_element()
 }

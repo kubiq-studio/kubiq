@@ -138,6 +138,17 @@ pub struct Snapshot {
     /// `$RUNBOOK_ENV` as the next cell will load it, masked.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub env: String,
+    /// News goes to the bound agent as it happens (the default), or waits to be sent.
+    #[serde(default = "yes")]
+    pub auto_notify: bool,
+    /// The news waiting to be sent (with `auto_notify` off): one per cell's latest finished run,
+    /// plus every other change.
+    #[serde(default)]
+    pub pending_notify: u32,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Snapshot {

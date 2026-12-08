@@ -167,6 +167,16 @@ GPUI links `-lX11-xcb`. The first run compiles GPUI. A run after that takes abou
 photograph another state, add its host messages to `seed` and a `shot` or `crop` call to `capture`.
 It is tested on Linux only.
 
+### Screenshots on macOS
+
+`just shots` fails on macOS with "No usable headless GPU adapter found". Run the real app instead. This recipe comes from the code. Nobody has run it end to end on a Mac.
+
+1. `just build` at the workspace root, then `CFG=$(mktemp -d)`. **Never use `_data/config`**: two hosts on one root corrupt `projects.toml`.
+2. `KUBIQ_CONFIG_DIR=$CFG target/debug/kubiq <path> &` then `PID=$!`. A positional path opens like a Finder open.
+3. Poll `swift -e` with `CGWindowListCopyWindowInfo(.optionOnScreenOnly, 0)` for the layer-0 window whose `kCGWindowOwnerPID` is `$PID`.
+4. `screencapture -x -o -l <windowid> target/shots/<name>.png`, then read the PNG. It needs the Screen Recording permission, or it shows only the desktop.
+5. `kill $PID`. Never `pkill kubiq`: it can stop the user's own instance.
+
 `just test` closes stdin deliberately. The library's passthrough tests spawn real pseudo-terminals,
 and an interactive stdin makes them hang rather than fail, which is the worse of the two outcomes.
 The application's own tests drive the coordinator over the bus and start real processes in

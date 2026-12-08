@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
@@ -121,6 +122,76 @@ pub fn text_block_with(
     tone: gpui::Rgba,
     tight: bool,
 ) -> AnyElement {
+    text_block_marked(id, title, facts, text, tone, tight, None)
+}
+
+/// What a text block highlights while a find is open: every match of `query` under `options`, and
+/// which of them (counted from the block's first line) is the current one.
+#[derive(Clone)]
+pub struct Marks {
+    pub query: String,
+    pub options: kubiq_md::FindOptions,
+    pub current: Option<usize>,
+}
+
+impl Marks {
+    /// The matches in `text`.
+    pub fn count(&self, text: &str) -> usize {
+        kubiq_md::matches_in(text, &self.query, self.options).len()
+    }
+
+    /// These marks for a part of the block whose first match is match `before` of the block.
+    fn shifted(&self, before: usize) -> Marks {
+        Marks {
+            current: self.current.and_then(|c| c.checked_sub(before)),
+            ..self.clone()
+        }
+    }
+
+    /// `text` drawn as a tight code block with the matches painted, the current one in its own
+    /// colour. Plain styled text, not the selectable text view: the component's text view takes
+    /// no highlights from outside, so a block with hits gives up selection while the find is open.
+    fn painted(&self, text: &str, tight: bool) -> AnyElement {
+        let hit: gpui::Hsla = theme::markdown().search_match.into();
+        let now: gpui::Hsla = theme::markdown().search_match_current.into();
+        let highlights: Vec<(Range<usize>, gpui::HighlightStyle)> =
+            kubiq_md::matches_in(text, &self.query, self.options)
+                .into_iter()
+                .enumerate()
+                .map(|(n, range)| {
+                    let style = gpui::HighlightStyle {
+                        background_color: Some(if Some(n) == self.current { now } else { hit }),
+                        ..Default::default()
+                    };
+                    (range, style)
+                })
+                .collect();
+        div()
+            .w_full()
+            .px(gpui::rems(0.5))
+            .pr(gpui::rems(1.75))
+            .py(gpui::rems(if tight { 0.375 } else { 0.75 }))
+            .bg(theme::markdown().code_bg)
+            .overflow_hidden()
+            .font_family(theme::MONO_FONT)
+            .text_size(theme::font(Family::Content, Role::Body))
+            .line_height(gpui::relative(theme::MD_CODE_LINE_HEIGHT))
+            .whitespace_nowrap()
+            .child(gpui::StyledText::new(text.to_string()).with_highlights(highlights))
+            .into_any_element()
+    }
+}
+
+/// [`text_block_with`], with the find's matches highlighted when `marks` is given.
+pub fn text_block_marked(
+    id: String,
+    title: String,
+    facts: String,
+    text: String,
+    tone: gpui::Rgba,
+    tight: bool,
+    marks: Option<&Marks>,
+) -> AnyElement {
     let cap = inline_lines();
     let shown: String = if text.lines().count() > cap {
         let mut s: String = text.lines().take(cap).collect::<Vec<_>>().join("\n");
@@ -140,15 +211,17 @@ pub fn text_block_with(
         .w_full()
         .text_color(tone)
         .cursor_text()
-        .child(
-            TextView::markdown(
+        .child(match marks.filter(|m| m.count(&shown) > 0) {
+            Some(marks) => marks.painted(&shown, tight),
+            None => TextView::markdown(
                 gpui::ElementId::Name(format!("{id}-text").into()),
                 fenced(&shown),
             )
             .selectable(true)
             .text_size(theme::font(Family::Content, Role::Body))
-            .when(tight, |view| view.style(tight_style())),
-        )
+            .when(tight, |view| view.style(tight_style()))
+            .into_any_element(),
+        })
         .child(zoom_button(id, title, facts, text))
         .into_any_element()
 }
@@ -163,6 +236,7 @@ pub fn numbered_block(
     facts: String,
     lines: &[(Option<u64>, &str)],
     tone: gpui::Rgba,
+    marks: Option<&Marks>,
 ) -> AnyElement {
     let all = lines.iter().map(|(_, l)| *l).collect::<Vec<_>>().join("\n");
     let cap = inline_lines();
@@ -183,7 +257,9 @@ pub fn numbered_block(
     };
     let mut parts: Vec<AnyElement> = Vec::new();
     let mut run: Vec<(u64, &str)> = Vec::new();
-    let flush = |run: &mut Vec<(u64, &str)>, parts: &mut Vec<AnyElement>| {
+    // The matches in the segments drawn so far: a segment's current match is counted past them.
+    let mut before = 0usize;
+    let mut flush = |run: &mut Vec<(u64, &str)>, parts: &mut Vec<AnyElement>| {
         if run.is_empty() {
             return;
         }
@@ -194,6 +270,11 @@ pub fn numbered_block(
             .collect::<Vec<_>>()
             .join("\n");
         let text = run.iter().map(|(_, l)| *l).collect::<Vec<_>>().join("\n");
+        let local = marks.map(|m| {
+            let local = m.shifted(before);
+            before += m.count(&text);
+            local
+        });
         parts.push(
             div()
                 .flex()
@@ -212,13 +293,17 @@ pub fn numbered_block(
                 )
                 .child(
                     div().flex_1().min_w(px(0.)).overflow_hidden().child(
-                        TextView::markdown(
-                            gpui::ElementId::Name(format!("{id}-text-{at}").into()),
-                            fenced(&text),
-                        )
-                        .selectable(true)
-                        .text_size(size)
-                        .style(numbered_style()),
+                        match local.filter(|m| m.count(&text) > 0) {
+                            Some(marks) => marks.painted(&text, true),
+                            None => TextView::markdown(
+                                gpui::ElementId::Name(format!("{id}-text-{at}").into()),
+                                fenced(&text),
+                            )
+                            .selectable(true)
+                            .text_size(size)
+                            .style(numbered_style())
+                            .into_any_element(),
+                        },
                     ),
                 )
                 .into_any_element(),

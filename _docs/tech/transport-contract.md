@@ -1062,12 +1062,14 @@ carries an enum; the records are in `kubiq-proto/src/runbook.rs`, the model re-e
 
 `RunbookRequest` is `Open`, `Run { approvals, options }` (each approval a cell and the command hash
 the person saw), `Stop`, `DeleteRuns { cell, attempt: Option<u64> }`, `RenameCell { from, to }`,
-`Skip`, `Override`, `Verdict`, `Dismiss`, `AcceptReadonly`, `Bind`,
+`Skip`, `Override`, `Verdict`, `Dismiss`, `AcceptReadonly`, `Bind`, `AutoNotify { on }`,
+`NotifyAgent`,
 `ReadOutput { cell, attempt, query }` and `Action { action, fields }` (a provider's, `D242`).
 `State { snapshot, bound }`, `Tail` (at most 15 lines a frame) and `Finished` go to every window;
 `Ran` (started and refused cells), `Output`, `ActionDone` and `Refused` answer the asker. A project
 served by a drone is answered by that drone, which advertises `CAP_RUNBOOK` (`D243`). The host's worker posts `QueueDocEvent` for the bound agent when a
-run finishes, a verdict or decision is recorded, a request is resolved or the file changes.
+run finishes, a verdict or decision is recorded, a request is resolved or the file changes. With
+`AutoNotify { on: false }` that news waits until `NotifyAgent` sends it in one message.
 
 ## The browser family
 

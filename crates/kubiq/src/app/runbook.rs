@@ -200,6 +200,20 @@ impl AppState {
         );
     }
 
+    /// Send the bound agent its news as it happens (`on`), or queue it. The next snapshot says
+    /// `auto_notify` and `pending_notify`.
+    pub fn runbook_set_auto_notify(&mut self, key: &Key, on: bool, cx: &mut Context<Self>) {
+        self.runbook_send(key, RunbookRequest::AutoNotify { on });
+        cx.notify();
+    }
+
+    /// Send the queued news to the bound agent now, in one message. The host refuses, with a
+    /// note, when no agent is bound or nothing is queued.
+    pub fn runbook_notify_agent(&mut self, key: &Key, cx: &mut Context<Self>) {
+        self.runbook_send(key, RunbookRequest::NotifyAgent);
+        cx.notify();
+    }
+
     /// The window was told something about a runbook. Answers with the message when it is not
     /// this family's.
     pub(super) fn receive_runbook(

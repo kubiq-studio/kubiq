@@ -78,13 +78,6 @@ struct Reporter {
     bound: Bound,
 }
 
-/// The change-log kinds the bound agent is told about. Its own writes and requests are not news,
-/// nor is a change it made itself (`Change::agent` is its key); another agent's change is.
-const NEWS: &[&str] = &[
-    "finished", "verdict", "decision", "resolved", "edited", "renamed", "deleted", "moved",
-    "removed",
-];
-
 impl kubiq_runbook::service::Sink for Reporter {
     fn event(&self, doc: &DocRef, event: Event) {
         let Ok(project_id) = doc.project.parse::<ProjectId>() else {
@@ -111,18 +104,17 @@ impl kubiq_runbook::service::Sink for Reporter {
                 attempt,
                 label,
             },
-            Event::Changed(change) => {
-                if let (Some(agent_id), Some(voice)) = (bound, &self.voice)
-                    && NEWS.contains(&change.kind.as_str())
-                    && change.agent != Some(agent_id.to_string())
-                {
+            // What is news, and when it goes, is the worker's (`Service::bind`, `auto_notify`).
+            Event::Changed(_) => return,
+            Event::Notify { text } => {
+                if let (Some(agent_id), Some(voice)) = (bound, &self.voice) {
                     voice.say(Message::QueueDocEvent {
                         project_id,
                         agent_id,
                         event: kubiq_cells::DocEvent {
                             doc: doc.rel.clone(),
                             server: SERVER.to_string(),
-                            text: change.text,
+                            text,
                         },
                     });
                 }
@@ -377,8 +369,11 @@ fn serve(service: &Service, bound: &Bound, job: Job) {
                     .insert(key, agent),
                 None => bound.lock().unwrap_or_else(|e| e.into_inner()).remove(&key),
             };
+            service.bind(&doc, agent.map(|a| a.to_string()));
             service.open(&doc).err().map(refused)
         }
+        RunbookRequest::AutoNotify { on } => service.set_auto_notify(&doc, on).err().map(refused),
+        RunbookRequest::NotifyAgent => service.notify_agent(&doc).err().map(refused),
         RunbookRequest::ReadOutput {
             cell,
             attempt,

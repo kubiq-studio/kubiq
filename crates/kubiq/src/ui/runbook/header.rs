@@ -180,6 +180,9 @@ pub(super) fn header(
         }),
         cx,
     ));
+    if let Some(agent) = bound {
+        bar.push(notify_controls(app, key, agent, snap.as_deref(), cx));
+    }
 
     let mut col = div()
         .flex()
@@ -360,6 +363,83 @@ pub(super) fn header(
         );
     }
     col.into_any_element()
+}
+
+/// Beside the bound agent: the auto-send switch, and while it is off the Notify button with the
+/// count of queued events as a badge. Icon buttons, the words in their tooltips.
+fn notify_controls(
+    app: &AppState,
+    key: &Key,
+    agent: kubiq_proto::work::AgentId,
+    snap: Option<&kubiq_proto::runbook::Snapshot>,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let name = app
+        .open_project(cx)
+        .and_then(|open| {
+            open.work
+                .agents
+                .iter()
+                .find(|a| a.id == agent)
+                .map(|a| a.title_or_handle().to_string())
+        })
+        .unwrap_or_else(|| "the agent".into());
+    let auto = snap.is_some_and(|s| s.auto_notify);
+    let pending = snap.map_or(0, |s| s.pending_notify);
+    let (entity, k) = (cx.entity(), key.clone());
+    let switch = kit::icon_button(
+        eid("rb-auto-notify", &key.1),
+        IconName::RefreshCw,
+        auto,
+        move |_, window, cx| {
+            let k = k.clone();
+            handler(&entity, move |this, _w, cx| {
+                this.runbook_set_auto_notify(&k, !auto, cx)
+            })(window, cx)
+        },
+    )
+    .tooltip({
+        let tip = format!(
+            "Auto-send events to {name}: {}",
+            if auto { "on" } else { "off" }
+        );
+        move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+    });
+    let mut row = div().flex().items_center().child(switch);
+    if !auto {
+        let (entity, k) = (cx.entity(), key.clone());
+        let tip = match pending {
+            0 => format!("Nothing to notify {name} of"),
+            1 => format!("Notify {name} of 1 event"),
+            n => format!("Notify {name} of {n} events"),
+        };
+        let button = kit::icon_button_tip(
+            eid("rb-notify", &key.1),
+            IconName::Bell,
+            tip,
+            pending > 0,
+            move |_, window, cx| {
+                let k = k.clone();
+                handler(&entity, move |this, _w, cx| {
+                    this.runbook_notify_agent(&k, cx)
+                })(window, cx)
+            },
+        );
+        row = row.child(div().relative().child(button).when(pending > 0, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .px_0p5()
+                    .bg(theme::accent())
+                    .text_color(theme::on_accent())
+                    .text_size(theme::font(Family::Chrome, Role::Micro))
+                    .child(pending.to_string()),
+            )
+        }));
+    }
+    row.into_any_element()
 }
 
 /// A provider action's fields: choice pills for a closed set, a text field otherwise.

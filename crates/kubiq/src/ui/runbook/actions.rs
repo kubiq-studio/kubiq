@@ -116,6 +116,35 @@ pub(super) fn actions(
             cells::zoom::open_text(cx, format!("#{cell}"), facts, text, None);
         }
     }))
+    .on_action({
+        let k = key.clone();
+        cx.listener(move |_this, _: &keys::FindInCells, window, cx| open_find(&k, window, cx))
+    })
+    // The minimap's drag, tracked on the whole tab: its first pixel is usually off the strip.
+    .on_mouse_move({
+        let k = key.clone();
+        cx.listener(move |_this, event: &gpui::MouseMoveEvent, _w, cx| {
+            let tab = md_tab(cx, &k);
+            let mini = tab.mini.clone();
+            if !mini.borrow().dragging {
+                return;
+            }
+            if event.pressed_button != Some(gpui::MouseButton::Left) {
+                mini.borrow_mut().dragging = false;
+                return;
+            }
+            if let Some(list) = tab.list.clone() {
+                minimap::scrub(&mini, &list, event.position.y);
+                cx.notify();
+            }
+        })
+    })
+    .on_mouse_up(gpui::MouseButton::Left, {
+        let k = key.clone();
+        cx.listener(move |_this, _: &gpui::MouseUpEvent, _w, cx| {
+            md_tab(cx, &k).mini.borrow_mut().dragging = false;
+        })
+    })
     .on_action(cx.listener(move |this, _: &keys::SaveCells, window, cx| {
         commit_edit(&k_save, &b_save, window, cx);
         this.save_file(&f_save, window, cx);
@@ -136,13 +165,16 @@ pub(super) fn actions(
     })
     .on_key_down({
         let k = key.clone();
-        cx.listener(move |_this, event: &gpui::KeyDownEvent, _w, cx| {
+        cx.listener(move |_this, event: &gpui::KeyDownEvent, window, cx| {
             let key = event.keystroke.key.as_str();
             let tab = md_tab(cx, &k);
             if key == "escape" && tab.zoom.is_some() {
                 tab.zoom = None;
                 cx.stop_propagation();
                 cx.notify();
+            } else if key == "escape" && tab.find.open {
+                close_find(&k, window, cx);
+                cx.stop_propagation();
             } else if key == "c" && event.keystroke.modifiers.secondary() {
                 let selections: Vec<Selection> = tab.selections.values().cloned().collect();
                 if selections.iter().any(|s| s.copy(cx)) {

@@ -23,7 +23,7 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 
-use super::structure::{self, Structure, Target};
+use super::structure::{self, Mark, Structure, Target, Tone};
 use crate::theme::{self, Family, Role};
 
 actions!(md_jump, [MdJumpClose, MdJumpUp, MdJumpDown, MdJumpConfirm]);
@@ -72,6 +72,7 @@ pub fn rows(
                 (id, n),
                 item.depth,
                 &item.label,
+                item.mark,
                 Some(n) == current,
                 Some(pos) == selected,
             )
@@ -109,6 +110,7 @@ fn row(
     id: (&'static str, usize),
     depth: u8,
     label: &str,
+    mark: Option<Mark>,
     current: bool,
     selected: bool,
 ) -> gpui::Stateful<gpui::Div> {
@@ -118,6 +120,8 @@ fn row(
         .id(id)
         .flex()
         .items_center()
+        .gap_1p5()
+        .children(mark.map(dot))
         .pl(indent)
         .pr_2()
         .py_0p5()
@@ -140,6 +144,25 @@ fn row(
         .hover(|style| style.bg(theme::hover()))
         .cursor_pointer()
         .child(SharedString::from(label.to_string()))
+}
+
+/// A status dot: the tone's colour from the status group, filled or as a ring.
+fn dot(mark: Mark) -> gpui::Div {
+    let colour = match mark.tone {
+        Tone::Done => theme::success(),
+        Tone::Failed => theme::danger(),
+        Tone::Idle => theme::text_faint(),
+        Tone::Stale => theme::warning(),
+        Tone::Running => theme::info(),
+        Tone::Muted => theme::text_muted(),
+        Tone::Accent => theme::accent(),
+    };
+    let d = div().size(px(7.)).flex_none().rounded_full();
+    if mark.hollow {
+        d.border_1().border_color(colour)
+    } else {
+        d.bg(colour)
+    }
 }
 
 fn note(text: &str) -> AnyElement {

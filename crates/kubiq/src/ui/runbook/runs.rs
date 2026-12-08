@@ -8,6 +8,81 @@ pub(super) fn open_by_default(latest: &HashMap<String, usize>, cell: &str, i: us
     latest.get(cell).is_none_or(|l| *l == i)
 }
 
+/// What a run box shows under its header.
+pub(super) enum Shown {
+    /// The box is shut, or the block has no body.
+    Nothing,
+    /// The excerpt was asked of the host and has not arrived.
+    Loading,
+    /// The block's summary line, as written.
+    Plain(String),
+    /// An excerpt, drawn with its line numbers (`excerpt::lines`).
+    Numbered(String),
+}
+
+impl Shown {
+    /// The text the find searches: what is drawn, the numbered lines without their notes.
+    pub(super) fn searchable(&self) -> Option<String> {
+        match self {
+            Shown::Plain(text) => Some(text.clone()),
+            Shown::Numbered(text) => Some(
+                kubiq_runbook::excerpt::lines(text)
+                    .into_iter()
+                    .filter(|(n, _)| n.is_some())
+                    .map(|(_, l)| l)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+            Shown::Nothing | Shown::Loading => None,
+        }
+    }
+}
+
+/// The key a run box's open state is kept by: `<cell>:<attempt>`.
+fn run_key(attrs: &kubiq_runbook::format::Attrs, cell: &str, i: usize) -> String {
+    format!(
+        "{cell}:{}",
+        attrs
+            .get("attempt")
+            .or(attrs.get("at"))
+            .map_or_else(|| i.to_string(), str::to_string)
+    )
+}
+
+/// Whether the run box of block `i` is open, and what it shows. An earlier run's block is one
+/// summary line (`collapsed`): opened, it shows the recorded excerpt, asked of the host the first
+/// time (`Tab::excerpts`).
+pub(super) fn run_shown(
+    tab: Option<&Tab>,
+    i: usize,
+    f: &kubiq_runbook::format::Fence,
+    open_default: bool,
+) -> (bool, Shown) {
+    let attrs = f.attrs.clone().unwrap_or_default();
+    let cell = attrs.get("cell").unwrap_or("?");
+    let open = tab
+        .and_then(|t| t.runs_open.get(&run_key(&attrs, cell, i)).copied())
+        .unwrap_or(open_default);
+    if !open {
+        return (false, Shown::Nothing);
+    }
+    let summary = attrs.flags.iter().any(|f| f == "collapsed");
+    let attempt: Option<u64> = attrs.get("attempt").and_then(|a| a.parse().ok());
+    let fetched = attempt
+        .filter(|_| summary)
+        .and_then(|a| tab.and_then(|t| t.excerpts.get(&(cell.to_string(), a)).cloned()));
+    let has_body = !f.body.trim().is_empty();
+    let shown = match fetched {
+        Some(Some(text)) => Shown::Numbered(text),
+        Some(None) => Shown::Loading,
+        // A summary line not asked for yet (opened before this view): the line itself.
+        None if has_body && summary => Shown::Plain(f.body.clone()),
+        None if has_body => Shown::Numbered(f.body.clone()),
+        None => Shown::Nothing,
+    };
+    (true, shown)
+}
+
 /// A host-written `output` block as a box like the chat's tool calls: one header line (a chevron,
 /// the cell, the run's facts, the full output) and the excerpt under it while open. The latest
 /// run of a cell is open by default; a click on the header opens or shuts it, as view state only.
@@ -44,32 +119,20 @@ pub(super) fn output_block(
         _ => theme::text_muted(),
     };
     let attempt: Option<u64> = attrs.get("attempt").and_then(|a| a.parse().ok());
-    let run_key = format!(
-        "{cell}:{}",
-        attrs
-            .get("attempt")
-            .or(attrs.get("at"))
-            .map_or_else(|| i.to_string(), str::to_string)
-    );
-    let open = runbooks(cx)
-        .tabs
-        .get(key)
-        .and_then(|t| t.runs_open.get(&run_key).copied())
-        .unwrap_or(open_default);
-    let has_body = !f.body.trim().is_empty();
-    // An earlier run's block is one summary line: opened, it shows the recorded excerpt, asked
-    // of the host the first time.
+    let run_key = run_key(&attrs, &cell, i);
+    let (open, shown) = run_shown(runbooks(cx).tabs.get(key), i, f, open_default);
     let summary = attrs.flags.iter().any(|f| f == "collapsed");
     let fetch = attempt.filter(|_| summary).map(|a| (cell.clone(), a));
-    let fetched: Option<Option<String>> = fetch.as_ref().and_then(|f| {
+    let fetched = fetch.as_ref().is_some_and(|f| {
         runbooks(cx)
             .tabs
             .get(key)
-            .and_then(|t| t.excerpts.get(f).cloned())
+            .is_some_and(|t| t.excerpts.contains_key(f))
     });
+    let marks = find_marks(key, Spot::Run(i), cx);
 
     let (entity, k, rk) = (cx.entity(), key.clone(), run_key.clone());
-    let ask = fetch.clone().filter(|_| !open && fetched.is_none());
+    let ask = fetch.clone().filter(|_| !open && !fetched);
     let mut head = div()
         .id(eid2("rb-run-head", &key.1, i))
         // The chat's tool-box header: one 24px row, Label text, an XSmall chevron.
@@ -172,37 +235,37 @@ pub(super) fn output_block(
         .border_color(theme::fade(tone, 0.5))
         .child(head);
     // The excerpt with each line's real number in a gutter; a skipped range is a dim separator.
-    let numbered = |text: &str| {
-        output::numbered_block(
-            format!("rb-out-{}-{i}", key.1),
-            format!("#{cell} — output"),
-            facts.clone(),
-            &kubiq_runbook::excerpt::lines(text),
-            theme::text(),
-        )
-    };
-    match fetched {
-        _ if !open => {}
-        Some(Some(text)) => block = block.child(numbered(&text)),
-        Some(None) => {
+    let id = format!("rb-out-{}-{i}", key.1);
+    let title = format!("#{cell} — output");
+    match shown {
+        Shown::Nothing => {}
+        Shown::Loading => {
             block = block.child(kit::loading(
                 eid2("rb-out-wait", &key.1, i),
                 Some("Loading the excerpt…"),
             ))
         }
-        // A summary line not asked for yet (opened before this view): the line itself.
-        None if has_body && summary => {
-            block = block.child(output::text_block_with(
-                format!("rb-out-{}-{i}", key.1),
-                format!("#{cell} — output"),
+        Shown::Plain(text) => {
+            block = block.child(output::text_block_marked(
+                id,
+                title,
                 facts.clone(),
-                f.body.clone(),
+                text,
                 theme::text(),
                 true,
+                marks.as_ref(),
             ))
         }
-        None if has_body => block = block.child(numbered(&f.body)),
-        None => {}
+        Shown::Numbered(text) => {
+            block = block.child(output::numbered_block(
+                id,
+                title,
+                facts.clone(),
+                &kubiq_runbook::excerpt::lines(&text),
+                theme::text(),
+                marks.as_ref(),
+            ))
+        }
     }
     if !standalone {
         return block.into_any_element();

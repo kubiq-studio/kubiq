@@ -17,10 +17,16 @@ pub(super) struct MdTab {
     /// The body's rows, for the parse and the editor they were built for.
     pub(super) layout: Option<Rc<Layout>>,
     pub(super) jump: Option<String>,
+    /// The find bar and its hits.
+    pub(super) find: FindState,
+    /// The navigator's host entity, and the window's watch on it.
+    pub(super) nav: Option<(Entity<Nav>, gpui::Subscription)>,
+    /// The minimap's state.
+    pub(super) mini: Rc<std::cell::RefCell<Mini>>,
 }
 
 #[derive(Default)]
-pub(super) struct MdTabs(HashMap<Key, MdTab>);
+pub(super) struct MdTabs(pub(super) HashMap<Key, MdTab>);
 
 impl gpui::Global for MdTabs {}
 
@@ -135,11 +141,15 @@ pub(super) fn md_section(
         .clone()
         .with_selection(selection)
         .with_tools(tools, Rc::new(ui));
+    // The find's hits in this section, highlighted as the Markdown view does.
+    let find = prose_find(key, i, cx);
     div()
         .w_full()
         .flex()
         .flex_col()
-        .children((0..doc.blocks.len()).map(|ix| mdview::blocks::row(&doc, ix, &m, None, None)))
+        .children(
+            (0..doc.blocks.len()).map(|ix| mdview::blocks::row(&doc, ix, &m, find.as_ref(), None)),
+        )
         .into_any_element()
 }
 

@@ -24,6 +24,35 @@ pub struct Item {
     /// Nesting depth, `0` at the top. The navigator indents by it.
     pub depth: u8,
     pub label: String,
+    /// A status dot before the label (a runbook cell's state), or none (a heading).
+    pub mark: Option<Mark>,
+}
+
+/// A status dot's meaning. The navigator gives each a colour from the status group; a hollow dot
+/// is the same colour as a ring, for a state next to a filled one of the same colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mark {
+    pub tone: Tone,
+    pub hollow: bool,
+}
+
+/// The colour family of a [`Mark`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    /// Done, passed.
+    Done,
+    /// Failed, timed out, cancelled, invalid.
+    Failed,
+    /// Not run, waiting, ready.
+    Idle,
+    /// Stale, interrupted.
+    Stale,
+    /// Running, checking.
+    Running,
+    /// Skipped.
+    Muted,
+    /// Not a step (a runbook prelude).
+    Accent,
 }
 
 /// A navigable structure: its items in display order, and which one the reader is inside.
@@ -88,6 +117,7 @@ impl Outline {
                 target: Target::Block(ix),
                 depth: level.saturating_sub(1),
                 label: text,
+                mark: None,
             })
             .collect();
         Outline { items, current }

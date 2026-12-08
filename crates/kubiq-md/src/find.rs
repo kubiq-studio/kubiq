@@ -331,8 +331,9 @@ impl Piece {
 ///
 /// A forward scan: a first-character prefilter, then a char-by-char compare from that offset. `O(n
 /// ·m)` in the worst case and linear on real text, which is the right trade for a per-query scan
-/// with no index to maintain.
-fn matches_in(haystack: &str, needle: &str, opts: FindOptions) -> Vec<Range<usize>> {
+/// with no index to maintain. Public so a view can search plain text (a command, a log excerpt)
+/// with the same options as the document.
+pub fn matches_in(haystack: &str, needle: &str, opts: FindOptions) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     let Some(first) = needle.chars().next() else {
         return out;

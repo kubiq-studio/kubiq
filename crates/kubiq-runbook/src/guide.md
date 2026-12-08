@@ -161,6 +161,27 @@ does not change other mentions of the id.
 The loop: `request_run`, end your turn or wait, then `runbook_changes` (without `since`, it starts
 where your last call ended), then `read_output` for the run, then plan the next step.
 
+## What you receive
+
+When a person binds you to the runbook, Kubiq sends you its news as one plain-text message: as it
+happens, or when the person sends what waited (they can hold it). A message lists each finished
+run with its excerpt, as the output block holds it, and every other change on one line. A cell
+that ran twice while the news waited shows only its latest run. Your own changes are not sent.
+
+````text
+Runbook ops/deploy.runbook.md: 2 changes.
+
+#build failed · exit 2 · run #7 · attempt 12 · 3.4s
+```
+make: *** [all] Error 2
+```
+#deploy renamed #ship by local-user
+
+The full log of a run: read_output with the runbook's path, the cell and the attempt.
+````
+
+Usually the message is enough to plan the next step, with no tool call.
+
 ## Example
 
 ````markdown

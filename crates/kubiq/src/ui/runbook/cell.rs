@@ -2,6 +2,30 @@
 
 use super::*;
 
+/// Whether the buffer's command is not the one the host runs: the tab is not saved and the cell's
+/// body differs from the saved one.
+pub(super) fn not_saved(tab: &Tab, cell: &kubiq_runbook::model::Cell, unsaved: bool) -> bool {
+    unsaved
+        && tab
+            .saved
+            .as_ref()
+            .is_some_and(|s| s.bodies.get(&cell.id) != Some(&cell.body))
+}
+
+/// The command a cell's row shows: what will run, secrets masked. An edit not yet saved shows the
+/// buffer's text, because the host's still has the saved one. The host's display carries the
+/// preludes' text first: the row shows the cell's own part. The find searches this same text.
+pub(super) fn shown_command(
+    cell: &kubiq_runbook::model::Cell,
+    snap: Option<&kubiq_proto::runbook::Snapshot>,
+    not_saved: bool,
+) -> String {
+    match snap.and_then(|s| s.commands.get(&cell.id)) {
+        Some(c) if !not_saved => own_display(c, snap).unwrap_or_else(|| cell.body.clone()),
+        _ => cell.body.clone(),
+    }
+}
+
 /// A cell and, inside it under its command, the runs of its section (`runs`, block indices):
 /// collapsing the cell hides them with the command.
 #[allow(clippy::too_many_arguments)]
@@ -24,12 +48,7 @@ pub(super) fn cell_row(
     };
     let edit_open = tab.edit.is_some();
     let shut = tab.shut.contains(&cell.id);
-    // The buffer's command is not the one the host runs until the tab is saved.
-    let not_saved = unsaved
-        && tab
-            .saved
-            .as_ref()
-            .is_some_and(|s| s.bodies.get(&cell.id) != Some(&cell.body));
+    let not_saved = not_saved(tab, cell, unsaved);
     let snap = tab.snapshot.clone();
     let selected = tab.selected.as_deref() == Some(cell.id.as_str());
     let ring = tab.tails.get(&cell.id).cloned();
@@ -367,15 +386,8 @@ pub(super) fn cell_row(
         ));
     }
 
-    // The command: what will run, secrets masked.
-    // An edit not yet saved shows the buffer's text: the host's still has the saved one.
-    // The host's display carries the preludes' text first: the row shows the cell's own part.
-    let shown = match &command {
-        Some(c) if !not_saved => {
-            own_display(c, snap.as_deref()).unwrap_or_else(|| cell.body.clone())
-        }
-        _ => cell.body.clone(),
-    };
+    let shown = shown_command(cell, snap.as_deref(), not_saved);
+    let marks = find_marks(key, Spot::Command(cell.block), cx);
     let facts = match &command {
         _ if not_saved => "not saved: the host runs the saved command until ⌘S".to_string(),
         Some(c) => format!("{} · hash {}", c.shell, c.hash),
@@ -390,25 +402,24 @@ pub(super) fn cell_row(
                 .child(lint),
         );
     }
-    body = if editing_code {
-        body.child(editor_view(key, buffer, Some("Command"), cx))
-    } else if shut {
-        body
-    } else {
-        body.child(
-            div()
-                .w_full()
-                .font_family(theme::MONO_FONT)
-                .child(output::text_block_with(
+    body =
+        if editing_code {
+            body.child(editor_view(key, buffer, Some("Command"), cx))
+        } else if shut {
+            body
+        } else {
+            body.child(div().w_full().font_family(theme::MONO_FONT).child(
+                output::text_block_marked(
                     format!("rb-cmd-{}-{id}", key.1),
                     format!("#{id}"),
                     facts,
                     shown,
                     theme::text(),
                     true,
-                )),
-        )
-    };
+                    marks.as_ref(),
+                ),
+            ))
+        };
 
     // An agent's request, as a bar.
     for p in pending {

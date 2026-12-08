@@ -126,8 +126,79 @@ pub enum Event {
         attempt: u64,
         label: String,
     },
-    /// An entry of the change log: what the agent bound to the document hears.
+    /// An entry of the change log.
     Changed(Change),
+    /// The message for the agent bound to the document: one or more of its news, as plain text
+    /// ([`notice`]). Sent as news happens, or when a person sends the queue.
+    Notify {
+        text: String,
+    },
+}
+
+/// Queue one piece of news: a cell's newer `finished` replaces its older one.
+fn queue_news(queue: &mut Vec<Change>, change: Change) {
+    if change.kind == "finished" {
+        queue.retain(|c| !(c.kind == "finished" && c.cell == change.cell));
+    }
+    queue.push(change);
+}
+
+/// The message the bound agent gets for `news`: per finished run the cell, its outcome, exit
+/// code, ordinal, attempt and duration, then its excerpt as the output block holds it; every
+/// other change one line. Excerpts are recorded masked, so no secret is in it.
+fn notice(state: &DocState, news: &[Change]) -> String {
+    let attempts = state.evidence.attempts();
+    let mut out = format!(
+        "Runbook {}: {} change{}.\n",
+        state.doc.rel,
+        news.len(),
+        if news.len() == 1 { "" } else { "s" }
+    );
+    for change in news {
+        out.push('\n');
+        let run = change
+            .attempt
+            .and_then(|id| attempts.iter().position(|a| a.id() == id))
+            .map(|p| (p as u64 + 1, &attempts[p]));
+        let Some((ordinal, a)) = run.filter(|_| change.kind == "finished") else {
+            out.push_str(&change.text);
+            out.push('\n');
+            continue;
+        };
+        let Some(f) = &a.finished else {
+            out.push_str(&change.text);
+            out.push('\n');
+            continue;
+        };
+        let state_word = match &f.outcome {
+            _ if f.passed => "done",
+            Outcome::Exit { .. } => "failed",
+            Outcome::Cancelled => "cancelled",
+            Outcome::TimedOut => "timed-out",
+            Outcome::Interrupted => "interrupted",
+            Outcome::Error { .. } => "error",
+        };
+        let mut head = format!("#{} {state_word}", a.started.cell);
+        if let Outcome::Exit { code } = f.outcome {
+            head.push_str(&format!(" · exit {code}"));
+        }
+        head.push_str(&format!(
+            " · run #{ordinal} · attempt {} · {}",
+            a.id(),
+            crate::project::took(f.took_ms)
+        ));
+        out.push_str(&head);
+        out.push('\n');
+        out.push_str(&crate::format::emit_fence(
+            "",
+            None,
+            &crate::project::excerpt_body(f),
+        ));
+    }
+    out.push_str(
+        "\nThe full log of a run: read_output with the runbook's path, the cell and the attempt.\n",
+    );
+    out
 }
 
 /// The caps and rhythms.
@@ -336,9 +407,23 @@ struct DocState {
     /// Each reader's change-log cursor (an agent's key): where its next `changes` call without
     /// `since` starts.
     cursors: HashMap<String, u64>,
+    /// The key of the agent bound to the document ([`Service::bind`]): who hears its news.
+    bound: Option<String>,
+    /// News goes to the bound agent as it happens (`true`, the default), or waits in
+    /// `notify_queue` for [`Service::notify_agent`]. Kept in `notify` beside the evidence.
+    auto_notify: bool,
+    /// News not sent yet: one `finished` per cell (the latest), every other change in order.
+    notify_queue: Vec<Change>,
 }
 
 const MAX_CHANGES: usize = 500;
+
+/// The change-log kinds the bound agent is told about. Its own requests and writes are not news,
+/// nor is a change it made itself (`Change::agent` is its key); another agent's change is.
+const NEWS: &[&str] = &[
+    "finished", "verdict", "decision", "resolved", "edited", "renamed", "deleted", "moved",
+    "removed",
+];
 
 impl DocState {
     /// The next free record id: above every record and above the floor.
@@ -471,6 +556,10 @@ impl Service {
         doc.data.join("env")
     }
 
+    fn notify_path(doc: &DocRef) -> PathBuf {
+        doc.data.join("notify")
+    }
+
     fn floor_path(doc: &DocRef) -> PathBuf {
         doc.data.join("last-id")
     }
@@ -502,6 +591,10 @@ impl Service {
                     .unwrap_or(0),
                 last_cells: Vec::new(),
                 cursors: HashMap::new(),
+                bound: None,
+                auto_notify: std::fs::read_to_string(Self::notify_path(doc))
+                    .map_or(true, |s| s.trim() != "off"),
+                notify_queue: Vec::new(),
             };
             let lost = state.evidence.unfinished();
             for started in lost {
@@ -661,12 +754,31 @@ impl Service {
                 .collect(),
             attempts,
             env: masker.mask_all(&env),
+            auto_notify: state.auto_notify,
+            pending_notify: state.notify_queue.len() as u32,
         }
     }
 
     fn publish(&self, state: &mut DocState, reading: &Reading) {
+        let mut news = Vec::new();
         for change in std::mem::take(&mut state.outbox) {
+            if NEWS.contains(&change.kind.as_str())
+                && (change.agent.is_none() || change.agent != state.bound)
+            {
+                news.push(change.clone());
+            }
             self.inner.sink.event(&state.doc, Event::Changed(change));
+        }
+        if state.auto_notify {
+            // Nobody bound hears nothing, as before the toggle existed.
+            if state.bound.is_some() && !news.is_empty() {
+                let text = notice(state, &news);
+                self.inner.sink.event(&state.doc, Event::Notify { text });
+            }
+        } else {
+            for change in news {
+                queue_news(&mut state.notify_queue, change);
+            }
         }
         let snapshot = self.snapshot_of(state, reading);
         self.inner
@@ -1579,6 +1691,54 @@ impl Service {
         let reading = self.reading(doc, projected, &state.evidence);
         self.publish(state, &reading);
         Ok(rev)
+    }
+
+    // ── the bound agent's news ───────────────────────────────────────────────────────────────
+
+    /// The agent bound to the document (`None`: none), by key: who hears its news, and whose own
+    /// changes are not news.
+    pub fn bind(&self, doc: &DocRef, agent: Option<String>) {
+        let mut docs = lock(&self.inner.docs);
+        self.state(&mut docs, doc).bound = agent;
+    }
+
+    /// Send news to the bound agent as it happens (`on`), or queue it for
+    /// [`Service::notify_agent`]. Kept in `notify` beside the evidence.
+    pub fn set_auto_notify(&self, doc: &DocRef, on: bool) -> Result<(), String> {
+        let mut docs = lock(&self.inner.docs);
+        let state = self.state(&mut docs, doc);
+        let path = Self::notify_path(doc);
+        let written = if on {
+            match std::fs::remove_file(&path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            }
+        } else {
+            std::fs::create_dir_all(&doc.data).and_then(|()| write_atomic(&path, b"off\n"))
+        };
+        written.map_err(|e| format!("cannot keep the setting: {e}"))?;
+        state.auto_notify = on;
+        let reading = self.read(doc, &state.evidence)?;
+        self.publish(state, &reading);
+        Ok(())
+    }
+
+    /// Send the queued news to the bound agent now, in one message.
+    pub fn notify_agent(&self, doc: &DocRef) -> Result<(), String> {
+        let mut docs = lock(&self.inner.docs);
+        let state = self.state(&mut docs, doc);
+        if state.bound.is_none() {
+            return Err("No agent is bound to this runbook".into());
+        }
+        if state.notify_queue.is_empty() {
+            return Err("Nothing to send: no news is queued".into());
+        }
+        let news = std::mem::take(&mut state.notify_queue);
+        let text = notice(state, &news);
+        self.inner.sink.event(doc, Event::Notify { text });
+        let reading = self.read(doc, &state.evidence)?;
+        self.publish(state, &reading);
+        Ok(())
     }
 
     // ── the agent's side ─────────────────────────────────────────────────────────────────────
@@ -2559,6 +2719,69 @@ mod tests {
                 .any(|c| c.kind == "edited" && c.text.ends_with("changed #b")),
             "{news:?}"
         );
+    }
+
+    #[test]
+    fn news_is_sent_as_it_happens_or_queued_and_sent_in_one_message() {
+        let text = "```sh {#a}\necho one\n```\n\n```sh {#b needs=}\nexit 4\n```\n";
+        let f = fixture("notify", text, Limits::default(), vec![]);
+        let notices = || -> Vec<String> {
+            lock(&f.rec.events)
+                .iter()
+                .filter_map(|e| match e {
+                    Event::Notify { text } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        // Nobody bound: nothing is sent.
+        f.run(&["a"]);
+        f.wait();
+        assert!(notices().is_empty());
+        // Bound, on: each run is sent as it ends.
+        f.service.bind(&f.doc, Some("agent-1".into()));
+        f.run(&["a"]);
+        f.wait();
+        let sent = notices();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(
+            sent[0].contains("#a done · exit 0 · run #2 · attempt "),
+            "{}",
+            sent[0]
+        );
+        assert!(sent[0].contains("\n```\none\n```\n"), "{}", sent[0]);
+        assert!(sent[0].contains("read_output"));
+        // Off: queued, one per cell, sent together.
+        f.service.set_auto_notify(&f.doc, false).unwrap();
+        for cell in ["a", "a", "b"] {
+            f.run(&[cell]);
+            f.wait();
+        }
+        assert_eq!(notices().len(), 1);
+        let (snap, _) = f.service.snapshot(&f.doc).unwrap();
+        assert!(!snap.auto_notify);
+        assert_eq!(snap.pending_notify, 2, "the latest run of a, and b");
+        f.service.notify_agent(&f.doc).unwrap();
+        let sent = notices();
+        assert_eq!(sent.len(), 2);
+        assert!(
+            sent[1].starts_with("Runbook ops.runbook.md: 2 changes."),
+            "{}",
+            sent[1]
+        );
+        assert!(sent[1].contains("run #4") && !sent[1].contains("run #3"));
+        assert!(
+            sent[1].contains("#b failed · exit 4 · run #5"),
+            "{}",
+            sent[1]
+        );
+        assert!(
+            f.service.notify_agent(&f.doc).is_err(),
+            "the queue is empty"
+        );
+        // The setting outlives the worker.
+        let again = Service::new(f.rec.clone(), vec![], Limits::default());
+        assert!(!again.snapshot(&f.doc).unwrap().0.auto_notify);
     }
 
     #[test]

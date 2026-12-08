@@ -19,7 +19,8 @@ fn cell_of(attrs: Option<&Attrs>) -> Option<&str> {
     attrs.and_then(|a| a.get("cell"))
 }
 
-fn took(ms: u64) -> String {
+/// A run's duration as the output block writes it: `0.4s`, `42s`.
+pub fn took(ms: u64) -> String {
     if ms < 10_000 {
         format!("{:.1}s", ms as f64 / 1000.0)
     } else {
@@ -76,17 +77,22 @@ fn attempt_block(a: &Attempt, ordinal: u64, collapsed: bool) -> String {
             s.log
         )
     } else {
-        // An excerpt recorded in the older numbered form is written raw.
-        let mut body = excerpt::raw(&f.excerpt);
-        if let Outcome::Error { reason } = &f.outcome {
-            body.push_str(&format!("[runbook: {reason}]\n"));
-        }
-        if f.truncated {
-            body.push_str("[runbook: the log reached its cap; later output was discarded]\n");
-        }
-        body
+        excerpt_body(f)
     };
     format::emit_fence(OUTPUT, Some(&attrs), &body)
+}
+
+/// A finished attempt's excerpt as its `output` block holds it: raw (an excerpt recorded in the
+/// older numbered form too), then Kubiq's `[runbook: …]` notes.
+pub fn excerpt_body(f: &crate::evidence::Finished) -> String {
+    let mut body = excerpt::raw(&f.excerpt);
+    if let Outcome::Error { reason } = &f.outcome {
+        body.push_str(&format!("[runbook: {reason}]\n"));
+    }
+    if f.truncated {
+        body.push_str("[runbook: the log reached its cap; later output was discarded]\n");
+    }
+    body
 }
 
 /// The generated blocks of every cell that has evidence.

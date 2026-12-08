@@ -49,6 +49,8 @@ actions!(
         /// F: open the selected cell's output (or its source) in the zoom dialog.
         ZoomCell,
         SaveCells,
+        /// Cmd/Ctrl-F: the document's find bar (the runbook's).
+        FindInCells,
     ]
 );
 
@@ -67,6 +69,8 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("alt-enter", RunInsert, edit),
         KeyBinding::new("escape", CommandMode, edit),
         KeyBinding::new("secondary-s", SaveCells, any),
+        // Inside a cell's editor the editor's own search wins: it binds at a deeper context.
+        KeyBinding::new("secondary-f", FindInCells, any),
     ];
     let c = Some(cmd);
     bindings.extend([

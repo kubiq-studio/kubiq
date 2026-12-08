@@ -609,7 +609,10 @@ crates/kubiq/src/
 │   │   ├── header.rs
 │   │   ├── menu.rs
 │   │   ├── prose.rs
-│   │   └── runs.rs
+│   │   ├── runs.rs
+│   │   ├── find.rs
+│   │   ├── minimap.rs
+│   │   └── navigator.rs
 │   ├── workspace.rs
 │   ├── code_nav.rs
 │   └── references.rs
@@ -1300,9 +1303,12 @@ the documents in its row.
 | `crates/kubiq/src/ui/runbook/body.rs` | [`features/workbench-cells.md`](../features/workbench-cells.md) |
 | `crates/kubiq/src/ui/runbook/cell.rs` | [`features/workbench-cells.md`](../features/workbench-cells.md) |
 | `crates/kubiq/src/ui/runbook/editing.rs` | [`features/workbench-cells.md`](../features/workbench-cells.md) |
+| `crates/kubiq/src/ui/runbook/find.rs` | [`features/workbench-cells.md`](../features/workbench-cells.md) |
 | `crates/kubiq/src/ui/runbook/header.rs` | [`features/workbench-cells.md`](../features/workbench-cells.md) |
 | `crates/kubiq/src/ui/runbook/menu.rs` | [`features/workbench-cells.md`](../features/workbench-cells.md) |
+| `crates/kubiq/src/ui/runbook/minimap.rs` | [`features/workbench-cells.md`](../features/workbench-cells.md) |
 | `crates/kubiq/src/ui/runbook/mod.rs` | [`features/workbench-cells.md`](../features/workbench-cells.md) |
+| `crates/kubiq/src/ui/runbook/navigator.rs` | [`features/workbench-cells.md`](../features/workbench-cells.md) |
 | `crates/kubiq/src/ui/runbook/prose.rs` | [`features/workbench-cells.md`](../features/workbench-cells.md) |
 | `crates/kubiq/src/ui/runbook/runs.rs` | [`features/workbench-cells.md`](../features/workbench-cells.md) |
 | `crates/kubiq/src/ui/search.rs` | [`features/workbench.md`](../features/workbench.md) |

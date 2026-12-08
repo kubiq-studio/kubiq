@@ -6,7 +6,7 @@ status: draft
 summary: The shared cell layer behind Jupyter notebooks (`.ipynb` on a native kernel) and runbooks (`*.runbook.md` cells run as fresh processes) — the `kubiq-cells` vocabulary, the host workers that own each open document, the message families, the always-served MCP servers and their run gates, binding an agent to a document and the doc queue that tells it, the cell viewers with their zoom dialog and Jupyter's keymap; then what each kind does differently.
 read_when: you are changing a notebook or a runbook — the document model, a kernel or a cell run, the run policy, an MCP tool, the bound agent, the cell viewer, its outputs, the zoom dialog or the cell keymap
 updated: 2026-12-07
-code_anchors: [crates/kubiq-cells/src/lib.rs, crates/kubiq-cells/src/process.rs, crates/kubiq/src/state/explorer/templates.rs, crates/kubiq/src/ui/cells/settings.rs, crates/kubiq-notebook/src/lib.rs, crates/kubiq-notebook/src/nbformat.rs, crates/kubiq-notebook/src/doc.rs, crates/kubiq-notebook/src/env.rs, crates/kubiq-notebook/src/wire.rs, crates/kubiq-proto/src/notebook.rs, crates/kubiq-host/src/notebook/mod.rs, crates/kubiq-host/src/notebook/kernel.rs, crates/kubiq-host/src/env_resolver.rs, crates/kubiq-host/src/cells.rs, crates/kubiq-host/src/mcp/notebook.rs, crates/kubiq-host/src/plan/queue.rs, crates/kubiq/src/ui/cells/mod.rs, crates/kubiq/src/ui/cells/zoom.rs, crates/kubiq/src/ui/cells/keys.rs, crates/kubiq/src/ui/notebook/mod.rs, crates/kubiq/src/state/notebook.rs, crates/kubiq-runbook/src/lib.rs, crates/kubiq-runbook/src/edit.rs, crates/kubiq-runbook/src/graph.rs, crates/kubiq-runbook/src/service.rs, crates/kubiq-runbook/src/shell.rs, crates/kubiq-runbook/src/structure.rs, crates/kubiq-runbook/src/guide.md, crates/kubiq-runbook/src/excerpt.rs, crates/kubiq-runbook/src/view.rs, crates/kubiq-runbook/src/evidence.rs, crates/kubiq-runbook/src/project.rs, crates/kubiq/src/app/runbook.rs, crates/kubiq-proto/src/runbook.rs, crates/kubiq-host/src/runbook.rs, crates/kubiq-host/src/mcp/runbook.rs, crates/kubiq/src/ui/runbook/mod.rs, crates/kubiq/src/ui/runbook/body.rs, crates/kubiq/src/ui/runbook/cell.rs, crates/kubiq/src/ui/runbook/runs.rs, crates/kubiq/src/ui/runbook/editing.rs, crates/kubiq/src/ui/runbook/menu.rs, crates/kubiq/src/ui/runbook/prose.rs, crates/kubiq/src/ui/runbook/header.rs, crates/kubiq/src/ui/runbook/actions.rs, crates/kubiq/src/state/runbook.rs]
+code_anchors: [crates/kubiq-cells/src/lib.rs, crates/kubiq-cells/src/process.rs, crates/kubiq/src/state/explorer/templates.rs, crates/kubiq/src/ui/cells/settings.rs, crates/kubiq-notebook/src/lib.rs, crates/kubiq-notebook/src/nbformat.rs, crates/kubiq-notebook/src/doc.rs, crates/kubiq-notebook/src/env.rs, crates/kubiq-notebook/src/wire.rs, crates/kubiq-proto/src/notebook.rs, crates/kubiq-host/src/notebook/mod.rs, crates/kubiq-host/src/notebook/kernel.rs, crates/kubiq-host/src/env_resolver.rs, crates/kubiq-host/src/cells.rs, crates/kubiq-host/src/mcp/notebook.rs, crates/kubiq-host/src/plan/queue.rs, crates/kubiq/src/ui/cells/mod.rs, crates/kubiq/src/ui/cells/zoom.rs, crates/kubiq/src/ui/cells/keys.rs, crates/kubiq/src/ui/notebook/mod.rs, crates/kubiq/src/state/notebook.rs, crates/kubiq-runbook/src/lib.rs, crates/kubiq-runbook/src/edit.rs, crates/kubiq-runbook/src/graph.rs, crates/kubiq-runbook/src/service.rs, crates/kubiq-runbook/src/shell.rs, crates/kubiq-runbook/src/structure.rs, crates/kubiq-runbook/src/guide.md, crates/kubiq-runbook/src/excerpt.rs, crates/kubiq-runbook/src/view.rs, crates/kubiq-runbook/src/evidence.rs, crates/kubiq-runbook/src/project.rs, crates/kubiq/src/app/runbook.rs, crates/kubiq-proto/src/runbook.rs, crates/kubiq-host/src/runbook.rs, crates/kubiq-host/src/mcp/runbook.rs, crates/kubiq/src/ui/runbook/mod.rs, crates/kubiq/src/ui/runbook/body.rs, crates/kubiq/src/ui/runbook/cell.rs, crates/kubiq/src/ui/runbook/runs.rs, crates/kubiq/src/ui/runbook/editing.rs, crates/kubiq/src/ui/runbook/menu.rs, crates/kubiq/src/ui/runbook/prose.rs, crates/kubiq/src/ui/runbook/header.rs, crates/kubiq/src/ui/runbook/actions.rs, crates/kubiq/src/ui/runbook/find.rs, crates/kubiq/src/ui/runbook/navigator.rs, crates/kubiq/src/ui/runbook/minimap.rs, crates/kubiq/src/state/runbook.rs]
 depends_on: [feat-workbench-ide, tech-transport, tech-architecture]
 ---
 
@@ -385,8 +385,24 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
   cells are those outside the longest run of cells that kept their order. A
   person's move or delete in the viewer arrives this way, when the tab is saved. Without `since`,
   `runbook_changes` starts at the calling agent's own cursor, kept per agent key. The first call
-  returns everything kept. The bound agent's doc queue gets `edited`, `renamed`, `deleted`,
-  `moved` and `removed`, except a change it made itself.
+  returns everything kept.
+- **The bound agent's news** (`Service::bind`, `set_auto_notify`, `notify_agent`). The worker
+  knows the bound agent's key (the host's `Bind` arm tells it). News is a change of kind
+  `finished`, `verdict`, `decision`, `resolved`, `edited`, `renamed`, `deleted`, `moved` or
+  `removed` that the bound agent did not make itself. With `auto_notify` on (the default), each
+  publish sends that publish's news as one `Event::Notify` message, and the host's reporter puts
+  it on the agent's doc queue (`QueueDocEvent`). With nobody bound, nothing is sent. With it off,
+  news waits in a queue: a cell's newer `finished` replaces its older one, and other changes keep
+  their order. `RunbookRequest::NotifyAgent` sends the queue as one message. It is refused when no
+  agent is bound or nothing waits. `RunbookRequest::AutoNotify { on }` sets the choice, which the
+  host keeps per document in `notify` beside the evidence (`off`; no file is on). The snapshot
+  carries `auto_notify` and `pending_notify`. The window sends both requests through
+  `AppState::runbook_set_auto_notify` and `runbook_notify_agent`. The message is plain text: a
+  head line with the document and the count. Then, per finished run, `#cell state · exit n ·
+  run #ordinal · attempt id · duration` and its excerpt in a fence, as the output block holds it
+  (`project::excerpt_body`). Each other change is its sentence on one line. A last line points at
+  `read_output`. Excerpts are recorded masked, so the message holds no secret. `runbook_guide`
+  shows the agent an example.
 - **Provider seam.** `kubiq_host::runbook::Registry` on `Contributions::runbook_providers` (empty
   in the base): a `Provider` binds parameters (and secrets) for a document, may make it read-only (`locked`) or
   editable but not runnable (`idle`), is told
@@ -395,10 +411,8 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
 - **Settings.** The Cells section's runbook rows (`ui/cells/settings.rs::runbook_rows`): the log
   cap and the timeout of a cell that names none, sent with each run (`RunOptions`).
 - **Viewer**, `ui/runbook/` and `state/runbook.rs`, claimed over the Markdown view with
-  `Claim::Specific`. The modules: `header`, `body` (the rows), `prose`, `cell`, `runs` (a run
-  box), `menu` (the menus, the dialogs, the structural verbs), `editing` (the field) and
-  `actions` (the keys). Header: role, the gate switch, Run ready (n), Stop, the provider's actions,
-  parameters, the bound agent, a notice (one row, × at the right), the confirmation bar, an action
+  `Claim::Specific`, one module for each part. Header: role, the gate switch, Run ready (n),
+  Stop, the provider's actions, parameters, the bound agent, the agent's notify controls, a notice (one row, × at the right), the confirmation bar, an action
   form, a provider report. The gate switch reads *Agent runs: ask every time* (`every-cell`) or
   *Agent runs: read-only cells auto* (`readonly-auto`). It names the saved gate, which is the one
   the host applies; its tooltip says what each does. A click switches the frontmatter's `gate:`
@@ -410,16 +424,12 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
   the shell, `⋯`), an agent's request bar, the live tail, and each output block as a box like a
   chat tool call: a header line (chevron, cell, facts, *Open the full output* — the retained log
   up to 2 MB in the zoom dialog, its raw lines numbered by the dialog's own gutter, the editor
-  filling the dialog — and *Delete this run*) and the excerpt under it. The run boxes and the
-  live tail are inside the cell's box, under the command, indented one spacing step (12px) from
-  the cell's content. An output block that is not in its cell's section is a row of its own,
-  with the same inset. An excerpt shows each line's real number in a dim gutter
-  (`excerpt::lines`, `output::numbered_block`), and a skipped range or a note is a dim separator
-  line. The text does not wrap, so each number stays level with its line. An earlier run's block
-  is one summary line: the first time the reader opens it, the viewer asks the host for that
-  run's recorded excerpt (`AppState::runbook_read_excerpt`), shows *Loading the excerpt…*, and
-  draws the answer in the box (`Tab::excerpts`), not in the zoom dialog. The cell header shows
-  the latest run's ordinal as a badge (`#7`, `Snapshot::latest_run`). A prelude cell
+  filling the dialog — and *Delete this run*) and the excerpt under it. Runs and the live tail
+  are inside the cell's box, under the command, indented 12px; an output block outside its
+  cell's section is its own row. An excerpt has its real line numbers in a dim gutter
+  (`output::numbered_block`), a skipped range as a dim line, and does not wrap. An earlier run's
+  summary line, opened, fetches its excerpt into the box (`runbook_read_excerpt`,
+  `Tab::excerpts`). The cell header shows the latest run's ordinal (`#7`). A prelude cell
   shows a *prelude* chip instead of a state, and has no Run, Stop or Skip; the run keys skip it.
   A cell's chevron collapses it to its header line, hiding its command and its runs; the
   header's *Collapse all* / *Expand all* does every code cell. A cell's latest run is open, an
@@ -427,14 +437,21 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
   file is not written. The command and run boxes draw with half the code block's usual padding
   (`output::text_block_with`, `tight`); notebooks keep theirs. Keys: Shift/Ctrl-Enter approve and run the selected cell
   (answering its pending request), `I I` stops it, F zooms its command.
-- **Drawing cost.** The viewer parses the buffer once for each change of its text
-  (`state::runbook::Parsed`), not once for each frame: a frame compares the buffer's rope with
-  the text it parsed, and copies nothing when they agree. The rows (`ui/runbook/body.rs`,
-  `Layout`) are built once for each parse and each open field: each prose section's Markdown
-  parse, the editor's place, the anchors of the links and each cell's latest run. The body is a
-  `gpui::list`: a frame builds only the rows on screen and a 300px band past each edge, and the
-  other rows keep the height the list measured. A cell is one row with its runs. A link's jump
-  scrolls the list to its row. The snapshot is shared (`Rc`), so a cell's draw does not copy it.
+- **Drawing cost.** One parse for each change of the text (`Parsed`), one row layout for each
+  parse and open field (`Layout`). The body is a `gpui::list`: only rows on screen are built.
+- **Notify controls.** With an agent bound: an auto-send switch (`RefreshCw`, lit when on) and,
+  while it is off, Notify (`Bell`) with `pending_notify` as a badge; the words are tooltips.
+- **Navigator** (`navigator.rs`). *N headings · M cells ▾* in the tab's top row (not in Source)
+  opens the Markdown view's jump popover: headings and cells in order, a cell under its heading,
+  with a status dot (`structure::Mark`): green done, red failed, grey not run, orange stale, blue
+  running, muted skipped; a ring for overridden, invalid, interrupted, prelude. The top row's
+  entry is marked; a pick scrolls to the row and selects the cell.
+- **Find** (`find.rs`). ⌘F opens the Markdown view's bar (Enter, Shift-Enter, Escape). It searches
+  the model, not the drawn rows: prose, each command as shown, and each open run box of an
+  expanded cell. A step scrolls to the hit's row. Prose hits are highlighted by the Markdown
+  renderer; a command or run box with hits is styled text, not selectable while the bar is open.
+- **Minimap** (`minimap.rs`). Off by default; the tab's `⋯` shows it (per tab, not saved): one
+  block for each row in its state's colour, the viewport as a band; a press or drag scrolls.
 - **Prose and type.** Each prose section, and each plain fence (an example, ```` ```mermaid ````
   included), is drawn by the Markdown view's own renderer (`ui::mdview::blocks::row`, one block at
   a time, the page margins removed): tables, highlighted code with its toolbar, mermaid diagrams,

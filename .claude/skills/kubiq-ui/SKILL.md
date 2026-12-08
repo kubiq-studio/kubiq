@@ -179,6 +179,8 @@ is `crates/kubiq/tests/capture.rs`: add host messages to `seed` and a `shot`/`cr
 photograph the state you changed. Read the PNGs back to check the change. Operations:
 `_docs/tech/operations.md`.
 
+**On macOS**, `just shots` cannot run. Run the real app on an isolated config root (`KUBIQ_CONFIG_DIR=$(mktemp -d)`, never `_data/config`), capture its window with `screencapture -l`, and kill its PID. Steps: "Screenshots on macOS" in `_docs/tech/operations.md`.
+
 ## Verifying
 
 `just verify` (= `check clippy test host ui docs-lint`) is what a change has to pass. `just ui`

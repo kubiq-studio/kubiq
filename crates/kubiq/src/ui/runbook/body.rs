@@ -31,19 +31,21 @@ pub(super) enum Row {
 
 /// The body's rows for one parse of the buffer and one open editor.
 pub(super) struct Layout {
-    generation: u64,
-    target: Option<Target>,
+    pub(super) generation: u64,
+    pub(super) target: Option<Target>,
     /// Where the open editor stands.
-    place: Option<Place>,
+    pub(super) place: Option<Place>,
     /// The open editor is a cell's command.
-    code_edit: bool,
-    rows: Vec<Row>,
+    pub(super) code_edit: bool,
+    pub(super) rows: Vec<Row>,
     /// Where each cell id and heading slug is drawn, for an in-document link.
-    anchors: HashMap<String, usize>,
+    pub(super) anchors: HashMap<String, usize>,
     /// The latest run of each cell, by block: it opens by default, an earlier one stays shut.
-    latest: HashMap<String, usize>,
+    pub(super) latest: HashMap<String, usize>,
     /// The prose sections with a diagram fence: their diagrams are asked for each frame.
-    diagrams: Vec<Rc<Document>>,
+    pub(super) diagrams: Vec<Rc<Document>>,
+    /// Every heading of the prose sections: its row, its level and its text, for the navigator.
+    pub(super) headings: Vec<(usize, u8, String)>,
 }
 
 /// The rows of `parsed` with the editor open on `target`, if any.
@@ -67,12 +69,18 @@ fn build(parsed: &Parsed, target: Option<&Target>) -> Layout {
     let mut rows: Vec<Row> = Vec::new();
     let mut anchors: HashMap<String, usize> = HashMap::new();
     let mut diagrams: Vec<Rc<Document>> = Vec::new();
+    let mut headings: Vec<(usize, u8, String)> = Vec::new();
     let mut prose =
         |piece: &str, block: usize, rows: &mut Vec<Row>, anchors: &mut HashMap<String, usize>| {
             let doc = prose_doc(piece, anchors, rows.len());
             if !mdview::fences::fences(&doc).is_empty() {
                 diagrams.push(doc.clone());
             }
+            headings.extend(
+                doc.outline()
+                    .into_iter()
+                    .map(|(_, level, text)| (rows.len(), level, text)),
+            );
             rows.push(Row::Prose { block, doc });
         };
     if place == Some(Place::Lost) {
@@ -150,6 +158,7 @@ fn build(parsed: &Parsed, target: Option<&Target>) -> Layout {
         anchors,
         latest,
         diagrams,
+        headings,
     }
 }
 
@@ -244,6 +253,15 @@ pub(super) fn body(
             tab.selections.values().cloned().collect::<Vec<_>>(),
         )
     };
+    // The find's hits, for the rows to read back while they draw.
+    find::refresh(key, parsed, &layout, unsaved, cx);
+    let find_bar = find_bar(key, cx);
+    let strip = minimap::shown(file_key, cx).then(|| {
+        let snap = runbooks(cx).tabs.get(key).and_then(|t| t.snapshot.clone());
+        let tones = minimap::tones(&layout, &parsed.book, snap.as_deref());
+        let mini = md_tab(cx, key).mini.clone();
+        minimap::strip(key, mini, state.clone(), tones, cx)
+    });
     let rows = Rc::new(RowCtx {
         key: key.clone(),
         parsed: parsed.clone(),
@@ -255,10 +273,10 @@ pub(super) fn body(
         can_edit,
     });
     let view = cx.entity();
-    div()
-        .id(eid("rb-body", &key.1))
+    let column = div()
         .flex_1()
-        .min_h(px(0.))
+        .min_w(px(0.))
+        .h_full()
         .relative()
         .flex()
         .flex_col()
@@ -272,6 +290,16 @@ pub(super) fn body(
             .min_h(px(0.)),
         )
         .child(page_canvas(width, selections))
+        .children(find_bar);
+    div()
+        .id(eid("rb-body", &key.1))
+        .flex_1()
+        .min_h(px(0.))
+        .relative()
+        .flex()
+        .flex_row()
+        .child(column)
+        .children(strip)
         .into_any_element()
 }
 

@@ -66,6 +66,12 @@ pub enum RunbookRequest {
     /// runbook's events — a run finished, a verdict, a skip, a request answered, an edit. Any
     /// agent may still reach the runbook through `kubiq-runbook`.
     Bind { agent: Option<crate::work::AgentId> },
+    /// Send the bound agent its news as it happens (`on`, the default), or queue it until
+    /// [`RunbookRequest::NotifyAgent`]. The host keeps the choice per document, beside its
+    /// evidence. The snapshot says `auto_notify` and `pending_notify`.
+    AutoNotify { on: bool },
+    /// Send the queued news to the bound agent now, in one message.
+    NotifyAgent,
     /// Read part of one attempt's retained log. Answered with [`RunbookEvent::Output`].
     ReadOutput {
         cell: String,

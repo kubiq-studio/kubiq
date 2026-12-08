@@ -8,6 +8,8 @@
 //! to `$KUBIQ_SHOTS`, default `target/shots/`, at scale 2. The test is `#[ignore]`: `just test`
 //! never runs it, because it needs a Vulkan driver.
 //!
+//! On macOS, run the app instead: see `_docs/tech/operations.md`, "Screenshots on macOS".
+//!
 //! To photograph another state: send the host messages that build it in `seed`, switch with
 //! `Fx::mode`, and call `Fx::shot` and `crop` (crop rectangles are in logical pixels).
 
@@ -1427,4 +1429,207 @@ fn workspace_scenes(fx: &mut Fx, ws: ProjectId, tag: &str) {
     fx.mode(RailMode::GIT);
     let img = fx.shot(&format!("{tag}-ws-git"));
     crop(&img, &format!("{tag}-ws-git-top"), 0, 0, W as u32, 260);
+}
+
+// ---- The runbook viewer, over a private sample the repository does not hold ----
+
+const RUNBOOK_REL: &str = "docs/sample.runbook.md";
+
+/// The sample's text: `KUBIQ_RUNBOOK_SAMPLE`, else `_data/docs/sample.runbook.md` beside the
+/// workspace root. `None` skips the scenario. The file is private and never copied here.
+fn runbook_sample() -> Option<String> {
+    let path = std::env::var("KUBIQ_RUNBOOK_SAMPLE").unwrap_or_else(|_| {
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../../_data/docs/sample.runbook.md").to_string()
+    });
+    let text = std::fs::read_to_string(&path).ok();
+    if text.is_none() {
+        println!("runbook shots: skipped, no sample at {path}");
+    }
+    text
+}
+
+/// The host's answer for a document: the states derived from the commands, the lints and one
+/// attempt for each `output` block that names an attempt, as the evidence would hold them.
+fn runbook_snapshot(text: &str) -> kubiq_proto::runbook::Snapshot {
+    use kubiq_runbook::evidence::{Evidence, Finished, LOCAL_USER, Outcome, Record, Started};
+    use kubiq_runbook::format::BlockKind;
+    use kubiq_runbook::model::{OUTPUT, Runbook};
+    use kubiq_runbook::{graph, lint, params, shell::Os};
+
+    let book = Runbook::parse(text);
+    let bindings = params::Bindings::defaults(&book);
+    let commands = graph::commands_on(&book, &bindings, Os::current(), &|_| true);
+    let lints = lint::lint(&book, Some(&bindings));
+    let mut evidence = Evidence::default();
+    for block in &book.source.blocks {
+        let BlockKind::Fence(f) = &block.kind else { continue };
+        let Some(a) = f.attrs.as_ref().filter(|_| f.lang == OUTPUT) else { continue };
+        let (Some(cell), Some(id)) = (a.get("cell"), a.get("attempt").and_then(|v| v.parse().ok()))
+        else {
+            continue;
+        };
+        let Some(command) = commands.get(cell) else { continue };
+        let code = a.get("exit").and_then(|v| v.parse().ok());
+        evidence.records.push(Record::Started(Started {
+            attempt: id,
+            cell: cell.to_string(),
+            run: a.get("run").and_then(|v| v.parse().ok()).unwrap_or(1),
+            prev: None,
+            by: LOCAL_USER.into(),
+            at: a.get("at").unwrap_or("2026-12-08T10:00:00Z").into(),
+            shell: command.shell.clone(),
+            target: None,
+            command: command.display.clone(),
+            hash: command.hash.clone(),
+            of: None,
+            prereqs: vec![],
+            forced: false,
+            request: None,
+            log: String::new(),
+        }));
+        evidence.records.push(Record::Finished(Finished {
+            attempt: id,
+            at: a.get("at").unwrap_or("2026-12-08T10:00:01Z").into(),
+            outcome: code.map_or(Outcome::Cancelled, |code| Outcome::Exit { code }),
+            passed: code == Some(0),
+            took_ms: 1000,
+            lines: a.get("lines").and_then(|v| v.parse().ok()).unwrap_or(0),
+            bytes: a.get("bytes").and_then(|v| v.parse().ok()).unwrap_or(0),
+            truncated: false,
+            excerpt: String::new(),
+        }));
+    }
+    let attempts = evidence
+        .attempts()
+        .into_iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let f = a.finished.as_ref();
+            kubiq_proto::runbook::AttemptView {
+                attempt: a.id(),
+                ordinal: i as u64 + 1,
+                cell: a.started.cell.clone(),
+                run: a.started.run,
+                status: f.map(|f| f.outcome.label()).unwrap_or_else(|| "running".into()),
+                passed: a.passed(),
+                lines: f.map_or(0, |f| f.lines),
+                bytes: f.map_or(0, |f| f.bytes),
+                truncated: false,
+                at: a.started.at.clone(),
+                by: a.started.by.clone(),
+            }
+        })
+        .collect();
+    kubiq_proto::runbook::Snapshot {
+        rev: params::short_hash(text.as_bytes()),
+        states: graph::states(&book, &commands, &evidence, &lints),
+        commands,
+        lints,
+        pending: vec![],
+        status: Default::default(),
+        params: vec![],
+        attempts,
+        env: String::new(),
+        auto_notify: true,
+        pending_notify: 0,
+    }
+}
+
+fn scroll(fx: &mut Fx, dy: f32) {
+    let window = fx.window;
+    fx.cx
+        .update_window(window, |_, w, cx| {
+            w.dispatch_event(
+                gpui::PlatformInput::ScrollWheel(gpui::ScrollWheelEvent {
+                    position: gpui::point(px(700.), px(450.)),
+                    delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(dy))),
+                    modifiers: gpui::Modifiers::default(),
+                    touch_phase: gpui::TouchPhase::Moved,
+                }),
+                cx,
+            )
+        })
+        .unwrap();
+    fx.cx.run_until_parked();
+}
+
+#[test]
+#[ignore]
+fn runbook_capture() {
+    let Some(text) = runbook_sample() else { return };
+    let mut fx = open();
+    let p = fx.project;
+    fx.send(Message::ProjectTreeListing {
+        project_id: p,
+        rel_path: String::new(),
+        listings: vec![
+            listing("", vec![entry("", "docs", EntryKind::Dir)]),
+            listing(
+                "docs",
+                vec![entry("docs", "sample.runbook.md", EntryKind::File)],
+            ),
+        ],
+    });
+    fx.mode(RailMode::IDE);
+    let state = fx.state.clone();
+    state.update(&mut fx.cx, |s, cx| {
+        s.select_file(RUNBOOK_REL.to_string(), cx)
+    });
+    fx.cx.run_until_parked();
+    let len = text.len() as u64;
+    fx.send(Message::ProjectFileContents {
+        project_id: p,
+        rel_path: RUNBOOK_REL.to_string(),
+        contents: kubiq_proto::files::FileContents {
+            bytes: text.as_bytes().to_vec(),
+            len,
+            truncated: false,
+            is_binary: false,
+            version: Some(kubiq_proto::files::FileVersion {
+                len,
+                modified: None,
+            }),
+        },
+    });
+    // The arrival is applied on a draw, and the draw opens the runbook's tab.
+    fx.shot("runbook-warmup");
+    fx.send(Message::RunbookEvent {
+        project_id: p,
+        rel: RUNBOOK_REL.to_string(),
+        event: Box::new(kubiq_proto::runbook::RunbookEvent::State {
+            snapshot: runbook_snapshot(&text),
+            bound: None,
+        }),
+    });
+    fx.shot("runbook-top");
+
+    // Scroll down to the cells with runs.
+    for _ in 0..4 {
+        scroll(&mut fx, -400.);
+    }
+    fx.shot("runbook-cells");
+    scroll(&mut fx, -900.);
+    fx.shot("runbook-cells-later");
+
+    // One cell shut: the first cell with a run.
+    let key = (p, RUNBOOK_REL.to_string());
+    let id = kubiq_runbook::model::Runbook::parse(&text)
+        .cells
+        .iter()
+        .find(|c| c.id == "inventory-resources")
+        .map(|c| c.id.clone())
+        .or_else(|| {
+            kubiq_runbook::model::Runbook::parse(&text)
+                .cells
+                .first()
+                .map(|c| c.id.clone())
+        })
+        .expect("the sample has a cell");
+    fx.cx.update(|cx| {
+        if let Some(tab) = kubiq::state::runbook::runbooks(cx).tabs.get_mut(&key) {
+            tab.shut.insert(id);
+        }
+    });
+    fx.cx.run_until_parked();
+    fx.shot("runbook-collapsed");
 }

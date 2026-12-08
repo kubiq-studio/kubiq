@@ -30,7 +30,7 @@ mod find;
 mod tests;
 
 pub use autolink::{find_autolinks, linkify_spans};
-pub use find::{FindOptions, Match};
+pub use find::{FindOptions, Match, matches_in};
 
 /// A block, with the source byte range it came from.
 ///

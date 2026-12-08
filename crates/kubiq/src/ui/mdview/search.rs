@@ -41,7 +41,7 @@ use crate::theme::{self, Family, Role};
 actions!(md_find, [MdFindOpen, MdFindNext, MdFindPrev, MdFindClose]);
 
 /// The bar's key context, and the predicate its keys are bound under so they win inside the field.
-const KEY_CONTEXT: &str = "MdFind";
+pub const KEY_CONTEXT: &str = "MdFind";
 const KEY_PREDICATE: &str = "MdFind > Input";
 
 /// The find keys, for `app::install_key_bindings` to register after the library's own.
@@ -91,9 +91,24 @@ pub struct Find {
     /// The bar's field, created on the first open: a `gpui_component` input needs a `Window`.
     input: Option<Entity<InputState>>,
     _watch: Option<Subscription>,
+    /// No match is the current one: the current hit is in another document (a runbook section).
+    no_current: bool,
 }
 
 impl Find {
+    /// An open find over matches another view computed (a runbook section's), with `current` the
+    /// index of the current one among them, or `None` when the current hit is elsewhere. Read only
+    /// by the rows: [`Self::hits`].
+    pub fn with_matches(matches: Vec<Match>, current: Option<usize>) -> Find {
+        Find {
+            open: true,
+            current: current.unwrap_or(0),
+            no_current: current.is_none(),
+            matches,
+            ..Find::default()
+        }
+    }
+
     /// Drop the list — the bar closed, or there is no document.
     pub fn forget(&mut self) {
         self.key = None;
@@ -163,7 +178,7 @@ impl Find {
             if m.root_block != ix {
                 continue;
             }
-            if n == self.current {
+            if n == self.current && !self.no_current {
                 current = Some(ranges.len());
             }
             ranges.push(m.range.clone());
@@ -425,8 +440,9 @@ impl MdView {
     }
 }
 
-/// One of the bar's facets: the bare glyph, lit when on and faint when off.
-fn facet(
+/// One of the bar's facets: the bare glyph, lit when on and faint when off. The runbook's find bar
+/// draws the same ones.
+pub fn facet(
     id: &'static str,
     label: &'static str,
     tip: &'static str,
