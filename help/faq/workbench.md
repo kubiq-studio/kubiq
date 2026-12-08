@@ -34,3 +34,15 @@ Click the project's name in the title bar, or click its badge on the rail when t
 ## Why did the bell's list empty after I restarted Kubiq?
 
 The notification list and any silences you set are kept only while Kubiq runs, so a restart clears both. The list also holds only the 200 most recent. See [Notifications](workbench-notifications).
+
+## Why did Stop not end my command on a remote host?
+
+Stop and a timeout end the `ssh` process on your machine. They do not signal the command on the remote host, which can run on after it. Check the host and end the command there. See [Run a cell on a remote host](how-to-run-a-cell-on-a-remote-host).
+
+## Why is a value my remote cell wrote not in the next cell?
+
+A cell that runs on a remote host or a connection gets its variables, but a value it writes to `$RUNBOOK_ENV` is not carried back. Local cells do carry it. Write the value into the next cell's command, or run both cells locally. See [The runbook editor](workbench-runbooks).
+
+## Why does a cell show an error after I renamed a connection?
+
+The name in **Runbook settings** and the `target=` on a cell are separate. Renaming a connection does not change the cells that name the old one. Open each cell's connection picker and pick the new name. See [Run a cell on a remote host](how-to-run-a-cell-on-a-remote-host).

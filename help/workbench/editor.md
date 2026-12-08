@@ -39,6 +39,7 @@ them on and off as well, and shows the mode you are in.
 - Find text in the project and land on its line: [Search the project](how-to-search-the-project).
 - Jump to a heading or a function in the open file: [The outline](workbench-outline).
 - Rename, delete or create files, and answer the questions saving raises: [File dialogs and the file picker](workbench-file-dialogs).
+- Run the commands in a `*.runbook.md` file: [The runbook editor](workbench-runbooks).
 - Review what an agent changed in a file: [Review and commit](guides-review-and-commit).
 
 ## When something goes wrong

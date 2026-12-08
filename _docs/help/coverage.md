@@ -36,6 +36,7 @@ This table is also the screenshot-rot index: when an interface area changes, its
 | outline | §4.1 | workbench/outline | panel.kubiq.outline | done | — |
 | terminal | §4.1 (instance) | concepts/panes | — | done | — |
 | editor.file | §4.1 (instance) | workbench/editor | panel.kubiq.file | done | — |
+| viewer.runbook | added | workbench/runbooks | — (shares panel.kubiq.file with workbench/editor) | done | — |
 | viewer.diff | §4.1 | git/diff | panel.kubiq.git.diff | done | guides/review-and-commit |
 | explorer | §4.2 | workbench/explorer | panel.kubiq.explorer | done | guides/first-project-and-agent |
 | explorer.toolbar | §4.2 | workbench/explorer | panel.kubiq.explorer | done | — |
@@ -169,7 +170,7 @@ This table is also the screenshot-rot index: when an interface area changes, its
 
 The kitchen sink (Sink mode, its pages and style blocks) is out of scope: it is not user-visible, so it has no help page and no rows here. Teams has no inspector: `teams/inspector` covers selecting a card and the tasks drawer, so the earlier `graph.*` rows (the orchestration screen Teams replaced) are gone and the two inspector rows are named for what the user sees. A page's rows read `done` when the page's frontmatter carries no `status: planned` or `draft` and the page names the area; The capabilities dialog is a section of `agents/conversation`, and the clone dialog has its own how-to. The `index` screenshot (`help/img/start/index-1.png`) is the one full-window capture outside a guide.
 
-**Count: 0 missing / 0 planned / 0 stub / 141 done** (141 rows).
+**Count: 0 missing / 0 planned / 0 stub / 142 done** (142 rows).
 
 ## Related docs
 
