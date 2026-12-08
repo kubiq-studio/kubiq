@@ -102,7 +102,13 @@ pub struct ActionOutcome {
 /// One attempt, summarised.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttemptView {
+    /// The attempt id: unique and increasing in the document, with gaps (verdicts and decisions
+    /// take ids too). What `ReadOutput` and `read_output` name.
     pub attempt: u64,
+    /// Its place among every run of the document, from 1: the `#7` a viewer shows. The output
+    /// block carries it as `ordinal=`. Deleting an earlier run moves it down.
+    #[serde(default)]
+    pub ordinal: u64,
     pub cell: String,
     pub run: u32,
     /// `running`, or the outcome's label.
@@ -132,6 +138,13 @@ pub struct Snapshot {
     /// `$RUNBOOK_ENV` as the next cell will load it, masked.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub env: String,
+}
+
+impl Snapshot {
+    /// A cell's latest attempt, running or finished: its `ordinal` is the badge on the cell.
+    pub fn latest_run(&self, cell: &str) -> Option<&AttemptView> {
+        self.attempts.iter().rev().find(|a| a.cell == cell)
+    }
 }
 
 /// A frame of a running cell's live tail: the newest lines only, and how many were passed over.
@@ -166,6 +179,9 @@ pub enum OutputQuery {
     },
     /// The retained log from the start, up to the read cap (the full-output view).
     All,
+    /// The recorded excerpt, raw, as the file shows a cell's latest run: what a viewer opens for
+    /// an earlier run, whose block is one line. Read from the evidence, so it needs no log.
+    Excerpt,
 }
 
 /// A slice of one attempt's retained log.

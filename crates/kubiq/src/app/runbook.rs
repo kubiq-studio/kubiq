@@ -187,6 +187,19 @@ impl AppState {
         );
     }
 
+    /// Ask for an attempt's recorded excerpt, raw (an earlier run, whose block in the file is one
+    /// line). The host answers `Output` with it; `excerpt::lines` numbers it.
+    pub fn runbook_read_excerpt(&self, key: &Key, cell: &str, attempt: u64) {
+        self.runbook_send(
+            key,
+            RunbookRequest::ReadOutput {
+                cell: cell.to_string(),
+                attempt,
+                query: OutputQuery::Excerpt,
+            },
+        );
+    }
+
     /// The window was told something about a runbook. Answers with the message when it is not
     /// this family's.
     pub(super) fn receive_runbook(
@@ -219,7 +232,7 @@ impl AppState {
                         .map(|a| a.attempt)
                         .collect();
                     tab.tails.retain(|_, ring| running.contains(&ring.attempt));
-                    tab.snapshot = Some(snapshot);
+                    tab.snapshot = Some(std::rc::Rc::new(snapshot));
                     tab.bound = bound;
                 }
                 RunbookEvent::Tail(tail) => {
@@ -245,6 +258,16 @@ impl AppState {
                     slice,
                     error,
                 } => match (slice, error) {
+                    // The excerpt an opened run box asked for goes into that box, not the zoom.
+                    (Some(slice), _)
+                        if matches!(tab.excerpts.get(&(cell.clone(), attempt)), Some(None)) =>
+                    {
+                        tab.excerpts.insert((cell, attempt), Some(slice.text));
+                    }
+                    (None, Some(error)) if tab.excerpts.contains_key(&(cell.clone(), attempt)) => {
+                        tab.excerpts.remove(&(cell, attempt));
+                        tab.notice = Some((error, true));
+                    }
                     (Some(slice), _) => {
                         let mut facts = format!(
                             "#{cell} · attempt {attempt} · {} lines · {} bytes",

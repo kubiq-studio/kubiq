@@ -1,5 +1,8 @@
 //! The bounded excerpt a finished attempt leaves in the document (proposal §3.1): the first and last
-//! lines, with their real line numbers, a summary of what was left out, and a byte cap.
+//! lines, raw, and between them one [`marker`] line that names the line numbers left out, under a
+//! byte cap. A reader numbers the lines itself ([`lines`]): from 1, and after a marker from the
+//! line after its range. An excerpt recorded in the older `n | text` form still reads ([`lines`]),
+//! and [`raw`] turns it into this form.
 //!
 //! [`Collector`] is fed the redacted capture as it streams, so nothing ever re-reads the log: it
 //! keeps the head, a ring of the tail and the counts.
@@ -7,8 +10,8 @@
 use std::collections::VecDeque;
 
 /// Lines kept from the start and from the end.
-pub const HEAD: usize = 20;
-pub const TAIL: usize = 20;
+pub const HEAD: usize = 30;
+pub const TAIL: usize = 30;
 /// The excerpt's byte cap.
 pub const MAX_BYTES: usize = 8 * 1024;
 /// A line longer than this is clipped in the excerpt (the log keeps it whole).
@@ -59,12 +62,7 @@ impl Collector {
             let line = std::mem::take(&mut self.partial);
             self.line(line);
         }
-        let excerpt = render(
-            &self.head,
-            self.tail.make_contiguous(),
-            self.lines,
-            self.bytes,
-        );
+        let excerpt = render(&self.head, self.tail.make_contiguous(), self.lines);
         (self.lines, self.bytes, excerpt)
     }
 }
@@ -147,7 +145,10 @@ pub fn unnumbered(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         let lead = line.len() - line.trim_start_matches(' ').len();
-        let digits = line[lead..].chars().take_while(char::is_ascii_digit).count();
+        let digits = line[lead..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .count();
         match line[lead + digits..].strip_prefix(" | ") {
             Some(rest) if digits > 0 => out.push_str(rest),
             _ => out.push_str(line),
@@ -156,56 +157,164 @@ pub fn unnumbered(text: &str) -> String {
     out
 }
 
-fn render(head: &[(u64, String)], tail: &[(u64, String)], lines: u64, bytes: u64) -> String {
-    let width = lines.max(1).to_string().len();
-    let numbered = |(n, t): &(u64, String)| format!("{n:>width$} | {t}\n");
+/// The marker line that stands for the lines an excerpt leaves out:
+/// `… lines 31–5461 not shown (5431 lines) …`. Plain digits, so a reader can parse it: the
+/// first line after the marker is line `to + 1`.
+pub fn marker(from: u64, to: u64) -> String {
+    format!("… lines {from}–{to} not shown ({} lines) …", to - from + 1)
+}
+
+/// The range a [`marker`] line names.
+pub fn parse_marker(line: &str) -> Option<(u64, u64)> {
+    let rest = line.trim_end().strip_prefix("… lines ")?;
+    let (from, rest) = rest.split_once('–')?;
+    let (to, rest) = rest.split_once(' ')?;
+    let (from, to) = (from.parse().ok()?, to.parse().ok()?);
+    (rest.starts_with("not shown (") && rest.ends_with(" …") && from <= to).then_some((from, to))
+}
+
+/// The head and the tail as raw lines with a [`marker`] between them, cut to [`MAX_BYTES`] by
+/// dropping lines from the inside out: the marker's range grows, so every line keeps its number.
+fn render(head: &[(u64, String)], tail: &[(u64, String)], lines: u64) -> String {
+    let mut head: Vec<&(u64, String)> = head.iter().collect();
+    let mut tail: VecDeque<&(u64, String)> = tail.iter().collect();
+    let size_of = |head: &[&(u64, String)], tail: &VecDeque<&(u64, String)>| {
+        head.iter()
+            .chain(tail.iter())
+            .map(|(_, t)| t.len() + 1)
+            .sum::<usize>()
+            + 64
+    };
+    while size_of(&head, &tail) > MAX_BYTES && !(head.is_empty() && tail.is_empty()) {
+        let h: usize = head.iter().map(|(_, t)| t.len()).sum();
+        let t: usize = tail.iter().map(|(_, t)| t.len()).sum();
+        if h >= t && !head.is_empty() || tail.is_empty() {
+            head.pop();
+        } else {
+            tail.pop_front();
+        }
+    }
     let mut out = String::new();
-    for l in head {
-        out.push_str(&numbered(l));
+    let mut next = 1;
+    for (n, t) in head.iter().chain(tail.iter()) {
+        if *n > next {
+            out.push_str(&marker(next, n - 1));
+            out.push('\n');
+        }
+        out.push_str(t);
+        out.push('\n');
+        next = n + 1;
     }
-    let shown = (head.len() + tail.len()) as u64;
-    if lines > shown {
-        let elided = lines - shown;
-        out.push_str(&format!(
-            "… {} lines / {} elided — open full output\n",
-            count(elided),
-            size(bytes)
-        ));
+    // Lines cut from the end, when the cap emptied the tail.
+    let last = tail.back().or(head.last()).map(|(n, _)| *n).unwrap_or(0);
+    if lines > last {
+        out.push_str(&marker(last + 1, lines));
+        out.push('\n');
     }
-    for l in tail {
-        out.push_str(&numbered(l));
+    out
+}
+
+/// The old excerpt form (`n | text` lines, before the raw form): every line is numbered or a note
+/// (`… `, `[runbook: `).
+fn numbered_form(text: &str) -> bool {
+    let mut any = false;
+    for line in text.lines() {
+        if line.starts_with("… ") || line.starts_with("[runbook: ") {
+            continue;
+        }
+        let lead = line.len() - line.trim_start_matches(' ').len();
+        let digits = line[lead..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .count();
+        let rest = &line[lead + digits..];
+        if digits == 0 || !(rest.starts_with(" | ") || rest == " |") {
+            return false;
+        }
+        any = true;
     }
-    if out.len() > MAX_BYTES {
-        // Keep the summary and as much of each end as fits, cutting on line boundaries.
-        let mut cut = String::new();
-        let half = MAX_BYTES / 2;
-        for l in out.lines() {
-            if cut.len() + l.len() + 1 > half {
-                break;
+    any
+}
+
+/// Each display line of an excerpt with its real line number in the log: `None` for a note (the
+/// [`marker`], a `[runbook: …]` line Kubiq added after the output). Reads both forms: the raw one
+/// (numbers counted from 1, a marker skipping its range) and the older `n | text` one.
+pub fn lines(text: &str) -> Vec<(Option<u64>, &str)> {
+    let rows: Vec<&str> = text.lines().collect();
+    if numbered_form(text) {
+        return rows
+            .into_iter()
+            .map(|line| {
+                let lead = line.len() - line.trim_start_matches(' ').len();
+                let digits = line[lead..]
+                    .chars()
+                    .take_while(char::is_ascii_digit)
+                    .count();
+                let rest = &line[lead + digits..];
+                match (
+                    line[lead..lead + digits].parse().ok(),
+                    rest.strip_prefix(" | "),
+                ) {
+                    (Some(n), Some(t)) => (Some(n), t),
+                    (Some(n), None) if rest == " |" => (Some(n), ""),
+                    _ => (None, line),
+                }
+            })
+            .collect();
+    }
+    // Kubiq's own notes after the output: a trailing run of `[runbook: ` lines.
+    let notes = rows
+        .iter()
+        .rev()
+        .take_while(|l| l.starts_with("[runbook: "))
+        .count();
+    let mut next = 1;
+    rows.iter()
+        .enumerate()
+        .map(|(i, line)| {
+            if i >= rows.len() - notes {
+                return (None, *line);
             }
-            cut.push_str(l);
-            cut.push('\n');
-        }
-        let mut end: Vec<&str> = Vec::new();
-        let mut used = 0;
-        for l in out.lines().rev() {
-            if used + l.len() + 1 > half - 80 {
-                break;
+            match parse_marker(line).filter(|(from, _)| *from == next) {
+                Some((_, to)) => {
+                    next = to + 1;
+                    (None, *line)
+                }
+                None => {
+                    next += 1;
+                    (Some(next - 1), *line)
+                }
             }
-            used += l.len() + 1;
-            end.push(l);
+        })
+        .collect()
+}
+
+/// An excerpt in the raw form, whichever form it was recorded in: an old `n | text` excerpt loses
+/// its numbers and gets [`marker`] lines for the gaps they showed. A raw one comes back unchanged.
+pub fn raw(text: &str) -> String {
+    if !numbered_form(text) {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    let mut next = 1;
+    for (n, line) in lines(text) {
+        match n {
+            Some(n) => {
+                if n > next {
+                    out.push_str(&marker(next, n - 1));
+                    out.push('\n');
+                }
+                out.push_str(line);
+                out.push('\n');
+                next = n + 1;
+            }
+            // An old summary line: the next numbered line writes its range.
+            None if line.starts_with("… ") => {}
+            None => {
+                out.push_str(line);
+                out.push('\n');
+            }
         }
-        cut.push_str(&format!(
-            "… excerpt capped at {} — {} lines / {} in the log — open full output\n",
-            size(MAX_BYTES as u64),
-            count(lines),
-            size(bytes)
-        ));
-        for l in end.into_iter().rev() {
-            cut.push_str(l);
-            cut.push('\n');
-        }
-        return cut;
     }
     out
 }
@@ -230,38 +339,68 @@ mod tests {
     }
 
     #[test]
-    fn a_short_output_is_kept_whole_with_line_numbers() {
+    fn a_short_output_is_kept_whole_and_raw() {
         let (lines, bytes, ex) = collect("one\ntwo\nthree", 2);
         assert_eq!((lines, bytes), (3, 13));
-        assert_eq!(ex, "1 | one\n2 | two\n3 | three\n");
+        assert_eq!(ex, "one\ntwo\nthree\n");
+        assert_eq!(
+            super::lines(&ex),
+            [(Some(1), "one"), (Some(2), "two"), (Some(3), "three")]
+        );
     }
 
     #[test]
-    fn a_long_output_keeps_head_and_tail_with_real_numbers_and_a_summary() {
+    fn a_long_output_keeps_head_and_tail_and_a_marker_with_the_range() {
         let text: String = (1..=48213).map(|n| format!("line {n}\n")).collect();
         let (lines, bytes, ex) = collect(&text, 4096);
         assert_eq!(lines, 48213);
         assert_eq!(bytes, text.len() as u64);
         let rows: Vec<&str> = ex.lines().collect();
         assert_eq!(rows.len(), HEAD + 1 + TAIL);
-        assert_eq!(rows[0], "    1 | line 1");
-        assert!(
-            rows[HEAD].starts_with("… 48 173 lines / "),
-            "{}",
-            rows[HEAD]
-        );
-        assert!(rows[HEAD].ends_with("elided — open full output"));
-        assert_eq!(rows[HEAD + 1], "48194 | line 48194");
-        assert_eq!(*rows.last().unwrap(), "48213 | line 48213");
+        assert_eq!(rows[0], "line 1");
+        assert_eq!(rows[HEAD], "… lines 31–48183 not shown (48153 lines) …");
+        assert_eq!(rows[HEAD + 1], "line 48184");
+        let numbered = super::lines(&ex);
+        assert_eq!(numbered[HEAD], (None, rows[HEAD]));
+        assert_eq!(numbered[HEAD + 1], (Some(48184), "line 48184"));
+        assert_eq!(*numbered.last().unwrap(), (Some(48213), "line 48213"));
     }
 
     #[test]
-    fn huge_lines_are_clipped_and_the_excerpt_is_capped() {
+    fn huge_lines_are_clipped_and_the_cap_widens_the_marker() {
         let text: String = (0..60).map(|_| "x".repeat(5000) + "\n").collect();
         let (_, _, ex) = collect(&text, 999);
         assert!(ex.len() <= MAX_BYTES, "{}", ex.len());
         assert!(ex.contains("[clipped]"));
-        assert!(ex.contains("excerpt capped"));
+        let numbered = super::lines(&ex);
+        let marker = numbered.iter().find(|(n, _)| n.is_none()).unwrap().1;
+        let (from, to) = parse_marker(marker).unwrap();
+        let after = numbered.iter().skip_while(|(n, _)| n.is_some()).nth(1);
+        assert_eq!(after.map(|(n, _)| *n), Some(Some(to + 1)), "{marker}");
+        assert_eq!(numbered[0].0, Some(1));
+        assert!(from > 1);
+    }
+
+    #[test]
+    fn an_old_numbered_excerpt_still_reads_and_turns_raw() {
+        let old =
+            "    1 | one\n    2 | \n… 5 lines / 1.0 KB elided — open full output\n    8 | eight\n";
+        assert_eq!(
+            super::lines(old),
+            [
+                (Some(1), "one"),
+                (Some(2), ""),
+                (None, "… 5 lines / 1.0 KB elided — open full output"),
+                (Some(8), "eight")
+            ]
+        );
+        let new = raw(old);
+        assert_eq!(new, "one\n\n… lines 3–7 not shown (5 lines) …\neight\n");
+        assert_eq!(raw(&new), new);
+        assert_eq!(super::lines(&new)[3], (Some(8), "eight"));
+        // A note Kubiq added after the output has no number.
+        let noted = format!("{new}[runbook: no shell]\n");
+        assert_eq!(super::lines(&noted)[4], (None, "[runbook: no shell]"));
     }
 
     #[test]

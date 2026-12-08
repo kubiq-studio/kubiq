@@ -379,7 +379,8 @@ fn handle(
             .name(format!("{}-call", service.slug))
             .spawn(move || {
                 let result = (service.call)(&name, &arguments, &facts);
-                let _ = request.respond(json_response(&envelope(&id, tool_result(result))));
+                let result = tool_result_for(service.slug, result);
+                let _ = request.respond(json_response(&envelope(&id, result)));
             });
         if let Err(error) = spawned {
             tracing::error!("a service call could not be served on a thread of its own: {error}");
@@ -654,7 +655,7 @@ fn dispatch(
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            Ok(tool_result(super::tools::call(
+            Ok(tool_result_for(spec.name, super::tools::call(
                 spec.name, name, &arguments, facts, voice, work, plan, mission, kb, help, ask, sql,
                 archify,
             )))
@@ -903,20 +904,42 @@ impl std::io::Read for Parked {
 /// A tool call's outcome as the `result` half of a JSON-RPC response. The same shape
 /// [`dispatch`]'s `tools/call` arm builds, because it is the same call.
 ///
-/// **A tool that returns a string has said its text.** Every other value is serialised as JSON, but
+/// **A tool that returns a string has said its text.** Every other value is serialised as JSON (TOON for the servers in [`speaks_toon`]), but
 /// a result that is already a document — the SQL servers' TOON — is used as-is, because quoting it
 /// as a JSON string would escape every newline an agent has to read through.
 fn tool_result(result: Result<Value, String>) -> Value {
+    tool_result_for("", result)
+}
+
+/// The servers whose structured results are TOON. Every other server answers in JSON.
+fn speaks_toon(slug: &str) -> bool {
+    matches!(
+        slug,
+        catalogue::KUBIQ_DOC | catalogue::KUBIQ_RUNBOOK | catalogue::KUBIQ_NOTEBOOK
+    )
+}
+
+/// [`tool_result`] for the server `slug`: TOON if it [`speaks_toon`], JSON if not.
+fn tool_result_for(slug: &str, result: Result<Value, String>) -> Value {
     match result {
         Ok(value) => {
             let text = match value {
                 Value::String(text) => text,
+                other if speaks_toon(slug) => toon(&other),
                 other => serde_json::to_string(&other).unwrap_or_default(),
             };
             json!({"content": [{"type": "text", "text": text}], "isError": false})
         }
         Err(error) => tool_error(&error),
     }
+}
+
+/// A value as TOON, the token-lean text every structured tool result is sent as. Keys of uniform
+/// rows are written once, as `key[N]{a,b}:` and one row per item. JSON is the fallback if the
+/// encoder ever refuses a value.
+fn toon(value: &Value) -> String {
+    toon_format::encode(value, &toon_format::EncodeOptions::default())
+        .unwrap_or_else(|_| serde_json::to_string(value).unwrap_or_default())
 }
 
 /// A result whose JSON carries a PNG under `png_base64`: the picture as MCP `image` content, so a
@@ -1151,7 +1174,11 @@ mod tests {
         let text = response["result"]["content"][0]["text"]
             .as_str()
             .unwrap_or_default();
-        serde_json::from_str(text).unwrap_or(Value::Null)
+        // The doc server answers in TOON, the rest in JSON.
+        serde_json::from_str(text).unwrap_or_else(|_| {
+            toon_format::decode(text, &toon_format::DecodeOptions::default())
+                .unwrap_or(Value::Null)
+        })
     }
 
     #[test]
@@ -1163,6 +1190,11 @@ mod tests {
             "a string is a document, not a JSON string"
         );
         assert_eq!(text(tool_result(Ok(json!({"a": 1})))), r#"{"a":1}"#);
+        assert_eq!(
+            text(tool_result_for(catalogue::KUBIQ_RUNBOOK, Ok(json!({"a": [1, 2]})))),
+            "a[2]: 1,2",
+            "a TOON server answers in TOON"
+        );
         assert_eq!(tool_result(Err("no".into()))["isError"], true);
     }
 

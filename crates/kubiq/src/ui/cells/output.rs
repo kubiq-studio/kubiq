@@ -153,10 +153,129 @@ pub fn text_block_with(
         .into_any_element()
 }
 
+/// A `tight` text block with a gutter: each line carries its real number (`lines`, as
+/// `kubiq_runbook::excerpt::lines` gives them), dim and right-aligned at the left. A line with no
+/// number (a skipped range, a note) is a dim separator between the numbered runs. The text does
+/// not wrap, so the gutter stays level with its lines. Each run is selectable; the zoom holds all.
+pub fn numbered_block(
+    id: String,
+    title: String,
+    facts: String,
+    lines: &[(Option<u64>, &str)],
+    tone: gpui::Rgba,
+) -> AnyElement {
+    let all = lines.iter().map(|(_, l)| *l).collect::<Vec<_>>().join("\n");
+    let cap = inline_lines();
+    let size = theme::font(Family::Content, Role::Body);
+    let width = lines
+        .iter()
+        .filter_map(|(n, _)| *n)
+        .max()
+        .map_or(1, |n| n.to_string().len());
+    let note = |text: String| {
+        div()
+            .px_2()
+            .font_family(theme::MONO_FONT)
+            .text_size(size)
+            .text_color(theme::text_faint())
+            .child(text)
+            .into_any_element()
+    };
+    let mut parts: Vec<AnyElement> = Vec::new();
+    let mut run: Vec<(u64, &str)> = Vec::new();
+    let flush = |run: &mut Vec<(u64, &str)>, parts: &mut Vec<AnyElement>| {
+        if run.is_empty() {
+            return;
+        }
+        let at = parts.len();
+        let numbers = run
+            .iter()
+            .map(|(n, _)| format!("{n:>width$}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let text = run.iter().map(|(_, l)| *l).collect::<Vec<_>>().join("\n");
+        parts.push(
+            div()
+                .flex()
+                .w_full()
+                .child(
+                    div()
+                        .flex_none()
+                        .pt(gpui::rems(0.375))
+                        .pr_1()
+                        .font_family(theme::MONO_FONT)
+                        .text_size(size)
+                        .line_height(gpui::relative(theme::MD_CODE_LINE_HEIGHT))
+                        .text_color(theme::text_faint())
+                        .whitespace_nowrap()
+                        .children(numbers.lines().map(|n| div().child(n.to_string()))),
+                )
+                .child(
+                    div().flex_1().min_w(px(0.)).overflow_hidden().child(
+                        TextView::markdown(
+                            gpui::ElementId::Name(format!("{id}-text-{at}").into()),
+                            fenced(&text),
+                        )
+                        .selectable(true)
+                        .text_size(size)
+                        .style(numbered_style()),
+                    ),
+                )
+                .into_any_element(),
+        );
+        run.clear();
+    };
+    let mut shown = 0;
+    for (number, line) in lines {
+        if shown == cap {
+            flush(&mut run, &mut parts);
+            parts.push(note(format!(
+                "… {} more lines: zoom to read all",
+                lines.len() - shown
+            )));
+            break;
+        }
+        shown += 1;
+        match number {
+            Some(n) => run.push((*n, line)),
+            None => {
+                flush(&mut run, &mut parts);
+                parts.push(note(line.to_string()));
+            }
+        }
+    }
+    flush(&mut run, &mut parts);
+    let group = format!("{id}-group");
+    div()
+        .id(gpui::ElementId::Name(id.clone().into()))
+        .relative()
+        .group(group)
+        .w_full()
+        .flex()
+        .flex_col()
+        .text_color(tone)
+        .cursor_text()
+        .children(parts)
+        .child(zoom_button(id, title, facts, all))
+        .into_any_element()
+}
+
+/// [`tight_style`] whose code does not wrap: a numbered block's gutter counts one row per line.
+fn numbered_style() -> TextViewStyle {
+    let mut code = tight_code();
+    code.text.white_space = Some(gpui::WhiteSpace::Nowrap);
+    TextViewStyle::default().code_block(code)
+}
+
 /// The code block of a [`text_block_with`] `tight` block: the editor's mono face and size
 /// (`Content`/`Body`) at the Markdown view's code line height, half the usual padding above and
 /// below (the spacing scale's `1.5`, `2`), and the zoom button's width kept clear on the right.
 fn tight_style() -> TextViewStyle {
+    TextViewStyle::default().code_block(tight_code())
+}
+
+/// The code block refinement [`tight_style`] applies.
+fn tight_code() -> gpui::StyleRefinement {
     let mut code = gpui::StyleRefinement::default();
     code.text.font_family = Some(theme::MONO_FONT.into());
     code.text.font_size = Some(theme::font(Family::Content, Role::Body).into());
@@ -165,7 +284,7 @@ fn tight_style() -> TextViewStyle {
     code.padding.bottom = Some(gpui::rems(0.375).into());
     code.padding.left = Some(gpui::rems(0.5).into());
     code.padding.right = Some(gpui::rems(1.75).into());
-    TextViewStyle::default().code_block(code)
+    code
 }
 
 /// Rendered markdown (a markdown cell, a `text/markdown` output), selectable.

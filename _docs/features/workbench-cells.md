@@ -6,7 +6,7 @@ status: draft
 summary: The shared cell layer behind Jupyter notebooks (`.ipynb` on a native kernel) and runbooks (`*.runbook.md` cells run as fresh processes) — the `kubiq-cells` vocabulary, the host workers that own each open document, the message families, the always-served MCP servers and their run gates, binding an agent to a document and the doc queue that tells it, the cell viewers with their zoom dialog and Jupyter's keymap; then what each kind does differently.
 read_when: you are changing a notebook or a runbook — the document model, a kernel or a cell run, the run policy, an MCP tool, the bound agent, the cell viewer, its outputs, the zoom dialog or the cell keymap
 updated: 2026-12-07
-code_anchors: [crates/kubiq-cells/src/lib.rs, crates/kubiq-cells/src/process.rs, crates/kubiq/src/state/explorer/templates.rs, crates/kubiq/src/ui/cells/settings.rs, crates/kubiq-notebook/src/lib.rs, crates/kubiq-notebook/src/nbformat.rs, crates/kubiq-notebook/src/doc.rs, crates/kubiq-notebook/src/env.rs, crates/kubiq-notebook/src/wire.rs, crates/kubiq-proto/src/notebook.rs, crates/kubiq-host/src/notebook/mod.rs, crates/kubiq-host/src/notebook/kernel.rs, crates/kubiq-host/src/env_resolver.rs, crates/kubiq-host/src/cells.rs, crates/kubiq-host/src/mcp/notebook.rs, crates/kubiq-host/src/plan/queue.rs, crates/kubiq/src/ui/cells/mod.rs, crates/kubiq/src/ui/cells/zoom.rs, crates/kubiq/src/ui/cells/keys.rs, crates/kubiq/src/ui/notebook/mod.rs, crates/kubiq/src/state/notebook.rs, crates/kubiq-runbook/src/lib.rs, crates/kubiq-runbook/src/edit.rs, crates/kubiq-runbook/src/graph.rs, crates/kubiq-runbook/src/service.rs, crates/kubiq-runbook/src/shell.rs, crates/kubiq-runbook/src/structure.rs, crates/kubiq-runbook/src/guide.md, crates/kubiq-runbook/src/evidence.rs, crates/kubiq-runbook/src/project.rs, crates/kubiq/src/app/runbook.rs, crates/kubiq-proto/src/runbook.rs, crates/kubiq-host/src/runbook.rs, crates/kubiq-host/src/mcp/runbook.rs, crates/kubiq/src/ui/runbook/mod.rs, crates/kubiq/src/state/runbook.rs]
+code_anchors: [crates/kubiq-cells/src/lib.rs, crates/kubiq-cells/src/process.rs, crates/kubiq/src/state/explorer/templates.rs, crates/kubiq/src/ui/cells/settings.rs, crates/kubiq-notebook/src/lib.rs, crates/kubiq-notebook/src/nbformat.rs, crates/kubiq-notebook/src/doc.rs, crates/kubiq-notebook/src/env.rs, crates/kubiq-notebook/src/wire.rs, crates/kubiq-proto/src/notebook.rs, crates/kubiq-host/src/notebook/mod.rs, crates/kubiq-host/src/notebook/kernel.rs, crates/kubiq-host/src/env_resolver.rs, crates/kubiq-host/src/cells.rs, crates/kubiq-host/src/mcp/notebook.rs, crates/kubiq-host/src/plan/queue.rs, crates/kubiq/src/ui/cells/mod.rs, crates/kubiq/src/ui/cells/zoom.rs, crates/kubiq/src/ui/cells/keys.rs, crates/kubiq/src/ui/notebook/mod.rs, crates/kubiq/src/state/notebook.rs, crates/kubiq-runbook/src/lib.rs, crates/kubiq-runbook/src/edit.rs, crates/kubiq-runbook/src/graph.rs, crates/kubiq-runbook/src/service.rs, crates/kubiq-runbook/src/shell.rs, crates/kubiq-runbook/src/structure.rs, crates/kubiq-runbook/src/guide.md, crates/kubiq-runbook/src/excerpt.rs, crates/kubiq-runbook/src/view.rs, crates/kubiq-runbook/src/evidence.rs, crates/kubiq-runbook/src/project.rs, crates/kubiq/src/app/runbook.rs, crates/kubiq-proto/src/runbook.rs, crates/kubiq-host/src/runbook.rs, crates/kubiq-host/src/mcp/runbook.rs, crates/kubiq/src/ui/runbook/mod.rs, crates/kubiq/src/ui/runbook/body.rs, crates/kubiq/src/ui/runbook/cell.rs, crates/kubiq/src/ui/runbook/runs.rs, crates/kubiq/src/ui/runbook/editing.rs, crates/kubiq/src/ui/runbook/menu.rs, crates/kubiq/src/ui/runbook/prose.rs, crates/kubiq/src/ui/runbook/header.rs, crates/kubiq/src/ui/runbook/actions.rs, crates/kubiq/src/state/runbook.rs]
 depends_on: [feat-workbench-ide, tech-transport, tech-architecture]
 ---
 
@@ -182,6 +182,10 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
   [the transport contract](../tech/transport-contract.md).
 - **MCP.** `kubiq-notebook` and `kubiq-runbook` are in `catalogue::ALWAYS_MCPS`; each is a
   `ServiceReach` answered by its worker on a thread of its own.
+- **TOON results.** `kubiq-notebook`, `kubiq-runbook` and `kubiq-doc` send object and array results
+  as TOON (`toon-format`) instead of JSON. Rows of one shape write their keys once. A tool that
+  returns a string sends it unchanged. `speaks_toon` in `mcp/server.rs` lists the three servers.
+  Every other server still answers in JSON.
 
 ## Implementation
 
@@ -259,6 +263,21 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
   as interrupted. The host projects the evidence into `output` blocks under each cell (latest
   excerpt, earlier runs one line each, verdicts, skips, overrides), idempotently; an `output` block
   anyone else writes is replaced, one for a cell with no evidence is left alone.
+- **Excerpt and ordinal** (`excerpt.rs`). The excerpt is raw output: the first 30 and the last 30
+  lines, under 8 KB, with no line numbers. One marker line stands for the lines between them,
+  `… lines 31–5461 not shown (5431 lines) …` (`excerpt::marker`, `excerpt::parse_marker`). When
+  the cap cuts, the marker's range grows, so each line keeps its real number. `excerpt::lines(text)
+  -> Vec<(Option<u64>, &str)>` gives each display line its number in the log: from 1, after a
+  marker from the line after its range, `None` for the marker and for a trailing `[runbook: …]`
+  note. It also reads the older `n | text` form. That form is still in older evidence:
+  `excerpt::raw` converts it, and the projection writes the raw form, so the next projection
+  rewrites an old block. Each attempt block carries `ordinal=n`, the run's place among all runs
+  of the document, and an earlier run's one line starts `#n`. `AttemptView::ordinal` and
+  `Snapshot::latest_run(cell)` give it to a viewer. Attempt ids are unique and increase in a
+  document, with gaps, because verdicts and decisions take ids too. A deleted run moves later
+  ordinals down. `OutputQuery::Excerpt` returns a finished attempt's recorded excerpt, raw, from
+  the evidence, with no log. A viewer asks it for an earlier run (`AppState::runbook_read_excerpt`),
+  and the answer is the usual `Output` event. `read_output` pages stay `n | text`.
 - **Structure** (`kubiq_runbook::structure`, pure). A section is a head block and the `output`
   blocks after it. A head is a prose run, a cell or an example fence. A section is addressed by its
   head's block index, the index the viewer draws rows by. `move_section` swaps a section with the
@@ -299,8 +318,7 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
   UTF-8 forced; the command is an owner-only script file removed after the run, never an
   argument, so no value reaches the process table), cwd the project root, `$RUNBOOK_ENV`'s `KEY=value` lines (CRLF and a BOM
   tolerated) loaded. Bound secrets are masked across chunk boundaries before a byte is logged,
-  streamed or kept; the log stops at 16 MB with a marker; the excerpt is the first and last 20
-  lines with real numbers, under 8 KB; the live tail is batched every 40 ms, at most 15 lines a
+  streamed or kept; the log stops at 16 MB with a marker; the excerpt is described above; the live tail is batched every 40 ms, at most 15 lines a
   frame. Timeout and Stop end the group (TERM, then KILL after 2 s). Cells run in parallel; output
   blocks are written one at a time.
 - **Prelude.** No shell state passes between cells. `$RUNBOOK_ENV` carries values only. A prelude
@@ -376,8 +394,10 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
   edition's templating and history (master and instance, run history) live behind it.
 - **Settings.** The Cells section's runbook rows (`ui/cells/settings.rs::runbook_rows`): the log
   cap and the timeout of a cell that names none, sent with each run (`RunOptions`).
-- **Viewer**, `ui/runbook/mod.rs` and `state/runbook.rs`, claimed over the Markdown view with
-  `Claim::Specific`. Header: role, the gate switch, Run ready (n), Stop, the provider's actions,
+- **Viewer**, `ui/runbook/` and `state/runbook.rs`, claimed over the Markdown view with
+  `Claim::Specific`. The modules: `header`, `body` (the rows), `prose`, `cell`, `runs` (a run
+  box), `menu` (the menus, the dialogs, the structural verbs), `editing` (the field) and
+  `actions` (the keys). Header: role, the gate switch, Run ready (n), Stop, the provider's actions,
   parameters, the bound agent, a notice (one row, × at the right), the confirmation bar, an action
   form, a provider report. The gate switch reads *Agent runs: ask every time* (`every-cell`) or
   *Agent runs: read-only cells auto* (`readonly-auto`). It names the saved gate, which is the one
@@ -390,7 +410,16 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
   the shell, `⋯`), an agent's request bar, the live tail, and each output block as a box like a
   chat tool call: a header line (chevron, cell, facts, *Open the full output* — the retained log
   up to 2 MB in the zoom dialog, its raw lines numbered by the dialog's own gutter, the editor
-  filling the dialog — and *Delete this run*) and the excerpt under it. A prelude cell
+  filling the dialog — and *Delete this run*) and the excerpt under it. The run boxes and the
+  live tail are inside the cell's box, under the command, indented one spacing step (12px) from
+  the cell's content. An output block that is not in its cell's section is a row of its own,
+  with the same inset. An excerpt shows each line's real number in a dim gutter
+  (`excerpt::lines`, `output::numbered_block`), and a skipped range or a note is a dim separator
+  line. The text does not wrap, so each number stays level with its line. An earlier run's block
+  is one summary line: the first time the reader opens it, the viewer asks the host for that
+  run's recorded excerpt (`AppState::runbook_read_excerpt`), shows *Loading the excerpt…*, and
+  draws the answer in the box (`Tab::excerpts`), not in the zoom dialog. The cell header shows
+  the latest run's ordinal as a badge (`#7`, `Snapshot::latest_run`). A prelude cell
   shows a *prelude* chip instead of a state, and has no Run, Stop or Skip; the run keys skip it.
   A cell's chevron collapses it to its header line, hiding its command and its runs; the
   header's *Collapse all* / *Expand all* does every code cell. A cell's latest run is open, an
@@ -398,6 +427,14 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
   file is not written. The command and run boxes draw with half the code block's usual padding
   (`output::text_block_with`, `tight`); notebooks keep theirs. Keys: Shift/Ctrl-Enter approve and run the selected cell
   (answering its pending request), `I I` stops it, F zooms its command.
+- **Drawing cost.** The viewer parses the buffer once for each change of its text
+  (`state::runbook::Parsed`), not once for each frame: a frame compares the buffer's rope with
+  the text it parsed, and copies nothing when they agree. The rows (`ui/runbook/body.rs`,
+  `Layout`) are built once for each parse and each open field: each prose section's Markdown
+  parse, the editor's place, the anchors of the links and each cell's latest run. The body is a
+  `gpui::list`: a frame builds only the rows on screen and a 300px band past each edge, and the
+  other rows keep the height the list measured. A cell is one row with its runs. A link's jump
+  scrolls the list to its row. The snapshot is shared (`Rc`), so a cell's draw does not copy it.
 - **Prose and type.** Each prose section, and each plain fence (an example, ```` ```mermaid ````
   included), is drawn by the Markdown view's own renderer (`ui::mdview::blocks::row`, one block at
   a time, the page margins removed): tables, highlighted code with its toolbar, mermaid diagrams,
@@ -411,8 +448,11 @@ The viewer cannot be exercised from an agent shell; these are the manual checks.
   box (one 24px row, an XSmall chevron).
 - **Editing in Preview** (`kubiq_runbook::edit`, `kubiq_runbook::structure`). Every section has a
   toolbar: a code cell the one above, a prose section (the title included) Edit and `⋯`, shown
-  while the pointer is anywhere on the section. Edit swaps the section, or a cell's command, for
-  a text field. A double click on prose selects a word, as in any markdown. `⋯` holds *+ Code
+  while the pointer is anywhere on the section. `⋯` is the vertical three-dots icon
+  (`IconName::EllipsisVertical`). Edit swaps the section, or a cell's command, for a code editor
+  field (gpui-component's `EditorState`, no line numbers, soft wrap). It highlights a cell's
+  command in the fence language (a bare fence as `sh`), and prose or an example fence as
+  markdown. A double click on prose selects a word, as in any markdown. `⋯` holds *+ Code
   after*, *+ Markdown after*, *Move up*, *Move down*, *Rename…* (a cell), *Delete all runs* (a
   cell) and *Delete*. A new block's field opens after the section's output blocks; a new cell is a
   bare fence with a fresh `{#step-<n>}` that no cell, `needs=` or `output` block names. Move and

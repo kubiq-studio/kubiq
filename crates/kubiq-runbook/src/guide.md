@@ -120,12 +120,21 @@ A prelude cell carries the shell state that a fresh process loses: `set -e`, ali
 
 ## Outputs
 
-After each run Kubiq writes ```` ```output {cell=id run=n attempt=n …} ```` blocks under the
-cell: the latest run's excerpt, earlier runs one line each, verdicts, skips and overrides.
+After each run Kubiq writes ```` ```output {cell=id run=n attempt=n ordinal=n …} ```` blocks
+under the cell: the latest run's excerpt, earlier runs one line each (`#7 · run 2 · exit 0 · …`),
+verdicts, skips and overrides.
 
 - **Never write or edit an `output` block.** Kubiq writes them again from its records after
   every write. What you send in one is discarded.
-- The excerpt is the start and the end of the output. `read_output` pages the full log.
+- `run` counts the cell's runs. `attempt` is the id that `read_output` takes. `ordinal` is the
+  run's place among all runs of the runbook (`#7`).
+- The excerpt is the output itself, without line numbers: the first 30 and the last 30 lines,
+  under 8 KB. One marker line stands for the lines between them:
+  `… lines 31–5461 not shown (5431 lines) …`. Lines are numbered from 1, and the line after a
+  marker is the line after its range. A `[runbook: …]` line at the end is Kubiq's note, not
+  output.
+- `read_output` pages the full log as `n | text` lines. Mode `excerpt` returns an earlier run's
+  recorded excerpt.
 
 ## Links
 

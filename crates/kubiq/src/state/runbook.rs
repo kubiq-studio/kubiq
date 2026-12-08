@@ -8,12 +8,14 @@
 //! bounded ring per cell.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::rc::Rc;
 
 use gpui::{App, Entity, Global, Subscription};
-use gpui_component::input::{InputState, TextareaState};
+use gpui_component::input::{EditorState, InputState};
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::runbook::{ActionSpec, Approval, RunOptions, Snapshot, Tail};
 use kubiq_proto::work::AgentId;
+use kubiq_runbook::model::Runbook;
 
 /// A runbook: its project and its project-relative path.
 pub type Key = (ProjectId, String);
@@ -68,10 +70,11 @@ pub struct Confirm {
 }
 
 /// The one open in-place editor of a tab: what it writes to, its text, its height, why the last
-/// commit wrote nothing. The buffer is untouched until a commit.
+/// commit wrote nothing. The buffer is untouched until a commit. The field is a code editor,
+/// highlighted in the cell's language (markdown for prose).
 pub struct Edit {
     pub target: kubiq_runbook::edit::Target,
-    pub input: Entity<TextareaState>,
+    pub input: Entity<EditorState>,
     pub height: f32,
     pub refused: Option<String>,
     /// Blur commits. Dropped with the editor, so a cancel cannot commit.
@@ -82,7 +85,10 @@ pub struct Edit {
 pub struct Tab {
     /// `Open` has been sent.
     pub opened: bool,
-    pub snapshot: Option<Snapshot>,
+    /// The host's last word. Shared, so a draw takes it without a copy.
+    pub snapshot: Option<Rc<Snapshot>>,
+    /// The buffer as last parsed. A draw parses again only when the buffer's text changed.
+    pub parsed: Option<Rc<Parsed>>,
     pub bound: Option<AgentId>,
     pub agents_open: bool,
     pub tails: HashMap<String, Ring>,
@@ -106,6 +112,9 @@ pub struct Tab {
     /// Output blocks the reader opened or closed, by `<cell>:<attempt>`. View state only: the
     /// file is not written.
     pub runs_open: HashMap<String, bool>,
+    /// Earlier runs' recorded excerpts, by (cell, attempt), asked for when the reader opens one
+    /// (its block in the file is one line). `None` while the host has not answered.
+    pub excerpts: HashMap<(String, u64), Option<String>>,
     /// Code cells the reader collapsed to their header line, by id. View state only.
     pub shut: std::collections::HashSet<String>,
     /// The document as the host has it, taken at the last draw where the buffer was clean and the
@@ -136,11 +145,45 @@ pub enum Delete {
     Runs { cell: String },
 }
 
-/// What the host runs until the buffer is saved: the `gate:` value and each cell's command.
+/// What the host runs until the buffer is saved: the `gate:` value and each cell's command, taken
+/// from the text at `rev`.
 #[derive(Default, Clone)]
 pub struct Saved {
+    pub rev: String,
     pub gate: Option<String>,
     pub bodies: HashMap<String, String>,
+}
+
+/// The buffer parsed once: its text, the text's hash, and the runbook it reads as. `generation`
+/// counts the parses of a tab, so a view built from one knows when it is out of date.
+pub struct Parsed {
+    pub text: String,
+    pub rev: String,
+    pub book: Runbook,
+    pub generation: u64,
+}
+
+impl Parsed {
+    /// The parse of `text`, or `previous` when the text has not changed. `same` says whether the
+    /// buffer still holds `previous.text`, so the caller can compare without a copy.
+    pub fn refresh(
+        previous: Option<&Rc<Parsed>>,
+        same: impl FnOnce(&str) -> bool,
+        text: impl FnOnce() -> String,
+    ) -> Rc<Parsed> {
+        if let Some(p) = previous
+            && same(&p.text)
+        {
+            return p.clone();
+        }
+        let text = text();
+        Rc::new(Parsed {
+            rev: kubiq_runbook::params::short_hash(text.as_bytes()),
+            book: Runbook::parse(&text),
+            generation: previous.map_or(1, |p| p.generation + 1),
+            text,
+        })
+    }
 }
 
 impl Tab {
@@ -166,6 +209,21 @@ pub fn runbooks(cx: &mut App) -> &mut Runbooks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_parse_is_kept_until_the_text_changes() {
+        let text = "# T\n\n```sh {#a}\necho a\n```\n";
+        let first = Parsed::refresh(None, |_| false, || text.to_string());
+        assert_eq!(first.generation, 1);
+        assert_eq!(first.book.cells.len(), 1);
+        // Same text: the same parse, and no copy of the buffer is asked for.
+        let same = Parsed::refresh(Some(&first), |t| t == text, || unreachable!());
+        assert!(Rc::ptr_eq(&first, &same));
+        // A changed text parses again, one generation later.
+        let next = Parsed::refresh(Some(&first), |_| false, || format!("{text}\nmore\n"));
+        assert_eq!(next.generation, 2);
+        assert_ne!(next.rev, first.rev);
+    }
 
     #[test]
     fn the_ring_keeps_the_newest_lines_and_counts_the_rest() {

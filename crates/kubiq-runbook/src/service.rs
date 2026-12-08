@@ -617,10 +617,12 @@ impl Service {
             .evidence
             .attempts()
             .into_iter()
-            .map(|a| {
+            .enumerate()
+            .map(|(i, a)| {
                 let f = a.finished.as_ref();
                 AttemptView {
                     attempt: a.id(),
+                    ordinal: i as u64 + 1,
                     cell: a.started.cell.clone(),
                     run: a.started.run,
                     status: f
@@ -1683,6 +1685,21 @@ impl Service {
                 a.started.cell
             ));
         }
+        if *query == OutputQuery::Excerpt {
+            let f = a
+                .finished
+                .as_ref()
+                .ok_or_else(|| format!("attempt {attempt} is still running"))?;
+            return Ok(OutputSlice {
+                cell: cell.into(),
+                attempt,
+                text: crate::excerpt::raw(&f.excerpt),
+                total_lines: f.lines,
+                total_bytes: f.bytes,
+                truncated: f.truncated,
+                capped: false,
+            });
+        }
         let path = doc.data.join(&a.started.log);
         let mut file = std::fs::File::open(&path).map_err(|_| {
             format!("the log of attempt {attempt} is missing (expired or never written)")
@@ -2576,11 +2593,24 @@ mod tests {
         let log = std::fs::read_to_string(f.doc.data.join(&a.started.log)).unwrap();
         assert!(log.contains("hello") && log.contains("err"), "{log}");
         let doc = f.text();
-        assert!(doc.starts_with("# Ops\n\n```sh {#ok}\necho hello; echo err >&2\n```\n\n```output {cell=ok run=1 attempt=1 exit=0 "), "{doc}");
+        assert!(doc.starts_with("# Ops\n\n```sh {#ok}\necho hello; echo err >&2\n```\n\n```output {cell=ok run=1 attempt=1 ordinal=1 exit=0 "), "{doc}");
         f.run(&["bad"]);
         f.wait();
         assert_eq!(f.state("bad"), StepState::Failed);
         assert!(f.text().contains("exit=3"));
+        // The second run of the document: its ordinal, and its excerpt read back raw.
+        let (snap, _) = f.service.snapshot(&f.doc).unwrap();
+        assert_eq!(snap.latest_run("bad").map(|a| a.ordinal), Some(2));
+        assert_eq!(snap.latest_run("ok").map(|a| a.ordinal), Some(1));
+        let ex = f
+            .service
+            .read_output(&f.doc, a.id(), "ok", &OutputQuery::Excerpt)
+            .unwrap();
+        assert!(
+            ex.text.starts_with("hello\n") || ex.text.starts_with("err\n"),
+            "{}",
+            ex.text
+        );
         // The evidence file is append-only JSON lines.
         let ev = std::fs::read_to_string(f.doc.data.join("evidence.jsonl")).unwrap();
         assert_eq!(ev.lines().count(), 4);
@@ -2660,7 +2690,10 @@ mod tests {
         drop(events);
         let doc = f.text();
         assert!(doc.contains("cell=one") && doc.contains("cell=two"));
-        assert!(doc.contains("… 160 lines"), "{doc}");
+        assert!(
+            doc.contains("… lines 31–170 not shown (140 lines) …"),
+            "{doc}"
+        );
     }
 
     #[test]
@@ -2933,7 +2966,7 @@ mod tests {
         assert!(lints.lints.is_empty());
         let now = f.text();
         assert!(now.starts_with("# Added by the agent"));
-        assert!(now.contains("1 | one") && !now.contains("forged"));
+        assert!(now.contains("\none\n") && !now.contains("forged"));
         let a = f.attempt("a");
         let out = f
             .service

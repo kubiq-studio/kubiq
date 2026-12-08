@@ -181,7 +181,12 @@ pub fn call(
                     pattern: str_arg(args, "pattern")?.to_string(),
                     context: args.get("context").and_then(Value::as_u64).unwrap_or(0),
                 },
-                other => return Err(format!("unknown mode {other}: head, tail, range or grep")),
+                "excerpt" => OutputQuery::Excerpt,
+                other => {
+                    return Err(format!(
+                        "unknown mode {other}: head, tail, range, grep or excerpt"
+                    ));
+                }
             };
             let slice = service.read_output(&doc, attempt, cell, &query)?;
             Ok(serde_json::to_value(slice).unwrap_or(Value::Null))

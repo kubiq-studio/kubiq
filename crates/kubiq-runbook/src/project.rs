@@ -37,7 +37,8 @@ fn outcome_attr(attrs: &mut Attrs, outcome: &Outcome) {
     }
 }
 
-fn attempt_block(a: &Attempt, collapsed: bool) -> String {
+/// `ordinal`: the attempt's place among every run of the document, from 1 (`#7`: the seventh run).
+fn attempt_block(a: &Attempt, ordinal: u64, collapsed: bool) -> String {
     let f = a.finished.as_ref().expect("a finished attempt");
     let s = &a.started;
     let mut attrs = Attrs::default();
@@ -45,6 +46,7 @@ fn attempt_block(a: &Attempt, collapsed: bool) -> String {
     push("cell", s.cell.clone());
     push("run", s.run.to_string());
     push("attempt", s.attempt.to_string());
+    push("ordinal", ordinal.to_string());
     outcome_attr(&mut attrs, &f.outcome);
     let mut push = |k: &str, v: String| attrs.pairs.push((k.into(), v));
     if !collapsed {
@@ -67,14 +69,15 @@ fn attempt_block(a: &Attempt, collapsed: bool) -> String {
     }
     let body = if collapsed {
         format!(
-            "run {} · {} · {} · {}\n",
+            "#{ordinal} · run {} · {} · {} · {}\n",
             s.run,
             f.outcome.label(),
             excerpt::size(f.bytes),
             s.log
         )
     } else {
-        let mut body = f.excerpt.clone();
+        // An excerpt recorded in the older numbered form is written raw.
+        let mut body = excerpt::raw(&f.excerpt);
         if let Outcome::Error { reason } = &f.outcome {
             body.push_str(&format!("[runbook: {reason}]\n"));
         }
@@ -111,11 +114,18 @@ fn generated(evidence: &Evidence) -> HashMap<String, Vec<String>> {
             .iter()
             .filter(|a| a.started.cell == cell && a.finished.is_some())
             .collect();
+        // `attempts` is in record order, so a position is the run's ordinal.
+        let ordinal = |a: &Attempt| {
+            attempts
+                .iter()
+                .position(|b| b.id() == a.id())
+                .map_or(0, |p| p as u64 + 1)
+        };
         if let Some((last, earlier)) = finished.split_last() {
             for a in earlier {
-                blocks.push(attempt_block(a, true));
+                blocks.push(attempt_block(a, ordinal(a), true));
             }
-            blocks.push(attempt_block(last, false));
+            blocks.push(attempt_block(last, ordinal(last), false));
         }
         for v in evidence.verdicts(&cell) {
             let mut attrs = Attrs::default();
@@ -304,17 +314,17 @@ mod tests {
             hash: "h".into(),
         }));
         let once = project(DOC, &ev);
-        assert!(once.starts_with("---\nrunbook: x\n---\n\n# Title\n\nProse.\n\n```sh {#a}\necho hi\n```\n\n```output {cell=a run=1 attempt=1 exit=1 bytes=6 log=logs/a-1.log collapsed}\nrun 1 · exit 1 · 6 B · logs/a-1.log\n```\n"), "{once}");
-        assert!(once.contains("```output {cell=a run=2 attempt=2 exit=0 at=2026-11-16T10:00:01Z by=local-user took=0.4s hash=abc lines=1 bytes=6 log=logs/a-2.log}\n1 | hi\n```\n\nMiddle prose."));
+        assert!(once.starts_with("---\nrunbook: x\n---\n\n# Title\n\nProse.\n\n```sh {#a}\necho hi\n```\n\n```output {cell=a run=1 attempt=1 ordinal=1 exit=1 bytes=6 log=logs/a-1.log collapsed}\n#1 · run 1 · exit 1 · 6 B · logs/a-1.log\n```\n"), "{once}");
+        assert!(once.contains("```output {cell=a run=2 attempt=2 ordinal=2 exit=0 at=2026-11-16T10:00:01Z by=local-user took=0.4s hash=abc lines=1 bytes=6 log=logs/a-2.log}\nhi\n```\n\nMiddle prose."));
         assert!(once.contains("```output {cell=a-ok verdict=pass of=2 at=t by=local-user}\ndashboard clean\n```\n\nEnd.\n"));
         // Idempotent.
         assert_eq!(project(&once, &ev), once);
         // An agent's edit that mangled an output block is put back; its prose edit is kept.
         let mangled = once
-            .replace("1 | hi", "1 | forged")
+            .replace("a-2.log}\nhi\n", "a-2.log}\nforged\n")
             .replace("Middle prose.", "Middle prose, edited.");
         let again = project(&mangled, &ev);
-        assert!(again.contains("1 | hi"));
+        assert!(again.contains("a-2.log}\nhi\n"));
         assert!(!again.contains("forged"));
         assert!(again.contains("Middle prose, edited."));
         // No evidence, no change.
