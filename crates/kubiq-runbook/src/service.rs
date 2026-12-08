@@ -3519,6 +3519,30 @@ mod tests {
         assert!(r.refused[0].1.contains("changed"), "{r:?}");
     }
 
+    #[test]
+    fn a_prelude_added_mid_document_reaches_the_cells_below_on_the_next_read() {
+        use crate::edit::{Anchor, Target, apply, new_cell_id};
+        let text = "# T\n\n```sh {#a}\necho a\n```\n\n```sh {#b}\necho b\n```\n";
+        let f = fixture("prelude-added", text, Limits::default(), vec![]);
+        let before = f.service.open(&f.doc).unwrap();
+        assert!(before.commands["b"].prelude.is_empty());
+        // The editor's ⋮ "add code cell after" on `a`, then its header edited into a prelude.
+        let book = Runbook::parse(text);
+        let after = Anchor::new(text, book.cell("a").unwrap().block);
+        let target = Target::NewCode {
+            after,
+            lang: "sh".into(),
+        };
+        let added = apply(text, &target, "set -e\n").unwrap().unwrap();
+        let id = new_cell_id(&book);
+        let added = added.replace(&format!("{{#{id}}}"), &format!("{{#{id} prelude}}"));
+        std::fs::write(f.doc.abs(), &added).unwrap();
+        let after = f.service.open(&f.doc).unwrap();
+        assert_eq!(after.commands["b"].prelude, [id.clone()], "{added}");
+        assert_ne!(after.commands["b"].hash, before.commands["b"].hash);
+        assert!(after.commands["b"].display.starts_with("set -e\n"));
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn the_command_is_never_on_the_argv_and_its_script_file_is_removed() {

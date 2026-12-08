@@ -225,11 +225,7 @@ fn render(ctx: &ViewerCtx<'_>, window: &mut Window, cx: &mut Context<AppState>) 
         let saved = Saved {
             rev: rev.clone(),
             gate: book.front.gate.clone(),
-            bodies: book
-                .cells
-                .iter()
-                .map(|c| (c.id.clone(), c.body.clone()))
-                .collect(),
+            scripts: parsed.scripts.clone(),
         };
         with_tab(cx, &key, |t| t.saved = Some(saved));
     }

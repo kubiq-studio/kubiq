@@ -405,7 +405,10 @@ document says only what a runbook does. The agent-facing format reference is the
   block writes nothing. The field keeps its text apart from the buffer until it saves, so a live
   reload does not clobber it: the save finds the block again by its text, and refuses with a note
   when that block changed. A write keeps the file's line endings (CRLF stays CRLF). A command
-  edited but not saved shows the buffer's text with a *not saved* mark. Nothing runs while a
+  edited but not saved shows the buffer's text with a *not saved* mark. The mark compares the
+  cell's whole script (`graph::script`), so a prelude added, edited or removed above a cell in
+  the buffer marks that cell too, and its *after* names the buffer's preludes
+  (`state::runbook::Saved::differs`). Nothing runs while a
   field is open, the tab is dirty, or the host has not read the saved file yet: the run controls
   are off, and `AppState::runbook_run` refuses with a note for any button or key. A provider's
   `locked` hides the editing controls.

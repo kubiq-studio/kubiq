@@ -287,21 +287,34 @@ pub enum Delete {
     Runs { cell: String },
 }
 
-/// What the host runs until the buffer is saved: the `gate:` value and each cell's command, taken
+/// What the host runs until the buffer is saved: the `gate:` value and each cell's script, taken
 /// from the text at `rev`.
 #[derive(Default, Clone)]
 pub struct Saved {
     pub rev: String,
     pub gate: Option<String>,
-    pub bodies: HashMap<String, String>,
+    pub scripts: HashMap<String, String>,
 }
 
-/// The buffer parsed once: its text, the text's hash, and the runbook it reads as. `generation`
-/// counts the parses of a tab, so a view built from one knows when it is out of date.
+impl Saved {
+    /// Whether the buffer's script for `cell` is not the saved one. The script holds the preludes
+    /// above the cell, so a prelude added, edited or removed above it counts, not only its body.
+    pub fn differs(&self, parsed: &Parsed, cell: &str) -> bool {
+        self.scripts.get(cell) != parsed.scripts.get(cell)
+    }
+}
+
+/// The buffer parsed once: its text, the text's hash, the runbook it reads as, and each cell's
+/// preludes and raw script (`graph::script`). `generation` counts the parses of a tab, so a view
+/// built from one knows when it is out of date.
 pub struct Parsed {
     pub text: String,
     pub rev: String,
     pub book: Runbook,
+    /// The preludes each cell runs after, in the buffer.
+    pub preludes: HashMap<String, Vec<String>>,
+    /// Each cell's raw script in the buffer: its preludes' bodies, then its own.
+    pub scripts: HashMap<String, String>,
     pub generation: u64,
 }
 
@@ -319,9 +332,24 @@ impl Parsed {
             return p.clone();
         }
         let text = text();
+        let book = Runbook::parse(&text);
+        let commands = kubiq_runbook::graph::commands(
+            &book,
+            &kubiq_runbook::params::Bindings::defaults(&book),
+        );
+        let scripts = commands
+            .values()
+            .map(|c| (c.cell.clone(), kubiq_runbook::graph::script(&book, c)))
+            .collect();
+        let preludes = commands
+            .into_iter()
+            .map(|(id, c)| (id, c.prelude))
+            .collect();
         Rc::new(Parsed {
             rev: kubiq_runbook::params::short_hash(text.as_bytes()),
-            book: Runbook::parse(&text),
+            book,
+            preludes,
+            scripts,
             generation: previous.map_or(1, |p| p.generation + 1),
             text,
         })
@@ -365,6 +393,30 @@ mod tests {
         let next = Parsed::refresh(Some(&first), |_| false, || format!("{text}\nmore\n"));
         assert_eq!(next.generation, 2);
         assert_ne!(next.rev, first.rev);
+    }
+
+    #[test]
+    fn a_prelude_added_above_a_cell_makes_it_not_saved() {
+        let text = "# T\n\n```sh {#a}\necho a\n```\n\n```sh {#b}\necho b\n```\n";
+        let first = Parsed::refresh(None, |_| false, || text.to_string());
+        let saved = Saved {
+            scripts: first.scripts.clone(),
+            ..Saved::default()
+        };
+        assert!(first.preludes["b"].is_empty());
+        // A prelude between `a` and `b`, in the buffer only: `b`'s own body is the same.
+        let edited = text.replace(
+            "\n\n```sh {#b}",
+            "\n\n```sh {#p prelude}\nset -e\n```\n\n```sh {#b}",
+        );
+        let next = Parsed::refresh(Some(&first), |_| false, || edited);
+        assert_eq!(
+            next.book.cell("b").unwrap().body,
+            first.book.cell("b").unwrap().body
+        );
+        assert_eq!(next.preludes["b"], ["p"]);
+        assert!(saved.differs(&next, "b"));
+        assert!(!saved.differs(&next, "a"));
     }
 
     #[test]

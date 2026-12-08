@@ -5,13 +5,14 @@ use super::*;
 use gpui::Focusable as _;
 
 /// Whether the buffer's command is not the one the host runs: the tab is not saved and the cell's
-/// body differs from the saved one.
+/// script differs from the saved one — its body, or a prelude above it added, edited or removed.
 pub(super) fn not_saved(tab: &Tab, cell: &kubiq_runbook::model::Cell, unsaved: bool) -> bool {
     unsaved
         && tab
             .saved
             .as_ref()
-            .is_some_and(|s| s.bodies.get(&cell.id) != Some(&cell.body))
+            .zip(tab.parsed.as_ref())
+            .is_some_and(|(s, p)| s.differs(p, &cell.id))
 }
 
 /// The command a cell's row shows: what will run, secrets masked. An edit not yet saved shows the
@@ -52,6 +53,18 @@ pub(super) fn cell_row(
     let shut = tab.shut.contains(&cell.id);
     let not_saved = not_saved(tab, cell, unsaved);
     let snap = tab.snapshot.clone();
+    // The preludes the row names: the buffer's when the cell is not saved, else the host's.
+    let preludes: Vec<String> = if not_saved {
+        tab.parsed
+            .as_ref()
+            .and_then(|p| p.preludes.get(&cell.id).cloned())
+            .unwrap_or_default()
+    } else {
+        snap.as_ref()
+            .and_then(|s| s.commands.get(&cell.id))
+            .map(|c| c.prelude.clone())
+            .unwrap_or_default()
+    };
     let selected = tab.selected.as_deref() == Some(cell.id.as_str());
     // The live tail is copied only for a cell that draws it: running and not collapsed.
     let draws_tail = !shut
@@ -205,13 +218,13 @@ pub(super) fn cell_row(
             );
         }
     }
-    if let Some(c) = command.as_ref().filter(|c| !c.prelude.is_empty()) {
+    if !preludes.is_empty() {
         let mut after = div()
             .flex()
             .gap_1()
             .text_color(theme::text_muted())
             .child("after");
-        for p in &c.prelude {
+        for p in &preludes {
             after = after.child(jump_label(
                 key,
                 eid2("rb-after", &key.1, format!("{id}-{p}")),
