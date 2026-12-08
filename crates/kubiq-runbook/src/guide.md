@@ -17,8 +17,21 @@ params:
   env: { required: true, choices: [staging, prod] }
   db_host: { default: "db.{{env}}.internal" }
   admin: { secret_ref: "vault:kv/db/{{env}}/admin" }
+env: { REGION: "eu-west-1" }     # variables in every cell's environment
+secrets: [DB_PASSWORD]           # names only; the host keeps the values
+connections: [prod-db, build]    # names a cell can give as target=
 ---
 ```
+
+- `env`: variables set in every cell. The values are in the file: never put a secret here.
+- `secrets`: variables whose values the host keeps outside the file. A person sets them in the
+  runbook settings. A run gets them and masks them in the output. You never see a value. A
+  secret with no value on the host refuses the run. A change to `env` or `secrets` makes every
+  cell stale.
+- `connections`: names a cell can give as `target=<name>`. A person binds each name to an SSH
+  connection of the host in the runbook settings.
+- An `env` or `secrets` name is a variable name, not `RUNBOOK_ENV`, in one of the two only. A
+  connection name is not `local`. A bad name is an error, and no cell runs.
 
 - `params`: each parameter has `required`, `choices`, `default` and `secret_ref`, all optional.
   `secret_ref` names a secret. It never holds one. An edition's provider binds parameters. With
@@ -51,7 +64,9 @@ language comes first, the group in `{}` after it.
 | `retry=10x15s` | Up to 10 tries, 15 s apart, until it passes. |
 | `expect="regex"` | For a check: it passes when its output matches, not by exit code. |
 | `shell=bash` | The interpreter. It overrides the fence language. |
+| `target=name` | Run on a connection from `connections` (see Where it runs). |
 | `target=ssh:alias` | Run over ssh (see Where it runs). |
+| `target=local` | Run on the host, also when the front matter's `target:` says another place. |
 | `interactive` | Not supported yet: an error. |
 
 ## Kinds
@@ -92,15 +107,17 @@ A prelude cell carries the shell state that a fresh process loses: `set -e`, ali
 `cd`, a sourced file.
 
 - It never runs on its own. A request, a skip or an override of it is refused.
-- When a cell runs, the body of every prelude of the same family goes before the cell's body, in
-  document order, in one process.
+- A prelude applies from its position down. When a cell runs, the body of every prelude above it
+  of the same family and the same target goes before the cell's body, in document order, in one
+  process. A prelude's target is its `target=`, else the front matter's `target:`, else local:
+  a `target=prod-db` prelude goes only into cells that run on `prod-db`.
 - Families: `sh`, `bash`, `zsh`, `dash`, `ksh` are one POSIX family. A `bash` prelude also goes
   into an `sh` cell, so use only what every shell of the family accepts. PowerShell is one family.
   `cmd` is one family.
 - Any other interpreter (`shell=python3`, `node`, `fish`) takes no prelude. A prelude in one is a
   warning. A prelude that no cell runs is a warning.
 - An edit to a prelude makes every cell that runs it stale.
-- `needs=`, `confirm=`, `target=`, `timeout=`, `retry=` and `expect=` on a prelude are ignored.
+- `needs=`, `confirm=`, `timeout=`, `retry=` and `expect=` on a prelude are ignored.
 
 ## Values between cells
 
@@ -117,6 +134,13 @@ A prelude cell carries the shell state that a fresh process loses: `set -e`, ali
 - `target=ssh:alias` runs the cell over the host's own ssh config (`BatchMode`, a key, no
   prompt). `target=ssh:alias@windows` chooses the interpreter for Windows. `user@host` and
   `drone:<id>` are errors.
+- `target=name` runs the cell on the connection `name` from the front matter's `connections`.
+  The far side is Linux or another Unix. A name that is not in `connections` is an error. A
+  connection that has no binding on this host is an error on each cell that uses it.
+- On a Unix far side, a POSIX shell cell (`sh`, `bash` and the others) gets `env`, the
+  `$RUNBOOK_ENV` values and the secrets. There `$RUNBOOK_ENV` is `/dev/null`: a value that a
+  remote cell writes to it is not carried back to later cells. A PowerShell or `cmd` cell on a
+  far side, and every cell on a Windows ssh target, gets none of these variables.
 
 ## Outputs
 

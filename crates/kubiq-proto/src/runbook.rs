@@ -13,6 +13,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::ids::SshProfileId;
+use crate::messages::Secret;
+
 pub use kubiq_runbook::graph::{CheckState, CheckView, Command, StepState, StepView};
 pub use kubiq_runbook::lint::{Lint, Lints, Severity};
 pub use kubiq_runbook::view::{
@@ -83,6 +86,24 @@ pub enum RunbookRequest {
         action: String,
         fields: BTreeMap<String, String>,
     },
+    /// Read this machine's settings of the runbook: which SSH profile each connection is bound
+    /// to, and which secrets have a value. Answered with [`RunbookEvent::Settings`].
+    ReadSettings,
+    /// Bind a connection named in the front matter to an SSH profile, or unbind it (`None`). The
+    /// binding is this machine's, kept beside the evidence and never in the document. The host then
+    /// sends [`RunbookEvent::Settings`] to every window and re-reads the document, so its lints
+    /// follow.
+    SetConnection {
+        name: String,
+        profile: Option<SshProfileId>,
+    },
+    /// File a secret's value in the platform keychain, or forget it (`None`). The value never
+    /// comes back over the bus. The host then sends [`RunbookEvent::Settings`] to every window and
+    /// re-reads the document.
+    SetSecret {
+        name: String,
+        value: Option<Secret>,
+    },
 }
 
 /// What the host says about one runbook.
@@ -123,4 +144,18 @@ pub enum RunbookEvent {
     },
     /// A request was refused: the sentence to show. To the asker.
     Refused { reason: String },
+    /// This machine's settings of the runbook. To the asker of [`RunbookRequest::ReadSettings`],
+    /// and to every window after a change.
+    Settings(RunbookSettings),
+}
+
+/// A runbook's settings on this machine. Names only: a secret's value never leaves the host.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunbookSettings {
+    /// The SSH profile each bound connection uses, by connection name.
+    pub connections: BTreeMap<String, SshProfileId>,
+    /// The secrets that have a value filed, by name.
+    pub secrets: Vec<String>,
+    /// Why the settings could not be read or written, if they could not.
+    pub error: Option<String>,
 }

@@ -164,6 +164,9 @@ pub(super) fn refresh(
             let mut shut: Vec<&String> = t.shut.iter().collect();
             shut.sort();
             shut.hash(&mut h);
+            let mut code: Vec<&String> = t.code_shut.iter().collect();
+            code.sort();
+            code.hash(&mut h);
             let mut runs: Vec<(&String, &bool)> = t.runs_open.iter().collect();
             runs.sort();
             runs.hash(&mut h);
@@ -262,7 +265,11 @@ fn search(
                 let not_saved = tab.is_some_and(|t| not_saved(t, cell, unsaved));
                 let snap = tab.and_then(|t| t.snapshot.as_deref());
                 let shown = shown_command(cell, snap, not_saved);
-                plain(row, Spot::Command(cell.block), &shown, &mut hits);
+                // A collapsed code block shows only its first lines: no hit in it.
+                let code_shut = tab.is_some_and(|t| t.code_shut.contains(&cell.id));
+                if !(code_shut && first_lines(&shown).is_some()) {
+                    plain(row, Spot::Command(cell.block), &shown, &mut hits);
+                }
                 for &i in runs {
                     run(row, i, &mut hits, &mut plain);
                 }

@@ -1143,23 +1143,27 @@ impl Coordinator {
         // dial time.
         let settings = Arc::new(settings);
         let ssh_settings = settings.clone();
-        let db = crate::db::Db::new(
-            root.path.clone(),
-            Arc::new(move |id| {
-                ssh_settings
-                    .host()
-                    .ssh_profiles
-                    .into_iter()
-                    .find(|profile| profile.id == id)
-            }),
-        );
+        let ssh_profile: crate::runbook::Profiles = Arc::new(move |id| {
+            ssh_settings
+                .host()
+                .ssh_profiles
+                .into_iter()
+                .find(|profile| profile.id == id)
+        });
+        let db = crate::db::Db::new(root.path.clone(), ssh_profile.clone());
         // The runbooks, built before the listener so `kubiq-runbook` reaches the same worker a
-        // window does.
+        // window does. A connection is an SSH profile of these settings, read at run time; a
+        // secret's value is in the keychain, through the connector family's store.
         let runbooks = crate::runbook::Runbooks::start(
             root.path.clone(),
             host.mailbox(To::Everyone),
             Some(host.voice()),
             runbook_providers,
+            Some(Arc::new(crate::runbook::HostResolver::new(
+                ssh_profile,
+                Arc::new(crate::connectors::store::Store::open(&root.path)),
+                root.path.clone(),
+            ))),
         );
         let notebooks = crate::notebook::Notebooks::start(
             root.path.clone(),

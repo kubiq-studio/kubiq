@@ -2,13 +2,21 @@
 //! the host says about one, and the run gate's human half — every Run here is a person's click
 //! (or key) on the command they were shown.
 
-use gpui::Context;
-use kubiq_proto::messages::Message;
+use std::collections::BTreeMap;
+
+use gpui::{AppContext as _, Context, Entity, Window};
+use gpui_component::input::{EditorState, InputState};
+use kubiq_proto::messages::{Message, Secret};
 use kubiq_proto::runbook::{Approval, OutputQuery, RunOptions, RunbookEvent, RunbookRequest};
+use kubiq_runbook::edit;
+use kubiq_runbook::model::Front;
 
 use super::AppState;
 use crate::state::editor::ViewerKind;
-use crate::state::runbook::{Confirm, Key, runbooks};
+use crate::state::runbook::{
+    ConnRow, Confirm, EnvRow, Key, SecretRow, SettingsForm, runbooks, secret_field,
+    settings_problem,
+};
 
 impl AppState {
     /// Whether the drone serving this runbook's project is too old to run runbooks (it does not
@@ -247,6 +255,163 @@ impl AppState {
         cx.notify();
     }
 
+    /// Open the settings dialog with the buffer's `env:`, `secrets:` and `connections:`, and ask
+    /// the host what it keeps for them (`Settings`). Secret value fields start empty.
+    pub fn runbook_open_settings(
+        &mut self,
+        key: &Key,
+        front: &Front,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let field = |text: &str, hint: &str, window: &mut Window, cx: &mut Context<Self>| {
+            let (text, hint) = (text.to_string(), hint.to_string());
+            cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(hint)
+                    .default_value(text)
+            })
+        };
+        let filed = runbooks(cx)
+            .tabs
+            .get(key)
+            .and_then(|t| t.filed.clone())
+            .unwrap_or_default();
+        let env = front
+            .env
+            .iter()
+            .map(|(k, v)| EnvRow {
+                key: field(k, "NAME", window, cx),
+                value: field(v, "value", window, cx),
+            })
+            .collect();
+        let secrets = front
+            .secrets
+            .iter()
+            .map(|name| SecretRow {
+                name: field(name, "NAME", window, cx),
+                value: secret_field(window, cx),
+                forget: false,
+            })
+            .collect();
+        let connections = front
+            .connections
+            .iter()
+            .map(|name| ConnRow {
+                name: field(name, "name", window, cx),
+                profile: filed.connections.get(name).copied(),
+                touched: false,
+            })
+            .collect();
+        let search = field("", "Filter", window, cx);
+        if let Some(tab) = runbooks(cx).tabs.get_mut(key) {
+            tab.settings = Some(SettingsForm {
+                env,
+                secrets,
+                connections,
+                open: None,
+                search,
+                error: None,
+            });
+        }
+        self.runbook_send(key, RunbookRequest::ReadSettings);
+        cx.notify();
+    }
+
+    /// Save the settings dialog. The names and the environment go into the buffer's frontmatter
+    /// (they apply when the tab is saved). A typed secret value, a forgotten one and each changed
+    /// connection binding go to the host at once. Nothing is written when a name is not valid.
+    pub fn runbook_save_settings(
+        &mut self,
+        key: &Key,
+        buffer: &Entity<EditorState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = runbooks(cx).tabs.get(key) else {
+            return;
+        };
+        let Some(form) = tab.settings.as_ref() else {
+            return;
+        };
+        let filed = tab.filed.clone().unwrap_or_default();
+        let (env_rows, secret_rows, conn_rows) = (
+            form.env.clone(),
+            form.secrets.clone(),
+            form.connections.clone(),
+        );
+        let read = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
+        let mut env = BTreeMap::new();
+        let mut env_names = Vec::new();
+        for row in &env_rows {
+            let name = read(&row.key);
+            if !name.is_empty() {
+                env_names.push(name.clone());
+                env.insert(name, row.value.read(cx).value().to_string());
+            }
+        }
+        let mut secrets = Vec::new();
+        let mut secret_values = Vec::new();
+        for row in &secret_rows {
+            let name = read(&row.name);
+            if name.is_empty() {
+                continue;
+            }
+            let value = row.value.read(cx).value().to_string();
+            if !value.is_empty() {
+                secret_values.push((name.clone(), Some(Secret::new(value))));
+            } else if row.forget {
+                secret_values.push((name.clone(), None));
+            }
+            secrets.push(name);
+        }
+        let mut connections = Vec::new();
+        let mut bindings = Vec::new();
+        for row in &conn_rows {
+            let name = read(&row.name);
+            if name.is_empty() {
+                continue;
+            }
+            if filed.connections.get(&name).copied() != row.profile {
+                bindings.push((name.clone(), row.profile));
+            }
+            connections.push(name);
+        }
+        if let Some(problem) = settings_problem(&env_names, &secrets, &connections) {
+            if let Some(form) = runbooks(cx).tabs.get_mut(key).and_then(|t| t.settings.as_mut()) {
+                form.error = Some(problem);
+            }
+            cx.notify();
+            return;
+        }
+        // A name taken out of the list takes what the host keeps for it.
+        for name in &filed.secrets {
+            if !secrets.contains(name) {
+                secret_values.push((name.clone(), None));
+            }
+        }
+        for name in filed.connections.keys() {
+            if !connections.contains(name) {
+                bindings.push((name.clone(), None));
+            }
+        }
+        let text = buffer.read(cx).value().to_string();
+        let new = edit::set_front_settings(&text, &env, &secrets, &connections);
+        if new != text {
+            buffer.update(cx, |s, cx| s.replace_all(new, window, cx));
+        }
+        for (name, value) in secret_values {
+            self.runbook_send(key, RunbookRequest::SetSecret { name, value });
+        }
+        for (name, profile) in bindings {
+            self.runbook_send(key, RunbookRequest::SetConnection { name, profile });
+        }
+        if let Some(tab) = runbooks(cx).tabs.get_mut(key) {
+            tab.settings = None;
+        }
+        cx.notify();
+    }
+
     /// The window was told something about a runbook. Answers with the message when it is not
     /// this family's.
     pub(super) fn receive_runbook(
@@ -265,6 +430,7 @@ impl AppState {
         let key = (project_id, rel);
         let mut open = None;
         let mut zoom = None;
+        let mut refiled = false;
         {
             let Some(tab) = runbooks(cx).tabs.get_mut(&key) else {
                 return None;
@@ -361,12 +527,19 @@ impl AppState {
                     (None, Some(error)) => tab.notice = Some((error, true)),
                     _ => {}
                 },
+                RunbookEvent::Settings(settings) => {
+                    tab.filed = Some(settings);
+                    refiled = true;
+                }
                 RunbookEvent::Refused { reason } => {
                     // A refused request may be an excerpt read: no box waits on it for ever.
                     tab.excerpts.retain(|_, text| text.is_some());
                     tab.notice = Some((reason, true));
                 }
             }
+        }
+        if refiled {
+            take_bindings(&key, cx);
         }
         if let Some((title, facts, text)) = zoom {
             crate::ui::cells::zoom::open_text(cx, title, facts, text, None);
@@ -380,5 +553,36 @@ impl AppState {
         }
         cx.notify();
         None
+    }
+}
+
+/// The host's bindings into the open settings dialog, for the rows the person did not change.
+fn take_bindings(key: &Key, cx: &mut Context<AppState>) {
+    let Some(tab) = runbooks(cx).tabs.get(key) else {
+        return;
+    };
+    let (Some(form), Some(filed)) = (tab.settings.as_ref(), tab.filed.clone()) else {
+        return;
+    };
+    let rows: Vec<(usize, Entity<InputState>)> = form
+        .connections
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| !r.touched)
+        .map(|(n, r)| (n, r.name.clone()))
+        .collect();
+    let picks: Vec<(usize, Option<kubiq_proto::ids::SshProfileId>)> = rows
+        .into_iter()
+        .map(|(n, name)| {
+            let name = name.read(cx).value().trim().to_string();
+            (n, filed.connections.get(&name).copied())
+        })
+        .collect();
+    if let Some(form) = runbooks(cx).tabs.get_mut(key).and_then(|t| t.settings.as_mut()) {
+        for (n, profile) in picks {
+            if let Some(row) = form.connections.get_mut(n) {
+                row.profile = profile;
+            }
+        }
     }
 }

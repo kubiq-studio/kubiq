@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: Named authenticated identities at GitHub, GitLab, Gitea, Azure DevOps, Atlassian and Google Workspace — cloud or self-hosted, several per provider — created by completing a flow, with the token in the OS keychain and an untrusted certificate resolved by pinning one confirmed fingerprint to the instance.
 read_when: you are changing how Kubiq authenticates against an external service, where those tokens live, or how a browser-based login reaches the application
-updated: 2026-12-06
+updated: 2026-12-08
 verified: 2026-10-27
 code_anchors: [crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-host/src/connectors/mod.rs, crates/kubiq-host/src/connectors/flow.rs, crates/kubiq-host/src/connectors/tls.rs, crates/kubiq-host/src/connectors/providers.rs, crates/kubiq-host/src/connectors/store.rs, crates/kubiq-host/src/connectors/refresh.rs, crates/kubiq-host/src/connectors/app.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-host/src/settings.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/app/settings.rs]
 depends_on: [tech-transport, tech-agent-manager, feat-workbench]
@@ -203,6 +203,9 @@ It reads `expires_in` as a number or as a string. `Connectors::delete` holds the
 `Store::unsaved`.
 The MCP grants hold the same gate, keyed by resource, and `connectors/store.rs` files them under
 `mcp:grant` (`grant_key`). The MCP side of that is in `crates/kubiq-host/src/mcp/auth.rs`.
+A runbook's secret values are filed under `runbook` (`runbook_key`), one item per document, a JSON
+object of name to value. What they are for is in
+[`workbench-runbooks.md`](./workbench-runbooks.md).
 
 `connectors/app.rs` decides which application a flow authenticates as, over four sources in order of
 how specific they are: the connection's own client id, the registration the connection or the flow

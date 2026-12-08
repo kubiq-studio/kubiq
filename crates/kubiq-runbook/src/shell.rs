@@ -195,9 +195,24 @@ pub fn env_reference(program: &str) -> &'static str {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     Local,
-    Ssh { alias: String, os: Os },
+    Ssh {
+        alias: String,
+        os: Os,
+    },
     Drone(String),
+    /// A bare name from the document's `connections:`. The host binds it to one of its SSH
+    /// profiles. The far shell is always Unix.
+    Connection(String),
     Unknown(String),
+}
+
+/// A connection name: ASCII letters, digits, `-`, `_` and `.`, not starting with `-` or `.`.
+pub fn is_connection_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(['-', '.'])
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
 impl Target {
@@ -216,12 +231,7 @@ impl Target {
                 Some(_) => ("", None),
                 None => (rest, Some(Os::Unix)),
             };
-            let plain = !alias.is_empty()
-                && !alias.starts_with(['-', '.'])
-                && alias
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
-            if let (true, Some(os)) = (plain, os) {
+            if let (true, Some(os)) = (is_connection_name(alias), os) {
                 return Target::Ssh {
                     alias: alias.to_string(),
                     os,
@@ -231,6 +241,9 @@ impl Target {
         if let Some(id) = text.strip_prefix("drone:") {
             return Target::Drone(id.to_string());
         }
+        if is_connection_name(text) {
+            return Target::Connection(text.to_string());
+        }
         Target::Unknown(text.to_string())
     }
 
@@ -238,6 +251,7 @@ impl Target {
     pub fn os(&self) -> Os {
         match self {
             Target::Ssh { os, .. } => *os,
+            Target::Connection(_) => Os::Unix,
             _ => Os::current(),
         }
     }
@@ -248,6 +262,54 @@ impl Target {
 /// stdin, so nothing of it is ever a command-line argument on either machine. `-T` (no terminal)
 /// and `BatchMode` (no password prompt: it fails instead of hanging).
 pub fn over_ssh(alias: &str, os: Os, program: &str, script: &str) -> Invocation {
+    let mut args: Vec<String> = ["-T", "-o", "BatchMode=yes", "--", alias]
+        .iter()
+        .map(|a| a.to_string())
+        .collect();
+    args.push(remote_command(os, program));
+    Invocation {
+        program: "ssh".into(),
+        args,
+        stdin: Some(remote_stdin(program, script)),
+    }
+}
+
+/// `invocation` run through a host connection: `-T`, then the route's arguments (the ssh options
+/// and the destination, last), then the remote command. The far shell is Unix. No `BatchMode`: the
+/// route may carry an askpass helper that answers a password prompt.
+pub fn over_route(route: &[String], program: &str, script: &str) -> Invocation {
+    let mut args = vec!["-T".to_string()];
+    args.extend(route.iter().cloned());
+    args.push(remote_command(Os::Unix, program));
+    Invocation {
+        program: "ssh".into(),
+        args,
+        stdin: Some(remote_stdin(program, script)),
+    }
+}
+
+/// The lines a POSIX shell on the far side runs before the script: each variable exported, values
+/// single-quoted, then `RUNBOOK_ENV` pointed at `/dev/null` (the remote side has no env file; a
+/// write to it is not carried back). A name that is not a variable name is left out. Exec form
+/// only: this text holds secret values, so it never goes to a display, a hash or a log.
+pub fn export_header(vars: &[(String, String)]) -> String {
+    let mut out = String::new();
+    for (name, value) in vars {
+        if !crate::lint::is_env_name(name) || name == "RUNBOOK_ENV" {
+            continue;
+        }
+        out.push_str(&format!(
+            "export {name}='{}'\n",
+            value.replace('\'', "'\\''")
+        ));
+    }
+    out.push_str("export RUNBOOK_ENV=/dev/null\n");
+    out
+}
+
+/// The interpreter and its arguments as one remote command line, each argument quoted for the far
+/// shell. The script is not in it: it travels on stdin ([`remote_stdin`]).
+fn remote_command(os: Os, program: &str) -> String {
     let remote: Vec<String> = match family(program) {
         Family::Posix => vec![program.into(), "-s".into()],
         Family::PowerShell => ["-NoProfile", "-NonInteractive", "-Command", "-"]
@@ -275,29 +337,22 @@ pub fn over_ssh(alias: &str, os: Os, program: &str, script: &str) -> Invocation 
             Os::Windows => a.to_string(),
         }
     };
-    let mut args: Vec<String> = ["-T", "-o", "BatchMode=yes", "--", alias]
+    remote
         .iter()
-        .map(|a| a.to_string())
-        .collect();
-    args.push(
-        remote
-            .iter()
-            .map(|a| quote(a))
-            .collect::<Vec<_>>()
-            .join(" "),
-    );
-    let stdin = match family(program) {
+        .map(|a| quote(a))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// What the far interpreter reads on stdin: the script, in the form its family needs.
+fn remote_stdin(program: &str, script: &str) -> String {
+    match family(program) {
         Family::Posix => format!("{}\n", script.trim_end()),
         Family::PowerShell => powershell_body(script),
         Family::Cmd => format!(
             "chcp 65001>nul\r\n{}\r\nexit %ERRORLEVEL%\r\n",
             normalise(script).trim_end().replace('\n', "\r\n")
         ),
-    };
-    Invocation {
-        program: "ssh".into(),
-        args,
-        stdin: Some(stdin),
     }
 }
 
@@ -394,6 +449,46 @@ mod tests {
             cmd.stdin.as_deref(),
             Some("chcp 65001>nul\r\necho one\r\necho two\r\nexit %ERRORLEVEL%\r\n")
         );
+    }
+
+    #[test]
+    fn a_bare_name_is_a_unix_connection_and_its_route_comes_first() {
+        assert_eq!(
+            Target::parse(Some("prod-db")),
+            Target::Connection("prod-db".into())
+        );
+        assert_eq!(Target::parse(Some("prod-db")).os(), Os::Unix);
+        assert_eq!(Target::parse(Some("local")), Target::Local);
+        for bad in ["-x", ".x", "a b", "a;b", "a/b"] {
+            assert_eq!(
+                Target::parse(Some(bad)),
+                Target::Unknown(bad.into()),
+                "{bad}"
+            );
+        }
+        let route = ["-o".to_string(), "Port=2222".into(), "deploy@db".into()];
+        let how = over_route(&route, "bash", "echo hi\n");
+        assert_eq!(
+            how.args,
+            ["-T", "-o", "Port=2222", "deploy@db", "'bash' '-s'"]
+        );
+        assert_eq!(how.stdin.as_deref(), Some("echo hi\n"));
+    }
+
+    #[test]
+    fn the_export_header_quotes_every_value_and_drops_bad_names() {
+        let vars = vec![
+            ("A".to_string(), "it's $HOME `x`".to_string()),
+            ("B_2".into(), String::new()),
+            ("bad name".into(), "x".into()),
+            ("RUNBOOK_ENV".into(), "/tmp/env".into()),
+            ("1X".into(), "x".into()),
+        ];
+        assert_eq!(
+            export_header(&vars),
+            "export A='it'\\''s $HOME `x`'\nexport B_2=''\nexport RUNBOOK_ENV=/dev/null\n"
+        );
+        assert_eq!(export_header(&[]), "export RUNBOOK_ENV=/dev/null\n");
     }
 
     #[test]

@@ -612,7 +612,8 @@ crates/kubiq/src/
 │   │   ├── runs.rs
 │   │   ├── find.rs
 │   │   ├── minimap.rs
-│   │   └── navigator.rs
+│   │   ├── navigator.rs
+│   │   └── settings.rs
 │   ├── workspace.rs
 │   ├── code_nav.rs
 │   └── references.rs
@@ -1521,6 +1522,7 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq/src/ui/mdview/structure.rs` |
 | `crates/kubiq/src/ui/mdview/sync.rs` |
 | `crates/kubiq/src/ui/references.rs` |
+| `crates/kubiq/src/ui/runbook/settings.rs` |
 | `crates/kubiq/src/ui/sink/messages.rs` |
 | `crates/kubiq/src/ui/themes.rs` |
 | `crates/kubiq/src/ui/viewer/zoom_modal.rs` |

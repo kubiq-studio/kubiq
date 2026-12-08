@@ -40,6 +40,7 @@ mod minimap;
 mod navigator;
 mod prose;
 mod runs;
+mod settings;
 
 use actions::*;
 use body::*;
@@ -52,6 +53,7 @@ use minimap::Mini;
 use navigator::Nav;
 use prose::*;
 use runs::*;
+use settings::*;
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -123,6 +125,13 @@ fn tab_shut(key: &Key, cell: &str, cx: &mut gpui::App) -> bool {
         .tabs
         .get(key)
         .is_some_and(|t| t.shut.contains(cell))
+}
+
+fn tab_code_shut(key: &Key, cell: &str, cx: &mut gpui::App) -> bool {
+    runbooks(cx)
+        .tabs
+        .get(key)
+        .is_some_and(|t| t.code_shut.contains(cell))
 }
 
 fn with_tab<R>(cx: &mut gpui::App, key: &Key, f: impl FnOnce(&mut Tab) -> R) -> Option<R> {
@@ -279,7 +288,19 @@ fn render(ctx: &ViewerCtx<'_>, window: &mut Window, cx: &mut Context<AppState>) 
     if let Some(menu) = shell_menu(&key, ctx.buffer, cx) {
         layers = layers.child(menu);
     }
+    if let Some(popover) = required_popover(&key, cx) {
+        layers = layers.child(popover);
+    }
     if let Some(dialog) = dialogs(&key, ctx.buffer, window, cx) {
+        layers = layers.child(dialog);
+    }
+    if let Some(dialog) = settings_dialog(
+        &key,
+        &ctx.app.workbench.settings.host.ssh_profiles,
+        ctx.buffer,
+        window,
+        cx,
+    ) {
         layers = layers.child(dialog);
     }
     if let Some(zoom) = md_zoom(&key, &page, window, cx) {

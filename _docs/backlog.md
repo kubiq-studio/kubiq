@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Every open question, known gap and deferred item across the project, in one register.
 read_when: you are planning the next piece of work, or you hit something unresolved and need somewhere to put it
-updated: 2026-12-07
+updated: 2026-12-08
 verified: 2026-10-09
 review_cycle: monthly
 ---
@@ -471,6 +471,8 @@ change what Kubiq does (here), or where a document lives (there)?
 | G514 | A drone has a capability only for `OutputQuery::Excerpt`. `DeleteRuns`, `RenameCell`, `AutoNotify` and `NotifyAgent` have none, so a drone of an older build ignores them with no note. | [`features/workbench-runbooks.md`](./features/workbench-runbooks.md) |
 | G515 | A provider is not told when a person deletes runs or renames a cell. An edition's history keeps the records it was given. | [`features/workbench-runbooks.md`](./features/workbench-runbooks.md) |
 | G516 | The confirm bar's *Run anyway* sends its stored approvals without the dirty-tab and open-editor check that a first Run makes. The host's hash check still refuses a changed command. | [`features/workbench-runbooks.md`](./features/workbench-runbooks.md) |
+| G517 | A cell on a runbook connection (`target=<name>`) gets `$RUNBOOK_ENV` as `/dev/null`. A value it writes there is not carried back to later cells, as a local cell's is. | [`features/workbench-runbooks.md`](./features/workbench-runbooks.md) |
+| G518 | Stop and a timeout on a cell over ssh (`target=ssh:` or a connection) end the local `ssh` process. The remote command is not signalled and can run on after it. | [`features/workbench-runbooks.md`](./features/workbench-runbooks.md) |
 
 
 ## Related docs

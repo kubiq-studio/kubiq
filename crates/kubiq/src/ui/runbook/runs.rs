@@ -132,12 +132,28 @@ pub(super) fn output_block(
 ) -> AnyElement {
     let attrs = f.attrs.clone().unwrap_or_default();
     let cell = attrs.get("cell").unwrap_or("?").to_string();
-    let mut facts: Vec<String> = attrs
-        .pairs
-        .iter()
-        .filter(|(k, _)| k != "cell" && k != "log" && k != "hash")
-        .map(|(k, v)| format!("{k} {v}"))
-        .collect();
+    // The run's place among the document's runs, as `#n`: the host's word, else the block's.
+    let ordinal = attrs
+        .get("attempt")
+        .and_then(|a| a.parse::<u64>().ok())
+        .and_then(|a| {
+            runbooks(cx)
+                .tabs
+                .get(key)
+                .and_then(|t| t.snapshot.as_ref())
+                .and_then(|s| s.attempts.iter().find(|x| x.attempt == a))
+                .map(|x| x.ordinal)
+        })
+        .filter(|n| *n > 0)
+        .or_else(|| attrs.get("ordinal").and_then(|o| o.parse().ok()));
+    let mut facts: Vec<String> = ordinal.map(|n| format!("#{n}")).into_iter().collect();
+    facts.extend(
+        attrs
+            .pairs
+            .iter()
+            .filter(|(k, _)| !matches!(k.as_str(), "cell" | "log" | "hash" | "attempt" | "ordinal"))
+            .map(|(k, v)| format!("{k} {v}")),
+    );
     facts.extend(attrs.flags.iter().filter(|f| *f != "collapsed").cloned());
     let facts = facts.join(" · ");
     let tone = match (

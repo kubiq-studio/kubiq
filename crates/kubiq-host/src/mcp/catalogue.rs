@@ -1456,7 +1456,7 @@ pub const SERVERS: &[ServerSpec] = &[
             },
             ToolSpec {
                 name: "read_runbook",
-                description: "The runbook's text (with the output excerpts Kubiq wrote), its revision, each step's derived state (waiting, ready, running, checking, done, failed, skipped, overridden, cancelled, timed-out, interrupted, stale, invalid) with what it waits on and its checks' states, each cell's command after parameter substitution (secrets as •••), lints, pending requests, bound parameters, the attempts and $RUNBOOK_ENV.",
+                description: "The runbook's text (with the output excerpts Kubiq wrote), its revision, each step's derived state (waiting, ready, running, checking, done, failed, skipped, overridden, cancelled, timed-out, interrupted, stale, invalid) with what it waits on and its checks' states, each cell's command after parameter substitution (secrets as •••), lints, pending requests, bound parameters, the attempts, $RUNBOOK_ENV, its connections (each with whether this machine binds it to an SSH profile) and its secret names (never their values). A person binds connections and sets secrets in the runbook settings; you cannot.",
                 schema: r#"{"type": "object", "properties": {"path": {"type": "string", "description": "The runbook (*.runbook.md): relative to the project root, or absolute inside it."}}, "required": ["path"], "additionalProperties": false}"#,
             },
             ToolSpec {

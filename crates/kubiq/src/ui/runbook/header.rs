@@ -43,15 +43,21 @@ pub(super) fn header(
         bar.push(kit::state_chip(role.clone(), theme::accent(), 0.8).into_any_element());
     }
     bar.push(gate_control(key, book, buffer, cx));
+    bar.push(settings_button(key, book, cx));
     {
-        // One toggle: collapse every code cell, or expand them all when every one is collapsed.
+        // One toggle: collapse the code block of every code cell, or expand them all when every
+        // one is collapsed. The cells and their runs stay open.
         let ids: Vec<String> = book
             .cells
             .iter()
             .filter(|c| c.kind != CellKind::Manual)
             .map(|c| c.id.clone())
             .collect();
-        let all_shut = !ids.is_empty() && ids.iter().all(|c| tab_shut(key, c, cx));
+        let all_shut = !ids.is_empty()
+            && runbooks(cx)
+                .tabs
+                .get(key)
+                .is_some_and(|t| ids.iter().all(|c| t.code_shut.contains(c)));
         let (entity, k) = (cx.entity(), key.clone());
         bar.push(
             kit::ghost_button(
@@ -62,18 +68,18 @@ pub(super) fn header(
                     IconName::ChevronUp
                 }),
                 if all_shut {
-                    "Expand all"
+                    "Expand code"
                 } else {
-                    "Collapse all"
+                    "Collapse code"
                 },
                 move |_, window, cx| {
                     let (k, ids) = (k.clone(), ids.clone());
                     handler(&entity, move |_this, _w, cx| {
                         with_tab(cx, &k, |t| {
                             if all_shut {
-                                t.shut.clear();
+                                t.code_shut.clear();
                             } else {
-                                t.shut.extend(ids.iter().cloned());
+                                t.code_shut.extend(ids.iter().cloned());
                             }
                         });
                         cx.notify();

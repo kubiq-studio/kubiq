@@ -425,9 +425,189 @@ pub fn set_cell_lang(text: &str, id: &str, lang: &str) -> Option<String> {
     ))
 }
 
+/// `text` with cell `id`'s `target=` set to `target` (`None`: the attribute removed, so the cell
+/// runs where the document's `target:` says). A `target=` already there keeps its place. The
+/// attribute group is written again. `None` when no cell has that id, or the cell is a manual
+/// ```` ```check ````: it runs nothing.
+pub fn set_cell_target(text: &str, id: &str, target: Option<&str>) -> Option<String> {
+    let book = Runbook::parse(text);
+    let cell = book.cell(id)?;
+    if cell.kind == crate::model::CellKind::Manual {
+        return None;
+    }
+    let block = &book.source.blocks[cell.block];
+    let BlockKind::Fence(fence) = &block.kind else {
+        return None;
+    };
+    let mut attrs = fence.attrs.clone()?;
+    let at = attrs.pairs.iter().position(|(k, _)| k == "target");
+    attrs.pairs.retain(|(k, _)| k != "target");
+    if let Some(t) = target {
+        let at = at.unwrap_or(attrs.pairs.len());
+        attrs.pairs.insert(at, ("target".into(), t.to_string()));
+    }
+    let piece = &text[block.span.clone()];
+    let first = piece.find('\n').map_or(piece.len(), |n| n + 1);
+    let open = &piece[..first];
+    let line = open.trim_end_matches(['\r', '\n']);
+    let ending = &open[line.len()..];
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    let ch = line[indent..].chars().next()?;
+    let len = line[indent..].chars().take_while(|c| *c == ch).count();
+    let head = format!(
+        "{}{}{} {}",
+        &line[..indent],
+        &line[indent..indent + len],
+        fence.lang,
+        attrs.emit()
+    );
+    let start = block.span.start;
+    Some(format!(
+        "{}{head}{ending}{}",
+        &text[..start],
+        &text[start + first..]
+    ))
+}
+
+/// The frontmatter keys [`set_front_settings`] owns.
+const SETTINGS_KEYS: &[&str] = &["env", "secrets", "connections"];
+
+/// A YAML key or list item: bare when it is a plain name, else a double-quoted string.
+fn yaml_name(name: &str) -> String {
+    let plain = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        && !matches!(
+            name.to_ascii_lowercase().as_str(),
+            "true" | "false" | "null" | "yes" | "no" | "on" | "off" | "y" | "n"
+        );
+    if plain {
+        name.to_string()
+    } else {
+        serde_json::to_string(name).expect("a string serialises")
+    }
+}
+
+/// `text` with the frontmatter's `env:`, `secrets:` and `connections:` set. Each key is written in
+/// flow style before the closing `---`, and an empty one is removed. A key written before (in any
+/// style, with its indented lines) is removed first. Every other line is kept. A document with no
+/// frontmatter gets one only when there is something to write.
+pub fn set_front_settings(
+    text: &str,
+    env: &std::collections::BTreeMap<String, String>,
+    secrets: &[String],
+    connections: &[String],
+) -> String {
+    let nl = eol(text);
+    let mut lines = String::new();
+    if !env.is_empty() {
+        let pairs: Vec<String> = env
+            .iter()
+            .map(|(k, v)| {
+                format!(
+                    "{}: {}",
+                    yaml_name(k),
+                    serde_json::to_string(v).expect("a string serialises")
+                )
+            })
+            .collect();
+        lines.push_str(&format!("env: {{ {} }}{nl}", pairs.join(", ")));
+    }
+    for (key, names) in [("secrets", secrets), ("connections", connections)] {
+        if !names.is_empty() {
+            let items: Vec<String> = names.iter().map(|n| yaml_name(n)).collect();
+            lines.push_str(&format!("{key}: [{}]{nl}", items.join(", ")));
+        }
+    }
+    let Some((_, span)) = format::scan(text).front else {
+        if lines.is_empty() {
+            return text.to_string();
+        }
+        return format!("---{nl}{lines}---{nl}{nl}{text}");
+    };
+    let piece = &text[span.clone()];
+    let all: Vec<&str> = piece.split_inclusive('\n').collect();
+    let mut out = text[..span.start].to_string();
+    let mut skipping = false;
+    for (n, l) in all.iter().enumerate() {
+        let last = n + 1 == all.len();
+        if last {
+            out.push_str(&lines);
+            out.push_str(l);
+            break;
+        }
+        if n > 0 {
+            let owned = SETTINGS_KEYS.iter().any(|k| {
+                l.strip_prefix(k)
+                    .is_some_and(|rest| rest.trim_start().starts_with(':'))
+            });
+            if owned {
+                skipping = true;
+                continue;
+            }
+            if skipping && l.starts_with([' ', '\t', '-']) {
+                continue;
+            }
+        }
+        skipping = false;
+        out.push_str(l);
+    }
+    out.push_str(&text[span.end..]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cells_target_is_set_in_place_added_or_removed() {
+        let text = "x\n\n```sh {#a target=old readonly}\necho\n```\n";
+        let out = set_cell_target(text, "a", Some("db")).unwrap();
+        assert_eq!(out, "x\n\n```sh {#a target=db readonly}\necho\n```\n");
+        let gone = set_cell_target(&out, "a", None).unwrap();
+        assert_eq!(gone, "x\n\n```sh {#a readonly}\necho\n```\n");
+        let added = set_cell_target(&gone, "a", Some("ssh:box")).unwrap();
+        assert_eq!(
+            Runbook::parse(&added).cell("a").unwrap().target.as_deref(),
+            Some("ssh:box")
+        );
+        let crlf = "```bash {#a}\r\necho\r\n```\r\n";
+        assert_eq!(
+            set_cell_target(crlf, "a", Some("db")).unwrap(),
+            "```bash {#a target=db}\r\necho\r\n```\r\n"
+        );
+        assert!(set_cell_target(text, "zz", Some("db")).is_none());
+        let manual = "```check {#m check-of=a manual}\n- [ ] x\n```\n";
+        assert!(set_cell_target(manual, "m", Some("db")).is_none());
+    }
+
+    #[test]
+    fn front_settings_replace_their_keys_and_keep_the_rest() {
+        use std::collections::BTreeMap;
+        let text = "---\nrunbook: x\nsecrets:\n  - OLD\nenv: { A: \"1\" }\ngate: every-cell\n---\n\nBody.\n";
+        let env = BTreeMap::from([("REGION".to_string(), "eu \"west\"".to_string())]);
+        let out = set_front_settings(text, &env, &["PW".into()], &["db".into(), "true".into()]);
+        assert_eq!(
+            out,
+            "---\nrunbook: x\ngate: every-cell\nenv: { REGION: \"eu \\\"west\\\"\" }\nsecrets: [PW]\nconnections: [db, \"true\"]\n---\n\nBody.\n"
+        );
+        let front = Runbook::parse(&out).front;
+        assert_eq!(front.env["REGION"], "eu \"west\"");
+        assert_eq!(front.secrets, ["PW"]);
+        assert_eq!(front.connections, ["db", "true"]);
+        assert_eq!(front.runbook.as_deref(), Some("x"));
+        // Empty settings remove the keys; with no frontmatter, nothing is added.
+        let cleared = set_front_settings(&out, &BTreeMap::new(), &[], &[]);
+        assert_eq!(cleared, "---\nrunbook: x\ngate: every-cell\n---\n\nBody.\n");
+        assert_eq!(
+            set_front_settings("Body.\n", &BTreeMap::new(), &[], &[]),
+            "Body.\n"
+        );
+        let added = set_front_settings("Body.\r\n", &BTreeMap::new(), &[], &["db".into()]);
+        assert_eq!(added, "---\r\nconnections: [db]\r\n---\r\n\r\nBody.\r\n");
+    }
 
     #[test]
     fn a_cells_shell_is_its_fence_language_and_drops_shell_attr() {

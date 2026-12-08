@@ -96,12 +96,16 @@ document says only what a runbook does. The agent-facing format reference is the
   `kubiq-md` keeps only a fence's language, so `kubiq_runbook::format` scans fences itself, by byte
   span, and a rewrite touches only the blocks it owns. Frontmatter: `params` (declared; bound by a
   provider, the literal `default` otherwise), `target` (`local` only), `gate`
-  (`every-cell` | `readonly-auto`).
+  (`every-cell` | `readonly-auto`), `env` (variables set in every cell, values in the file),
+  `secrets` (variable names, values kept by the host) and `connections` (names a cell gives as
+  `target=<name>`). See *Settings of a runbook* below.
 - **Graph and states.** A step needs `needs=`, else the previous step (checks ignored); `needs=`
   empty starts a branch. Lints: missing or duplicate id, unknown need, a need on a check, cycle,
   `check-of` a check, bad attribute, unbound parameter, an interpreter this host lacks, a
   non-local target, `interactive`, a need on a prelude, `check-of` a prelude, a check marked
-  `prelude`. An error blocks the cells it touches, nothing else. An error on a prelude also blocks
+  `prelude`, a bad `env`, `secrets` or `connections` name (`settings`), a `target=<name>` not in
+  `connections` (`unknown-connection`), and a connection this host cannot use (`connection`).
+  An error blocks the cells it touches, nothing else. An error on a prelude also blocks
   every cell that runs it. States —
   waiting, ready, running, checking, done, failed, skipped, overridden, cancelled, timed-out,
   interrupted, stale, invalid — are derived on every read from the text, the bindings and the
@@ -187,21 +191,23 @@ document says only what a runbook does. The agent-facing format reference is the
 - **Prelude.** No shell state passes between cells. `$RUNBOOK_ENV` carries values only. A prelude
   cell (```` ```sh {#setup prelude} ````) carries the rest: aliases, functions, `cd`, `set -e`, a
   sourced file. A prelude is not a step. It is not in the graph, not ready and not in
-  `ready_steps`. A direct run, a request, a skip or an override of it is refused. When another
-  cell runs, the host puts the body of each prelude of the same interpreter family
-  (`shell::prelude_family`) before the cell's body, in document order, one newline between each,
-  in one process. Only known shells have a family: `sh`, `bash`, `zsh`, `dash` and `ksh` are one
+  `ready_steps`. A direct run, a request, a skip or an override of it is refused. A prelude
+  applies from its position down. When another cell runs, the host puts the body of each prelude
+  above it of the same interpreter family (`shell::prelude_family`) and the same target before the
+  cell's body, in document order, one newline between each, in one process. The target of a
+  prelude or a cell is its `target=`, else the front matter's `target:`, else local. So a
+  `target=prod-db` prelude goes only into the cells below it that run on `prod-db`. Only known shells have a family: `sh`, `bash`, `zsh`, `dash` and `ksh` are one
   POSIX family, PowerShell is one, `cmd` is one. So a `bash` or `zsh` prelude also goes into an
   `sh` cell, and it must use only what each of them accepts. Any other interpreter (`shell=python3`,
   `node`, `fish`) takes no prelude, and a prelude in one is a warning (`prelude-shell`). A prelude
-  that no cell runs is a warning too (`unused-prelude`). A prelude of another family does not
+  that no cell below it runs is a warning too (`unused-prelude`). A prelude of another family does not
   apply. Several preludes of one family are concatenated, with no lint. Parameters are substituted in the prelude and secrets
   are masked the same way as in the cell. The cell's command `display` and `hash` cover the whole
   script (`graph::script`), so an edit to a prelude makes every cell that runs it stale and
   refuses an approval of the old text. A cell with no prelude keeps its earlier hash. The same
   script goes to an ssh target. `Command.prelude` names the preludes a cell runs, and
   `Command.is_prelude` marks a prelude. `read_runbook` shows both. `needs=`, `confirm=`,
-  `target=`, `timeout=`, `retry=` and `expect=` on a prelude are ignored, with a warning.
+  `timeout=`, `retry=` and `expect=` on a prelude are ignored, with a warning.
 - **Where it runs.** On the host that serves the project: this machine, a full remote host
   (`--serve`), or **the drone** serving it — the drone's relay answers `Runbook` with the same
   worker (lean `kubiq-host`), so cells run, are captured, masked and logged on the drone and only
@@ -210,7 +216,31 @@ document says only what a runbook does. The agent-facing format reference is the
   `user@host` is a lint) runs through the host's
   `ssh` (`-T`, `BatchMode`), the interpreter chosen for the far OS, the script on stdin; the
   target is part of the approved hash. `drone:<id>` on a cell is a lint: open the project from the
-  drone. Evidence and log references are relative `/` paths, the same on every OS.
+  drone. A cell's `target=<name>` runs on the connection `name` of the front matter: the host's
+  `ssh` with the options of the SSH profile this machine binds to `name`, the profile's
+  destination, then `-T` and the remote command (`HostResolver`, `runbook::ssh_route`). The options
+  are the ones a database tunnel reads (`kubiq_proto::ssh::apply_connection_options`). A profile
+  with a filed secret gets Kubiq's askpass helper, and no `BatchMode`. A config alias gets
+  `BatchMode=yes`. The far side is Linux or another Unix. A connection with no binding, or with a
+  profile that does not exist, is the error lint `connection` on each cell that uses it. A
+  drone has no SSH profiles, so there every connection is that lint. Evidence and log references
+  are relative `/` paths, the same on every OS.
+- **Settings of a runbook.** Three front matter keys, edited from the viewer's settings dialog.
+  `env` sets variables in every cell. `secrets` names variables whose values the host keeps in
+  the platform keychain (`connectors::store::runbook_key`: the namespace `runbook`, one item per
+  document, `<project id>:<data dir name>`, a JSON object of name to value). `connections` names
+  the places a cell can run. The binding of a connection to an SSH profile is this machine's: it
+  is in `settings.json` beside the evidence, never in the document, so it does not travel through
+  git. A window asks `ReadSettings` and gets `Settings`: the bindings and the names of the secrets
+  with a value, never a value. `SetConnection` and `SetSecret` change one entry. The host then
+  sends `Settings` to every window and re-reads the document, so its lints follow. A run gets
+  `env` and the secrets in its environment, and the secrets are masked in its output. A declared
+  secret with no value refuses the run. A change to `env` or `secrets` changes every cell's hash.
+  On a Unix far side a POSIX shell cell gets `env`, the `$RUNBOOK_ENV` values and the secrets as
+  `export` lines at the start of its stdin, never in the display or the hash. There
+  `$RUNBOOK_ENV` is `/dev/null`: a value that a remote cell writes is not carried back (`G517`).
+  `read_runbook` lists `connections` (each with `bound`) and `secrets` (names). An agent cannot
+  bind a connection or set a secret.
 - **Gate.** The agent files `request_run` / `request_check` and returns; the viewer shows a
   Run · Edit · Skip bar with the command as it would run and who asked. A run carries the hash (secrets named as `{{secret:<name>}}`, never valued) of
   the command the person saw; a different hash (an edit, an unsaved buffer) is refused. A waiting

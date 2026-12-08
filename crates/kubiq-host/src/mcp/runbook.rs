@@ -84,7 +84,18 @@ pub fn call(
     match tool {
         "read_runbook" => {
             let (snap, text) = service.snapshot(&doc)?;
+            // Names and whether each is bound or filed, never a value: an agent cannot bind a
+            // connection or set a secret, and it has no need to read either.
+            let front = kubiq_runbook::model::Runbook::parse(&text).front;
+            let settings = runbooks.settings(&doc).unwrap_or_default();
+            let connections: Vec<Value> = front
+                .connections
+                .iter()
+                .map(|name| json!({ "name": name, "bound": settings.connections.contains_key(name) }))
+                .collect();
             Ok(json!({
+                "connections": connections,
+                "secrets": front.secrets,
                 "path": rel,
                 "rev": snap.rev,
                 "text": text,

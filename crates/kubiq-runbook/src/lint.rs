@@ -21,7 +21,9 @@ pub struct Lint {
     /// `missing-id`, `duplicate-id`, `unknown-need`, `needs-check`, `cycle`, `check-of-check`,
     /// `check-of-unknown`, `check-without-step`, `attribute`, `frontmatter`, `unbound-param`,
     /// `unsupported`, `needs-prelude`, `check-of-prelude`, `prelude` (its prelude has an error),
-    /// `prelude-shell` and `unused-prelude` (a prelude that applies to no cell, `graph::lint_preludes`).
+    /// `prelude-shell` and `unused-prelude` (a prelude that applies to no cell, `graph::lint_preludes`),
+    /// `settings` (the frontmatter's `env:`, `secrets:` or `connections:`), `unknown-connection`
+    /// (a `target=` name not in `connections:`) and `connection` (the host cannot route it).
     pub code: String,
     /// The cell it is about, when it is about one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -62,6 +64,58 @@ pub fn resolved_needs(book: &Runbook) -> HashMap<String, Vec<String>> {
     out
 }
 
+/// An environment variable name: `[A-Za-z_][A-Za-z0-9_]*`.
+pub fn is_env_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// What is wrong with the frontmatter's `env:`, `secrets:` and `connections:`, one message each.
+pub fn settings_problems(book: &Runbook) -> Vec<String> {
+    let front = &book.front;
+    let mut out = Vec::new();
+    let names = front
+        .env
+        .keys()
+        .map(|k| ("env", k))
+        .chain(front.secrets.iter().map(|s| ("secrets", s)));
+    for (key, name) in names {
+        if !is_env_name(name) {
+            out.push(format!(
+                "{key}: {name} is not a variable name (letters, digits and _, not first a digit)"
+            ));
+        } else if name == "RUNBOOK_ENV" {
+            out.push(format!(
+                "{key}: RUNBOOK_ENV is set by the runbook, not by its settings"
+            ));
+        }
+    }
+    for name in &front.secrets {
+        if front.env.contains_key(name) {
+            out.push(format!(
+                "{name} is in env and in secrets; keep it in one of them"
+            ));
+        }
+    }
+    let mut seen = BTreeSet::new();
+    for name in &front.connections {
+        if !crate::shell::is_connection_name(name) || name == "local" {
+            out.push(format!(
+                "connections: {name} is not a connection name (letters, digits, -, _ and ., not local)"
+            ));
+        } else if !seen.insert(name) {
+            out.push(format!("connections: {name} is given more than once"));
+        }
+    }
+    let mut seen = BTreeSet::new();
+    for name in &front.secrets {
+        if !seen.insert(name) {
+            out.push(format!("secrets: {name} is given more than once"));
+        }
+    }
+    out
+}
+
 /// Lint `book`. `bindings` adds the unbound-parameter check.
 pub fn lint(book: &Runbook, bindings: Option<&Bindings>) -> Lints {
     let mut out = Lints::default();
@@ -89,6 +143,22 @@ pub fn lint(book: &Runbook, bindings: Option<&Bindings>) -> Lints {
             1,
             format!("frontmatter: {error}"),
         );
+    }
+
+    // The runbook settings. An error here blocks every cell: a bad name never reaches a shell.
+    let settings = settings_problems(book);
+    for problem in &settings {
+        push(
+            &mut out,
+            Severity::Error,
+            "settings",
+            None,
+            1,
+            problem.clone(),
+        );
+    }
+    if !settings.is_empty() {
+        out.blocked.extend(book.cells.iter().map(|c| c.id.clone()));
     }
 
     let mut seen: HashMap<&str, usize> = HashMap::new();
@@ -136,13 +206,53 @@ pub fn lint(book: &Runbook, bindings: Option<&Bindings>) -> Lints {
             );
         }
         let target = cell.target.as_deref().or(book.front.target.as_deref());
-        let why = match crate::shell::Target::parse(target) {
+        let parsed = crate::shell::Target::parse(target);
+        let why = match &parsed {
             crate::shell::Target::Local | crate::shell::Target::Ssh { .. } => None,
+            crate::shell::Target::Connection(name) => {
+                if !book.front.connections.contains(name) {
+                    push(
+                        &mut out,
+                        Severity::Error,
+                        "unknown-connection",
+                        Some(&cell.id),
+                        cell.line,
+                        format!(
+                            "#{}: target {name} is not in the connections of the runbook settings",
+                            cell.id
+                        ),
+                    );
+                }
+                None
+            }
             crate::shell::Target::Drone(_) => Some(
                 "a drone runs the runbooks of the projects it serves; open this project from the drone",
             ),
-            crate::shell::Target::Unknown(_) => Some("targets are local, ssh:<alias>[@windows]"),
+            crate::shell::Target::Unknown(_) => {
+                Some("targets are local, ssh:<alias>[@windows] or a name from connections")
+            }
         };
+        if matches!(
+            parsed,
+            crate::shell::Target::Ssh {
+                os: crate::shell::Os::Windows,
+                ..
+            }
+        ) && cell.kind != CellKind::Manual
+            && (!book.front.env.is_empty() || !book.front.secrets.is_empty())
+        {
+            push(
+                &mut out,
+                Severity::Warning,
+                "settings",
+                Some(&cell.id),
+                cell.line,
+                format!(
+                    "#{}: env and secrets do not reach a Windows ssh target",
+                    cell.id
+                ),
+            );
+        }
         if let Some(why) = why {
             push(
                 &mut out,
@@ -198,7 +308,6 @@ pub fn lint(book: &Runbook, bindings: Option<&Bindings>) -> Lints {
             let ignored: Vec<&str> = [
                 ("needs=", cell.needs.is_some()),
                 ("confirm=", cell.confirm.is_some()),
-                ("target=", cell.target.is_some()),
                 ("timeout=", cell.timeout_secs.is_some()),
                 ("retry=", cell.retry.is_some()),
                 ("expect=", cell.expect.is_some()),
@@ -379,6 +488,30 @@ mod tests {
         let text =
             "```sh {#a}\ntrue\n```\n```sh {#b}\ntrue\n```\n```sh {#b-ok check-of=b}\ntrue\n```\n";
         assert!(codes(text).is_empty());
+    }
+
+    #[test]
+    fn a_connection_target_must_be_declared_and_settings_names_are_checked() {
+        let ok = "---\nconnections: [db]\nenv: { PORT: 8080 }\nsecrets: [PW]\n---\n```sh {#a target=db}\ntrue\n```\n```sh {#p prelude target=db}\nset -e\n```\n";
+        assert!(codes(ok).is_empty(), "{:?}", codes(ok));
+        assert_eq!(Runbook::parse(ok).front.env["PORT"], "8080");
+        let unknown = "```sh {#a target=db}\ntrue\n```\n";
+        let lints = lint(&Runbook::parse(unknown), None);
+        assert_eq!(lints.lints[0].code, "unknown-connection");
+        assert!(lints.blocked.contains("a"));
+
+        let bad = "---\nconnections: [local, db, db]\nenv: { 1A: x, RUNBOOK_ENV: y, PW: z }\nsecrets: [PW, a-b]\n---\n```sh {#a}\ntrue\n```\n";
+        let lints = lint(&Runbook::parse(bad), None);
+        let settings: Vec<_> = lints
+            .lints
+            .iter()
+            .filter(|l| l.code == "settings")
+            .collect();
+        assert_eq!(settings.len(), 6, "{settings:?}");
+        assert!(
+            lints.blocked.contains("a"),
+            "a settings error blocks every cell"
+        );
     }
 
     #[test]

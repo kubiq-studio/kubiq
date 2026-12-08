@@ -4,7 +4,8 @@
 //! is a ```` ```check ```` block. A plain fence with no attributes is an example in prose and runs
 //! nothing. `output` blocks are **host-owned**: they are projected from the evidence
 //! ([`crate::project`]) and never parsed back as facts. A code cell marked `prelude` is not a step:
-//! its body runs first inside every other cell of its interpreter family ([`crate::graph::script`]).
+//! its body runs first inside every cell below it of its interpreter family and its target
+//! ([`crate::graph::script`]).
 
 use std::collections::BTreeMap;
 
@@ -57,9 +58,46 @@ pub struct Front {
     /// `every-cell` (the default) or `readonly-auto`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate: Option<String>,
+    /// `env:`: variables set in the environment of every cell. Values are text in the file.
+    /// A number or a boolean reads as its text (`PORT: 8080` is `"8080"`).
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "scalar_map"
+    )]
+    pub env: BTreeMap<String, String>,
+    /// `secrets:`: the names of variables whose values the host keeps outside the file. A run
+    /// gets them in its environment and masks them in its output.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secrets: Vec<String>,
+    /// `connections:`: the names a cell can give as `target=<name>`. Each host binds a name to
+    /// one of its SSH profiles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connections: Vec<String>,
     /// The YAML did not parse: the message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+/// A map of scalars as text. A null value is the empty text. A list or a map is an error.
+fn scalar_map<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, String>, D::Error> {
+    use serde::de::Error;
+    use serde_yaml::Value;
+    let raw = Option::<BTreeMap<String, Value>>::deserialize(d)?.unwrap_or_default();
+    raw.into_iter()
+        .map(|(k, v)| {
+            let text = match v {
+                Value::String(s) => s,
+                Value::Number(n) => n.to_string(),
+                Value::Bool(b) => b.to_string(),
+                Value::Null => String::new(),
+                _ => return Err(D::Error::custom(format!("env {k}: the value is not text"))),
+            };
+            Ok((k, text))
+        })
+        .collect()
 }
 
 /// `retry=NxT`: up to `times` tries, `every_secs` apart.
@@ -82,7 +120,8 @@ pub struct Cell {
     pub needs: Option<Vec<String>>,
     pub check_of: Option<String>,
     /// `prelude`: a code cell that never runs on its own. Its body runs first, in the same
-    /// process, in every other cell of the same interpreter family ([`Runbook::preludes`]).
+    /// process, in every cell below it of the same interpreter family and the same target
+    /// ([`Runbook::preludes`]).
     #[serde(default)]
     pub prelude: bool,
     pub readonly: bool,
@@ -247,8 +286,8 @@ impl Runbook {
         self.cells.iter().filter(|c| c.is_step())
     }
 
-    /// The prelude cells, in document order. Every prelude of one interpreter family runs, in this
-    /// order, before each other cell of that family.
+    /// The prelude cells, in document order. A prelude runs, in this order, before each cell below
+    /// it of its interpreter family and its target.
     pub fn preludes(&self) -> impl Iterator<Item = &Cell> {
         self.cells.iter().filter(|c| c.prelude)
     }

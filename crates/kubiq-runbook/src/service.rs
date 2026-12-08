@@ -111,6 +111,24 @@ pub trait Provider: Send + Sync {
     }
 }
 
+/// The host's answer for a document's `connections:` and `secrets:`. The engine names no SSH
+/// profile and no keychain: the host binds them.
+pub trait Resolver: Send + Sync {
+    /// ssh options then the destination LAST (no remote command), plus env for the ssh process
+    /// (askpass). `Err` says why the connection cannot be used on this host.
+    fn route(&self, doc: &DocRef, connection: &str) -> Result<Route, String>;
+    /// The values of the doc's secrets, by name. Run time only.
+    fn secrets(&self, doc: &DocRef) -> BTreeMap<String, String>;
+}
+
+/// How to reach one connection: the `ssh` arguments up to and including the destination, and the
+/// environment of the `ssh` process.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Route {
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+}
+
 /// Where the worker says what happened. The host's adapter turns these into bus messages.
 pub trait Sink: Send + Sync {
     fn event(&self, doc: &DocRef, event: Event);
@@ -524,6 +542,8 @@ impl DocState {
 struct Inner {
     sink: Arc<dyn Sink>,
     providers: Vec<Arc<dyn Provider>>,
+    /// Set once by [`Service::with_resolver`]. Absent: no connection and no secret is available.
+    resolver: std::sync::OnceLock<Arc<dyn Resolver>>,
     limits: Limits,
     docs: Mutex<HashMap<PathBuf, DocState>>,
     /// Serialises every write of a document, so parallel finishes never race on the file.
@@ -587,11 +607,22 @@ impl Service {
             inner: Arc::new(Inner {
                 sink,
                 providers,
+                resolver: std::sync::OnceLock::new(),
                 limits,
                 docs: Mutex::new(HashMap::new()),
                 write: Mutex::new(()),
             }),
         }
+    }
+
+    /// The host's resolver for connections and secrets. Only the first call takes effect.
+    pub fn with_resolver(self, resolver: Arc<dyn Resolver>) -> Service {
+        let _ = self.inner.resolver.set(resolver);
+        self
+    }
+
+    fn resolver(&self) -> Option<&Arc<dyn Resolver>> {
+        self.inner.resolver.get()
     }
 
     // ── reading ──────────────────────────────────────────────────────────────────────────────
@@ -739,6 +770,35 @@ impl Service {
                         cell.id,
                         program(cmd)
                     ),
+                });
+            }
+        }
+        // A connection this host cannot route is an error on each cell that runs on it.
+        let mut routes: HashMap<String, Result<(), String>> = HashMap::new();
+        for cell in book.cells.iter().filter(|c| c.kind != CellKind::Manual) {
+            let Some(crate::shell::Target::Connection(name)) = commands
+                .get(&cell.id)
+                .map(|c| crate::shell::Target::parse(c.target.as_deref()))
+            else {
+                continue;
+            };
+            if !book.front.connections.contains(&name) {
+                continue;
+            }
+            let route = routes
+                .entry(name.clone())
+                .or_insert_with(|| match self.resolver() {
+                    None => Err("connections are not available here".into()),
+                    Some(res) => res.route(doc, &name).map(|_| ()),
+                });
+            if let Err(why) = route {
+                lints.blocked.insert(cell.id.clone());
+                lints.lints.push(lint::Lint {
+                    severity: lint::Severity::Error,
+                    code: "connection".into(),
+                    cell: Some(cell.id.clone()),
+                    line: cell.line,
+                    message: format!("#{}: connection {name}: {why}", cell.id),
                 });
             }
         }
@@ -1336,7 +1396,29 @@ impl Service {
         // The preludes of the cell's family, then the cell: the script its hash covers.
         let script = graph::script(&r.book, &r.commands[&cell.id]);
         let (exec, _) = params::subst(&script, &r.bindings, Form::Exec);
-        let secrets = r.bindings.secrets();
+        let mut secrets = r.bindings.secrets();
+        // The runbook's secrets: every declared one has a value on this host, or nothing runs.
+        let mut secret_env = Vec::new();
+        if !r.book.front.secrets.is_empty() {
+            let mut values = self
+                .resolver()
+                .map(|res| res.secrets(&state.doc))
+                .unwrap_or_default();
+            for name in &r.book.front.secrets {
+                let value = values.remove(name).filter(|v| !v.is_empty()).ok_or_else(|| {
+                    format!("secret {name} has no value on this host; set it in the runbook settings")
+                })?;
+                secrets.push(value.clone());
+                secret_env.push((name.clone(), value));
+            }
+        }
+        let env: Vec<(String, String)> = r
+            .book
+            .front
+            .env
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         let control = Arc::new(Control {
             stop: AtomicBool::new(false),
         });
@@ -1358,6 +1440,8 @@ impl Service {
             started,
             exec,
             secrets,
+            env,
+            secret_env,
             timeout: cell
                 .timeout_secs
                 .or(opts.default_timeout_secs)
@@ -2248,9 +2332,20 @@ impl Service {
         // Locally the command is an owner-only script file, removed when this returns; over ssh
         // it is the far side's stdin. Never an argument: a secret must not reach the process table.
         let mut _script: Option<ScriptFile> = None;
-        let how = match crate::shell::Target::parse(job.started.target.as_deref()) {
+        let mut ssh_env: Vec<(String, String)> = Vec::new();
+        let target = crate::shell::Target::parse(job.started.target.as_deref());
+        let mut how = match &target {
             crate::shell::Target::Ssh { alias, os } => {
-                crate::shell::over_ssh(&alias, os, &job.started.shell, &job.exec)
+                crate::shell::over_ssh(alias, *os, &job.started.shell, &job.exec)
+            }
+            crate::shell::Target::Connection(name) => {
+                let route = self
+                    .resolver()
+                    .ok_or("connections are not available here")?
+                    .route(&job.doc, name)
+                    .map_err(|e| format!("connection {name}: {e}"))?;
+                ssh_env = route.env;
+                crate::shell::over_route(&route.args, &job.started.shell, &job.exec)
             }
             _ => {
                 let (ext, body) = crate::shell::script_file(&job.started.shell, &job.exec);
@@ -2265,6 +2360,27 @@ impl Service {
                 how
             }
         };
+        let file_env = read_env(env_path);
+        // A Unix far side gets the variables as `export` lines before the script, on stdin: ssh
+        // carries no environment. Only a POSIX shell reads them.
+        let remote = matches!(
+            target,
+            crate::shell::Target::Ssh { .. } | crate::shell::Target::Connection(_)
+        );
+        if remote
+            && target.os() == crate::shell::Os::Unix
+            && crate::shell::family(&job.started.shell) == crate::shell::Family::Posix
+            && let Some(stdin) = how.stdin.as_mut()
+        {
+            let vars: Vec<(String, String)> = job
+                .env
+                .iter()
+                .chain(&file_env)
+                .chain(&job.secret_env)
+                .cloned()
+                .collect();
+            stdin.insert_str(0, &crate::shell::export_header(&vars));
+        }
         let program = on_path(&how.program).unwrap_or_else(|| PathBuf::from(&how.program));
         let mut cmd = Process::new(program);
         cmd.args(&how.args)
@@ -2277,8 +2393,12 @@ impl Service {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        for (k, v) in read_env(env_path) {
-            cmd.env(k, v);
+        if remote {
+            cmd.envs(ssh_env);
+        } else {
+            cmd.envs(job.env.iter().cloned());
+            cmd.envs(file_env);
+            cmd.envs(job.secret_env.iter().cloned());
         }
         // The shared cell layer's process group: a Unix process group, a Windows Job object.
         let (mut child, group) = kubiq_cells::process::spawn(&mut cmd)
@@ -2464,6 +2584,11 @@ struct Job {
     /// The command with secrets in it: handed to the shell and nowhere else.
     exec: String,
     secrets: Vec<String>,
+    /// The frontmatter's `env:`, in the cell's environment before the env file's values.
+    env: Vec<(String, String)>,
+    /// The `secrets:` values, by name, in the cell's environment last. Their values are also in
+    /// `secrets`, so the output masks them.
+    secret_env: Vec<(String, String)>,
     timeout: Option<Duration>,
     /// The person's log cap, over the worker's default.
     log_cap: Option<u64>,
@@ -3195,6 +3320,73 @@ mod tests {
             );
             Some(b)
         }
+    }
+
+    struct Hosted(BTreeMap<String, String>);
+    impl Resolver for Hosted {
+        fn route(&self, _: &DocRef, connection: &str) -> Result<Route, String> {
+            match connection {
+                "db" => Ok(Route {
+                    args: vec!["db.example".into()],
+                    env: vec![],
+                }),
+                _ => Err("no SSH connection is bound to it".into()),
+            }
+        }
+        fn secrets(&self, _: &DocRef) -> BTreeMap<String, String> {
+            self.0.clone()
+        }
+    }
+
+    #[test]
+    fn env_and_secrets_reach_the_cell_and_a_missing_secret_refuses_the_run() {
+        let text = "---\nenv: { REGION: eu-west-1 }\nsecrets: [PW]\n---\n```sh {#s}\necho \"$REGION $PW\"\n```\n";
+        let f = fixture("settings", text, Limits::default(), vec![]);
+        // No resolver: no value for PW.
+        let r = f.run(&["s"]);
+        assert!(r.started.is_empty());
+        assert!(r.refused[0].1.contains("secret PW has no value"), "{r:?}");
+        f.service
+            .clone()
+            .with_resolver(Arc::new(Hosted(BTreeMap::from([(
+                "PW".to_string(),
+                "hunter22".to_string(),
+            )]))));
+        let r = f.run(&["s"]);
+        assert_eq!(r.started.len(), 1, "{r:?}");
+        f.wait();
+        let a = f.attempt("s");
+        let log = std::fs::read_to_string(f.doc.data.join(&a.started.log)).unwrap();
+        assert_eq!(log, "eu-west-1 •••\n");
+        assert!(!a.started.command.contains("hunter22"));
+    }
+
+    #[test]
+    fn a_connection_the_host_cannot_route_is_an_error_on_its_cells() {
+        let text = "---\nconnections: [db, other]\n---\n```sh {#a target=db}\ntrue\n```\n```sh {#b target=other needs=}\ntrue\n```\n";
+        let f = fixture("connection", text, Limits::default(), vec![]);
+        let (snap, _) = f.service.snapshot(&f.doc).unwrap();
+        let errs: Vec<_> = snap
+            .lints
+            .lints
+            .iter()
+            .filter(|l| l.code == "connection")
+            .collect();
+        assert_eq!(errs.len(), 2);
+        assert!(errs[0].message.contains("not available here"));
+        f.service
+            .clone()
+            .with_resolver(Arc::new(Hosted(BTreeMap::new())));
+        let (snap, _) = f.service.snapshot(&f.doc).unwrap();
+        let errs: Vec<_> = snap
+            .lints
+            .lints
+            .iter()
+            .filter(|l| l.code == "connection")
+            .collect();
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert_eq!(errs[0].cell.as_deref(), Some("b"));
+        assert_eq!(snap.commands["a"].target.as_deref(), Some("db"));
     }
 
     #[test]

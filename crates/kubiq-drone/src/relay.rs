@@ -764,6 +764,8 @@ impl Relay {
                         host.mailbox(To::Everyone),
                         None,
                         kubiq_host::runbook::Registry::new(),
+                        // A drone has no keychain and no SSH profiles: no connection, no secret.
+                        None,
                     )
                 });
                 match self.records.iter().find(|record| record.id == project_id) {

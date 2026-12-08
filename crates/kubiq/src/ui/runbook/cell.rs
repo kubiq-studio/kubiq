@@ -2,6 +2,8 @@
 
 use super::*;
 
+use gpui::Focusable as _;
+
 /// Whether the buffer's command is not the one the host runs: the tab is not saved and the cell's
 /// body differs from the saved one.
 pub(super) fn not_saved(tab: &Tab, cell: &kubiq_runbook::model::Cell, unsaved: bool) -> bool {
@@ -106,10 +108,11 @@ pub(super) fn cell_row(
 
     // Title row.
     let kind = match cell.kind {
-        CellKind::Step => "step",
-        CellKind::Check => "check",
-        CellKind::Manual => "manual check",
+        CellKind::Step => cell.lang.clone(),
+        CellKind::Check => format!("check · {}", cell.lang),
+        CellKind::Manual => format!("manual check · {}", cell.lang),
     };
+    let code_shut = tab_code_shut(key, &id, cx);
     let chevron = {
         let (entity, k, c) = (cx.entity(), key.clone(), id.clone());
         div()
@@ -142,6 +145,19 @@ pub(super) fn cell_row(
                 })(window, cx)
             })
     };
+    // The status: a prelude's chip, a step's state, or a check's.
+    let status = if cell.prelude {
+        // Not a step: it runs only inside the cells of its shell family.
+        Some(kit::state_chip("prelude", theme::accent(), 0.8).into_any_element())
+    } else if let Some(step) = &step {
+        let (c, w) = state_chip(step.state);
+        Some(kit::state_chip(w, c, 0.8).into_any_element())
+    } else {
+        check.as_ref().map(|check| {
+            let (c, w) = check_chip(check.state);
+            kit::state_chip(w, c, 0.8).into_any_element()
+        })
+    };
     let mut title = div()
         .flex()
         .flex_wrap()
@@ -155,11 +171,12 @@ pub(super) fn cell_row(
                 .text_color(theme::text())
                 .child(format!("#{id}")),
         )
-        .child(
-            div()
-                .text_color(theme::text_muted())
-                .child(format!("{kind} · {}", cell.lang)),
-        );
+        .children(status);
+    // A collapsed container is its first line: the id and the status.
+    if shut {
+        return container(key, &id, selected, title.into_any_element(), cx);
+    }
+    title = title.child(div().text_color(theme::text_muted()).child(kind));
     // The latest run's place among the document's runs, as its run box names it.
     if let Some(n) = snap
         .as_ref()
@@ -170,43 +187,16 @@ pub(super) fn cell_row(
         title = title.child(kit::badge(&format!("#{n}"), theme::text_muted()));
     }
     if cell.prelude {
-        // Not a step: it runs only inside the cells of its shell family.
-        title = title.child(kit::state_chip("prelude", theme::accent(), 0.8));
+        // A prelude has no requirements and no checks: its chip says what it is.
     } else if let Some(step) = &step {
-        let (c, w) = state_chip(step.state);
-        title = title.child(kit::state_chip(w, c, 0.8));
         if !step.needs.is_empty() {
-            let mut needs = div()
-                .flex()
-                .gap_1()
-                .text_color(theme::text_muted())
-                .child("needs");
-            for n in &step.needs {
-                needs = needs.child(jump_label(
-                    key,
-                    eid2("rb-needs", &key.1, format!("{id}-{n}")),
-                    n,
-                    format!("#{n}"),
-                    theme::text_muted(),
-                    cx,
-                ));
-            }
-            title = title.child(needs);
-        }
-        if !step.waits_on.is_empty() {
-            title = title.child(
-                div()
-                    .text_color(theme::warning())
-                    .child(format!("waits on {}", step.waits_on.join(", "))),
-            );
+            title = title.child(required_label(key, &id, step, snap.as_deref(), cx));
         }
         for c in &step.checks {
             let (col, w) = check_chip(c.state);
             title = title.child(kit::state_chip(format!("{} {w}", c.cell), col, 0.7));
         }
-    } else if let Some(check) = &check {
-        let (c, w) = check_chip(check.state);
-        title = title.child(kit::state_chip(w, c, 0.8));
+    } else if check.is_some() {
         if let Some(of) = &cell.check_of {
             title = title.child(
                 div()
@@ -246,6 +236,32 @@ pub(super) fn cell_row(
     title = title.child(div().flex_1());
 
     // Controls.
+    if !editing_code && first_lines(&shown_command(cell, snap.as_deref(), not_saved)).is_some() {
+        let (k, c) = (key.clone(), id.clone());
+        title = title.child(button(
+            eid2("rb-code-fold", &key.1, &id),
+            if code_shut {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronUp
+            },
+            if code_shut {
+                "Show all the code"
+            } else {
+                "Show only the first lines of the code"
+            },
+            true,
+            cx,
+            move |_this, _w, cx| {
+                with_tab(cx, &k, |t| {
+                    if !t.code_shut.remove(&c) {
+                        t.code_shut.insert(c.clone());
+                    }
+                });
+                cx.notify();
+            },
+        ));
+    }
     let k = key.clone();
     if can_edit && !editing_code {
         let explicit = book
@@ -385,6 +401,7 @@ pub(super) fn cell_row(
     if cell.kind != CellKind::Manual {
         let resolved = command.as_ref().map(|c| c.shell.clone());
         title = title.child(shell_control(key, cell, resolved.as_deref(), can_edit, cx));
+        title = title.child(target_control(key, book, cell, buffer, can_edit, window, cx));
     }
     if can_edit {
         title = title.child(more_button(
@@ -411,24 +428,26 @@ pub(super) fn cell_row(
                 .child(lint),
         );
     }
-    body =
-        if editing_code {
-            body.child(editor_view(key, buffer, Some("Command"), cx))
-        } else if shut {
-            body
-        } else {
-            body.child(div().w_full().font_family(theme::MONO_FONT).child(
-                output::text_block_marked(
-                    format!("rb-cmd-{}-{id}", key.1),
-                    format!("#{id}"),
-                    facts,
-                    shown,
-                    theme::text(),
-                    true,
-                    marks.as_ref(),
-                ),
-            ))
+    body = if editing_code {
+        body.child(editor_view(key, buffer, Some("Command"), cx))
+    } else {
+        // A collapsed code block shows its first lines. Find does not mark in it.
+        let (shown, marks) = match code_shut.then(|| first_lines(&shown)).flatten() {
+            Some(head) => (head, None),
+            None => (shown, marks),
         };
+        body.child(div().w_full().font_family(theme::MONO_FONT).child(
+            output::text_block_marked(
+                format!("rb-cmd-{}-{id}", key.1),
+                format!("#{id}"),
+                facts,
+                shown,
+                theme::text(),
+                true,
+                marks.as_ref(),
+            ),
+        ))
+    };
 
     // An agent's request, as a bar.
     for p in pending {
@@ -604,7 +623,7 @@ pub(super) fn cell_row(
     }
 
     // The live tail: fixed height, the newest lines, what was skipped.
-    if let Some(ring) = ring.filter(|_| running && !shut) {
+    if let Some(ring) = ring.filter(|_| running) {
         // The editor's mono size and the code line height: TAIL_LINES lines exactly.
         let size = theme::font(Family::Content, Role::Body);
         let line = f32::from(size) * theme::MD_CODE_LINE_HEIGHT;
@@ -633,24 +652,33 @@ pub(super) fn cell_row(
         body = body.child(tail);
     }
 
-    // The runs, inside the cell: a collapsed cell hides them.
-    if !shut {
-        for &i in runs {
-            if let Some(BlockKind::Fence(f)) = book.source.blocks.get(i).map(|b| &b.kind) {
-                let open = open_by_default(latest, &id, i);
-                body = body.child(output_block(key, i, f, open, can_edit, false, cx));
-            }
+    // The runs, inside the container. A collapsed container returned before this.
+    for &i in runs {
+        if let Some(BlockKind::Fence(f)) = book.source.blocks.get(i).map(|b| &b.kind) {
+            let open = open_by_default(latest, &id, i);
+            body = body.child(output_block(key, i, f, open, can_edit, false, cx));
         }
     }
 
-    let (entity, k1, c1) = (cx.entity(), key.clone(), id.clone());
+    container(key, &id, selected, body.into_any_element(), cx)
+}
+
+/// A cell's container: one framed box with the cell's id, holding its code block and its runs.
+fn container(
+    key: &Key,
+    id: &str,
+    selected: bool,
+    body: AnyElement,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let (entity, k1, c1) = (cx.entity(), key.clone(), id.to_string());
     let edge = if selected {
         theme::accent()
     } else {
         theme::border()
     };
     kit::slab(edge)
-        .id(eid2("rb-row", &key.1, &id))
+        .id(eid2("rb-row", &key.1, id))
         .w_full()
         .pl_2()
         .py_1()
@@ -664,6 +692,135 @@ pub(super) fn cell_row(
         })
         .child(body)
         .into_any_element()
+}
+
+/// The first two lines of a command, and a line that says how many more there are. `None` when
+/// the command has no more than three lines: collapsing it would hide nothing.
+pub(super) fn first_lines(text: &str) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() <= 3 {
+        return None;
+    }
+    Some(format!(
+        "{}\n{}\n… {} more lines",
+        lines[0],
+        lines[1],
+        lines.len() - 2
+    ))
+}
+
+/// The cell's requirements as one label, `required N`: warning coloured while the cell waits on
+/// one. A click opens the popover that lists them; the hover names them.
+fn required_label(
+    key: &Key,
+    id: &str,
+    step: &kubiq_proto::runbook::StepView,
+    snap: Option<&kubiq_proto::runbook::Snapshot>,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let colour = if step.waits_on.is_empty() {
+        theme::text_muted()
+    } else {
+        theme::warning()
+    };
+    let tip = step
+        .needs
+        .iter()
+        .map(|n| format!("#{n}: {}", requirement(n, step, snap).1))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (entity, k, c) = (cx.entity(), key.clone(), id.to_string());
+    div()
+        .id(eid2("rb-required", &key.1, id))
+        .flex_none()
+        .text_color(colour)
+        .cursor_pointer()
+        .hover(|s| s.underline())
+        .child(format!("required {}", step.needs.len()))
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+        })
+        .on_click(move |event, window, cx| {
+            cx.stop_propagation();
+            let at = event.position();
+            let at: (f32, f32) = (at.x.into(), at.y.into());
+            let (k, c) = (k.clone(), c.clone());
+            handler(&entity, move |_this, _w, cx| {
+                with_tab(cx, &k, |t| t.required = Some((c.clone(), at)));
+                cx.notify();
+            })(window, cx)
+        })
+        .into_any_element()
+}
+
+/// A requirement's colour and word: run (success), ignored (muted) or waiting (warning).
+fn requirement(
+    need: &str,
+    step: &kubiq_proto::runbook::StepView,
+    snap: Option<&kubiq_proto::runbook::Snapshot>,
+) -> (gpui::Rgba, &'static str) {
+    let state = snap.and_then(|s| s.states.step(need)).map(|s| s.state);
+    match state {
+        _ if step.waits_on.iter().any(|w| w == need) => (theme::warning(), "waiting"),
+        Some(StepState::Skipped) => (theme::text_muted(), "ignored"),
+        Some(s) if s.satisfies() => (theme::success(), "run"),
+        _ => (theme::warning(), "waiting"),
+    }
+}
+
+/// The open requirements popover, if any: each requirement as a link to its cell, coloured by its
+/// state.
+pub(super) fn required_popover(key: &Key, cx: &mut Context<AppState>) -> Option<AnyElement> {
+    let tab = runbooks(cx).tabs.get(key)?;
+    let (cell, at) = tab.required.clone()?;
+    let snap = tab.snapshot.clone()?;
+    let step = snap.states.step(&cell)?.clone();
+    let entity = cx.entity();
+    let mut rows: Vec<AnyElement> = Vec::new();
+    for n in &step.needs {
+        let (colour, word) = requirement(n, &step, Some(&snap));
+        let (k, t, entity) = (key.clone(), n.clone(), entity.clone());
+        rows.push(
+            div()
+                .id(eid2("rb-required-row", &key.1, format!("{cell}-{n}")))
+                .px_2()
+                .py_0p5()
+                .flex()
+                .gap_2()
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::hover()))
+                .text_size(theme::font(Family::Chrome, Role::Label))
+                .child(
+                    div()
+                        .font_family(theme::MONO_FONT)
+                        .text_color(colour)
+                        .child(format!("#{n}")),
+                )
+                .child(div().text_color(colour).child(word))
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    let (k, t) = (k.clone(), t.clone());
+                    handler(&entity, move |_this, _w, cx| {
+                        with_tab(cx, &k, |tab| tab.required = None);
+                        md_tab(cx, &k).jump = Some(t.clone());
+                        cx.notify();
+                    })(window, cx)
+                })
+                .into_any_element(),
+        );
+    }
+    let (entity, k) = (cx.entity(), key.clone());
+    Some(kit::popover_at(
+        gpui::point(px(at.0), px(at.1)),
+        eid("rb-required-pop", &key.1),
+        px(160.),
+        px(360.),
+        Some(std::rc::Rc::new(handler(&entity, move |_this, _w, cx| {
+            with_tab(cx, &k, |t| t.required = None);
+            cx.notify();
+        }))),
+        rows,
+    ))
 }
 
 /// The control naming a cell's interpreter: the fence language's, `shell=`'s, or the target's
@@ -713,4 +870,115 @@ pub(super) fn shell_control(
         .build(window, cx)
     })
     .into_any_element()
+}
+
+/// Where the cell runs: "Local" or one of the front's `connections`, in a filterable picker. A
+/// pick writes the fence's `target=` in the buffer, so the command needs a new approval.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn target_control(
+    key: &Key,
+    book: &Runbook,
+    cell: &kubiq_runbook::model::Cell,
+    buffer: &Entity<EditorState>,
+    can_edit: bool,
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let menu = runbooks(cx)
+        .tabs
+        .get(key)
+        .and_then(|t| t.target_menu.clone())
+        .filter(|(c, _)| *c == cell.id);
+    let front_target = book.front.target.clone().filter(|t| t != "local");
+    let current = cell
+        .target
+        .clone()
+        .or_else(|| front_target.clone())
+        .unwrap_or_else(|| "local".into());
+    let all: Vec<String> = std::iter::once("local".to_string())
+        .chain(book.front.connections.iter().cloned())
+        .collect();
+    let (needle, focused) = match &menu {
+        Some((_, search)) => (
+            search.read(cx).value().trim().to_lowercase(),
+            search.read(cx).focus_handle(cx).is_focused(window),
+        ),
+        None => (String::new(), false),
+    };
+    let shown: Vec<String> = all
+        .into_iter()
+        .filter(|n| {
+            needle.is_empty() || crate::state::navigator::subsequence(&needle, &n.to_lowercase())
+        })
+        .collect();
+    let show = |n: &str| {
+        if n == "local" {
+            "Local".to_string()
+        } else {
+            n.to_string()
+        }
+    };
+    let entity = cx.entity();
+    let mut picker = kit::Picker::new(eid2("rb-target", &key.1, &cell.id), show(&current))
+        .icon(IconName::Globe)
+        .items(shown.iter().map(|n| show(n)))
+        .open(menu.is_some())
+        .style(kit::PickerStyle::Plain)
+        .tooltip(
+            "Where the cell runs: this machine, or a connection from the runbook settings. A \
+             change edits the buffer, so the command needs a new approval.",
+        );
+    if let Some(sel) = shown.iter().position(|n| *n == current) {
+        picker = picker.selected(sel);
+    }
+    if let Some((_, search)) = &menu {
+        picker = picker.search(search, focused);
+    }
+    if can_edit {
+        let (k1, k2, k3, id) = (key.clone(), key.clone(), key.clone(), cell.id.clone());
+        let (b, cell_id) = (buffer.clone(), cell.id.clone());
+        picker = picker
+            .on_toggle(ui::handler(&entity, move |_this, window, cx| {
+                let open = runbooks(cx)
+                    .tabs
+                    .get(&k1)
+                    .and_then(|t| t.target_menu.as_ref())
+                    .is_some_and(|(c, _)| *c == id);
+                let menu = (!open).then(|| {
+                    let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter"));
+                    search.update(cx, |s, cx| s.focus(window, cx));
+                    (id.clone(), search)
+                });
+                with_tab(cx, &k1, |t| t.target_menu = menu);
+                cx.notify();
+            }))
+            .on_dismiss(ui::handler(&entity, move |_this, _w, cx| {
+                with_tab(cx, &k2, |t| t.target_menu = None);
+                cx.notify();
+            }))
+            .on_pick(ui::indexed(&entity, move |_this, index, window, cx| {
+                with_tab(cx, &k3, |t| t.target_menu = None);
+                let Some(name) = shown.get(index) else {
+                    return;
+                };
+                // Local is no attribute, unless the front sends every cell elsewhere.
+                let target = match (name.as_str(), &front_target) {
+                    ("local", None) => None,
+                    (name, _) => Some(name),
+                };
+                let text = b.read(cx).value().to_string();
+                if let Some(new) = edit::set_cell_target(&text, &cell_id, target)
+                    && new != text
+                {
+                    b.update(cx, |s, cx| s.replace_all(new, window, cx));
+                }
+                cx.notify();
+            }));
+    }
+    div()
+        .flex_none()
+        .max_w(px(180.))
+        .when(!can_edit, |d| d.opacity(0.5))
+        .child(picker)
+        .into_any_element()
 }

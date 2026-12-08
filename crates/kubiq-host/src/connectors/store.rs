@@ -1,11 +1,12 @@
 //! Where a connection's token lives, and what it says about itself.
 //!
-//! Seven kinds of secret are filed here, in seven namespaces that cannot collide: a connection's
+//! Eight kinds of secret are filed here, in eight namespaces that cannot collide: a connection's
 //! token ([`key`]), the client secret of an OAuth registration Kubiq authenticates *as*
 //! ([`app_key`]), an API provider's key ([`ai_key`]), the passphrase or password an SSH
 //! profile authenticates with ([`ssh_key`]), the key that seals saved database passwords
-//! ([`db_key`]), a protected wiki's password ([`wiki_key`]), and the OAuth grant of a remote MCP
-//! server ([`grant_key`], `D248`). One store rather than seven, because
+//! ([`db_key`]), a protected wiki's password ([`wiki_key`]), the OAuth grant of a remote MCP
+//! server ([`grant_key`], `D248`), and a runbook's secret values ([`runbook_key`]). One store
+//! rather than eight, because
 //! whether the platform's keychain works at all is one fact and [`Store::usable`] answers it once —
 //! and because a second [`OsSecretStore`] over the same directory would be a second answer to it.
 //!
@@ -19,7 +20,7 @@
 //! [`credential_validity`] work here unmodified: it looks for a numeric `*expire*` field anywhere in
 //! a blob's JSON, so `expires_at` is found without either half knowing about the other.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -339,6 +340,52 @@ impl Store {
             .delete(&grant_key(resource))
             .map_err(|error| error.to_string())
     }
+
+    /// The secret values of one runbook, by name. Empty when none are filed or the store cannot be
+    /// read: a declared secret with no value refuses its run, so the two need no difference here.
+    pub fn runbook_secrets(&self, doc: &str) -> BTreeMap<String, String> {
+        self.inner
+            .get(&runbook_key(doc))
+            .ok()
+            .flatten()
+            .and_then(|blobs| {
+                let blob = blobs.iter().find(|blob| blob.name == BLOB)?;
+                serde_json::from_slice(&blob.bytes).ok()
+            })
+            .unwrap_or_default()
+    }
+
+    /// File one secret value of a runbook (`Some`), or forget it (`None`). The others stay. The
+    /// item is deleted when its last value goes.
+    pub fn set_runbook_secret(
+        &self,
+        doc: &str,
+        name: &str,
+        value: Option<&str>,
+    ) -> Result<(), String> {
+        let mut values = self.runbook_secrets(doc);
+        match value {
+            Some(value) => values.insert(name.to_string(), value.to_string()),
+            None => values.remove(name),
+        };
+        let result = if values.is_empty() {
+            self.inner.delete(&runbook_key(doc))
+        } else {
+            let bytes = serde_json::to_vec(&values).map_err(|error| error.to_string())?;
+            self.inner.set(&runbook_key(doc), &[blob(bytes)])
+        };
+        result.map_err(|error| error.to_string())
+    }
+}
+
+/// Where a runbook's secret values are filed — an eighth namespace, `runbook`, with one item per
+/// document: a JSON object of name to value. `doc` is `<project id>:<data dir name>`, so two
+/// projects with one path hold two items.
+pub fn runbook_key(doc: &str) -> CredentialId {
+    CredentialId {
+        harness: "runbook".to_string(),
+        name: doc.to_string(),
+    }
 }
 
 /// Where the OAuth grant of a remote MCP server is filed — a seventh namespace, `mcp:grant`,
@@ -451,4 +498,28 @@ fn slug(provider: ProviderId) -> String {
         .ok()
         .and_then(|value| value.as_str().map(str::to_string))
         .unwrap_or_else(|| format!("{provider:?}").to_lowercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agent_manager::credentials::MemorySecretStore;
+
+    #[test]
+    fn a_runbooks_secrets_are_one_item_per_document() {
+        let store = Store::with_secrets(Box::new(MemorySecretStore::new()));
+        let doc = "p1:ops-rotate";
+        assert!(store.runbook_secrets(doc).is_empty());
+        store.set_runbook_secret(doc, "TOKEN", Some("t0p")).unwrap();
+        store.set_runbook_secret(doc, "PASS", Some("pw")).unwrap();
+        store.set_runbook_secret("p2:ops-rotate", "TOKEN", Some("other")).unwrap();
+        let values = store.runbook_secrets(doc);
+        assert_eq!(values.get("TOKEN").map(String::as_str), Some("t0p"));
+        assert_eq!(values.get("PASS").map(String::as_str), Some("pw"));
+        store.set_runbook_secret(doc, "TOKEN", None).unwrap();
+        store.set_runbook_secret(doc, "PASS", None).unwrap();
+        assert!(store.runbook_secrets(doc).is_empty());
+        assert_eq!(store.runbook_secrets("p2:ops-rotate").len(), 1);
+        assert_eq!(runbook_key(doc).harness, "runbook");
+    }
 }

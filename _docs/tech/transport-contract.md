@@ -5,7 +5,7 @@ kind: tech
 status: draft
 summary: The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, browser, remote-tool, connector, repository, MCP sign-in, task-source, assist, notification, web asset, drone-mode and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant.
 read_when: you are adding, changing or removing a message, or wiring either half to the bus
-updated: 2026-12-07
+updated: 2026-12-08
 verified: 2026-12-07
 code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/nav.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/mcp/code_nav.rs, crates/kubiq-proto/src/workspace.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/mcp/workspaces.rs, crates/kubiq-host/src/drone_modes.rs, crates/kubiq-host/src/mcp/proxy.rs, crates/kubiq-host/src/mcp/relay.rs, crates/kubiq-host/src/mcp/auth.rs, crates/kubiq-host/src/mcp/sign_in.rs]
 depends_on: [tech-architecture]
@@ -1064,14 +1064,20 @@ carries an enum; the records are in `kubiq-proto/src/runbook.rs`, the model re-e
 the person saw), `Stop`, `DeleteRuns { cell, attempt: Option<u64> }` (one attempt, or every run of
 the cell with `None`), `RenameCell { from, to }`, `Skip`, `Override`, `Verdict`, `Dismiss`,
 `AcceptReadonly`, `Bind`, `AutoNotify { on }`, `NotifyAgent`, `ReadOutput { cell, attempt, query }`
-and `Action { action, fields }` (a provider's, `D242`). `DeleteRuns` and `RenameCell` are refused
+`Action { action, fields }` (a provider's, `D242`), `ReadSettings`,
+`SetConnection { name, profile: Option<SshProfileId> }` and `SetSecret { name, value: Option<Secret> }`.
+`None` unbinds the connection or forgets the secret. A secret's value crosses only in a `Secret`,
+from the window to the host, and never comes back. `DeleteRuns` and `RenameCell` are refused
 while the cell runs. `AutoNotify` sets whether the bound agent gets its news at once, and `NotifyAgent`
 sends the queued news in one message. The snapshot carries `auto_notify` and `pending_notify`.
 
 `State { snapshot, bound }`, `Tail` (at most 15 lines a frame) and `Finished` go to every window.
 `Ran` (started and refused cells), `Output`, `ActionDone` and `Refused` answer the asker. `Output`
 echoes the `query` it answers (`None` from an older host), so a window routes an excerpt apart from
-a full log. `OutputQuery` is `Head`, `Tail`, `Range`, `Grep`, `All` and `Excerpt`. `Excerpt` returns
+a full log. `Settings(RunbookSettings { connections, secrets, error })` answers `ReadSettings` to the
+asker, and goes to every window after a `SetConnection` or `SetSecret`. `connections` maps a
+connection name to its `SshProfileId`, and `secrets` names the secrets with a value on this host.
+A host with no keychain (a drone) answers with an `error` and refuses `Set*`. `OutputQuery` is `Head`, `Tail`, `Range`, `Grep`, `All` and `Excerpt`. `Excerpt` returns
 a finished attempt's recorded excerpt from the evidence, with no log.
 
 A project served by a drone is answered by that drone, which advertises `CAP_RUNBOOK` (`D243`).

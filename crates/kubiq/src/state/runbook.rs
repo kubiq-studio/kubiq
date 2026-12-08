@@ -10,10 +10,10 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::rc::Rc;
 
-use gpui::{App, Entity, Global, Subscription};
+use gpui::{App, AppContext as _, Entity, Global, Subscription};
 use gpui_component::input::{EditorState, InputState};
-use kubiq_proto::ids::ProjectId;
-use kubiq_proto::runbook::{ActionSpec, Approval, RunOptions, Snapshot, Tail};
+use kubiq_proto::ids::{ProjectId, SshProfileId};
+use kubiq_proto::runbook::{ActionSpec, Approval, RunOptions, RunbookSettings, Snapshot, Tail};
 use kubiq_proto::work::AgentId;
 use kubiq_runbook::model::Runbook;
 
@@ -123,6 +123,11 @@ pub struct Tab {
     pub excerpts_asked: HashMap<(String, u64), std::time::Instant>,
     /// Code cells the reader collapsed to their header line, by id. View state only.
     pub shut: std::collections::HashSet<String>,
+    /// Code cells whose code block the reader collapsed to its first lines, by id. The cell's
+    /// runs stay. View state only.
+    pub code_shut: std::collections::HashSet<String>,
+    /// The open requirements popover: the cell and where the pointer went down.
+    pub required: Option<(String, (f32, f32))>,
     /// The document as the host has it, taken at the last draw where the buffer was clean and the
     /// snapshot current: what a dirty buffer is compared with.
     pub saved: Option<Saved>,
@@ -134,6 +139,137 @@ pub struct Tab {
     pub delete: Option<Delete>,
     /// The open rename prompt: the cell and the field.
     pub rename: Option<(String, Entity<InputState>)>,
+    /// The open settings dialog.
+    pub settings: Option<SettingsForm>,
+    /// What this host keeps for the runbook outside its file, as it last said (`Settings`).
+    pub filed: Option<RunbookSettings>,
+    /// The open connection picker of a cell: the cell and its filter field.
+    pub target_menu: Option<(String, Entity<InputState>)>,
+}
+
+/// The settings dialog. Environment rows and the name lists go into the frontmatter on Save. A
+/// secret value and a connection's profile go to the host, never into the buffer.
+pub struct SettingsForm {
+    pub env: Vec<EnvRow>,
+    pub secrets: Vec<SecretRow>,
+    pub connections: Vec<ConnRow>,
+    pub open: Option<SettingsMenu>,
+    /// The filter field of the open picker.
+    pub search: Entity<InputState>,
+    /// Why the last Save wrote nothing.
+    pub error: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct EnvRow {
+    pub key: Entity<InputState>,
+    pub value: Entity<InputState>,
+}
+
+/// A secret: its name and a write-only value field, empty on open.
+#[derive(Clone)]
+pub struct SecretRow {
+    pub name: Entity<InputState>,
+    pub value: Entity<InputState>,
+    pub forget: bool,
+}
+
+/// A connection: its name and the SSH profile it is bound to on this host. `touched` is set when
+/// the person picks a profile, so a late answer from the host does not replace the pick.
+#[derive(Clone)]
+pub struct ConnRow {
+    pub name: Entity<InputState>,
+    pub profile: Option<SshProfileId>,
+    pub touched: bool,
+}
+
+/// A write-only secret value field: masked, empty.
+pub fn secret_field(window: &mut gpui::Window, cx: &mut App) -> Entity<InputState> {
+    cx.new(|cx| {
+        InputState::new(window, cx)
+            .masked(true)
+            .placeholder("Type a new value")
+    })
+}
+
+/// The open picker of the settings dialog.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SettingsMenu {
+    /// The Linux hosts list.
+    Hosts,
+    /// The profile picker of connection row `n`.
+    Row(usize),
+}
+
+/// A connection name made from an SSH profile's name: lowercase letters and digits, every other
+/// run of characters as one `-`. `host` when nothing is left.
+pub fn connection_slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.trim().chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let out = out.trim_end_matches('-').to_string();
+    if out.is_empty() { "host".into() } else { out }
+}
+
+/// `base`, or `base-2`, `base-3`… : the first that `taken` does not hold.
+pub fn unique_name(base: &str, taken: &[String]) -> String {
+    let mut name = base.to_string();
+    let mut n = 2;
+    while taken.iter().any(|t| *t == name) {
+        name = format!("{base}-{n}");
+        n += 1;
+    }
+    name
+}
+
+/// An environment or secret name: `[A-Za-z_][A-Za-z0-9_]*`.
+pub fn valid_var(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Why the settings cannot be saved, or `None`. The names are trimmed, empty rows dropped.
+pub fn settings_problem(env: &[String], secrets: &[String], connections: &[String]) -> Option<String> {
+    let mut vars: Vec<&String> = Vec::new();
+    for name in env.iter().chain(secrets) {
+        if !valid_var(name) {
+            return Some(format!(
+                "{name}: a variable name has letters, digits and _, and does not start with a digit"
+            ));
+        }
+        if name == "RUNBOOK_ENV" {
+            return Some("RUNBOOK_ENV is set by the runbook: use another name".into());
+        }
+        if vars.contains(&name) {
+            return Some(format!("{name} is given two times"));
+        }
+        vars.push(name);
+    }
+    let mut seen: Vec<&String> = Vec::new();
+    for name in connections {
+        if !kubiq_runbook::shell::is_connection_name(name) {
+            return Some(format!(
+                "{name}: a connection name has letters, digits, -, _ and ., and does not start \
+                 with - or ."
+            ));
+        }
+        if name == "local" {
+            return Some("local is the local machine: use another connection name".into());
+        }
+        if seen.contains(&name) {
+            return Some(format!("Connection {name} is given two times"));
+        }
+        seen.push(name);
+    }
+    None
 }
 
 /// A section of the document: a cell by id, or a prose block by index.
@@ -229,6 +365,26 @@ mod tests {
         let next = Parsed::refresh(Some(&first), |_| false, || format!("{text}\nmore\n"));
         assert_eq!(next.generation, 2);
         assert_ne!(next.rev, first.rev);
+    }
+
+    #[test]
+    fn a_profile_name_makes_a_connection_name() {
+        assert_eq!(connection_slug("Prod DB (eu)"), "prod-db-eu");
+        assert_eq!(connection_slug("  --  "), "host");
+        assert_eq!(unique_name("db", &["db".into(), "db-2".into()]), "db-3");
+        assert!(kubiq_runbook::shell::is_connection_name(&connection_slug("Build #1")));
+    }
+
+    #[test]
+    fn settings_names_are_checked() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(settings_problem(&s(&["A", "_b1"]), &s(&["TOKEN"]), &s(&["prod-db"])), None);
+        assert!(settings_problem(&s(&["1A"]), &[], &[]).is_some());
+        assert!(settings_problem(&s(&["A"]), &s(&["A"]), &[]).is_some());
+        assert!(settings_problem(&[], &s(&["RUNBOOK_ENV"]), &[]).is_some());
+        assert!(settings_problem(&[], &[], &s(&["local"])).is_some());
+        assert!(settings_problem(&[], &[], &s(&["a", "a"])).is_some());
+        assert!(settings_problem(&[], &[], &s(&["-a"])).is_some());
     }
 
     #[test]

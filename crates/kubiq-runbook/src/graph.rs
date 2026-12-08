@@ -105,7 +105,8 @@ pub struct Command {
 }
 
 /// A prelude that applies to no cell is a warning: its interpreter is not a known shell
-/// (`code: prelude-shell`), or no cell of its family exists (`code: unused-prelude`).
+/// (`code: prelude-shell`), or no cell below it of its family and on its target exists
+/// (`code: unused-prelude`).
 pub fn lint_preludes(book: &Runbook, commands: &BTreeMap<String, Command>, lints: &mut Lints) {
     for p in book.preludes() {
         let Some(cmd) = commands.get(&p.id) else {
@@ -123,7 +124,7 @@ pub fn lint_preludes(book: &Runbook, commands: &BTreeMap<String, Command>, lints
             (
                 "unused-prelude",
                 format!(
-                    "#{}: no cell of its interpreter family runs this prelude",
+                    "#{}: no cell below it of its interpreter family and connection runs this prelude",
                     p.id
                 ),
             )
@@ -193,17 +194,37 @@ pub fn commands_on(
     os: crate::shell::Os,
     exists: &dyn Fn(&str) -> bool,
 ) -> BTreeMap<String, Command> {
+    let target_of = |c: &crate::model::Cell| {
+        crate::shell::Target::parse(c.target.as_deref().or(book.front.target.as_deref()))
+    };
+    // The runbook settings an approval binds. Empty for a runbook with no `env:` and no
+    // `secrets:`, so its hashes stay as they were.
+    let settings = {
+        let mut secrets = book.front.secrets.clone();
+        secrets.sort();
+        let env: Vec<String> = book
+            .front
+            .env
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect();
+        if env.is_empty() && secrets.is_empty() {
+            String::new()
+        } else {
+            format!("|env:{}|secrets:{}", env.join(","), secrets.join(","))
+        }
+    };
     book.cells
         .iter()
         .map(|cell| {
-            // An ssh target's interpreter is chosen for its OS, and its existence is not this
+            // A remote target's interpreter is chosen for its OS, and its existence is not this
             // host's to answer.
-            let target = crate::shell::Target::parse(
-                cell.target.as_deref().or(book.front.target.as_deref()),
-            );
+            let target = target_of(cell);
             let shell_of = |c: &crate::model::Cell| match &target {
-                crate::shell::Target::Ssh { os: far, .. } => {
-                    crate::shell::interpreter(&c.lang, c.shell.as_deref(), *far, &|p| p == "pwsh")
+                crate::shell::Target::Ssh { .. } | crate::shell::Target::Connection(_) => {
+                    crate::shell::interpreter(&c.lang, c.shell.as_deref(), target.os(), &|p| {
+                        p == "pwsh"
+                    })
                 }
                 _ => crate::shell::interpreter(&c.lang, c.shell.as_deref(), os, exists),
             };
@@ -220,12 +241,13 @@ pub fn commands_on(
                     is_prelude: false,
                 }
             } else {
-                // Every prelude of this cell's interpreter family, judged on this cell's target.
-                // A cell of an unknown interpreter takes none.
+                // Every prelude above this cell, of its interpreter family and on its target,
+                // judged on this cell's target. A cell of an unknown interpreter takes none.
                 let family = crate::shell::prelude_family(&shell);
                 let prelude: Vec<String> = match family {
                     Some(family) if !cell.prelude => book
                         .preludes()
+                        .filter(|p| p.block < cell.block && target_of(p) == target)
                         .filter(|p| crate::shell::prelude_family(&shell_of(p)) == Some(family))
                         .map(|p| p.id.clone())
                         .collect(),
@@ -248,8 +270,8 @@ pub fn commands_on(
                     _ => cell.target.clone().or_else(|| book.front.target.clone()),
                 };
                 let bound_to = match &target {
-                    Some(t) => format!("{t}|{shell}"),
-                    None => shell.clone(),
+                    Some(t) => format!("{t}|{shell}{settings}"),
+                    None => format!("{shell}{settings}"),
                 };
                 // The approval binds the whole script: an edit to a prelude moves this hash too.
                 command.hash = params::command_hash(
@@ -879,6 +901,61 @@ mod tests {
         block_after_preludes(&book, &cmds, &mut lints);
         assert!(lints.blocked.contains("a"));
         assert!(lints.lints.iter().any(|l| l.code == "prelude"));
+    }
+
+    #[test]
+    fn a_mid_prelude_applies_only_below_and_only_on_its_connection() {
+        let text = "---\nconnections: [db]\n---\n```sh {#top prelude}\nset -e\n```\n```sh {#a}\ntrue\n```\n```sh {#mid prelude}\ncd /srv\n```\n```sh {#remote prelude target=db}\ncd /var\n```\n```sh {#b}\ntrue\n```\n```sh {#c target=db}\ntrue\n```\n```sh {#d target=local}\ntrue\n```\n";
+        let book = Runbook::parse(text);
+        let cmds = commands(&book, &Bindings::default());
+        assert_eq!(
+            cmds["a"].prelude,
+            ["top"],
+            "a prelude below a cell is not in it"
+        );
+        assert_eq!(cmds["b"].prelude, ["top", "mid"]);
+        assert_eq!(
+            cmds["c"].prelude,
+            ["remote"],
+            "only the preludes of its connection"
+        );
+        assert_eq!(cmds["d"].prelude, ["top", "mid"]);
+        assert_eq!(cmds["c"].target.as_deref(), Some("db"));
+        assert_eq!(cmds["d"].target, None);
+        let mut lints = lint(&book, None);
+        lint_preludes(&book, &cmds, &mut lints);
+        assert!(lints.lints.is_empty(), "{:?}", lints.lints);
+
+        // A prelude with no cell below it on its connection is unused.
+        let book = Runbook::parse("```sh {#a}\ntrue\n```\n```sh {#late prelude}\nset -e\n```\n");
+        let cmds = commands(&book, &Bindings::default());
+        let mut lints = Lints::default();
+        lint_preludes(&book, &cmds, &mut lints);
+        assert_eq!(lints.lints[0].code, "unused-prelude");
+    }
+
+    #[test]
+    fn connections_keep_every_hash_and_env_or_secrets_move_them() {
+        let body = "```sh {#setup prelude}\nset -e\n```\n```sh {#a}\ntrue\n```\n";
+        let hash = |text: &str| {
+            commands(&Runbook::parse(text), &Bindings::default())["a"]
+                .hash
+                .clone()
+        };
+        let plain = hash(body);
+        assert_eq!(plain, hash(&format!("---\nrunbook: x\n---\n{body}")));
+        assert_eq!(plain, hash(&format!("---\nconnections: [db]\n---\n{body}")));
+        let env = hash(&format!("---\nenv: {{ A: \"1\" }}\n---\n{body}"));
+        let secret = hash(&format!("---\nsecrets: [PW]\n---\n{body}"));
+        assert_ne!(plain, env);
+        assert_ne!(plain, secret);
+        assert_ne!(env, secret);
+        assert_ne!(env, hash(&format!("---\nenv: {{ A: \"2\" }}\n---\n{body}")));
+        // The order of `secrets:` is not part of the hash.
+        assert_eq!(
+            hash(&format!("---\nsecrets: [A, B]\n---\n{body}")),
+            hash(&format!("---\nsecrets: [B, A]\n---\n{body}"))
+        );
     }
 
     #[test]

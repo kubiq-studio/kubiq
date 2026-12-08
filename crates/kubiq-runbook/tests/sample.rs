@@ -14,7 +14,11 @@ use kubiq_runbook::{excerpt, project, structure};
 
 fn sample() -> Option<String> {
     let path = std::env::var("KUBIQ_RUNBOOK_SAMPLE").unwrap_or_else(|_| {
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../../_data/docs/sample.runbook.md").to_string()
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../_data/docs/sample.runbook.md"
+        )
+        .to_string()
     });
     match std::fs::read_to_string(&path) {
         Ok(t) => Some(t),
@@ -29,7 +33,11 @@ fn sample() -> Option<String> {
 fn the_sample_reads_lints_and_edits_without_loss() {
     let Some(text) = sample() else { return };
     let book = Runbook::parse(&text);
-    assert!(book.front.error.is_none(), "frontmatter: {:?}", book.front.error);
+    assert!(
+        book.front.error.is_none(),
+        "frontmatter: {:?}",
+        book.front.error
+    );
 
     // Every fenced cell is found: each non-output fence with an attribute group, plus check fences.
     let fences: Vec<_> = book
@@ -89,7 +97,12 @@ fn the_sample_reads_lints_and_edits_without_loss() {
     let secs = structure::sections(&text);
     assert!(!secs.is_empty());
     for s in &secs {
-        let same = format!("{}{}{}", &text[..s.span.start], &text[s.span.clone()], &text[s.span.end..]);
+        let same = format!(
+            "{}{}{}",
+            &text[..s.span.start],
+            &text[s.span.clone()],
+            &text[s.span.end..]
+        );
         assert_eq!(same, text, "section replaced by itself");
     }
     let mut moved = 0;
@@ -109,7 +122,11 @@ fn the_sample_reads_lints_and_edits_without_loss() {
                 l.sort_unstable();
                 l.into_iter().map(String::from).collect::<Vec<_>>()
             };
-            assert_eq!(sorted(&down), sorted(&text), "move down lost a line, section {k}");
+            assert_eq!(
+                sorted(&down),
+                sorted(&text),
+                "move down lost a line, section {k}"
+            );
             merged += 1;
             continue;
         }
@@ -131,7 +148,10 @@ fn the_sample_reads_lints_and_edits_without_loss() {
 
     // Re-projecting with no evidence leaves every output block as it was.
     let projected = project::project(&text, &Evidence::default());
-    assert_eq!(projected, text, "project with empty evidence changed the file");
+    assert_eq!(
+        projected, text,
+        "project with empty evidence changed the file"
+    );
 
     eprintln!(
         "sample summary: {} cells, {} preludes, {} output blocks ({} old-numbered, {} excerpt lines), \

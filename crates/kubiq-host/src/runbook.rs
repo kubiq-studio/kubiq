@@ -9,20 +9,232 @@
 //! registers none, so a runbook here is a scratch run: its literal defaults, its own evidence.
 
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use kubiq_proto::bus::{Mailbox, Voice};
-use kubiq_proto::ids::ProjectId;
+use kubiq_proto::ids::{ProjectId, SshProfileId};
 use kubiq_proto::messages::Message;
-use kubiq_proto::runbook::{RunbookEvent, RunbookRequest};
+use kubiq_proto::runbook::{RunbookEvent, RunbookRequest, RunbookSettings};
+use kubiq_proto::settings::{SshAuth, SshProfile};
 use kubiq_proto::work::AgentId;
+use serde::{Deserialize, Serialize};
 
 use crate::store::project_dir::ProjectData;
 
 pub use kubiq_runbook as engine;
-pub use kubiq_runbook::service::{DocRef, Event, Limits, Provider, Service};
+pub use kubiq_runbook::service::{DocRef, Event, Limits, Provider, Resolver, Route, Service};
+
+/// This machine's settings of one runbook, as `settings.json` beside its evidence holds them. Not
+/// in the document, so a binding never travels with the file through git.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalSettings {
+    /// The SSH profile each connection of the front matter is bound to.
+    #[serde(default)]
+    pub connections: BTreeMap<String, SshProfileId>,
+}
+
+impl LocalSettings {
+    fn path(doc: &DocRef) -> PathBuf {
+        doc.data.join("settings.json")
+    }
+
+    /// The settings of `doc`. No file is no binding; a file that cannot be read is an `Err`.
+    pub fn read(doc: &DocRef) -> Result<Self, String> {
+        match std::fs::read(Self::path(doc)) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|error| format!("the runbook settings cannot be read: {error}")),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(format!("the runbook settings cannot be read: {error}")),
+        }
+    }
+
+    pub fn write(&self, doc: &DocRef) -> Result<(), String> {
+        let bytes = serde_json::to_vec_pretty(self).map_err(|error| error.to_string())?;
+        std::fs::create_dir_all(&doc.data)
+            .and_then(|()| crate::atomic::write_atomic(&Self::path(doc), &bytes))
+            .map_err(|error| format!("the runbook settings cannot be written: {error}"))
+    }
+}
+
+/// Where a runbook's secret values are kept: the platform keychain, through the connector family's
+/// store (`connectors::store::runbook_key`). A trait so the lean host, which has no keychain,
+/// builds without it.
+pub trait SecretValues: Send + Sync {
+    /// Every value filed for the item `doc`, by name.
+    fn values(&self, doc: &str) -> BTreeMap<String, String>;
+    /// File one value (`Some`), or forget it (`None`).
+    fn set(&self, doc: &str, name: &str, value: Option<&str>) -> Result<(), String>;
+}
+
+#[cfg(feature = "listener")]
+impl SecretValues for crate::connectors::store::Store {
+    fn values(&self, doc: &str) -> BTreeMap<String, String> {
+        self.runbook_secrets(doc)
+    }
+
+    fn set(&self, doc: &str, name: &str, value: Option<&str>) -> Result<(), String> {
+        self.set_runbook_secret(doc, name, value)
+    }
+}
+
+/// Looks an SSH profile up by id, in the settings as they are now.
+pub type Profiles = Arc<dyn Fn(SshProfileId) -> Option<SshProfile> + Send + Sync>;
+
+/// The host's [`Resolver`]: a connection is the SSH profile `settings.json` binds it to, and a
+/// secret is the keychain's value. Secret values are read once per document and kept in memory
+/// until one of them is set. `settings.json` is read once per document too, because the engine
+/// asks for a route on every read; a binding set here replaces the copy. The profile is looked up
+/// on every call, in memory, so an edited profile is used at once.
+pub struct HostResolver {
+    profiles: Profiles,
+    secrets: Arc<dyn SecretValues>,
+    config_root: PathBuf,
+    cache: Mutex<HashMap<String, BTreeMap<String, String>>>,
+    local: Mutex<HashMap<PathBuf, LocalSettings>>,
+}
+
+impl HostResolver {
+    pub fn new(profiles: Profiles, secrets: Arc<dyn SecretValues>, config_root: PathBuf) -> Self {
+        Self {
+            profiles,
+            secrets,
+            config_root,
+            cache: Mutex::default(),
+            local: Mutex::default(),
+        }
+    }
+
+    /// The settings of `doc`, from memory after the first read. A file that cannot be read is not
+    /// kept, so it is read again next time.
+    fn local(&self, doc: &DocRef) -> Result<LocalSettings, String> {
+        let mut held = self.local.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(local) = held.get(&doc.data) {
+            return Ok(local.clone());
+        }
+        let local = LocalSettings::read(doc)?;
+        held.insert(doc.data.clone(), local.clone());
+        Ok(local)
+    }
+
+    /// The keychain item of `doc`: its project and its data folder's name, so two projects with
+    /// one path hold two items.
+    fn item(doc: &DocRef) -> String {
+        format!(
+            "{}:{}",
+            doc.project,
+            kubiq_runbook::service::data_dir_name(&doc.rel)
+        )
+    }
+
+    /// The settings a window draws: the bindings and the names of the secrets with a value.
+    pub fn settings(&self, doc: &DocRef) -> RunbookSettings {
+        let (connections, error) = match self.local(doc) {
+            Ok(local) => (local.connections, None),
+            Err(error) => (BTreeMap::new(), Some(error)),
+        };
+        RunbookSettings {
+            connections,
+            secrets: self.secrets(doc).into_keys().collect(),
+            error,
+        }
+    }
+
+    /// Bind `name` to `profile`, or unbind it.
+    pub fn set_connection(
+        &self,
+        doc: &DocRef,
+        name: &str,
+        profile: Option<SshProfileId>,
+    ) -> Result<(), String> {
+        let mut held = self.local.lock().unwrap_or_else(|e| e.into_inner());
+        held.remove(&doc.data);
+        let mut local = LocalSettings::read(doc)?;
+        match profile {
+            Some(profile) => local.connections.insert(name.to_string(), profile),
+            None => local.connections.remove(name),
+        };
+        local.write(doc)?;
+        held.insert(doc.data.clone(), local);
+        Ok(())
+    }
+
+    /// File a secret's value, or forget it.
+    pub fn set_secret(&self, doc: &DocRef, name: &str, value: Option<&str>) -> Result<(), String> {
+        let item = Self::item(doc);
+        self.cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&item);
+        self.secrets.set(&item, name, value)
+    }
+}
+
+impl Resolver for HostResolver {
+    fn route(&self, doc: &DocRef, connection: &str) -> Result<Route, String> {
+        let local = self.local(doc)?;
+        let Some(id) = local.connections.get(connection) else {
+            return Err(format!(
+                "connection {connection} has no SSH profile on this machine; bind it in the runbook settings"
+            ));
+        };
+        let Some(profile) = (self.profiles)(*id) else {
+            return Err(format!(
+                "the SSH profile of connection {connection} does not exist; bind it again in the runbook settings"
+            ));
+        };
+        ssh_route(&profile, &self.config_root).ok_or_else(|| {
+            format!("the SSH profile of connection {connection} has no host that ssh can use")
+        })
+    }
+
+    fn secrets(&self, doc: &DocRef) -> BTreeMap<String, String> {
+        let item = Self::item(doc);
+        self.cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(item.clone())
+            .or_insert_with(|| self.secrets.values(&item))
+            .clone()
+    }
+}
+
+/// The `ssh` options of `profile`, then its destination last — the same reading of the profile a
+/// database tunnel makes (`kubiq_proto::ssh::tunnel_command`), and the askpass environment when a
+/// secret is filed. `None` when the destination cannot be put in an argv.
+pub fn ssh_route(profile: &SshProfile, config_root: &Path) -> Option<Route> {
+    use kubiq_proto::ssh;
+    let target = ssh::typable_target(profile)?;
+    let mut command = std::process::Command::new("ssh");
+    ssh::apply_connection_options(&mut command, profile, ssh::ConnectionKind::Ssh);
+    // A config alias can have no secret filed, so a prompt is one nothing will ever answer.
+    if matches!(profile.auth, SshAuth::ConfigAlias) {
+        command.arg("-o").arg("BatchMode=yes");
+    }
+    command.arg(target);
+    let root = config_root.to_string_lossy();
+    ssh::apply_askpass(
+        &mut command,
+        profile,
+        Some(root.as_ref()).filter(|r| !r.is_empty()),
+    );
+    Some(Route {
+        args: command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect(),
+        env: command
+            .get_envs()
+            .filter_map(|(key, value)| {
+                Some((
+                    key.to_string_lossy().into_owned(),
+                    value?.to_string_lossy().into_owned(),
+                ))
+            })
+            .collect(),
+    })
+}
 
 /// The MCP server a runbook's events point the agent at (`mcp::catalogue::KUBIQ_RUNBOOK`, named
 /// here too because a lean host — a drone — has no `mcp`).
@@ -144,6 +356,7 @@ pub struct Runbooks {
     voice: Option<Voice>,
     config_root: PathBuf,
     jobs: flume::Sender<Job>,
+    resolver: Option<Arc<HostResolver>>,
 }
 
 /// Shared by the coordinator and the MCP listener.
@@ -152,31 +365,37 @@ pub type Handle = Arc<Runbooks>;
 impl Runbooks {
     /// Start the worker and the thread window requests are served on, in the order they came.
     /// `voice` is the host's own inbox, where a bound agent's events are queued; `None` (a test)
-    /// queues nothing.
+    /// queues nothing. `resolver` binds connections and secrets; `None` (a drone, a test) has
+    /// neither, and a runbook that names one is told so.
     pub fn start(
         config_root: PathBuf,
         everyone: Mailbox,
         voice: Option<Voice>,
         providers: Registry,
+        resolver: Option<Arc<HostResolver>>,
     ) -> Handle {
         let bound: Bound = Arc::default();
-        let service = Service::new(
+        let mut service = Service::new(
             Arc::new(Reporter {
-                everyone,
+                everyone: everyone.clone(),
                 voice: voice.clone(),
                 bound: bound.clone(),
             }),
             providers.providers,
             Limits::default(),
         );
+        if let Some(resolver) = &resolver {
+            service = service.with_resolver(resolver.clone());
+        }
         let (jobs, rx) = flume::unbounded::<Job>();
         let worker = service.clone();
         let binder = bound.clone();
+        let settings = resolver.clone();
         std::thread::Builder::new()
             .name("kubiq-runbook".into())
             .spawn(move || {
                 while let Ok(job) = rx.recv() {
-                    serve(&worker, &binder, job);
+                    serve(&worker, &binder, &everyone, settings.as_deref(), job);
                 }
             })
             .expect("the runbook thread");
@@ -186,7 +405,14 @@ impl Runbooks {
             voice,
             config_root,
             jobs,
+            resolver,
         })
+    }
+
+    /// This machine's settings of `doc`, for the agent's `read_runbook`. `None` on a host with no
+    /// resolver.
+    pub fn settings(&self, doc: &DocRef) -> Option<RunbookSettings> {
+        self.resolver.as_ref().map(|resolver| resolver.settings(doc))
     }
 
     pub fn service(&self) -> &Service {
@@ -314,7 +540,16 @@ impl Runbooks {
     }
 }
 
-fn serve(service: &Service, bound: &Bound, job: Job) {
+/// Why a host with no resolver refuses a settings request.
+const NO_SETTINGS: &str = "runbook connections and secrets are not available on this host";
+
+fn serve(
+    service: &Service,
+    bound: &Bound,
+    everyone: &Mailbox,
+    resolver: Option<&HostResolver>,
+    job: Job,
+) {
     let Job {
         asker,
         doc,
@@ -408,6 +643,23 @@ fn serve(service: &Service, bound: &Bound, job: Job) {
                 },
             })
         }
+        RunbookRequest::ReadSettings => Some(match resolver {
+            Some(resolver) => RunbookEvent::Settings(resolver.settings(&doc)),
+            None => RunbookEvent::Settings(RunbookSettings {
+                error: Some(NO_SETTINGS.to_string()),
+                ..RunbookSettings::default()
+            }),
+        }),
+        RunbookRequest::SetConnection { name, profile } => {
+            changed(service, everyone, resolver, &doc, |resolver| {
+                resolver.set_connection(&doc, &name, profile)
+            })
+        }
+        RunbookRequest::SetSecret { name, value } => {
+            changed(service, everyone, resolver, &doc, |resolver| {
+                resolver.set_secret(&doc, &name, value.as_ref().map(|v| v.expose()))
+            })
+        }
     };
     if let Some(event) = answer
         && let Ok(project_id) = doc.project.parse::<ProjectId>()
@@ -418,6 +670,36 @@ fn serve(service: &Service, bound: &Bound, job: Job) {
             event: Box::new(event),
         });
     }
+}
+
+/// Apply one settings change, then tell every window the new settings and re-read the document so
+/// its lints and its blocked cells follow. A refusal goes to the asker alone.
+fn changed(
+    service: &Service,
+    everyone: &Mailbox,
+    resolver: Option<&HostResolver>,
+    doc: &DocRef,
+    change: impl FnOnce(&HostResolver) -> Result<(), String>,
+) -> Option<RunbookEvent> {
+    let Some(resolver) = resolver else {
+        return Some(RunbookEvent::Refused {
+            reason: NO_SETTINGS.to_string(),
+        });
+    };
+    if let Err(reason) = change(resolver) {
+        return Some(RunbookEvent::Refused { reason });
+    }
+    if let Ok(project_id) = doc.project.parse::<ProjectId>() {
+        everyone.send(Message::RunbookEvent {
+            project_id,
+            rel: doc.rel.clone(),
+            event: Box::new(RunbookEvent::Settings(resolver.settings(doc))),
+        });
+    }
+    service
+        .open(doc)
+        .err()
+        .map(|reason| RunbookEvent::Refused { reason })
 }
 
 #[cfg(test)]
@@ -431,6 +713,7 @@ mod tests {
             Mailbox::nowhere(),
             None,
             Registry::new(),
+            None,
         );
         let id = ProjectId::generate();
         let root = Path::new("/p");
@@ -441,5 +724,135 @@ mod tests {
         let doc = handle.doc(id, root, "./ops/rotate.runbook.md").unwrap();
         assert_eq!(doc.rel, "ops/rotate.runbook.md");
         assert!(doc.data.to_string_lossy().contains("runbooks"));
+    }
+
+    fn doc(dir: &Path) -> DocRef {
+        DocRef {
+            project: ProjectId::generate().to_string(),
+            root: dir.join("project"),
+            rel: "ops.runbook.md".into(),
+            data: dir.join("data"),
+        }
+    }
+
+    fn profile(auth: SshAuth) -> SshProfile {
+        SshProfile {
+            id: SshProfileId::generate(),
+            name: "build".into(),
+            host: "build.example".into(),
+            port: 2222,
+            user: "ops".into(),
+            auth,
+            initial_command: None,
+            terminal_enabled: false,
+            features: Default::default(),
+        }
+    }
+
+    #[derive(Default)]
+    struct Memory {
+        values: Mutex<HashMap<String, BTreeMap<String, String>>>,
+        reads: std::sync::atomic::AtomicUsize,
+    }
+
+    impl SecretValues for Memory {
+        fn values(&self, doc: &str) -> BTreeMap<String, String> {
+            self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.values
+                .lock()
+                .unwrap()
+                .get(doc)
+                .cloned()
+                .unwrap_or_default()
+        }
+
+        fn set(&self, doc: &str, name: &str, value: Option<&str>) -> Result<(), String> {
+            let mut values = self.values.lock().unwrap();
+            let item = values.entry(doc.to_string()).or_default();
+            match value {
+                Some(value) => item.insert(name.into(), value.into()),
+                None => item.remove(name),
+            };
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn settings_json_round_trips_beside_the_evidence() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = doc(dir.path());
+        assert_eq!(LocalSettings::read(&doc).unwrap(), LocalSettings::default());
+        let id = SshProfileId::generate();
+        let mut local = LocalSettings::default();
+        local.connections.insert("build".into(), id);
+        local.write(&doc).unwrap();
+        assert!(doc.data.join("settings.json").is_file());
+        assert_eq!(LocalSettings::read(&doc).unwrap(), local);
+        std::fs::write(doc.data.join("settings.json"), "{").unwrap();
+        assert!(LocalSettings::read(&doc).is_err());
+    }
+
+    #[test]
+    fn a_route_is_the_bound_profiles_ssh_options_then_its_destination() {
+        let agent = ssh_route(&profile(SshAuth::Agent), Path::new("/cfg")).unwrap();
+        assert_eq!(agent.args.first().map(String::as_str), Some("-p"));
+        assert_eq!(agent.args.last().map(String::as_str), Some("build.example"));
+        assert!(agent.args.iter().any(|a| a == "BatchMode=yes"));
+        assert!(agent.args.windows(2).any(|w| w == ["-l", "ops"]));
+        assert!(agent.env.is_empty());
+
+        let alias = ssh_route(&profile(SshAuth::ConfigAlias), Path::new("/cfg")).unwrap();
+        assert_eq!(alias.args, ["-o", "BatchMode=yes", "build.example"]);
+
+        let password = profile(SshAuth::Password { has_password: true });
+        let route = ssh_route(&password, Path::new("/cfg")).unwrap();
+        assert!(!route.args.iter().any(|a| a == "BatchMode=yes"));
+        let env: BTreeMap<_, _> = route.env.into_iter().collect();
+        assert_eq!(
+            env.get(kubiq_proto::ssh::ASKPASS_PROFILE_VAR),
+            Some(&password.id.to_string())
+        );
+        assert_eq!(
+            env.get(kubiq_proto::ssh::ASKPASS_ROOT_VAR).map(String::as_str),
+            Some("/cfg")
+        );
+
+        let mut bad = profile(SshAuth::Agent);
+        bad.host = "-oProxyCommand=x".into();
+        assert!(ssh_route(&bad, Path::new("/cfg")).is_none());
+    }
+
+    #[test]
+    fn the_resolver_binds_connections_and_caches_secrets_until_one_is_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = doc(dir.path());
+        let build = profile(SshAuth::Agent);
+        let known = build.clone();
+        let memory = Arc::new(Memory::default());
+        let resolver = HostResolver::new(
+            Arc::new(move |id| (id == known.id).then(|| known.clone())),
+            memory.clone(),
+            PathBuf::from("/cfg"),
+        );
+        assert!(resolver.route(&doc, "build").is_err());
+        resolver
+            .set_connection(&doc, "build", Some(build.id))
+            .unwrap();
+        let route = resolver.route(&doc, "build").unwrap();
+        assert_eq!(route.args.last().map(String::as_str), Some("build.example"));
+        resolver
+            .set_connection(&doc, "gone", Some(SshProfileId::generate()))
+            .unwrap();
+        assert!(resolver.route(&doc, "gone").is_err());
+
+        resolver.set_secret(&doc, "TOKEN", Some("t0p")).unwrap();
+        assert_eq!(resolver.secrets(&doc).get("TOKEN").unwrap(), "t0p");
+        assert_eq!(resolver.secrets(&doc).len(), 1);
+        assert_eq!(memory.reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let settings = resolver.settings(&doc);
+        assert_eq!(settings.secrets, ["TOKEN"]);
+        assert_eq!(settings.connections.get("build"), Some(&build.id));
+        resolver.set_secret(&doc, "TOKEN", None).unwrap();
+        assert!(resolver.secrets(&doc).is_empty());
     }
 }
