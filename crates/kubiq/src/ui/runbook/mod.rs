@@ -2096,8 +2096,10 @@ fn output_block(
             ));
         }
     }
+    // Indented one spacing step: a run belongs to the cell above it, apart from its code. The right
+    // edge stays the cell's (a flex child stretches to what the margin leaves).
     let mut block = div()
-        .w_full()
+        .ml_3()
         .pl_2()
         .pr_1()
         .py_1()
@@ -2118,7 +2120,14 @@ fn output_block(
             true,
         ));
     }
-    block.into_any_element()
+    // The cell's own inset — its edge and its padding — so the box starts where the live tail,
+    // drawn inside the cell, does. The edge takes the page's colour: it is spacing, not a mark.
+    div()
+        .border_l(px(theme::accent_edge()))
+        .border_color(theme::pane_bg())
+        .pl_2()
+        .child(block)
+        .into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2693,7 +2702,7 @@ fn cell_row(
         let size = theme::font(Family::Content, Role::Body);
         let line = f32::from(size) * theme::MD_CODE_LINE_HEIGHT;
         let mut tail = div()
-            .w_full()
+            .ml_3()
             .h(px(line * crate::state::runbook::TAIL_LINES as f32))
             .overflow_hidden()
             .bg(theme::app_bg())
