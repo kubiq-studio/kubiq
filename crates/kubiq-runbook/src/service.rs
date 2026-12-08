@@ -475,6 +475,7 @@ const MAX_CHANGES: usize = 500;
 
 /// The change-log kinds the bound agent is told about. Its own requests and writes are not news,
 /// nor is a change it made itself (`Change::agent` is its key); another agent's change is.
+/// `deleted` (a person deleted runs) is journalled for `runbook_changes` but never pushed.
 const NEWS: &[&str] = &[
     "finished",
     "verdict",
@@ -482,7 +483,6 @@ const NEWS: &[&str] = &[
     "resolved",
     "edited",
     "renamed",
-    "deleted",
     "moved",
     "removed",
     "written",
@@ -2942,6 +2942,7 @@ mod tests {
 
         // Delete one run, then every run: the logs and the blocks go, and no id comes back.
         let latest = f.attempt("b");
+        f.service.bind(&f.doc, Some("agent-1".into()));
         f.service
             .delete_runs(&f.doc, "b", Some(latest.id()))
             .unwrap();
@@ -2950,6 +2951,12 @@ mod tests {
         f.service.delete_runs(&f.doc, "b", None).unwrap();
         assert!(!f.text().contains("cell=b"), "{}", f.text());
         assert!(f.service.delete_runs(&f.doc, "b", None).is_err());
+        assert!(
+            !lock(&f.rec.events)
+                .iter()
+                .any(|e| matches!(e, Event::Notify { text } if text.contains("deleted"))),
+            "a run deletion is not pushed to a bound agent"
+        );
         f.run(&["b"]);
         f.wait();
         assert!(

@@ -296,8 +296,9 @@ document says only what a runbook does. The agent-facing format reference is the
   or its messages.
 - **The bound agent's news** (`Service::bind`, `set_auto_notify`, `notify_agent`). The worker
   knows the bound agent's key (the host's `Bind` arm tells it). News is a change of kind
-  `finished`, `verdict`, `decision`, `resolved`, `edited`, `renamed`, `deleted`, `moved`,
-  `removed`, `written`, `cell-edited` or `cell-added` that the bound agent did not make itself.
+  `finished`, `verdict`, `decision`, `resolved`, `edited`, `renamed`, `moved`,
+  `removed`, `written`, `cell-edited` or `cell-added` that the bound agent did not make itself. A `deleted` change (a person deleted runs) is in
+  `runbook_changes` but is never news.
   With `auto_notify` on (the default), each publish sends that publish's news as one
   `Event::Notify` message, and the host's reporter puts it on the agent's doc queue
   (`QueueDocEvent`). With nobody bound, nothing is sent and nothing is queued. With it off, news
