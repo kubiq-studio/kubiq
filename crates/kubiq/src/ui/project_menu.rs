@@ -145,6 +145,9 @@ fn panel(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElem
         .flex()
         .flex_col()
         .bg(theme::surface_raised())
+        // The panel is a child of the trigger, which sets `on_accent` for its chip. Without its own
+        // colour the search field inherits that, and it is near white in the light palette.
+        .text_color(theme::text())
         .border_l(px(theme::accent_edge()))
         .border_color(app.project_tint(cx))
         .shadow_lg()
@@ -155,6 +158,7 @@ fn panel(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElem
         .child(
             field(app.project_tint(cx), focused)
                 .h(px(34.))
+                .pl_2()
                 .flex_none()
                 .gap_2()
                 .border_b_1()
