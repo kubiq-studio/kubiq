@@ -1061,17 +1061,25 @@ carries an enum; the records are in `kubiq-proto/src/runbook.rs`, the model re-e
 | `RunbookEvent` | host → UI | `project_id`, `rel`, `event: Box<RunbookEvent>` | — |
 
 `RunbookRequest` is `Open`, `Run { approvals, options }` (each approval a cell and the command hash
-the person saw), `Stop`, `DeleteRuns { cell, attempt: Option<u64> }`, `RenameCell { from, to }`,
-`Skip`, `Override`, `Verdict`, `Dismiss`, `AcceptReadonly`, `Bind`, `AutoNotify { on }`,
-`NotifyAgent`,
-`ReadOutput { cell, attempt, query }` and `Action { action, fields }` (a provider's, `D242`).
-`State { snapshot, bound }`, `Tail` (at most 15 lines a frame) and `Finished` go to every window;
-`Ran` (started and refused cells), `Output`, `ActionDone` and `Refused` answer the asker.
-`Output` echoes the `query` it answers (`None` from an older host). A project
-served by a drone is answered by that drone, which advertises `CAP_RUNBOOK` (`D243`), and
-`CAP_RUNBOOK_EXCERPT` when it answers `OutputQuery::Excerpt`. The host's worker posts `QueueDocEvent` for the bound agent when a
-run finishes, a verdict or decision is recorded, a request is resolved or the file changes. With
-`AutoNotify { on: false }` that news waits until `NotifyAgent` sends it in one message.
+the person saw), `Stop`, `DeleteRuns { cell, attempt: Option<u64> }` (one attempt, or every run of
+the cell with `None`), `RenameCell { from, to }`, `Skip`, `Override`, `Verdict`, `Dismiss`,
+`AcceptReadonly`, `Bind`, `AutoNotify { on }`, `NotifyAgent`, `ReadOutput { cell, attempt, query }`
+and `Action { action, fields }` (a provider's, `D242`). `DeleteRuns` and `RenameCell` are refused
+while the cell runs. `AutoNotify` sets whether the bound agent gets its news at once, and `NotifyAgent`
+sends the queued news in one message. The snapshot carries `auto_notify` and `pending_notify`.
+
+`State { snapshot, bound }`, `Tail` (at most 15 lines a frame) and `Finished` go to every window.
+`Ran` (started and refused cells), `Output`, `ActionDone` and `Refused` answer the asker. `Output`
+echoes the `query` it answers (`None` from an older host), so a window routes an excerpt apart from
+a full log. `OutputQuery` is `Head`, `Tail`, `Range`, `Grep`, `All` and `Excerpt`. `Excerpt` returns
+a finished attempt's recorded excerpt from the evidence, with no log.
+
+A project served by a drone is answered by that drone, which advertises `CAP_RUNBOOK` (`D243`).
+It also advertises `CAP_RUNBOOK_EXCERPT` when it answers `OutputQuery::Excerpt`. A window does not
+ask a drone without that capability. The host's worker posts `QueueDocEvent` for the bound agent
+when a run finishes, a verdict or decision is recorded, a request is resolved or the file changes.
+With `AutoNotify { on: false }` that news waits until `NotifyAgent` sends it. The rules are in
+[Runbooks](../features/workbench-runbooks.md).
 
 ## The browser family
 

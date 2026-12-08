@@ -5,8 +5,8 @@ kind: tech
 status: current
 summary: Prerequisites, the complete command reference, what a first build costs, the checks a change has to pass before it lands, and the runbook for a tool an agent cannot run.
 read_when: you are setting the project up, running or testing it, adding a command, or an agent reports that it cannot run a tool
-updated: 2026-12-06
-verified: 2026-12-06
+updated: 2026-12-08
+verified: 2026-12-08
 code_anchors: [Justfile, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/src/io/structured.rs, _tools/docs.py, _tools/dump.py, _tools/icns.py, _tools/webassets.py, _tools/drone.py, _tools/helpbundle.py, _tools/licenses.py, _tools/Info.plist, _devops/scripts/bundle-version.sh, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/handoff.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-app/build.rs, crates/kubiq-app/res/kubiq-app.rc, .github/workflows/create-release.yml, .github/workflows/release-macos.yml, .github/workflows/release-windows.yml, .github/workflows/release-linux.yml, _devops/scripts/channel-manifest.py, _devops/windows/kubiq.iss]
 depends_on: [tech-structure]
 review_cycle: monthly
@@ -23,13 +23,13 @@ review_cycle: monthly
 | [`uv`](https://docs.astral.sh/uv/) | The `_tools/` scripts | Each script declares its own dependencies inline; no environment to create |
 | A C toolchain and system graphics libraries | GPUI | Xcode command line tools on macOS; on Linux, the X11 and Wayland development packages |
 
-GPUI is the `gpui-pre` snapshot of Zed's crates, built from source like any crate, so the first
-build compiles Zed's rendering stack. Expect it to take a long time and a lot of disk. Later builds are incremental.
+GPUI is the `gpui-pre` snapshot of Zed's crates. The first build compiles Zed's rendering stack,
+which takes a long time and a lot of disk. Later builds are incremental.
 
 ## The command surface
 
-**This document owns the command list.** `just` with no arguments prints it; a command that exists
-only as a shell incantation in someone's history is a command that does not exist.
+**This document owns the command list.** `just` with no arguments prints it. A command that exists
+only in someone's shell history does not exist.
 
 ### Running
 
@@ -43,18 +43,18 @@ only as a shell incantation in someone's history is a command that does not exis
 | `kubiq --bind <addr>` | The address to listen on, on its own or refining a `--serve` value |
 | `kubiq --port <n>` | The port to listen on, likewise |
 
-**A served run opens no window.** It is the machine's host, not a copy of the interface: it keeps
-the terminal it was started in, reports through the same log writer on standard error that
-`just dev` uses, and runs until it is stopped. It also takes no part in the one-application-per-root
-handoff — handing its arguments to a window running elsewhere would leave nothing listening — so a
-headless host and a local window can share a machine, though not usefully a config root.
+**A served run opens no window.** It is the machine's host, not a copy of the interface. It keeps
+its terminal, logs to standard error like `just dev`, and runs until stopped. It takes no part in
+the one-application-per-root handoff, because handing its arguments to a window elsewhere would
+leave nothing listening. A headless host and a local window can share a machine, though not a
+config root.
 
 **The handoff runs on every platform.** A second plain launch of the same executable under the same
 config root hands its paths to the running application and exits (`crates/kubiq-app/src/handoff.rs`).
-On Unix the door is a `kubiq-<hash>.sock` socket in the config root; on Windows it is a loopback port
-on `127.0.0.1`, named with a random token in `kubiq-<hash>.port` beside where the socket would be, and
-a launch counts its paths delivered only once the owner acknowledges them. A file left by a crash
-names a port nobody answers on, and the next launch replaces it and becomes the application.
+On Unix the door is a `kubiq-<hash>.sock` socket in the config root. On Windows it is a loopback
+port on `127.0.0.1`, named with a random token in `kubiq-<hash>.port` beside where the socket would
+be. A launch counts its paths delivered only when the owner acknowledges them. A file left by a
+crash names a port nobody answers on, and the next launch replaces it and becomes the application.
 
 **On Windows a plain launch leaves its console behind — and destroys it, not just hides it.** `kubiq`
 with no serve flag detaches through `detach_console` in `crates/kubiq-app/src/lib.rs`, so a launch
@@ -137,10 +137,10 @@ the capability; these three recipes are how its provenance is produced and check
 | `just drone-manifest` | Hash every `target/<triple>/release/kubiq-drone` that exists into the generated `crates/kubiq-proto/src/drone/manifest.rs` — sha256 and length per entry. A triple with no build is skipped with a warning and left out: a partial manifest is the honest state, not a failed run |
 | `just drone-manifest-verify` | Re-read that generated file and re-hash each binary it names, reporting drift. The generated file is the only source of truth; the script keeps no state of its own |
 
-Nothing here fetches anything: a drone binary is built locally and never downloaded, so `_tools/drone.py`
-is `hashlib` and the filesystem. **Hash-pinned, not signed** — there is no signing key and no release
-pipeline (`G108`). An empty manifest makes `ssh_connect::ensure_drone` refuse every triple with a
-sentence naming `just drone-build`, which is what a machine with no cross toolchain sees.
+Nothing here fetches anything: a drone binary is built locally, so `_tools/drone.py` is `hashlib`
+and the filesystem. **Hash-pinned, not signed** — there is no signing key and no release pipeline
+(`G108`). An empty manifest makes `ssh_connect::ensure_drone` refuse every triple with a sentence
+naming `just drone-build`.
 
 ### Checks
 
@@ -156,43 +156,42 @@ sentence naming `just drone-build`, which is what a machine with no cross toolch
 | `just verify` | `check`, `clippy`, `test`, `host`, `relay`, `ui`, `apple`, `docs-lint`, `help-check`, `slots-check` — what a change has to pass |
 | `just shots [args]` | Photograph the real window on a machine with no display. Runs the `#[ignore]`d `crates/kubiq/tests/capture.rs` and writes PNGs to `target/shots/` (or `$KUBIQ_SHOTS`), dark and light, at scale 2 |
 
-**`just shots` is the screenshot loop for a headless machine** — a cloud container, a CI runner, an
-agent's sandbox. The test builds the app's own `Root` over an `AppState`, feeds it host messages
-through a fake bus, and draws it with GPUI's `HeadlessAppContext` through wgpu. On Linux,
-`_tools/headless-shots.sh` prepares two things a bare container lacks before it runs the test. It
-installs Mesa's software Vulkan driver (`mesa-vulkan-drivers`, lavapipe) when no lavapipe driver is
-present and it runs as root with `apt-get`, and it prints the install command otherwise. It also
-links `libX11-xcb.so` into `target/headless-libs/` when only `libX11-xcb.so.1` is installed, because
-GPUI links `-lX11-xcb`. The first run compiles GPUI. A run after that takes about 20 seconds. To
+**`just shots` is the screenshot loop for a headless Linux machine** — a cloud container, a CI runner,
+a Linux agent sandbox. The test draws the app's own `Root` over an `AppState` with GPUI's
+`HeadlessAppContext` through wgpu, and feeds it host messages through a fake bus. Before it runs,
+`_tools/headless-shots.sh` installs Mesa's software Vulkan driver (`mesa-vulkan-drivers`, lavapipe)
+when none is present and it runs as root with `apt-get`, and prints the install command otherwise.
+It also links `libX11-xcb.so` into `target/headless-libs/` when only `libX11-xcb.so.1` exists,
+because GPUI links `-lX11-xcb`. The first run compiles GPUI. A later run takes about 20 seconds. To
 photograph another state, add its host messages to `seed` and a `shot` or `crop` call to `capture`.
 It is tested on Linux only.
 
 ### Screenshots on macOS
 
-`just shots` fails on macOS with "No usable headless GPU adapter found". Run the real app instead. This recipe comes from the code. Nobody has run it end to end on a Mac.
+`just shots` fails on macOS with "No usable headless GPU adapter found". Run the real app instead.
+Run the steps from a normal terminal. An agent sandbox blocks Metal ("unable to access a compatible
+graphics device"), so neither the headless capture nor a real window works there.
 
 1. `just build` at the workspace root, then `CFG=$(mktemp -d)`. **Never use `_data/config`**: two hosts on one root corrupt `projects.toml`.
+   A build inside an agent sandbox fails in `foundation-models`, because SwiftPM's own sandbox cannot nest.
+   Put a `swift` wrapper first in `PATH` that turns `swift build` into `swift build --disable-sandbox`.
 2. `KUBIQ_CONFIG_DIR=$CFG target/debug/kubiq <path> &` then `PID=$!`. A positional path opens like a Finder open.
-3. Poll `swift -e` with `CGWindowListCopyWindowInfo(.optionOnScreenOnly, 0)` for the layer-0 window whose `kCGWindowOwnerPID` is `$PID`.
-4. `screencapture -x -o -l <windowid> target/shots/<name>.png`, then read the PNG. It needs the Screen Recording permission, or it shows only the desktop.
+3. Get the window id with `swift` and `CGWindowListCopyWindowInfo(.optionOnScreenOnly, 0)`. Take the layer-0 window whose `kCGWindowOwnerPID` is `$PID`. Poll until it exists.
+4. `screencapture -x -o -l <id> target/shots/<name>.png`, then read the PNG. It needs the Screen Recording permission, or it shows only the desktop.
 5. `kill $PID`. Never `pkill kubiq`: it can stop the user's own instance.
 
-`just test` closes stdin deliberately. The library's passthrough tests spawn real pseudo-terminals,
-and an interactive stdin makes them hang rather than fail, which is the worse of the two outcomes.
-The application's own tests drive the coordinator over the bus and start real processes in
-pseudo-terminals for the same reason; they need no display.
+`just test` closes stdin deliberately. The passthrough tests and the application's tests spawn real
+pseudo-terminals, and an interactive stdin makes them hang rather than fail. They need no display.
 
 `crates/kubiq-db`'s tests run in `just test` against SQLite files. The three that need a server are
-`#[ignore]`d and read their URL from the environment — `DBX_TEST_PG_URL`, `DBX_TEST_MYSQL_URL`,
-`DBX_TEST_MSSQL_URL` — so `cargo test -p kubiq-db --features drivers -- --ignored` runs them against
-a server you point it at; each creates and drops its own objects.
+`#[ignore]`d and read `DBX_TEST_PG_URL`, `DBX_TEST_MYSQL_URL` and `DBX_TEST_MSSQL_URL`. Run them
+with `cargo test -p kubiq-db --features drivers -- --ignored`. Each creates and drops its own objects.
 
 `assist-apple` is off in `kubiq-app`'s `default`, so `check`, `clippy`, `test` and `verify` build the
 host's stub assist backend and never touch `foundation-models` or its Swift bridge. `just assist`
-type-checks the on-device backend on its own, deliberately outside `verify`, because compiling it
-costs a Swift toolchain, the macOS 26 SDK and a minute of `swiftc` for a backend no test exercises.
-`just dev`, `just verbose`, `just build`, `just bundle`, `just bundle-win` and `just bundle-linux` name the feature
-explicitly, so a running or bundled Kubiq carries the real backend.
+type-checks the on-device backend outside `verify`, because it costs a Swift toolchain, the macOS 26
+SDK and a minute of `swiftc`. `just dev`, `just verbose`, `just build` and the `bundle` recipes name the feature, so a running or
+bundled Kubiq has the real backend.
 
 ### Packaging
 
@@ -327,13 +326,12 @@ trivially when there is no `help/` tree, so a clone that has never built the con
 `help-bundle` writes one `KUBQBND1` archive — the same format the vendor bundles use — carrying every
 page, every image and a derived `catalog.json`. `dev`, `verbose`, `build`, `bundle`, `bundle-win`
 and `bundle-linux` all depend on `help-bundle`, so the archive is rebuilt before any of them runs;
-the three `bundle` recipes then copy `target/help/help.bundle` beside the binary. Nothing has to be remembered —
-the recipe is the dependency, not a separate step — and a tree with no `help/` content still builds
-and runs, opening a help panel that says so rather than failing.
+the three `bundle` recipes then copy `target/help/help.bundle` beside the binary. The recipe is the
+dependency, not a separate step. A tree with no `help/` content still builds and opens a help panel
+that says so.
 
-`--out-dir DIR` overrides the default `target/help` — Studio's Justfile passes its own, because it
-compiles both binaries into a `target/` one level up from this checkout (`_docs/tech/operations.md`
-in `kubiq-studio` has the detail).
+`--out-dir DIR` overrides the default `target/help`. A workspace that builds this tree into a
+`target/` one level up passes its own.
 
 ### Third-party licences
 
@@ -363,12 +361,11 @@ licences.
 | `just dump-list <target>…` | What those targets hold and what printing them would cost — a file, its line count and its size — without printing any of it |
 | `just dump-outline <target>…` | The declaration lines and the module header only, for a suffix `_tools/dump.py` knows: Rust, Python, JavaScript, TypeScript, TOML, Markdown |
 
-For reading a corner of the tree in one command rather than one command per file, which is what a
-context budget cares about. Every run stops at `--max-total` lines (6000 by default) and says what
-it did not print rather than flooding; `--max-lines` caps each file, `--grep RE` keeps only the
-files whose text matches, `-x PAT` drops paths, and `--plain` drops the line numbers when the output
-is going somewhere that would choke on them. Build output, `vendor/`, `.git/`, `_data/` and anything
-with a NUL byte in it are skipped unless `--all` says otherwise. It reads and never writes.
+It reads a corner of the tree in one command. Every run stops at `--max-total` lines (6000 by
+default) and says what it did not print. `--max-lines` caps each file, `--grep RE` keeps only the
+files whose text matches, `-x PAT` drops paths, and `--plain` drops the line numbers. Build output,
+`vendor/`, `.git/`, `_data/` and any file with a NUL byte are skipped unless `--all` says otherwise.
+It never writes.
 
 ### Housekeeping
 
@@ -381,15 +378,13 @@ advisories.
 2. `just docs-touched` names no document you left unverified.
 3. Anything unresolved has a line in [`../backlog.md`](../backlog.md).
 
-The order matters: a green build with stale documentation is the failure mode this whole library
-exists to prevent.
+A green build with stale documentation is the failure this library exists to prevent.
 
 ## Adding a command
 
-Add the recipe to the Justfile with a one-line comment above it — `just --list` prints those
-comments, so the comment is the help text. Then add its row to the table above, in the same commit.
-A script under `_tools/` is always fronted by a recipe; nobody should need to remember its path or
-its arguments.
+Add the recipe to the Justfile with a one-line comment above it. `just --list` prints that comment
+as the help text. Add its row to the table above in the same commit. A recipe always fronts a script
+under `_tools/`.
 
 ## Environment
 
@@ -398,8 +393,7 @@ project catalogue, per-project view state, and the caches. The order is `--confi
 `KUBIQ_CONFIG_DIR`, then the nearest `kubiq.toml` walking up from the working directory, then
 `~/.config/kubiq`. A `kubiq.toml` is a bootstrap file and says one thing, `config_root`; this
 repository commits one pointing at `_data/config`, which is ignored by git, so running from a
-checkout never touches the catalogue a user works with all day. A malformed one is an error rather
-than a fallback, and the status bar says when the root is not the default.
+checkout never touches the catalogue a user works with all day. A malformed one is an error, not a fallback. The status bar says when the root is not the default.
 
 Six variables affect a run:
 
@@ -412,23 +406,22 @@ Six variables affect a run:
 | `KUBIQ_TOUR` | A directory. The first window walks every screen and writes `<nn>-<name>.png` there (`app/tour.rs`). It needs a GPU device |
 | `KUBIQ_TOUR_QUIT` | Set to `1` to quit when the tour ends |
 
-`KUBIQ_VERSION` is exported near the top of the Justfile as `` `_devops/scripts/bundle-version.sh` ``,
-so every recipe's cargo invocations carry it into `option_env!("KUBIQ_VERSION")` at compile time —
-see [`architecture.md`](./architecture.md) for the `version` module that reads it. The script's
-precedence: `KUBIQ_VERSION` set in the environment, taken verbatim; else the git tag starting with `v`
-on a clean, tagged `HEAD`; else, with no git available, `dev-<cargo version>-<UTC timestamp>`; else
-`dev-<UTC timestamp>-<8-char git hash>`.
+The Justfile exports `KUBIQ_VERSION` from `_devops/scripts/bundle-version.sh`, so every cargo
+invocation carries it into `option_env!("KUBIQ_VERSION")` (the `version` module in
+[`architecture.md`](./architecture.md) reads it). The script's precedence: `KUBIQ_VERSION` from the
+environment, verbatim; else the `v` git tag on a clean, tagged `HEAD`; else, with no git,
+`dev-<cargo version>-<UTC timestamp>`; else `dev-<UTC timestamp>-<8-char git hash>`.
 
 Harness configuration is the embedded library's business, including every environment variable it
 sets for a run. Those live with that crate — see [`agent-manager.md`](./agent-manager.md).
 
 ## When an agent cannot run a tool
 
-An agent reporting `cargo: operation not permitted`, `python: operation not permitted` or an `ls`
-that cannot list a directory the user can list is the commonest report Kubiq gets, and it is almost
-never a broken installation. It is the confinement policy answering a question nobody told it about:
-the shipped layers grant a toolchain's **default** location, and this machine put it somewhere else.
-The runbook below takes about two minutes and ends in a line in `environment.toml`.
+An agent that reports `cargo: operation not permitted`, `python: operation not permitted` or an `ls`
+that cannot list a directory the user can list rarely has a broken installation. The confinement
+policy answers a question nobody told it about: the shipped layers grant a toolchain's **default**
+location, and this machine put it somewhere else. The runbook below takes about two minutes and ends
+in a line in `environment.toml`.
 
 ### Read the failure first
 
@@ -445,8 +438,8 @@ The wording says which half of the problem it is, and they have opposite fixes.
 | `framework 'FoundationModels' not found`, or `unable to load standard library`, from a build pulling in `foundation-models` (`assist-apple`) — `just dev`, `just verbose`, `just build`, `just bundle`, `just bundle-win`, `just apple` or `just assist` | The Swift/clang module cache or SwiftPM's home symlinks are denied, so `swiftc` cannot load the SDK's frameworks | `~/.cache/clang` and `~/.swiftpm` are in `APPLE_RW_HOME_ROOTS`; re-restart Kubiq |
 | `swift build` fails with `sandbox-exec: sandbox_apply: Operation not permitted` even with the SDK granted | SwiftPM shells out to `sandbox-exec` itself when it recompiles a manifest, and a sandbox cannot nest | `swift build --disable-sandbox`, or warm the SwiftPM manifest cache with an unconfined build first |
 
-Confirm the run is confined before anything else: `env | grep ISOL8_SANDBOXED` inside the pane
-prints `ISOL8_SANDBOXED=1` when it is. Kubiq also logs `confined` for the spawn.
+Confirm the run is confined first: `env | grep ISOL8_SANDBOXED` in the pane prints
+`ISOL8_SANDBOXED=1`. Kubiq also logs `confined` for the spawn.
 
 ### Ask the tool what it needs, outside the pane
 
@@ -460,10 +453,9 @@ readlink -f "$(which cargo)"   # a shim's real target: isol8 does not follow it 
 env | grep -E 'CARGO_HOME|RUSTUP_HOME|PYENV_ROOT|GO(ROOT|PATH|MODCACHE)|JAVA_HOME|SDKMAN_DIR'
 ```
 
-Three answers matter: where the binary is, where the tool **writes** — a registry, a module cache, a
-package store — and which variable names that root. Reaching a binary is rarely what is missing:
-every absolute directory on the run's `PATH` carries a read-only grant. What a build writes to is
-what has to be named.
+Three answers matter: where the binary is, where the tool **writes** (a registry, a module cache, a
+package store) and which variable names that root. Every absolute directory on the run's `PATH`
+carries a read-only grant, so what a build writes to is what has to be named.
 
 ### Name it in `environment.toml`
 
@@ -479,9 +471,8 @@ what has to be named.
   `[[grants]]` block with `write = true` only when the tool genuinely writes there. Flutter does,
   into its own `bin/cache`; an SDK tree usually does not.
 
-Then restart Kubiq: the file is read once, at startup, like every other policy input. A grant on a
-path that does not exist yet is inert rather than an error, so a cache root can be granted before
-its first use — which is exactly what makes the first run of a tool work.
+Then restart Kubiq: it reads the file once, at startup. A grant on a path that does not exist yet is
+inert, not an error, so a cache root can be granted before its first use.
 
 ### When it is still denied
 
@@ -498,8 +489,8 @@ in `BROKEN_LAYERS`** takes the whole policy down rather than its own feature, so
 starting at all after a layer was added is that, and `crates/agent-manager/src/isolate.rs` documents
 each one.
 
-Turning isolation off in Settings is a diagnosis, not a fix: it says the policy is the cause, and the
-answer is still a line in `environment.toml`. Leaving it off gives every agent the whole machine.
+Turning isolation off in Settings is a diagnosis, not a fix. The answer is still a line in
+`environment.toml`, and leaving it off gives every agent the whole machine.
 
 ## Related docs
 
