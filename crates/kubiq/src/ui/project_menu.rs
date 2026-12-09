@@ -12,10 +12,11 @@
 use chrono::Utc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, ElementId, Focusable, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, WindowId, anchored, deferred, div, px,
+    AnyElement, App, Context, ElementId, Focusable, InteractiveElement, IntoElement, KeyBinding,
+    ParentElement, StatefulInteractiveElement, Styled, Window, WindowId, anchored, deferred, div,
+    px,
 };
-use gpui_component::input::Input;
+use gpui_component::input::{Backspace, Delete, Input};
 use gpui_component::{Icon, IconName, Sizable as _, Size};
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::projects::ProjectSnapshot;
@@ -37,35 +38,337 @@ enum Group {
     History,
 }
 
-/// How wide the panel is. Project folders are named by people who do not know they will be read
-/// in a menu, so the picker is wide enough for a name and its folder on one line.
+/// How wide the panel is. A row carries the name only. The folder is the name's tooltip.
 const PANEL_WIDTH: f32 = 420.0;
-
-/// What a row spends on everything that is not its name or its path: the dot, the gaps, the window
-/// mark or the age, and the two or three actions at the end.
-const ROW_FURNITURE: f32 = 170.0;
-
-/// Roughly how wide one character is at the size each of the two texts draws at — the name
-/// proportional at 12.5, the path monospaced at 10.5. An estimate on purpose: the row has to
-/// decide whether the path fits while it is being built, and nothing is measured until it is
-/// painted. It is used for one yes-or-no answer, never to size anything.
-const NAME_ADVANCE: f32 = 6.9;
-const PATH_ADVANCE: f32 = 6.3;
 
 /// How many of History the panel draws before it hands the rest off to the "All projects" modal.
 /// A menu is a glance, not a browse — past nine rows it is no longer faster than the modal it
 /// would otherwise never be worth opening.
 const HISTORY_SHOWN: usize = 9;
 
-/// Whether a row has room for its path beside its name.
+/// The context the picker and the "All projects" modal answer their keys in. Both views wear it on
+/// the box that holds their search field, so one set of bindings serves both.
+const CONTEXT: &str = "ProjectPicker";
+const FIELD_CONTEXT: &str = "ProjectPicker > Input";
+
+gpui::actions!(
+    kubiq_project_picker,
+    [
+        PickerUp,
+        PickerDown,
+        PickerEnter,
+        PickerNewWindow,
+        PickerDismiss,
+        PickerBackspace,
+        PickerDelete,
+        OpenProjectPicker,
+        OpenAllProjects
+    ]
+);
+
+/// The keys of both project lists, bound twice each for the reason `ui::navigator::key_bindings`
+/// gives: the caret is in a field the component library has already bound these keys for.
 ///
-/// **The name wins.** A path is the answer to "which of these two is it", which only matters while
-/// both are readable; a truncated name answers nothing. So a path that would eat into the name is
-/// left out of the row and stays available as the name's tooltip.
-fn path_fits(name: &str, tail: &str) -> bool {
-    let name_width = name.chars().count() as f32 * NAME_ADVANCE;
-    let path_width = tail.chars().count() as f32 * PATH_ADVANCE;
-    name_width + path_width <= PANEL_WIDTH - ROW_FURNITURE
+/// **Backspace and Delete are bound too**, because the list needs them when the field is empty. The
+/// handler hands the key back to the field whenever it holds text — see [`remove`].
+pub fn key_bindings() -> Vec<KeyBinding> {
+    fn both<A: gpui::Action + Clone>(key: &str, action: A) -> [KeyBinding; 2] {
+        [
+            KeyBinding::new(key, action.clone(), Some(CONTEXT)),
+            KeyBinding::new(key, action, Some(FIELD_CONTEXT)),
+        ]
+    }
+    [
+        both("up", PickerUp),
+        both("down", PickerDown),
+        both("enter", PickerEnter),
+        // Cmd on macOS, Ctrl elsewhere.
+        both("secondary-enter", PickerNewWindow),
+        both("escape", PickerDismiss),
+        both("backspace", PickerBackspace),
+        both("delete", PickerDelete),
+    ]
+    .into_iter()
+    .flatten()
+    .chain(
+        // Window-wide, from a buffer too (`Input`), like the navigator's chord. Cmd only, on
+        // every platform: Ctrl+E is end-of-line in a terminal and in an input.
+        ["Workbench", "Input"].into_iter().flat_map(|context| {
+            [
+                KeyBinding::new("cmd-e", OpenProjectPicker, Some(context)),
+                KeyBinding::new("cmd-shift-e", OpenAllProjects, Some(context)),
+            ]
+        }),
+    )
+    .collect()
+}
+
+/// Which of the two lists a key press is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Surface {
+    Menu,
+    All,
+}
+
+/// One row the keyboard can land on.
+#[derive(Clone, Copy)]
+enum Entry {
+    Project(ProjectId, Group),
+    Add,
+    CloneRepo,
+    Remote,
+    Others,
+}
+
+/// The picker's selectable rows, top to bottom, in the order [`panel`] draws them.
+fn entries(app: &AppState, cx: &App) -> Vec<Entry> {
+    let groups = app.project_groups(cx);
+    let empty = crate::state::WindowRegistry::read(cx).is_empty();
+    let mut out = Vec::new();
+    if !empty {
+        out.extend(groups.here.iter().map(|p| Entry::Project(*p, Group::Here)));
+        out.extend(
+            groups
+                .elsewhere
+                .iter()
+                .map(|(p, label, id)| Entry::Project(*p, Group::Elsewhere(*label, *id))),
+        );
+    }
+    out.push(Entry::Add);
+    out.push(Entry::CloneRepo);
+    if app.offers(crate::state::settings::Tier::Experimental) {
+        out.push(Entry::Remote);
+    }
+    if !empty {
+        out.extend(
+            groups
+                .history
+                .iter()
+                .take(HISTORY_SHOWN)
+                .map(|p| Entry::Project(*p, Group::History)),
+        );
+        if groups.history.len() > HISTORY_SHOWN {
+            out.push(Entry::Others);
+        }
+    }
+    out
+}
+
+/// The row under the keyboard: how many rows there are, which one, and what it is. `None` when the
+/// list is empty. The cursor is clamped here, because a filter can shrink the list under it.
+fn current(app: &AppState, surface: Surface, cx: &App) -> Option<(usize, usize, Entry)> {
+    let (all, cursor) = match surface {
+        Surface::Menu => (entries(app, cx), app.workbench.project_cursor),
+        Surface::All => {
+            let state = app.workbench.all_projects.as_ref()?;
+            let here = app.project_groups_unfiltered(cx).here;
+            let all = crate::state::WindowRegistry::read(cx)
+                .all_matching(&state.filter)
+                .into_iter()
+                .map(|id| match here.contains(&id) {
+                    true => Entry::Project(id, Group::Here),
+                    false => Entry::Project(id, Group::History),
+                })
+                .collect();
+            (all, state.cursor)
+        }
+    };
+    let at = cursor.min(all.len().checked_sub(1)?);
+    Some((all.len(), at, all[at]))
+}
+
+/// The project the keyboard is on in the "All projects" modal, for its row highlight.
+pub(crate) fn cursor_project(app: &AppState, cx: &App) -> Option<ProjectId> {
+    match current(app, Surface::All, cx)? {
+        (_, _, Entry::Project(id, _)) => Some(id),
+        _ => None,
+    }
+}
+
+/// Put the project keys on the box that holds a list's search field.
+pub(crate) fn keyed<E: InteractiveElement>(
+    el: E,
+    surface: Surface,
+    cx: &mut Context<AppState>,
+) -> E {
+    el.key_context(CONTEXT)
+        .on_action(cx.listener(move |this, _: &PickerUp, _, cx| step(this, surface, false, cx)))
+        .on_action(cx.listener(move |this, _: &PickerDown, _, cx| step(this, surface, true, cx)))
+        .on_action(cx.listener(move |this, _: &PickerEnter, window, cx| {
+            press(this, surface, false, window, cx)
+        }))
+        .on_action(cx.listener(move |this, _: &PickerNewWindow, window, cx| {
+            press(this, surface, true, window, cx)
+        }))
+        .on_action(cx.listener(move |this, _: &PickerDismiss, _, cx| dismiss(this, surface, cx)))
+        .on_action(cx.listener(move |this, _: &PickerBackspace, window, cx| {
+            remove(this, surface, false, window, cx)
+        }))
+        .on_action(cx.listener(move |this, _: &PickerDelete, window, cx| {
+            remove(this, surface, true, window, cx)
+        }))
+}
+
+fn step(this: &mut AppState, surface: Surface, down: bool, cx: &mut Context<AppState>) {
+    let Some((len, at, _)) = current(this, surface, cx) else {
+        return;
+    };
+    let to = match down {
+        true => (at + 1).min(len - 1),
+        false => at.saturating_sub(1),
+    };
+    match surface {
+        Surface::Menu => this.workbench.project_cursor = to,
+        Surface::All => {
+            if let Some(state) = this.workbench.all_projects.as_mut() {
+                state.cursor = to;
+                state.scroll.scroll_to_item(to);
+            }
+        }
+    }
+    cx.notify();
+}
+
+fn dismiss(this: &mut AppState, surface: Surface, cx: &mut Context<AppState>) {
+    match surface {
+        // An open Forget question goes first: Escape answers it before it closes the menu.
+        _ if this.workbench.row_action.is_some() => this.set_row_action(None, cx),
+        Surface::Menu => this.close_menu(cx),
+        Surface::All => this.close_all_projects(cx),
+    }
+}
+
+/// Enter, or with `new_window` Cmd/Ctrl+Enter. A new window is for a project row only.
+fn press(
+    this: &mut AppState,
+    surface: Surface,
+    new_window: bool,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) {
+    let Some((_, _, entry)) = current(this, surface, cx) else {
+        return;
+    };
+    match (entry, new_window) {
+        (Entry::Project(project, group), true) => {
+            if matches!(group, Group::Elsewhere(..)) {
+                return;
+            }
+            match surface {
+                Surface::Menu => this.clear_project_filter(window, cx),
+                Surface::All => this.close_all_projects(cx),
+            }
+            open_project_window(Some(project), cx);
+        }
+        (_, true) => {}
+        (Entry::Project(project, group), false) => match surface {
+            Surface::Menu => {
+                // Enter on an open Forget question is its Forget button.
+                if let Some((id, RowAction::ConfirmForget)) = this.workbench.row_action
+                    && id == project
+                {
+                    clear_search(this, Surface::Menu, window, cx);
+                    this.forget_project(project, cx);
+                } else {
+                    open_row(this, project, group, window, cx);
+                }
+            }
+            Surface::All => {
+                // Enter on an open Forget question is its Forget button.
+                if let Some((id, RowAction::ConfirmForget)) = this.workbench.row_action
+                    && id == project
+                {
+                    clear_search(this, Surface::All, window, cx);
+                    this.forget_project(project, cx);
+                    return;
+                }
+                match group {
+                    Group::Here => this.activate_project(project, cx),
+                    _ => this.take_project(project, cx),
+                }
+                this.close_all_projects(cx);
+            }
+        },
+        (Entry::Add, false) => this.choose_folder(None, cx),
+        (Entry::CloneRepo, false) => this.open_clone(None, window, cx),
+        (Entry::Remote, false) => open_remote(this, window, cx),
+        (Entry::Others, false) => this.open_all_projects(window, cx),
+    }
+}
+
+/// Backspace or Delete. **A field with text keeps the key**: it goes back to the field as an edit.
+/// Only an empty field turns it into "delete the project under the cursor".
+fn remove(
+    this: &mut AppState,
+    surface: Surface,
+    forward: bool,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) {
+    let field = match surface {
+        Surface::Menu => &this.project_search,
+        Surface::All => &this.all_projects_search,
+    };
+    if !field.read(cx).value().is_empty() {
+        match forward {
+            true => window.dispatch_action(Box::new(Delete), cx),
+            false => window.dispatch_action(Box::new(Backspace), cx),
+        }
+        return;
+    }
+    let Some((_, _, Entry::Project(project, group))) = current(this, surface, cx) else {
+        return;
+    };
+    match (surface, group) {
+        // An open project is closed by its button, never by a stray key.
+        (_, Group::Here) => {}
+        (Surface::Menu, _) => this.set_row_action(Some((project, RowAction::ConfirmForget)), cx),
+        (Surface::All, _) => this.set_row_action(Some((project, RowAction::ConfirmForget)), cx),
+    }
+}
+
+/// Empty the search field of the list a key or click is for.
+fn clear_search(
+    this: &mut AppState,
+    surface: Surface,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) {
+    match surface {
+        Surface::Menu => this.clear_project_filter(window, cx),
+        Surface::All => {
+            let search = this.all_projects_search.clone();
+            search.update(cx, |state, cx| state.set_value("", window, cx));
+        }
+    }
+}
+
+/// What clicking a project row does for where it sits: point this window at it, go to the window
+/// that has it, or open it here.
+fn open_row(
+    this: &mut AppState,
+    project: ProjectId,
+    group: Group,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) {
+    this.clear_project_filter(window, cx);
+    match group {
+        Group::Here => this.activate_project(project, cx),
+        Group::Elsewhere(_, id) => {
+            this.close_menu(cx);
+            focus_window(id, cx);
+        }
+        Group::History => this.take_project(project, cx),
+    }
+}
+
+/// The remote row's action: the folder browser when a host is attached, the connect modal if not.
+fn open_remote(this: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) {
+    match this.preferred_remote_host() {
+        Some((host, label)) => this.open_remote_project_picker(host, label, window, cx),
+        None => this.open_remote_connect(window, cx),
+    }
 }
 
 pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> impl IntoElement {
@@ -94,7 +397,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
                 .text_color(theme::on_accent()),
         )
         .child(name)
-        .on_click(cx.listener(|this, _, _, cx| this.open_menu(MenuId::Project, cx)));
+        .on_click(cx.listener(|this, _, window, cx| this.open_project_picker(window, cx)));
 
     if open {
         trigger = trigger.child(panel(app, window, cx));
@@ -134,6 +437,7 @@ pub fn window_badge(app: &AppState, cx: &App) -> Option<impl IntoElement> {
 fn panel(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
     let groups = app.project_groups(cx);
     let empty = crate::state::WindowRegistry::read(cx).is_empty();
+    let under = current(app, Surface::Menu, cx).map(|(_, _, entry)| entry);
     let focused = app
         .project_search
         .read(cx)
@@ -158,7 +462,7 @@ fn panel(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElem
         .child(
             field(app.project_tint(cx), focused)
                 .h(px(34.))
-                .pl_2()
+                .pl_3()
                 .flex_none()
                 .gap_2()
                 .border_b_1()
@@ -173,9 +477,15 @@ fn panel(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElem
                         .flex_1()
                         .min_w(px(0.))
                         .text_size(theme::font(Family::Chrome, Role::Body))
-                        .child(Input::new(&app.project_search).appearance(false)),
+                        .text_color(theme::text())
+                        .child(
+                            Input::new(&app.project_search)
+                                .appearance(false)
+                                .text_color(theme::text()),
+                        ),
                 ),
         );
+    body = keyed(body, Surface::Menu, cx);
 
     if let Some(error) = &app.workbench.project_error {
         body = body.child(banner(error.clone(), cx));
@@ -203,7 +513,7 @@ fn panel(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElem
                 .here
                 .iter()
                 .flat_map(|project| {
-                    let mut rows = vec![row(app, *project, Group::Here, cx)];
+                    let mut rows = vec![row(app, *project, Group::Here, under, cx)];
                     rows.extend(crate::ui::workspace::project_menu_rows(app, *project, cx));
                     rows
                 })
@@ -216,7 +526,9 @@ fn panel(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElem
             groups
                 .elsewhere
                 .iter()
-                .map(|(project, label, id)| row(app, *project, Group::Elsewhere(*label, *id), cx))
+                .map(|(project, label, id)| {
+                    row(app, *project, Group::Elsewhere(*label, *id), under, cx)
+                })
                 .collect(),
         );
     }
@@ -226,12 +538,12 @@ fn panel(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElem
     // what has piled up, and reads better as the thing the panel ends on. Always drawn, because
     // on a first run it is the only thing there is to do.
     body = body
-        .child(add_row(cx))
-        .child(clone_row(cx))
+        .child(add_row(matches!(under, Some(Entry::Add)), cx))
+        .child(clone_row(matches!(under, Some(Entry::CloneRepo)), cx))
         // Remote hosts are experimental (`Tier::Experimental`): no row while the switch is off.
         .when(
             app.offers(crate::state::settings::Tier::Experimental),
-            |body| body.child(remote_row(app, cx)),
+            |body| body.child(remote_row(app, matches!(under, Some(Entry::Remote)), cx)),
         );
 
     if !empty {
@@ -239,10 +551,10 @@ fn panel(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElem
             .history
             .iter()
             .take(HISTORY_SHOWN)
-            .map(|project| row(app, *project, Group::History, cx))
+            .map(|project| row(app, *project, Group::History, under, cx))
             .collect();
         if groups.history.len() > HISTORY_SHOWN {
-            history_rows.push(others_row(cx));
+            history_rows.push(others_row(matches!(under, Some(Entry::Others)), cx));
         }
         body = group(body, "History", history_rows);
     }
@@ -266,7 +578,14 @@ fn group(body: gpui::Div, label: &str, rows: Vec<AnyElement>) -> gpui::Div {
         .children(rows)
 }
 
-fn row(app: &AppState, project: ProjectId, group: Group, cx: &mut Context<AppState>) -> AnyElement {
+fn row(
+    app: &AppState,
+    project: ProjectId,
+    group: Group,
+    under: Option<Entry>,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let selected = matches!(under, Some(Entry::Project(p, _)) if p == project);
     let registry = crate::state::WindowRegistry::read(cx);
     let Some(entry) = registry.project(project) else {
         return div().into_any_element();
@@ -284,20 +603,12 @@ fn row(app: &AppState, project: ProjectId, group: Group, cx: &mut Context<AppSta
     if let Some((id, RowAction::ConfirmForget)) = app.workbench.row_action
         && id == project
     {
-        return forget_row(&entry, project, cx);
+        return forget_row(&entry, project, Surface::Menu, cx);
     }
 
     let healthy = entry.health.is_ok();
     let full_path = entry.record.path.clone();
-    let path_colour = if healthy {
-        theme::text_faint()
-    } else {
-        theme::warning()
-    };
-
-    let tail = path_tail(&full_path);
-    let with_path = path_fits(&entry.record.name, &tail);
-    let tooltip = full_path.clone();
+    let tooltip = full_path;
 
     let mut line = div()
         .id(ElementId::Name(format!("project-{project}").into()))
@@ -308,6 +619,7 @@ fn row(app: &AppState, project: ProjectId, group: Group, cx: &mut Context<AppSta
         .items_center()
         .gap_2()
         .cursor_pointer()
+        .when(selected, |this| this.bg(theme::selected_focus()))
         .hover(|this| this.bg(theme::hover()))
         .child(div().size(px(8.)).flex_none().rounded_full().bg(colour))
         // A project reported by a remote host carries that host's mark: a network icon for
@@ -334,19 +646,7 @@ fn row(app: &AppState, project: ProjectId, group: Group, cx: &mut Context<AppSta
                 .tooltip(move |window, cx| {
                     gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
                 }),
-        )
-        .children(with_path.then(|| {
-            div()
-                .id(ElementId::Name(format!("project-path-{project}").into()))
-                .flex_none()
-                .child(
-                    mono(tail.clone(), path_colour)
-                        .text_size(theme::font(Family::Chrome, Role::Micro)),
-                )
-                .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(full_path.clone()).build(window, cx)
-                })
-        }));
+        );
 
     // A folder that is not there is marked, never quietly repaired and never removed.
     if !healthy {
@@ -441,17 +741,7 @@ fn row(app: &AppState, project: ProjectId, group: Group, cx: &mut Context<AppSta
 
     // Clicking the row does the obvious thing for where it sits: point this window at it, go to the
     // window that has it, or open it here.
-    let click = cx.listener(move |this, _, window, cx| {
-        this.clear_project_filter(window, cx);
-        match group {
-            Group::Here => this.activate_project(project, cx),
-            Group::Elsewhere(_, id) => {
-                this.close_menu(cx);
-                focus_window(id, cx);
-            }
-            Group::History => this.take_project(project, cx),
-        }
-    });
+    let click = cx.listener(move |this, _, window, cx| open_row(this, project, group, window, cx));
 
     line.on_click(click).into_any_element()
 }
@@ -539,9 +829,10 @@ pub(crate) fn path_tail(path: &str) -> String {
 }
 
 /// Forgetting is not deleting, and the confirmation says so.
-fn forget_row(
+pub(crate) fn forget_row(
     entry: &ProjectSnapshot,
     project: ProjectId,
+    surface: Surface,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let name = entry.record.name.clone();
@@ -576,7 +867,7 @@ fn forget_row(
             "Forget",
             theme::danger(),
             cx.listener(move |this, _, window, cx| {
-                this.clear_project_filter(window, cx);
+                clear_search(this, surface, window, cx);
                 this.forget_project(project, cx)
             }),
         ))
@@ -585,7 +876,7 @@ fn forget_row(
 
 /// The always-present way in for a project Kubiq has never seen. It opens the platform's own folder
 /// dialog rather than a browser of Kubiq's; the folder is not added until project settings confirms.
-fn add_row(cx: &mut Context<AppState>) -> impl IntoElement {
+fn add_row(selected: bool, cx: &mut Context<AppState>) -> impl IntoElement {
     div()
         .id("project-add")
         .h(px(34.))
@@ -597,6 +888,7 @@ fn add_row(cx: &mut Context<AppState>) -> impl IntoElement {
         .border_t_1()
         .border_color(theme::border())
         .cursor_pointer()
+        .when(selected, |this| this.bg(theme::selected_focus()))
         .hover(|this| this.bg(theme::hover()))
         .child(
             Icon::new(IconName::Plus)
@@ -616,7 +908,7 @@ fn add_row(cx: &mut Context<AppState>) -> impl IntoElement {
 ///
 /// Always enabled, connections or not — the paste half of the clone modal needs no identity, so
 /// there is nothing here to disable.
-fn clone_row(cx: &mut Context<AppState>) -> impl IntoElement {
+fn clone_row(selected: bool, cx: &mut Context<AppState>) -> impl IntoElement {
     div()
         .id("project-clone")
         .h(px(34.))
@@ -628,6 +920,7 @@ fn clone_row(cx: &mut Context<AppState>) -> impl IntoElement {
         .border_t_1()
         .border_color(theme::border())
         .cursor_pointer()
+        .when(selected, |this| this.bg(theme::selected_focus()))
         .hover(|this| this.bg(theme::hover()))
         .child(
             Icon::new(IconName::Globe)
@@ -660,7 +953,7 @@ fn clone_row(cx: &mut Context<AppState>) -> impl IntoElement {
 /// attached, on the same "usable the moment one remote exists" grounds the old attach-order
 /// fallback stood on — so the row never goes from working to refusing to act just because a
 /// second remote showed up.
-fn remote_row(app: &AppState, cx: &mut Context<AppState>) -> impl IntoElement {
+fn remote_row(app: &AppState, selected: bool, cx: &mut Context<AppState>) -> impl IntoElement {
     let preferred = app.preferred_remote_host();
     let label = match &preferred {
         Some((_, label)) => format!("Open a project on {label}\u{2026}"),
@@ -678,6 +971,7 @@ fn remote_row(app: &AppState, cx: &mut Context<AppState>) -> impl IntoElement {
         .border_t_1()
         .border_color(theme::border())
         .cursor_pointer()
+        .when(selected, |this| this.bg(theme::selected_focus()))
         .hover(|this| this.bg(theme::hover()))
         .child(
             Icon::new(IconName::Network)
@@ -690,18 +984,13 @@ fn remote_row(app: &AppState, cx: &mut Context<AppState>) -> impl IntoElement {
                 .text_color(theme::text_muted())
                 .child(label),
         )
-        .on_click(cx.listener(
-            move |this, _, window, cx| match this.preferred_remote_host() {
-                Some((host, label)) => this.open_remote_project_picker(host, label, window, cx),
-                None => this.open_remote_connect(window, cx),
-            },
-        ))
+        .on_click(cx.listener(|this, _, window, cx| open_remote(this, window, cx)))
 }
 
 /// History's own tenth row, drawn only when the group is hiding more than it shows: the way to
 /// the rest of the catalogue, searchable and with its own actions, rather than a panel that just
 /// keeps growing.
-fn others_row(cx: &mut Context<AppState>) -> AnyElement {
+fn others_row(selected: bool, cx: &mut Context<AppState>) -> AnyElement {
     div()
         .id("project-history-others")
         .h(px(30.))
@@ -711,6 +1000,7 @@ fn others_row(cx: &mut Context<AppState>) -> AnyElement {
         .items_center()
         .gap_2()
         .cursor_pointer()
+        .when(selected, |this| this.bg(theme::selected_focus()))
         .hover(|this| this.bg(theme::hover()))
         .child(
             div()
@@ -824,7 +1114,7 @@ fn small_button(
 
 #[cfg(test)]
 mod tests {
-    use super::{path_fits, path_tail};
+    use super::path_tail;
 
     #[test]
     fn a_nested_path_shows_the_leaf_with_a_leading_ellipsis() {
@@ -839,19 +1129,5 @@ mod tests {
     #[test]
     fn a_trailing_separator_does_not_invent_an_empty_leaf() {
         assert_eq!(path_tail("/Users/mdn/works/kubiq/"), ".../kubiq");
-    }
-
-    #[test]
-    fn a_short_name_keeps_its_folder_beside_it() {
-        assert!(path_fits("kubiq", &path_tail("/Users/mdn/works/kubiq")));
-    }
-
-    #[test]
-    fn a_folder_that_would_eat_into_the_name_is_left_out() {
-        let path = "/Users/mdn/works/communication-platform-backend";
-        assert!(!path_fits(
-            "communication-platform-backend",
-            &path_tail(path)
-        ));
     }
 }

@@ -1863,6 +1863,7 @@ pub fn install_key_bindings(cx: &mut App) {
     // says why.
     cx.bind_keys(crate::ui::file_picker::key_bindings());
     cx.bind_keys(crate::ui::navigator::key_bindings());
+    cx.bind_keys(crate::ui::project_menu::key_bindings());
     cx.bind_keys(crate::ui::browser::key_bindings());
     cx.bind_keys(crate::ui::run_tool_menu::key_bindings());
     cx.bind_keys(crate::ui::explorer::key_bindings());

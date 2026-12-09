@@ -69,6 +69,12 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         .on_action(cx.listener(AppState::forward))
         .on_action(cx.listener(AppState::toggle_bookmark))
         .on_action(cx.listener(AppState::open_navigator))
+        .on_action(cx.listener(|this, _: &crate::ui::project_menu::OpenProjectPicker, window, cx| {
+            this.open_project_picker(window, cx)
+        }))
+        .on_action(cx.listener(|this, _: &crate::ui::project_menu::OpenAllProjects, window, cx| {
+            this.open_all_projects(window, cx)
+        }))
         // Task sync. Both no-op on an unbound project, so neither chord is taken from anything
         // else on a board that is nobody's mirror.
         .on_action(

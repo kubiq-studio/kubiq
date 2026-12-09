@@ -1277,12 +1277,24 @@ impl AppState {
         cx.notify();
     }
 
+    /// Open the project picker with the keyboard in its search field and the cursor on the first
+    /// row. The trigger chip and the navigator's `Open project\u{2026}` row both come here.
+    pub fn open_project_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_menu(MenuId::Project, cx);
+        self.workbench.row_action = None;
+        self.workbench.project_cursor = 0;
+        let field = self.project_search.read(cx).focus_handle(cx);
+        window.focus(&field, cx);
+        cx.notify();
+    }
+
     /// Open the "All projects" modal — the picker's History group hands off here once it has
     /// more than it can show. The picker's own menu closes with it: the modal draws over the
     /// window root, not over the row that raised it, so a menu left open behind it would be a
     /// stale trigger with nothing above it any more.
     pub fn open_all_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(cx);
+        self.workbench.row_action = None;
         self.workbench.all_projects = Some(crate::state::AllProjectsState::default());
         let field = self.all_projects_search.clone();
         field.update(cx, |input, cx| input.set_value("", window, cx));
@@ -1291,6 +1303,7 @@ impl AppState {
 
     pub fn close_all_projects(&mut self, cx: &mut Context<Self>) {
         self.workbench.all_projects = None;
+        self.workbench.row_action = None;
         cx.notify();
     }
 

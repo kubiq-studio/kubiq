@@ -251,6 +251,10 @@ pub struct ProjectSettings {
 #[derive(Default)]
 pub struct AllProjectsState {
     pub filter: String,
+    /// The row the keyboard is on, as an index into the filtered list.
+    pub cursor: usize,
+    /// The list's scroll, so the keyboard cursor can bring its row into view.
+    pub scroll: gpui::ScrollHandle,
 }
 
 /// Which question the size-preset name prompt is asking.
@@ -779,6 +783,8 @@ pub struct WorkbenchState {
 
     /// What was typed into the project menu's search field.
     pub project_filter: String,
+    /// The row the keyboard is on in the project menu, as an index into its selectable entries.
+    pub project_cursor: usize,
     /// A row expanded into a Forget confirmation.
     pub row_action: Option<(ProjectId, RowAction)>,
     /// Project settings, raised over the window to create a project or edit the one on screen.
@@ -1154,6 +1160,7 @@ impl Default for WorkbenchState {
             active_panel: None,
             mark: MarkState::default(),
             project_filter: String::new(),
+            project_cursor: 0,
             row_action: None,
             project_settings: None,
             clone_project: None,

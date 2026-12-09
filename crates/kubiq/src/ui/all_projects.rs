@@ -9,6 +9,7 @@
 //! this modal is raised over the row that opened it — and a field drawn twice is a field in two
 //! places.
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, ElementId, Focusable, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, px,
@@ -19,11 +20,11 @@ use kubiq_proto::ids::ProjectId;
 use kubiq_proto::projects::ProjectSnapshot;
 
 use crate::app::{AppState, open_project_window};
-use crate::state::WindowRegistry;
+use crate::state::{RowAction, WindowRegistry};
 use crate::theme;
 use crate::theme::{Family, Role};
-use crate::ui::kit::{field, modal_sized, mono};
-use crate::ui::project_menu::{action, path_tail};
+use crate::ui::kit::{field, modal_sized};
+use crate::ui::project_menu::{action, forget_row};
 
 /// Wide enough for a name and its folder on the same line, and tall enough that the list reads
 /// as a list rather than a sliver — the modal's whole point is browsing more than the picker's
@@ -37,7 +38,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
     };
     let filter = state.filter.clone();
     let registry = WindowRegistry::read(cx);
-    let here = app.project_groups(cx).here;
+    let here = app.project_groups_unfiltered(cx).here;
     let projects: Vec<ProjectSnapshot> = registry
         .all_matching(&filter)
         .into_iter()
@@ -50,6 +51,13 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         .focus_handle(cx)
         .is_focused(window);
 
+    let cursor = crate::ui::project_menu::cursor_project(app, cx);
+    let scroll = state.scroll.clone();
+    let confirm = match app.workbench.row_action {
+        Some((id, RowAction::ConfirmForget)) => Some(id),
+        _ => None,
+    };
+
     let body = div()
         .id("all-projects-body")
         .flex()
@@ -60,6 +68,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         .child(
             field(theme::accent(), focused)
                 .h(px(34.))
+                .pl_3()
                 .flex_none()
                 .gap_2()
                 .border_b_1()
@@ -74,7 +83,12 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                         .flex_1()
                         .min_w(px(0.))
                         .text_size(theme::font(Family::Chrome, Role::Body))
-                        .child(Input::new(&app.all_projects_search).appearance(false)),
+                        .text_color(theme::text())
+                        .child(
+                            Input::new(&app.all_projects_search)
+                                .appearance(false)
+                                .text_color(theme::text()),
+                        ),
                 ),
         )
         .child(
@@ -85,11 +99,12 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 .flex_1()
                 .min_h(px(0.))
                 .overflow_y_scroll()
-                .children(
-                    projects
-                        .iter()
-                        .map(|entry| row(entry, here.contains(&entry.record.id), cx)),
-                )
+                .track_scroll(&scroll)
+                .children(projects.iter().map(|entry| {
+                    let selected = cursor == Some(entry.record.id);
+                    let confirming = confirm == Some(entry.record.id);
+                    row(entry, here.contains(&entry.record.id), selected, confirming, cx)
+                }))
                 .children((projects.is_empty()).then(|| {
                     div()
                         .px_3()
@@ -101,6 +116,12 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 })),
         )
         .into_any_element();
+    let body = crate::ui::project_menu::keyed(
+        div().flex().flex_col().flex_1().min_h(px(0.)).child(body),
+        crate::ui::project_menu::Surface::All,
+        cx,
+    )
+    .into_any_element();
 
     let view = cx.entity();
     modal_sized(
@@ -117,17 +138,25 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
     )
 }
 
-fn row(entry: &ProjectSnapshot, in_this_window: bool, cx: &mut Context<AppState>) -> AnyElement {
+fn row(
+    entry: &ProjectSnapshot,
+    in_this_window: bool,
+    selected: bool,
+    confirming: bool,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let project: ProjectId = entry.record.id;
     let colour = theme::project_tint(
         entry.record.temporary,
         entry.record.colour,
         entry.record.custom_colour,
     );
-    let full_path = entry.record.path.clone();
-    let tail = path_tail(&full_path);
-    let tooltip_name = full_path.clone();
-    let tooltip_path = full_path.clone();
+    let tooltip_name = entry.record.path.clone();
+
+    // The Forget question takes the row's place, as it does in the picker.
+    if confirming {
+        return forget_row(entry, project, crate::ui::project_menu::Surface::All, cx);
+    }
 
     div()
         .id(ElementId::Name(format!("all-projects-{project}").into()))
@@ -137,7 +166,18 @@ fn row(entry: &ProjectSnapshot, in_this_window: bool, cx: &mut Context<AppState>
         .flex_none()
         .items_center()
         .gap_2()
+        .cursor_pointer()
+        .when(selected, |this| this.bg(theme::selected_focus()))
         .hover(|this| this.bg(theme::hover()))
+        // The whole row opens the project. The buttons below stop their own clicks.
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if in_this_window {
+                this.activate_project(project, cx);
+            } else {
+                this.take_project(project, cx);
+            }
+            this.close_all_projects(cx);
+        }))
         .child(div().size(px(8.)).flex_none().rounded_full().bg(colour))
         .child(
             div()
@@ -154,33 +194,6 @@ fn row(entry: &ProjectSnapshot, in_this_window: bool, cx: &mut Context<AppState>
                     gpui_component::tooltip::Tooltip::new(tooltip_name.clone()).build(window, cx)
                 }),
         )
-        .child(
-            div()
-                .id(ElementId::Name(
-                    format!("all-projects-path-{project}").into(),
-                ))
-                .flex_none()
-                .child(
-                    mono(tail, theme::text_faint())
-                        .text_size(theme::font(Family::Chrome, Role::Micro)),
-                )
-                .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tooltip_path.clone()).build(window, cx)
-                }),
-        )
-        .child(action(
-            format!("all-projects-open-here-{project}"),
-            IconName::ArrowLeft,
-            "Open in this window",
-            cx.listener(move |this, _, _, cx| {
-                if in_this_window {
-                    this.activate_project(project, cx);
-                } else {
-                    this.take_project(project, cx);
-                }
-                this.close_all_projects(cx);
-            }),
-        ))
         .child(action(
             format!("all-projects-open-window-{project}"),
             IconName::ExternalLink,
@@ -194,10 +207,8 @@ fn row(entry: &ProjectSnapshot, in_this_window: bool, cx: &mut Context<AppState>
             format!("all-projects-forget-{project}"),
             IconName::Delete,
             "Forget",
-            cx.listener(move |this, _, window, cx| {
-                let search = this.all_projects_search.clone();
-                search.update(cx, |state, cx| state.set_value("", window, cx));
-                this.forget_project(project, cx)
+            cx.listener(move |this, _, _, cx| {
+                this.set_row_action(Some((project, RowAction::ConfirmForget)), cx)
             }),
         ))
         .into_any_element()

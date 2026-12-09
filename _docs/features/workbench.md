@@ -6,7 +6,7 @@ status: draft
 summary: The window's shell — the activity rail and the ten modes it selects between, the dock of movable panels the user arranges around the centre, the titlebar and its navigator, the projects a window holds and the empty state one with none shows, the picker that adds, clones and opens them, project and application settings, the Tools dialog, the file picker any screen raises, and the status bar that reports on all of it. Each mode's own screen has a document of its own.
 read_when: you are changing the window layout, the rail, the dock, where a panel may sit or when it is drawn, the titlebar, the navigator, the project picker, cloning a project, project or application settings, the Tools dialog, remote hosts, the file picker, vim mode, or the status bar
 updated: 2026-12-06
-verified: 2026-11-10
+verified: 2026-12-09
 code_anchors: [crates/kubiq/src/state/workspace.rs, crates/kubiq/src/app/workspace.rs, crates/kubiq/src/ui/workspace.rs, crates/kubiq/tests/workspaces.rs, crates/kubiq/src/ui/trust.rs, crates/kubiq/src/app/browser.rs, crates/kubiq/src/state/browser.rs, crates/kubiq/src/ui/browser.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/onboarding.rs, crates/kubiq/src/state/onboarding.rs, crates/kubiq/src/ui/search.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/state/mod.rs, crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/windows.rs, crates/kubiq/src/state/when.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/tests/prefs.rs, crates/kubiq-host/src/projects.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/tab_menu.rs, crates/kubiq/src/ui/menus.rs, crates/kubiq/src/ext/menu.rs, crates/kubiq/src/ui/overflow_menu.rs, crates/kubiq/src/ui/new_project_menu.rs, crates/kubiq/src/ui/run_tool_menu.rs, crates/kubiq/src/ui/hidden_agents_menu.rs, crates/kubiq/tests/new_project.rs, crates/kubiq/tests/dock.rs, crates/kubiq/tests/mode_restore.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/ui/logs.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq/src/ui/rail.rs, crates/kubiq/src/ext/rail.rs, crates/kubiq/tests/rail_container.rs, crates/kubiq/src/ui/project_face.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/src/ui/project_menu.rs, crates/kubiq/src/ui/all_projects.rs, crates/kubiq/src/ui/empty.rs, crates/kubiq/src/ui/status_bar.rs, crates/kubiq/src/state/updates.rs, crates/kubiq/src/app/updates.rs, crates/kubiq/src/ui/size.rs, crates/kubiq/src/app/size.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ext/settings.rs, crates/kubiq/src/ui/sink/ext_demo.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/app/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/tests/settings.rs, crates/kubiq/tests/settings_container.rs, crates/kubiq/src/state/catalog.rs, crates/kubiq/src/app/catalog.rs, crates/kubiq/src/ui/catalog.rs, crates/kubiq/tests/catalog.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq-host/src/cli_shortcut.rs, crates/kubiq-host/src/shell_integration.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/tests/file_picker.rs, crates/kubiq/src/state/vim/mod.rs, crates/kubiq/src/state/vim/step.rs, crates/kubiq/src/state/vim/motion.rs, crates/kubiq/src/state/vim/object.rs, crates/kubiq/src/state/vim/search.rs, crates/kubiq/src/app/vim.rs, crates/kubiq/tests/vim.rs, crates/kubiq/src/state/nav.rs, crates/kubiq/src/state/nav/text.rs, crates/kubiq/src/state/navigator.rs, crates/kubiq/src/app/nav.rs, crates/kubiq/src/ui/navigator.rs, crates/kubiq/tests/nav.rs, crates/kubiq/tests/nav_text.rs, crates/kubiq/tests/bookmarks.rs, crates/kubiq/tests/navigator.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/clone.rs, crates/kubiq/src/app/clone.rs, crates/kubiq/src/ui/clone.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-host/src/repos/mod.rs, crates/kubiq-host/src/repos/list.rs, crates/kubiq-host/src/repos/clone.rs, crates/kubiq/src/state/remote.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq/src/app/ssh_connect.rs, crates/kubiq/src/app/unix_connect.rs, crates/kubiq/src/ui/remote_connect.rs, crates/kubiq/src/app/host_browse.rs, crates/kubiq/src/app/hosts.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/state/run_picker.rs, crates/kubiq/src/state/about.rs, crates/kubiq/src/app/about.rs, crates/kubiq/src/ui/about.rs, crates/kubiq/src/state/devtools.rs, crates/kubiq/src/app/devtools.rs, crates/kubiq/src/ui/devtools.rs, crates/kubiq/src/devtools/mod.rs, crates/kubiq/src/devtools/codec.rs, crates/kubiq/src/devtools/detect.rs, crates/kubiq/src/devtools/diff.rs, crates/kubiq/src/devtools/hash.rs, crates/kubiq/src/devtools/jwt.rs, crates/kubiq/src/devtools/lorem.rs, crates/kubiq/src/devtools/time.rs, crates/kubiq/src/devtools/uuids.rs, crates/kubiq/src/app/policy.rs, crates/kubiq/src/state/policy.rs, crates/kubiq/src/ui/policy.rs]
 depends_on: [tech-ui]
 review_cycle: monthly
@@ -421,11 +421,25 @@ remote project — sit between "open in another window" and History: what is alr
 "where is everything", how to add to that list is one topic read together with it, and History is
 what has piled up, drawn last. **History shows at most nine rows.** Past that it hands off to an
 "Others…" row — styled like Add, Clone and the rest, opening the **All projects** modal: every
-project in the catalogue, filtered the same way, with the same open-here, open-in-a-new-window and
-Forget actions on each row, in a list that scrolls rather than a menu that keeps growing. **Acting on
+project in the catalogue, filtered the same way. A click on the row opens the project here. Open in
+a new window and Forget are buttons on the row, and they do not open the row. The list scrolls
+rather than a menu that keeps growing. **Acting on
 a row clears the picker's filter first** — opening it, Locate, Take into this window, Open in a new
 window, Close in this window or Forget each empty the search field before they run, so the list the
 user returns to is the whole one. The All projects modal's Forget empties its own search the same way.
+
+**Both lists answer the keyboard.** The caret stays in the search field. Up and Down move the
+highlighted row, and the highlight starts on the first row whenever the text changes. Enter acts on
+the row: it opens a project, or runs Add, Clone, Open remote project or Others. Cmd+Enter on macOS
+and Ctrl+Enter elsewhere opens a project row in a new window. Backspace and Delete **edit the text
+while the field holds any**. With an empty field they act on a project row: in the picker, Forget
+(its confirm row, which Enter then confirms and Escape cancels) and nothing on a project open in this window, and in
+the All projects modal, the same Forget confirm row, which its Forget button raises too. Escape
+closes the list. A row in another
+window takes no new-window key. The bindings are `ui/project_menu.rs`'s `key_bindings`, shared by
+the two lists. **A project row shows no path**: the name's tooltip carries it. **Cmd+E opens the
+picker** on every platform with the caret in its field, and **Cmd+Shift+E opens the All projects modal**. Both are window-wide, from a buffer too, and
+are Cmd only because Ctrl+E is end-of-line in a terminal and in an input.
 
 **The same three ways in are also reached without opening the picker.** A `+` sits in the titlebar
 after the project's own controls (settings, web link, run tools), past a rule, and runs Add directly — the same folder chooser the picker's own Add row
@@ -812,8 +826,9 @@ rather than a filter and collapses the list to one row naming where it goes; one
 this catalogue does not hold says so and takes no click. **A pasted repository URL collapses it the
 same way**, to a single Clone row whose Enter opens the clone modal on that URL rather than going
 anywhere — one of the two rows in the list that carry an action instead of a destination, the
-Search row being the other. There are no
-commands in it: a command is not a place.
+Search row being the other. There is
+one command in it, **Open project…**: it shows while the query is a prefix of `open project`, and
+Enter opens the project picker with the caret in its field. The row prints the chord, `⌘E`. There is no wider command catalogue.
 
 **A link in rendered content is a destination.** A Markdown document's own relative links resolve
 against the document, so `../src/app.rs#L200` opens that file at that line, and a target that pops

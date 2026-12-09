@@ -1454,6 +1454,7 @@ impl AppState {
             |this, input, event: &InputEvent, _window, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.workbench.project_filter = input.read(cx).value().to_string();
+                    this.workbench.project_cursor = 0;
                     cx.notify();
                 }
             },
@@ -1488,6 +1489,7 @@ impl AppState {
                     && let Some(state) = this.workbench.all_projects.as_mut()
                 {
                     state.filter = input.read(cx).value().to_string();
+                    state.cursor = 0;
                     cx.notify();
                 }
             },

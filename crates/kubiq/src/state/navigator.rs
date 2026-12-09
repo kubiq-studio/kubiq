@@ -20,18 +20,27 @@ use crate::state::nav::{Bookmark, Destination, Locus, View};
 /// list is read rather than scrolled.
 const GROUP_MAX: usize = 8;
 
+/// The words the `Open` command answers to. A query that is a prefix of this offers the command.
+const OPEN_COMMAND: &str = "open project";
+
+/// The chord that opens the project picker, as the `Open project…` row prints it. Bound in
+/// `ui::project_menu::key_bindings`.
+const OPEN_HINT: &str = "\u{2318}E";
+
 /// How many places a project remembers arriving at.
 pub const RECENTS_MAX: usize = 32;
 
 /// Which list a row came from. **The order here is the order the groups are drawn in.**
 ///
-/// There is no `Commands` group: a command is not a place, and an action catalogue is a pass over
-/// every action in the crate for one consumer. Backlogged.
+/// `Command` holds the few commands the field knows by name. It is not an action catalogue: a
+/// pass over every action in the crate for one consumer is backlogged.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Group {
     /// What was typed, offered as a content search over the project. First, and so the row the
     /// cursor opens on: Enter twice is a search, which is the shortest thing the field can mean.
     Search,
+    /// A command the field knows by name, offered when the query is the start of its name.
+    Command,
     Uri,
     /// A web address, or the word `browser`, offered as a page to open in the internal browser.
     Browser,
@@ -52,6 +61,7 @@ impl Group {
     pub fn label(self) -> &'static str {
         match self {
             Group::Search => "Search",
+            Group::Command => "Commands",
             Group::Uri => "Link",
             Group::Browser => "Browser",
             Group::Clone => "Clone",
@@ -93,6 +103,8 @@ pub enum NavAction {
     Search(String),
     /// Open this address in a new internal-browser tab. Empty is the start page.
     OpenBrowser(String),
+    /// Open the project picker.
+    OpenProject,
 }
 
 /// The navigator, while it is up: what was typed, and which row the keyboard is on.
@@ -203,6 +215,19 @@ pub fn rows(
             dest: None,
             adrift: false,
             action: Some(NavAction::Search(query.to_string())),
+        });
+    }
+
+    // The `Open` command: the project picker, for `o`, `open`, `open pro`. A longer query that
+    // merely starts with `open` (`open the door`) is a search, not this command.
+    if !needle.is_empty() && OPEN_COMMAND.starts_with(&needle) {
+        out.push(NavRow {
+            group: Group::Command,
+            label: "Open project\u{2026}".to_string(),
+            detail: OPEN_HINT.to_string(),
+            dest: None,
+            adrift: false,
+            action: Some(NavAction::OpenProject),
         });
     }
 

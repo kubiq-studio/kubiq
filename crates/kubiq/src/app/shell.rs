@@ -1852,6 +1852,12 @@ impl AppState {
     }
 
     /// The picker's three groups: open here, open in another window, only remembered.
+    /// The window's groups with no filter: what "open here" means for a list that has its own
+    /// search field, as the "All projects" modal does.
+    pub fn project_groups_unfiltered(&self, cx: &App) -> crate::state::ProjectGroups {
+        WindowRegistry::read(cx).groups(self.window_id, "")
+    }
+
     pub fn project_groups(&self, cx: &App) -> crate::state::ProjectGroups {
         WindowRegistry::read(cx).groups(self.window_id, &self.workbench.project_filter)
     }
