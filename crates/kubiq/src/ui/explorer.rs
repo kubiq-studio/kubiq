@@ -635,7 +635,7 @@ fn line(
                 .flex_none()
                 .items_center()
                 .child(
-                    Icon::new(IconName::ArrowUp)
+                    Icon::new(KubiqIcon::ActionShare)
                         .with_size(Size::XSmall)
                         .text_color(theme::accent()),
                 )

@@ -2441,6 +2441,12 @@ pub enum Message {
         rel_path: String,
         reason: String,
     },
+    /// A published folder, or a folder above it, was renamed or moved inside its project, and the
+    /// publish followed it: the same id, port and URL, with the new `rel_path`. To every window,
+    /// which replaces its entry by id.
+    PublishMoved {
+        publish: PublishInfo,
+    },
     /// A publish stopped. To every window.
     PublishStopped {
         project_id: ProjectId,
@@ -4599,7 +4605,9 @@ impl Message {
             } => Some(*project_id),
             // A board's envelope is about whatever project the message inside it is.
             Message::OnBoard { message, .. } => message.project_id(),
-            Message::PublishStarted { publish } => Some(publish.project_id),
+            Message::PublishStarted { publish } | Message::PublishMoved { publish } => {
+                Some(publish.project_id)
+            }
             Message::ShareStarted { share } | Message::ShareReady { share } => {
                 Some(share.project_id)
             }

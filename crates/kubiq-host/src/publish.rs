@@ -22,6 +22,11 @@
 //!
 //! **Runtime only.** Nothing here is written to disk. A host that restarts has no publishes.
 //!
+//! **A publish follows its folder** ([`Publishes::follow_edit`]). A rename or a move inside the
+//! project, of the folder or of one above it, swaps the server's root in place and keeps the id,
+//! the port and the URL. A delete stops it. A folder that vanishes any other way stops it on the
+//! next request, or at the accept thread's check every [`LIVENESS_EVERY`].
+//!
 //! **The `Host` header is checked first** ([`host_allowed`]), because the port is predictable and
 //! DNS rebinding would otherwise let a web page read the folder. A loopback bind accepts only
 //! `127.0.0.1`, `localhost`, `[::1]` and the bind's own literal; any other bind accepts a literal
@@ -54,11 +59,12 @@
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use kubiq_proto::bus::{ClientId, Mailbox};
+use kubiq_proto::files::PathOp;
 use kubiq_proto::ids::{ProjectId, PublishId};
 use kubiq_proto::messages::Message;
 use kubiq_proto::publish::{PORT_BASE, PORT_SPAN, PublishInfo};
@@ -82,6 +88,12 @@ pub const ACCEPT_POLL: Duration = Duration::from_millis(25);
 pub const DEAD_AFTER: Duration = Duration::from_secs(30);
 /// How long the port probe waits for a connect to a listener on this machine.
 const PROBE_CONNECT: Duration = Duration::from_millis(100);
+/// How often the accept thread checks that the published folder is still there.
+pub const LIVENESS_EVERY: Duration = Duration::from_secs(2);
+/// How long a publish waits for a path edit Kubiq was asked for to land on disk.
+pub const FOLLOW_PATIENCE: Duration = Duration::from_secs(10);
+/// How often a follow looks at the disk while it waits.
+const FOLLOW_POLL: Duration = Duration::from_millis(20);
 
 /// Every live publish on this host, in start order.
 #[derive(Default)]
@@ -91,20 +103,96 @@ pub struct Publishes {
 
 /// One running server and the window that started it.
 struct Live {
-    info: PublishInfo,
+    shared: Arc<Shared>,
     /// The window that started it, or the one that adopted its project since. When this window
     /// goes, the publish stops with it.
     owner: ClientId,
-    stop: Arc<AtomicBool>,
-    /// Set by the accept thread when its listener died. The thread has already said so.
-    dead: Arc<AtomicBool>,
 }
 
 /// Stopping is a flag. The accept thread sees it within one poll and drops the listener; nobody
 /// waits for that.
 impl Drop for Live {
     fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// What the coordinator, the accept thread, every connection and a follow share about one
+/// publish.
+struct Shared {
+    /// What the windows are told. A rename changes `rel_path` and nothing else.
+    info: Mutex<PublishInfo>,
+    /// The published folder, canonical. A rename swaps it in place, so the id, the port and the
+    /// URL stay; every request reads it once.
+    root: RwLock<PathBuf>,
+    stop: AtomicBool,
+    /// Set when the publish ended by itself (its listener or its folder went). It has already
+    /// said `PublishStopped`, and the coordinator forgets it at its next look.
+    dead: AtomicBool,
+    /// How many path edits Kubiq is waiting to see land on this folder. While one is pending, a
+    /// missing root is a move in flight, not a folder that vanished.
+    following: AtomicUsize,
+    /// Every window, for the two things a publish says by itself: it moved, or it stopped.
+    everyone: Mailbox,
+}
+
+impl Shared {
+    fn new(info: PublishInfo, root: PathBuf, everyone: Mailbox) -> Self {
+        Self {
+            info: Mutex::new(info),
+            root: RwLock::new(root),
+            stop: AtomicBool::new(false),
+            dead: AtomicBool::new(false),
+            following: AtomicUsize::new(0),
+            everyone,
+        }
+    }
+
+    fn info(&self) -> PublishInfo {
+        self.info
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    fn root(&self) -> PathBuf {
+        self.root
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Whether the folder is gone with no edit of Kubiq's own on the way to explain it.
+    fn vanished(&self) -> bool {
+        self.following.load(Ordering::Acquire) == 0 && !self.root().is_dir()
+    }
+
+    /// End by itself: stop, and tell every window once. Nothing is said when the coordinator
+    /// already stopped it, because the coordinator said so.
+    fn end(&self, why: &str) {
+        if self.stopped() || self.dead.swap(true, Ordering::AcqRel) {
+            return;
+        }
         self.stop.store(true, Ordering::Relaxed);
+        let info = self.info();
+        tracing::info!("publish {} at {} stopped: {why}", info.id, info.url);
+        self.everyone.send(Message::PublishStopped {
+            project_id: info.project_id,
+            publish_id: info.id,
+        });
+    }
+}
+
+/// One pending follow, given back when its thread ends — or when the thread could not start.
+struct Following(Arc<Shared>);
+
+impl Drop for Following {
+    fn drop(&mut self) {
+        self.0.following.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -113,21 +201,89 @@ impl Publishes {
     pub fn list(&self) -> Vec<PublishInfo> {
         self.live
             .iter()
-            .filter(|live| !live.dead.load(Ordering::Relaxed))
-            .map(|live| live.info.clone())
+            .filter(|live| !live.shared.dead.load(Ordering::Relaxed))
+            .map(|live| live.shared.info())
             .collect()
     }
 
-    /// Forget the publishes whose listener died. Their thread already said `PublishStopped`.
+    /// Forget the publishes that ended by themselves. They already said `PublishStopped`.
     fn prune(&mut self) {
-        self.live.retain(|live| !live.dead.load(Ordering::Relaxed));
+        self.live
+            .retain(|live| !live.shared.dead.load(Ordering::Relaxed));
+    }
+
+    /// The ports the live publishes hold.
+    fn ports(&self) -> Vec<u16> {
+        self.live
+            .iter()
+            .map(|live| live.shared.info().port)
+            .collect()
+    }
+
+    /// Follow a path edit Kubiq is about to make in `project_id`, whose folder is `project_root`.
+    ///
+    /// Called before the edit is handed to the files worker, because the coordinator never hears
+    /// whether it landed. Each publish at `from` or below it gets a short thread that waits up to
+    /// [`FOLLOW_PATIENCE`] for the folder to leave its old path:
+    ///
+    /// - A move (a rename is one) inside the project re-keys `rel_path`, swaps the server's root to
+    ///   the new canonical path without a restart, and says [`Message::PublishMoved`]. A
+    ///   destination that is hidden or private stops it instead.
+    /// - A trash or a delete stops it.
+    /// - An edit that never lands (it was refused) changes nothing.
+    ///
+    /// A move to another project is an import there and a removal here, so it is not followed:
+    /// the folder vanishes, and the liveness check stops the publish.
+    pub fn follow_edit(
+        &mut self,
+        project_id: ProjectId,
+        project_root: &Path,
+        from: &str,
+        to: Option<&str>,
+        op: PathOp,
+    ) {
+        self.prune();
+        let from = from.trim_matches('/');
+        let target = match op {
+            PathOp::Move => match to {
+                Some(to) => Some(to.trim_matches('/')),
+                None => return,
+            },
+            PathOp::Trash | PathOp::Delete => None,
+            PathOp::Create { .. } | PathOp::Copy => return,
+        };
+        if from.is_empty() {
+            return;
+        }
+        let Ok(project) = project_root.canonicalize() else {
+            return;
+        };
+        for live in &self.live {
+            let info = live.shared.info();
+            if info.project_id != project_id {
+                continue;
+            }
+            let Some(suffix) = below(&info.rel_path, from) else {
+                continue;
+            };
+            let target = target.map(|to| join_rel(to, suffix));
+            live.shared.following.fetch_add(1, Ordering::AcqRel);
+            let following = Following(live.shared.clone());
+            let project = project.clone();
+            let spawned = std::thread::Builder::new()
+                .name("kubiq-publish-follow".to_string())
+                .spawn(move || follow(&following.0, &project, target));
+            if let Err(error) = spawned {
+                tracing::warn!("publish: no thread to follow an edit: {error}");
+            }
+        }
     }
 
     /// Answer a port suggestion for `project_id` to `asker`, from a thread of its own: the port
     /// derived from the project id, or the next free one after it in the range.
     pub fn suggest(&mut self, project_id: ProjectId, asker: Mailbox) {
         self.prune();
-        let taken: Vec<u16> = self.live.iter().map(|live| live.info.port).collect();
+        let taken = self.ports();
         let spawned = std::thread::Builder::new()
             .name("kubiq-publish-suggest".to_string())
             .spawn(move || {
@@ -156,11 +312,10 @@ impl Publishes {
         everyone: Mailbox,
     ) -> Result<PublishInfo, String> {
         self.prune();
-        if self
-            .live
-            .iter()
-            .any(|live| live.info.project_id == project_id && live.info.rel_path == rel_path)
-        {
+        if self.live.iter().any(|live| {
+            let info = live.shared.info();
+            info.project_id == project_id && info.rel_path == rel_path
+        }) {
             return Err("This folder is already published.".to_string());
         }
         if port == 0 {
@@ -228,35 +383,22 @@ impl Publishes {
             url: url_for(ip, port),
             spa_fallback: spa_fallback.clone(),
         };
+        let shared = Arc::new(Shared::new(info.clone(), root, everyone));
         let site = Arc::new(Site {
-            root,
+            shared: shared.clone(),
             spa: spa_fallback,
             bind: ip,
             port,
             read_timeout: READ_TIMEOUT,
             write_timeout: WRITE_TIMEOUT,
         });
-        let stop = Arc::new(AtomicBool::new(false));
-        let dead = Arc::new(AtomicBool::new(false));
-        let ending = Ending {
-            stop: stop.clone(),
-            dead: dead.clone(),
-            everyone,
-            project_id,
-            publish_id: info.id,
-        };
         std::thread::Builder::new()
             .name(format!("kubiq-publish-{port}"))
-            .spawn(move || serve(listener, site, ending))
+            .spawn(move || serve(listener, site))
             .map_err(|error| format!("Cannot start the server: {error}."))?;
         tracing::info!("publishing {rel_path:?} of {project_id} at {}", info.url);
 
-        self.live.push(Live {
-            info: info.clone(),
-            owner,
-            stop,
-            dead,
-        });
+        self.live.push(Live { shared, owner });
         Ok(info)
     }
 
@@ -269,9 +411,10 @@ impl Publishes {
         self.prune();
         let mut stopped = Vec::new();
         self.live.retain(|live| {
-            if which(&live.info, live.owner) {
-                tracing::info!("publish {} at {} stopped", live.info.id, live.info.url);
-                stopped.push((live.info.project_id, live.info.id));
+            let info = live.shared.info();
+            if which(&info, live.owner) {
+                tracing::info!("publish {} at {} stopped", info.id, info.url);
+                stopped.push((info.project_id, info.id));
                 false
             } else {
                 true
@@ -283,7 +426,7 @@ impl Publishes {
     /// Re-home the publishes `which` selects to `owner`, for a project that moved between windows.
     pub fn adopt(&mut self, owner: ClientId, which: impl Fn(&PublishInfo) -> bool) {
         for live in &mut self.live {
-            if which(&live.info) {
+            if which(&live.shared.info()) {
                 live.owner = owner;
             }
         }
@@ -296,7 +439,7 @@ impl Publishes {
         } else {
             derive_port(project_id)
         };
-        let taken: Vec<u16> = self.live.iter().map(|live| live.info.port).collect();
+        let taken = self.ports();
         let free = next_free(start, |candidate| {
             candidate != port && !taken.contains(&candidate) && port_is_free(candidate)
         });
@@ -327,6 +470,68 @@ impl Publishes {
             ErrorKind::AddrNotAvailable => format!("This computer has no address {ip}."),
             _ => format!("Cannot listen on {}: {error}.", SocketAddr::new(ip, port)),
         }
+    }
+}
+
+/// What is left of `rel_path` below `from`: empty when they are the same folder, `None` when
+/// `rel_path` is not at or below `from`.
+fn below<'a>(rel_path: &'a str, from: &str) -> Option<&'a str> {
+    if rel_path == from {
+        return Some("");
+    }
+    rel_path.strip_prefix(from)?.strip_prefix('/')
+}
+
+/// `to` with `suffix` under it, forward-slashed.
+fn join_rel(to: &str, suffix: &str) -> String {
+    match (to.is_empty(), suffix.is_empty()) {
+        (_, true) => to.to_string(),
+        (true, false) => suffix.to_string(),
+        (false, false) => format!("{to}/{suffix}"),
+    }
+}
+
+/// Wait for one followed edit to land, then re-key and swap the root, or stop.
+fn follow(shared: &Shared, project: &Path, target: Option<String>) {
+    let before = shared.root();
+    let deadline = Instant::now() + FOLLOW_PATIENCE;
+    while Instant::now() < deadline && !shared.stopped() {
+        // The edit has landed when the folder is no longer where it was. A case-only rename on a
+        // case-insensitive disk still resolves, to a differently spelt path.
+        let landed = before.canonicalize().map_or(true, |now| now != before);
+        if !landed {
+            std::thread::sleep(FOLLOW_POLL);
+            continue;
+        }
+        let Some(rel_path) = target else {
+            return shared.end("its folder was deleted");
+        };
+        match project.join(&rel_path).canonicalize() {
+            Ok(real) if real.is_dir() && real != project && servable(project, &real) => {
+                *shared
+                    .root
+                    .write()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = real;
+                let info = {
+                    let mut info = shared
+                        .info
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    info.rel_path = rel_path;
+                    info.clone()
+                };
+                tracing::info!(
+                    "publish {} follows its folder to {:?}",
+                    info.id,
+                    info.rel_path
+                );
+                shared
+                    .everyone
+                    .send(Message::PublishMoved { publish: info });
+            }
+            _ => shared.end("its folder moved somewhere it cannot be served from"),
+        }
+        return;
     }
 }
 
@@ -394,22 +599,13 @@ fn url_for(ip: IpAddr, port: u16) -> String {
 
 /// What every request of one publish is answered against.
 struct Site {
-    /// The published folder, canonical.
-    root: PathBuf,
+    /// The root, the stop flag and the way to say it ended, shared with the coordinator.
+    shared: Arc<Shared>,
     spa: Option<String>,
     bind: IpAddr,
     port: u16,
     read_timeout: Duration,
     write_timeout: Duration,
-}
-
-/// How an accept thread learns it should end, and how it says it ended by itself.
-struct Ending {
-    stop: Arc<AtomicBool>,
-    dead: Arc<AtomicBool>,
-    everyone: Mailbox,
-    project_id: ProjectId,
-    publish_id: PublishId,
 }
 
 /// One connection slot, given back when the connection's thread ends — or when the thread could
@@ -423,13 +619,24 @@ impl Drop for Slot {
 }
 
 /// The accept thread. Returning drops the listener, which frees the port.
-fn serve(listener: TcpListener, site: Arc<Site>, ending: Ending) {
+///
+/// Every [`LIVENESS_EVERY`] it also checks the folder is still there, so a folder deleted or moved
+/// outside Kubiq ends the publish even when nobody asks for a page.
+fn serve(listener: TcpListener, site: Arc<Site>) {
+    let shared = site.shared.clone();
     let active = Arc::new(AtomicUsize::new(0));
     let mut failing_since: Option<Instant> = None;
     let mut backoff = ACCEPT_POLL;
+    let mut looked = Instant::now();
     loop {
-        if ending.stop.load(Ordering::Relaxed) {
+        if shared.stopped() {
             return;
+        }
+        if looked.elapsed() >= LIVENESS_EVERY {
+            looked = Instant::now();
+            if shared.vanished() {
+                return shared.end("its folder is gone");
+            }
         }
         match listener.accept() {
             Ok((stream, _)) => {
@@ -463,20 +670,10 @@ fn serve(listener: TcpListener, site: Arc<Site>, ending: Ending) {
             Err(error) => {
                 let since = *failing_since.get_or_insert_with(Instant::now);
                 if error.kind() == ErrorKind::InvalidInput || since.elapsed() >= DEAD_AFTER {
-                    tracing::warn!("publish {}: the listener died: {error}", ending.publish_id);
-                    if !ending.stop.load(Ordering::Relaxed) {
-                        ending.dead.store(true, Ordering::Relaxed);
-                        ending.everyone.send(Message::PublishStopped {
-                            project_id: ending.project_id,
-                            publish_id: ending.publish_id,
-                        });
-                    }
-                    return;
+                    tracing::warn!("publish: the listener died: {error}");
+                    return shared.end("its listener died");
                 }
-                tracing::debug!(
-                    "publish {}: accept failed, retrying: {error}",
-                    ending.publish_id
-                );
+                tracing::debug!("publish: accept failed, retrying: {error}");
                 std::thread::sleep(backoff);
                 backoff = (backoff * 2).min(Duration::from_secs(2));
             }
@@ -693,7 +890,16 @@ fn connection(mut stream: TcpStream, site: &Site) {
 
     let forbidden = Body::Text("This path is not served.\n");
     let not_found = Body::Text("Not found.\n");
-    match resolve_request(&site.root, &request.target, site.spa.as_deref()) {
+    // Read once: a rename may swap it, and this request answers against one folder.
+    let root = site.shared.root();
+    if !root.is_dir() {
+        // Gone with no edit of Kubiq's own to explain it: the publish ends on this request.
+        if site.shared.vanished() {
+            site.shared.end("its folder is gone");
+        }
+        return respond(&mut stream, 404, &[], not_found, head_only);
+    }
+    match resolve_request(&root, &request.target, site.spa.as_deref()) {
         Target::File(path) => match open_checked(&path) {
             Some((file, length)) => {
                 let kind = content_type(&path);
@@ -1424,8 +1630,17 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
         let (stream, _) = listener.accept().unwrap();
+        let info = PublishInfo {
+            id: PublishId::generate(),
+            project_id: ProjectId::generate(),
+            rel_path: String::new(),
+            bind: "127.0.0.1".to_string(),
+            port,
+            url: url_for(Ipv4Addr::LOCALHOST.into(), port),
+            spa_fallback: None,
+        };
         let site = Site {
-            root,
+            shared: Arc::new(Shared::new(info, root, Mailbox::nowhere())),
             spa: None,
             bind: Ipv4Addr::LOCALHOST.into(),
             port,
@@ -1445,5 +1660,162 @@ mod tests {
         );
         assert!(started.elapsed() < Duration::from_secs(2));
         server.join().unwrap();
+    }
+
+    // ── following a folder ──────────────────────────────────────────
+
+    /// A project with `site/a/public/index.html`, and `public` published under `rel`.
+    struct Followed {
+        _dir: tempfile::TempDir,
+        project: PathBuf,
+        project_id: ProjectId,
+        publishes: Publishes,
+        info: PublishInfo,
+    }
+
+    fn followed(rel: &str) -> Followed {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("project")).unwrap();
+        let project = dir.path().join("project").canonicalize().unwrap();
+        std::fs::create_dir_all(project.join(rel)).unwrap();
+        std::fs::write(project.join(rel).join("index.html"), "followed").unwrap();
+        let project_id = ProjectId::generate();
+        let mut publishes = Publishes::default();
+        let info = publishes
+            .start(
+                kubiq_proto::bus::HOST_VOICE,
+                project_id,
+                &project,
+                rel,
+                free_port(),
+                "127.0.0.1",
+                None,
+                Mailbox::nowhere(),
+            )
+            .unwrap();
+        Followed {
+            _dir: dir,
+            project,
+            project_id,
+            publishes,
+            info,
+        }
+    }
+
+    impl Followed {
+        /// Ask to follow an edit, make it on disk, and wait for the publish to settle.
+        fn edit(&mut self, from: &str, to: Option<&str>, op: PathOp, apply: impl FnOnce(&Path)) {
+            self.publishes
+                .follow_edit(self.project_id, &self.project, from, to, op);
+            apply(&self.project);
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while self
+                .publishes
+                .live
+                .iter()
+                .any(|live| live.shared.following.load(Ordering::Acquire) > 0)
+            {
+                assert!(Instant::now() < deadline, "the follow never settled");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        fn rel_path(&self) -> Option<String> {
+            self.publishes
+                .list()
+                .first()
+                .map(|info| info.rel_path.clone())
+        }
+
+        fn page(&self) -> String {
+            ask(
+                self.info.port,
+                format!(
+                    "GET / HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+                    self.info.port
+                )
+                .as_bytes(),
+            )
+        }
+    }
+
+    #[test]
+    fn a_renamed_folder_keeps_its_publish_and_url() {
+        let mut f = followed("public");
+        f.edit("public", Some("www"), PathOp::Move, |p| {
+            std::fs::rename(p.join("public"), p.join("www")).unwrap();
+        });
+        assert_eq!(f.rel_path().as_deref(), Some("www"));
+        let listed = f.publishes.list();
+        assert_eq!((listed[0].id, listed[0].port), (f.info.id, f.info.port));
+        assert!(
+            f.page().ends_with("followed"),
+            "the same URL serves the moved folder"
+        );
+    }
+
+    #[test]
+    fn a_renamed_ancestor_re_keys_the_publish() {
+        let mut f = followed("a/public");
+        f.edit("a", Some("b"), PathOp::Move, |p| {
+            std::fs::rename(p.join("a"), p.join("b")).unwrap();
+        });
+        assert_eq!(f.rel_path().as_deref(), Some("b/public"));
+        assert!(f.page().ends_with("followed"));
+    }
+
+    #[test]
+    fn a_folder_moved_into_another_folder_is_followed() {
+        let mut f = followed("public");
+        std::fs::create_dir(f.project.join("nested")).unwrap();
+        f.edit("public", Some("nested/public"), PathOp::Move, |p| {
+            std::fs::rename(p.join("public"), p.join("nested/public")).unwrap();
+        });
+        assert_eq!(f.rel_path().as_deref(), Some("nested/public"));
+        assert!(f.page().ends_with("followed"));
+    }
+
+    #[test]
+    fn a_move_somewhere_private_stops_the_publish() {
+        let mut f = followed("public");
+        f.edit("public", Some(".hidden"), PathOp::Move, |p| {
+            std::fs::rename(p.join("public"), p.join(".hidden")).unwrap();
+        });
+        assert!(f.publishes.list().is_empty());
+    }
+
+    #[test]
+    fn a_deleted_ancestor_stops_the_publish() {
+        let mut f = followed("a/public");
+        f.edit("a", None, PathOp::Delete, |p| {
+            std::fs::remove_dir_all(p.join("a")).unwrap();
+        });
+        assert!(f.publishes.list().is_empty());
+    }
+
+    #[test]
+    fn an_edit_that_never_lands_changes_nothing() {
+        let mut f = followed("public");
+        // Following is asked for, but the worker refused the move: nothing happens on disk.
+        f.publishes.follow_edit(
+            f.project_id,
+            &f.project,
+            "public",
+            Some("www"),
+            PathOp::Move,
+        );
+        assert_eq!(f.rel_path().as_deref(), Some("public"));
+        assert!(
+            f.page().ends_with("followed"),
+            "a pending follow does not stop serving"
+        );
+    }
+
+    #[test]
+    fn a_folder_removed_outside_kubiq_stops_on_the_next_request() {
+        let f = followed("public");
+        std::fs::remove_dir_all(f.project.join("public")).unwrap();
+        assert!(f.page().starts_with("HTTP/1.1 404"));
+        assert!(f.publishes.list().is_empty());
     }
 }

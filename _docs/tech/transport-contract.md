@@ -1147,6 +1147,7 @@ and a host that restarts has none. No variant carries a pane id, because a publi
 | `ListPublishes` | UI → host | — | `Publishes` to the asker |
 | `PublishPortSuggested` | host → UI | `project_id`, `port?` | — |
 | `PublishStarted` | host → UI | `publish` | — |
+| `PublishMoved` | host → UI | `publish` | — |
 | `PublishFailed` | host → UI | `project_id`, `rel_path`, `reason` | — |
 | `PublishStopped` | host → UI | `project_id`, `publish_id` | — |
 | `Publishes` | host → UI | `publishes` | — |
@@ -1222,7 +1223,25 @@ carries a one-line plain text body.
 `project_id` is exactly the one named, and a sibling workspace or the parent project keeps its own;
 the window sends it as it closes that root. A publish also stops when the window that started it
 detaches (`AdoptProject` moves the publishes with the project), when its project is forgotten (its
-workspaces' publishes too), and when the host ends. Stopping never delays anything: the host
+workspaces' publishes too), and when the host ends.
+
+**A publish follows its folder.** On `EditProjectPath`, before the files worker gets the edit, the
+host finds every publish at `rel_path` or below it in that project. A short thread for each one waits
+up to 10 s for the folder to leave its old path, because the worker never says how an edit went:
+
+- A `Move` (a rename is one) inside the project re-keys `rel_path` and swaps the server's root to the
+  new canonical path without a restart. The id, the port and the URL stay, and `PublishMoved` goes
+  to every window, which replaces its entry by id. A destination with a hidden or private name stops
+  the publish instead.
+- A `Trash` or a `Delete` of the folder or of a folder above it stops the publish.
+- An edit that never lands (the worker refused it) changes nothing.
+
+A folder that goes in any other way (outside Kubiq, or moved to another project, which is an import
+there) stops its publish: on the first request that finds the root gone, or at the accept thread's
+check every 2 s, whichever comes first. While an edit of Kubiq's own is pending, a missing root is
+a move in flight and answers 404 without a stop.
+
+Stopping never delays anything: the host
 removes the entries, sets each server's stop flag and sends `PublishStopped` at once. The accept
 thread sees the flag within 25 ms and drops the listener, which frees the port. A connection still
 open ends at its own timeout.

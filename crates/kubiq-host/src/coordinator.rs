@@ -3446,6 +3446,13 @@ impl Coordinator {
                 op,
                 carry_related,
             } => {
+                // A publish at or below `rel_path` follows a rename or a move, and stops on a
+                // delete. The worker never says how the edit went, so the publish watches the
+                // disk for it.
+                if let Some(root) = self.project_root(project_id) {
+                    self.publishes
+                        .follow_edit(project_id, &root, &rel_path, to.as_deref(), op);
+                }
                 let request = files::Request::Edit {
                     rel_path: rel_path.clone(),
                     to,
@@ -5019,6 +5026,7 @@ impl Coordinator {
             ),
             Message::PublishPortSuggested { .. }
             | Message::PublishStarted { .. }
+            | Message::PublishMoved { .. }
             | Message::PublishFailed { .. }
             | Message::PublishStopped { .. }
             | Message::Publishes { .. } => {

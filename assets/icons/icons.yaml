@@ -339,6 +339,9 @@ categories:
     action-delete:
       goal: remove the row — a bin, for delete, remove, forget and disconnect alike
       keywords: [delete, remove, trash, bin, forget, disconnect, discard]
+    action-share:
+      goal: this row is sent out to other people — three nodes joined, one source and two receivers
+      keywords: [share, send, wormhole, publish, nodes, link]
 
   # The run-tool picker's runner kinds (T-282) — where a runnable tool was found or defined, so a
   # tool's origin reads at a glance beside its name.

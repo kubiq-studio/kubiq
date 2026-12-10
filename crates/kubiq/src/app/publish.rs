@@ -9,8 +9,8 @@ use kubiq_proto::messages::Message;
 use kubiq_proto::publish::{DEFAULT_BIND, DEFAULT_SPA_FALLBACK, PublishInfo};
 
 use super::AppState;
-use kubiq_proto::notifications::{Family, Level, NotificationRequest};
 use crate::state::FileDialog;
+use kubiq_proto::notifications::{Family, Level, NotificationRequest};
 
 /// The publish dialog's fields, while it is up.
 pub struct PublishForm {
@@ -56,6 +56,14 @@ impl PublishState {
     fn stopped(&mut self, publish_id: PublishId) {
         self.live.retain(|publish| publish.id != publish_id);
     }
+
+    /// Put `publish` in its place by id, or at the end when it is new.
+    fn upsert(&mut self, publish: PublishInfo) {
+        match self.live.iter_mut().find(|live| live.id == publish.id) {
+            Some(live) => *live = publish,
+            None => self.live.push(publish),
+        }
+    }
 }
 
 impl AppState {
@@ -77,10 +85,11 @@ impl AppState {
                 }
             }
             Message::PublishStarted { publish } => {
-                self.publishes.stopped(publish.id);
-                self.publishes.live.push(publish.clone());
+                self.publishes.upsert(publish.clone());
                 self.publish_started(&publish, cx);
             }
+            // The folder was renamed or moved: same id, port and URL, a new `rel_path`.
+            Message::PublishMoved { publish } => self.publishes.upsert(publish),
             Message::PublishFailed {
                 project_id,
                 rel_path,
@@ -91,7 +100,9 @@ impl AppState {
                     matches!(self.workbench.file_dialog, Some(FileDialog::Publish { .. }));
                 match &mut self.publishes.form {
                     Some(form)
-                        if dialog_open && form.project == project_id && form.rel_path == rel_path =>
+                        if dialog_open
+                            && form.project == project_id
+                            && form.rel_path == rel_path =>
                     {
                         form.in_flight = false;
                     }
@@ -173,7 +184,9 @@ impl AppState {
             let field = form.port.clone();
             // A port the user already typed stays.
             if field.read(cx).value().trim().is_empty() {
-                field.update(cx, |state, cx| state.set_value(port.to_string(), window, cx));
+                field.update(cx, |state, cx| {
+                    state.set_value(port.to_string(), window, cx)
+                });
             }
         }
     }

@@ -6417,14 +6417,19 @@ suggests the port, because only the host knows which ports are free, and it prob
 listening on a wildcard address. There is no project-close message, so the window sends
 `StopPublish` with no id as it closes a root, and only that root's publishes stop. A publish also
 stops when its window detaches, when its project is forgotten, and when the host ends. A project
-that runs on a remote host is not published.
+that runs on a remote host is not published. A publish follows a rename or a move of its folder, or
+of a folder above it, inside the project: the server's root is swapped in place and the id, the
+port and the URL stay (`PublishMoved`). A delete stops it, and so does a folder that vanishes any
+other way. The files worker does not say how an edit went, so the publish watches the disk for up
+to 10 s after the coordinator sees the edit.
 
 **Why:** the host is the one place that knows which ports are free and can hold a server open. A
 publish that outlives its project is a port open for a folder nobody is looking at.
 
 **Cost:** nothing survives a restart, and the user publishes again. A client that stops reading
 holds one of the 32 connections until its write timeout. A LAN client must use an IP address, not a
-host name. No keep-alive and no range requests, so a large video cannot seek. A wildcard bind does
+host name. No keep-alive and no range requests, so a large video cannot seek. A folder renamed
+outside Kubiq is not followed: its publish stops, and the user publishes again. A wildcard bind does
 not set `SO_EXCLUSIVEADDRUSE` on Windows, because the crate has no `socket2` edge: another program
 can bind the same port on a specific address there, and the probe before every bind only narrows
 that.
