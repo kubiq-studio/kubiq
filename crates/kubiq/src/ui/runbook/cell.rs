@@ -203,11 +203,7 @@ pub(super) fn cell_row(
         // A prelude has no requirements and no checks: its chip says what it is.
     } else if let Some(step) = &step {
         if !step.needs.is_empty() {
-            title = title.child(required_label(key, &id, step, snap.as_deref(), cx));
-        }
-        for c in &step.checks {
-            let (col, w) = check_chip(c.state);
-            title = title.child(kit::state_chip(format!("{} {w}", c.cell), col, 0.7));
+            title = title.child(required_label(key, &id, step, cx));
         }
     } else if check.is_some() {
         if let Some(of) = &cell.check_of {
@@ -219,22 +215,7 @@ pub(super) fn cell_row(
         }
     }
     if !preludes.is_empty() {
-        let mut after = div()
-            .flex()
-            .gap_1()
-            .text_color(theme::text_muted())
-            .child("after");
-        for p in &preludes {
-            after = after.child(jump_label(
-                key,
-                eid2("rb-after", &key.1, format!("{id}-{p}")),
-                p,
-                format!("#{p}"),
-                theme::text_muted(),
-                cx,
-            ));
-        }
-        title = title.child(after);
+        title = title.child(after_label(key, &id, preludes.len(), cx));
     }
     if not_saved {
         title = title.child(kit::badge("not saved", theme::warning()));
@@ -243,8 +224,20 @@ pub(super) fn cell_row(
         title = title.child(kit::badge("readonly", theme::text_muted()));
     }
     if let Some(c) = &cell.confirm {
-        let label = format!("confirm: {c}");
-        title = title.child(kit::badge(&label, theme::warning()));
+        let tip = format!("confirm: {c}");
+        title = title.child(
+            div()
+                .id(eid2("rb-confirm-icon", &key.1, &id))
+                .flex_none()
+                .child(
+                    Icon::new(IconName::TriangleAlert)
+                        .with_size(Size::XSmall)
+                        .text_color(theme::warning()),
+                )
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                }),
+        );
     }
     title = title.child(div().flex_1());
 
@@ -414,7 +407,9 @@ pub(super) fn cell_row(
     if cell.kind != CellKind::Manual {
         let resolved = command.as_ref().map(|c| c.shell.clone());
         title = title.child(shell_control(key, cell, resolved.as_deref(), can_edit, cx));
-        title = title.child(target_control(key, book, cell, buffer, can_edit, window, cx));
+        title = title.child(target_control(
+            key, book, cell, buffer, can_edit, window, cx,
+        ));
     }
     if can_edit {
         title = title.child(more_button(
@@ -441,26 +436,27 @@ pub(super) fn cell_row(
                 .child(lint),
         );
     }
-    body = if editing_code {
-        body.child(editor_view(key, buffer, Some("Command"), cx))
-    } else {
-        // A collapsed code block shows its first lines. Find does not mark in it.
-        let (shown, marks) = match code_shut.then(|| first_lines(&shown)).flatten() {
-            Some(head) => (head, None),
-            None => (shown, marks),
+    body =
+        if editing_code {
+            body.child(editor_view(key, buffer, Some("Command"), cx))
+        } else {
+            // A collapsed code block shows its first lines. Find does not mark in it.
+            let (shown, marks) = match code_shut.then(|| first_lines(&shown)).flatten() {
+                Some(head) => (head, None),
+                None => (shown, marks),
+            };
+            body.child(div().w_full().font_family(theme::MONO_FONT).child(
+                output::text_block_marked(
+                    format!("rb-cmd-{}-{id}", key.1),
+                    format!("#{id}"),
+                    facts,
+                    shown,
+                    theme::text(),
+                    true,
+                    marks.as_ref(),
+                ),
+            ))
         };
-        body.child(div().w_full().font_family(theme::MONO_FONT).child(
-            output::text_block_marked(
-                format!("rb-cmd-{}-{id}", key.1),
-                format!("#{id}"),
-                facts,
-                shown,
-                theme::text(),
-                true,
-                marks.as_ref(),
-            ),
-        ))
-    };
 
     // An agent's request, as a bar.
     for p in pending {
@@ -723,12 +719,11 @@ pub(super) fn first_lines(text: &str) -> Option<String> {
 }
 
 /// The cell's requirements as one label, `required N`: warning coloured while the cell waits on
-/// one. A click opens the popover that lists them; the hover names them.
+/// one. A click opens the popover that lists them.
 fn required_label(
     key: &Key,
     id: &str,
     step: &kubiq_proto::runbook::StepView,
-    snap: Option<&kubiq_proto::runbook::Snapshot>,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let colour = if step.waits_on.is_empty() {
@@ -736,12 +731,6 @@ fn required_label(
     } else {
         theme::warning()
     };
-    let tip = step
-        .needs
-        .iter()
-        .map(|n| format!("#{n}: {}", requirement(n, step, snap).1))
-        .collect::<Vec<_>>()
-        .join("\n");
     let (entity, k, c) = (cx.entity(), key.clone(), id.to_string());
     div()
         .id(eid2("rb-required", &key.1, id))
@@ -750,9 +739,6 @@ fn required_label(
         .cursor_pointer()
         .hover(|s| s.underline())
         .child(format!("required {}", step.needs.len()))
-        .tooltip(move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-        })
         .on_click(move |event, window, cx| {
             cx.stop_propagation();
             let at = event.position();
@@ -764,6 +750,85 @@ fn required_label(
             })(window, cx)
         })
         .into_any_element()
+}
+
+/// The cell's preludes as one label, `after N`. A click opens the popover that lists them.
+fn after_label(key: &Key, id: &str, n: usize, cx: &mut Context<AppState>) -> AnyElement {
+    let (entity, k, c) = (cx.entity(), key.clone(), id.to_string());
+    div()
+        .id(eid2("rb-after", &key.1, id))
+        .flex_none()
+        .text_color(theme::text_muted())
+        .cursor_pointer()
+        .hover(|s| s.underline())
+        .child(format!("after {n}"))
+        .on_click(move |event, window, cx| {
+            cx.stop_propagation();
+            let at = event.position();
+            let at: (f32, f32) = (at.x.into(), at.y.into());
+            let (k, c) = (k.clone(), c.clone());
+            handler(&entity, move |_this, _w, cx| {
+                with_tab(cx, &k, |t| t.after = Some((c.clone(), at)));
+                cx.notify();
+            })(window, cx)
+        })
+        .into_any_element()
+}
+
+/// The open preludes popover, if any: each prelude as a link to its cell.
+pub(super) fn after_popover(key: &Key, cx: &mut Context<AppState>) -> Option<AnyElement> {
+    let tab = runbooks(cx).tabs.get(key)?;
+    let (cell, at) = tab.after.clone()?;
+    let preludes: Vec<String> = tab
+        .parsed
+        .as_ref()
+        .and_then(|p| p.preludes.get(&cell).cloned())
+        .or_else(|| {
+            tab.snapshot
+                .as_ref()
+                .and_then(|s| s.commands.get(&cell))
+                .map(|c| c.prelude.clone())
+        })
+        .unwrap_or_default();
+    let entity = cx.entity();
+    let rows: Vec<AnyElement> = preludes
+        .iter()
+        .map(|n| {
+            let (k, t, entity) = (key.clone(), n.clone(), entity.clone());
+            div()
+                .id(eid2("rb-after-row", &key.1, format!("{cell}-{n}")))
+                .px_2()
+                .py_0p5()
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::hover()))
+                .text_size(theme::font(Family::Chrome, Role::Label))
+                .font_family(theme::MONO_FONT)
+                .text_color(theme::text_muted())
+                .child(format!("#{n}"))
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    let (k, t) = (k.clone(), t.clone());
+                    handler(&entity, move |_this, _w, cx| {
+                        with_tab(cx, &k, |tab| tab.after = None);
+                        md_tab(cx, &k).jump = Some(t.clone());
+                        cx.notify();
+                    })(window, cx)
+                })
+                .into_any_element()
+        })
+        .collect();
+    let (entity, k) = (cx.entity(), key.clone());
+    Some(kit::popover_at(
+        gpui::point(px(at.0), px(at.1)),
+        eid("rb-after-pop", &key.1),
+        px(120.),
+        px(360.),
+        Some(std::rc::Rc::new(handler(&entity, move |_this, _w, cx| {
+            with_tab(cx, &k, |t| t.after = None);
+            cx.notify();
+        }))),
+        rows,
+    ))
 }
 
 /// A requirement's colour and word: run (success), ignored (muted) or waiting (warning).

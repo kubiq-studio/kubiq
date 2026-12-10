@@ -16,6 +16,7 @@ pub(super) fn header(
     };
     let snap = tab.snapshot.clone();
     let (bound, agents_open) = (tab.bound, tab.agents_open);
+    let shut = tab.header_shut;
     let notice = tab.notice.clone();
     let notice_cell = tab.notice_cell.clone();
     let confirm = tab.confirm.clone();
@@ -44,6 +45,29 @@ pub(super) fn header(
     }
     bar.push(gate_control(key, book, buffer, cx));
     bar.push(settings_button(key, book, cx));
+    {
+        // Collapsed: the first row only. The provider's actions, the bound agent, the facts and
+        // the info banners hide. The notice, the confirmation, a form and a report stay.
+        let k = key.clone();
+        bar.push(button(
+            eid("rb-header-fold", &key.1),
+            if shut {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronUp
+            },
+            if shut {
+                "Show the whole header"
+            } else {
+                "Collapse the header"
+            },
+            true,
+            cx,
+            move |_this, _w, cx| {
+                with_tab(cx, &k, |t| t.header_shut = !t.header_shut);
+            },
+        ));
+    }
     {
         // One toggle: collapse the code block of every code cell, or expand them all when every
         // one is collapsed. The cells and their runs stay open.
@@ -134,7 +158,7 @@ pub(super) fn header(
             },
         ));
     }
-    for action in &status.actions {
+    for action in status.actions.iter().filter(|_| !shut) {
         let (entity, k, a) = (cx.entity(), key.clone(), action.clone());
         let mut b = kit::ghost_button(
             eid2("rb-act", &key.1, &action.id),
@@ -172,24 +196,26 @@ pub(super) fn header(
         bar.push(b.into_any_element());
     }
     let (k1, k2) = (key.clone(), key.clone());
-    bar.push(cells::agent::bound_agent(
-        app,
-        &format!("rb-agent-{}", key.1),
-        bound,
-        agents_open,
-        Rc::new(move |_this, _w, cx| {
-            with_tab(cx, &k1, |t| t.agents_open = !t.agents_open);
-            cx.notify();
-        }),
-        Rc::new(move |this, agent, cx| {
-            this.runbook_send(&k2, RunbookRequest::Bind { agent });
-            with_tab(cx, &k2, |t| t.agents_open = false);
-            cx.notify();
-        }),
-        cx,
-    ));
-    if let Some(agent) = bound {
-        bar.push(notify_controls(app, key, agent, snap.as_deref(), cx));
+    if !shut {
+        bar.push(cells::agent::bound_agent(
+            app,
+            &format!("rb-agent-{}", key.1),
+            bound,
+            agents_open,
+            Rc::new(move |_this, _w, cx| {
+                with_tab(cx, &k1, |t| t.agents_open = !t.agents_open);
+                cx.notify();
+            }),
+            Rc::new(move |this, agent, cx| {
+                this.runbook_send(&k2, RunbookRequest::Bind { agent });
+                with_tab(cx, &k2, |t| t.agents_open = false);
+                cx.notify();
+            }),
+            cx,
+        ));
+        if let Some(agent) = bound {
+            bar.push(notify_controls(app, key, agent, snap.as_deref(), cx));
+        }
     }
 
     let mut col = div()
@@ -211,7 +237,7 @@ pub(super) fn header(
         );
 
     // Parameters and the provider's facts, one line.
-    if let Some(snap) = &snap {
+    if let Some(snap) = snap.as_ref().filter(|_| !shut) {
         let mut facts: Vec<String> = status
             .facts
             .iter()
@@ -243,7 +269,8 @@ pub(super) fn header(
             .text_size(theme::font(Family::Chrome, Role::Body))
             .child(text)
     };
-    if let Some(why) = &locked {
+    if shut {
+    } else if let Some(why) = &locked {
         col = col.child(banner(
             format!("Runs nothing: {why}"),
             theme::info(),

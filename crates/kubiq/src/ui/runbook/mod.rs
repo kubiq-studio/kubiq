@@ -287,6 +287,9 @@ fn render(ctx: &ViewerCtx<'_>, window: &mut Window, cx: &mut Context<AppState>) 
     if let Some(popover) = required_popover(&key, cx) {
         layers = layers.child(popover);
     }
+    if let Some(popover) = after_popover(&key, cx) {
+        layers = layers.child(popover);
+    }
     if let Some(dialog) = dialogs(&key, ctx.buffer, window, cx) {
         layers = layers.child(dialog);
     }

@@ -128,6 +128,10 @@ pub struct Tab {
     pub code_shut: std::collections::HashSet<String>,
     /// The open requirements popover: the cell and where the pointer went down.
     pub required: Option<(String, (f32, f32))>,
+    /// The open preludes popover: the cell and where the pointer went down.
+    pub after: Option<(String, (f32, f32))>,
+    /// The document header is collapsed to its first row. View state only.
+    pub header_shut: bool,
     /// The document as the host has it, taken at the last draw where the buffer was clean and the
     /// snapshot current: what a dirty buffer is compared with.
     pub saved: Option<Saved>,
