@@ -186,7 +186,18 @@ pub(super) fn cell_row(
         )
         .children(status);
     // A collapsed container is its first line: the id and the status.
+    // It keeps the controls that need no body: run, stop and the `⋯` menu (move, rename, delete).
     if shut {
+        title = title.child(div().flex_1());
+        title = run_stop(title, key, cell, can_act, running, cx);
+        if can_edit {
+            title = title.child(more_button(
+                key,
+                Section::Cell(id.clone()),
+                eid2("rb-cell-more", &key.1, &id),
+                cx,
+            ));
+        }
         return container(key, &id, selected, title.into_any_element(), cx);
     }
     title = title.child(div().text_color(theme::text_muted()).child(kind));
@@ -297,40 +308,7 @@ pub(super) fn cell_row(
         ));
     }
     let k = key.clone();
-    if cell.kind != CellKind::Manual && !cell.prelude {
-        let (k1, c1) = (k.clone(), id.clone());
-        let confirm = cell.confirm.clone();
-        title = title.child(button(
-            eid2("rb-run", &key.1, &id),
-            IconName::Play,
-            "Run (Ctrl-Enter)",
-            can_act && !running,
-            cx,
-            move |this, _w, cx| {
-                let confirm = confirm.clone();
-                this.runbook_run(
-                    &k1,
-                    std::slice::from_ref(&c1),
-                    None,
-                    &move |_| confirm.clone(),
-                    cx,
-                );
-            },
-        ));
-        if running {
-            let (k1, c1) = (k.clone(), id.clone());
-            title = title.child(button(
-                eid2("rb-stop", &key.1, &id),
-                IconName::CircleX,
-                "Stop (I, I)",
-                true,
-                cx,
-                move |this, _w, _cx| {
-                    this.runbook_send(&k1, RunbookRequest::Stop { cell: c1.clone() });
-                },
-            ));
-        }
-    }
+    title = run_stop(title, key, cell, can_act, running, cx);
     let ask_button = |what: Ask, icon: IconName, tip: &'static str, cx: &mut Context<AppState>| {
         let (k1, c1) = (k.clone(), id.clone());
         button(
@@ -670,6 +648,54 @@ pub(super) fn cell_row(
     }
 
     container(key, &id, selected, body.into_any_element(), cx)
+}
+
+/// The run button of a cell, and its stop button while it runs.
+fn run_stop(
+    mut title: gpui::Div,
+    key: &Key,
+    cell: &kubiq_runbook::model::Cell,
+    can_act: bool,
+    running: bool,
+    cx: &mut Context<AppState>,
+) -> gpui::Div {
+    let id = cell.id.clone();
+    let k = key.clone();
+    if cell.kind != CellKind::Manual && !cell.prelude {
+        let (k1, c1) = (k.clone(), id.clone());
+        let confirm = cell.confirm.clone();
+        title = title.child(button(
+            eid2("rb-run", &key.1, &id),
+            IconName::Play,
+            "Run (Ctrl-Enter)",
+            can_act && !running,
+            cx,
+            move |this, _w, cx| {
+                let confirm = confirm.clone();
+                this.runbook_run(
+                    &k1,
+                    std::slice::from_ref(&c1),
+                    None,
+                    &move |_| confirm.clone(),
+                    cx,
+                );
+            },
+        ));
+        if running {
+            let (k1, c1) = (k.clone(), id.clone());
+            title = title.child(button(
+                eid2("rb-stop", &key.1, &id),
+                IconName::CircleX,
+                "Stop (I, I)",
+                true,
+                cx,
+                move |this, _w, _cx| {
+                    this.runbook_send(&k1, RunbookRequest::Stop { cell: c1.clone() });
+                },
+            ));
+        }
+    }
+    title
 }
 
 /// A cell's container: one framed box with the cell's id, holding its code block and its runs.

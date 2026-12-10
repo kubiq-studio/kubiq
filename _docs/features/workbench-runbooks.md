@@ -349,7 +349,9 @@ document says only what a runbook does. The agent-facing format reference is the
   summary line, opened, fetches its excerpt (asked again after 10s or a failure, the summary
   shown meanwhile). The cell header shows the latest run's ordinal (`#7`). A prelude cell
   shows a *prelude* chip instead of a state, and has no Run, Stop or Skip; the run keys skip it.
-  A cell's chevron collapses it to its header line, hiding its command and its runs; the
+  A cell's chevron collapses it to its header line, hiding its command and its runs. The
+  collapsed header keeps Run, Stop and the `⋯` menu (move, rename, delete). Edit, Skip and the
+  other controls that need the body stay hidden. The
   header's *Collapse all* / *Expand all* does every code cell. A cell's latest run is open, an
   earlier one shut; a click on the run header opens or shuts it. All of that is view state: the
   file is not written. The command and run boxes draw with half the code block's usual padding
