@@ -1934,7 +1934,7 @@ is what multiplexes several of them down one channel.
 
 | Message | Direction | Payload | Responds with |
 |---|---|---|---|
-| `StartConversation` | UI → host | `agent_id`, `project_id`, `session_id`, `rel_path?`, `agent_type`, `account?`, `definition?`, `model?`, `thinking?`, `mode?`, `mcps`, `skills`, `grants`, `policies`, `spawned_by?`, `remote?`, `workspace?` | `ConversationStarted`, `ConversationError`, or `WorkspaceError` naming `agent_id` |
+| `StartConversation` | UI → host | `agent_id`, `project_id`, `session_id`, `rel_path?`, `agent_type`, `account?`, `definition?`, `model?`, `thinking?`, `mode?`, `mcps`, `skills`, `grants`, `policies`, `spawned_by?`, `remote?`, `workspace?`, `system_prompt?` | `ConversationStarted`, `ConversationError`, or `WorkspaceError` naming `agent_id` |
 | `PromptAgent` | UI → host | `agent_id`, `text` | — |
 | `CancelTurn` | UI → host | `agent_id` | — |
 | `AnswerPermission` | UI → host | `agent_id`, `request_id`, `option_id` | — |
@@ -1966,6 +1966,17 @@ is what multiplexes several of them down one channel.
 comes from. What that buys is that the library's own event model, this family and the mapper between
 them are one vocabulary rather than three, and that a harness which speaks ACP natively is read
 rather than translated.
+
+**`StartConversation.system_prompt` places composed text in the harness system prompt.** It is a
+`SystemPromptPick { text, mode }` where `mode` is `Replace` or `Append`, the proto twin of the
+library's `SystemPromptMode`. The interface composes the text (agent prompt and subagent
+directive). The host keeps the pick on the pending conversation, maps it to
+`RunSpec::system_prompt` after `resolve`, and the library drops a mode the harness cannot take
+with a warning. `None` places nothing: the interface folds the text into the first turn instead.
+`AgentTypeInfo::system_prompt` (`replace`, `append`) says before the start which modes the
+harness's structured launch takes. `AgentDefinition::override_system_prompt` is the saved choice
+of `Replace` over `Append`. The host stores the pick on the conversation row and on the
+harness history track, so a revive, a restore and a history resume launch with it.
 
 **`StartConversation` carries the picks the start form asked for**, and each of `model`,
 `thinking` and `mode` outranks the agent definition's own record, the way a pick always does: the host
@@ -2398,7 +2409,7 @@ Forty-seven records travel inside payloads.
 | `SessionInfo` | `id`, `name`, `home_folder`, `created_at` |
 | `WorkspaceInfo` | `id`, `session_id`, `project_id`, `rel_path?`, `agent_type`, `cols`, `rows`, `running`, `wait_on_exit`, `wait_on_error`, `tool?`, `handle?` |
 | `ShellInfo` | `label`, `program`, `is_default` |
-| `AgentTypeInfo` | `id`, `label`, `command`, `available`, `chat`, `acp`, `modes[]`, `unattended_mode?`, `keeps_sessions`, `quota`, `shares_home`, `steers`, `device_login` |
+| `AgentTypeInfo` | `id`, `label`, `command`, `available`, `chat`, `acp`, `modes[]`, `unattended_mode?`, `keeps_sessions`, `quota`, `shares_home`, `steers`, `device_login`, `system_prompt` |
 | `AcpCapabilitiesRecord` | `protocol_version`, `agent?`, `groups[]`, `auth_methods[]`, `discovered_ms` |
 | `AcpImplementationRecord` | `name`, `title?`, `version?` |
 | `AcpCapabilityGroupRecord` | `label`, `entries[]` |
@@ -2458,7 +2469,7 @@ Forty-seven records travel inside payloads.
 | `McpDraftInfo` | `label`, `server` (a `CatalogMcp`), `params[]` |
 | `RegistryMcpInfo` | `name`, `title?`, `description?`, `version?`, `repository?`, `options[]` (`McpDraftInfo`) |
 | `SkillAdd` | one of: `Link{path, id?}`, `Folder{path}`, `Remote{source, path, id?}` |
-| `AgentDefinition` | `id`, `description?`, `agent_type`, `account?`, `model?`, `mode?`, `thinking?`, `max_subagents?`, `prompt?`, `mcps`, `skills`, `grants`, `mission_assistant?`, `tags`, `disabled`, `project?`, `local?` (`{ folders[] }`), `may_create_workspace` |
+| `AgentDefinition` | `id`, `description?`, `agent_type`, `account?`, `model?`, `mode?`, `thinking?`, `max_subagents?`, `prompt?`, `mcps`, `skills`, `grants`, `mission_assistant?`, `tags`, `disabled`, `project?`, `local?` (`{ folders[] }`), `may_create_workspace`, `override_system_prompt` |
 | `PermissionOption` | `option_id`, `name`, `kind` |
 | `CliDir` | `path`, `exists`, `on_path` |
 | `PlanEntry` | `content`, `priority`, `status` |

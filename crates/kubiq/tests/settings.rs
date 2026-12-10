@@ -970,6 +970,7 @@ fn drone_version_skew_compares_against_this_build() {
 fn a_definition(id: &str, project: Option<ProjectId>) -> kubiq_proto::messages::AgentDefinition {
     kubiq_proto::messages::AgentDefinition {
         may_create_workspace: false,
+        override_system_prompt: false,
         id: id.to_string(),
         description: None,
         agent_type: "claude-code".to_string(),
@@ -1116,6 +1117,7 @@ fn a_tagged_definition(
 ) -> kubiq_proto::messages::AgentDefinition {
     kubiq_proto::messages::AgentDefinition {
         may_create_workspace: false,
+        override_system_prompt: false,
         tags: tags.iter().map(|it| it.to_string()).collect(),
         ..a_definition(id, project)
     }
@@ -1518,6 +1520,7 @@ fn a_shared_home_harness(id: &str, label: &str) -> kubiq_proto::messages::AgentT
         shares_home: true,
         steers: false,
         device_login: false,
+        system_prompt: Default::default(),
     }
 }
 

@@ -233,6 +233,7 @@ fn a_harness() -> AgentTypeInfo {
         shares_home: false,
         steers: false,
         device_login: false,
+        system_prompt: Default::default(),
     }
 }
 
@@ -503,6 +504,7 @@ fn launch_mission(
         Message::AgentDefinitions {
             definitions: vec![AgentDefinition {
                 may_create_workspace: false,
+                override_system_prompt: false,
                 id: "worker".to_string(),
                 description: None,
                 agent_type: "claude-code".to_string(),

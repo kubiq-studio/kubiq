@@ -441,6 +441,9 @@ pub struct ConverseOptions {
     /// spec's `initial.instructions`, which the library writes wherever this harness reads them.
     /// Set for an agent bound to a remote (`D226`); `None` everywhere else.
     pub instructions: Option<String>,
+    /// The system prompt the interface composed for this run, placed on `RunSpec::system_prompt`
+    /// after `resolve`. The library drops a mode the harness cannot take, with a warning.
+    pub system_prompt: Option<agent_manager::spec::SystemPrompt>,
 }
 
 /// A sign-in into an account's config home (`D194`) that has been prepared and not yet
@@ -662,6 +665,14 @@ impl Agents {
                     shares_home: harness.shares_home(),
                     steers: harness.io_support().multi_turn && harness.io_support().steer,
                     device_login: harness.shares_home() && harness.device_login(),
+                    system_prompt: {
+                        let support =
+                            harness.system_prompt_support(&agent_manager::spec::IoModes::Structured);
+                        kubiq_proto::messages::SystemPromptSupportInfo {
+                            replace: support.replace,
+                            append: support.append,
+                        }
+                    },
                 }
             })
             .collect()
@@ -959,6 +970,7 @@ impl Agents {
                     tags: record.tags,
                     disabled: record.disabled.unwrap_or(false),
                     may_create_workspace: record.may_create_workspace.unwrap_or(false),
+                    override_system_prompt: record.override_system_prompt.unwrap_or(false),
                     grants: record
                         .extra_rw
                         .into_iter()
@@ -1174,6 +1186,7 @@ impl Agents {
                 tags: definition.tags,
                 disabled: definition.disabled.then_some(true),
                 may_create_workspace: definition.may_create_workspace.then_some(true),
+                override_system_prompt: definition.override_system_prompt.then_some(true),
                 extra_rw: definition
                     .grants
                     .into_iter()
@@ -1373,6 +1386,7 @@ impl Agents {
         ] {
             self.save_definition(AgentDefinition {
                 may_create_workspace: false,
+                override_system_prompt: false,
                 id: id.to_string(),
                 description: Some(description.to_string()),
                 agent_type: harness.clone(),
@@ -1779,6 +1793,7 @@ impl Agents {
         let harness = harness::resolve(agent_type)
             .ok_or_else(|| anyhow!("unknown agent type '{agent_type}'"))?;
         let extra_instructions = options.instructions.take();
+        let system_prompt = options.system_prompt.take();
 
         // **One read of everything this run is composed from, checked, then used** (`D230`). Every
         // definition in both scopes, the instructions files they name and both catalog layers are
@@ -2081,6 +2096,7 @@ impl Agents {
                 .any(|id| problem.starts_with(&format!("unknown mcp id '{id}'")))
         });
         spec.problems.extend(catalog_problems);
+        spec.system_prompt = system_prompt;
         // Kubiq's own instructions go after the definition's, never in place of them: where they
         // land is the library's answer, so no harness detail is named here.
         if let Some(extra) = extra_instructions {
@@ -2991,6 +3007,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                override_system_prompt: false,
                 project: Some(project),
                 ..a_definition("taken2")
             })
@@ -3037,6 +3054,7 @@ mod tests {
 
         let info = |id: &str, project: Option<ProjectId>| AgentDefinition {
             may_create_workspace: false,
+            override_system_prompt: false,
             project,
             ..a_definition(id)
         };
@@ -3107,6 +3125,7 @@ mod tests {
 
         let info = |mcps: &[&str], project: Option<ProjectId>| AgentDefinition {
             may_create_workspace: false,
+            override_system_prompt: false,
             mcps: mcps.iter().map(|it| it.to_string()).collect(),
             project,
             ..a_definition("review")
@@ -3149,6 +3168,7 @@ mod tests {
         };
         let info = |paths: &[&str], project: Option<ProjectId>| AgentDefinition {
             may_create_workspace: false,
+            override_system_prompt: false,
             grants: paths.iter().map(|path| grant(path)).collect(),
             project,
             ..a_definition("review")
@@ -3193,6 +3213,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                override_system_prompt: false,
                 project: Some(project),
                 ..a_definition("review")
             })
@@ -3230,6 +3251,7 @@ mod tests {
         let folder = Path::new("/work/demo");
         let definition = AgentDefinition {
             may_create_workspace: false,
+            override_system_prompt: false,
             grants: ["/work/demo/target", "/data/a"]
                 .iter()
                 .map(|path| Grant {
@@ -3272,6 +3294,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                override_system_prompt: false,
                 skills: vec!["pdf".to_string(), "review".to_string()],
                 ..a_definition("wrote")
             })
@@ -3279,6 +3302,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                override_system_prompt: false,
                 skills: vec!["local".to_string()],
                 project: Some(project),
                 ..a_definition("wrote")
@@ -3338,6 +3362,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                override_system_prompt: false,
                 skills: vec!["review".to_string()],
                 ..a_definition("setup")
             })
@@ -3403,6 +3428,51 @@ mod tests {
         );
     }
 
+    /// A system prompt on the options reaches the library's `RunSpec`, and from there the harness's
+    /// own flag. `types()` reports the same support the library answers.
+    #[test]
+    fn a_system_prompt_pick_reaches_the_launch() {
+        use agent_manager::spec::{SystemPrompt, SystemPromptMode};
+        let root = tempfile::TempDir::new().unwrap();
+        let cwd = tempfile::TempDir::new().unwrap();
+        let agents = with_a_harness(root.path());
+        let compose = |mode| {
+            agents
+                .compose_run(
+                    "agent-sp",
+                    "claude-code",
+                    cwd.path(),
+                    Vec::new(),
+                    IoModes::Structured,
+                    ConverseOptions {
+                        system_prompt: Some(SystemPrompt {
+                            text: "BE-TERSE".to_string(),
+                            mode,
+                        }),
+                        ..Default::default()
+                    },
+                )
+                .expect("composing a claude-code run")
+        };
+        let replaced = compose(SystemPromptMode::Replace);
+        let args = &replaced.launch.args;
+        let at = args.iter().position(|it| it == "--system-prompt").unwrap();
+        assert_eq!(args[at + 1], "BE-TERSE");
+        let appended = compose(SystemPromptMode::Append);
+        let args = &appended.launch.args;
+        let at = args
+            .iter()
+            .position(|it| it == "--append-system-prompt")
+            .unwrap();
+        assert_eq!(args[at + 1], "BE-TERSE");
+        let claude = agents
+            .types()
+            .into_iter()
+            .find(|it| it.id == "claude-code")
+            .unwrap();
+        assert!(claude.system_prompt.replace && claude.system_prompt.append);
+    }
+
     /// A run's picks are added to what the whole `extends` chain contributes, not to the leaf alone.
     #[test]
     fn a_run_keeps_the_skills_a_parent_definition_contributes() {
@@ -3432,6 +3502,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                override_system_prompt: false,
                 skills: vec!["x".to_string()],
                 ..a_definition("parent")
             })
@@ -3528,6 +3599,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                override_system_prompt: false,
                 tags: vec![
                     TAG_COORDINATOR.to_string(),
                     TAG_WORKER.to_string(),
@@ -3564,6 +3636,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                override_system_prompt: false,
                 tags: vec![TAG_DOC.to_string()],
                 mcps: vec!["kubiq-help".to_string()],
                 ..a_definition("writer")
@@ -3584,6 +3657,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                override_system_prompt: false,
                 description: Some("Reviews pull requests against the style guide.".to_string()),
                 ..a_definition("reviewer")
             })
@@ -3614,6 +3688,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                override_system_prompt: false,
                 disabled: true,
                 ..a_definition("retired")
             })
@@ -3631,6 +3706,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: true,
+                override_system_prompt: false,
                 ..a_definition("builder")
             })
             .unwrap();
@@ -3654,6 +3730,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                override_system_prompt: false,
                 mcps: vec!["kubiq-kb".to_string()],
                 tags: vec![TAG_WORKER.to_string()],
                 ..a_definition("worker")
@@ -3805,6 +3882,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                override_system_prompt: false,
                 mode: Some("plan".to_string()),
                 ..worker
             })
@@ -3901,6 +3979,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                override_system_prompt: false,
                 disabled: true,
                 ..scoped[0].clone()
             })
@@ -3936,6 +4015,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                override_system_prompt: false,
                 project: Some(project),
                 prompt: Some("be brief".to_string()),
                 ..a_definition("mine")
@@ -3952,6 +4032,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                override_system_prompt: false,
                 project: Some(project),
                 agent_type: "codex".to_string(),
                 prompt: Some("be brief".to_string()),
@@ -3968,6 +4049,7 @@ mod tests {
     fn a_definition(id: &str) -> AgentDefinition {
         AgentDefinition {
             may_create_workspace: false,
+            override_system_prompt: false,
             id: id.to_string(),
             description: None,
             agent_type: "claude-code".to_string(),
@@ -4145,6 +4227,7 @@ mod tests {
         agents
             .save_definition(AgentDefinition {
                 may_create_workspace: false,
+                override_system_prompt: false,
                 grants: vec![Grant {
                     path: at("from-definition"),
                     write: true,

@@ -104,6 +104,7 @@ fn harness(id: &str, available: bool, chat: bool) -> AgentTypeInfo {
         shares_home: false,
         steers: false,
         device_login: false,
+        system_prompt: Default::default(),
     }
 }
 

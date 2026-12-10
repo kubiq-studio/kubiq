@@ -119,6 +119,31 @@ impl Instructions {
     }
 }
 
+/// How a [`SystemPrompt`] meets the harness's own system prompt.
+///
+/// `#[serde(rename_all = "lowercase")]`, so it round-trips as `"replace"` / `"append"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SystemPromptMode {
+    /// The text is the whole system prompt. The harness's own prompt is not sent.
+    Replace,
+    /// The text goes after the harness's own system prompt, which is kept.
+    Append,
+}
+
+/// A system prompt for one run: the text and how it meets the harness's own prompt.
+///
+/// Each harness renders it on its own route — a flag, a config override or a wire field — and
+/// [`crate::harness::Harness::system_prompt_support`] says which modes a harness takes before
+/// anything is launched.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SystemPrompt {
+    /// The prompt text, sent verbatim.
+    pub text: String,
+    /// Replace the harness's own prompt, or append to it.
+    pub mode: SystemPromptMode,
+}
+
 /// Where a run's harness config lives and whether to keep it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum ConfigStrategy {
@@ -231,6 +256,11 @@ pub struct RunSpec {
     pub policy: Option<Policy>,
     /// Always-on instructions / first prompt. (P2)
     pub initial: Option<Instructions>,
+    /// A system prompt that replaces or extends the harness's own. `None` (the default) keeps
+    /// argv and wire byte-identical to before this field existed. A harness that does not take
+    /// the requested mode ([`crate::harness::Harness::system_prompt_support`]) drops it, and
+    /// [`crate::provision::provision`] logs a warning.
+    pub system_prompt: Option<SystemPrompt>,
     /// Ephemeral vs fixed config dir.
     pub config: ConfigStrategy,
     /// Sandbox settings. (P3)
@@ -286,6 +316,7 @@ impl RunSpec {
             account: None,
             policy: None,
             initial: None,
+            system_prompt: None,
             config: ConfigStrategy::Ephemeral,
             isolation: Isolation::None,
             io: IoModes::Passthrough,
@@ -345,6 +376,25 @@ mod tests {
         let deserialized: ConfigStrategy = serde_json::from_str(&json).expect("deserialize");
 
         assert_eq!(strategy, deserialized);
+    }
+
+    #[test]
+    fn system_prompt_mode_is_lowercase_on_the_wire() {
+        let prompt = SystemPrompt {
+            text: "be terse".to_string(),
+            mode: SystemPromptMode::Append,
+        };
+        let json = serde_json::to_value(&prompt).expect("serialize");
+        assert_eq!(
+            json,
+            serde_json::json!({"text": "be terse", "mode": "append"})
+        );
+        let back: SystemPrompt = serde_json::from_value(json).expect("deserialize");
+        assert_eq!(back, prompt);
+        assert_eq!(
+            serde_json::to_value(SystemPromptMode::Replace).expect("serialize"),
+            serde_json::json!("replace")
+        );
     }
 
     #[test]

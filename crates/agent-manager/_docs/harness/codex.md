@@ -567,6 +567,27 @@ own config home, signed in there by `am account login` or the first run, and ref
 - **Transcripts:** rollouts land in `<home>/sessions/YYYY/MM/DD/*.jsonl`, but this document does
   not say how a file names its thread, so `session_transcripts` answers `None`.
 
+### System prompt at launch (agent-manager)
+
+`RunSpec::system_prompt` reaches Codex as a root `-c`, on every launch path, both I/O modes and
+both variants (`push_instructions` in `harness/codex.rs`):
+
+| Mode | Override | Effect |
+|---|---|---|
+| `replace` | `-c instructions=<text>` | the text takes the `model.base_instructions` slot, in place of Codex's own base prompt |
+| `append` | `-c developer_instructions=<text>` | a developer message after the base prompt, which is kept |
+
+Verified against codex-cli 0.170.0 with `codex debug prompt-input -c …` on an empty `CODEX_HOME`.
+On a shared home the run's instructions already ride `developer_instructions`, so an appended
+system prompt goes first in that one value and the instructions follow it. In a fixed dir the
+instructions are in `AGENTS.md`, and the system prompt is the only `-c`. On a shared home an
+`append` pick overrides any `developer_instructions` that the user set in that home's
+`config.toml`, because a `-c` wins over the file. For `codex-acp` the route
+is the same `-c` that its `main` parses; that it honours `instructions` is read from the code, not
+run. The app-server's `thread/start`, `thread/resume` and `thread/fork` params also take
+`baseInstructions` and `developerInstructions` (`codex app-server generate-ts`, 0.170.0), and
+agent-manager does not send them: the `-c` is one route for every variant.
+
 ## Permissions
 
 Codex has **two parallel systems**. Choose one per run; they do not

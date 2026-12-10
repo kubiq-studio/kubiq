@@ -6,7 +6,7 @@ status: draft
 summary: The rail's Agents mode — a row of parallel columns, each a transcript and a composer over one live conversation, tabs that group agents into a column, the bench of agents no column is showing, the sidebar that lists every conversation the window holds, the three-dots menu over a live agent, and the New agent form all three surfaces raise.
 read_when: you are changing the agents screen — its columns, its tabs, what a tab drag means, the bench, the sidebar, a column's composer or footer, or the New agent form
 updated: 2026-12-06
-verified: 2026-12-02
+verified: 2026-12-10
 code_anchors: [crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/agents.rs, crates/kubiq/src/app/agents.rs, crates/kubiq/src/state/new_agent.rs, crates/kubiq/src/app/new_agent.rs, crates/kubiq/src/ui/new_agent.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/tests/conversation.rs, crates/kubiq/src/ui/agents/mod.rs, crates/kubiq/src/ui/agents/sidebar.rs, crates/kubiq/src/ui/agents/column.rs, crates/kubiq/src/state/status.rs, crates/kubiq/src/ui/work.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/tests/agents.rs, crates/kubiq/src/app/mission.rs]
 depends_on: [feat-workbench, tech-ui, feat-chat]
 review_cycle: monthly
@@ -307,7 +307,7 @@ arrives as a pane, drawing its own screen under a pseudo-terminal. Everything th
 out either way — the identity, the saved setup, the model, the level, the permission mode and the
 ticked MCP servers, extra folders and sandbox policies are one `AgentPicks` record on both messages, and isolation is a host setting
 applied to both faces alike, so the two buttons differ in the face the run wears and in nothing
-else. The terminal button carries no preamble and ignores the initial prompt: a subagent ceiling,
+else. The terminal button carries no preamble and no system prompt and ignores the initial prompt: a subagent ceiling,
 the agent prompt and the initial prompt are folded into a first turn by a composer, and a pane has
 none — the user types into the harness itself. A
 non-chat harness is not on offer here at all, which is `G230`.
@@ -327,9 +327,14 @@ promise: a harness uninstalled or an agent definition deleted since answers noth
 form on a start that would fail.
 
 **A subagent ceiling is said to the agent, not passed as a flag.** No harness has such an option,
-so the only way to ask for one is to say so, and the form writes it — with the definition's agent
-prompt, if there is one — into a preamble held against the conversation rather than sent as a turn
-of its own. The definition's `prompt` is labelled **Agent prompt** in the editor; the New agent
+so the only way to ask for one is to say so. The form composes the ceiling directive and the
+definition's agent prompt, if there is one, into one text. Where the harness's chat launch takes a
+system prompt (`AgentTypeInfo::system_prompt`), `start_new_agent` sends that text as
+`StartConversation::system_prompt`, and nothing is held. The **Override system prompt** tick of the
+definition editor (`AgentDefinition::override_system_prompt`, default off) picks the mode through
+`NewAgentForm::system_prompt_pick`: Replace if the tick is on and the harness accepts it, else
+Append if the harness accepts that, else no system prompt. Without one, the text is a preamble held
+against the conversation rather than sent as a turn of its own. The definition's `prompt` is labelled **Agent prompt** in the editor; the New agent
 dialog does not show it and always uses it as the preamble. A transcript that opened on a directive
 the user never wrote would read as the conversation beginning with someone else's words.
 `AppState::send_prompt`, the one place `PromptAgent` is built,
@@ -717,7 +722,7 @@ nothing in it names a colour, and it is tested without a frame in `crates/kubiq/
 `state/new_agent.rs` is `NewAgentForm` and small pure readings of it — `Purpose` (start, or write a
 agent definition), `Target` (a harness with its identity, or an agent definition), `OpenList` (which of its pickers — or its MCP
 checklist — is down, one at a time, and `has_filter()` for which of them carry the shared filter
-field), `toggle_mcp()`, `model_levels()`, `default_mode()`, `preamble()` and `fold_preamble()`, all
+field), `toggle_mcp()`, `model_levels()`, `default_mode()`, `preamble()`, `system_prompt_pick()` and `fold_preamble()`, all
 tested without a frame. `app/new_agent.rs` is the mutators, and reaches for whichever of the two
 forms is up rather than taking a discriminator — two ways to answer one question is how the two
 would drift apart again — plus `start_new_agent()`, `send_prompt()` and `take_agent_preamble()`.

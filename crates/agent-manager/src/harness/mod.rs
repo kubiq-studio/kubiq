@@ -23,13 +23,13 @@ mod opencode;
 mod registry;
 mod shared;
 pub use claude::Claude;
-pub use registry::{RegistryHarness, builtin_for, registry_harnesses, set_registry_harnesses};
 pub use codex::{
     Codex, DeviceLogin as CodexDeviceLogin, begin_device_login as begin_codex_device_login,
 };
 pub use copilot::Copilot;
 pub use grok::Grok;
 pub use opencode::Opencode;
+pub use registry::{RegistryHarness, builtin_for, registry_harnesses, set_registry_harnesses};
 
 /// Render the `SKILL.md` body for one [`McpAsSkill`] pointer.
 ///
@@ -230,6 +230,33 @@ pub struct ModeInfo {
     pub label: String,
     /// Optional one-line note about what this mode does.
     pub description: Option<String>,
+}
+
+/// Which [`crate::spec::SystemPromptMode`]s a harness takes for one I/O mode — what
+/// [`Harness::system_prompt_support`] answers before anything is launched. Both false (the
+/// default) means the harness has no route for a system prompt in that mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SystemPromptSupport {
+    /// [`crate::spec::SystemPromptMode::Replace`] reaches the harness.
+    pub replace: bool,
+    /// [`crate::spec::SystemPromptMode::Append`] reaches the harness.
+    pub append: bool,
+}
+
+impl SystemPromptSupport {
+    /// Both modes.
+    pub const BOTH: Self = Self {
+        replace: true,
+        append: true,
+    };
+
+    /// Whether `mode` is one of the supported modes.
+    pub fn supports(self, mode: crate::spec::SystemPromptMode) -> bool {
+        match mode {
+            crate::spec::SystemPromptMode::Replace => self.replace,
+            crate::spec::SystemPromptMode::Append => self.append,
+        }
+    }
 }
 
 /// Which I/O modes a harness can support. Only passthrough is used in P1.
@@ -724,6 +751,14 @@ pub trait Harness {
     fn modes(&self) -> Vec<ModeInfo> {
         Vec::new()
     }
+    /// Which [`crate::spec::SystemPromptMode`]s reach this harness when it runs in `io`. A
+    /// caller reads it before it sets [`RunSpec::system_prompt`]; a spec that asks for a mode
+    /// answered false here is launched without its system prompt, and
+    /// [`crate::provision::provision`] logs a warning. Default: neither mode — the answer for a
+    /// harness that documents no system-prompt flag, config key or wire field.
+    fn system_prompt_support(&self, _io: &crate::spec::IoModes) -> SystemPromptSupport {
+        SystemPromptSupport::default()
+    }
     /// Which of this harness's own [`Self::modes`] means "ask nothing" — the mode a caller
     /// picks when something outside the harness already contains the run (a sandbox), so a
     /// permission prompt buys nothing and only stalls an unattended agent.
@@ -900,6 +935,29 @@ mod tests {
     fn every_harness_has_a_command() {
         for h in all() {
             assert!(!h.command().is_empty(), "{} missing command", h.id());
+        }
+    }
+
+    /// Claude Code and Codex, both variants each, take both system-prompt modes in both I/O
+    /// modes; the other built-ins document no route and take none.
+    #[test]
+    fn system_prompt_support_matches_the_rendered_routes() {
+        use crate::spec::{IoModes, SystemPromptMode};
+        for h in builtins() {
+            let both = matches!(
+                h.id().as_str(),
+                "claude-code" | "claude-code-acp" | "codex" | "codex-acp"
+            );
+            for io in [IoModes::Passthrough, IoModes::Structured] {
+                let support = h.system_prompt_support(&io);
+                let expected = if both {
+                    SystemPromptSupport::BOTH
+                } else {
+                    SystemPromptSupport::default()
+                };
+                assert_eq!(support, expected, "{} {io:?}", h.id());
+                assert_eq!(support.supports(SystemPromptMode::Append), both);
+            }
         }
     }
 
@@ -1086,6 +1144,7 @@ mod tests {
             resume: None,
             model: None,
             thinking: None,
+            system_prompt: None,
             fork: false,
             mcp_servers: Vec::new(),
             #[cfg(feature = "inproc-mcp")]
@@ -1158,6 +1217,7 @@ cat > /dev/null"#;
                 fork: false,
                 model: None,
                 thinking: None,
+                system_prompt: None,
                 mcp_servers: vec![server.clone()],
                 #[cfg(feature = "inproc-mcp")]
                 inproc_servers: Vec::new(),

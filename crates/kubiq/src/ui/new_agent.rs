@@ -1290,8 +1290,9 @@ pub fn body(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> 
             &app.new_agent_prompt,
             "new-agent-prompt-hint",
             "Agent prompt",
-            "Standing instructions folded in front of the first turn of every run started from \
-             this agent, under the subagent directive. Neither is shown in the transcript.",
+            "Standing instructions for every run started from this agent, after the subagent \
+             directive. Sent as the harness system prompt where the harness supports it, else \
+             folded in front of the first turn. Neither is shown in the transcript.",
         ),
         Purpose::Start => (
             &app.new_agent_initial_prompt,
@@ -1325,6 +1326,34 @@ pub fn body(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> 
                     ),
             ),
     );
+
+    // 8 ─ how the agent prompt joins the harness system prompt. Definition only: a start carries
+    // the definition's own answer.
+    if matches!(form.purpose, Purpose::AgentDefinition) {
+        rows = rows.child(
+            div().when(!live, |this| this.opacity(0.5)).child(hint_row(
+                "new-agent-override-system-prompt-hint",
+                "Override system prompt",
+                "Replaces the harness system prompt, or is appended to it, if the harness \
+                 supports it.",
+                div()
+                    .flex()
+                    .flex_none()
+                    .justify_end()
+                    .w(px(CONTROL_WIDTH))
+                    .child(check_box(
+                        "new-agent-override-system-prompt",
+                        form.override_system_prompt,
+                        cx.listener(move |this, _, _, cx| {
+                            if live {
+                                this.toggle_new_agent_override_system_prompt(cx);
+                            }
+                        }),
+                    ))
+                    .into_any_element(),
+            )),
+        );
+    }
 
     rows.into_any_element()
 }

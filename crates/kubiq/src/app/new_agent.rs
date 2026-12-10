@@ -710,6 +710,14 @@ impl AppState {
         cx.notify();
     }
 
+    /// Flip the definition form's **Override system prompt** tick.
+    pub fn toggle_new_agent_override_system_prompt(&mut self, cx: &mut Context<Self>) {
+        if let Some(form) = self.new_agent_form_mut() {
+            form.override_system_prompt = !form.override_system_prompt;
+        }
+        cx.notify();
+    }
+
     /// Flip the definition form's **May create workspaces** tick (D252).
     pub fn toggle_new_agent_may_create_workspace(&mut self, cx: &mut Context<Self>) {
         if let Some(form) = self.new_agent_form_mut() {
@@ -1132,6 +1140,14 @@ impl AppState {
         }
         let (root, workspace) = self.new_agent_root(cx)?;
         let (form, project_id, definition, drone) = self.take_startable_new_agent(false, cx)?;
+        let support = self
+            .workbench
+            .agent_types
+            .iter()
+            .find(|info| info.id == form.agent_type)
+            .map(|info| info.system_prompt)
+            .unwrap_or_default();
+        let system_prompt = form.system_prompt_pick(support);
         // A retry after a refusal sends the refused id again: nothing started under it, and what
         // the first try parked under it is still owed.
         let agent_id = match (&workspace, form.workspace_start) {
@@ -1166,6 +1182,7 @@ impl AppState {
             // where a window answers a `MissionSpawnRequest`.
             spawned_by: None,
             workspace: workspace.clone(),
+            system_prompt: system_prompt.clone(),
         });
         // The *Persistent* tick is the three-dots *Make persistent*, said up front: the same
         // message, right behind the start, which the host handles in order — so the row it marks
@@ -1183,12 +1200,15 @@ impl AppState {
                 persistent: true,
             });
         }
-        // **No turn goes out here.** The ceiling and the agent prompt are held, and the send path
-        // folds them into the first thing the user actually says — a transcript that opens on a
-        // directive the user never wrote reads as the conversation beginning with someone else's
-        // words. See `state::new_agent::fold_preamble`.
-        if let Some(preamble) = form.preamble() {
-            self.workbench.agent_preambles.insert(agent_id, preamble);
+        // **No turn goes out here.** Where the harness takes a system prompt, the ceiling and the
+        // agent prompt went with the start and nothing is held. Otherwise they are held, and the
+        // send path folds them into the first thing the user actually says — a transcript that
+        // opens on a directive the user never wrote reads as the conversation beginning with
+        // someone else's words. See `state::new_agent::fold_preamble`.
+        if system_prompt.is_none() {
+            if let Some(preamble) = form.preamble() {
+                self.workbench.agent_preambles.insert(agent_id, preamble);
+            }
         }
         // An initial prompt *is* the user's first turn. Parked until the conversation exists —
         // the `ConversationStarted` arm sends it through `send_prompt`, so the preamble is folded

@@ -8,7 +8,8 @@
 use kubiq_proto::conversation::ConfigChoice;
 use kubiq_proto::ids::{ProjectId, TaskId};
 use kubiq_proto::messages::{
-    AgentDefinition, AgentTypeInfo, CatalogueModel, TAG_COORDINATOR, TAG_DOC, TAG_WORKER,
+    AgentDefinition, AgentTypeInfo, CatalogueModel, SystemPromptMode, SystemPromptPick,
+    SystemPromptSupportInfo, TAG_COORDINATOR, TAG_DOC, TAG_WORKER,
 };
 use kubiq_proto::settings::Grant;
 use kubiq_proto::work::AgentId;
@@ -155,6 +156,10 @@ pub struct NewAgentForm {
     /// MCP server — [`AgentDefinition::may_create_workspace`] (D252). Drawn only under
     /// [`Purpose::AgentDefinition`].
     pub may_create_workspace: bool,
+    /// Whether the agent prompt replaces the harness system prompt —
+    /// [`AgentDefinition::override_system_prompt`]. Drawn only under [`Purpose::AgentDefinition`];
+    /// a start carries the definition's answer.
+    pub override_system_prompt: bool,
     /// What this definition is tagged as — [`AgentDefinition::tags`], in the order they were
     /// added. `coordinator` and `worker` are roles: the host re-asserts the MCP servers each
     /// implies on every save, so the form never has to hold that set itself.
@@ -484,6 +489,7 @@ impl NewAgentForm {
             remote: None,
             mission_assistant: false,
             may_create_workspace: false,
+            override_system_prompt: false,
             tags: Vec::new(),
             disabled: false,
             max_subagents: Some(DEFAULT_SUBAGENTS),
@@ -554,6 +560,7 @@ impl NewAgentForm {
             prompt: definition.prompt.clone().unwrap_or_default(),
             mission_assistant: definition.mission_assistant.unwrap_or(false),
             may_create_workspace: definition.may_create_workspace,
+            override_system_prompt: definition.override_system_prompt,
             tags: definition.tags.clone(),
             disabled: definition.disabled,
             // Editing keeps the scope it was found in: a project definition saved from its own
@@ -572,6 +579,7 @@ impl NewAgentForm {
     pub fn as_definition(&self, id: String) -> AgentDefinition {
         AgentDefinition {
             may_create_workspace: self.may_create_workspace,
+            override_system_prompt: self.override_system_prompt,
             id,
             description: (!self.description.trim().is_empty())
                 .then(|| self.description.trim().to_string()),
@@ -753,7 +761,8 @@ impl NewAgentForm {
     ///
     /// **This is not a turn.** Sending it at start time opens the transcript on a directive the
     /// user never wrote, which is what the reader sees first and reads as the conversation's
-    /// beginning. It is held instead, and [`fold_preamble`] puts it in front of the first thing
+    /// beginning. Where the harness takes a system prompt, [`Self::system_prompt_pick`] sends it
+    /// there. Otherwise it is held, and [`fold_preamble`] puts it in front of the first thing
     /// the user actually sends — the harness reads it, the transcript does not show it.
     pub fn preamble(&self) -> Option<String> {
         let mut turn = String::new();
@@ -768,6 +777,26 @@ impl NewAgentForm {
             turn.push_str(prompt);
         }
         (!turn.is_empty()).then_some(turn)
+    }
+
+    /// The [`preamble`](Self::preamble) text as a harness system prompt, when the harness takes
+    /// one. Override on picks Replace when the agent prompt is not empty, then Append. Override off picks Append only. `None` means
+    /// the text stays a first-turn preamble.
+    pub fn system_prompt_pick(&self, support: SystemPromptSupportInfo) -> Option<SystemPromptPick> {
+        // Replace wipes the harness prompt, so it needs an agent prompt to put there: with only the
+        // subagent directive the text would leave the harness with nothing else.
+        let has_prompt = !self.prompt.trim().is_empty();
+        let mode = if self.override_system_prompt && support.replace && has_prompt {
+            SystemPromptMode::Replace
+        } else if support.append {
+            SystemPromptMode::Append
+        } else {
+            return None;
+        };
+        Some(SystemPromptPick {
+            text: self.preamble()?,
+            mode,
+        })
     }
 }
 
@@ -837,6 +866,7 @@ mod tests {
             shares_home: false,
             steers: false,
             device_login: false,
+            system_prompt: Default::default(),
         }
     }
 
@@ -1002,9 +1032,77 @@ mod tests {
         assert_eq!(again.skills, vec!["docx"], "an edit opens with them ticked");
     }
 
+    fn support(replace: bool, append: bool) -> SystemPromptSupportInfo {
+        SystemPromptSupportInfo { replace, append }
+    }
+
+    #[test]
+    fn the_system_prompt_mode_follows_the_flag_and_the_harness() {
+        let mut form = NewAgentForm::new(Purpose::AgentDefinition);
+        form.prompt = "  Be brief. ".to_string();
+        form.max_subagents = None;
+        let mode = |form: &NewAgentForm, s| form.system_prompt_pick(s).map(|p| p.mode);
+
+        assert_eq!(
+            mode(&form, support(true, true)),
+            Some(SystemPromptMode::Append)
+        );
+        assert_eq!(mode(&form, support(true, false)), None);
+        form.override_system_prompt = true;
+        assert_eq!(
+            mode(&form, support(true, true)),
+            Some(SystemPromptMode::Replace)
+        );
+        assert_eq!(
+            mode(&form, support(false, true)),
+            Some(SystemPromptMode::Append)
+        );
+        assert_eq!(mode(&form, support(false, false)), None);
+        assert_eq!(
+            form.system_prompt_pick(support(true, true)).unwrap().text,
+            "Be brief."
+        );
+    }
+
+    #[test]
+    fn the_system_prompt_carries_the_directive_and_needs_some_text() {
+        let mut form = NewAgentForm::new(Purpose::Start);
+        form.max_subagents = None;
+        assert_eq!(form.system_prompt_pick(support(true, true)), None);
+        form.max_subagents = Some(2);
+        let pick = form.system_prompt_pick(support(false, true)).unwrap();
+        assert_eq!(pick.text, subagent_directive(2));
+        form.prompt = "Review.".to_string();
+        let pick = form.system_prompt_pick(support(false, true)).unwrap();
+        assert_eq!(pick.text, form.preamble().unwrap());
+    }
+
+    #[test]
+    fn override_without_an_agent_prompt_never_replaces() {
+        let mut form = NewAgentForm::new(Purpose::Start);
+        form.override_system_prompt = true;
+        form.max_subagents = Some(2);
+        form.prompt = "   ".to_string();
+        let pick = form.system_prompt_pick(support(true, true)).unwrap();
+        assert_eq!(pick.mode, SystemPromptMode::Append);
+        assert_eq!(form.system_prompt_pick(support(true, false)), None);
+    }
+
+    #[test]
+    fn the_override_flag_survives_a_definition_round_trip() {
+        let mut form = NewAgentForm::new(Purpose::AgentDefinition);
+        assert!(!form.as_definition("a".to_string()).override_system_prompt);
+        form.override_system_prompt = true;
+        let definition = form.as_definition("a".to_string());
+        assert!(definition.override_system_prompt);
+        let again = NewAgentForm::from_definition(&definition, Purpose::Start);
+        assert!(again.override_system_prompt);
+    }
+
     fn a_definition(mission_assistant: Option<bool>) -> AgentDefinition {
         AgentDefinition {
             may_create_workspace: false,
+            override_system_prompt: false,
             id: "reviewer".to_string(),
             description: None,
             agent_type: "claude-code".to_string(),

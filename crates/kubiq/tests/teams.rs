@@ -772,6 +772,7 @@ impl Fixture {
                     shares_home: false,
                     steers: false,
                     device_login: false,
+                    system_prompt: Default::default(),
                 }],
             },
         );

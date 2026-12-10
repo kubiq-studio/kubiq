@@ -36,6 +36,7 @@ fn provisioned(dir: PathBuf, launch: Launch, ephemeral: bool) -> Provisioned {
         resume: None,
         model: None,
         thinking: None,
+        system_prompt: None,
         fork: false,
         mcp_servers: Vec::new(),
         #[cfg(feature = "inproc-mcp")]

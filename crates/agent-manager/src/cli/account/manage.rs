@@ -120,6 +120,7 @@ pub(super) fn cmd_login(id: &str, harness_key: &str) -> Result<()> {
         resume: None,
         model: None,
         thinking: None,
+        system_prompt: None,
         fork: false,
         mcp_servers: Vec::new(),
         #[cfg(feature = "inproc-mcp")]

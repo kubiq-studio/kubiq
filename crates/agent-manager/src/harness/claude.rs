@@ -25,7 +25,7 @@ use tracing::{debug, warn};
 
 use crate::Result;
 use crate::config::{McpServer, McpTransport};
-use crate::spec::{HookRef, McpRef, RunSpec};
+use crate::spec::{HookRef, McpRef, RunSpec, SystemPrompt, SystemPromptMode};
 
 use super::{ConfigAnchor, Harness, Launch, ModelInfo, Relocate};
 
@@ -591,6 +591,14 @@ impl Harness for Claude {
         .collect()
     }
 
+    /// Both modes, in both I/O modes and both variants. The native `claude` takes
+    /// `--system-prompt` / `--append-system-prompt` interactive and under `-p`
+    /// ([`system_prompt_args`]); a structured `claude-code-acp` run takes `session/new`'s
+    /// `_meta.systemPrompt` ([`acp_session_meta`]), and its passthrough run is the native `claude`.
+    fn system_prompt_support(&self, _io: &crate::spec::IoModes) -> super::SystemPromptSupport {
+        super::SystemPromptSupport::BOTH
+    }
+
     /// `bypassPermissions` is Claude Code's own name for asking nothing — see
     /// [`super::Harness::unattended_mode`].
     fn unattended_mode(&self) -> Option<&'static str> {
@@ -617,11 +625,13 @@ impl Harness for Claude {
                 .with_context(|| format!("writing {}", claude_md_path.display()))?;
         }
 
-        let config_args = vec![
+        let mut config_args = vec![
             "--mcp-config".to_string(),
             mcp_path.display().to_string(),
             "--strict-mcp-config".to_string(),
         ];
+        // The instructions are in CLAUDE.md here, so the flags carry the system prompt alone.
+        config_args.extend(system_prompt_args(spec, None));
         let launch = self.launch(spec, Some(dir), config_args)?;
         Ok(launch)
     }
@@ -681,10 +691,12 @@ impl Harness for Claude {
             config_args.push("--settings".to_string());
             config_args.push(settings_path.display().to_string());
         }
-        if let Some(instr_text) = spec.initial.as_ref().and_then(|i| i.instructions.as_ref()) {
-            config_args.push("--append-system-prompt".to_string());
-            config_args.push(instr_text.clone());
-        }
+        config_args.extend(system_prompt_args(
+            spec,
+            spec.initial
+                .as_ref()
+                .and_then(|i| i.instructions.as_deref()),
+        ));
         let plugin_dir = scratch.join("plugin");
         if write_skills(spec, &plugin_dir.join("skills"))? {
             let manifest_path = plugin_dir.join(".claude-plugin").join("plugin.json");
@@ -738,13 +750,15 @@ impl Harness for Claude {
     ) -> Result<Box<dyn crate::io::IoBridge>> {
         let child = crate::io::spawn_piped(&provisioned.launch, cwd)?;
         if self.acp {
-            // The adapter's only per-run MCP route. Empty on the legacy path.
-            return Ok(Box::new(crate::io::AcpBridge::with_mcp_servers(
+            // The adapter's only per-run MCP route, empty on the legacy path; and its only
+            // system-prompt route, `_meta.systemPrompt`.
+            return Ok(Box::new(crate::io::AcpBridge::with_session_meta(
                 child,
                 cwd,
                 provisioned.resume.as_deref(),
                 provisioned.model.as_deref(),
                 &provisioned.mcp_servers,
+                acp_session_meta(provisioned.system_prompt.as_ref()),
             )?));
         }
         // `--resume` gives Claude its memory back and redraws nothing, so a resumed conversation's
@@ -833,6 +847,49 @@ impl Harness for Claude {
 
 /// Claude Code's config dir when `am` names none: `$CLAUDE_CONFIG_DIR` when the environment
 /// sets it (a native run inherits it — see `Claude::launch`), else `~/.claude`.
+/// The native `claude` flags for `spec.system_prompt` and `run_instructions`:
+///
+/// - [`SystemPromptMode::Replace`] → `--system-prompt <text>`, in place of Claude Code's own;
+/// - [`SystemPromptMode::Append`] → `--append-system-prompt <text>`, after Claude Code's own.
+///   `run_instructions` share that one flag, after the appended text, because Claude Code reads
+///   the flag once.
+///
+/// Both flags work interactive and under `-p`. Empty when there is neither, so a run without a
+/// system prompt keeps its argv byte-identical. The ACP variant takes no argv and gets the
+/// system prompt on the wire ([`acp_session_meta`]).
+fn system_prompt_args(spec: &RunSpec, run_instructions: Option<&str>) -> Vec<String> {
+    let prompt = spec.system_prompt.as_ref();
+    let mut args = Vec::new();
+    if let Some(replace) = prompt.filter(|p| p.mode == SystemPromptMode::Replace) {
+        args.push("--system-prompt".to_string());
+        args.push(replace.text.clone());
+    }
+    let append = prompt
+        .filter(|p| p.mode == SystemPromptMode::Append)
+        .map(|p| p.text.as_str());
+    let appended = match (append, run_instructions) {
+        (Some(append), Some(run)) => Some(format!("{append}\n\n{run}")),
+        (Some(text), None) | (None, Some(text)) => Some(text.to_string()),
+        (None, None) => None,
+    };
+    if let Some(text) = appended {
+        args.push("--append-system-prompt".to_string());
+        args.push(text);
+    }
+    args
+}
+
+/// The `_meta` the ACP adapter reads on `session/new`, `session/load` and a fork: a string
+/// `systemPrompt` replaces Claude Code's preset, and `{"append": <text>}` appends to it
+/// (verified against `@agentclientprotocol/claude-agent-acp` 0.26.0, `createSession`). `None`
+/// when there is no system prompt, so the request stays as before.
+fn acp_session_meta(prompt: Option<&SystemPrompt>) -> Option<Value> {
+    prompt.map(|prompt| match prompt.mode {
+        SystemPromptMode::Replace => json!({"systemPrompt": prompt.text}),
+        SystemPromptMode::Append => json!({"systemPrompt": {"append": prompt.text}}),
+    })
+}
+
 fn default_config_dir() -> Option<std::path::PathBuf> {
     super::env_dir_or_home("CLAUDE_CONFIG_DIR", ".claude")
 }
@@ -1632,21 +1689,32 @@ mod tests {
             std::fs::create_dir_all(d).unwrap();
         }
         let old = concat!(
-            r#"{"type":"user","cwd":"/tmp/proj","timestamp":"2026-01-01T00:00:00.000Z","message":{"role":"user","content":"<command-name>/clear</command-name>"}}"#, "\n",
-            r#"{"type":"user","isMeta":true,"message":{"content":"meta"}}"#, "\n",
+            r#"{"type":"user","cwd":"/tmp/proj","timestamp":"2026-01-01T00:00:00.000Z","message":{"role":"user","content":"<command-name>/clear</command-name>"}}"#,
+            "\n",
+            r#"{"type":"user","isMeta":true,"message":{"content":"meta"}}"#,
+            "\n",
             "not json\n",
-            r#"{"type":"user","cwd":"/tmp/proj","timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"fix   the\nbug"}]}}"#, "\n",
-            r#"{"type":"assistant","timestamp":"2026-01-01T00:00:02.000Z","message":{"model":"claude-opus-4","usage":{"input_tokens":3,"cache_read_input_tokens":100,"cache_creation_input_tokens":7,"output_tokens":9}}}"#, "\n",
+            r#"{"type":"user","cwd":"/tmp/proj","timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"fix   the\nbug"}]}}"#,
+            "\n",
+            r#"{"type":"assistant","timestamp":"2026-01-01T00:00:02.000Z","message":{"model":"claude-opus-4","usage":{"input_tokens":3,"cache_read_input_tokens":100,"cache_creation_input_tokens":7,"output_tokens":9}}}"#,
+            "\n",
         );
         std::fs::write(dir.join("old.jsonl"), old).unwrap();
         let new = concat!(
-            r#"{"type":"user","cwd":"/tmp/proj/sub","timestamp":"2026-02-01T00:00:00.000Z","message":{"content":"second"}}"#, "\n",
-            r#"{"type":"summary","summary":"A summary","leafUuid":"x"}"#, "\n",
+            r#"{"type":"user","cwd":"/tmp/proj/sub","timestamp":"2026-02-01T00:00:00.000Z","message":{"content":"second"}}"#,
+            "\n",
+            r#"{"type":"summary","summary":"A summary","leafUuid":"x"}"#,
+            "\n",
         );
         std::fs::write(sub.join("new.jsonl"), new).unwrap();
-        let side = r#"{"type":"user","isSidechain":true,"cwd":"/tmp/proj","message":{"content":"agent"}}"#;
+        let side =
+            r#"{"type":"user","isSidechain":true,"cwd":"/tmp/proj","message":{"content":"agent"}}"#;
         std::fs::write(dir.join("agent-1.jsonl"), side).unwrap();
-        std::fs::write(dir.join("empty.jsonl"), "{\"type\":\"summary\",\"summary\":\"s\"}\n").unwrap();
+        std::fs::write(
+            dir.join("empty.jsonl"),
+            "{\"type\":\"summary\",\"summary\":\"s\"}\n",
+        )
+        .unwrap();
         std::fs::write(
             other.join("x.jsonl"),
             r#"{"type":"user","cwd":"/tmp/projx","message":{"content":"no"}}"#,
@@ -2193,6 +2261,82 @@ mod tests {
         assert_eq!(launch.args[model_idx + 3], "high");
     }
 
+    /// Replace is `--system-prompt`, append is `--append-system-prompt`, in both I/O modes; no
+    /// system prompt adds neither flag.
+    #[test]
+    fn system_prompt_renders_as_the_flag_for_its_mode() {
+        use crate::spec::{IoModes, SystemPrompt, SystemPromptMode};
+        for io in [IoModes::Passthrough, IoModes::Structured] {
+            for (mode, flag) in [
+                (SystemPromptMode::Replace, "--system-prompt"),
+                (SystemPromptMode::Append, "--append-system-prompt"),
+            ] {
+                let config_dir = tempfile::TempDir::new().unwrap();
+                let mut spec = RunSpec::new("claude-code".to_string(), PathBuf::from("."));
+                spec.config = ConfigStrategy::Fixed(config_dir.path().to_path_buf());
+                spec.io = io.clone();
+                spec.system_prompt = Some(SystemPrompt {
+                    text: "be terse".to_string(),
+                    mode,
+                });
+                let launch = Claude::new().provision(&spec, config_dir.path()).unwrap();
+                let at = launch
+                    .args
+                    .iter()
+                    .position(|a| a == flag)
+                    .unwrap_or_else(|| panic!("{flag} missing: {:?}", launch.args));
+                assert_eq!(launch.args[at + 1], "be terse");
+                assert_eq!(
+                    launch
+                        .args
+                        .iter()
+                        .filter(|a| a.contains("system-prompt"))
+                        .count(),
+                    1
+                );
+            }
+        }
+        let config_dir = tempfile::TempDir::new().unwrap();
+        let mut spec = RunSpec::new("claude-code".to_string(), PathBuf::from("."));
+        spec.config = ConfigStrategy::Fixed(config_dir.path().to_path_buf());
+        let launch = Claude::new().provision(&spec, config_dir.path()).unwrap();
+        assert!(!launch.args.iter().any(|a| a.contains("system-prompt")));
+    }
+
+    /// The ACP adapter takes the system prompt as `_meta.systemPrompt` — a string to replace,
+    /// `{append}` to append — and its structured launch keeps an empty argv.
+    #[test]
+    fn acp_system_prompt_is_session_meta_not_argv() {
+        use crate::spec::{IoModes, SystemPrompt, SystemPromptMode};
+        let replace = SystemPrompt {
+            text: "only this".to_string(),
+            mode: SystemPromptMode::Replace,
+        };
+        let append = SystemPrompt {
+            text: "and this".to_string(),
+            mode: SystemPromptMode::Append,
+        };
+        assert_eq!(
+            acp_session_meta(Some(&replace)),
+            Some(json!({"systemPrompt": "only this"}))
+        );
+        assert_eq!(
+            acp_session_meta(Some(&append)),
+            Some(json!({"systemPrompt": {"append": "and this"}}))
+        );
+        assert_eq!(acp_session_meta(None), None);
+
+        let config_dir = tempfile::TempDir::new().unwrap();
+        let mut spec = RunSpec::new("claude-code-acp".to_string(), PathBuf::from("."));
+        spec.config = ConfigStrategy::Fixed(config_dir.path().to_path_buf());
+        spec.io = IoModes::Structured;
+        spec.system_prompt = Some(append);
+        let launch = Claude::new_acp()
+            .provision(&spec, config_dir.path())
+            .unwrap();
+        assert!(launch.args.is_empty(), "{:?}", launch.args);
+    }
+
     #[test]
     fn provision_without_thinking_has_no_effort_flag() {
         let config_dir = tempfile::TempDir::new().unwrap();
@@ -2323,6 +2467,39 @@ mod tests {
     fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
         let at = args.iter().position(|a| a == flag)?;
         args.get(at + 1).map(String::as_str)
+    }
+
+    /// On a shared home the instructions already ride `--append-system-prompt`: an appended
+    /// system prompt goes first in that one flag, and a replacing one is `--system-prompt` beside it.
+    #[test]
+    fn provision_home_folds_the_system_prompt_into_the_instructions_flag() {
+        use crate::spec::{SystemPrompt, SystemPromptMode};
+        let home = tempfile::TempDir::new().unwrap();
+        let scratch = tempfile::TempDir::new().unwrap();
+        let skills_src = tempfile::TempDir::new().unwrap();
+        let skill_path = write_skill(skills_src.path(), "my-skill");
+        for (mode, system, appended) in [
+            (SystemPromptMode::Append, None, "SYS\n\nREMEMBER ME"),
+            (SystemPromptMode::Replace, Some("SYS"), "REMEMBER ME"),
+        ] {
+            let mut spec = home_spec(home.path(), scratch.path(), &skill_path);
+            spec.system_prompt = Some(SystemPrompt {
+                text: "SYS".to_string(),
+                mode,
+            });
+            let launch = Claude::new()
+                .provision_home(&spec, Some(home.path()), scratch.path())
+                .unwrap();
+            let args = &launch.args;
+            assert_eq!(flag_value(args, "--system-prompt"), system);
+            assert_eq!(flag_value(args, "--append-system-prompt"), Some(appended));
+            assert_eq!(
+                args.iter()
+                    .filter(|a| *a == "--append-system-prompt")
+                    .count(),
+                1
+            );
+        }
     }
 
     #[test]

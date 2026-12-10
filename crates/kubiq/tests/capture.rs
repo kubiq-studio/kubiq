@@ -1147,6 +1147,7 @@ fn seed_agent_workspaces(fx: &mut Fx, ws: ProjectId) {
             shares_home: false,
             steers: false,
             device_login: false,
+            system_prompt: Default::default(),
         }],
     });
 }

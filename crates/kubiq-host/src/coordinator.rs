@@ -635,6 +635,24 @@ struct PendingConversation {
     /// [`Message::StartConversation::remote`]: registered on its MCP row so every `kubiq-remote`
     /// call names it, and turned into the run's remote instructions on every launch (`D226`).
     remote: Option<RemoteBinding>,
+    /// The system prompt this conversation asked for, from
+    /// [`Message::StartConversation::system_prompt`], carried through to
+    /// [`ConverseOptions::system_prompt`] on every launch. Persisted on the conversation row and
+    /// the history track, so a revive or a resume places it again.
+    system_prompt: Option<kubiq_proto::messages::SystemPromptPick>,
+}
+
+/// The library's form of a system prompt pick.
+fn library_prompt(pick: &kubiq_proto::messages::SystemPromptPick) -> agent_manager::spec::SystemPrompt {
+    use agent_manager::spec::SystemPromptMode as Library;
+    use kubiq_proto::messages::SystemPromptMode as Proto;
+    agent_manager::spec::SystemPrompt {
+        text: pick.text.clone(),
+        mode: match pick.mode {
+            Proto::Replace => Library::Replace,
+            Proto::Append => Library::Append,
+        },
+    }
 }
 
 /// An agent's binding to a saved remote host: the id the calls carry, and the label its working
@@ -1406,6 +1424,7 @@ impl Coordinator {
                         policies: row.policies,
                         // Not persisted: a revived remote agent comes back unbound (`G461`).
                         remote: None,
+                        system_prompt: row.system_prompt,
                     },
                 )
             })
@@ -4325,6 +4344,7 @@ impl Coordinator {
                 policies,
                 remote,
                 workspace,
+                system_prompt,
             } => {
                 // D252: the workspace is made first, on the git thread, and the start runs in its
                 // root once it exists. A refusal starts nothing.
@@ -4347,6 +4367,7 @@ impl Coordinator {
                         policies,
                         remote,
                         workspace: None,
+                        system_prompt,
                     };
                     self.workspace_job(
                         client,
@@ -4374,6 +4395,7 @@ impl Coordinator {
                     rw_paths(grants),
                     policies,
                     remote,
+                    system_prompt,
                 );
             }
             Message::PromptAgent { agent_id, text } => {
@@ -5276,6 +5298,7 @@ impl Coordinator {
         extra_rw: Vec<String>,
         policies: Vec<String>,
         remote: Option<String>,
+        system_prompt: Option<kubiq_proto::messages::SystemPromptPick>,
     ) {
         // A drone-served project's folder is on the far machine, so there is no local folder to
         // resolve — the harness still runs here, bound to the drone (`R7`), or not at all.
@@ -5533,6 +5556,7 @@ impl Coordinator {
                 extra_rw,
                 policies,
                 remote,
+                system_prompt,
             },
         );
         self.remember_conversation(agent_id);
@@ -5765,6 +5789,7 @@ impl Coordinator {
                     .remote
                     .as_ref()
                     .map(|binding| crate::mcp::remote::instructions(&binding.label)),
+                system_prompt: pending.system_prompt.as_ref().map(library_prompt),
             },
         ) {
             Ok(started) => started,
@@ -6251,6 +6276,7 @@ impl Coordinator {
                     pending.chosen_model.clone(),
                     pending.chosen_thinking.clone(),
                     pending.chosen_mode.clone(),
+                    pending.system_prompt.clone(),
                 )
             })
             .or_else(|| {
@@ -6263,10 +6289,13 @@ impl Coordinator {
                         row.model,
                         row.thinking,
                         row.mode,
+                        row.system_prompt,
                     )
                 })
             });
-        let Some((agent_type, cwd, account, definition, model, thinking, mode)) = facts else {
+        let Some((agent_type, cwd, account, definition, model, thinking, mode, system_prompt)) =
+            facts
+        else {
             self.refuse_conversation(
                 client,
                 agent_id,
@@ -6371,6 +6400,8 @@ impl Coordinator {
             Vec::new(),
             // The binding is not on the row: the window's, or the live recipe's, above (`G461`).
             remote,
+            // The live recipe's, else the row's: the run keeps the prompt it started with.
+            system_prompt,
         );
         // `start_conversation` refuses on its own terms — an unknown harness, an unreadable folder
         // — and says so; there is nothing here to add if it did.
@@ -6751,7 +6782,7 @@ impl Coordinator {
             .get(project_id, &agent_type, &harness_session_id);
         // The original launch's options, so the resumed run is composed the same way. The
         // account is the message's: the home the session was found in.
-        let (definition, model, thinking, mode, mcps, skills, grants, policies) = tracked
+        let (definition, model, thinking, mode, mcps, skills, grants, policies, system_prompt) = tracked
             .clone()
             .map(|row| {
                 (
@@ -6763,12 +6794,14 @@ impl Coordinator {
                     row.track.skills,
                     row.grants,
                     row.track.policies,
+                    row.track.system_prompt,
                 )
             })
             .unwrap_or_default();
         self.start_conversation(
             client, agent_id, project_id, session_id, rel_path, agent_type, account, definition,
             model, thinking, mode, mcps, skills, None, grants, policies, None,
+            system_prompt,
         );
         // `start_conversation` refuses on its own terms and says so.
         if !self.pending_conversations.contains_key(&agent_id) {
@@ -6850,6 +6883,7 @@ impl Coordinator {
                 track.track.mcps = mcps;
                 track.track.skills = pending.skills.clone();
                 track.track.policies = pending.policies.clone();
+                track.track.system_prompt = pending.system_prompt.clone();
                 track.grants = pending.extra_rw.clone();
                 if title.is_some() {
                     track.title = title;
@@ -6940,6 +6974,7 @@ impl Coordinator {
             agent_home: self.settings.host().agent_home.clone(),
             extra_rw: pending.extra_rw.clone(),
             policies: pending.policies.clone(),
+            system_prompt: pending.system_prompt.clone(),
         };
         conversation_record::save(&sessions, agent_id, &record);
     }
@@ -9775,6 +9810,7 @@ impl Coordinator {
             resume: None,
             fork: false,
             instructions: None,
+            system_prompt: None,
         };
         // An agent type the library knows is composed — its skills, its throwaway configuration
         // and the policy it runs under all come from there. Anything else is a program name,
@@ -11304,6 +11340,7 @@ mod tests {
                 extra_rw: Vec::new(),
                 policies: Vec::new(),
                 remote: None,
+                system_prompt: None,
             },
         );
         let mailbox = coordinator.host.mailbox(To::Client(client.id()));
@@ -12174,6 +12211,78 @@ mod tests {
             .remove(&agent_id)
             .unwrap()
             .stop(true);
+    }
+
+    /// A system prompt pick survives what the process does not: a revive from the row alone, a
+    /// host restart's restore, and a resume from the harness history all launch with it again.
+    #[test]
+    fn a_system_prompt_pick_survives_a_revive_a_restore_and_a_history_resume() {
+        use kubiq_proto::messages::{SystemPromptMode, SystemPromptPick};
+        let pick = SystemPromptPick {
+            text: "BE-TERSE".to_string(),
+            mode: SystemPromptMode::Append,
+        };
+        let (mut coordinator, client) = test_coordinator();
+        let (agent_id, _seeded) = seed_live_conversation(&mut coordinator, &client, 0);
+        let held = tempfile::TempDir::new().unwrap();
+        let folder = held.path().canonicalize().unwrap();
+        let project_id = add_test_project(&mut coordinator, &folder);
+        {
+            let pending = coordinator
+                .pending_conversations
+                .get_mut(&agent_id)
+                .unwrap();
+            pending.project_id = project_id;
+            pending.agent_type = "claude-code".to_string();
+            pending.cwd = folder.clone();
+            pending.system_prompt = Some(pick.clone());
+        }
+        coordinator.remember_conversation(agent_id);
+        let row = conversation_record::load(&coordinator.sessions(), agent_id).unwrap();
+        assert_eq!(row.system_prompt.as_ref(), Some(&pick), "the row keeps the pick");
+
+        // After a restart only the row is left: the revive reads the pick from it.
+        coordinator.pending_conversations.remove(&agent_id);
+        coordinator.revive_conversation(
+            client.id(),
+            agent_id,
+            agent_id,
+            project_id,
+            SessionId::generate(),
+            None,
+        );
+        assert_eq!(
+            coordinator.pending_conversations[&agent_id].system_prompt.as_ref(),
+            Some(&pick),
+            "a revive from the row launches with the pick"
+        );
+
+        // The history track keeps it too, and a resume reads it back.
+        coordinator
+            .history
+            .update(project_id, "claude-code", "hs-sp", 1, |row| {
+                row.track.system_prompt = Some(pick.clone());
+            });
+        coordinator.pending_conversations.remove(&agent_id);
+        coordinator.resume_harness_session(
+            client.id(),
+            agent_id,
+            project_id,
+            SessionId::generate(),
+            None,
+            "claude-code".to_string(),
+            None,
+            "hs-sp".to_string(),
+        );
+        assert_eq!(
+            coordinator.pending_conversations[&agent_id].system_prompt.as_ref(),
+            Some(&pick),
+            "a history resume launches with the pick"
+        );
+        let _ = drain_all(&client);
+        if let Some(conversation) = coordinator.conversations.remove(&agent_id) {
+            conversation.stop(true);
+        }
     }
 
     /// A resume from the harness history starts the conversation with the harness's own session

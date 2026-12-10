@@ -73,4 +73,7 @@ pub struct HistoryTrack {
     pub skills: Vec<String>,
     #[serde(default)]
     pub policies: Vec<String>,
+    /// The system prompt the run was composed with, so a resume places it again.
+    #[serde(default)]
+    pub system_prompt: Option<crate::messages::SystemPromptPick>,
 }

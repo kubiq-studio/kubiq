@@ -466,6 +466,7 @@ fn the_plus_menu_offers_the_form_and_the_attach_list(cx: &mut TestAppContext) {
                 shares_home: false,
                 steers: false,
                 device_login: false,
+                system_prompt: Default::default(),
             }],
         },
     );
@@ -2520,6 +2521,7 @@ fn an_acp_harness(id: &str, label: &str, acp: bool) -> AgentTypeInfo {
         shares_home: false,
         steers: false,
         device_login: false,
+        system_prompt: Default::default(),
     }
 }
 
@@ -2546,6 +2548,7 @@ fn the_dialog_start_sends_a_start_conversation_and_closes_the_form(cx: &mut Test
                 shares_home: false,
                 steers: false,
                 device_login: false,
+                system_prompt: Default::default(),
             }],
         },
     );
@@ -2667,6 +2670,7 @@ fn an_initial_prompt_is_sent_once_the_conversation_exists(cx: &mut TestAppContex
                 shares_home: false,
                 steers: false,
                 device_login: false,
+                system_prompt: Default::default(),
             }],
         },
     );

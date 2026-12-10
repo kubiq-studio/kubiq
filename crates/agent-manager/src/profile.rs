@@ -112,6 +112,10 @@ pub struct Profile {
     /// tools. Recorded only, never read by the library, the same posture as `disabled`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub may_create_workspace: Option<bool>,
+    /// Whether the agent prompt replaces the harness system prompt (`true`) or is appended to
+    /// it. Never read by the library: the embedder composes the prompt and picks the mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub override_system_prompt: Option<bool>,
     /// What this profile is for, in prose. Recorded only, never read by the library — the
     /// embedder's business is what to do with it (Kubiq hands it to another agent through its own
     /// MCP surface), this crate only carries it through a save and an inheritance chain.
@@ -718,6 +722,9 @@ pub fn flatten(chain: &[Profile]) -> Profile {
         }
         if profile.may_create_workspace.is_some() {
             acc.may_create_workspace = profile.may_create_workspace;
+        }
+        if profile.override_system_prompt.is_some() {
+            acc.override_system_prompt = profile.override_system_prompt;
         }
         if profile.description.is_some() {
             acc.description = profile.description.clone();

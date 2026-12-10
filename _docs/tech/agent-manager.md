@@ -5,7 +5,7 @@ kind: tech
 status: draft
 summary: What the embedded harness-management library owns, what Kubiq owns, how the application consumes it, and the rule that keeps the two from growing into each other.
 read_when: you are about to write code that launches a harness, drives one as a conversation, names a harness config path, or touches accounts, skills or MCP servers
-updated: 2026-12-06
+updated: 2026-12-10
 verified: 2026-11-05
 code_anchors: [crates/agent-manager/src/harness_agents.rs, crates/kubiq-host/src/harness_agents.rs, crates/kubiq-host/src/catalog.rs, crates/agent-manager/src/harness/claude.rs, crates/agent-manager/src/harness/registry.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/agent.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/lib.rs, crates/agent-manager/src/main.rs, crates/agent-manager/src/session.rs, crates/agent-manager/src/harness/mod.rs, crates/agent-manager/src/quota.rs, crates/agent-manager/src/credentials/mod.rs, crates/agent-manager/src/provision.rs, crates/agent-manager/src/spec.rs, crates/agent-manager/src/resolve.rs, crates/agent-manager/src/profile.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/examples/confined_shell_probe.rs, crates/agent-manager/src/io/structured.rs, crates/kubiq-app/src/lib.rs, crates/agent-manager/src/io/mod.rs, crates/agent-manager/src/io/acp.rs, crates/agent-manager/src/io/acp_caps.rs, crates/agent-manager/src/io/acp_client.rs, crates/kubiq-host/src/mcp/mod.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/ask.rs, crates/agent-manager/src/policy.rs, crates/kubiq-host/src/policy.rs, crates/agent-manager/src/mcp/oauth/mod.rs, crates/agent-manager/src/mcp/oauth/bridge.rs, crates/agent-manager/src/mcp/oauth/relay.rs]
 depends_on: [tech-structure]
@@ -280,6 +280,18 @@ Claude Code writes it as another stdin line, native Codex as `turn/steer`, an AC
 prompt. A steering bridge owes each merged prompt one extra `TurnEnded` when the turn ends, so a
 consumer counting a turn per prompt stays paired. Kubiq's host carries it to the window on
 `ConvUpdate::Started::steers` (`D234`).
+
+**A system prompt is a typed field, and the library says where it reaches before a run.**
+`RunSpec::system_prompt` is a `SystemPrompt { text, mode }`, with `SystemPromptMode` `Replace` or
+`Append`. `Harness::system_prompt_support(&IoModes)` answers a `SystemPromptSupport { replace,
+append }` per harness and I/O mode. `provision` drops a mode the harness does not take and logs a
+warning, so the run still launches. Claude Code and Codex, both variants each, take both modes in
+both I/O modes. Copilot, opencode, Grok and every registry agent take neither, because none of them
+documents a route. The routes per harness are in the library's
+[Claude Code](../../crates/agent-manager/_docs/harness/claude-code.md) and
+[Codex](../../crates/agent-manager/_docs/harness/codex.md) documents.
+`claude-code-acp` gets the prompt as `_meta` on `session/new` or `session/load`, through
+`AcpBridge::with_session_meta` and `Provisioned::system_prompt`.
 
 **Every harness the library returns a structured bridge for can hold a conversation; not every one
 of those keeps its process alive across turns.** `IoSupport::structured` is the first question —

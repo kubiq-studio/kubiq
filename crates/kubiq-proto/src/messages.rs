@@ -3561,6 +3561,11 @@ pub enum Message {
         /// Absent starts in `project_id`, which may already be a workspace id.
         #[serde(default)]
         workspace: Option<crate::workspace::NewWorkspace>,
+        /// The text the interface composed (agent prompt plus subagent directive) to place in the
+        /// harness system prompt. `None` places nothing: the interface folds the text into the
+        /// first turn instead.
+        #[serde(default)]
+        system_prompt: Option<SystemPromptPick>,
     },
     /// A turn. Nothing is appended by the sender: the line is drawn when it comes back as a
     /// [`ConvUpdate::UserChunk`], which is what the harness actually received.
@@ -4996,6 +5001,10 @@ pub struct AgentTypeInfo {
     /// `Harness::device_login`. The pane sign-in stays on offer beside it.
     #[serde(default)]
     pub device_login: bool,
+    /// Which system-prompt modes the harness's structured (chat) launch accepts. Neither is true
+    /// where the harness has no such lever.
+    #[serde(default)]
+    pub system_prompt: SystemPromptSupportInfo,
 }
 
 /// One model a harness will answer for, with the reasoning-effort levels it accepts folded in.
@@ -5061,12 +5070,13 @@ pub struct AgentDefinition {
     /// The reasoning-effort level it picks, in the harness's own vocabulary.
     pub thinking: Option<String>,
     /// The most subagents this setup asks for at once. Never a launch flag — no harness has
-    /// one: the interface writes it into the conversation's opening prompt as a directive, and
-    /// this is only where the number is remembered.
+    /// one: the interface writes it as a directive into the harness system prompt, or into the
+    /// conversation's first turn where the harness takes none, and this is only where the number
+    /// is remembered.
     pub max_subagents: Option<u8>,
-    /// The **agent prompt**: standing instructions the interface folds in front of the first turn
-    /// of every conversation started from this definition. It travels inside a turn, which is
-    /// why it is text here rather than anything the run is composed from.
+    /// The **agent prompt**: standing instructions for every conversation started from this definition.
+    /// The interface sends them as the harness system prompt where the harness takes one (see
+    /// [`Self::override_system_prompt`]), and folds them in front of the first turn otherwise.
     pub prompt: Option<String>,
     /// What this definition is for and what it carries, in prose — free-form, may be several
     /// lines. This is the one field written for another agent to read rather than for the host to
@@ -5146,6 +5156,35 @@ pub struct AgentDefinition {
     /// without it gets a refusal from that tool.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub may_create_workspace: bool,
+    /// When true, the agent prompt replaces the harness system prompt where the harness allows
+    /// it (see [`AgentTypeInfo::system_prompt`]), and is appended to it otherwise. Default off:
+    /// the prompt is appended.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub override_system_prompt: bool,
+}
+
+/// How a prompt joins the harness system prompt. The proto-side twin of the library's
+/// `SystemPromptMode`, which this crate cannot name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SystemPromptMode {
+    /// The text takes the place of the harness system prompt.
+    Replace,
+    /// The text goes after the harness system prompt.
+    Append,
+}
+
+/// A system prompt the interface composed for one run, and how to place it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SystemPromptPick {
+    pub text: String,
+    pub mode: SystemPromptMode,
+}
+
+/// Which system-prompt modes a harness accepts on its structured (chat) launch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SystemPromptSupportInfo {
+    pub replace: bool,
+    pub append: bool,
 }
 
 /// Where a harness agent lives: the project folders, relative to the project root and as

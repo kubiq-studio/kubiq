@@ -57,6 +57,11 @@ pub struct Provisioned {
     /// [`crate::spec::RunSpec::thinking`] for the same reason as [`Self::model`]: a registry ACP
     /// adapter takes no effort flag and has it set over the wire after `session/new`.
     pub thinking: Option<String>,
+    /// The run's system prompt — copied from [`crate::spec::RunSpec::system_prompt`] after
+    /// [`provision`] dropped one the harness does not take. Read only by a bridge that sends it
+    /// over the wire (`claude-code-acp`'s `session/new` `_meta`); a harness that renders it into
+    /// argv ignores this.
+    pub system_prompt: Option<crate::spec::SystemPrompt>,
     /// The run's MCP servers, in-process ones already hosted, for an ACP adapter whose only
     /// per-run MCP route is `session/new`'s `mcpServers` (`D194`). A harness opts in by handing
     /// them to [`crate::io::AcpBridge::with_mcp_servers`] from its
@@ -83,6 +88,7 @@ impl Clone for Provisioned {
             fork: self.fork,
             model: self.model.clone(),
             thinking: self.thinking.clone(),
+            system_prompt: self.system_prompt.clone(),
             mcp_servers: self.mcp_servers.clone(),
         }
     }
@@ -117,9 +123,38 @@ pub fn provision(
     spec: &RunSpec,
     templates: &dyn TemplateStore,
 ) -> Result<Provisioned> {
-    let mut provisioned = provision_launch(harness, spec, templates)?;
+    let spec = supported_system_prompt(harness, spec);
+    let mut provisioned = provision_launch(harness, &spec, templates)?;
     provisioned.launch.bypass_proxy_for_loopback();
     Ok(provisioned)
+}
+
+/// `spec` itself when its system prompt reaches `harness` in its I/O mode
+/// ([`Harness::system_prompt_support`]), or when it has none. Otherwise a copy without the
+/// system prompt, and a warning that names the harness and the mode — so a harness renders only
+/// what it takes.
+fn supported_system_prompt<'a>(
+    harness: &dyn Harness,
+    spec: &'a RunSpec,
+) -> std::borrow::Cow<'a, RunSpec> {
+    let Some(prompt) = &spec.system_prompt else {
+        return std::borrow::Cow::Borrowed(spec);
+    };
+    if harness
+        .system_prompt_support(&spec.io)
+        .supports(prompt.mode)
+    {
+        return std::borrow::Cow::Borrowed(spec);
+    }
+    warn!(
+        harness = %harness.id(),
+        mode = ?prompt.mode,
+        io = ?spec.io,
+        "harness takes no system prompt in this mode; the run launches without it"
+    );
+    let mut owned = spec.clone();
+    owned.system_prompt = None;
+    std::borrow::Cow::Owned(owned)
 }
 
 fn provision_launch(
@@ -177,6 +212,7 @@ fn provision_launch(
             fork: spec.fork,
             model: spec.model.clone(),
             thinking: spec.thinking.clone(),
+            system_prompt: spec.system_prompt.clone(),
             mcp_servers: Vec::new(),
             inproc_servers,
         })
@@ -197,6 +233,7 @@ fn provision_launch(
             fork: spec.fork,
             model: spec.model.clone(),
             thinking: spec.thinking.clone(),
+            system_prompt: spec.system_prompt.clone(),
             mcp_servers: Vec::new(),
         })
     }
@@ -288,6 +325,7 @@ fn provision_shared_home(
         fork: spec.fork,
         model: spec.model.clone(),
         thinking: spec.thinking.clone(),
+        system_prompt: spec.system_prompt.clone(),
         // An `InProcess` left here (the feature off) was already refused by any harness that
         // sends MCP over the wire.
         mcp_servers: effective_spec
@@ -385,6 +423,34 @@ mod tests {
     use crate::harness::Claude;
     use crate::spec::RunSpec;
     use std::path::PathBuf;
+
+    /// A system prompt the harness takes reaches `Provisioned`; one it does not take is dropped
+    /// there and from the launch.
+    #[test]
+    fn a_system_prompt_is_kept_only_where_the_harness_takes_it() {
+        use crate::spec::{SystemPrompt, SystemPromptMode};
+        let prompt = SystemPrompt {
+            text: "be terse".to_string(),
+            mode: SystemPromptMode::Append,
+        };
+        let tmpl_dir = tempfile::TempDir::new().unwrap();
+        let templates = crate::harness::FsTemplateStore::new(tmpl_dir.path());
+
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut spec = RunSpec::new("claude-code".to_string(), PathBuf::from("."));
+        spec.config = ConfigStrategy::Fixed(temp.path().to_path_buf());
+        spec.system_prompt = Some(prompt.clone());
+        let provisioned = provision(&Claude::new(), &spec, &templates).unwrap();
+        assert_eq!(provisioned.system_prompt, Some(prompt.clone()));
+
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut spec = RunSpec::new("copilot".to_string(), PathBuf::from("."));
+        spec.config = ConfigStrategy::Fixed(temp.path().to_path_buf());
+        spec.system_prompt = Some(prompt);
+        let provisioned = provision(&crate::harness::Copilot::new(), &spec, &templates).unwrap();
+        assert_eq!(provisioned.system_prompt, None);
+        assert!(!provisioned.launch.args.iter().any(|a| a == "be terse"));
+    }
 
     #[test]
     fn fixed_strategy_uses_the_given_dir_and_is_not_ephemeral() {

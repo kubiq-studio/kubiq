@@ -1504,6 +1504,7 @@ mod tests {
             shares_home: false,
             steers: false,
             device_login: false,
+            system_prompt: Default::default(),
         }
     }
 
@@ -1528,6 +1529,7 @@ mod tests {
     fn definition(id: &str, agent_type: &str) -> AgentDefinition {
         AgentDefinition {
             may_create_workspace: false,
+            override_system_prompt: false,
             id: id.to_string(),
             description: None,
             agent_type: agent_type.to_string(),

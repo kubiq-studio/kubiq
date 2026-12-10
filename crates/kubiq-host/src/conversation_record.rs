@@ -128,6 +128,10 @@ pub struct ConversationRecord {
     /// The sandbox policies this launch picked, restored for the same reason.
     #[serde(default)]
     pub policies: Vec<String>,
+    /// The system prompt the interface composed for this run. A relaunch places it again: before
+    /// it moved off the first user turn, the prompt survived a resume inside the transcript.
+    #[serde(default)]
+    pub system_prompt: Option<kubiq_proto::messages::SystemPromptPick>,
 }
 
 /// Where a conversation's row lives.
@@ -341,6 +345,7 @@ mod tests {
             agent_home: AgentHome::Inherit,
             extra_rw: vec!["/tmp/extra".to_string()],
             policies: vec!["net-off".to_string()],
+            system_prompt: None,
         }
     }
 

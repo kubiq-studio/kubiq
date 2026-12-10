@@ -213,6 +213,7 @@ mod tests {
             agent_home: AgentHome::Inherit,
             extra_rw: Vec::new(),
             policies: Vec::new(),
+            system_prompt: None,
         }
     }
 

@@ -546,7 +546,8 @@ claude -p --output-format stream-json --input-format stream-json --verbose \
   --strict-mcp-config --permission-mode bypassPermissions \
   --disallowedTools AskUserQuestion \
   [--model <id>] [--effort <level>] [--max-turns <n>] \
-  [--append-system-prompt <text>] [--resume <session-id>] [--mcp-config <path>]
+  [--system-prompt <text>] [--append-system-prompt <text>] \
+  [--resume <session-id>] [--mcp-config <path>]
 ```
 
 - `-p` = print/non-interactive; `--output-format stream-json` emits machine-readable events; `--input-format stream-json` means the prompt is delivered as a JSON line on stdin (not argv).
@@ -657,6 +658,23 @@ replays nothing, with a warning, and the resume goes ahead.
   trusting the static help text. Default when unset is Claude Code's own
   default (often `medium`); current effort is reported on the `/model`
   status line (`Current model: … (effort: low)`), not on bare `/effort`.
+
+### System prompt at launch (agent-manager)
+
+`RunSpec::system_prompt` takes both modes in both I/O modes (`system_prompt_args` and
+`acp_session_meta` in `harness/claude.rs`):
+
+| Mode | Native `claude` | `claude-code-acp` (structured) |
+|---|---|---|
+| `replace` | `--system-prompt <text>` | `session/new` / `session/load` `_meta.systemPrompt: "<text>"` |
+| `append` | `--append-system-prompt <text>` | `_meta.systemPrompt: {"append": "<text>"}` |
+
+The ACP shape is verified against `@agentclientprotocol/claude-agent-acp` 0.26.0 (`createSession`
+reads `_meta.systemPrompt` on a new, loaded and forked session). A passthrough `claude-code-acp`
+pane is the native `claude` and takes the flags. Under a shared home the instructions already ride
+`--append-system-prompt`: an appended system prompt goes first in that one flag, and the
+instructions follow it. A resumed conversation can still keep its first prompt, see
+`--system-prompt-snapshot` below.
 
 ### MCP at launch
 

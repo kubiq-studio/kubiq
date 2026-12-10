@@ -764,6 +764,7 @@ impl AppState {
             // The host's launch, not an agent's: nothing spawned this one.
             spawned_by: None,
             workspace: None,
+            system_prompt: None,
         });
         // An assignment needs a `WorkAgent`, which exists only once the host has handled the
         // start — parked, and sent from the `ConversationStarted` arm.

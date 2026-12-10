@@ -496,8 +496,23 @@ impl AcpBridge {
         model: Option<&str>,
         mcp_servers: &[McpServer],
     ) -> crate::Result<Self> {
+        Self::with_session_meta(child, cwd, resume, model, mcp_servers, None)
+    }
+
+    /// [`Self::with_mcp_servers`], also sending `meta` as the `_meta` of `session/new` (or
+    /// `session/load`). ACP defines no field for per-session options, so `meta` is in the
+    /// adapter's own vocabulary — `claude-code-acp`'s `systemPrompt`, for example. `None` sends
+    /// no `_meta`, exactly as [`Self::with_mcp_servers`] does.
+    pub fn with_session_meta(
+        child: Child,
+        cwd: &Path,
+        resume: Option<&str>,
+        model: Option<&str>,
+        mcp_servers: &[McpServer],
+        meta: Option<Value>,
+    ) -> crate::Result<Self> {
         let (mut bridge, cwd) = Self::open(child, cwd)?;
-        bridge.handshake(&cwd, resume, model, mcp_servers)?;
+        bridge.handshake(&cwd, resume, model, mcp_servers, meta)?;
         Ok(bridge)
     }
 
@@ -563,6 +578,7 @@ impl AcpBridge {
         resume: Option<&str>,
         model: Option<&str>,
         mcp_servers: &[McpServer],
+        meta: Option<Value>,
     ) -> crate::Result<()> {
         let init = rpc_request(
             &self.shared,
@@ -641,7 +657,7 @@ impl AcpBridge {
             );
         }
         let servers = wire_mcp_servers(mcp_servers, &self.agent_capabilities);
-        let (method, params) = session_request(cwd, resume, servers);
+        let (method, params) = session_request(cwd, resume, servers, meta);
 
         let result = match rpc_request(&self.shared, method, params, HANDSHAKE_TIMEOUT) {
             Ok(result) => result,
@@ -1006,13 +1022,15 @@ fn initialize_params() -> Value {
 
 /// The method and params that open the session: `session/load` when `resume` names one,
 /// `session/new` otherwise. `mcpServers` is always an array and never null — `[]` when the
-/// harness injects MCP through its own files or flags.
+/// harness injects MCP through its own files or flags. `meta`, when given, is the request's
+/// `_meta`; absent, the request carries no `_meta` key.
 fn session_request(
     cwd: &str,
     resume: Option<&str>,
     mcp_servers: Vec<Value>,
+    meta: Option<Value>,
 ) -> (&'static str, Value) {
-    match resume {
+    let (method, mut params) = match resume {
         Some(session_id) => (
             "session/load",
             json!({"sessionId": session_id, "cwd": cwd, "mcpServers": mcp_servers}),
@@ -1021,7 +1039,11 @@ fn session_request(
             "session/new",
             json!({"cwd": cwd, "mcpServers": mcp_servers}),
         ),
+    };
+    if let Some(meta) = meta {
+        params["_meta"] = meta;
     }
+    (method, params)
 }
 
 /// `servers` as ACP `McpServer` entries. A stdio server carries no `type` (ACP's default
@@ -4597,17 +4619,30 @@ mod tests {
     #[test]
     fn session_new_and_load_carry_the_mcp_servers() {
         let servers = vec![json!({"name": "local"})];
-        let (method, params) = session_request("/w", None, servers.clone());
+        let (method, params) = session_request("/w", None, servers.clone(), None);
         assert_eq!(method, "session/new");
         assert_eq!(params, json!({"cwd": "/w", "mcpServers": servers}));
-        let (method, params) = session_request("/w", Some("s1"), servers.clone());
+        let (method, params) = session_request("/w", Some("s1"), servers.clone(), None);
         assert_eq!(method, "session/load");
         assert_eq!(
             params,
             json!({"sessionId": "s1", "cwd": "/w", "mcpServers": servers})
         );
-        let (_, params) = session_request("/w", None, Vec::new());
+        let (_, params) = session_request("/w", None, Vec::new(), None);
         assert_eq!(params["mcpServers"], json!([]));
+    }
+
+    /// A session `_meta` rides both openers verbatim.
+    #[test]
+    fn session_new_and_load_carry_the_session_meta() {
+        let meta = json!({"systemPrompt": {"append": "be terse"}});
+        let (_, params) = session_request("/w", None, Vec::new(), Some(meta.clone()));
+        assert_eq!(
+            params,
+            json!({"cwd": "/w", "mcpServers": [], "_meta": meta})
+        );
+        let (_, params) = session_request("/w", Some("s1"), Vec::new(), Some(meta.clone()));
+        assert_eq!(params["_meta"], meta);
     }
 
     /// Pinned verbatim: `protocolVersion` is the integer 1, the two `fs`

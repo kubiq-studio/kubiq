@@ -75,6 +75,12 @@ pub struct RunSpec {
     /// Always-on instructions / first prompt to seed.               (P2)
     pub initial: Option<Instructions>,
 
+    /// A system prompt that replaces or appends to the harness's own:
+    /// `SystemPrompt { text, mode: SystemPromptMode::{Replace, Append} }`.
+    /// `None` keeps argv and wire as before. A mode the harness does not take
+    /// (`Harness::system_prompt_support`) is dropped by `provision` with a warning.
+    pub system_prompt: Option<SystemPrompt>,
+
     /// Where the ephemeral config dir lives and whether to keep it.
     pub config: ConfigStrategy,     // Ephemeral (default) | Fixed(path)
 
@@ -214,6 +220,10 @@ pub trait Harness {
     /// Which I/O modes this harness can support (passthrough always; ACP/JSONL vary),
     /// and whether its provider states how much of the plan is left.
     fn io_support(&self) -> IoSupport;
+
+    /// Which system-prompt modes reach this harness in `io`:
+    /// `SystemPromptSupport { replace, append }`. Default: neither.
+    fn system_prompt_support(&self, io: &IoModes) -> SystemPromptSupport;
 
     /// How much of `account`'s plan is left, read from the login the harness keeps in
     /// `home` (the account's, or its own default for `None`). Default: an error naming this

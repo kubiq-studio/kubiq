@@ -29,6 +29,7 @@ const TAGS: &str = "tags";
 const MISSION_ASSISTANT: &str = "mission-assistant";
 const DISABLED: &str = "disabled";
 const MAY_CREATE_WORKSPACE: &str = "may-create-workspace";
+const OVERRIDE_SYSTEM_PROMPT: &str = "override-system-prompt";
 
 fn list_of(value: Option<&String>) -> Vec<String> {
     value
@@ -72,6 +73,10 @@ pub fn to_content(definition: &AgentDefinition) -> AgentContent {
         MAY_CREATE_WORKSPACE,
         definition.may_create_workspace.then(|| "true".to_string()),
     );
+    put(
+        OVERRIDE_SYSTEM_PROMPT,
+        definition.override_system_prompt.then(|| "true".to_string()),
+    );
     AgentContent {
         name: definition.id.clone(),
         description: definition
@@ -99,6 +104,7 @@ pub fn to_definition(agent: &Found, project: ProjectId, fallback: &str) -> Agent
         .unwrap_or_else(|| fallback.to_string());
     AgentDefinition {
         may_create_workspace: text(MAY_CREATE_WORKSPACE).as_deref() == Some("true"),
+        override_system_prompt: text(OVERRIDE_SYSTEM_PROMPT).as_deref() == Some("true"),
         id: agent.content.name.clone(),
         agent_type: harness,
         account: text(ACCOUNT),
@@ -152,6 +158,8 @@ fn record_of(content: &AgentContent, folder_harness: Option<&str>) -> Profile {
         tags: list_of(kubiq.get(TAGS)),
         disabled: (text(DISABLED).as_deref() == Some("true")).then_some(true),
         may_create_workspace: (text(MAY_CREATE_WORKSPACE).as_deref() == Some("true"))
+            .then_some(true),
+        override_system_prompt: (text(OVERRIDE_SYSTEM_PROMPT).as_deref() == Some("true"))
             .then_some(true),
         defaults: ProfileDefaults {
             model: text(MODEL),
@@ -256,6 +264,7 @@ mod tests {
     fn definition(id: &str, project: ProjectId) -> AgentDefinition {
         AgentDefinition {
             may_create_workspace: false,
+            override_system_prompt: false,
             id: id.to_string(),
             agent_type: "codex".into(),
             account: None,
@@ -311,6 +320,31 @@ mod tests {
         assert!(!to_content(&definition("plain", project))
             .kubiq
             .contains_key(MAY_CREATE_WORKSPACE));
+    }
+
+    #[test]
+    fn override_system_prompt_round_trips_through_a_harness_agent_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = ProjectId::generate();
+        let replacing = AgentDefinition {
+            override_system_prompt: true,
+            ..definition("replacer", project)
+        };
+        assert_eq!(
+            to_content(&replacing)
+                .kubiq
+                .get(OVERRIDE_SYSTEM_PROMPT)
+                .map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(written_record(&replacing).override_system_prompt, Some(true));
+        save(dir.path(), &replacing, None, false).unwrap();
+        let listed = definitions(dir.path(), project, "claude-code");
+        assert!(listed[0].override_system_prompt);
+        assert_eq!(records(dir.path())[0].override_system_prompt, Some(true));
+        assert!(!to_content(&definition("plain", project))
+            .kubiq
+            .contains_key(OVERRIDE_SYSTEM_PROMPT));
     }
 
     #[test]

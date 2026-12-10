@@ -28,7 +28,7 @@ use tracing::warn;
 
 use crate::Result;
 use crate::config::{McpServer, McpTransport};
-use crate::spec::{HookRef, McpRef, RunSpec};
+use crate::spec::{HookRef, McpRef, RunSpec, SystemPromptMode};
 
 use super::{ConfigAnchor, Harness, Launch, Relocate};
 
@@ -266,6 +266,13 @@ impl Harness for Codex {
         }
     }
 
+    /// Both modes, in both I/O modes and both variants, as `-c instructions` (replace) and
+    /// `-c developer_instructions` (append) — see [`push_instructions`]. A root `-c` reaches the
+    /// TUI, the `app-server` and `codex-acp`, which parses Codex's own config overrides.
+    fn system_prompt_support(&self, _io: &crate::spec::IoModes) -> super::SystemPromptSupport {
+        super::SystemPromptSupport::BOTH
+    }
+
     /// Class A: `CODEX_HOME` relocates the entire tree — `auth.json` included —
     /// while the real `HOME` stays intact. See `_docs/profiles.md` §5.
     fn config_anchor(&self) -> ConfigAnchor {
@@ -399,8 +406,11 @@ impl Harness for Codex {
         }
 
         // 5. The launch, with `CODEX_HOME` at the ephemeral dir and every
-        // setting already in its config.toml, so no `-c` override.
-        let launch = self.launch(spec, Some(&config_home), Vec::new())?;
+        // setting already in its config.toml, so no `-c` override but the system prompt's
+        // (the instructions are in AGENTS.md here).
+        let mut system_prompt = Vec::new();
+        push_instructions(&mut system_prompt, spec, None);
+        let launch = self.launch(spec, Some(&config_home), system_prompt)?;
         Ok(launch)
     }
 
@@ -1224,6 +1234,38 @@ fn push_override(args: &mut Vec<String>, key: &str, value: toml::Value) {
     args.push(format!("{key}={value}"));
 }
 
+/// The `-c` overrides that carry the run's system prompt and `run_instructions`:
+///
+/// - [`SystemPromptMode::Replace`] → `instructions`, the config key Codex sends as the model's
+///   base instructions in place of its own;
+/// - [`SystemPromptMode::Append`] → `developer_instructions`, a developer message after the base
+///   instructions, which are kept. `run_instructions` share that key, after the appended text.
+///
+/// Verified against codex-cli 0.170.0 with `codex debug prompt-input`: `instructions` takes the
+/// `model.base_instructions` slot, and `developer_instructions` is a developer message of its
+/// own. Nothing is pushed when there is neither a system prompt nor `run_instructions`.
+fn push_instructions(args: &mut Vec<String>, spec: &RunSpec, run_instructions: Option<&str>) {
+    let prompt = spec.system_prompt.as_ref();
+    if let Some(replace) = prompt.filter(|p| p.mode == SystemPromptMode::Replace) {
+        push_override(
+            args,
+            "instructions",
+            toml::Value::String(replace.text.clone()),
+        );
+    }
+    let append = prompt
+        .filter(|p| p.mode == SystemPromptMode::Append)
+        .map(|p| p.text.as_str());
+    let developer = match (append, run_instructions) {
+        (Some(append), Some(run)) => Some(format!("{append}\n\n{run}")),
+        (Some(text), None) | (None, Some(text)) => Some(text.to_string()),
+        (None, None) => None,
+    };
+    if let Some(text) = developer {
+        push_override(args, "developer_instructions", toml::Value::String(text));
+    }
+}
+
 /// The `-c key=value` overrides a shared-home run passes in place of the `config.toml` a
 /// fixed dir gets (codex.md "Config-layer precedence": CLI overrides, dot notation, sit above
 /// the user's `config.toml`). The same keys [`build_config_toml`] writes — `model`,
@@ -1262,13 +1304,13 @@ fn config_overrides(spec: &RunSpec, mcp_by_flag: bool) -> Result<Vec<String>> {
             toml::Value::String(approval_policy(sandbox_mode).to_string()),
         );
     }
-    if let Some(instructions) = spec.initial.as_ref().and_then(|i| i.instructions.as_ref()) {
-        push_override(
-            &mut args,
-            "developer_instructions",
-            toml::Value::String(instructions.clone()),
-        );
-    }
+    push_instructions(
+        &mut args,
+        spec,
+        spec.initial
+            .as_ref()
+            .and_then(|i| i.instructions.as_deref()),
+    );
     for mcp in &spec.mcps {
         match mcp {
             McpRef::Catalog(_) | McpRef::Inline(_) if !mcp_by_flag => {}
@@ -1628,6 +1670,7 @@ mod tests {
             fork: true,
             model: None,
             thinking: None,
+            system_prompt: None,
             mcp_servers: Vec::new(),
             #[cfg(feature = "inproc-mcp")]
             inproc_servers: Vec::new(),
@@ -1852,6 +1895,80 @@ mod tests {
         toml::from_str(&doc.join("\n")).unwrap()
     }
 
+    fn with_system_prompt(mut spec: RunSpec, mode: SystemPromptMode) -> RunSpec {
+        spec.system_prompt = Some(crate::spec::SystemPrompt {
+            text: "SYS".to_string(),
+            mode,
+        });
+        spec
+    }
+
+    /// On a shared home, replace is `-c instructions` beside the run's `developer_instructions`,
+    /// and append goes first in `developer_instructions`, the run's instructions after it.
+    #[test]
+    fn system_prompt_renders_as_config_overrides_on_a_shared_home() {
+        let home = tempfile::TempDir::new().unwrap();
+        let scratch = tempfile::TempDir::new().unwrap();
+        let spec = with_system_prompt(
+            home_spec(home.path(), scratch.path()),
+            SystemPromptMode::Replace,
+        );
+        let launch = Codex::new()
+            .provision_home(&spec, Some(home.path()), scratch.path())
+            .unwrap();
+        let doc = overrides_as_toml(&launch.args);
+        assert_eq!(doc["instructions"].as_str(), Some("SYS"));
+        assert_eq!(
+            doc["developer_instructions"].as_str(),
+            Some("REMEMBER \"ME\"\nline two")
+        );
+
+        let spec = with_system_prompt(
+            home_spec(home.path(), scratch.path()),
+            SystemPromptMode::Append,
+        );
+        let launch = Codex::new()
+            .provision_home(&spec, Some(home.path()), scratch.path())
+            .unwrap();
+        let doc = overrides_as_toml(&launch.args);
+        assert!(!doc.contains_key("instructions"));
+        assert_eq!(
+            doc["developer_instructions"].as_str(),
+            Some("SYS\n\nREMEMBER \"ME\"\nline two")
+        );
+        assert_eq!(
+            launch
+                .args
+                .iter()
+                .filter(|a| a.starts_with("developer_instructions="))
+                .count(),
+            1
+        );
+    }
+
+    /// In a fixed dir the instructions are in `AGENTS.md`, so the system prompt is the only `-c`,
+    /// ahead of the subcommand; `codex-acp` takes the same overrides. None leaves argv as before.
+    #[test]
+    fn system_prompt_renders_as_config_overrides_in_a_fixed_dir() {
+        for (codex, io) in [
+            (Codex::new(), crate::spec::IoModes::Passthrough),
+            (Codex::new(), crate::spec::IoModes::Structured),
+            (Codex::new_acp(), crate::spec::IoModes::Structured),
+        ] {
+            let config_dir = tempfile::TempDir::new().unwrap();
+            let mut spec = RunSpec::new("codex".to_string(), PathBuf::from("."));
+            spec.config = ConfigStrategy::Fixed(config_dir.path().to_path_buf());
+            spec.io = io;
+            let before = codex.provision(&spec, config_dir.path()).unwrap().args;
+            assert!(!before.iter().any(|a| a == "-c"), "{before:?}");
+
+            let spec = with_system_prompt(spec, SystemPromptMode::Append);
+            let launch = codex.provision(&spec, config_dir.path()).unwrap();
+            assert_eq!(launch.args[..2], ["-c", "developer_instructions=\"SYS\""]);
+            assert_eq!(launch.args[2..], before[..]);
+        }
+    }
+
     /// A remote server's header value is a secret: argv names only the variable, and the
     /// launch's environment carries the value. The fixed-dir `config.toml` does the same.
     #[test]
@@ -1946,17 +2063,30 @@ mod tests {
             ]
             .join("\n")
         };
-        std::fs::write(day.join("rollout-a.jsonl"), rollout("id-a", "/tmp/p/sub", "hello")).unwrap();
-        std::fs::write(day.join("rollout-b.jsonl"), rollout("id-b", "/tmp/other", "no")).unwrap();
+        std::fs::write(
+            day.join("rollout-a.jsonl"),
+            rollout("id-a", "/tmp/p/sub", "hello"),
+        )
+        .unwrap();
+        std::fs::write(
+            day.join("rollout-b.jsonl"),
+            rollout("id-b", "/tmp/other", "no"),
+        )
+        .unwrap();
         std::fs::write(day.join("notes.jsonl"), "{}").unwrap();
 
-        let found = Codex::new().list_sessions(Some(home.path()), Path::new("/tmp/p")).unwrap();
+        let found = Codex::new()
+            .list_sessions(Some(home.path()), Path::new("/tmp/p"))
+            .unwrap();
         assert_eq!(found.len(), 1);
         let s = &found[0];
         assert_eq!((s.id.as_str(), s.title.as_deref()), ("id-a", Some("hello")));
         assert_eq!(s.cwd, Path::new("/tmp/p/sub"));
         assert_eq!(s.model.as_deref(), Some("gpt-5"));
-        assert_eq!((s.context_tokens, s.context_window), (Some(1234), Some(272_000)));
+        assert_eq!(
+            (s.context_tokens, s.context_window),
+            (Some(1234), Some(272_000))
+        );
         assert_eq!(s.updated_at_ms, 1_767_312_003_000);
     }
 

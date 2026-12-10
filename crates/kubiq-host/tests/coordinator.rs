@@ -1655,6 +1655,7 @@ fn start_conversation(
         policies: Vec::new(),
         remote: None,
         workspace: None,
+        system_prompt: None,
     });
     agent_id
 }
@@ -1823,6 +1824,7 @@ fn spawned_by_sets_the_new_agents_parent() {
         policies: Vec::new(),
         remote: None,
         workspace: None,
+        system_prompt: None,
     });
     expect_conversation_started(&ui, spawned);
     expect_model_config_options(&ui, spawned);

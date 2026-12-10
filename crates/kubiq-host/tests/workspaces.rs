@@ -366,6 +366,7 @@ fn a_conversation_asking_for_a_refused_workspace_starts_nothing() {
         policies: Vec::new(),
         remote: None,
         workspace: Some(new_branch("main")),
+        system_prompt: None,
     });
     let (asked, error) = wait_for(&ui, |m| match m {
         Message::WorkspaceError {
@@ -402,6 +403,7 @@ fn a_conversation_in_a_new_workspace_starts_there_and_tells_its_branch() {
         policies: Vec::new(),
         remote: None,
         workspace: Some(new_branch("kubiq/agent")),
+        system_prompt: None,
     });
     let workspace = wait_for(&ui, |m| match m {
         Message::WorkspaceCreated { workspace, .. } => Some(workspace),
