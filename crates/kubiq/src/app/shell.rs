@@ -1303,6 +1303,12 @@ impl AppState {
         } else if matches!(self.workbench.file_dialog, Some(FileDialog::PasteImage)) {
             // Escape takes the text file: the keystroke's own meaning.
             self.decline_paste_image(cx);
+        } else if matches!(self.workbench.file_dialog, Some(FileDialog::Share { .. })) {
+            // Back from the delete question first, else close with the form dropped.
+            self.escape_share(cx);
+        } else if matches!(self.workbench.file_dialog, Some(FileDialog::Publish { .. })) {
+            // Back from the confirm first, else close with the form dropped.
+            self.escape_publish(cx);
         } else if self.workbench.file_dialog.is_some() {
             self.close_file_dialog(cx);
         } else if self.permission_dialog_target().is_some() {
@@ -1984,6 +1990,7 @@ impl Render for AppState {
         self.sync_composer_drafts(window, cx);
         self.fill_project_form(window, cx);
         self.fill_ask_fields(window, cx);
+        self.settle_publish(window, cx);
         // Kept in step with the sources while the dialog holding them is up; a settings row for a
         // source with no field yet would have nothing to type into. No `cx.notify()` —
         // `settle_nav`'s discipline, run from the same place.

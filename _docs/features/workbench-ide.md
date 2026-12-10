@@ -109,10 +109,11 @@ down, so a window opens with it off.
 
 **A right-click on a row raises a menu at the pointer.** A file offers Open (and, for a `.db` or
 `.sqlite*` file, Open as SQLite — [DB mode](./workbench-db.md)), Open diff vs HEAD, Copy
-path, Copy full path, Copy link, Open in Finder, Open in Web, New file, New folder, New Excalidraw,
+path, Copy full path, Copy link, Open in Finder, Open in Web, Share via wormhole…, New file, New folder, New Excalidraw,
 New draw.io, Copy, Cut, Paste, Duplicate, Rename and Delete; a folder offers Expand or Collapse, New
 file, New folder, New Excalidraw, New draw.io, Copy path, Copy full path, Copy link, Open in Finder,
-Open in Web, Refresh, Copy, Cut, Paste, Duplicate, Rename and Delete; a click on the
+Open in Web, Share via wormhole…, Refresh, HTTP publish… (or, when the folder is published, Open in browser and Stop
+publish), Copy, Cut, Paste, Duplicate, Rename and Delete; a click on the
 empty panel offers New file, New folder, New Excalidraw, New draw.io, Paste and Collapse all, because
 that is where the actions that need no row live. **New file, New folder, New Excalidraw, New draw.io
 and Paste land in the folder the row is in**, which is
@@ -136,7 +137,36 @@ Desktop instead. `Open in Web` starts the local web-export server
 if it is not already running and opens that file or folder in the system browser — see the titlebar's
 browser button below; unlike every other row here it needs nothing from the host, since the interface
 already reads the project's own files for it (`D55`). `Refresh` asks the host to list that folder
-again. The menu is the window's one open menu, dismissed by the first click outside it or by escape.
+again. **HTTP publish…** raises a dialog with a port (filled from the host's suggestion), a bind
+address, an SPA mode box with its fallback file, and the buttons Cancel, Publish and Publish and
+open. Port 0 is refused. A bind other than `127.x`, `::1` or `localhost` shows a warning (every
+device on the network can read the folder, with no password), and Publish then asks "Publish on this
+address anyway?" before it sends. On the project root it adds the warning
+"This shares the whole project, secrets included." Escape goes back from that question, else
+closes the dialog and drops its state. A refusal that arrives after the dialog closed is raised as an
+error notification. `HTTP publish…` is not offered on a dot folder or inside one. The row's tooltip
+and the Open in browser row's tooltip give the URL, and for a bind of `0.0.0.0` or `::` the
+machine's network address (found with a UDP socket connected to a public address, which sends no
+packet). While a submit waits for the host, both Publish buttons do
+nothing. A refusal shows inside the dialog, which stays up. A published folder wears a globe on its
+row. Every open of a published URL — this menu, Publish and open, and the *HTTP publish* settings
+section — asks the same browser question as a followed web link (Kubiq browser or default
+browser, `open_web_link`). The publish state is `AppState::publishes`
+(`crates/kubiq/src/app/publish.rs`). **Share via wormhole…** (a file or a folder) raises the share dialog. When the path is already
+shared the row reads **Sharing…** and reopens the dialog live, and the row wears an up-arrow mark
+beside the publish globe. *Setup:* a Downloads choice (1, 5, 10, 20), an Expires-after choice (5m,
+15m, 30m, 1h, 6h, 24h), the host's summary of the payload (`name (size)` for one file, else `n files,
+m folders (size)`; sizes read `123b`, `123kb`, `3.4M`, from `kubiq_proto::share::format_size`) and a *Zip before upload* box, which is on and disabled for a
+folder or several files. A payload over the limit shows an error and disables Share, and its figures read "more than 100.0M"
+and "at least n files", since the host stops counting at the cap. A folder adds the note ".git is not
+included", and the project root adds the warning "This shares the whole project." When Share is
+disabled a small line says why: Counting…, Too large or Sending…. The defaults are one download and
+one hour. Share and publish are not offered for a project on a remote host. *Live:* a progress bar with *Compressing…* or *Sending…*, then the
+link with Copy and Open in browser (the browser question) and the expiry time. Copy shows a check for 1.5 s, and Enter copies the link. Delete asks first ("Cancel the
+upload?" before the link exists), sends `DeleteShare`, shows Deleting… with the buttons off, and
+closes the dialog when `ShareDeleted` arrives. Escape goes back from the question, else closes the
+dialog and drops its state. Close leaves the share running. After a failed upload the dialog
+returns to setup and asks for the summary again. A failure shows its reason in the dialog. The menu is the window's one open menu, dismissed by the first click outside it or by escape.
 **A menu is identified rather than flagged:** each one is stamped as it opens, and an outside click
 closes only the menu it was drawn for. That is what lets a right-click on a second row raise its menu
 in the same event that dismisses the first, without the new one being shut by the old one's

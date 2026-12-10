@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-12-06
+updated: 2026-12-10
 verified: 2026-10-08
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -6401,6 +6401,65 @@ references search.
 **Cost:** the host compiles the tree-sitter grammars too, behind its `index` feature. The grammar
 versions must match the interface's, or each grammar compiles twice and fails at runtime with a
 `LanguageError`.
+
+### D260 — An HTTP publish is a host server, runtime only, and stops with its project
+
+A published folder is served by the host, by a small server on `std::net` in
+`crates/kubiq-host/src/publish.rs`, held in memory by the coordinator. `tiny_http` was tried first
+and is unfit: it reads header lines without a bound, keeps a thread for each idle connection, and
+can block its accept thread so a stop never frees the port. The server polls a non-blocking
+listener, caps connections at 32, puts a read and a write timeout on every socket, caps the request
+head at 16 KB, and answers one request per connection. A stop is a flag: the coordinator removes the
+entry and says so at once, and the accept thread drops the listener within one poll. The request
+path rules are Windows' on every platform, and they refuse dot files and likely secrets. The `Host`
+header must name the server by loopback name or literal IP, which stops DNS rebinding. The host
+suggests the port, because only the host knows which ports are free, and it probes without
+listening on a wildcard address. There is no project-close message, so the window sends
+`StopPublish` with no id as it closes a root, and only that root's publishes stop. A publish also
+stops when its window detaches, when its project is forgotten, and when the host ends. A project
+that runs on a remote host is not published.
+
+**Why:** the host is the one place that knows which ports are free and can hold a server open. A
+publish that outlives its project is a port open for a folder nobody is looking at.
+
+**Cost:** nothing survives a restart, and the user publishes again. A client that stops reading
+holds one of the 32 connections until its write timeout. A LAN client must use an IP address, not a
+host name. No keep-alive and no range requests, so a large video cannot seek. A wildcard bind does
+not set `SO_EXCLUSIVEADDRUSE` on Windows, because the crate has no `socket2` edge: another program
+can bind the same port on a specific address there, and the probe before every bind only narrows
+that.
+
+### D261 — A share is a Send v3 upload by a client written in the host, runtime only
+
+Share via wormhole uploads a project file or folder to a Send server, `https://send.vis.ee` by
+default. The client is about 400 lines in `crates/kubiq-host/src/share/`. It uses the TLS, HTTP and
+crypto crates of the host's connector family (rustls with `ring`, `ureq`), plus `tungstenite` with `handshake`
+only, under the connector family's rustls stream. The archive is `zip` with only the `flate2`
+deflate backend. The `ffsend-api` crate was tried first and refused. Its upload uses `websocket
+0.26`, which forces `native-tls`, so OpenSSL on Linux and schannel on Windows. It also adds about
+100 crates from 2021, a second rustls, `ring 0.16`, and crates with known advisories. Each share runs
+on a thread of its own, which speaks to every window directly. The owner token stays in host
+memory. A share is deleted with its project, its window, and the host, and is forgotten past its
+expiry. The payload limit is 100M, and a folder is always zipped.
+
+The host trusts neither the path nor the server. The project root and the path are canonicalised,
+and a path that leads out is refused. Only regular files and folders are read, and `.git` is
+skipped. The archive is read only up to the length the walk saw and stops at the limit. The host
+builds the link from the base URL and an id of letters and digits, and never takes the link from
+the server. Plain `http` is for a loopback server only. Each answer has a deadline and a size cap,
+a delete follows no redirect, and the key in a link reaches no log and no tape. At most 4 shares
+upload at one time, and a path is shared once at a time.
+
+**Why:** the host is the one half that can read the project's files and hold a token the interface
+must never see. One TLS stack and no system TLS library keep the build the same on macOS, Linux and
+Windows. The crypto is checked against RFC 5869 and RFC 8188 vectors and a live round trip. The
+server is a third party, and a project folder holds links, so each check above closes a way to
+send a file that is not in the project, or to send the token or the key somewhere else.
+
+**Cost:** Kubiq maintains a protocol client, and a change to the Send protocol is ours to follow.
+Nothing survives a restart: a share the host could not delete stays on the server until its expiry
+or its download limit. The options are fixed lists that fit the default server's limits (20
+downloads, 72 hours). A link carries its key, so anyone who has it can download.
 
 ## Related docs
 

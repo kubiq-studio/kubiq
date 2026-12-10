@@ -832,6 +832,22 @@ fn tape_value(message: &Message) -> Option<serde_json::Value> {
             *slot = serde_json::Value::String(format!("<{len} bytes, not taped>"));
         }
     }
+    // A share link carries its key in the fragment, and whoever has the key reads the share
+    // (`D261`). The tape keeps the link and drops the key.
+    let links: Vec<String> = match message {
+        Message::ShareStarted { .. } | Message::ShareReady { .. } => vec!["/share/url".into()],
+        Message::Shares { shares } => (0..shares.len())
+            .map(|at| format!("/shares/{at}/url"))
+            .collect(),
+        _ => Vec::new(),
+    };
+    for pointer in links {
+        if let Some(slot) = value.pointer_mut(&format!("/payload{pointer}"))
+            && let Some(url) = slot.as_str()
+        {
+            *slot = serde_json::Value::String(crate::share::without_key(url));
+        }
+    }
     Some(value)
 }
 

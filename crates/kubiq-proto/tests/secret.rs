@@ -44,6 +44,62 @@ fn a_message_carrying_material_does_not_print_it() {
     assert!(printed.contains(&registration.to_string()));
 }
 
+/// A share link's key is its fragment. It reaches the window whole, and no log line or tape row.
+#[test]
+fn a_share_key_reaches_no_log_and_no_tape() {
+    use kubiq_proto::bus::{To, hub, tape};
+    use kubiq_proto::ids::{ProjectId, ShareId};
+    use kubiq_proto::share::{ShareInfo, SharePhase};
+
+    const KEY: &str = "a_share_key_nobody_may_log";
+    let share = ShareInfo {
+        id: ShareId::generate(),
+        project_id: ProjectId::generate(),
+        rel_path: "notes.txt".into(),
+        url: Some(format!("https://send.example/download/abc123/#{KEY}")),
+        phase: SharePhase::Ready,
+        downloads: 1,
+        expiry_secs: 300,
+        zip: false,
+        expires_at: None,
+    };
+    let printed = format!("{share:?}");
+    assert!(!printed.contains(KEY), "the key reached a Debug: {printed}");
+    assert!(printed.contains("https://send.example/download/abc123/#***"));
+
+    let (hub, host) = hub();
+    let window = hub.connect();
+    let everyone = host.mailbox(To::Everyone);
+    everyone.send(Message::ShareStarted {
+        share: share.clone(),
+    });
+    everyone.send(Message::ShareReady {
+        share: share.clone(),
+    });
+    everyone.send(Message::Shares {
+        shares: vec![share.clone()],
+    });
+    let taped: Vec<_> = tape()
+        .snapshot()
+        .into_iter()
+        .filter(|entry| entry.json.contains(&share.id.to_string()))
+        .collect();
+    assert_eq!(taped.len(), 3);
+    for entry in taped {
+        assert!(
+            !entry.json.contains(KEY),
+            "the key reached the tape: {}",
+            entry.json
+        );
+        assert!(entry.json.contains("abc123/#***"));
+    }
+    // The window still gets the whole link: it is what the user copies.
+    match window.from_host().recv().unwrap() {
+        Message::ShareStarted { share: got } => assert_eq!(got.url, share.url),
+        other => panic!("expected ShareStarted, got {other:?}"),
+    }
+}
+
 #[test]
 fn a_secret_still_reaches_the_host_intact() {
     // Redacting the wire as well as the log would leave the host nothing to store.

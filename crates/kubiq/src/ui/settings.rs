@@ -525,6 +525,20 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
     );
 
     add(
+        ids::SETTINGS_APP_CONNECTIVITY,
+        SettingsSectionSpec {
+            on_show: Some(AppState::on_show_publishes),
+            ..section(
+                ids::PUBLISHES,
+                "HTTP publish",
+                &["publish", "http", "serve", "static", "web server", "port", "url"],
+                || IconName::Globe.into(),
+                |ctx, _, cx| publishes_section(ctx.app, cx),
+            )
+        },
+    );
+
+    add(
         ids::SETTINGS_APP_SYSTEM,
         SettingsSectionSpec {
             on_show: Some(AppState::on_show_tools),
@@ -4908,6 +4922,68 @@ fn remote_section(ctx: &SectionCtx<'_>, window: &Window, cx: &mut Context<AppSta
 }
 
 /// Arriving at the Remote section runs every offered block's own `on_show`.
+/// The live HTTP publishes, grouped by project: the project's name, then a row for each folder.
+fn publishes_section(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+    let mut groups: Vec<(ProjectId, Vec<&kubiq_proto::publish::PublishInfo>)> = Vec::new();
+    for publish in &app.publishes.live {
+        match groups.iter_mut().find(|(id, _)| *id == publish.project_id) {
+            Some((_, rows)) => rows.push(publish),
+            None => groups.push((publish.project_id, vec![publish])),
+        }
+    }
+    let mut page = div().flex().flex_col().gap_2().child(heading(
+        "HTTP publish",
+        "Project folders served over HTTP. A publish also stops when its project closes, when the window closes or when the project is forgotten.",
+    ));
+    if groups.is_empty() {
+        page = page.child(note("Nothing is published.", theme::text_faint()));
+    }
+    for (project, rows) in groups {
+        let name = crate::state::windows::WindowRegistry::read(cx)
+            .project(project)
+            .map(|snapshot| snapshot.record.name.clone())
+            .unwrap_or_else(|| "Unknown project".to_string());
+        page = page.child(section_label(&name));
+        for publish in rows {
+            let folder = match publish.rel_path.is_empty() {
+                true => "/ (project root)".to_string(),
+                false => publish.rel_path.clone(),
+            };
+            let mut detail = format!("{}  \u{b7}  bind {}", publish.url, publish.bind);
+            if crate::app::publish::is_unspecified(&publish.bind)
+                && let Some(ip) = crate::app::publish::lan_ipv4()
+            {
+                detail.push_str(&format!("  \u{b7}  network http://{ip}:{}/", publish.port));
+            }
+            let url = publish.url.clone();
+            let id = publish.id;
+            let key = format!("app-settings-publish-{id}");
+            page = page.child(list_row(
+                ElementId::Name(key.clone().into()),
+                &folder,
+                &detail,
+                Vec::new(),
+                vec![
+                    row_action(
+                        ElementId::Name(format!("{key}-open").into()),
+                        RowAction::Open,
+                        cx.listener(move |this, _, _, cx| this.open_publish_url(url.clone(), cx)),
+                    )
+                    .into_any_element(),
+                    row_action(
+                        ElementId::Name(format!("{key}-stop").into()),
+                        RowAction::Stop,
+                        cx.listener(move |this, _, _, _| this.stop_publish(project, id)),
+                    )
+                    .tip("Stop publish")
+                    .into_any_element(),
+                ],
+            ));
+        }
+    }
+    page.into_any_element()
+}
+
 fn remote_on_show(app: &mut AppState, cx: &mut Context<AppState>) {
     for block in crate::ext::remote::blocks() {
         if let Some(show) = block.on_show

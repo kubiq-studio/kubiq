@@ -500,6 +500,12 @@ struct Coordinator {
     remote_calls: Arc<crate::mcp::RemoteCalls>,
     /// The per-project browsing history, on a worker thread of its own.
     browser_history: crate::browser::History,
+    /// Every live HTTP publish: one static file server per published folder, runtime only.
+    /// Dropping it stops them all, so a host that ends takes its ports with it.
+    publishes: crate::publish::Publishes,
+    /// Every live share through a Send server, runtime only. Each one runs on a thread of its
+    /// own, and the owner tokens that delete them remotely are held here and nowhere else.
+    shares: crate::share::Shares,
     /// The launch recipe for every agent this window has asked for, kept for the agent's whole
     /// life rather than only until its first launch. Before a first [`Message::PromptAgent`] it is
     /// what P3's loader is waiting on; after `UnloadConversation` it is what
@@ -1503,6 +1509,8 @@ impl Coordinator {
             browser_commands,
             remote_calls,
             browser_history,
+            publishes: crate::publish::Publishes::default(),
+            shares: crate::share::Shares::new(),
             pending_conversations,
             logins: HashMap::new(),
             device_logins: HashMap::new(),
@@ -1610,6 +1618,11 @@ impl Coordinator {
         }
         // Nothing is left to say it to, but what the user last did still belongs on disk.
         self.projects.flush();
+        // Every publish stops with the host. Stopping is a flag: nothing here waits for a server.
+        self.publishes.stop_where(|_, _| true);
+        // Every share is deleted on its server, waiting a few seconds at most: nothing else is
+        // left for this thread to do.
+        self.shares.shutdown();
     }
 
     /// A window attached. It is told what the host is, and hears anything the catalogue wanted to
@@ -1771,6 +1784,11 @@ impl Coordinator {
             });
         }
         self.tool_askers.remove(&client);
+        // Its projects closed with it, and their publishes stop.
+        let stopped = self.publishes.stop_where(|_, owner| owner == client);
+        self.say_publishes_stopped(stopped);
+        let deleted = self.shares.delete_where(|_, owner| owner == client);
+        self.say_shares_deleted(deleted);
         // Dropping a watch stops its `notify` handle and ends its debounce thread.
         let dropped: Vec<ProjectId> = self
             .watchers
@@ -1884,6 +1902,13 @@ impl Coordinator {
 
         // Conversations key on the project, so adopting any of its workspaces takes them (D250).
         let project = self.projects.project_of(project_id);
+        // Publishes follow the project too, or the old window's close would stop them.
+        self.publishes.adopt(client, |publish| {
+            self.projects.project_of(publish.project_id) == project
+        });
+        self.shares.adopt(client, |share| {
+            self.projects.project_of(share.project_id) == project
+        });
         let mut agents = 0usize;
         for (owner, owned_by_project) in self.conversation_owners.values_mut() {
             if *owned_by_project == project && *owner != client {
@@ -2220,6 +2245,17 @@ impl Coordinator {
                     .record(project_id)
                     .map(|record| record.workspaces.iter().map(|ws| ws.id).collect())
                     .unwrap_or_default();
+                // Its publishes and its workspaces' stop, before the records that relate them go.
+                let stopped = self.publishes.stop_where(|publish, _| {
+                    publish.project_id == project_id
+                        || workspaces.contains(&publish.project_id)
+                });
+                self.say_publishes_stopped(stopped);
+                // Its shares and its workspaces' are deleted the same way.
+                let deleted = self.shares.delete_where(|share, _| {
+                    share.project_id == project_id || workspaces.contains(&share.project_id)
+                });
+                self.say_shares_deleted(deleted);
                 for workspace in workspaces {
                     self.git_forget(client, workspace);
                     self.watchers
@@ -4909,6 +4945,172 @@ impl Coordinator {
             Message::BrowserHistoryClear { project_id } => {
                 self.browser_history
                     .submit(crate::browser::Job::Clear { project_id });
+            }
+
+            // ── publish ──────────────────────
+            // Binding a port and probing one are quick, so both run here. Each server answers
+            // on its own thread (`crate::publish`).
+            // The probe connects to each candidate port, so it answers from a thread of its own.
+            Message::SuggestPublishPort { project_id } => {
+                let asker = self.host.mailbox(To::Client(client));
+                self.publishes.suggest(project_id, asker);
+            }
+            Message::StartPublish {
+                project_id,
+                rel_path,
+                port,
+                bind,
+                spa_fallback,
+            } => {
+                let remote = self
+                    .projects
+                    .record(project_id)
+                    .is_some_and(|record| record.runs_on.is_some());
+                let started = match self.project_root(project_id) {
+                    // Its folder is on the drone, and this host would serve whatever is at the
+                    // same path here.
+                    Some(_) if remote => Err(
+                        "A project that runs on a remote host cannot be published.".to_string(),
+                    ),
+                    Some(root) => self.publishes.start(
+                        client,
+                        project_id,
+                        &root,
+                        &rel_path,
+                        port,
+                        &bind,
+                        spa_fallback,
+                        self.host.mailbox(To::Everyone),
+                    ),
+                    None => Err("This project is not in the catalogue.".to_string()),
+                };
+                match started {
+                    Ok(publish) => self
+                        .host
+                        .send(To::Everyone, Message::PublishStarted { publish }),
+                    Err(reason) => self.host.send(
+                        To::Client(client),
+                        Message::PublishFailed {
+                            project_id,
+                            rel_path,
+                            reason,
+                        },
+                    ),
+                }
+            }
+            // `None` is every publish of exactly this root: what a window sends as it closes it.
+            // A sibling workspace and the parent project keep theirs. Only `ForgetProject`
+            // stops a whole family.
+            Message::StopPublish {
+                project_id,
+                publish_id,
+            } => {
+                let stopped = self.publishes.stop_where(|publish, _| match publish_id {
+                    Some(id) => publish.id == id,
+                    None => publish.project_id == project_id,
+                });
+                self.say_publishes_stopped(stopped);
+            }
+            Message::ListPublishes => self.host.send(
+                To::Client(client),
+                Message::Publishes {
+                    publishes: self.publishes.list(),
+                },
+            ),
+            Message::PublishPortSuggested { .. }
+            | Message::PublishStarted { .. }
+            | Message::PublishFailed { .. }
+            | Message::PublishStopped { .. }
+            | Message::Publishes { .. } => {
+                tracing::warn!("the host was sent a publish answer, which only it may send");
+            }
+
+            // ── share ────────────────────────
+            // Walking a folder, packing, encrypting and uploading all run on threads of their
+            // own (`crate::share`), which answer the windows directly.
+            Message::ShareSummary {
+                project_id,
+                rel_path,
+            } => match self.share_root(project_id) {
+                Ok(root) => crate::share::summarize_job(
+                    root,
+                    project_id,
+                    rel_path,
+                    self.host.mailbox(To::Client(client)),
+                ),
+                Err(reason) => self.host.send(
+                    To::Client(client),
+                    Message::ShareFailed {
+                        project_id,
+                        rel_path,
+                        share_id: None,
+                        reason,
+                    },
+                ),
+            },
+            Message::StartShare {
+                project_id,
+                rel_path,
+                downloads,
+                expiry_secs,
+                zip,
+            } => {
+                let server = self
+                    .settings
+                    .host()
+                    .share_server
+                    .unwrap_or_else(|| kubiq_proto::share::DEFAULT_SERVER.to_string());
+                let started = self.share_root(project_id).and_then(|root| {
+                    self.shares.start(
+                        client,
+                        project_id,
+                        &root,
+                        &rel_path,
+                        downloads,
+                        expiry_secs,
+                        zip,
+                        &server,
+                        self.host.mailbox(To::Everyone),
+                    )
+                });
+                // `ShareStarted` went out from `start` itself, ahead of anything its thread says.
+                match started {
+                    Ok(_) => {}
+                    Err(reason) => self.host.send(
+                        To::Client(client),
+                        Message::ShareFailed {
+                            project_id,
+                            rel_path,
+                            share_id: None,
+                            reason,
+                        },
+                    ),
+                }
+            }
+            // `None` is every share of exactly this root: what a window sends as it closes it.
+            Message::DeleteShare {
+                project_id,
+                share_id,
+            } => {
+                let deleted = self.shares.delete_where(|share, _| {
+                    share.project_id == project_id && share_id.is_none_or(|id| share.id == id)
+                });
+                self.say_shares_deleted(deleted);
+            }
+            Message::ListShares => self.host.send(
+                To::Client(client),
+                Message::Shares {
+                    shares: self.shares.list(),
+                },
+            ),
+            Message::ShareSummarized { .. }
+            | Message::ShareStarted { .. }
+            | Message::ShareProgress { .. }
+            | Message::ShareReady { .. }
+            | Message::ShareFailed { .. }
+            | Message::ShareDeleted { .. }
+            | Message::Shares { .. } => {
+                tracing::warn!("the host was sent a share answer, which only it may send");
             }
             // Raised by a `kubiq-browser` tool call through the host's own voice, not by a window:
             // this thread is the half that knows which window owns what, so it does the
@@ -8016,6 +8218,49 @@ impl Coordinator {
             },
             reply_to: self.host.mailbox(To::Client(client)),
         });
+    }
+
+    /// Tell every window which publishes stopped.
+    fn say_publishes_stopped(&self, stopped: Vec<(ProjectId, kubiq_proto::ids::PublishId)>) {
+        for (project_id, publish_id) in stopped {
+            self.host.send(
+                To::Everyone,
+                Message::PublishStopped {
+                    project_id,
+                    publish_id,
+                },
+            );
+        }
+    }
+
+    /// Tell every window which shares were deleted.
+    fn say_shares_deleted(&self, deleted: Vec<(ProjectId, kubiq_proto::ids::ShareId)>) {
+        for (project_id, share_id) in deleted {
+            self.host.send(
+                To::Everyone,
+                Message::ShareDeleted {
+                    project_id,
+                    share_id,
+                },
+            );
+        }
+    }
+
+    /// The folder a share of this project reads from. A project that runs on a remote host is
+    /// refused: its folder is on the drone, and this host would read whatever is at the same
+    /// path here.
+    fn share_root(&self, project_id: ProjectId) -> Result<PathBuf, String> {
+        let remote = self
+            .projects
+            .record(project_id)
+            .is_some_and(|record| record.runs_on.is_some());
+        match self.project_root(project_id) {
+            Some(_) if remote => {
+                Err("a project that runs on a remote host cannot be shared".to_string())
+            }
+            Some(root) => Ok(root),
+            None => Err("no such project".to_string()),
+        }
     }
 
     /// A project's own folder, which a per-project setting's in-project paths are stored relative

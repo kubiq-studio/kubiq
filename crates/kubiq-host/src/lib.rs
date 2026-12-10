@@ -18,6 +18,10 @@
 //! - `health`: what is actually at a project's path
 //! - `repos`: cloning a repository into a project, and the listings that find one (behind `git`)
 //! - `projects`: the catalogue as the host runs it
+//! - `publish`: a project folder served over HTTP — a small `std::net` static file server per
+//!   publish, runtime only (behind `listener`, the network-facing feature)
+//! - `share`: a project file or folder shared through a Send server — the Send v3 client, the
+//!   zip packer and one upload thread per share, runtime only (behind `share`)
 //! - `gc`: collecting the directories of projects no record names (behind `harness`)
 //! - `feedback`: the user's report on its way out — the destination trait, the compiled default
 //!   and the user's override of it, and the thread that posts it (the destinations behind
@@ -148,12 +152,16 @@ pub mod plan;
 #[cfg(feature = "harness")]
 pub mod policy;
 pub mod projects;
+#[cfg(feature = "listener")]
+pub mod publish;
 pub mod pty;
 #[cfg(feature = "harness")]
 pub mod quota;
 #[cfg(feature = "listener")]
 pub mod remote;
 pub mod reply;
+#[cfg(feature = "share")]
+pub mod share;
 #[cfg(feature = "git")]
 pub mod repos;
 pub mod notebook;

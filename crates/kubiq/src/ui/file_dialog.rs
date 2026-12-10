@@ -14,6 +14,7 @@
 //! the same body those primitives draw and add the row underneath it, in [`modal`] directly,
 //! rather than a kit primitive gaining a control only these two ever use.
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Focusable, IntoElement, ParentElement, Styled, Window, div, px, relative,
 };
@@ -24,7 +25,7 @@ use crate::app::AppState;
 use crate::state::{FileDialog, UrlTarget};
 use crate::theme;
 use crate::ui::kit::{
-    check_box, confirm_modal, field, ghost_button, label_block, modal, modal_note, primary_button,
+    check_box, choice_pill, confirm_modal, field, ghost_button, label_block, modal, modal_note, primary_button,
     prompt_modal,
 };
 
@@ -727,6 +728,8 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 window,
             )
         }
+        Some(FileDialog::Share { rel_path }) => share_dialog(app, &rel_path, window, cx),
+        Some(FileDialog::Publish { rel_path }) => publish_dialog(app, &rel_path, window, cx),
         Some(FileDialog::OpenUrl { url, remember }) => {
             let body = div()
                 .flex()
@@ -783,6 +786,481 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             )
         }
     }
+}
+
+/// One labelled text field of the publish dialog. `live` false greys it and takes no typing.
+fn publish_field(
+    label: &str,
+    input: &gpui::Entity<gpui_component::input::InputState>,
+    live: bool,
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let focused = input.read(cx).focus_handle(cx).is_focused(window);
+    let mut edge = field(theme::border(), focused).h(px(30.)).px_2();
+    if !live {
+        edge = edge.opacity(0.5);
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(label_block(label, ""))
+        .child(edge.child(Input::new(input).appearance(false).disabled(!live)))
+        .into_any_element()
+}
+
+/// The HTTP publish dialog: port, bind, SPA mode, and the three answers. A refusal from the host
+/// shows inside it and the dialog stays up.
+fn publish_dialog(
+    app: &AppState,
+    rel_path: &str,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let view = cx.entity();
+    let Some(form) = app.publishes.form.as_ref() else {
+        return div().into_any_element();
+    };
+    let reason = form.error.clone().or_else(|| {
+        app.publishes
+            .failed
+            .as_ref()
+            .filter(|(project, rel, _)| *project == form.project && rel == rel_path)
+            .map(|(_, _, reason)| format!("Publish failed: {reason}"))
+    });
+    let folder = match rel_path.is_empty() {
+        true => "/ (project root)".to_string(),
+        false => rel_path.to_string(),
+    };
+    let spa = form.spa;
+    let in_flight = form.in_flight;
+    let confirming = form.confirm.is_some();
+    let exposed = !crate::app::publish::is_loopback(form.bind.read(cx).value().as_ref());
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .pt_3()
+        .child(modal_note(&format!("Serve {folder} over HTTP.")))
+        .child(publish_field("Port", &form.port, true, window, cx))
+        .child(publish_field("Bind address", &form.bind, true, window, cx))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(check_box(
+                    "app-publish-spa",
+                    spa,
+                    cx.listener(|this, _, _, cx| this.toggle_publish_spa(cx)),
+                ))
+                .child(
+                    div()
+                        .text_size(theme::font(theme::Family::Chrome, theme::Role::Body))
+                        .text_color(theme::text_muted())
+                        .child("SPA mode: serve a fallback file for unknown paths"),
+                ),
+        )
+        .child(publish_field("Fallback file", &form.fallback, spa, window, cx));
+    if exposed {
+        body = body.child(
+            div()
+                .w(relative(1.))
+                .text_size(theme::font(theme::Family::Chrome, theme::Role::Body))
+                .text_color(theme::warning())
+                .child("Every device on the network can read this folder. There is no password."),
+        );
+    }
+    if exposed && rel_path.is_empty() {
+        body = body.child(
+            div()
+                .w(relative(1.))
+                .text_size(theme::font(theme::Family::Chrome, theme::Role::Body))
+                .text_color(theme::warning())
+                .child("This shares the whole project, secrets included."),
+        );
+    }
+    if let Some(reason) = reason {
+        body = body.child(
+            div()
+                .w(relative(1.))
+                .text_size(theme::font(theme::Family::Chrome, theme::Role::Body))
+                .text_color(theme::danger())
+                .child(reason),
+        );
+    }
+    if confirming {
+        body = body.child(
+            div()
+                .w(relative(1.))
+                .text_size(theme::font(theme::Family::Chrome, theme::Role::Body))
+                .text_color(theme::text())
+                .child("Publish on this address anyway?"),
+        );
+    }
+    let footer = match confirming {
+        true => div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(ghost_button(
+                "app-publish-confirm-back",
+                None,
+                "Back",
+                cx.listener(|this, _, _, cx| this.cancel_publish_confirm(cx)),
+            ))
+            .child(primary_button(
+                "app-publish-confirm-yes",
+                None,
+                "Publish anyway",
+                cx.listener(|this, _, _, cx| this.confirm_publish(cx)),
+            ))
+            .into_any_element(),
+        false => div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(ghost_button(
+                "app-publish-cancel",
+                None,
+                "Cancel",
+                cx.listener(|this, _, _, cx| this.close_publish_dialog(cx)),
+            ))
+            .child(
+                ghost_button(
+                    "app-publish-go",
+                    None,
+                    "Publish",
+                    cx.listener(|this, _, _, cx| this.submit_publish(false, cx)),
+                )
+                .when(in_flight, |this| this.opacity(0.5)),
+            )
+            .child(
+                primary_button(
+                    "app-publish-open",
+                    None,
+                    "Publish and open",
+                    cx.listener(|this, _, _, cx| this.submit_publish(true, cx)),
+                )
+                .when(in_flight, |this| this.opacity(0.5)),
+            )
+            .into_any_element(),
+    };
+    modal(
+        "app-publish",
+        theme::accent(),
+        "HTTP publish",
+        body.into_any_element(),
+        footer,
+        crate::ui::handler(&view, |this, _, cx| this.close_publish_dialog(cx)),
+        window,
+    )
+}
+
+/// A row of choice pills under a label.
+fn share_choices(
+    label: &str,
+    pills: Vec<AnyElement>,
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(label_block(label, ""))
+        .child(div().flex().flex_wrap().gap_1().children(pills))
+        .into_any_element()
+}
+
+/// The share-via-wormhole dialog: setup until the host has started the share, then live.
+fn share_dialog(
+    app: &AppState,
+    rel_path: &str,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    use crate::app::share::{ShareForm, describe_summary, expiry_label};
+    use kubiq_proto::share::{DOWNLOADS, EXPIRY_SECS, MAX_BYTES, SharePhase, format_size};
+
+    let view = cx.entity();
+    let Some(form) = app.shares.form.as_ref() else {
+        return div().into_any_element();
+    };
+    let name = match rel_path.is_empty() {
+        true => "project root",
+        false => leaf_of(rel_path),
+    };
+    let failed = app
+        .shares
+        .failed
+        .as_ref()
+        .filter(|(project, rel, _)| *project == form.project && rel == rel_path)
+        .map(|(_, _, reason)| format!("Share failed: {reason}"));
+    let text_size = theme::font(theme::Family::Chrome, theme::Role::Body);
+    let line = |text: String, colour| {
+        div()
+            .w(relative(1.))
+            .text_size(text_size)
+            .text_color(colour)
+            .child(text)
+    };
+    let mut body = div().flex().flex_col().gap_3().pt_3();
+
+    let live = app.shares.of_path(form.project, rel_path);
+    let footer = if let Some(share) = live {
+        body = body.child(modal_note(&format!("Sharing {name} through a Send server.")));
+        match share.url.as_ref().filter(|_| share.phase == SharePhase::Ready) {
+            Some(url) => {
+                let (copy, open) = (url.clone(), url.clone());
+                body = body.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .child(crate::ui::kit::elided(
+                                    "app-share-url",
+                                    url.clone(),
+                                    theme::accent(),
+                                    theme::font(theme::Family::Chrome, theme::Role::Label),
+                                )),
+                        )
+                        .child(crate::ui::kit::icon_button_tip(
+                            "app-share-copy",
+                            match form.copied {
+                                true => gpui_component::IconName::Check,
+                                false => gpui_component::IconName::Copy,
+                            },
+                            match form.copied {
+                                true => "Copied",
+                                false => "Copy link",
+                            },
+                            true,
+                            cx.listener(move |this, _, _, cx| {
+                                this.copy_share_link(copy.clone(), cx)
+                            }),
+                        ))
+                        .child(crate::ui::kit::icon_button_tip(
+                            "app-share-open",
+                            gpui_component::IconName::ExternalLink,
+                            "Open in browser",
+                            true,
+                            cx.listener(move |this, _, _, cx| {
+                                this.open_share_link(open.clone(), cx)
+                            }),
+                        )),
+                );
+                if let Some(at) = share.expires_at {
+                    let at = at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M");
+                    body = body.child(line(format!("Expires {at}"), theme::text_muted()));
+                }
+            }
+            None => {
+                let progress = app.shares.progress_of(share.id);
+                let phase = match progress.map(|p| p.phase).unwrap_or(share.phase) {
+                    SharePhase::Compressing => "Compressing\u{2026}",
+                    _ => "Sending\u{2026}",
+                };
+                let fraction = progress
+                    .filter(|p| p.total_bytes > 0)
+                    .map_or(0.0, |p| p.done_bytes as f32 / p.total_bytes as f32);
+                body = body
+                    .child(line(phase.to_string(), theme::text_muted()))
+                    .child(crate::ui::kit::meter(fraction, theme::accent()));
+            }
+        }
+        if let Some(reason) = failed {
+            body = body.child(line(reason, theme::danger()));
+        }
+        let ready = share.url.is_some() && share.phase == SharePhase::Ready;
+        let deleting = form.deleting;
+        if deleting {
+            body = body.child(line("Deleting\u{2026}".to_string(), theme::text_faint()));
+        }
+        if form.confirm_delete {
+            if !deleting {
+                body = body.child(line(
+                    match ready {
+                        true => "Delete this share? The link stops working.".to_string(),
+                        false => "Cancel the upload?".to_string(),
+                    },
+                    theme::text(),
+                ));
+            }
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    ghost_button(
+                        "app-share-delete-back",
+                        None,
+                        "Back",
+                        cx.listener(|this, _, _, cx| this.cancel_share_delete(cx)),
+                    )
+                    .when(deleting, |this| this.opacity(0.5)),
+                )
+                .child(
+                    primary_button(
+                        "app-share-delete-yes",
+                        None,
+                        match ready {
+                            true => "Delete",
+                            false => "Cancel upload",
+                        },
+                        cx.listener(|this, _, _, cx| this.confirm_share_delete(cx)),
+                    )
+                    .when(deleting, |this| this.opacity(0.5)),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(ghost_button(
+                    "app-share-delete",
+                    None,
+                    match ready {
+                        true => "Delete",
+                        false => "Cancel upload",
+                    },
+                    cx.listener(|this, _, _, cx| this.ask_share_delete(cx)),
+                ))
+                .child(primary_button(
+                    "app-share-close",
+                    None,
+                    "Close",
+                    cx.listener(|this, _, _, cx| this.close_share_dialog(cx)),
+                ))
+                .into_any_element()
+        }
+    } else {
+        let summary = app.shares.summary_of(form.project, rel_path);
+        let too_big = summary.is_some_and(|summary| summary.bytes > MAX_BYTES);
+        body = body.child(match &summary {
+            Some(summary) => line(describe_summary(name, summary), theme::text_muted()),
+            None => line("Counting\u{2026}".to_string(), theme::text_faint()),
+        });
+        if summary.is_some_and(|summary| summary.is_dir) {
+            body = body.child(
+                div()
+                    .text_size(theme::font(theme::Family::Chrome, theme::Role::Meta))
+                    .text_color(theme::text_faint())
+                    .child(".git is not included"),
+            );
+        }
+        if rel_path.is_empty() {
+            body = body.child(line(
+                "This shares the whole project.".to_string(),
+                theme::warning(),
+            ));
+        }
+        if too_big {
+            body = body.child(line(
+                format!(
+                    "Too large: the limit is {}",
+                    format_size(MAX_BYTES)
+                ),
+                theme::danger(),
+            ));
+        }
+        let downloads = DOWNLOADS
+            .iter()
+            .map(|&n| {
+                choice_pill(
+                    gpui::ElementId::Name(format!("app-share-downloads-{n}").into()),
+                    n.to_string(),
+                    form.downloads == n,
+                    cx.listener(move |this, _, _, cx| this.set_share_downloads(n, cx)),
+                )
+                .into_any_element()
+            })
+            .collect();
+        let expiry = EXPIRY_SECS
+            .iter()
+            .map(|&secs| {
+                choice_pill(
+                    gpui::ElementId::Name(format!("app-share-expiry-{secs}").into()),
+                    expiry_label(secs),
+                    form.expiry_secs == secs,
+                    cx.listener(move |this, _, _, cx| this.set_share_expiry(secs, cx)),
+                )
+                .into_any_element()
+            })
+            .collect();
+        let forced = ShareForm::zip_forced(summary.as_ref());
+        body = body
+            .child(share_choices("Downloads", downloads))
+            .child(share_choices("Expires after", expiry))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .when(forced, |this| this.opacity(0.5))
+                    .child(check_box(
+                        "app-share-zip",
+                        form.zip || forced,
+                        cx.listener(move |this, _, _, cx| {
+                            if !forced {
+                                this.toggle_share_zip(cx)
+                            }
+                        }),
+                    ))
+                    .child(line("Zip before upload".to_string(), theme::text_muted())),
+            );
+        if let Some(reason) = failed {
+            body = body.child(line(reason, theme::danger()));
+        }
+        let blocked = summary.is_none() || too_big || form.submitted;
+        let why = match (&summary, too_big, form.submitted) {
+            (_, _, true) => Some("Sending\u{2026}"),
+            (None, _, _) => Some("Counting\u{2026}"),
+            (_, true, _) => Some("Too large"),
+            _ => None,
+        };
+        if let Some(why) = why {
+            body = body.child(
+                div()
+                    .text_size(theme::font(theme::Family::Chrome, theme::Role::Meta))
+                    .text_color(theme::text_faint())
+                    .child(why),
+            );
+        }
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(ghost_button(
+                "app-share-cancel",
+                None,
+                "Cancel",
+                cx.listener(|this, _, _, cx| this.close_share_dialog(cx)),
+            ))
+            .child(
+                primary_button(
+                    "app-share-go",
+                    None,
+                    "Share",
+                    cx.listener(|this, _, _, cx| this.submit_share(cx)),
+                )
+                .when(blocked, |this| this.opacity(0.5)),
+            )
+            .into_any_element()
+    };
+    modal(
+        "app-share",
+        theme::accent(),
+        "Share via wormhole",
+        body.into_any_element(),
+        footer,
+        crate::ui::handler(&view, |this, _, cx| this.close_share_dialog(cx)),
+        window,
+    )
 }
 
 fn leaf_of(path: &str) -> &str {

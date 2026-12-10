@@ -637,6 +637,12 @@ impl AppState {
         let Some(message) = self.receive_browser(message, cx) else {
             return;
         };
+        let Some(message) = self.receive_publish(message, cx) else {
+            return;
+        };
+        let Some(message) = self.receive_share(message, cx) else {
+            return;
+        };
         let Some(message) = self.receive_web_assets(message, cx) else {
             return;
         };

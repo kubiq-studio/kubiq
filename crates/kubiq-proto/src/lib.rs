@@ -25,6 +25,10 @@
 //!   `crates/kubiq-host`
 //! - `ids`: the contract's identifiers, one newtype per kind
 //! - `projects`: the project record, its snapshot, and what the project family carries
+//! - `publish`: a project folder served over HTTP by the host — the live publish record and its
+//!   defaults
+//! - `share`: a project file or folder shared through a Send server — the live share record, the
+//!   allowed options and the size limit
 //! - `settings`: which half owns a settings blob, and the host's own record
 //! - `ssh`: the system `ssh`/`scp` argv an SSH profile stands for — shared because the interface
 //!   dials a drone with it and the host tunnels a database through it; it builds, never spawns
@@ -84,12 +88,14 @@ pub mod notifications;
 pub mod plan;
 pub mod policy;
 pub mod projects;
+pub mod publish;
 pub mod quota;
 pub mod remote_tools;
 pub mod repos;
 pub mod runbook;
 pub mod search;
 pub mod settings;
+pub mod share;
 pub mod ssh;
 pub mod stats;
 pub mod tasksrc;

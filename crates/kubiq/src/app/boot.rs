@@ -1979,6 +1979,8 @@ impl AppState {
             web_panels: crate::state::web_panel::WebPanels::default(),
             help: crate::state::help::Help::default(),
             notifications: NotificationsState::default(),
+            publishes: super::publish::PublishState::default(),
+            shares: super::share::ShareState::default(),
             file_picker: None,
             host_browse: None,
             navigator: None,
@@ -2202,6 +2204,10 @@ impl AppState {
 
         // Nothing about a project is known until the host says so: the interface reads no disk.
         this.bus.send(Message::ListProjects);
+        // The explorer marks the published folders from this answer.
+        this.bus.send(Message::ListPublishes);
+        // And the shared paths from this one.
+        this.bus.send(Message::ListShares);
         this.bus.send(Message::GetPreferences {
             scope: Scope::Interface,
         });

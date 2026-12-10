@@ -430,3 +430,17 @@ ulid_id! {
     /// [`SearchId`]'s discipline: an answer for a run nobody holds is dropped.
     NotebookRunId
 }
+
+ulid_id! {
+    /// One live HTTP publish: a project folder served by a static file server on the host. Minted
+    /// **host-side** when the server binds, and forgotten when it stops. Publishes are runtime
+    /// state, so this id never reaches a file.
+    PublishId
+}
+
+ulid_id! {
+    /// One share of a project file or folder through a Send server (`crate::share`). Minted
+    /// **host-side** when the share starts, and forgotten when it is deleted, fails or expires.
+    /// Shares are runtime state, so this id never reaches a file.
+    ShareId
+}

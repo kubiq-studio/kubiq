@@ -904,6 +904,12 @@ pub struct AppState {
     /// it. On the window rather than inside a project for the same reason the two above are — a
     /// notification names its origin, and that origin is as often the host as a project.
     pub notifications: NotificationsState,
+    /// The host's live HTTP publishes, as its publish family last said them. On the window rather
+    /// than inside a project, because the settings section lists every project's.
+    pub publishes: publish::PublishState,
+    /// The host's live shares through a Send server, as its share family last said them. On the
+    /// window for the publishes' reason.
+    pub shares: share::ShareState,
     /// What the log console is showing. The records themselves belong to the process-wide sink.
     pub logs: LogState,
     /// The suggestion this window is waiting on, if any. One at a time, and the only thing that
@@ -1597,11 +1603,13 @@ mod picker;
 mod plan;
 mod policy;
 mod projects;
+pub mod publish;
 mod remote_connect;
 mod remote_hosts;
 mod remote_tools;
 mod runbook;
 mod settings;
+pub mod share;
 mod shell;
 mod sink;
 mod size;

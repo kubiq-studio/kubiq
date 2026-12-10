@@ -334,6 +334,8 @@ pub enum RowAction {
     Forget,
     /// Copy what the row shows (a connect string).
     Copy,
+    /// Open what the row names (a published URL).
+    Open,
 }
 
 impl RowAction {
@@ -357,6 +359,7 @@ impl RowAction {
             RowAction::Check => IconName::CircleCheck.into(),
             RowAction::Forget => IconName::Ban.into(),
             RowAction::Copy => IconName::Copy.into(),
+            RowAction::Open => IconName::ExternalLink.into(),
         }
     }
 
@@ -381,6 +384,7 @@ impl RowAction {
             RowAction::Check => "Check",
             RowAction::Forget => "Forget secret",
             RowAction::Copy => "Copy",
+            RowAction::Open => "Open",
         }
     }
 }

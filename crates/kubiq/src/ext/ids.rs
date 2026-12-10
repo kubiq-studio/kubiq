@@ -58,6 +58,8 @@ pub const ASSIST: SlotId = SlotId::new("kubiq.settings.assist");
 pub const CONNECTORS: SlotId = SlotId::new("kubiq.settings.connectors");
 /// Remote: what used to be Hosts, SSH profiles and Drones, as three tabs (`ext::remote`).
 pub const REMOTE: SlotId = SlotId::new("kubiq.settings.remote");
+/// The live HTTP publishes, grouped by project.
+pub const PUBLISHES: SlotId = SlotId::new("kubiq.settings.publishes");
 pub const TOOLS: SlotId = SlotId::new("kubiq.settings.tools");
 /// Where a feedback report goes: the compiled default and the user's override of it.
 pub const FEEDBACK: SlotId = SlotId::new("kubiq.settings.feedback");

@@ -242,6 +242,13 @@ pub struct HostSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drone_list_url: Option<String>,
 
+    /// The Send server a share goes to, as a base URL (`https://host[:port]`). `None` is
+    /// [`crate::share::DEFAULT_SERVER`].
+    ///
+    /// **UI-mutated**, on [`Self::remote_hosts`]' footing: it rides `SetSettings` whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share_server: Option<String>,
+
     /// The harness and model the definitions a fresh install starts with run on — what the
     /// onboarding's **Default agent** step picks. `None` is the step's "not configured": it is
     /// offered while this is unset, and the host seeds with the first harness it finds.
@@ -1127,6 +1134,7 @@ impl Default for HostSettings {
             feedback_url: None,
             drone_modes: Vec::new(),
             drone_list_url: None,
+            share_server: None,
             default_agent: None,
         }
     }

@@ -145,6 +145,14 @@ zeroize = "1"
 # drops its CLI and its extras; only `encode` is used.
 toon-format = { version = "0.6", default-features = false }
 
+# Share via wormhole (`share/`, `D261`): a Send v3 client written here, on the TLS, HTTP and
+# crypto crates above. The upload is a WebSocket, so `tungstenite`, with `handshake` only: the
+# TLS stream under it is the connector family's rustls, so no native-tls, OpenSSL or schannel
+# enters the tree on any platform. The archive is `zip` with only the `flate2` deflate backend the
+# tree already compiles. Neither draws. Behind `share`.
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"], optional = true }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"], optional = true }
+
 # The usage meter's storage. A counter that survives a restart is a database, and this is the one
 # every machine already has. `bundled` compiles SQLite into the binary on purpose: the OS's own
 # libsqlite3 varies by platform and by decade, and which SQL is understood — `WITHOUT ROWID`, the
@@ -220,9 +228,20 @@ db = [
     "harness",
     "listener",
 ]
+# Share via wormhole: `share/`. It reaches the server through the connector family's TLS
+# (`connectors::tls`), which is why it names the `harness` + `listener` pair, `db`'s way. `ring`
+# is the Send protocol's HKDF and AES-GCM, and `base64` its URL-safe keys.
+share = [
+    "dep:tungstenite",
+    "dep:zip",
+    "dep:ring",
+    "dep:base64",
+    "harness",
+    "listener",
+]
 # Everything above, together — what the coordinator needs, and what `default` turns on. Not a
 # lean embedder's feature; it exists so `coordinator` has one name to gate on instead of five.
-full = ["git", "index", "harness", "listener", "desktop", "db"]
+full = ["git", "index", "harness", "listener", "desktop", "db", "share"]
 # The on-device assist backend. Off, `assist::select` answers with the stub backend, which reports
 # assistance unavailable — a complete build, and the only one possible on a machine without a
 # Swift toolchain and the macOS 26 SDK. Not a default here: `kubiq-app` turns it on, so switching it
@@ -268,6 +287,10 @@ required-features = ["harness"]
 [[test]]
 name = "mission"
 required-features = ["harness"]
+
+[[test]]
+name = "share"
+required-features = ["share"]
 
 [[test]]
 name = "diff"

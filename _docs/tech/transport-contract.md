@@ -3,11 +3,11 @@ id: tech-transport
 title: Transport contract
 kind: tech
 status: draft
-summary: The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, browser, remote-tool, connector, repository, MCP sign-in, task-source, assist, notification, web asset, drone-mode and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant.
+summary: The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, browser, publish, share, remote-tool, connector, repository, MCP sign-in, task-source, assist, notification, web asset, drone-mode and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant.
 read_when: you are adding, changing or removing a message, or wiring either half to the bus
-updated: 2026-12-08
-verified: 2026-12-07
-code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/nav.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/mcp/code_nav.rs, crates/kubiq-proto/src/workspace.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/mcp/workspaces.rs, crates/kubiq-host/src/drone_modes.rs, crates/kubiq-host/src/mcp/proxy.rs, crates/kubiq-host/src/mcp/relay.rs, crates/kubiq-host/src/mcp/auth.rs, crates/kubiq-host/src/mcp/sign_in.rs]
+updated: 2026-12-10
+verified: 2026-12-10
+code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/nav.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/mcp/code_nav.rs, crates/kubiq-proto/src/workspace.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-proto/src/publish.rs, crates/kubiq-host/src/publish.rs, crates/kubiq/src/app/publish.rs, crates/kubiq-proto/src/share.rs, crates/kubiq-host/src/share/mod.rs, crates/kubiq-host/src/share/send.rs, crates/kubiq-host/src/share/pack.rs, crates/kubiq/src/app/share.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/mcp/workspaces.rs, crates/kubiq-host/src/drone_modes.rs, crates/kubiq-host/src/mcp/proxy.rs, crates/kubiq-host/src/mcp/relay.rs, crates/kubiq-host/src/mcp/auth.rs, crates/kubiq-host/src/mcp/sign_in.rs]
 depends_on: [tech-architecture]
 review_cycle: monthly
 ---
@@ -1130,6 +1130,182 @@ command addressed to it. A navigation command replies once the navigation has *s
 as text beside it. The window gives up on a snapshot WebKit never delivers after 10s and replies
 with an error. `SetViewport` takes a width from `VIEWPORT_MIN` to `VIEWPORT_MAX` (200–4096), or
 `None` to fill the tab.
+
+## The publish family
+
+A project folder served over HTTP by a static file server on the host (`D260`). The host owns every
+server, one `tiny_http` server for each publish (`crates/kubiq-host/src/publish.rs`).
+The record and the defaults are in `crates/kubiq-proto/src/publish.rs`; the id is `PublishId`,
+minted host-side when the server binds. A publish is **runtime only**: nothing is written to disk,
+and a host that restarts has none. No variant carries a pane id, because a publish is a server.
+
+| Message | Direction | Payload | Responds with |
+|---|---|---|---|
+| `SuggestPublishPort` | UI → host | `project_id` | `PublishPortSuggested` to the asker |
+| `StartPublish` | UI → host | `project_id`, `rel_path`, `port`, `bind`, `spa_fallback?` | `PublishStarted` to every window, or `PublishFailed` to the asker |
+| `StopPublish` | UI → host | `project_id`, `publish_id?` | One `PublishStopped` to every window for each publish that stopped |
+| `ListPublishes` | UI → host | — | `Publishes` to the asker |
+| `PublishPortSuggested` | host → UI | `project_id`, `port?` | — |
+| `PublishStarted` | host → UI | `publish` | — |
+| `PublishFailed` | host → UI | `project_id`, `rel_path`, `reason` | — |
+| `PublishStopped` | host → UI | `project_id`, `publish_id` | — |
+| `Publishes` | host → UI | `publishes` | — |
+
+**`PublishInfo`** is `{ id, project_id, rel_path, bind, port, url, spa_fallback? }`. `rel_path` is
+project-relative like the file family's, empty for the root. `bind` is an IP literal, `127.0.0.1` by
+default (`DEFAULT_BIND`). `url` is what a browser opens; an unspecified bind (`0.0.0.0`, `::`) is
+written as the loopback address. `spa_fallback` is `None` when SPA mode is off, and the default file
+is `index.html` (`DEFAULT_SPA_FALLBACK`).
+
+**The host suggests the port**, because only the host knows which ports are free on its machine. The
+port starts at `PORT_BASE + FNV-1a(project id) % PORT_SPAN` (9000–9999), so one project gets the same
+port every time. When that port is taken, the next free one in the range is the answer, wrapping to
+9000. A port is free when a bind on `127.0.0.1` succeeds and nothing answers a connect on
+`127.0.0.1` or `[::1]` within 100 ms, and no publish of this host holds it. The probe never listens
+on a wildcard address, because that raises the desktop's firewall prompt. The suggestion runs on a
+thread of its own. `port: None` means the whole range is taken. `StartPublish` probes and then binds
+the port it is given and does not move it.
+
+**`StartPublish` is refused with `PublishFailed`.** The `reason` is a plain sentence:
+
+- port `0`
+- a `(project_id, rel_path)` that is already published
+- a folder whose path, or whose real path below the project, has a name the request rules refuse
+  (`.git`, a likely secret)
+- an SPA fallback with such a name, or with `..`
+- a folder that does not exist or cannot be canonicalised
+- a bind that is not an IP literal (`localhost` is read as `127.0.0.1`)
+- a project that runs on a remote host (`runs_on` set)
+- a taken port: "Port N is in use by another program.", followed by "Port M is free." when the
+  host finds one
+- a port under 1024 that needs administrator rights, a port the system reserved, and an address
+  this computer does not have
+
+**How a server runs.** It is a small server on `std::net` (`tiny_http` reads header lines without a
+bound and holds a thread for each idle connection). One accept thread polls a non-blocking listener
+every 25 ms and checks the stop flag. At most 32 connections are open at a time, each on a thread
+of its own; a connection past that gets a short 503 and is closed at once. Every socket has a 10 s
+read timeout and a 30 s write timeout. The request line and the headers are at most 16 KB and 64
+lines together; past that is a 431. A malformed request, a folded header line and two `Host` headers
+are a 400. One request is answered per connection, with `Connection: close`. An accept error is
+retried with a backoff; a listener that fails for 30 s without one success ends the publish, and
+the host sends `PublishStopped` to every window.
+
+**What a server answers.** The `Host` header is checked first, because the port is predictable and
+DNS rebinding would otherwise let a web page read the folder. A loopback bind accepts `127.0.0.1`,
+`localhost`, `[::1]` and its own literal (`127.0.0.2`). Any other bind accepts a literal IP only. The
+port must match. Anything else is a 403 that says "Use this computer's IP address, not its name."
+Then `GET` and `HEAD` only; anything else is a 405 with `Allow: GET, HEAD`. The request path is
+percent-decoded and resolved under the folder. These segments are a 403 on every platform:
+
+- `..`, a backslash, a colon, a NUL, and a trailing dot or space
+- a Windows device name (`CON`, `NUL`, `COM1`, … with any extension)
+- a name that starts with a dot, except `.well-known`, in any case: `.env`, `.git` and `.GIT` are
+  never served
+- a likely secret, in any case: `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.kdbx`, `id_rsa*`,
+  `id_ed25519*`, `id_ecdsa*`, `credentials*` and `secrets.*`. Ignore files are not read, so a
+  `dist/` they list stays servable.
+
+The joined path is canonicalised and must stay inside the canonical folder, and every component
+below the folder passes the same rules, so a symlink that leads out or to `.git` is a 403 too. After
+the open, the handle is checked to be that file: on Linux through `/proc/self/fd`, elsewhere by
+canonicalising again, and on Unix by comparing device and inode. Only a regular file is served. A
+folder named without its trailing slash is a 301 to the same path with one, rebuilt from the checked
+segments, query kept. A folder serves its `index.html`; there is no listing. In SPA mode, a path that
+is not found and whose last segment has no extension serves the fallback file, and a missing
+`app.js` stays a 404. A `/favicon.ico` the folder does not have serves Kubiq's own icon
+(`assets/AppIcon.ico`). Every answer carries `Cache-Control: no-cache`,
+`X-Content-Type-Options: nosniff` and `Cross-Origin-Resource-Policy: same-site`, and a refusal
+carries a one-line plain text body.
+
+**A publish stops with its project.** `StopPublish` with no `publish_id` stops every publish whose
+`project_id` is exactly the one named, and a sibling workspace or the parent project keeps its own;
+the window sends it as it closes that root. A publish also stops when the window that started it
+detaches (`AdoptProject` moves the publishes with the project), when its project is forgotten (its
+workspaces' publishes too), and when the host ends. Stopping never delays anything: the host
+removes the entries, sets each server's stop flag and sends `PublishStopped` at once. The accept
+thread sees the flag within 25 ms and drops the listener, which frees the port. A connection still
+open ends at its own timeout.
+
+## The share family
+
+A project file or folder uploaded, end-to-end encrypted, to a Send server (`D261`). The host owns
+every share (`crates/kubiq-host/src/share/`). The record, the allowed options and the size limit are
+in `crates/kubiq-proto/src/share.rs`. The id is `ShareId`, minted host-side when the share starts. A
+share is **runtime only**: nothing is written to disk, and a host that restarts has none. No variant
+carries a pane id. The owner token that deletes the remote copy never crosses the bus.
+
+| Message | Direction | Payload | Responds with |
+|---|---|---|---|
+| `ShareSummary` | UI → host | `project_id`, `rel_path` | `ShareSummarized`, or `ShareFailed` with no `share_id`, to the asker |
+| `StartShare` | UI → host | `project_id`, `rel_path`, `downloads`, `expiry_secs`, `zip` | `ShareStarted` to every window, then `ShareProgress` and `ShareReady` or `ShareFailed`. A refusal is `ShareFailed` with no `share_id`, to the asker |
+| `DeleteShare` | UI → host | `project_id`, `share_id?` | One `ShareDeleted` to every window for each share deleted |
+| `ListShares` | UI → host | — | `Shares` to the asker |
+| `ShareSummarized` | host → UI | `project_id`, `rel_path`, `files`, `folders`, `bytes`, `is_dir` | — |
+| `ShareStarted` | host → UI | `share` | — |
+| `ShareProgress` | host → UI | `project_id`, `share_id`, `phase`, `done_bytes`, `total_bytes` | — |
+| `ShareReady` | host → UI | `share` | — |
+| `ShareFailed` | host → UI | `project_id`, `rel_path`, `share_id?`, `reason` | — |
+| `ShareDeleted` | host → UI | `project_id`, `share_id` | — |
+| `Shares` | host → UI | `shares` | — |
+
+**`ShareInfo`** is `{ id, project_id, rel_path, url?, phase, downloads, expiry_secs, zip,
+expires_at? }`. `url` is the link to give out, with the decryption key in its fragment, and is
+`None` until the upload is complete. `expires_at` is when the server deletes the share, and is also
+`None` until then. `zip` is always `true` for a folder. **`SharePhase`** is `Compressing`, `Sending`
+or `Ready`. The link is built by the host from the server's base URL and the share id, as
+`<base>/download/<id>/#<key>`, and the id must be letters and digits only. **The key never reaches
+a log or the tape:** `ShareInfo`'s `Debug` and the bus tape write the link as `…/#***`
+(`share::without_key`), in `ShareStarted`, `ShareReady` and `Shares` alike. The window receives
+the whole link.
+
+**The options are fixed lists.** `downloads` is one of `DOWNLOADS` (1, 5, 10, 20) and
+`expiry_secs` one of `EXPIRY_SECS` (5m, 15m, 30m, 1h, 6h, 24h); `check_options` says which value is
+not. The default server, `DEFAULT_SERVER` (`https://send.vis.ee`), accepts at most 20 downloads and
+72 hours. `HostSettings.share_server: Option<String>` (skipped when `None`) names another server,
+`https` only, or `http` for a loopback host. It rides `SetSettings` whole.
+
+**`StartShare` is refused with `ShareFailed`** for an option off the lists; for a server URL that is
+not `https` (or loopback `http`); for a path with `..`, a `:`, a Windows device name (`CON`,
+`NUL`, `COM1`, … with any extension) or a segment that ends in a dot or a space; for a path that
+does not exist; for a path that leads out of the project (the root and the path are canonicalised,
+so a symbolic link on the way or at the end is caught); for anything but a regular file or a folder
+(a FIFO, a socket, a device); for a file over `MAX_BYTES` (`100M`); for a path of the project that
+has a live share; when `MAX_RUNNING` (4) shares are packing or uploading; and for a project that
+runs on a remote host. `ShareSummary` is refused for the same path and project reasons. A reason is
+plain English: it names the path as the window sent it, with no quotes and no OS error code, and
+writes sizes as the share dialog does (`123b`, `123kb`, `3.4M`, `share::format_size`).
+
+**What a share does.** `ShareStarted` goes out before the share's thread starts, so no window hears
+of its progress or its failure first. The thread packs, encrypts and uploads. A folder is always
+zipped; a file is zipped only when `zip` is set. The archive is a new file in the platform's temp
+folder, readable by its owner only on Unix, and deleted when the share ends; a starting host deletes
+the `kubiq-share-*.zip` files older than an hour that an earlier host left. A zip entry name always
+uses `/`; a name with a `\`, a `:` or a control character, and a name that another entry has
+(two names can read the same once made valid text), are skipped. Below a shared folder, symbolic links, special files and `.git` are skipped,
+and a folder or file that cannot be read is skipped without failing the share. The payload is
+checked against `MAX_BYTES` before anything is packed, while packing (each file is read only up to
+the length the walk saw), and on the archive before anything is sent. The upload has a deadline for
+each answer from the server, accepts no server message over 64 KiB, and stops within a quarter of a
+second of a delete, while connecting too. `ShareProgress` comes at most about ten times a second,
+and always at the end of a phase. A failure after `ShareStarted` is a `ShareFailed` that names the
+share, and the share is gone.
+
+**A summary counts below the path.** A file counts itself (`files: 1`). A folder counts its files
+and its subfolders, not itself and not `.git`. Counting stops once `bytes` passes `MAX_BYTES`, so
+the counts of a payload that is too large are lower bounds, and `ShareSummarized` does not say so:
+a window shows "more than" for a size past the limit.
+
+**A share is deleted with its project.** `DeleteShare` deletes only shares of the `project_id` it
+names: with a `share_id`, that one share; with none, every share whose `project_id` is exactly the
+one named, which the window sends as it closes that root. A share is also
+deleted when the window that started it detaches (`AdoptProject` moves the shares with the project),
+when its project is forgotten (its workspaces' shares too), and when the host ends. A delete cancels
+an upload that is still running, and the server discards a connection that closes before the end.
+A complete share is deleted on the server by a thread of its own, so the coordinator never waits.
+The delete follows no redirect, so the owner token goes to the share server and nowhere else.
+At the end of the host, the coordinator waits at most 3 seconds for those deletes. **Past its
+expiry** a share is forgotten, and the host sends `ShareDeleted`.
 
 ## The remote-tool family
 

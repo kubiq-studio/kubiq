@@ -619,7 +619,7 @@ impl AppState {
     }
 
     /// A followed web link: opened where a remembered answer says, or asked about.
-    fn open_web_link(&mut self, url: String, cx: &mut Context<Self>) {
+    pub(crate) fn open_web_link(&mut self, url: String, cx: &mut Context<Self>) {
         let remembered = self
             .workbench
             .url_choice

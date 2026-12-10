@@ -640,6 +640,12 @@ pub enum FileDialog {
     /// A followed web link, asking which browser opens it. `remember` is the dialog's own tick
     /// box: the answer given with it ticked is kept in `WorkbenchState::url_choice`.
     OpenUrl { url: String, remember: bool },
+    /// The HTTP publish dialog for the folder `rel_path`. Its fields live in
+    /// `AppState::publishes.form`.
+    Publish { rel_path: String },
+    /// The share-via-wormhole dialog for the path `rel_path`. Its choices live in
+    /// `AppState::shares.form`.
+    Share { rel_path: String },
     /// An untitled buffer asking where to be saved. `key` is its tab key.
     SaveAs { key: String },
     /// The image Text tool's click, waiting on its string. `key` is its tab key; the point

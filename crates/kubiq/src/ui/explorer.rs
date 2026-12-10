@@ -264,6 +264,14 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
     // filter leaving nothing *under* it looks like.
     let filtered_out =
         !app.workbench.file_filter.trim().is_empty() && drawn.iter().all(|row| row.path.is_empty());
+    // The folders of this project the host serves over HTTP: they wear a globe.
+    let project = app.project(cx);
+    let published = |rel: &str| {
+        project.and_then(|project| app.publishes.of_folder(project, rel).cloned())
+    };
+    let shared = |rel: &str| {
+        project.is_some_and(|project| app.shares.of_path(project, rel).is_some())
+    };
     let rows: Vec<AnyElement> = drawn
         .iter()
         .map(|row| {
@@ -272,7 +280,17 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
             // densest of them, which is what `Role::Dense` names.
             let font = f32::from(theme::font(theme::Family::Content, theme::Role::Dense));
             let lit = drop_onto.as_deref() == Some(row.path.as_str());
-            line(row, tree, selected.as_deref(), font, lit, on_tree, cx)
+            line(
+                row,
+                tree,
+                selected.as_deref(),
+                font,
+                lit,
+                on_tree,
+                published(&row.path).filter(|_| row.is_dir),
+                shared(&row.path),
+                cx,
+            )
         })
         .collect();
 
@@ -447,7 +465,13 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
                 if entry.is_separator() {
                     return ContextItem::separator();
                 }
-                let item = ContextItem::new(entry.label());
+                let mut item = ContextItem::new(entry.label());
+                if entry.action == crate::state::ExplorerAction::OpenPublished
+                    && let (Some(project), Some(rel)) = (app.project(cx), menu.path.as_deref())
+                    && let Some(publish) = app.publishes.of_folder(project, rel)
+                {
+                    item = item.tooltip(crate::app::publish::publish_tip(publish));
+                }
                 match entry.enabled {
                     true => item,
                     false => item.disabled(),
@@ -477,6 +501,8 @@ fn line(
     font_size: f32,
     lit: bool,
     focused: bool,
+    published: Option<kubiq_proto::publish::PublishInfo>,
+    shared: bool,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let path = row.path.clone();
@@ -599,6 +625,46 @@ fn line(
         line = line.child(mark.tooltip(move |window, cx| {
             gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
         }));
+    }
+
+    if shared {
+        line = line.child(
+            div()
+                .id(eid("explorer-shared", &row.path))
+                .flex()
+                .flex_none()
+                .items_center()
+                .child(
+                    Icon::new(IconName::ArrowUp)
+                        .with_size(Size::XSmall)
+                        .text_color(theme::accent()),
+                )
+                .tooltip(|window, cx| {
+                    gpui_component::tooltip::Tooltip::new("Shared via wormhole")
+                        .build(window, cx)
+                }),
+        );
+    }
+
+    if let Some(publish) = published {
+        line = line.child(
+            div()
+                .id(eid("explorer-published", &row.path))
+                .flex()
+                .flex_none()
+                .items_center()
+                .child(
+                    Icon::new(IconName::Globe)
+                        .with_size(Size::XSmall)
+                        .text_color(theme::accent()),
+                )
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(crate::app::publish::publish_tip(
+                        &publish,
+                    ))
+                    .build(window, cx)
+                }),
+        );
     }
 
     if row.loading && row.expanded {

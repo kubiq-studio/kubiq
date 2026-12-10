@@ -39,7 +39,7 @@ use crate::db::{
 use crate::help::HelpCatalog;
 use crate::ids::{
     AiProviderId, AnnotationId, AskId, BlockId, BrowserReqId, CloneId, CommentId, ConnectId, ConnectionId, DbConnId,
-    DbExportId, DbProbeId, DbQueryId, DbSessionId, KbSourceId, McpSignInId, NavId, NotificationId, OauthAppId, PaneId, ProjectId, RepoQueryId, SearchId, SessionId, SpawnId,
+    DbExportId, DbProbeId, DbQueryId, DbSessionId, KbSourceId, McpSignInId, NavId, NotificationId, OauthAppId, PaneId, ProjectId, PublishId, RepoQueryId, SearchId, SessionId, ShareId, SpawnId,
     RemoteCallId, SshProfileId, StepId, SuggestId, TaskId, TaskSrcQueryId, ToolId,
 };
 use crate::kb::{KbSource, KbSourceState, KbSourceStatus};
@@ -60,6 +60,8 @@ use crate::projects::{
     DroneChange, DroneOrigin, IndexChange, LanePref, MissionTermChange, ProjectSnapshot, Scope,
     StorageMode, TrustItem, UntrustedItem,
 };
+use crate::publish::PublishInfo;
+use crate::share::{ShareInfo, SharePhase};
 use crate::quota::{QuotaSnapshot, QuotaSource};
 use crate::remote_tools::{RemoteOp, RemoteOutput};
 use crate::repos::{CloneError, CloneRequest, CloneStage, RemoteRepo, RepoSource};
@@ -2391,6 +2393,147 @@ pub enum Message {
         cmd: BrowserCmd,
     },
 
+    // ── Publish family: UI → host ───────────────────────────────────
+    // A project folder served over HTTP by a static file server on the host. Project-scoped like
+    // the browser family: every variant that names one publish carries `project_id` and none a
+    // pane, because a publish is a server, not a pseudo-terminal. Runtime only: nothing is written.
+    /// Suggest a free port for a new publish in this project. Answered with
+    /// [`Message::PublishPortSuggested`] to the asker. The host derives a port in
+    /// [`crate::publish::PORT_BASE`]'s range from the project id and takes the next free one,
+    /// because only the host can say which ports are free on its machine.
+    SuggestPublishPort {
+        project_id: ProjectId,
+    },
+    /// Serve `rel_path` (a project-relative folder, empty for the root) on `bind`:`port`.
+    /// `spa_fallback` turns SPA mode on. Answered with [`Message::PublishStarted`] to every window,
+    /// or [`Message::PublishFailed`] to the asker.
+    StartPublish {
+        project_id: ProjectId,
+        rel_path: String,
+        port: u16,
+        bind: String,
+        spa_fallback: Option<String>,
+    },
+    /// Stop one publish, or every publish of the project when `publish_id` is `None` — what a
+    /// window sends when it closes the project. Answered with one [`Message::PublishStopped`] to
+    /// every window for each publish that stopped. An unknown id is ignored.
+    StopPublish {
+        project_id: ProjectId,
+        publish_id: Option<PublishId>,
+    },
+    /// Send every live publish on this host, as [`Message::Publishes`] to the asker.
+    ListPublishes,
+
+    // ── Publish family: host → UI ───────────────────────────────────
+    /// The answer to [`Message::SuggestPublishPort`]. `None` when no port in the range is free.
+    PublishPortSuggested {
+        project_id: ProjectId,
+        port: Option<u16>,
+    },
+    /// A publish is serving. To every window.
+    PublishStarted {
+        publish: PublishInfo,
+    },
+    /// A [`Message::StartPublish`] that did not start: a bad folder, a bad bind address, or a
+    /// port that is taken. To the asker.
+    PublishFailed {
+        project_id: ProjectId,
+        rel_path: String,
+        reason: String,
+    },
+    /// A publish stopped. To every window.
+    PublishStopped {
+        project_id: ProjectId,
+        publish_id: PublishId,
+    },
+    /// Every live publish on this host, in start order. To the asker of
+    /// [`Message::ListPublishes`].
+    Publishes {
+        publishes: Vec<PublishInfo>,
+    },
+
+    // ── Share family: UI → host ─────────────────────────────────────
+    // A project file or folder uploaded, end-to-end encrypted, to a Send server (`crate::share`).
+    // Project-scoped like the publish family, and runtime only: nothing is written, and the owner
+    // token that deletes the remote copy never leaves the host.
+    /// Count what sharing `rel_path` would send. Answered with [`Message::ShareSummarized`], or
+    /// [`Message::ShareFailed`] with no `share_id`, to the asker.
+    ShareSummary {
+        project_id: ProjectId,
+        rel_path: String,
+    },
+    /// Share `rel_path`, a project-relative file or folder. `downloads` must be one of
+    /// [`crate::share::DOWNLOADS`] and `expiry_secs` one of [`crate::share::EXPIRY_SECS`]. A
+    /// folder is always zipped, whatever `zip` says. Answered with [`Message::ShareStarted`] to
+    /// every window, then [`Message::ShareProgress`] and [`Message::ShareReady`] or
+    /// [`Message::ShareFailed`]. A refusal before the start is a [`Message::ShareFailed`] with no
+    /// `share_id`, to the asker.
+    StartShare {
+        project_id: ProjectId,
+        rel_path: String,
+        downloads: u32,
+        expiry_secs: u32,
+        zip: bool,
+    },
+    /// Delete one share, or every share of the project when `share_id` is `None` — what a window
+    /// sends when it closes the project. An upload still running is cancelled, and a remote copy
+    /// is deleted on the server. Answered with one [`Message::ShareDeleted`] to every window for
+    /// each share. An unknown id is ignored.
+    DeleteShare {
+        project_id: ProjectId,
+        share_id: Option<ShareId>,
+    },
+    /// Send every live share on this host, as [`Message::Shares`] to the asker.
+    ListShares,
+
+    // ── Share family: host → UI ─────────────────────────────────────
+    /// The answer to [`Message::ShareSummary`]. `files` and `folders` count what is below
+    /// `rel_path` (a file counts itself, a folder does not). Counting stops once `bytes` passes
+    /// [`crate::share::MAX_BYTES`], so the counts of a payload that is too large are lower bounds.
+    ShareSummarized {
+        project_id: ProjectId,
+        rel_path: String,
+        files: u64,
+        folders: u64,
+        bytes: u64,
+        is_dir: bool,
+    },
+    /// A share started. To every window.
+    ShareStarted {
+        share: ShareInfo,
+    },
+    /// A share moved forward, at most about ten times a second. `done_bytes` of `total_bytes`
+    /// are packed (`Compressing`) or encrypted and sent (`Sending`). To every window.
+    ShareProgress {
+        project_id: ProjectId,
+        share_id: ShareId,
+        phase: SharePhase,
+        done_bytes: u64,
+        total_bytes: u64,
+    },
+    /// The upload is complete: `share.url` is the link. To every window.
+    ShareReady {
+        share: ShareInfo,
+    },
+    /// A share did not start or did not complete. `share_id` is `None` for a refusal before the
+    /// start (to the asker) and names the share otherwise (to every window, and the share is
+    /// gone).
+    ShareFailed {
+        project_id: ProjectId,
+        rel_path: String,
+        share_id: Option<ShareId>,
+        reason: String,
+    },
+    /// A share is gone: deleted, or past its expiry. To every window.
+    ShareDeleted {
+        project_id: ProjectId,
+        share_id: ShareId,
+    },
+    /// Every live share on this host, in start order. To the asker of [`Message::ListShares`].
+    Shares {
+        shares: Vec<ShareInfo>,
+    },
+
     // ── Database family: UI → host ──────────────────────────────────
     // A project's saved connections and what is behind them. Every variant carries `project_id` —
     // the knowledge-base family's discipline — and none carries a pane: the objects are named by
@@ -4297,6 +4440,19 @@ impl Message {
             | Message::BrowserReply { project_id, .. }
             | Message::BrowserHistory { project_id, .. }
             | Message::BrowserCommand { project_id, .. }
+            | Message::SuggestPublishPort { project_id }
+            | Message::StartPublish { project_id, .. }
+            | Message::StopPublish { project_id, .. }
+            | Message::PublishPortSuggested { project_id, .. }
+            | Message::PublishFailed { project_id, .. }
+            | Message::PublishStopped { project_id, .. }
+            | Message::ShareSummary { project_id, .. }
+            | Message::StartShare { project_id, .. }
+            | Message::DeleteShare { project_id, .. }
+            | Message::ShareSummarized { project_id, .. }
+            | Message::ShareProgress { project_id, .. }
+            | Message::ShareFailed { project_id, .. }
+            | Message::ShareDeleted { project_id, .. }
             | Message::RemoteToolCall { project_id, .. }
             | Message::RemoteToolResult { project_id, .. }
             | Message::DbConnections { project_id, .. }
@@ -4443,6 +4599,10 @@ impl Message {
             } => Some(*project_id),
             // A board's envelope is about whatever project the message inside it is.
             Message::OnBoard { message, .. } => message.project_id(),
+            Message::PublishStarted { publish } => Some(publish.project_id),
+            Message::ShareStarted { share } | Message::ShareReady { share } => {
+                Some(share.project_id)
+            }
             // The catalog family names a layer, not a project: `None` is the application's own.
             Message::ListCatalog { scope }
             | Message::AddSkill { scope, .. }

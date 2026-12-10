@@ -257,6 +257,17 @@ impl AppState {
             });
             open.search.reset();
         }
+        // Publishes belong to the project, not to a window: closing it here stops its publishes
+        // (the host stops exactly this project's).
+        self.bus.send(Message::StopPublish {
+            project_id: project,
+            publish_id: None,
+        });
+        // Its shares are deleted the same way, on the server too.
+        self.bus.send(Message::DeleteShare {
+            project_id: project,
+            share_id: None,
+        });
         let id = self.window_id;
         // Read before the close, while the registry still answers for this project: `close` only
         // drops it from this window's slot, but the snapshot is the same one either side of that.

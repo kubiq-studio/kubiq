@@ -336,6 +336,16 @@ pub enum ExplorerAction {
     ExcludeFromSearch,
     /// A folder already in the project's `search_excludes`: offer to remove it.
     AddToSearch,
+    /// A file or folder that is not shared: raise the share dialog.
+    ShareWormhole,
+    /// A file or folder that is shared: reopen the share dialog in its live state.
+    Sharing,
+    /// A folder that is not published: raise the publish dialog.
+    HttpPublish,
+    /// A published folder: open its URL, through the browser question.
+    OpenPublished,
+    /// A published folder: stop its publish.
+    StopPublish,
     /// The line between two groups. It is an action so that it occupies a slot in the list the
     /// pick indexes into: a separator drawn but not counted would shift every row below it.
     Separator,
@@ -385,6 +395,11 @@ impl ExplorerAction {
             ExplorerAction::CollapseAll => "Collapse all",
             ExplorerAction::ExcludeFromSearch => "Exclude from search",
             ExplorerAction::AddToSearch => "Add to search",
+            ExplorerAction::ShareWormhole => "Share via wormhole\u{2026}",
+            ExplorerAction::Sharing => "Sharing\u{2026}",
+            ExplorerAction::HttpPublish => "HTTP publish\u{2026}",
+            ExplorerAction::OpenPublished => "Open in browser",
+            ExplorerAction::StopPublish => "Stop publish",
             ExplorerAction::Separator => "",
         }
     }
@@ -447,6 +462,14 @@ pub struct ExplorerMenu {
     /// opened. Held here for the same reason `can_paste` is: `entries()` stays a pure function of
     /// the remembered menu, and the project's excludes are AppState's, not this tree's, to know.
     pub is_excluded: bool,
+    /// Whether the clicked folder is published, as of when the menu opened. Held for the same
+    /// reason as `is_excluded`: the publishes are AppState's to know.
+    pub published: bool,
+    /// Whether the clicked path is shared, as of when the menu opened.
+    pub shared: bool,
+    /// Whether the project runs on a remote host. Share and publish are offered for a local
+    /// project only.
+    pub remote: bool,
     /// Whether "Open with ▸" was picked: the menu then lists the viewers that can draw the row
     /// instead of its gestures — a second stage of the same menu, at the same spot, rather than a
     /// cascade.
@@ -475,13 +498,56 @@ impl ExplorerMenu {
                 })
                 .collect();
         }
-        menu_entries(
+        let mut items = menu_entries(
             self.path.as_deref(),
             self.is_dir,
             self.readable,
             self.can_paste,
             self.is_excluded,
-        )
+        );
+        // The share row ends the path group, on a file as well as a folder.
+        if !self.remote
+            && self.path.is_some()
+            && self.readable
+            && let Some(at) = items
+                .iter()
+                .position(|item| item.action == ExplorerAction::OpenInWeb)
+        {
+            let action = match self.shared {
+                true => ExplorerAction::Sharing,
+                false => ExplorerAction::ShareWormhole,
+            };
+            items.insert(
+                at + 1,
+                ExplorerEntry {
+                    action,
+                    enabled: true,
+                },
+            );
+        }
+        // The publish rows follow Refresh, in its group: a folder only.
+        if !self.remote
+            && self.path.is_some()
+            && self.is_dir
+            && self.readable
+            && let Some(at) = items
+                .iter()
+                .position(|item| item.action == ExplorerAction::Refresh)
+        {
+            let actions: &[ExplorerAction] = match self.published {
+                true => &[ExplorerAction::OpenPublished, ExplorerAction::StopPublish],
+                false if crate::app::publish::in_dot_folder(self.path.as_deref().unwrap_or("")) => &[],
+                false => &[ExplorerAction::HttpPublish],
+            };
+            items.splice(
+                at + 1..at + 1,
+                actions.iter().map(|&action| ExplorerEntry {
+                    action,
+                    enabled: true,
+                }),
+            );
+        }
+        items
     }
 }
 

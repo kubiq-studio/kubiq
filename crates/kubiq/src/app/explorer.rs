@@ -478,9 +478,25 @@ impl AppState {
             Some(project) => self.foreign_clipboard_paths(project, cx).is_some(),
             None => false,
         };
+        let published = match (self.project(cx), path.as_deref()) {
+            (Some(project), Some(rel)) => self.publishes.of_folder(project, rel).is_some(),
+            _ => false,
+        };
+        let remote = self
+            .project(cx)
+            .is_some_and(|project| self.project_host(project) != HostRef::Local);
+        let shared = match (self.project(cx), path.as_deref()) {
+            (Some(project), Some(rel)) => self.shares.of_path(project, rel).is_some(),
+            _ => false,
+        };
         if let Some(open) = self.open_project_mut(cx) {
             open.explorer
                 .open_menu(path.as_deref(), is_excluded, at.0, at.1);
+            if let Some(menu) = open.explorer.menu.as_mut() {
+                menu.published = published;
+                menu.shared = shared;
+                menu.remote = remote;
+            }
             if foreign && let Some(menu) = open.explorer.menu.as_mut() {
                 menu.can_paste = true;
             }
@@ -636,6 +652,26 @@ impl AppState {
                     self.run_file_action(entry.action, path, link, window, cx);
                 }
                 cx.notify();
+            }
+            ExplorerAction::ShareWormhole | ExplorerAction::Sharing => {
+                if let Some(path) = path {
+                    self.open_share_dialog(path, cx);
+                }
+            }
+            ExplorerAction::HttpPublish => {
+                if let Some(path) = path {
+                    self.open_publish_dialog(path, window, cx);
+                }
+            }
+            ExplorerAction::OpenPublished => {
+                if let Some(path) = path {
+                    self.open_published(&path, cx);
+                }
+            }
+            ExplorerAction::StopPublish => {
+                if let Some(path) = path {
+                    self.stop_published(&path, cx);
+                }
             }
             ExplorerAction::Refresh => {
                 let Some(project) = self.project(cx) else {
@@ -1168,6 +1204,19 @@ impl AppState {
                 self.restart_to_update(cx);
                 return;
             }
+            // Enter means Share, or Delete while the delete question is up.
+            FileDialog::Share { .. } => {
+                self.share_enter(cx);
+                return;
+            }
+            // Enter means the Publish button.
+            FileDialog::Publish { .. } => {
+                match self.publishes.form.as_ref().is_some_and(|f| f.confirm.is_some()) {
+                    true => self.confirm_publish(cx),
+                    false => self.submit_publish(false, cx),
+                }
+                return;
+            }
             // Enter means the primary button: Kubiq's own browser.
             FileDialog::OpenUrl { .. } => {
                 self.answer_open_url(UrlTarget::Kubiq, cx);
@@ -1354,6 +1403,8 @@ impl AppState {
             | FileDialog::CloseWindow { .. }
             | FileDialog::RestartForUpdate
             | FileDialog::OpenUrl { .. }
+            | FileDialog::Publish { .. }
+            | FileDialog::Share { .. }
             | FileDialog::CloseProject { .. }
             | FileDialog::ImageText { .. }
             | FileDialog::RenameTab { .. } => {}
