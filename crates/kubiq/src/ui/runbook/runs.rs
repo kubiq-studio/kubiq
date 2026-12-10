@@ -115,12 +115,39 @@ fn needs_excerpt(tab: Option<&Tab>, run: &(String, u64)) -> bool {
     tab.is_none_or(|t| !matches!(t.excerpts.get(run), Some(Some(_))) && !in_flight(t, run))
 }
 
+/// Opens or shuts the run box of block `i`, as a click on its header does: an earlier run's
+/// excerpt is asked of the host when the box opens and nothing has it.
+pub(super) fn set_run_open(
+    this: &mut AppState,
+    key: &Key,
+    i: usize,
+    attrs: &kubiq_runbook::format::Attrs,
+    open: bool,
+    cx: &mut Context<AppState>,
+) {
+    let cell = attrs.get("cell").unwrap_or("?").to_string();
+    let rk = run_key(attrs, &cell, i);
+    let attempt: Option<u64> = attrs.get("attempt").and_then(|a| a.parse().ok());
+    let summary = attrs.flags.iter().any(|f| f == "collapsed");
+    with_tab(cx, key, |t| t.runs_open.insert(rk, open));
+    if let Some(attempt) = attempt.filter(|_| open && summary)
+        && needs_excerpt(runbooks(cx).tabs.get(key), &(cell.clone(), attempt))
+    {
+        with_tab(cx, key, |t| {
+            t.excerpts_asked
+                .insert((cell.clone(), attempt), std::time::Instant::now())
+        });
+        this.runbook_open_excerpt(key, &cell, attempt, cx);
+    }
+    cx.notify();
+}
+
 /// A host-written `output` block as a box like the chat's tool calls: one header line (a chevron,
 /// the cell, the run's facts, the full output) and the excerpt under it while open. The latest
 /// run of a cell is open by default; a click on the header opens or shuts it, as view state only.
 /// The format's own `collapsed` flag marks an earlier run the host wrote as one summary line.
 /// A run is drawn inside its cell; `standalone` is a run outside its cell's section, which takes
-/// the cell's inset itself.
+/// the cell's inset itself. `picked` is the result the keys stand on.
 pub(super) fn output_block(
     key: &Key,
     i: usize,
@@ -128,6 +155,7 @@ pub(super) fn output_block(
     open_default: bool,
     can_edit: bool,
     standalone: bool,
+    picked: bool,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let attrs = f.attrs.clone().unwrap_or_default();
@@ -277,7 +305,11 @@ pub(super) fn output_block(
         .flex()
         .flex_col()
         .gap_1()
-        .bg(theme::surface())
+        .bg(if picked {
+            theme::selected()
+        } else {
+            theme::surface()
+        })
         .border_l_2()
         .border_color(theme::fade(tone, 0.5))
         .child(head);

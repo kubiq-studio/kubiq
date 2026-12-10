@@ -101,6 +101,7 @@ letters act on cells only in command mode, so an editor never loses a key.
 | O | Hide or show the outputs |
 | F | Zoom the cell's outputs or source |
 | Ctrl/Cmd-S | Save |
+| ←, →, Shift-↓, Ctrl/Cmd-Shift-N | Runbook only: collapse, expand, enter results, go to a cell. Enter runs the cell there. See [Runbooks](./workbench-runbooks.md) |
 
 For a runbook the run keys approve or run per its gate: still a human key press, and `confirm=`
 still asks.

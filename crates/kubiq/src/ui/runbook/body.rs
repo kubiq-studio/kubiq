@@ -393,7 +393,7 @@ fn row(r: &RowCtx, ix: usize, window: &mut Window, cx: &mut Context<AppState>) -
                 // A collapsed cell hides its runs.
                 (!tab_shut(key, of, cx)).then(|| {
                     let open = open_by_default(&r.layout.latest, of, *block);
-                    output_block(key, *block, f, open, r.can_edit, true, cx)
+                    output_block(key, *block, f, open, r.can_edit, true, false, cx)
                 })
             }
             _ => None,

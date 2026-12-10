@@ -357,6 +357,26 @@ document says only what a runbook does. The agent-facing format reference is the
   file is not written. The command and run boxes draw with half the code block's usual padding
   (`output::text_block_with`, `tight`); notebooks keep theirs. Keys: Shift/Ctrl-Enter approve and run the selected cell
   (answering its pending request), `I I` stops it, F zooms its command.
+- **Keyboard navigation.** The keys act in command mode only: the page has focus and no cell
+  editor, find field, navigator field, reason, rename, form or settings field is open. The
+  selection has two modes. In *cell mode* a cell is selected. In *results mode* one run box of
+  that cell is selected (`Tab::result`). Every move scrolls the selected row into view
+  (`reveal`). The steps are pure (`state::runbook::step_selection`, `first_result`).
+
+  | Key | Cell mode | Results mode |
+  |---|---|---|
+  | Up, K | Select the previous cell | Select the previous result, or the cell before the first |
+  | Down, J | Select the next cell | Select the next result, or the next cell after the last |
+  | Left | Collapse the cell | Shut the result |
+  | Right | Expand the cell | Open the result |
+  | Shift-Down | Expand the cell, select its first result | Not used |
+  | Escape | Cancel an open run confirmation | Back to cell mode |
+  | Enter | Run the cell, or answer an open confirmation with *Run anyway* | Same |
+  | ⌘⇧N, Ctrl-Shift-N | Open the navigator with the focus in its field | Same |
+
+  A cell with a `confirm` opens the confirmation banner on Enter. The page keeps the focus, so a
+  second Enter runs it and Escape cancels it. A click on a cell leaves results mode. Row-level
+  scrolling only: a result below the fold of a very tall cell is not scrolled to.
 - **Drawing cost.** One parse per text change (`Parsed`), one layout per parse and field; a new
   layout splices only the changed rows. A `gpui::list` builds only the rows on screen. View state
   (collapse, an open editor, the find, the scroll) lives in one `Runbooks` global keyed by project

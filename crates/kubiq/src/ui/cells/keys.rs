@@ -51,6 +51,16 @@ actions!(
         SaveCells,
         /// Cmd/Ctrl-F: the document's find bar (the runbook's).
         FindInCells,
+        /// Left: collapse the selected cell, or its selected result (runbook).
+        CollapseSelected,
+        /// Right: expand the selected cell, or its selected result (runbook).
+        ExpandSelected,
+        /// Shift-Down: expand the cell and select its first result (runbook).
+        EnterResults,
+        /// Escape: leave results mode, or cancel the run confirmation (runbook).
+        Back,
+        /// Cmd/Ctrl-Shift-N: the runbook's go-to-cell popover.
+        GoToCell,
     ]
 );
 
@@ -93,6 +103,11 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("0", RestartChord, c),
         KeyBinding::new("o", ToggleOutput, c),
         KeyBinding::new("f", ZoomCell, c),
+        KeyBinding::new("left", CollapseSelected, c),
+        KeyBinding::new("right", ExpandSelected, c),
+        KeyBinding::new("shift-down", EnterResults, c),
+        KeyBinding::new("escape", Back, c),
+        KeyBinding::new("secondary-shift-n", GoToCell, c),
     ]);
     bindings
 }

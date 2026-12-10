@@ -94,6 +94,8 @@ pub struct Tab {
     pub tails: HashMap<String, Ring>,
     /// The selected cell, for the keys.
     pub selected: Option<String>,
+    /// Results mode: the selected result (a run box) of the selected cell. `None` is cell mode.
+    pub result: Option<usize>,
     /// The open reason/note field: the cell, what it is for, the field.
     pub ask: Option<(String, Ask, Entity<InputState>)>,
     pub confirm: Option<Confirm>,
@@ -380,9 +382,67 @@ pub fn runbooks(cx: &mut App) -> &mut Runbooks {
     cx.default_global::<Runbooks>()
 }
 
+/// One Up or Down of the selection keys. `counts[i]` is how many results cell `i` has, `at` the
+/// selected cell and `result` the selected result (`None` is cell mode). Gives the new pair.
+/// Cell mode moves across cells. Results mode moves across the results of the cell: Down past the
+/// last one selects the next cell, Up before the first one selects the cell itself.
+pub fn step_selection(
+    counts: &[usize],
+    at: Option<usize>,
+    result: Option<usize>,
+    down: bool,
+) -> (Option<usize>, Option<usize>) {
+    let Some(last) = counts.len().checked_sub(1) else {
+        return (None, None);
+    };
+    let Some(c) = at.filter(|c| *c <= last) else {
+        return (Some(0), None);
+    };
+    match (result, down) {
+        (None, true) => (Some((c + 1).min(last)), None),
+        (None, false) => (Some(c.saturating_sub(1)), None),
+        (Some(r), true) if r + 1 < counts[c] => (Some(c), Some(r + 1)),
+        (Some(_), true) if c < last => (Some(c + 1), None),
+        (Some(r), true) => (Some(c), Some(r)),
+        (Some(r), false) if r > 0 => (Some(c), Some(r - 1)),
+        (Some(_), false) => (Some(c), None),
+    }
+}
+
+/// The result Shift-Down enters on cell `at`: its first one, or `None` when it has none.
+pub fn first_result(counts: &[usize], at: Option<usize>) -> Option<usize> {
+    at.and_then(|c| counts.get(c)).filter(|n| **n > 0).map(|_| 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cell_mode_moves_across_cells_and_stops_at_the_ends() {
+        let counts = [2, 0, 1];
+        assert_eq!(step_selection(&counts, None, None, true), (Some(0), None));
+        assert_eq!(step_selection(&counts, Some(0), None, true), (Some(1), None));
+        assert_eq!(step_selection(&counts, Some(2), None, true), (Some(2), None));
+        assert_eq!(step_selection(&counts, Some(0), None, false), (Some(0), None));
+        assert_eq!(step_selection(&counts, Some(2), None, false), (Some(1), None));
+        assert_eq!(step_selection(&[], Some(0), None, true), (None, None));
+    }
+
+    #[test]
+    fn results_mode_moves_across_results_then_leaves_the_cell() {
+        let counts = [2, 0, 1];
+        assert_eq!(first_result(&counts, Some(0)), Some(0));
+        assert_eq!(first_result(&counts, Some(1)), None);
+        // Down inside the cell, then past the last result to the next cell in cell mode.
+        assert_eq!(step_selection(&counts, Some(0), Some(0), true), (Some(0), Some(1)));
+        assert_eq!(step_selection(&counts, Some(0), Some(1), true), (Some(1), None));
+        // Up inside the cell, then before the first result to the cell itself.
+        assert_eq!(step_selection(&counts, Some(0), Some(1), false), (Some(0), Some(0)));
+        assert_eq!(step_selection(&counts, Some(0), Some(0), false), (Some(0), None));
+        // Down past the last result of the last cell stays on it.
+        assert_eq!(step_selection(&counts, Some(2), Some(0), true), (Some(2), Some(0)));
+    }
 
     #[test]
     fn a_parse_is_kept_until_the_text_changes() {

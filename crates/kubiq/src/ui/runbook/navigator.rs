@@ -35,7 +35,10 @@ impl Nav {
                 });
             }
             if let Some(cell) = nav.cells.get(&row).cloned() {
-                with_tab(cx, &nav.key, |t| t.selected = Some(cell));
+                with_tab(cx, &nav.key, |t| {
+                    t.selected = Some(cell);
+                    t.result = None;
+                });
             }
             cx.notify();
         },
@@ -48,6 +51,14 @@ impl Nav {
 
     pub(super) fn is_open(&self) -> bool {
         self.jump.is_open()
+    }
+}
+
+/// Opens the popover with the focus in its search field (Cmd/Ctrl-Shift-N). Nothing happens
+/// before the first draw made the navigator.
+pub(super) fn open(key: &Key, window: &mut Window, cx: &mut Context<AppState>) {
+    if let Some(nav) = md_tab(cx, key).nav.as_ref().map(|(n, _)| n.clone()) {
+        nav.update(cx, |n, cx| Nav::HOOKS.open(n, window, cx));
     }
 }
 

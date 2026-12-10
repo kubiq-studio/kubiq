@@ -79,7 +79,9 @@ use crate::app::AppState;
 use crate::ext::viewer::{self, Claim, ViewerCtx, ViewerSpec};
 use crate::ext::{Registry, ids};
 use crate::state::editor::{FileLanguage, ViewLayout};
-use crate::state::runbook::{Ask, Delete, Edit, Key, Parsed, Saved, Section, Tab, runbooks};
+use crate::state::runbook::{
+    Ask, Delete, Edit, Key, Parsed, Saved, Section, Tab, first_result, runbooks, step_selection,
+};
 use crate::theme::{self, Family, Role};
 use crate::ui::cells::{self, keys, output};
 use crate::ui::mdview::{
@@ -256,7 +258,15 @@ fn render(ctx: &ViewerCtx<'_>, window: &mut Window, cx: &mut Context<AppState>) 
     let typing = find_input
         .is_some_and(|i| gpui::Focusable::focus_handle(i.read(cx), cx).is_focused(window))
         || nav.as_ref().is_some_and(|n| n.read(cx).is_open());
-    let mode = if editing(&key, cx) || typing {
+    // A reason, rename, form or settings field is a text input too: no cell key may fire there.
+    let fields = runbooks(cx).tabs.get(&key).is_some_and(|t| {
+        t.ask.is_some()
+            || t.rename.is_some()
+            || t.target_menu.is_some()
+            || t.form.is_some()
+            || t.settings.is_some()
+    });
+    let mode = if editing(&key, cx) || typing || fields {
         "edit"
     } else {
         "command"

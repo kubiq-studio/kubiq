@@ -55,36 +55,161 @@ pub(super) fn actions(
         }
     };
     let run = Rc::new(run);
-    let (r1, r2) = (run.clone(), run.clone());
+    let (r1, r2, r3) = (run.clone(), run.clone(), run.clone());
+    // The results of each cell (its run boxes, as block index and attributes), in cell order.
+    let mut results: Vec<Vec<(usize, kubiq_runbook::format::Attrs)>> =
+        vec![Vec::new(); book.cells.len()];
+    if let Some(layout) = md_tab(cx, key).layout.clone() {
+        for row in &layout.rows {
+            if let Row::Cell { cell, runs, .. } = row
+                && let Some(slot) = results.get_mut(*cell)
+            {
+                *slot = runs
+                    .iter()
+                    .filter_map(|i| match &book.source.blocks.get(*i)?.kind {
+                        BlockKind::Fence(f) => Some((*i, f.attrs.clone().unwrap_or_default())),
+                        BlockKind::Prose => None,
+                    })
+                    .collect();
+            }
+        }
+    }
+    let results = Rc::new(results);
+    let counts: Rc<Vec<usize>> = Rc::new(results.iter().map(Vec::len).collect());
+    // Up or Down: across cells, or across the results of the cell in results mode. The selection
+    // stays in view.
     let move_sel = {
-        let (k, ids) = (key.clone(), ids.clone());
-        move |cx: &mut Context<AppState>, step: isize| {
-            with_tab(cx, &k, |t| {
+        let (k, ids, counts) = (key.clone(), ids.clone(), counts.clone());
+        move |cx: &mut Context<AppState>, down: bool| {
+            let cell = with_tab(cx, &k, |t| {
                 let at = t
                     .selected
                     .as_ref()
                     .and_then(|s| ids.iter().position(|i| i == s));
-                let next = match at {
-                    Some(n) => {
-                        (n as isize + step).clamp(0, ids.len().saturating_sub(1) as isize) as usize
-                    }
-                    None => 0,
-                };
-                t.selected = ids.get(next).cloned();
-            });
+                let (cell, result) = step_selection(&counts, at, t.result, down);
+                t.selected = cell.and_then(|c| ids.get(c).cloned());
+                t.result = result;
+                t.selected.clone()
+            })
+            .flatten();
+            if let Some(cell) = cell {
+                reveal(&k, &cell, cx);
+            }
             cx.notify();
         }
     };
     let move_sel = Rc::new(move_sel);
-    let (m1, m2) = (move_sel.clone(), move_sel.clone());
-    let (k_stop, k_zoom) = (key.clone(), key.clone());
+    let (m1, m2, m3) = (move_sel.clone(), move_sel.clone(), move_sel.clone());
+    let (k_stop, k_zoom, k_adv) = (key.clone(), key.clone(), key.clone());
+    let (k_enter, k_back, k_nav, k_fold, k_open, k_res) = (
+        key.clone(),
+        key.clone(),
+        key.clone(),
+        key.clone(),
+        key.clone(),
+        key.clone(),
+    );
+    let (ids_fold, ids_open, ids_res) = (ids.clone(), ids.clone(), ids.clone());
+    let (res_fold, res_open, counts_res) = (results.clone(), results.clone(), counts.clone());
+    // Left or Right: shut or open the selected result, else the selected cell.
+    let fold = move |this: &mut AppState,
+                     key: &Key,
+                     ids: &[String],
+                     results: &[Vec<(usize, kubiq_runbook::format::Attrs)>],
+                     open: bool,
+                     cx: &mut Context<AppState>| {
+        let Some((cell, result)) = runbooks(cx)
+            .tabs
+            .get(key)
+            .and_then(|t| Some((t.selected.clone()?, t.result)))
+        else {
+            return;
+        };
+        let run = result.and_then(|r| {
+            let at = ids.iter().position(|i| *i == cell)?;
+            results.get(at)?.get(r)
+        });
+        match run {
+            Some((block, attrs)) => runs::set_run_open(this, key, *block, attrs, open, cx),
+            None => {
+                with_tab(cx, key, |t| {
+                    if open {
+                        t.shut.remove(&cell);
+                    } else {
+                        t.shut.insert(cell.clone());
+                    }
+                });
+            }
+        }
+        cx.notify();
+    };
+    let fold = Rc::new(fold);
+    let fold_open = fold.clone();
     root.on_action(cx.listener(move |this, _: &keys::RunAdvance, _w, cx| {
         r1(this, cx);
-        m1(cx, 1);
+        with_tab(cx, &k_adv, |t| t.result = None);
+        m1(cx, true);
     }))
     .on_action(cx.listener(move |this, _: &keys::RunInPlace, _w, cx| r2(this, cx)))
-    .on_action(cx.listener(move |_this, _: &keys::SelectNext, _w, cx| m2(cx, 1)))
-    .on_action(cx.listener(move |_this, _: &keys::SelectPrev, _w, cx| move_sel(cx, -1)))
+    .on_action(cx.listener(move |_this, _: &keys::SelectNext, _w, cx| m2(cx, true)))
+    .on_action(cx.listener(move |_this, _: &keys::SelectPrev, _w, cx| m3(cx, false)))
+    .on_action(cx.listener(move |this, _: &keys::CollapseSelected, _w, cx| {
+        fold(this, &k_fold, &ids_fold, &res_fold, false, cx)
+    }))
+    .on_action(cx.listener(move |this, _: &keys::ExpandSelected, _w, cx| {
+        fold_open(this, &k_open, &ids_open, &res_open, true, cx)
+    }))
+    // Shift-Down: open the cell and enter results mode on its first result.
+    .on_action(cx.listener(move |_this, _: &keys::EnterResults, _w, cx| {
+        with_tab(cx, &k_res, |t| {
+            let at = t
+                .selected
+                .as_ref()
+                .and_then(|s| ids_res.iter().position(|i| i == s));
+            if let Some(cell) = t.selected.clone() {
+                t.shut.remove(&cell);
+            }
+            t.result = first_result(&counts_res, at);
+        });
+        cx.notify();
+    }))
+    // Enter: answers the run confirmation when one is open, else runs the selected cell. A
+    // confirmation takes its answer from this key, so the next Enter runs it.
+    .on_action(cx.listener(move |this, _: &keys::EditMode, window, cx| {
+        let confirm = runbooks(cx)
+            .tabs
+            .get(&k_enter)
+            .and_then(|t| t.confirm.clone());
+        if let Some(c) = confirm {
+            this.runbook_send(
+                &k_enter,
+                RunbookRequest::Run {
+                    approvals: c.approvals,
+                    options: c.options,
+                },
+            );
+            with_tab(cx, &k_enter, |t| t.confirm = None);
+        } else {
+            r3(this, cx);
+            focus_page(&k_enter, window, cx);
+        }
+        cx.notify();
+    }))
+    // Escape: cancels the confirmation, else leaves results mode. Anything else is not ours.
+    .on_action(cx.listener(move |_this, _: &keys::Back, window, cx| {
+        let used = with_tab(cx, &k_back, |t| {
+            t.confirm.take().is_some() || t.result.take().is_some()
+        });
+        if used == Some(true) {
+            focus_page(&k_back, window, cx);
+            cx.notify();
+        } else {
+            cx.propagate();
+        }
+    }))
+    .on_action(cx.listener(move |_this, _: &keys::GoToCell, window, cx| {
+        navigator::open(&k_nav, window, cx)
+    }))
     .on_action(cx.listener(move |this, _: &keys::InterruptChord, _w, cx| {
         let second = with_tab(cx, &k_stop, |t| {
             let second = t.chord == Some('i');
@@ -183,4 +308,20 @@ pub(super) fn actions(
             }
         })
     })
+}
+
+/// Scrolls the body so `cell`'s row is on screen.
+fn reveal(key: &Key, cell: &str, cx: &mut Context<AppState>) {
+    let tab = md_tab(cx, key);
+    let row = tab.layout.as_ref().and_then(|l| l.anchors.get(cell).copied());
+    if let (Some(list), Some(row)) = (tab.list.clone(), row) {
+        list.scroll_to_reveal_item(row);
+    }
+}
+
+/// Gives the page the focus, so the cell keys act again.
+fn focus_page(key: &Key, window: &mut Window, cx: &mut Context<AppState>) {
+    if let Some(focus) = runbooks(cx).tabs.get(key).and_then(|t| t.focus.clone()) {
+        window.focus(&focus, cx);
+    }
 }

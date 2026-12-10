@@ -66,6 +66,7 @@ pub(super) fn cell_row(
             .unwrap_or_default()
     };
     let selected = tab.selected.as_deref() == Some(cell.id.as_str());
+    let result = tab.result;
     // The live tail is copied only for a cell that draws it: running and not collapsed.
     let draws_tail = !shut
         && snap.as_ref().is_some_and(|s| {
@@ -198,7 +199,7 @@ pub(super) fn cell_row(
                 cx,
             ));
         }
-        return container(key, &id, selected, title.into_any_element(), cx);
+        return container(key, &id, selected, selected, title.into_any_element(), cx);
     }
     title = title.child(div().text_color(theme::text_muted()).child(kind));
     // The latest run's place among the document's runs, as its run box names it.
@@ -640,14 +641,22 @@ pub(super) fn cell_row(
     }
 
     // The runs, inside the container. A collapsed container returned before this.
-    for &i in runs {
+    for (n, &i) in runs.iter().enumerate() {
         if let Some(BlockKind::Fence(f)) = book.source.blocks.get(i).map(|b| &b.kind) {
             let open = open_by_default(latest, &id, i);
-            body = body.child(output_block(key, i, f, open, can_edit, false, cx));
+            let picked = selected && result == Some(n);
+            body = body.child(output_block(key, i, f, open, can_edit, false, picked, cx));
         }
     }
 
-    container(key, &id, selected, body.into_any_element(), cx)
+    container(
+        key,
+        &id,
+        selected,
+        selected && result.is_none(),
+        body.into_any_element(),
+        cx,
+    )
 }
 
 /// The run button of a cell, and its stop button while it runs.
@@ -703,6 +712,7 @@ fn container(
     key: &Key,
     id: &str,
     selected: bool,
+    on_cell: bool,
     body: AnyElement,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
@@ -717,11 +727,16 @@ fn container(
         .w_full()
         .pl_2()
         .py_1()
-        .when(selected, |d| d.bg(theme::hover()))
+        .when(on_cell, |d| d.bg(theme::hover()))
         .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
             let (k1, c1) = (k1.clone(), c1.clone());
             handler(&entity, move |_this, _w, cx| {
-                with_tab(cx, &k1, |t| t.selected = Some(c1.clone()));
+                with_tab(cx, &k1, |t| {
+                    if t.selected.as_deref() != Some(c1.as_str()) {
+                        t.result = None;
+                    }
+                    t.selected = Some(c1.clone())
+                });
                 cx.notify();
             })(window, cx)
         })
