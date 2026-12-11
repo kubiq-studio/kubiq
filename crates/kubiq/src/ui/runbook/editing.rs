@@ -180,7 +180,8 @@ pub(super) fn editor_view(
                 .font_family(theme::MONO_FONT)
                 .text_size(theme::font(Family::Content, Role::Body))
                 .line_height(px(editor_line()))
-                .child(Editor::new(&input)),
+                // Left to itself the editor is a few lines tall: it fills the box and scrolls.
+                .child(Editor::new(&input).h(gpui::relative(1.))),
         )
         .child(
             div()
