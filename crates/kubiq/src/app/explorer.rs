@@ -782,6 +782,21 @@ impl AppState {
                     self.copy_path_into(path, parent, cx);
                 }
             }
+            ExplorerAction::SetHidden => {
+                if let Some(path) = path
+                    && let Some(project_id) = self.project(cx)
+                    && let Some(mut hidden) = self
+                        .project_snapshot(cx)
+                        .map(|snap| snap.record.hidden.clone())
+                {
+                    let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+                    if !name.is_empty() && !hidden.contains(&name) {
+                        hidden.push(name);
+                        self.set_project_hidden(project_id, hidden, cx);
+                    }
+                }
+                cx.notify();
+            }
             ExplorerAction::ExcludeFromSearch | ExplorerAction::AddToSearch => {
                 if let Some(path) = path
                     && let Some(project_id) = self.project(cx)

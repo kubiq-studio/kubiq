@@ -26,6 +26,8 @@ impl ExplorerState {
             filter_job: 0,
             filter_collapsed: HashSet::new(),
             show_hidden: false,
+            hide_patterns: Vec::new(),
+            hide_rules: None,
             git_marks: HashMap::new(),
             git_inherit: HashSet::new(),
             unwatched: HashMap::new(),
@@ -102,6 +104,7 @@ impl ExplorerState {
         tree.selected = snap.selected;
         tree.filter_collapsed = snap.filter_collapsed;
         tree.show_hidden = snap.show_hidden;
+        tree.hide_rules = snap.hide_rules;
         tree.root_listed = true;
         tree.rows(filter)
     }
@@ -225,7 +228,7 @@ impl ExplorerState {
     /// the answer to "which one is this", not the thing the eye is scanning.
     fn list_rows(&self, needle: &str) -> Vec<Row> {
         let mut flat = Vec::new();
-        collect_listed(&self.root, needle, self.show_hidden, &mut flat);
+        collect_listed(&self.root, needle, &|node| self.is_skipped(node), &mut flat);
         flat.sort_by_key(|node| node.name.to_lowercase());
         flat.into_iter()
             .map(|node| {
@@ -237,8 +240,13 @@ impl ExplorerState {
 
     /// Whether a node is not drawn at all. A dotfile with the switch off takes its whole subtree
     /// with it: a folder that is not a row has nowhere to hang children.
-    fn is_skipped(&self, node: &FileNode) -> bool {
-        !self.show_hidden && is_hidden(&node.name)
+    pub(super) fn is_skipped(&self, node: &FileNode) -> bool {
+        (!self.show_hidden && is_hidden(&node.name))
+            || self.hide_rules.as_ref().is_some_and(|rules| {
+                rules
+                    .matched(format!("/{}", node.path), node.is_dir())
+                    .is_ignore()
+            })
     }
 
     fn row(

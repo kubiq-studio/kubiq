@@ -28,6 +28,7 @@ impl ExplorerState {
             selected: self.selected.clone(),
             filter_collapsed: self.filter_collapsed.clone(),
             show_hidden: self.show_hidden,
+            hide_rules: self.hide_rules.clone(),
         }
     }
 

@@ -78,6 +78,27 @@ impl ExplorerState {
         true
     }
 
+    /// Set the project's hidden list. Answers whether it changed, and drops the hits when it did:
+    /// they were walked under the other rule and the caller has to run the walk again. A pattern
+    /// that does not parse is left out, the way an unreadable line in a `.gitignore` is.
+    pub fn set_hide_patterns(&mut self, patterns: &[String]) -> bool {
+        if self.hide_patterns == patterns {
+            return false;
+        }
+        self.hide_patterns = patterns.to_vec();
+        let mut builder = ignore::gitignore::GitignoreBuilder::new("/");
+        for pattern in patterns {
+            let _ = builder.add_line(None, pattern);
+        }
+        self.hide_rules = match patterns.is_empty() {
+            true => None,
+            false => builder.build().ok().map(Arc::new),
+        };
+        self.filter_hits = None;
+        self.filter_job = self.filter_job.wrapping_add(1);
+        true
+    }
+
     /// Note that a listing is on its way, so the row can say so.
     pub fn set_loading(&mut self, path: &str, loading: bool) {
         if let Some(node) = node_mut(cow(&mut self.root), path)
@@ -362,7 +383,7 @@ impl ExplorerState {
         collect_cache(
             &self.root,
             &self.cache_asked,
-            self.show_hidden,
+            &|node| self.is_skipped(node),
             limit,
             &mut out,
         );
@@ -599,7 +620,7 @@ pub(super) fn is_hidden(name: &str) -> bool {
 pub(super) fn collect_cache(
     nodes: &[FileNode],
     asked: &HashSet<String>,
-    show_hidden: bool,
+    skip: &dyn Fn(&FileNode) -> bool,
     limit: usize,
     out: &mut Vec<String>,
 ) {
@@ -607,7 +628,7 @@ pub(super) fn collect_cache(
         if out.len() >= limit {
             return;
         }
-        if !show_hidden && is_hidden(&node.name) {
+        if skip(node) {
             continue;
         }
         let NodeKind::Dir {
@@ -620,7 +641,7 @@ pub(super) fn collect_cache(
             continue;
         };
         if *listed {
-            collect_cache(children, asked, show_hidden, limit, out);
+            collect_cache(children, asked, skip, limit, out);
             continue;
         }
         if !node.readable || *loading || asked.contains(&node.path) || walk_skipped(&node.path) {
@@ -633,18 +654,18 @@ pub(super) fn collect_cache(
 pub(super) fn collect_listed<'a>(
     nodes: &'a [FileNode],
     needle: &str,
-    show_hidden: bool,
+    skip: &dyn Fn(&FileNode) -> bool,
     out: &mut Vec<&'a FileNode>,
 ) {
     for node in nodes {
-        if !show_hidden && is_hidden(&node.name) {
+        if skip(node) {
             continue;
         }
         if needle.is_empty() || node.path.to_lowercase().contains(needle) {
             out.push(node);
         }
         if let NodeKind::Dir { children, .. } = &node.kind {
-            collect_listed(children, needle, show_hidden, out);
+            collect_listed(children, needle, skip, out);
         }
     }
 }

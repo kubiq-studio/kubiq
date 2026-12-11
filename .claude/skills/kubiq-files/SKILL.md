@@ -157,7 +157,8 @@ about disk.
 - **`WALK_SKIP` bounds a walk; it never hides a row.** An explicit `ProjectTree` aimed at
   `node_modules` is answered in full. `LIST_HIDE` (`.DS_Store` today) is the opposite — omitted
   from *every* listing, including an explicit one. `search_excludes` in `HostSettings` is a third,
-  separate list, and they are globs for `ignore`'s `Override`, not bare name tests.
+  separate list, and they are globs for `ignore`'s `Override`, not bare name tests. `ProjectRecord.hidden`
+  is a fourth, display-only list the UI matches with `Gitignore`; search and the index ignore it.
 - **A filter walk that lands late is discarded by job id** (`ExplorerState::begin_filter` /
   `apply_hits`), and by view — a walk for the tree must not land on the list.
 - **The explorer menu's `Separator` is an `ExplorerAction`**, not a drawing detail: a pick comes

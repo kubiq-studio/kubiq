@@ -36,6 +36,7 @@ fn record(name: &str, path: &str) -> ProjectRecord {
         created_at: Utc.with_ymd_and_hms(2026, 8, 14, 9, 12, 44).unwrap(),
         last_opened_at: None,
         search_excludes: Vec::new(),
+        hidden: Vec::new(),
         index: None,
         mission_term: None,
         managed_repos: Vec::new(),
@@ -307,6 +308,7 @@ fn updating_a_project_sets_its_drone_origin() {
         None,
         None,
         None,
+        None,
         Some(DroneChange::Set(origin.clone())),
         None,
         None,
@@ -330,6 +332,7 @@ fn an_update_that_says_nothing_about_the_drone_keeps_it() {
         None,
         None,
         None,
+        None,
         Some(DroneChange::Set(origin.clone())),
         None,
         None,
@@ -339,6 +342,7 @@ fn an_update_that_says_nothing_about_the_drone_keeps_it() {
     projects.update(
         id,
         Some("renamed".to_string()),
+        None,
         None,
         None,
         None,
@@ -371,6 +375,7 @@ fn updating_a_project_can_bring_it_back_home() {
         None,
         None,
         None,
+        None,
         Some(DroneChange::Set(origin())),
         None,
         None,
@@ -378,6 +383,7 @@ fn updating_a_project_can_bring_it_back_home() {
 
     projects.update(
         id,
+        None,
         None,
         None,
         None,
@@ -489,6 +495,7 @@ fn an_origin_naming_both_or_neither_is_refused() {
     for bad in [neither.clone(), both.clone()] {
         let replies = projects.update(
             id,
+            None,
             None,
             None,
             None,
@@ -821,6 +828,7 @@ fn renaming_a_project_managed_project_rewrites_its_in_project_metadata() {
     projects.update(
         id,
         Some("after".to_string()),
+        None,
         None,
         None,
         None,

@@ -1575,3 +1575,23 @@ fn presence_is_unknown_before_the_root_is_listed() {
     let tree = ExplorerState::empty();
     assert_eq!(tree.presence("anything.rs"), Presence::Unknown);
 }
+
+#[test]
+fn hide_patterns_drop_matching_rows_with_their_subtree() {
+    let mut tree = ExplorerState::empty();
+    tree.merge(listing(
+        "",
+        vec![
+            dir("", "__pycache__"),
+            dir("", "src"),
+            file("", "a.pyc"),
+            file("", "a.py"),
+        ],
+    ));
+
+    assert!(tree.set_hide_patterns(&["__pycache__".to_string(), "*.pyc".to_string()]));
+    assert_eq!(names(&tree), ["src", "a.py"]);
+    assert!(!tree.set_hide_patterns(&["__pycache__".to_string(), "*.pyc".to_string()]));
+    assert!(tree.set_hide_patterns(&[]));
+    assert_eq!(names(&tree), ["__pycache__", "src", "a.pyc", "a.py"]);
+}

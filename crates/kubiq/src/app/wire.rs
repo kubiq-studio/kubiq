@@ -843,6 +843,7 @@ impl AppState {
                 }
                 self.note_definition_scope(&project.record);
                 cx.global_mut::<WindowRegistry>().apply(project);
+                self.sync_explorer_hide_rules(cx);
                 // A workspace that left the record leaves the window too, and one this window
                 // asked for may have just arrived.
                 self.sync_projects(cx);

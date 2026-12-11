@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The rail's IDE mode — the project's file explorer and its right-click menu, the editor tabs each open file is a panel of, the viewer that draws one by kind, Markdown reading width and its minimap, diagrams and Excalidraw scenes, the image editor over any picture, and how a file is saved.
 read_when: you are changing the explorer tree, the editor tabs, what a file panel draws, which viewer draws it, how a diagram is rendered or cached, capturing the window, editing a picture, or saving a file
-updated: 2026-12-10
+updated: 2026-12-11
 verified: 2026-12-03
 code_anchors: [crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/app/explorer.rs, crates/kubiq/src/state/explorer/mod.rs, crates/kubiq/src/state/explorer/tree.rs, crates/kubiq/src/state/explorer/rows.rs, crates/kubiq/src/state/explorer/menu.rs, crates/kubiq/tests/explorer.rs, crates/kubiq/tests/files_changed.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/editor.rs, crates/kubiq/src/state/editor.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/app/mark.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/markdown.rs, crates/kubiq/src/ui/mdview/view.rs, crates/kubiq/src/ui/mdview/search.rs, crates/kubiq/src/ui/mdview/minimap.rs, crates/kubiq/src/ui/mdview/outline.rs, crates/kubiq/src/ui/mdview/blockedit.rs, crates/kubiq/src/ui/mdview/blocks.rs, crates/kubiq/src/ui/mdview/prose.rs, crates/kubiq/src/ui/mdview/selection.rs, crates/kubiq/src/ui/mdview/zoom.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/viewer/diagram.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/src/ui/viewer/viewport.rs, crates/kubiq/src/ui/viewer/image.rs, crates/kubiq/src/ui/viewer/image_edit.rs, crates/kubiq/src/ui/viewer/web.rs, crates/kubiq/src/app/capture.rs, crates/kubiq/src/app/tour.rs, crates/kubiq/src/app/feedback.rs, crates/kubiq/src/state/feedback.rs, crates/kubiq/src/ui/feedback.rs, crates/kubiq/src/app/image_edit.rs, crates/kubiq/src/state/image_edit.rs, crates/kubiq/tests/image_gestures.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/state/diagrams.rs, crates/kubiq/src/state/viewport.rs, crates/kubiq/src/state/scene.rs, crates/kubiq-draw/src/model.rs, crates/kubiq-draw/src/excalidraw.rs, crates/kubiq-draw/src/drawio.rs, crates/kubiq/tests/diagrams.rs, crates/kubiq/tests/viewport.rs, crates/kubiq/tests/scene.rs, crates/kubiq/tests/viewer_kind.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/state/web_panel.rs, crates/kubiq/src/ext/viewer.rs, crates/kubiq/tests/viewer_container.rs]
 depends_on: [feat-workbench, tech-ui]
@@ -62,6 +62,12 @@ applies when it browses a machine — because the wire carries no flag for it, a
 thing from `LIST_HIDE`, which drops junk like `.DS_Store` from *every* listing whatever this switch
 says.
 
+**The project's hidden entries leave the tree.** A name or gitignore-style pattern in the project's
+hidden list removes each matching entry and its subtree from the tree, the flat list, the filter and
+the background prefetch. A pattern follows gitignore rules, so `__pycache__` matches that name at any
+depth. The menu's Set as hidden adds the row's name to the list. Search and the index ignore the
+list, so it changes what the explorer draws and nothing else.
+
 **The project is the tree's first row.** It carries the project's name, sits above everything with a
 twisty of its own, and collapsing it puts the whole tree away behind one handle. Its path is the
 empty one — the same path that already means "the project's own folder" everywhere else in the file
@@ -110,10 +116,10 @@ down, so a window opens with it off.
 **A right-click on a row raises a menu at the pointer.** A file offers Open (and, for a `.db` or
 `.sqlite*` file, Open as SQLite — [DB mode](./workbench-db.md)), Open diff vs HEAD, Copy
 path, Copy full path, Copy link, Open in Finder, Open in Web, Share via wormhole…, New file, New folder, New Excalidraw,
-New draw.io, Copy, Cut, Paste, Duplicate, Rename and Delete; a folder offers Expand or Collapse, New
+New draw.io, Copy, Cut, Paste, Duplicate, Set as hidden, Rename and Delete; a folder offers Expand or Collapse, New
 file, New folder, New Excalidraw, New draw.io, Copy path, Copy full path, Copy link, Open in Finder,
 Open in Web, Share via wormhole…, Refresh, HTTP publish… (or, when the folder is published, Open in browser and Stop
-publish), Copy, Cut, Paste, Duplicate, Rename and Delete; a click on the
+publish), Copy, Cut, Paste, Duplicate, Set as hidden, Rename and Delete; a click on the
 empty panel offers New file, New folder, New Excalidraw, New draw.io, Paste and Collapse all, because
 that is where the actions that need no row live. **New file, New folder, New Excalidraw, New draw.io
 and Paste land in the folder the row is in**, which is
@@ -918,7 +924,7 @@ listing in is kept rather than sorted again, so two windows on one project canno
 the cursor without a window. `unlisted_for_cache()` is the folders the background fill still cannot
 see into, skipping the walk's skip set so a cache does not list `node_modules`. `drawn_rows()` is
 what the panel paints: open folders when the field is empty, the last background hits when it is
-not, never a walk of the cache on the frame. `ExplorerMenu` is
+not, never a walk of the cache on the frame. `set_hide_patterns()` in `state/explorer/mod.rs` holds the hidden list as a `Gitignore`, and `is_skipped()` tests each node against it. `ExplorerAction::SetHidden` sends the list through `app/projects.rs::set_project_hidden()`. `ExplorerMenu` is
 the right-click: `menu_entries()` is what it offers, and the four actions that wait on the host are
 present and not ready. `ui/explorer.rs` draws through `ui/kit/files.rs`, the same chrome the picker
 uses, and tints, badges and dots a row from `GitStatus`. `apply_git()` takes a `GitWorkingTree` and

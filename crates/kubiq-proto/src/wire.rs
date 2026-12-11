@@ -198,6 +198,7 @@ mod tests {
                 created_at: chrono::Utc::now(),
                 last_opened_at: None,
                 search_excludes: vec![],
+                hidden: Vec::new(),
                 index: None,
                 mission_term: None,
                 managed_repos: vec![],

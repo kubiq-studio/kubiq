@@ -42,6 +42,13 @@ pub struct ProjectRecord {
     /// application-wide set in [`crate::settings::HostSettings`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub search_excludes: Vec<String>,
+    /// Names and globs the explorer does not draw for this project, such as `__pycache__` or
+    /// `*.pyc`. Gitignore-style, like `search_excludes`. Display only: searches and the index
+    /// are not affected. Replaced whole through [`Message::UpdateProject`].
+    ///
+    /// [`Message::UpdateProject`]: crate::messages::Message::UpdateProject
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<String>,
     /// How much of this project Kubiq keeps an index of, or `None` to follow the application-wide
     /// default in [`crate::settings::HostSettings::index_level`].
     ///
@@ -610,6 +617,7 @@ mod tests {
             created_at: Utc::now(),
             last_opened_at: None,
             search_excludes: vec![],
+            hidden: vec![],
             index: None,
             mission_term: None,
             managed_repos: vec![],

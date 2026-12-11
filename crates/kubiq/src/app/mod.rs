@@ -1183,6 +1183,9 @@ pub struct AppState {
     /// The project settings dialog's search-excludes field: one pattern typed at a time, added on
     /// Enter. Folders picked with "Add folder…" never touch it — they go straight to the record.
     pub project_exclude_input: Entity<InputState>,
+    /// The project settings dialog's hidden-entries field: one name or glob at a time, added on
+    /// Enter.
+    pub project_hidden_input: Entity<InputState>,
     /// The project settings dialog's path field: read-only, filled by `fill_project_form` rather
     /// than typed into — so a long path can be scrolled and selected instead of overflowing a
     /// label.

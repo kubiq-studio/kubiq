@@ -49,6 +49,7 @@ impl AppState {
                 open.explorer.set_show_hidden(hidden);
                 open.teams.algo = teams_algo;
             }
+            self.sync_explorer_hide_rules(cx);
             // The tree is the host's, and a project shows nothing until it answers. One level:
             // what is inside a folder is asked for when the folder is opened.
             self.bus.send(Message::ProjectTree {

@@ -168,6 +168,7 @@ fn a_project_named(name: &str) -> ProjectSnapshot {
             created_at: Utc::now(),
             last_opened_at: None,
             search_excludes: Vec::new(),
+            hidden: Vec::new(),
             index: None,
             mission_term: None,
             tools: Vec::new(),

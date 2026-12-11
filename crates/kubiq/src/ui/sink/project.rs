@@ -1204,6 +1204,93 @@ fn search_excludes_row(
     )
 }
 
+/// This project's hidden entries: names and gitignore-style patterns the explorer does not draw.
+/// Each removes with a click; a field adds one. Sent immediately on every add or remove, the same
+/// rule `search_excludes_row` follows — see `AppState::set_project_hidden`.
+fn hidden_row(
+    app: &AppState,
+    project: ProjectId,
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
+    let excludes = WindowRegistry::read(cx)
+        .project(project)?
+        .record
+        .hidden
+        .clone();
+
+    let rows: Vec<AnyElement> = if excludes.is_empty() {
+        vec![
+            div()
+                .text_size(theme::font(Family::Chrome, Role::Label))
+                .text_color(theme::text_faint())
+                .child("Nothing hidden.")
+                .into_any_element(),
+        ]
+    } else {
+        excludes
+            .iter()
+            .enumerate()
+            .map(|(index, pattern)| {
+                let removed = pattern.clone();
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .py_1()
+                    .child(
+                        mono(pattern.clone(), theme::text())
+                            .text_size(theme::font(Family::Chrome, Role::Body)),
+                    )
+                    .child(
+                        row_action(
+                            ElementId::Name(format!("project-hidden-remove-{index}").into()),
+                            RowAction::Delete,
+                            cx.listener(move |this, _, _, cx| {
+                                this.remove_project_hidden(project, removed.clone(), cx)
+                            }),
+                        )
+                        .tip("Remove"),
+                    )
+                    .into_any_element()
+            })
+            .collect()
+    };
+
+    let hidden_input = &app.project_hidden_input;
+
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .py_3()
+            .border_b_1()
+            .border_color(theme::border())
+            .child(label_line(
+                "Hidden entries",
+                "Names and gitignore-style patterns the explorer does not draw. \
+                 `__pycache__` or `*.pyc` both work.",
+            ))
+            .child(div().flex().flex_col().children(rows))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        framed_active(theme::border(), input_on(hidden_input, window, cx))
+                            .h(px(28.))
+                            .w(px(200.))
+                            .items_center()
+                            .child(Input::new(hidden_input).appearance(false)),
+                    ),
+            )
+            .into_any_element(),
+    )
+}
+
 /// The project's knowledge base: one row per configured source, and the one way to add another.
 ///
 /// **A knowledge base hangs off a record**, so the sink's fixture page and the create form draw
@@ -1562,6 +1649,9 @@ fn general(app: &AppState, window: &Window, cx: &mut Context<AppState>, form: Fo
         .children(
             form_project(app, form, cx)
                 .and_then(|project| search_excludes_row(app, project, window, cx)),
+        )
+        .children(
+            form_project(app, form, cx).and_then(|project| hidden_row(app, project, window, cx)),
         )
         .children(form_project(app, form, cx).and_then(|project| repos_row(app, project, cx)))
         .into_any_element()

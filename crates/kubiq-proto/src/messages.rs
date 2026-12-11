@@ -1408,6 +1408,10 @@ pub enum Message {
         /// whole list.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         search_excludes: Option<Vec<String>>,
+        /// The names and globs the project's explorer does not draw. Absent leaves them as they
+        /// are; `Some` replaces the whole list.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hidden: Option<Vec<String>>,
         /// What to do with the project's indexing override. Absent leaves it as it is; see
         /// [`IndexChange`] for why this is not an `Option<Option<_>>`.
         #[serde(default, skip_serializing_if = "Option::is_none")]

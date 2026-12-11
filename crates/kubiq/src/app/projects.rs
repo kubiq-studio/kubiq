@@ -357,6 +357,7 @@ impl AppState {
             colour: None,
             custom_colour: None,
             search_excludes: None,
+            hidden: None,
             index: None,
             mission_term: None,
             tools: None,
@@ -397,6 +398,7 @@ impl AppState {
             colour: None,
             custom_colour: None,
             search_excludes: None,
+            hidden: None,
             index: None,
             mission_term: None,
             tools: None,
@@ -426,6 +428,7 @@ impl AppState {
             colour,
             custom_colour: custom,
             search_excludes: None,
+            hidden: None,
             index: None,
             mission_term: None,
             tools: None,
@@ -456,6 +459,7 @@ impl AppState {
             colour: None,
             custom_colour: None,
             search_excludes: None,
+            hidden: None,
             index: Some(index),
             mission_term: None,
             tools: None,
@@ -489,6 +493,7 @@ impl AppState {
             colour: None,
             custom_colour: None,
             search_excludes: None,
+            hidden: None,
             index: None,
             mission_term: Some(change),
             tools: None,
@@ -579,6 +584,7 @@ impl AppState {
             colour: None,
             custom_colour: None,
             search_excludes: None,
+            hidden: None,
             index: None,
             mission_term: None,
             tools: None,
@@ -613,6 +619,7 @@ impl AppState {
             colour: None,
             custom_colour: None,
             search_excludes: Some(excludes),
+            hidden: None,
             index: None,
             mission_term: None,
             tools: None,
@@ -651,6 +658,7 @@ impl AppState {
             colour: None,
             custom_colour: None,
             search_excludes: None,
+            hidden: None,
             index: None,
             mission_term: None,
             tools: None,
@@ -684,6 +692,7 @@ impl AppState {
             colour: None,
             custom_colour: None,
             search_excludes: None,
+            hidden: None,
             index: None,
             mission_term: None,
             tools: Some(tools),
@@ -718,6 +727,7 @@ impl AppState {
             colour: None,
             custom_colour: None,
             search_excludes: None,
+            hidden: None,
             index: None,
             mission_term: None,
             tools: None,
@@ -767,6 +777,97 @@ impl AppState {
         };
         excludes.retain(|p| p != &pattern);
         self.set_project_search_excludes(project, excludes, cx);
+    }
+
+    /// Write a project's whole hidden list, sent at once and applied to the snapshot every window
+    /// redraws from, the way `set_project_search_excludes` does for its list. The explorers follow
+    /// the snapshot, so the tree changes without a new listing.
+    pub fn set_project_hidden(
+        &mut self,
+        project: ProjectId,
+        hidden: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut snapshot) = WindowRegistry::read(cx).project(project).cloned() else {
+            return;
+        };
+        snapshot.record.hidden = hidden.clone();
+        self.bus.send(Message::UpdateProject {
+            project_id: project,
+            name: None,
+            colour: None,
+            custom_colour: None,
+            search_excludes: None,
+            hidden: Some(hidden),
+            index: None,
+            mission_term: None,
+            tools: None,
+            managed_repos: None,
+            lanes: None,
+            runs_on: None,
+            definitions_use_global: None,
+            definitions_allowed: None,
+        });
+        cx.global_mut::<WindowRegistry>().apply(snapshot);
+        self.sync_explorer_hide_rules(cx);
+        cx.notify();
+    }
+
+    /// Push each project's hidden list onto its explorer, and run the filter walk again where one
+    /// is typed: the cached hits were walked under the other rule.
+    pub(super) fn sync_explorer_hide_rules(&mut self, cx: &mut Context<Self>) {
+        let mut changed = false;
+        for (id, open) in self.projects.iter_mut() {
+            if let Some(snap) = WindowRegistry::read(cx).project(*id) {
+                changed |= open.explorer.set_hide_patterns(&snap.record.hidden);
+            }
+        }
+        let filter = self.workbench.file_filter.clone();
+        if changed && !filter.trim().is_empty() {
+            self.spawn_explorer_filter(filter, cx);
+        }
+    }
+
+    /// Drop one entry from a project's hidden list, the settings dialog's remove control.
+    pub fn remove_project_hidden(
+        &mut self,
+        project: ProjectId,
+        pattern: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut hidden) = WindowRegistry::read(cx)
+            .project(project)
+            .map(|snap| snap.record.hidden.clone())
+        else {
+            return;
+        };
+        hidden.retain(|p| p != &pattern);
+        self.set_project_hidden(project, hidden, cx);
+    }
+
+    /// Add what is typed into the settings dialog's hidden field, then clear the field. Empty text
+    /// and an entry already in the list are ignored.
+    pub fn add_project_hidden_from_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.editing_project() else {
+            return;
+        };
+        let pattern = self.project_hidden_input.read(cx).value().trim().to_string();
+        if pattern.is_empty() {
+            return;
+        }
+        let Some(mut hidden) = WindowRegistry::read(cx)
+            .project(project)
+            .map(|snap| snap.record.hidden.clone())
+        else {
+            return;
+        };
+        if hidden.iter().any(|p| p == &pattern) {
+            return;
+        }
+        hidden.push(pattern);
+        self.set_project_hidden(project, hidden, cx);
+        let field = self.project_hidden_input.clone();
+        field.update(cx, |state, cx| state.set_value("", window, cx));
     }
 
     /// The project the settings dialog is editing, if it is open on one that already exists. Only

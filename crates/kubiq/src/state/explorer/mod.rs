@@ -336,6 +336,8 @@ pub enum ExplorerAction {
     ExcludeFromSearch,
     /// A folder already in the project's `search_excludes`: offer to remove it.
     AddToSearch,
+    /// A row not matching the project's hidden list: add its name to the list.
+    SetHidden,
     /// A file or folder that is not shared: raise the share dialog.
     ShareWormhole,
     /// A file or folder that is shared: reopen the share dialog in its live state.
@@ -394,6 +396,7 @@ impl ExplorerAction {
             ExplorerAction::Delete => "Delete",
             ExplorerAction::CollapseAll => "Collapse all",
             ExplorerAction::ExcludeFromSearch => "Exclude from search",
+            ExplorerAction::SetHidden => "Set as hidden",
             ExplorerAction::AddToSearch => "Add to search",
             ExplorerAction::ShareWormhole => "Share via wormhole\u{2026}",
             ExplorerAction::Sharing => "Sharing\u{2026}",
@@ -521,6 +524,21 @@ impl ExplorerMenu {
                 at + 1,
                 ExplorerEntry {
                     action,
+                    enabled: true,
+                },
+            );
+        }
+        // Set as hidden sits ahead of Rename. A row that is drawn is not hidden by definition.
+        if self.path.as_deref().is_some_and(|path| !path.is_empty())
+            && self.readable
+            && let Some(at) = items
+                .iter()
+                .position(|item| item.action == ExplorerAction::Rename)
+        {
+            items.insert(
+                at,
+                ExplorerEntry {
+                    action: ExplorerAction::SetHidden,
                     enabled: true,
                 },
             );
@@ -724,6 +742,10 @@ pub struct ExplorerState {
     /// producer of rows and in the background prefetch. The interface derives hidden from the
     /// name — the wire carries no flag for it.
     show_hidden: bool,
+    /// The project's own hidden list, as given, and the matcher built from it. A matching node is
+    /// skipped with its whole subtree, in every producer of rows and in the background prefetch.
+    hide_patterns: Vec<String>,
+    hide_rules: Option<Arc<ignore::gitignore::Gitignore>>,
     /// Incremented every time a filter job starts or is cancelled, so a slow walk cannot land on
     /// a query the user has already left.
     filter_job: u64,
@@ -767,6 +789,7 @@ pub struct FilterSnap {
     /// walk draws a branch the user shut, or a dotfile the user is not looking at.
     filter_collapsed: HashSet<String>,
     show_hidden: bool,
+    hide_rules: Option<Arc<ignore::gitignore::Gitignore>>,
 }
 
 mod filter;

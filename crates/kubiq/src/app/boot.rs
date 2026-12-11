@@ -215,6 +215,8 @@ impl AppState {
         let project_form_hex = cx.new(|cx| InputState::new(window, cx).placeholder("#RRGGBB"));
         let project_exclude_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("*.log, **/build\u{2026}"));
+        let project_hidden_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("__pycache__, *.pyc\u{2026}"));
         // Seeded from the sink's fixture path so the kitchen sink shows it filled; the live dialog
         // overwrites it in `fill_project_form`, on the same beat as the name and colour fields.
         let project_path_input = cx.new(|cx| {
@@ -1655,6 +1657,17 @@ impl AppState {
             },
         ));
 
+        // Same gesture as the exclude field above, for the explorer's hidden list.
+        subscriptions.push(cx.subscribe_in(
+            &project_hidden_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.add_project_hidden_from_field(window, cx);
+                }
+            },
+        ));
+
         // The "Add source" modal's name field. It commits on every keystroke rather than on Enter
         // or blur, because what it commits is not a write to the host — it is the fact that the
         // user has named this source themselves, which is what stops the form seeding over them.
@@ -1762,6 +1775,7 @@ impl AppState {
             project_form_about.read(cx).focus_handle(cx),
             project_form_hex.read(cx).focus_handle(cx),
             project_exclude_input.read(cx).focus_handle(cx),
+            project_hidden_input.read(cx).focus_handle(cx),
             project_path_input.read(cx).focus_handle(cx),
             project_initials_input.read(cx).focus_handle(cx),
             kb_name_input.read(cx).focus_handle(cx),
@@ -2069,6 +2083,7 @@ impl AppState {
             project_form_about,
             project_form_hex,
             project_exclude_input,
+            project_hidden_input,
             project_path_input,
             project_initials_input,
             project_mission_term_input,

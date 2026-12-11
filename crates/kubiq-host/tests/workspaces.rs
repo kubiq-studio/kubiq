@@ -451,6 +451,7 @@ fn update_project_sent_with_a_workspace_id_renames_the_owner() {
         colour: None,
         custom_colour: None,
         search_excludes: None,
+        hidden: None,
         index: None,
         mission_term: None,
         tools: None,

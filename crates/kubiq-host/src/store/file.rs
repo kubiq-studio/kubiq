@@ -80,6 +80,7 @@ const PROJECT_RECORD_FIELDS: &[&str] = &[
     "created_at",
     "last_opened_at",
     "search_excludes",
+    "hidden",
     "index",
     "mission_term",
     "managed_repos",

@@ -686,6 +686,7 @@ fn render_real_shell(cx: &mut gpui::TestAppContext) -> Vec<UiMark> {
             created_at: chrono::Utc::now(),
             last_opened_at: None,
             search_excludes: Vec::new(),
+            hidden: Vec::new(),
             index: None,
             mission_term: None,
             tools: Vec::new(),

@@ -1059,6 +1059,7 @@ fn record_for(root: &Root) -> ProjectRecord {
         created_at: chrono::Utc::now(),
         last_opened_at: None,
         search_excludes: Vec::new(),
+        hidden: Vec::new(),
         index: None,
         mission_term: None,
         managed_repos: Vec::new(),

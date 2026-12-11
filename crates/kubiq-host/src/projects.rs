@@ -556,6 +556,7 @@ impl Projects {
                     None,
                     None,
                     None,
+                    None,
                 );
             }
             // The path is a uniqueness key, not an identity: this is the project that is there.
@@ -584,6 +585,7 @@ impl Projects {
             created_at: Utc::now(),
             last_opened_at: None,
             search_excludes: detect_search_excludes(&canonical),
+            hidden: Vec::new(),
             index: None,
             mission_term: None,
             managed_repos: Vec::new(),
@@ -674,6 +676,7 @@ impl Projects {
             created_at: Utc::now(),
             last_opened_at: None,
             search_excludes: Vec::new(),
+            hidden: Vec::new(),
             index: None,
             mission_term: None,
             managed_repos: Vec::new(),
@@ -708,6 +711,7 @@ impl Projects {
         colour: Option<usize>,
         custom_colour: Option<u32>,
         search_excludes: Option<Vec<String>>,
+        hidden: Option<Vec<String>>,
         index: Option<IndexChange>,
         mission_term: Option<MissionTermChange>,
         tools: Option<Vec<ToolDef>>,
@@ -731,6 +735,9 @@ impl Projects {
         }
         if let Some(search_excludes) = search_excludes {
             record.search_excludes = search_excludes;
+        }
+        if let Some(hidden) = hidden {
+            record.hidden = hidden;
         }
         if let Some(index) = index {
             record.index = index.resolve();
@@ -848,6 +855,7 @@ impl Projects {
         colour: Option<usize>,
         custom_colour: Option<u32>,
         search_excludes: Option<Vec<String>>,
+        hidden: Option<Vec<String>>,
         index: Option<IndexChange>,
         mission_term: Option<MissionTermChange>,
         tools: Option<Vec<ToolDef>>,
@@ -875,6 +883,7 @@ impl Projects {
                 colour,
                 custom_colour,
                 search_excludes,
+                hidden,
                 index,
                 mission_term,
                 tools,
@@ -895,6 +904,9 @@ impl Projects {
         }
         if let Some(search_excludes) = search_excludes {
             record.search_excludes = search_excludes;
+        }
+        if let Some(hidden) = hidden {
+            record.hidden = hidden;
         }
         if let Some(index) = index {
             record.index = index.resolve();
