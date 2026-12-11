@@ -197,4 +197,5 @@ failure with no diagnosis path at all. A sentence in isol8's embedding guide wou
 ## Related docs
 
 - [`tech/agent-manager.md`](../tech/agent-manager.md) — how `confined_launch` and the shim work here
+- [`isol8-child-spawn-eperm.md`](isol8-child-spawn-eperm.md) — a confined agent that cannot start `cmd` or PowerShell
 - [`backlog.md`](../backlog.md) — `G281`, `G289`, `G290`, `G292`, `G301`, `G302`
