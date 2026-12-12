@@ -25,9 +25,11 @@ use kubiq_proto::ids::{DbConnId, DbExportId, DbProbeId, DbSessionId};
 pub mod activity;
 pub mod analyzer;
 pub mod changes;
+pub mod copy;
 pub mod form;
 pub mod jobs;
 pub mod maintenance;
+pub mod object;
 pub mod open_file;
 pub mod pending;
 pub mod pg_settings;
@@ -36,6 +38,7 @@ pub mod sql;
 pub mod table;
 pub mod tablespaces;
 pub mod tree;
+pub mod utility;
 
 pub use activity::{DbActivityTab, db_activity_from_key, db_activity_key};
 pub use form::DbConnForm;
@@ -95,6 +98,7 @@ pub fn db_tab_label(key: &str) -> String {
         None if db_activity_from_key(key).is_some() => "Activity".to_string(),
         None if db_tablespaces_from_key(key).is_some() => "Tablespaces".to_string(),
         None if db_settings_from_key(key).is_some() => "Settings".to_string(),
+        None if object::db_object_from_key(key).is_some() => "Properties".to_string(),
         None => "SQL".to_string(),
     }
 }
@@ -130,10 +134,16 @@ pub struct DbState {
     pub settings: Vec<DbSettingsTab>,
     /// The plan analyzer tabs open, in the order they were opened.
     pub plans: Vec<analyzer::DbPlanTab>,
+    /// The object panels open, in the order they were opened.
+    pub objects: Vec<object::DbObjectTab>,
     /// The maintenance jobs this window started, for the Jobs panel. In memory only.
     pub jobs: jobs::DbJobs,
     /// The Maintenance dialog, while it is up.
     pub maintenance: Option<maintenance::MaintenanceDialog>,
+    /// The Import / Export dialog, while it is up.
+    pub copy: Option<copy::CopyDialog>,
+    /// The Backup or Restore dialog, while it is up.
+    pub utility: Option<utility::UtilityDialog>,
     /// The `DbTableProps` asked by the explorer's *Copy DDL*: the reply goes to the clipboard.
     pub ddl_copies: Vec<kubiq_proto::ids::DbQueryId>,
     /// The prompt a connection raised by answering `NeedsPassword`, while it is up.
@@ -299,6 +309,14 @@ impl DbState {
         self.plans.iter_mut().find(|tab| tab.key == key)
     }
 
+    pub fn object_tab(&self, key: &str) -> Option<&object::DbObjectTab> {
+        self.objects.iter().find(|tab| tab.key == key)
+    }
+
+    pub fn object_tab_mut(&mut self, key: &str) -> Option<&mut object::DbObjectTab> {
+        self.objects.iter_mut().find(|tab| tab.key == key)
+    }
+
     /// Whether a panel key names a tab this project has open — the dock's `file_open` answer for
     /// the database kinds.
     pub fn holds_tab(&self, key: &str) -> bool {
@@ -309,6 +327,7 @@ impl DbState {
             || self.tablespaces_tab(key).is_some()
             || self.settings_tab(key).is_some()
             || self.plan_tab(key).is_some()
+            || self.object_tab(key).is_some()
     }
 
     /// Every open tab's key, tables first.
@@ -327,6 +346,7 @@ impl DbState {
             || !self.tablespaces.is_empty()
             || !self.settings.is_empty()
             || !self.plans.is_empty()
+            || !self.objects.is_empty()
     }
 }
 

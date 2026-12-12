@@ -247,7 +247,154 @@ pub enum PgChange {
     DropTablespace {
         name: String,
     },
+    // ── Databases, schemas, views, sequences, functions ([`super::objects`]) ──
+    /// It cannot run inside a transaction.
+    CreateDatabase {
+        name: String,
+        options: CreateDatabaseOptions,
+    },
+    /// `force` (PostgreSQL 13) ends the other sessions first. It cannot run inside a
+    /// transaction.
+    DropDatabase {
+        name: String,
+        force: bool,
+    },
+    /// Fails while another session is connected to the database.
+    RenameDatabase {
+        from: String,
+        to: String,
+    },
+    SetDatabaseOwner {
+        name: String,
+        owner: String,
+    },
+    /// `None` leaves the option as it is.
+    SetDatabaseOptions {
+        name: String,
+        options: DatabaseOptions,
+    },
+    /// Fails while another session is connected to the database. It cannot run inside a
+    /// transaction.
+    SetDatabaseTablespace {
+        name: String,
+        tablespace: String,
+    },
+    SetDatabaseComment {
+        name: String,
+        comment: Option<String>,
+    },
+    CreateSchema {
+        name: String,
+        owner: Option<String>,
+    },
+    RenameSchema {
+        from: String,
+        to: String,
+    },
+    SetSchemaOwner {
+        name: String,
+        owner: String,
+    },
+    SetSchemaComment {
+        name: String,
+        comment: Option<String>,
+    },
+    DropSchema {
+        name: String,
+        cascade: bool,
+    },
+    /// `CREATE OR REPLACE VIEW … [WITH (options)] AS definition`. `options` are `key=value`
+    /// (`check_option`, `security_barrier`, `security_invoker`) and replace the view's own.
+    ReplaceView {
+        view: TableTarget,
+        definition: String,
+        options: Vec<String>,
+    },
+    /// `ALTER VIEW … SET (name = value)`; `None` resets it.
+    SetViewOption {
+        view: TableTarget,
+        name: String,
+        value: Option<String>,
+    },
+    RenameView {
+        view: TableTarget,
+        materialized: bool,
+        to: String,
+    },
+    SetViewOwner {
+        view: TableTarget,
+        materialized: bool,
+        owner: String,
+    },
+    SetViewComment {
+        view: TableTarget,
+        materialized: bool,
+        comment: Option<String>,
+    },
+    /// `REFRESH MATERIALIZED VIEW [CONCURRENTLY] … [WITH NO DATA]`.
+    RefreshMaterializedView {
+        view: TableTarget,
+        concurrently: bool,
+        with_data: bool,
+    },
+    AlterSequence {
+        sequence: TableTarget,
+        options: SequenceOptions,
+    },
+    /// `SELECT setval(…, value, is_called)`.
+    SetSequenceValue {
+        sequence: TableTarget,
+        value: i64,
+        is_called: bool,
+    },
+    RenameSequence {
+        sequence: TableTarget,
+        to: String,
+    },
+    SetSequenceOwner {
+        sequence: TableTarget,
+        owner: String,
+    },
+    SetSequenceComment {
+        sequence: TableTarget,
+        comment: Option<String>,
+    },
+    RenameFunction {
+        function: FunctionTarget,
+        to: String,
+    },
+    SetFunctionOwner {
+        function: FunctionTarget,
+        owner: String,
+    },
+    SetFunctionComment {
+        function: FunctionTarget,
+        comment: Option<String>,
+    },
+    /// A whole `CREATE OR REPLACE FUNCTION|PROCEDURE` statement, as the SQL view shows it and
+    /// the user edited it. One statement only ([`super::objects::one_statement`]).
+    ReplaceFunction {
+        function: FunctionTarget,
+        definition: String,
+    },
+    /// A grant on a database, a schema, a sequence or a function. `privileges` are keywords of
+    /// [`GrantTarget::privileges`], or `ALL`.
+    GrantOn {
+        object: GrantTarget,
+        grantee: String,
+        privileges: Vec<String>,
+        with_grant: bool,
+    },
+    RevokeOn {
+        object: GrantTarget,
+        grantee: String,
+        privileges: Vec<String>,
+    },
 }
+
+pub use super::objects::{
+    CreateDatabaseOptions, DatabaseOptions, FunctionTarget, GrantTarget, SequenceOptions,
+};
 
 /// The parameters whose value is a list of names (`GUC_LIST_QUOTE`). `SET` takes each item as its
 /// own string literal: `search_path = 'app', '$user'`.
@@ -628,11 +775,12 @@ pub fn render(change: &PgChange, mode: Render) -> Result<Vec<String>, String> {
             "DROP TABLESPACE {}",
             ident("tablespace name", name)?
         )),
+        other => super::objects::render(other, mode),
     }
 }
 
 /// A parameter or option name: letters, digits, `_` and `.` only.
-fn plain_name(field: &str, name: &str) -> Result<String, String> {
+pub(super) fn plain_name(field: &str, name: &str) -> Result<String, String> {
     let name = name.trim();
     if name.is_empty()
         || !name
@@ -705,7 +853,7 @@ fn parameter_value(param: &str, value: &str) -> Result<String, String> {
     Ok(items.join(", "))
 }
 
-fn nonempty(field: &str, text: &str) -> Result<String, String> {
+pub(super) fn nonempty(field: &str, text: &str) -> Result<String, String> {
     if text.trim().is_empty() {
         Err(format!("{field}: empty"))
     } else {
@@ -714,24 +862,24 @@ fn nonempty(field: &str, text: &str) -> Result<String, String> {
 }
 
 /// A quoted name; an empty one is an error naming `field`.
-fn ident(field: &str, name: &str) -> Result<String, String> {
+pub(super) fn ident(field: &str, name: &str) -> Result<String, String> {
     nonempty(field, name).map(|n| quote_ident(&n))
 }
 
-fn tbl(table: &TableTarget) -> Result<String, String> {
+pub(super) fn tbl(table: &TableTarget) -> Result<String, String> {
     Ok(qualified(
         &nonempty("schema", &table.schema)?,
         &nonempty("table name", &table.name)?,
     ))
 }
 
-fn comment_text(comment: &Option<String>) -> String {
+pub(super) fn comment_text(comment: &Option<String>) -> String {
     comment
         .as_deref()
         .map_or_else(|| "NULL".to_string(), quote_literal)
 }
 
-fn grantee_name(grantee: &str) -> Result<String, String> {
+pub(super) fn grantee_name(grantee: &str) -> Result<String, String> {
     if grantee.trim().eq_ignore_ascii_case("public") {
         Ok("PUBLIC".into())
     } else {
@@ -767,7 +915,7 @@ fn privilege_list(privileges: &[String]) -> Result<String, String> {
 /// parameter), an `E'…'` escape string, and a backslash inside a literal (its meaning depends on
 /// `standard_conforming_strings`). The rendered SQL runs on the simple protocol, which runs every
 /// statement it is given, so a scan that ends a literal early would let a second statement through.
-fn fragment(field: &str, text: &str) -> Result<String, String> {
+pub(super) fn fragment(field: &str, text: &str) -> Result<String, String> {
     let text = text.trim();
     if text.is_empty() {
         return Err(format!("{field}: empty"));
@@ -892,9 +1040,13 @@ fn role_attrs(attrs: &RoleAttrs, mode: Render) -> Result<String, String> {
 }
 
 /// What the change is, when no transaction can hold it: a `CONCURRENTLY` index change,
-/// `CREATE TABLESPACE` or `DROP TABLESPACE`.
-fn runs_alone(change: &PgChange) -> Option<&'static str> {
+/// `CREATE TABLESPACE`, `DROP TABLESPACE`, `CREATE DATABASE`, `DROP DATABASE` or
+/// `ALTER DATABASE … SET TABLESPACE`.
+pub fn runs_alone(change: &PgChange) -> Option<&'static str> {
     match change {
+        PgChange::CreateDatabase { .. } => Some("CREATE DATABASE"),
+        PgChange::DropDatabase { .. } => Some("DROP DATABASE"),
+        PgChange::SetDatabaseTablespace { .. } => Some("ALTER DATABASE … SET TABLESPACE"),
         PgChange::CreateIndex { index, .. } if index.concurrently => {
             Some("a CONCURRENTLY index change")
         }

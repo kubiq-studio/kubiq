@@ -1258,3 +1258,743 @@ fn activity_reads_and_the_signal_is_guarded() {
         .unwrap();
     admin.execute("DROP ROLE kubiq_live_secret").unwrap();
 }
+
+// ---- import and export over COPY ---------------------------------------------------------------
+
+#[test]
+fn copy_round_trips_and_a_failed_import_keeps_nothing() {
+    use crate::pg::copy::{CopyDirection, CopyOptions, CopySource, CopySpec};
+    use crate::pg::version::PgVersion;
+
+    let Some(cfg) = server() else { return };
+    let mut admin = connect(&cfg).unwrap();
+    let db = "kubiq_live_copy";
+    let mut c = fresh_db(&mut admin, &cfg, db);
+    c.execute(
+        "CREATE TABLE public.items (id int PRIMARY KEY, name text, price numeric(8,2), note text)",
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO public.items SELECT n, 'item ' || n, n * 1.5, \
+         CASE WHEN n % 3 = 0 THEN NULL ELSE 'a, \"quoted\"\nline' END \
+         FROM generate_series(1, 2000) n",
+    )
+    .unwrap();
+    let v = PgVersion(version(&mut c) as u32);
+    let spec = |direction| CopySpec {
+        direction,
+        source: CopySource::Table {
+            schema: "public".into(),
+            name: "items".into(),
+            columns: Vec::new(),
+        },
+        options: CopyOptions {
+            header: true,
+            ..CopyOptions::default()
+        },
+    };
+    let digest = "SELECT md5(string_agg(i::text, '|' ORDER BY id)) FROM public.items i";
+    let before = text(&mut c, digest);
+
+    // Export.
+    let mut file = Vec::new();
+    let mut seen = 0;
+    let out = c
+        .copy_out(
+            &spec(CopyDirection::Export).render(v).unwrap(),
+            &mut file,
+            &mut |n| {
+                seen = n;
+                true
+            },
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(out.bytes as usize, file.len());
+    assert_eq!(seen as usize, file.len());
+    assert!(file.starts_with(b"id,name,price,note\n"));
+
+    // Truncate, then import.
+    c.execute("TRUNCATE public.items").unwrap();
+    let sql = spec(CopyDirection::Import).render(v).unwrap();
+    let done = c
+        .copy_in(&sql, &mut file.as_slice(), &mut |_| true)
+        .unwrap()
+        .unwrap();
+    assert_eq!(done.rows, Some(2000));
+    assert_eq!(done.bytes as usize, file.len());
+    assert_eq!(text(&mut c, digest), before);
+
+    // A bad row near the end: the statement fails, and no row of the file stays.
+    c.execute("TRUNCATE public.items").unwrap();
+    let mut bad = file.clone();
+    bad.extend_from_slice(b"oops,x,1,y\n");
+    let err = c
+        .copy_in(&sql, &mut bad.as_slice(), &mut |_| true)
+        .unwrap_err();
+    assert!(err.to_string().contains("integer"), "{err}");
+    assert_eq!(int(&mut c, "SELECT count(*) FROM public.items"), 0);
+
+    // A stop part way through an import keeps nothing; the session still works.
+    let stopped = c
+        .copy_in(&sql, &mut file.as_slice(), &mut |_| false)
+        .unwrap_err();
+    assert!(matches!(stopped, DbError::Cancelled), "{stopped}");
+    assert_eq!(int(&mut c, "SELECT count(*) FROM public.items"), 0);
+
+    // A stop part way through an export cancels the server's statement.
+    c.copy_in(&sql, &mut file.as_slice(), &mut |_| true).unwrap();
+    let mut sink = Vec::new();
+    let big = CopySpec {
+        source: CopySource::Query {
+            sql: "SELECT n, repeat('x', 200) FROM generate_series(1, 2000000) n".into(),
+        },
+        ..spec(CopyDirection::Export)
+    };
+    let stopped = c
+        .copy_out(&big.render(v).unwrap(), &mut sink, &mut |n| n < 100_000)
+        .unwrap_err();
+    assert!(matches!(stopped, DbError::Cancelled), "{stopped}");
+    assert_eq!(int(&mut c, "SELECT count(*) FROM public.items"), 2000);
+
+    drop(c);
+    admin
+        .execute(&format!("DROP DATABASE {db} WITH (FORCE)"))
+        .unwrap();
+}
+
+// ---- object properties: databases, schemas, views, sequences, functions -------------------------
+
+mod objects {
+    use super::*;
+    use crate::pg::objects::{
+        CreateDatabaseOptions, DatabaseOptions, FunctionTarget, GrantTarget, OwnedBy, PgObject,
+        PgObjectProps, PgObjectRef, SequenceOptions,
+    };
+
+    fn read(c: &mut Box<dyn Connection>, object: PgObjectRef) -> PgObjectProps {
+        c.object_props(&object)
+            .unwrap()
+            .expect("PostgreSQL has object properties")
+    }
+
+    fn schema(db: &str, name: &str) -> PgObjectRef {
+        PgObjectRef::Schema {
+            database: Some(db.into()),
+            name: name.into(),
+        }
+    }
+
+    fn sequence(db: &str, name: &str) -> PgObjectRef {
+        PgObjectRef::Sequence {
+            database: Some(db.into()),
+            schema: "app".into(),
+            name: name.into(),
+        }
+    }
+
+    fn function(db: &str, name: &str, args: Option<&str>) -> PgObjectRef {
+        PgObjectRef::Function {
+            database: Some(db.into()),
+            schema: "app".into(),
+            name: name.into(),
+            args: args.map(String::from),
+        }
+    }
+
+    fn view(db: &str, name: &str) -> PgObjectRef {
+        PgObjectRef::View {
+            database: Some(db.into()),
+            schema: "app".into(),
+            name: name.into(),
+        }
+    }
+
+    const FIXTURE: &str = "CREATE SCHEMA app;
+        COMMENT ON SCHEMA app IS 'the app';
+        GRANT USAGE ON SCHEMA app TO kubiq_live_obj_reader;
+        CREATE TABLE app.t (id integer PRIMARY KEY, name text);
+        CREATE SEQUENCE app.s AS integer INCREMENT 5 START 10 MINVALUE 1 MAXVALUE 1000 CACHE 2 CYCLE;
+        ALTER SEQUENCE app.s OWNED BY app.t.id;
+        COMMENT ON SEQUENCE app.s IS 'ids';
+        GRANT USAGE ON SEQUENCE app.s TO kubiq_live_obj_reader;
+        CREATE FUNCTION app.add(a integer, b integer DEFAULT 1) RETURNS integer
+          LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE COST 5
+          SET search_path = app AS $$SELECT a + b$$;
+        CREATE FUNCTION app.add(a text) RETURNS text LANGUAGE sql AS $$SELECT a || '!'$$;
+        COMMENT ON FUNCTION app.add(integer, integer) IS 'adds';
+        REVOKE EXECUTE ON FUNCTION app.add(integer, integer) FROM PUBLIC;
+        GRANT EXECUTE ON FUNCTION app.add(integer, integer) TO kubiq_live_obj_reader;
+        CREATE PROCEDURE app.touch(n integer) LANGUAGE plpgsql SECURITY DEFINER
+          AS $$BEGIN PERFORM n; END$$;
+        CREATE VIEW app.v WITH (security_barrier = true) AS SELECT id, name FROM app.t WHERE id > 0
+          WITH LOCAL CHECK OPTION;
+        CREATE MATERIALIZED VIEW app.mv AS SELECT id FROM app.t WITH NO DATA;
+        CREATE INDEX mv_id ON app.mv (id);";
+
+    #[test]
+    fn object_props_read_and_the_ddl_runs_again() {
+        let Some(cfg) = server() else { return };
+        let mut admin = connect(&cfg).unwrap();
+        let (db, scratch) = ("kubiq_live_objects", "kubiq_live_objects_scratch");
+        let _ = admin.execute(&format!("DROP DATABASE IF EXISTS {scratch} WITH (FORCE)"));
+        drop_roles(&mut admin, &cfg, &["kubiq_live_obj_reader"], &[db, scratch]);
+        admin.execute("CREATE ROLE kubiq_live_obj_reader").unwrap();
+        let mut c = fresh_db(&mut admin, &cfg, db);
+        c.execute(FIXTURE).unwrap();
+        c.execute("SELECT nextval('app.s')").unwrap();
+
+        // the database
+        admin
+            .execute(&format!("COMMENT ON DATABASE {db} IS 'objects'"))
+            .unwrap();
+        let p = read(&mut c, PgObjectRef::Database { name: db.into() });
+        assert!(p.roles.iter().any(|r| r == "kubiq_live_obj_reader"));
+        let PgObject::Database(d) = &p.object else {
+            panic!("a database")
+        };
+        assert_eq!(d.comment.as_deref(), Some("objects"));
+        assert_eq!(d.encoding, "UTF8");
+        assert!(d.allow_connections && !d.is_template && d.connection_limit == -1);
+        assert!(d.size_bytes.is_some_and(|n| n > 0));
+        assert!(d.privileges.iter().any(|g| g.grantee == "PUBLIC"));
+        if version(&mut c) >= 150000 {
+            assert!(d.locale_provider.is_some());
+        }
+        assert!(p.ddl.contains(&format!("CREATE DATABASE {db}")));
+
+        // the schema
+        let p = read(&mut c, schema(db, "app"));
+        let PgObject::Schema(s) = &p.object else {
+            panic!("a schema")
+        };
+        assert_eq!(s.comment.as_deref(), Some("the app"));
+        let count = |label: &str| s.counts.iter().find(|r| r.label == label).unwrap().value.clone();
+        assert_eq!(count("Tables"), "1");
+        assert_eq!(count("Sequences"), "1");
+        assert_eq!(count("Functions"), "3");
+        assert!(
+            s.privileges
+                .iter()
+                .any(|g| g.grantee == "kubiq_live_obj_reader" && g.privileges == ["USAGE"])
+        );
+
+        // the sequence
+        let p = read(&mut c, sequence(db, "s"));
+        let PgObject::Sequence(q) = &p.object else {
+            panic!("a sequence")
+        };
+        assert_eq!(
+            (q.data_type.as_str(), q.start, q.increment, q.min, q.max, q.cache, q.cycle),
+            ("integer", 10, 5, 1, 1000, 2, true)
+        );
+        assert_eq!(
+            q.owned_by,
+            Some(OwnedBy {
+                table: "t".into(),
+                column: "id".into()
+            })
+        );
+        // the value on disk runs ahead of `nextval` by the cache
+        assert!(q.last_value.is_some_and(|n| n >= 10));
+
+        // the functions: an overloaded name asks for its arguments
+        let overloaded = c.object_props(&function(db, "add", None)).unwrap_err();
+        assert!(overloaded.to_string().contains("overloaded"), "{overloaded}");
+        let p = read(&mut c, function(db, "add", Some("a integer, b integer")));
+        let PgObject::Function(f) = &p.object else {
+            panic!("a function")
+        };
+        assert_eq!(f.kind, 'f');
+        assert_eq!(f.arguments, "a integer, b integer DEFAULT 1");
+        assert_eq!(f.result.as_deref(), Some("integer"));
+        assert_eq!(
+            (f.language.as_str(), f.volatility, f.strict, f.parallel),
+            ("sql", 'i', true, 's')
+        );
+        assert_eq!(f.cost, "5");
+        assert_eq!(f.config, ["search_path=app"]);
+        assert_eq!(f.body, "SELECT a + b");
+        assert!(!f.privileges.iter().any(|g| g.grantee == "PUBLIC"));
+        let p = read(&mut c, function(db, "touch", None));
+        let PgObject::Function(t) = &p.object else {
+            panic!("a procedure")
+        };
+        assert!(t.is_procedure() && t.security_definer && t.result.is_none());
+
+        // the view and the materialized view
+        let p = read(&mut c, view(db, "v"));
+        let PgObject::View(v) = &p.object else {
+            panic!("a view")
+        };
+        assert_eq!(v.general.relkind, 'v');
+        assert!(v.general.options.iter().any(|o| o == "check_option=local"));
+        assert!(v.general.options.iter().any(|o| o == "security_barrier=true"));
+        let p = read(&mut c, view(db, "mv"));
+        let PgObject::View(mv) = &p.object else {
+            panic!("a materialized view")
+        };
+        assert_eq!(mv.general.populated, Some(false));
+        assert_eq!(mv.indexes.len(), 1);
+        assert!(matches!(
+            c.object_props(&view(db, "t")),
+            Err(DbError::NotFound(_))
+        ));
+
+        // the DDL of the schema, the sequence and the functions, run in an empty database,
+        // makes the same objects
+        let objects = [
+            schema(db, "app"),
+            sequence(db, "s"),
+            function(db, "add", Some("a integer, b integer")),
+            function(db, "add", Some("a text")),
+            function(db, "touch", None),
+        ];
+        let before: Vec<PgObjectProps> = objects.iter().map(|o| read(&mut c, o.clone())).collect();
+        let mut s = fresh_db(&mut admin, &cfg, scratch);
+        for p in &before {
+            if let Err(e) = s.execute(&p.ddl) {
+                panic!("the DDL does not run: {e}\n{}", p.ddl);
+            }
+            if matches!(p.object, PgObject::Schema(_)) {
+                s.execute("CREATE TABLE app.t (id integer PRIMARY KEY, name text)")
+                    .unwrap();
+            }
+        }
+        let on_scratch = |o: &PgObjectRef| -> PgObjectRef {
+            let mut o = o.clone();
+            match &mut o {
+                PgObjectRef::Schema { database, .. }
+                | PgObjectRef::Sequence { database, .. }
+                | PgObjectRef::Function { database, .. }
+                | PgObjectRef::View { database, .. } => *database = Some(scratch.into()),
+                PgObjectRef::Database { .. } => {}
+            }
+            o
+        };
+        for (o, was) in objects.iter().zip(&before) {
+            let mut now = read(&mut s, on_scratch(o));
+            if let (PgObject::Sequence(n), PgObject::Sequence(w)) = (&mut now.object, &was.object) {
+                n.last_value = w.last_value;
+            }
+            if let (PgObject::Schema(n), PgObject::Schema(w)) = (&mut now.object, &was.object) {
+                n.counts = w.counts.clone();
+            }
+            assert_eq!(now.object, was.object, "{o:?}");
+            assert_eq!(now.ddl, was.ddl, "{o:?}");
+        }
+
+        // the database's DDL: its CREATE alone (it cannot run in a script), then the rest
+        drop(s);
+        admin
+            .execute(&format!("DROP DATABASE {scratch} WITH (FORCE)"))
+            .unwrap();
+        let was = read(&mut admin, PgObjectRef::Database { name: db.into() });
+        let ddl = was.ddl.replace(db, scratch);
+        let from = ddl.find("CREATE DATABASE").unwrap();
+        let (create, rest) = ddl[from..].split_once(";\n").unwrap();
+        admin.execute(create).unwrap();
+        admin.execute(rest).unwrap();
+        let now = read(
+            &mut admin,
+            PgObjectRef::Database {
+                name: scratch.into(),
+            },
+        );
+        let (PgObject::Database(mut n), PgObject::Database(w)) = (now.object, was.object) else {
+            panic!("two databases")
+        };
+        n.name = w.name.clone();
+        n.size_bytes = w.size_bytes;
+        assert_eq!(n, w);
+
+        drop(c);
+        for d in [scratch, db] {
+            admin
+                .execute(&format!("DROP DATABASE {d} WITH (FORCE)"))
+                .unwrap();
+        }
+        admin.execute("DROP ROLE kubiq_live_obj_reader").unwrap();
+    }
+
+    #[test]
+    fn every_object_change_applies() {
+        let Some(cfg) = server() else { return };
+        let mut admin = connect(&cfg).unwrap();
+        let (db, made) = ("kubiq_live_objchange", "kubiq_live_objchange_made");
+        for d in [made, "kubiq_live_objchange_renamed"] {
+            let _ = admin.execute(&format!("DROP DATABASE IF EXISTS {d} WITH (FORCE)"));
+        }
+        drop_roles(&mut admin, &cfg, &["kubiq_live_obj_owner"], &[db]);
+        admin.execute("CREATE ROLE kubiq_live_obj_owner").unwrap();
+        let mut c = fresh_db(&mut admin, &cfg, db);
+        c.execute(FIXTURE.replace("kubiq_live_obj_reader", "kubiq_live_obj_owner").as_str())
+            .unwrap();
+        let v = version(&mut c);
+        let owner = "kubiq_live_obj_owner".to_string();
+
+        // database: create alone, then options, owner, comment, grants, rename, drop
+        ok(
+            &mut admin,
+            &[PgChange::CreateDatabase {
+                name: made.into(),
+                options: CreateDatabaseOptions {
+                    owner: Some(owner.clone()),
+                    template: Some("template0".into()),
+                    encoding: Some("UTF8".into()),
+                    connection_limit: Some(3),
+                    ..Default::default()
+                },
+            }],
+        );
+        ok(
+            &mut admin,
+            &[
+                PgChange::SetDatabaseOptions {
+                    name: made.into(),
+                    options: DatabaseOptions {
+                        connection_limit: Some(7),
+                        is_template: Some(true),
+                        allow_connections: Some(false),
+                    },
+                },
+                PgChange::SetDatabaseComment {
+                    name: made.into(),
+                    comment: Some("made".into()),
+                },
+                PgChange::SetDatabaseOwner {
+                    name: made.into(),
+                    owner: "postgres".into(),
+                },
+                PgChange::RevokeOn {
+                    object: GrantTarget::Database { name: made.into() },
+                    grantee: "PUBLIC".into(),
+                    privileges: vec!["TEMPORARY".into()],
+                },
+                PgChange::GrantOn {
+                    object: GrantTarget::Database { name: made.into() },
+                    grantee: owner.clone(),
+                    privileges: vec!["CREATE".into()],
+                    with_grant: true,
+                },
+            ],
+        );
+        let p = read(&mut admin, PgObjectRef::Database { name: made.into() });
+        let PgObject::Database(d) = &p.object else {
+            panic!("a database")
+        };
+        assert_eq!(
+            (d.connection_limit, d.is_template, d.allow_connections, d.owner.as_str()),
+            (7, true, false, "postgres")
+        );
+        assert_eq!(d.comment.as_deref(), Some("made"));
+        let public = d.privileges.iter().find(|g| g.grantee == "PUBLIC").unwrap();
+        assert_eq!(public.privileges, ["CONNECT"]);
+        let granted = d.privileges.iter().find(|g| g.grantee == owner).unwrap();
+        assert_eq!(granted.grantable, ["CREATE"]);
+        ok(
+            &mut admin,
+            &[
+                PgChange::SetDatabaseOptions {
+                    name: made.into(),
+                    options: DatabaseOptions {
+                        is_template: Some(false),
+                        allow_connections: Some(true),
+                        ..Default::default()
+                    },
+                },
+                PgChange::RenameDatabase {
+                    from: made.into(),
+                    to: "kubiq_live_objchange_renamed".into(),
+                },
+            ],
+        );
+        // a rename while a session is connected fails, and the hint names the Activity panel
+        let mut busy = connect(&on(&cfg, "kubiq_live_objchange_renamed")).unwrap();
+        busy.ping().unwrap();
+        let rename = PgChange::RenameDatabase {
+            from: "kubiq_live_objchange_renamed".into(),
+            to: made.into(),
+        };
+        let e = apply(&mut admin, std::slice::from_ref(&rename)).unwrap_err();
+        assert!(
+            crate::pg::objects::failure_hint(&rename, &e).is_some_and(|h| h.contains("Activity")),
+            "{e}"
+        );
+        drop(busy);
+        ok(
+            &mut admin,
+            &[PgChange::DropDatabase {
+                name: "kubiq_live_objchange_renamed".into(),
+                force: v >= 130000,
+            }],
+        );
+
+        // schema
+        ok(
+            &mut c,
+            &[
+                PgChange::CreateSchema {
+                    name: "extra".into(),
+                    owner: Some(owner.clone()),
+                },
+                PgChange::SetSchemaComment {
+                    name: "extra".into(),
+                    comment: Some("more".into()),
+                },
+                PgChange::GrantOn {
+                    object: GrantTarget::Schema {
+                        name: "extra".into(),
+                    },
+                    grantee: "PUBLIC".into(),
+                    privileges: vec!["USAGE".into()],
+                    with_grant: false,
+                },
+                PgChange::RenameSchema {
+                    from: "extra".into(),
+                    to: "Extra".into(),
+                },
+                PgChange::SetSchemaOwner {
+                    name: "Extra".into(),
+                    owner: "postgres".into(),
+                },
+            ],
+        );
+        let p = read(&mut c, schema(db, "Extra"));
+        let PgObject::Schema(s) = &p.object else {
+            panic!("a schema")
+        };
+        assert_eq!((s.owner.as_str(), s.comment.as_deref()), ("postgres", Some("more")));
+        assert!(s.privileges.iter().any(|g| g.grantee == "PUBLIC"));
+        ok(
+            &mut c,
+            &[PgChange::DropSchema {
+                name: "Extra".into(),
+                cascade: false,
+            }],
+        );
+        assert!(matches!(
+            c.object_props(&schema(db, "Extra")),
+            Err(DbError::NotFound(_))
+        ));
+
+        // view: replace with options, set an option, rename, owner, comment
+        let vt = target("app", "v");
+        ok(
+            &mut c,
+            &[
+                PgChange::ReplaceView {
+                    view: vt.clone(),
+                    definition: "SELECT id, name, upper(name) AS shout FROM app.t;".into(),
+                    options: vec!["check_option=cascaded".into()],
+                },
+                PgChange::SetViewOption {
+                    view: vt.clone(),
+                    name: "security_barrier".into(),
+                    value: Some("true".into()),
+                },
+                PgChange::SetViewComment {
+                    view: vt.clone(),
+                    materialized: false,
+                    comment: Some("shouting".into()),
+                },
+                PgChange::SetViewOwner {
+                    view: vt.clone(),
+                    materialized: false,
+                    owner: owner.clone(),
+                },
+                PgChange::RenameView {
+                    view: vt,
+                    materialized: false,
+                    to: "v2".into(),
+                },
+            ],
+        );
+        let p = read(&mut c, view(db, "v2"));
+        let PgObject::View(vp) = &p.object else {
+            panic!("a view")
+        };
+        assert_eq!(vp.columns.len(), 3);
+        assert!(vp.general.options.iter().any(|o| o == "check_option=cascaded"));
+        assert!(vp.general.options.iter().any(|o| o == "security_barrier=true"));
+        assert_eq!(vp.general.comment.as_deref(), Some("shouting"));
+        assert_eq!(vp.general.owner, owner);
+        if v >= 150000 {
+            ok(
+                &mut c,
+                &[PgChange::SetViewOption {
+                    view: target("app", "v2"),
+                    name: "security_invoker".into(),
+                    value: Some("on".into()),
+                }],
+            );
+        }
+
+        // materialized view: refresh, then concurrently (it has a unique index)
+        c.execute("CREATE UNIQUE INDEX mv_id_unique ON app.mv (id)")
+            .unwrap();
+        let mvt = target("app", "mv");
+        ok(
+            &mut c,
+            &[PgChange::RefreshMaterializedView {
+                view: mvt.clone(),
+                concurrently: false,
+                with_data: true,
+            }],
+        );
+        ok(
+            &mut c,
+            &[
+                PgChange::RefreshMaterializedView {
+                    view: mvt.clone(),
+                    concurrently: true,
+                    with_data: true,
+                },
+                PgChange::SetViewComment {
+                    view: mvt.clone(),
+                    materialized: true,
+                    comment: Some("fresh".into()),
+                },
+            ],
+        );
+        let p = read(&mut c, view(db, "mv"));
+        let PgObject::View(mp) = &p.object else {
+            panic!("a materialized view")
+        };
+        assert_eq!(mp.general.populated, Some(true));
+        assert_eq!(mp.general.comment.as_deref(), Some("fresh"));
+
+        // sequence: options, value, owner, comment, grants, rename
+        let st = target("app", "s");
+        ok(
+            &mut c,
+            &[
+                PgChange::AlterSequence {
+                    sequence: st.clone(),
+                    options: SequenceOptions {
+                        data_type: Some("bigint".into()),
+                        increment: Some(2),
+                        max: Some(None),
+                        cache: Some(1),
+                        cycle: Some(false),
+                        owned_by: Some(None),
+                        ..Default::default()
+                    },
+                },
+                PgChange::SetSequenceValue {
+                    sequence: st.clone(),
+                    value: 41,
+                    is_called: true,
+                },
+                PgChange::SetSequenceComment {
+                    sequence: st.clone(),
+                    comment: None,
+                },
+                PgChange::GrantOn {
+                    object: GrantTarget::Sequence(st.clone()),
+                    grantee: owner.clone(),
+                    privileges: vec!["SELECT".into(), "UPDATE".into()],
+                    with_grant: false,
+                },
+                PgChange::SetSequenceOwner {
+                    sequence: st.clone(),
+                    owner: owner.clone(),
+                },
+                PgChange::RenameSequence {
+                    sequence: st,
+                    to: "s2".into(),
+                },
+            ],
+        );
+        let p = read(&mut c, sequence(db, "s2"));
+        let PgObject::Sequence(q) = &p.object else {
+            panic!("a sequence")
+        };
+        assert_eq!(
+            (q.data_type.as_str(), q.increment, q.max, q.cache, q.cycle),
+            ("bigint", 2, i64::MAX, 1, false)
+        );
+        assert_eq!((q.owned_by.clone(), q.comment.clone()), (None, None));
+        assert_eq!(q.last_value, Some(41));
+        assert_eq!(q.owner, owner);
+        assert_eq!(int(&mut c, "SELECT nextval('app.s2')"), 43);
+        ok(
+            &mut c,
+            &[PgChange::AlterSequence {
+                sequence: target("app", "s2"),
+                options: SequenceOptions {
+                    restart: Some(Some(100)),
+                    ..Default::default()
+                },
+            }],
+        );
+        assert_eq!(int(&mut c, "SELECT nextval('app.s2')"), 100);
+
+        // function: replace from its edited DDL, comment, owner, grants, rename; a procedure
+        let p = read(&mut c, function(db, "add", Some("a text")));
+        let PgObject::Function(f) = &p.object else {
+            panic!("a function")
+        };
+        let edited = f.definition.replace("'!'", "'?'");
+        let target_fn = f.target();
+        ok(
+            &mut c,
+            &[
+                PgChange::ReplaceFunction {
+                    function: target_fn.clone(),
+                    definition: edited,
+                },
+                PgChange::SetFunctionComment {
+                    function: target_fn.clone(),
+                    comment: Some("asks".into()),
+                },
+                PgChange::RevokeOn {
+                    object: GrantTarget::Function(target_fn.clone()),
+                    grantee: "PUBLIC".into(),
+                    privileges: vec!["EXECUTE".into()],
+                },
+                PgChange::SetFunctionOwner {
+                    function: target_fn.clone(),
+                    owner: owner.clone(),
+                },
+                PgChange::RenameFunction {
+                    function: target_fn,
+                    to: "ask".into(),
+                },
+            ],
+        );
+        assert_eq!(text(&mut c, "SELECT app.ask('x')").as_deref(), Some("x?"));
+        let p = read(&mut c, function(db, "ask", None));
+        let PgObject::Function(f) = &p.object else {
+            panic!("a function")
+        };
+        assert_eq!((f.owner.as_str(), f.comment.as_deref()), (owner.as_str(), Some("asks")));
+        assert!(!f.privileges.iter().any(|g| g.grantee == "PUBLIC"));
+        let proc = FunctionTarget {
+            schema: "app".into(),
+            name: "touch".into(),
+            args: "n integer".into(),
+            procedure: true,
+        };
+        ok(
+            &mut c,
+            &[
+                PgChange::SetFunctionComment {
+                    function: proc.clone(),
+                    comment: Some("touches".into()),
+                },
+                PgChange::RenameFunction {
+                    function: proc,
+                    to: "poke".into(),
+                },
+            ],
+        );
+        c.execute("CALL app.poke(1)").unwrap();
+
+        drop(c);
+        admin
+            .execute(&format!("DROP DATABASE {db} WITH (FORCE)"))
+            .unwrap();
+        admin.execute("DROP ROLE kubiq_live_obj_owner").unwrap();
+    }
+}

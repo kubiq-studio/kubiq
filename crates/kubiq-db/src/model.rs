@@ -61,6 +61,11 @@ pub enum ObjectKind {
     MaterializedView,
     /// SQL Server only. Its target is in [`DbObject::target`].
     Synonym,
+    /// Postgres only. Not a relation: it opens no table tab.
+    Sequence,
+    /// A function or a procedure. Postgres only; its identity arguments are in
+    /// [`DbObject::args`]. Not a relation.
+    Function,
 }
 
 impl ObjectKind {
@@ -73,6 +78,8 @@ impl ObjectKind {
             ObjectKind::View => "View",
             ObjectKind::MaterializedView => "Materialized view",
             ObjectKind::Synonym => "Synonym",
+            ObjectKind::Sequence => "Sequence",
+            ObjectKind::Function => "Function",
         }
     }
 
@@ -85,13 +92,18 @@ impl ObjectKind {
             ObjectKind::View => "Views",
             ObjectKind::MaterializedView => "Materialized views",
             ObjectKind::Synonym => "Synonyms",
+            ObjectKind::Sequence => "Sequences",
+            ObjectKind::Function => "Functions",
         }
     }
 
     /// Whether rows can be selected from it (opens a table-data tab). A synonym counts: the
     /// server resolves it.
     pub fn is_relation(self) -> bool {
-        !matches!(self, ObjectKind::Database | ObjectKind::Schema)
+        !matches!(
+            self,
+            ObjectKind::Database | ObjectKind::Schema | ObjectKind::Sequence | ObjectKind::Function
+        )
     }
 
     /// Whether row edits (UPDATE/INSERT/DELETE) are offered. Views are read-only.
@@ -122,6 +134,8 @@ impl DbKind {
                 ObjectKind::Table,
                 ObjectKind::View,
                 ObjectKind::MaterializedView,
+                ObjectKind::Sequence,
+                ObjectKind::Function,
             ],
             DbKind::MySql | DbKind::Sqlite => &[ObjectKind::Table, ObjectKind::View],
             DbKind::MsSql => &[ObjectKind::Table, ObjectKind::View, ObjectKind::Synonym],
@@ -179,6 +193,10 @@ pub struct DbObject {
     /// materialized views; `None` for views, synonyms, and tables never analyzed. See the module
     /// docs, "Approximate row counts".
     pub approx_rows: Option<u64>,
+    /// A function's identity arguments (`integer, text`), which tell its overloads apart.
+    /// `None` for every other kind.
+    #[serde(default)]
+    pub args: Option<String>,
 }
 
 impl DbObject {

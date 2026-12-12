@@ -64,18 +64,45 @@ pub(super) fn strip(tab: &DbTableTab, key: &str, cx: &mut Context<AppState>) -> 
         .position(|view| *view == tab.view)
         .unwrap_or(0);
     let select_key = key.to_string();
-    let trailing = (tab.view != TableView::Data).then(|| {
-        icon_button_if(
-            eid("db-tbl-props-refresh", key),
-            IconName::RotateCw,
-            "Read the properties again",
-            !tab.props_loading(),
-            click(cx, key, |this, key, _, cx| {
-                this.db_table_props_reload(key, cx)
-            }),
+    let trailing = if tab.view != TableView::Data {
+        Some(
+            icon_button_if(
+                eid("db-tbl-props-refresh", key),
+                IconName::RotateCw,
+                "Read the properties again",
+                !tab.props_loading(),
+                click(cx, key, |this, key, _, cx| {
+                    this.db_table_props_reload(key, cx)
+                }),
+            )
+            .into_any_element(),
         )
-        .into_any_element()
-    });
+    } else {
+        // A table's Data view: the Import / Export dialog (`COPY`).
+        tab.editable.then(|| {
+            use kubiq_db::pg::copy::CopyDirection;
+            div()
+                .flex()
+                .gap_1()
+                .child(ghost_button(
+                    eid("db-tbl-import", key),
+                    None,
+                    "Import\u{2026}",
+                    click(cx, key, |this, key, _, cx| {
+                        this.db_table_copy(key, CopyDirection::Import, cx)
+                    }),
+                ))
+                .child(ghost_button(
+                    eid("db-tbl-export", key),
+                    None,
+                    "Export\u{2026}",
+                    click(cx, key, |this, key, _, cx| {
+                        this.db_table_copy(key, CopyDirection::Export, cx)
+                    }),
+                ))
+                .into_any_element()
+        })
+    };
     tab_strip(
         "db-tbl-views",
         tabs,

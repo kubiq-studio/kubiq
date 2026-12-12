@@ -636,6 +636,152 @@ impl AgentDb {
         })
     }
 
+    /// An agent's import or export ([`super::copy`]), on the agents' admin session of an advanced
+    /// PostgreSQL connection. `path` is already resolved inside the project. An export needs only
+    /// read access, an import `rw`. Blocks for at most `timeout` and a grace.
+    #[allow(clippy::too_many_arguments)]
+    pub fn copy(
+        &self,
+        project: ProjectId,
+        project_path: &Path,
+        conn: DbConnId,
+        database: Option<String>,
+        spec: kubiq_proto::db::CopySpec,
+        path: std::path::PathBuf,
+        timeout: Duration,
+    ) -> super::copy::CopyReport {
+        let refused = super::copy::CopyReport::refused;
+        let stored = match self.eligible(project, project_path, conn) {
+            Ok(stored) => stored,
+            Err(failure) => return refused(failure),
+        };
+        let import = spec.direction == kubiq_proto::db::CopyDirection::Import;
+        if import && (stored.agent.access != DbAgentAccess::Rw || stored.config.read_only) {
+            return refused(DbFailure::new(
+                DbFailureKind::ReadOnly,
+                "read-only: agents may only read this connection",
+            ));
+        }
+        let database = database.or(stored.config.database);
+        let job = kubiq_proto::ids::DbJobId::generate();
+        let query = self.inner.runs.begin_job(None, job);
+        let (reply, answer) = flume::bounded(1);
+        self.reap();
+        self.inner.submit_to(
+            &Mailbox::nowhere(),
+            project_path,
+            Key::Admin(None, conn),
+            project,
+            conn,
+            None,
+            Job::Copy(super::copy::Copy {
+                job,
+                query,
+                database,
+                spec,
+                path,
+                timeout: Some(timeout),
+                reply: Some(reply),
+            }),
+        );
+        if let Ok(report) = answer.recv_timeout(timeout + GRACE) {
+            return report;
+        }
+        self.inner.runs.cancel_job(None, job);
+        answer.recv_timeout(GRACE).unwrap_or_else(|_| {
+            refused(DbFailure::new(
+                DbFailureKind::Timeout,
+                "the copy did not end in time; it was stopped",
+            ))
+        })
+    }
+
+    /// Where a backup or restore tool would connect, as the connection is saved: for the confirm's
+    /// preview. The run connects through the session's dial, an SSH tunnel's port included.
+    pub fn endpoint(
+        &self,
+        project: ProjectId,
+        project_path: &Path,
+        conn: DbConnId,
+        database: &str,
+    ) -> Result<kubiq_db::pg::dump::Endpoint, DbFailure> {
+        let stored = self.eligible(project, project_path, conn)?;
+        super::utility::endpoint(&stored.config, database)
+    }
+
+    /// A backup or a restore of `database`, on the agents' admin session of an advanced
+    /// PostgreSQL connection the agent may write. `file` is relative to the project's folder and
+    /// must land inside it ([`crate::files::path`]). Blocks until the tool ends. Past `timeout` the tool is
+    /// killed and the report says so.
+    #[allow(clippy::too_many_arguments)]
+    pub fn utility(
+        &self,
+        project: ProjectId,
+        project_path: &Path,
+        conn: DbConnId,
+        database: String,
+        file: &str,
+        task: super::utility::Task,
+        timeout: Duration,
+    ) -> super::maintenance::MaintenanceReport {
+        let refused = super::maintenance::MaintenanceReport::refused;
+        let stored = match self.eligible(project, project_path, conn) {
+            Ok(stored) => stored,
+            Err(failure) => return refused(failure),
+        };
+        if stored.agent.access != DbAgentAccess::Rw || stored.config.read_only {
+            return refused(DbFailure::new(
+                DbFailureKind::ReadOnly,
+                "read-only: agents may only read this connection",
+            ));
+        }
+        // Inside the project, every symlink followed. A backup may make its folders there.
+        let resolved = match &task {
+            super::utility::Task::Backup(_) => crate::files::path::resolve_for_create(project_path, file),
+            super::utility::Task::Restore(_) => crate::files::path::resolve(project_path, file),
+        };
+        let file = match resolved {
+            Ok(file) => file,
+            Err(error) => {
+                return refused(DbFailure::new(
+                    DbFailureKind::Config,
+                    format!("the file must be inside the project's folder: {error}"),
+                ));
+            }
+        };
+        let job = kubiq_proto::ids::DbJobId::generate();
+        let query = self.inner.runs.begin_job(None, job);
+        let (reply, answer) = flume::bounded(1);
+        self.reap();
+        self.inner.submit_to(
+            &Mailbox::nowhere(),
+            project_path,
+            Key::Admin(None, conn),
+            project,
+            conn,
+            None,
+            Job::Utility(super::utility::Utility {
+                job,
+                query,
+                database,
+                file,
+                task,
+                timeout: Some(timeout),
+                reply: Some(reply),
+            }),
+        );
+        if let Ok(report) = answer.recv_timeout(timeout + GRACE) {
+            return report;
+        }
+        self.inner.runs.cancel_job(None, job);
+        answer.recv_timeout(GRACE).unwrap_or_else(|_| {
+            refused(DbFailure::new(
+                DbFailureKind::Timeout,
+                "the job did not end in time; it was stopped",
+            ))
+        })
+    }
+
     /// The property tabs of one table (`table.database` `None` is the connection's configured
     /// one), for an advanced PostgreSQL connection. Blocks for at most `timeout`.
     pub fn table_props(
@@ -659,6 +805,35 @@ impl AgentDb {
             conn,
             None,
             Job::AgentTableProps { table, reply },
+        );
+        answer.recv_timeout(timeout).unwrap_or_else(|_| {
+            Err(DbFailure::new(
+                DbFailureKind::Timeout,
+                "the connection did not answer in time",
+            ))
+        })
+    }
+
+    /// The properties of a database, a schema, a view, a sequence or a function, for an agent.
+    #[allow(clippy::too_many_arguments)]
+    pub fn object_props(
+        &self,
+        agent_key: &str,
+        project: ProjectId,
+        project_path: &Path,
+        conn: DbConnId,
+        object: kubiq_proto::db::PgObjectRef,
+        timeout: Duration,
+    ) -> Result<Box<kubiq_proto::db::PgObjectProps>, DbFailure> {
+        self.eligible(project, project_path, conn)?;
+        let (reply, answer) = flume::bounded(1);
+        self.submit(
+            agent_key,
+            project,
+            project_path,
+            conn,
+            None,
+            Job::AgentObjectProps { object, reply },
         );
         answer.recv_timeout(timeout).unwrap_or_else(|_| {
             Err(DbFailure::new(

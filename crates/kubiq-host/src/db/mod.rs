@@ -15,12 +15,17 @@
 //! - `jobs` — each message turned into a job, and the three read-only layers
 //! - `maintenance` — a `VACUUM`, `ANALYZE`, `REINDEX` or `CLUSTER` job on the connection's admin
 //!   session (`Key::Admin`), its notices streamed as `DbJobOutput`
+//! - `copy` — an import or an export over `COPY`, the host streaming the file, on the same admin
+//!   session, its progress streamed as `DbJobProgress`
+//! - `utility` — a backup or a restore through `pg_dump`, `pg_restore` or `psql`, on the same
+//!   admin session, the tool's output streamed as `DbJobOutput`
 //! - `agent` — [`AgentDb`], the blocking handle the SQL MCP servers reach the family through
 //! - `editors` — the shared query editors, in memory
 //!
 //! See `_docs/features/workbench-db.md`.
 
 pub mod agent;
+pub mod copy;
 pub mod editors;
 pub mod jobs;
 pub mod maintenance;
@@ -28,6 +33,7 @@ pub mod secrets;
 pub mod session;
 pub mod store;
 pub mod tunnel;
+pub mod utility;
 
 #[cfg(test)]
 mod tests;
@@ -252,6 +258,19 @@ impl Db {
                 None,
                 Job::TableProps { request, table },
             ),
+            Message::DbObjectProps {
+                project_id,
+                conn,
+                request,
+                object,
+            } => self.inner.submit(
+                &ctx,
+                Key::Meta(ctx.client, conn),
+                project_id,
+                conn,
+                None,
+                Job::ObjectProps { request, object },
+            ),
             Message::DbRoles {
                 project_id,
                 conn,
@@ -453,6 +472,60 @@ impl Db {
                     }),
                 );
             }
+            Message::DbCopy {
+                project_id,
+                conn,
+                job,
+                database,
+                spec,
+                path,
+            } => {
+                let path = match copy::resolve_path(&ctx.project_path, &path) {
+                    Ok(path) => path,
+                    Err(failure) => {
+                        ctx.asker.send(Message::DbJobFinished {
+                            project_id,
+                            job,
+                            result: Err(failure),
+                            elapsed_ms: 0,
+                        });
+                        return;
+                    }
+                };
+                let query = self.inner.runs.begin_job(Some(ctx.client), job);
+                self.inner.submit(
+                    &ctx,
+                    Key::Admin(Some(ctx.client), conn),
+                    project_id,
+                    conn,
+                    None,
+                    Job::Copy(copy::Copy {
+                        job,
+                        query,
+                        database,
+                        spec,
+                        path,
+                        timeout: None,
+                        reply: None,
+                    }),
+                );
+            }
+            Message::DbBackup {
+                project_id,
+                conn,
+                job,
+                database,
+                file,
+                options,
+            } => self.utility(&ctx, project_id, conn, job, database, file, utility::Task::Backup(options)),
+            Message::DbRestore {
+                project_id,
+                conn,
+                job,
+                database,
+                file,
+                options,
+            } => self.utility(&ctx, project_id, conn, job, database, file, utility::Task::Restore(options)),
             Message::DbJobCancel { job, .. } => self.inner.runs.cancel_job(Some(ctx.client), job),
             Message::DbCancel { session, query, .. } => {
                 self.inner.runs.cancel(ctx.client, session, query)
@@ -655,6 +728,7 @@ impl Inner {
             config_root: this.root.clone(),
             closed: Default::default(),
             announce,
+            dialled: None,
         };
         for _ in 0..2 {
             let sent = {

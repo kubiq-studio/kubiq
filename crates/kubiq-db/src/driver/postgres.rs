@@ -55,9 +55,11 @@ use crate::conn::{ConnectionConfig, DbKind, SslMode};
 use crate::value::{DataType, Value};
 
 mod activity;
+mod copy;
 mod notice;
 #[cfg(test)]
 mod live;
+mod objects;
 mod props;
 mod roles;
 mod server;
@@ -464,9 +466,16 @@ impl Connection for Postgres {
                         obj_description(c.oid, 'pg_class'), \
                         CASE WHEN c.relkind IN ('r', 'p', 'm') AND c.reltuples >= 0 \
                              THEN c.reltuples::bigint::text END \
+                        , NULL::text \
                  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
-                 WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND {scope} \
-                 ORDER BY n.nspname, c.relname"
+                 WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S') AND {scope} \
+                 UNION ALL \
+                 SELECT p.proname::text, 'fn', n.nspname::text, \
+                        obj_description(p.oid, 'pg_proc'), NULL, \
+                        pg_get_function_identity_arguments(p.oid) \
+                 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace \
+                 WHERE {scope} \
+                 ORDER BY 3, 1, 6"
             ),
         )?;
         Ok(rows
@@ -475,6 +484,8 @@ impl Connection for Postgres {
                 let kind = match text(r, 1)?.as_str() {
                     "v" => ObjectKind::View,
                     "m" => ObjectKind::MaterializedView,
+                    "S" => ObjectKind::Sequence,
+                    "fn" => ObjectKind::Function,
                     _ => ObjectKind::Table, // tables, partitioned tables, foreign tables
                 };
                 Some(DbObject {
@@ -485,6 +496,7 @@ impl Connection for Postgres {
                     target: None,
                     comment: text(r, 3).filter(|c| !c.is_empty()),
                     approx_rows: text(r, 4).and_then(|n| n.parse().ok()),
+                    args: text(r, 5),
                 })
             })
             .collect())
@@ -606,6 +618,24 @@ impl Connection for Postgres {
         notice::capture(notice, || self.execute_with(sql, opts))
     }
 
+    fn copy_in(
+        &mut self,
+        sql: &str,
+        source: &mut dyn std::io::Read,
+        progress: &mut dyn FnMut(u64) -> bool,
+    ) -> Result<Option<crate::pg::copy::CopyOutcome>> {
+        copy::copy_in(self, sql, source, progress).map(Some)
+    }
+
+    fn copy_out(
+        &mut self,
+        sql: &str,
+        sink: &mut dyn std::io::Write,
+        progress: &mut dyn FnMut(u64) -> bool,
+    ) -> Result<Option<crate::pg::copy::CopyOutcome>> {
+        copy::copy_out(self, sql, sink, progress).map(Some)
+    }
+
     fn is_read_only(&self) -> bool {
         self.cfg.read_only
     }
@@ -712,6 +742,21 @@ impl Connection for Postgres {
         let schema = table.schema.as_deref().unwrap_or("public");
         let db = table.database.clone();
         props::read(schema, &table.name, |sql| {
+            Ok(self
+                .rows(db.as_deref(), sql)?
+                .iter()
+                .map(|r| (0..r.len()).map(|i| text(r, i)).collect())
+                .collect())
+        })
+        .map(Some)
+    }
+
+    fn object_props(
+        &mut self,
+        object: &crate::pg::objects::PgObjectRef,
+    ) -> Result<Option<crate::pg::objects::PgObjectProps>> {
+        let db = object.database().map(str::to_string);
+        objects::read(object, |sql| {
             Ok(self
                 .rows(db.as_deref(), sql)?
                 .iter()
@@ -1005,7 +1050,11 @@ mod tests {
                 .any(|s| s == "pg_catalog" || s == "information_schema")
         );
         let objs = c.objects(&home, Some("dbx_test")).unwrap();
-        let kinds: Vec<_> = objs.iter().map(|o| (o.name.as_str(), o.kind)).collect();
+        let kinds: Vec<_> = objs
+            .iter()
+            .filter(|o| o.kind.is_relation())
+            .map(|o| (o.name.as_str(), o.kind))
+            .collect();
         assert_eq!(
             kinds,
             [
@@ -1014,7 +1063,12 @@ mod tests {
                 ("v", ObjectKind::View)
             ]
         );
-        assert_eq!(objs[1].comment.as_deref(), Some("people"));
+        assert!(
+            objs.iter()
+                .any(|o| o.name == "person_id_seq" && o.kind == ObjectKind::Sequence)
+        );
+        let person = objs.iter().find(|o| o.name == "person").unwrap();
+        assert_eq!(person.comment.as_deref(), Some("people"));
 
         let scope = StructureScope {
             schema: Some("dbx_test".into()),

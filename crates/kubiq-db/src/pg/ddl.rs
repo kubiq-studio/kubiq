@@ -164,7 +164,7 @@ pub fn render_table(props: &TableProps) -> String {
     let grants: Vec<String> = props
         .privileges
         .iter()
-        .flat_map(|p| grant_lines(&full, &g.owner, p))
+        .flat_map(|p| grant_lines(&format!("TABLE {full}"), &TABLE_PRIVILEGES, &g.owner, p))
         .collect();
     if !grants.is_empty() {
         out.push('\n');
@@ -230,12 +230,12 @@ fn options_clause(options: &[String]) -> String {
     format!("OPTIONS ({})", items.join(", "))
 }
 
-/// The `GRANT` statements of one grantee: one plain, one `WITH GRANT OPTION`. The owner's own
-/// full set is the default and is skipped.
-fn grant_lines(full: &str, owner: &str, p: &PgPrivilege) -> Vec<String> {
+/// The `GRANT` statements of one grantee on `on` (`TABLE s.t`, `SCHEMA s`): one plain, one
+/// `WITH GRANT OPTION`. The owner's own full set (`all`) is the default and is skipped.
+pub(super) fn grant_lines(on: &str, all: &[&str], owner: &str, p: &PgPrivilege) -> Vec<String> {
     if p.grantee == owner
         && p.grantable.is_empty()
-        && TABLE_PRIVILEGES
+        && all
             .iter()
             .all(|k| p.privileges.iter().any(|x| x == k))
     {
@@ -255,14 +255,11 @@ fn grant_lines(full: &str, owner: &str, p: &PgPrivilege) -> Vec<String> {
     let option: Vec<&str> = p.grantable.iter().map(String::as_str).collect();
     let mut lines = Vec::new();
     if !plain.is_empty() {
-        lines.push(format!(
-            "GRANT {} ON TABLE {full} TO {to};",
-            plain.join(", ")
-        ));
+        lines.push(format!("GRANT {} ON {on} TO {to};", plain.join(", ")));
     }
     if !option.is_empty() {
         lines.push(format!(
-            "GRANT {} ON TABLE {full} TO {to} WITH GRANT OPTION;",
+            "GRANT {} ON {on} TO {to} WITH GRANT OPTION;",
             option.join(", ")
         ));
     }

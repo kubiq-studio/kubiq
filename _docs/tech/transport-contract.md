@@ -1405,8 +1405,8 @@ Six ids, in `ids.rs`: `DbConnId` — minted by the **host** on the first save, o
 discipline, stable across a rename; `DbSessionId` — minted by the **interface**, one per table or SQL
 tab, so a reply for a closed tab is discarded by id; `DbQueryId` — minted by the interface per run,
 `SearchId`'s discipline, and the handle `DbCancel` stops a statement by; `DbProbeId` — one Test;
-`DbExportId` — one DBML export, minted by the interface; `DbJobId` — one maintenance job, minted
-by the interface, the handle `DbJobCancel` stops it by.
+`DbExportId` — one DBML export, minted by the interface; `DbJobId` — one maintenance, backup, restore,
+import or export job, minted by the interface, the handle `DbJobCancel` stops it by.
 
 | Message | Direction | Payload | Responds with |
 |---|---|---|---|
@@ -1418,14 +1418,18 @@ by the interface, the handle `DbJobCancel` stops it by.
 | `DbTree` | UI → host | `project_id`, `conn`, `node` (`DbNode`) | `DbTreeListing` |
 | `DbExportDbml` | UI → host | `project_id`, `conn`, `request` (`DbExportId`), `database?` (`None` = the session's current one), `scope` (`StructureScope`) — runs on the window's tree session, catalog reads only | `DbDbmlReady` |
 | `DbTableProps` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `table` (`TableRef`) — runs on the window's tree session, catalog reads only; PostgreSQL with the advanced mode on | `DbTablePropsResult` |
+| `DbObjectProps` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `object` (`PgObjectRef`: a database, schema, view, sequence or function) — as `DbTableProps`, in the database the reference names | `DbObjectPropsResult` |
 | `DbRoles` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`) — runs on the window's tree session, catalog reads only; PostgreSQL with the advanced mode on | `DbRolesResult` |
 | `DbTablespaces` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`) — as `DbRoles` | `DbTablespacesResult` |
 | `DbSettings` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`) — as `DbRoles` | `DbSettingsResult` |
 | `DbActivity` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `database?` (`None` = all) — runs on the window's tree session, catalog reads only; PostgreSQL with the advanced mode on; the panel polls it | `DbActivityResult` |
 | `DbSignalBackend` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `pid`, `terminate` (`false` = cancel the query) — PostgreSQL with the advanced mode on, not read-only | `DbBackendSignaled` |
 | `DbMaintenance` | UI → host | `project_id`, `conn`, `job` (`DbJobId`), `database?`, `target` (`MaintenanceTarget`), `action` (`MaintenanceAction`) — runs autocommitted on the window's admin session of the connection, in `database` (else the one the connection opened on), under `statement_timeout = 0`; PostgreSQL with the advanced mode on, not read-only | `DbJobStarted`, `DbJobOutput`s, `DbJobFinished` |
-| `DbJobCancel` | UI → host | `project_id`, `conn`, `job` | nothing — the job ends `Cancelled` through `pg_cancel_backend`, or without `DbJobStarted` when it was still queued |
-| `DbAdminApply` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `database?`, `changes[]` (`PgChange`) — the changes travel as structures and the host renders them; one transaction unless a change cannot run in one, and such a change (a `CONCURRENTLY` index change, `CREATE` or `DROP TABLESPACE`) must be alone in its batch; PostgreSQL with the advanced mode on, not read-only | `DbAdminApplied` |
+| `DbBackup` | UI → host | `project_id`, `conn`, `job`, `database`, `file` (a host path; relative is in the project's folder), `options` (`DumpOptions`) — `pg_dump` on the window's admin session, connected as the session dialled (an SSH tunnel's port), the password in `PGPASSWORD` only; a `pg_dump` older than the server is refused; PostgreSQL with the advanced mode on | `DbJobStarted` (the command line, password masked), `DbJobOutput`s (the tool's lines, no severity), `DbJobFinished` |
+| `DbRestore` | UI → host | `project_id`, `conn`, `job`, `database` (the target), `file`, `options` (`RestoreOptions`) — an archive through `pg_restore`, a plain SQL file through a `psql` with `\restrict` (else refused); otherwise as `DbBackup` | as `DbBackup` |
+| `DbCopy` | UI → host | `project_id`, `conn`, `job`, `database?`, `spec` (`CopySpec`: direction, a table with its columns or, on export, a query, `CopyOptions`), `path` (a host path; relative is in the project's folder) — one `COPY … FROM STDIN` or `TO STDOUT` on the window's admin session; the host reads or writes the file and streams it over the driver's COPY protocol; an export writes `<file>.part` and renames it on success; PostgreSQL with the advanced mode on, an import not read-only | `DbJobStarted`, `DbJobProgress`es, one `DbJobOutput` line (rows and bytes), `DbJobFinished` |
+| `DbJobCancel` | UI → host | `project_id`, `conn`, `job` | nothing — the job ends `Cancelled` through `pg_cancel_backend` (a backup or restore: the tool is killed), or without `DbJobStarted` when it was still queued |
+| `DbAdminApply` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `database?`, `changes[]` (`PgChange`) — the changes travel as structures and the host renders them; one transaction unless a change cannot run in one, and such a change (a `CONCURRENTLY` index change, `CREATE` or `DROP TABLESPACE`, `CREATE` or `DROP DATABASE`, `ALTER DATABASE … SET TABLESPACE`) must be alone in its batch; the host refuses a change the server's version cannot run (`Unsupported`); PostgreSQL with the advanced mode on, not read-only | `DbAdminApplied` |
 | `DbTablePage` | UI → host | `project_id`, `conn`, `session`, `query`, `table` (`TableRef`), `filter`, `order_by`, `limit`, `offset`, `count`, `read_only` | `DbTablePageResult` |
 | `DbQuery` | UI → host | `project_id`, `conn`, `session`, `query`, `database?`, `statements[]`, `run` (`DbRun`), `opts` (`DbRunOptions`) | one `DbQueryResult` per statement |
 | `DbApplyEdits` | UI → host | `project_id`, `conn`, `session`, `query`, `table`, `edits[]` (`RowEdit`) | `DbEditsApplied` |
@@ -1439,6 +1443,7 @@ by the interface, the handle `DbJobCancel` stops it by.
 | `DbTreeListing` | host → UI | `project_id`, `conn`, `node`, `result` (`Result<DbListing, DbFailure>`) | — |
 | `DbDbmlReady` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<String /* DBML */, DbFailure>`) | — |
 | `DbTablePropsResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<Box<TableProps>, DbFailure>`) — `Unsupported` off PostgreSQL or with the mode off, `Unavailable` from a drone | — |
+| `DbObjectPropsResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<Box<PgObjectProps>, DbFailure>`) — the version, the role and tablespace names, the `PgObject` and its DDL; failures as `DbTablePropsResult` | — |
 | `DbRolesResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<Vec<PgRole>, DbFailure>`) — `Unsupported` off PostgreSQL or with the mode off, `Unavailable` from a drone | — |
 | `DbTablespacesResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<PgTablespaces, DbFailure>`) — the tablespaces and every role name; failures as `DbRolesResult` | — |
 | `DbSettingsResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<Vec<PgSetting>, DbFailure>`) — the rows of `pg_settings`; failures as `DbRolesResult` | — |
@@ -1446,6 +1451,7 @@ by the interface, the handle `DbJobCancel` stops it by.
 | `DbBackendSignaled` | host → UI | `project_id`, `conn`, `request`, `pid`, `terminate`, `result` (`Result<bool /* the server's answer */, DbFailure>`) — `ReadOnly` on a read-only connection, failures as `DbRolesResult` | — |
 | `DbJobStarted` | host → UI | `project_id`, `conn`, `job`, `statement` (the host's rendering) | — |
 | `DbJobOutput` | host → UI | `project_id`, `job`, `lines[]` (`PgNotice`) — batched, at most every 250 ms, never after `DbJobFinished` | — |
+| `DbJobProgress` | host → UI | `project_id`, `job`, `done` (bytes), `total?` (the file's size on import, `None` on export until the end) — at most every 250 ms, the last one before `DbJobFinished` | — |
 | `DbJobFinished` | host → UI | `project_id`, `job`, `result` (`Result<(), DbFailure>`; `Cancelled` after `DbJobCancel`), `elapsed_ms` — `Unsupported` off PostgreSQL or with the mode off, `ReadOnly` on a read-only connection, `Unavailable` from a drone | — |
 | `DbAdminApplied` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<u32 /* statements run */, DbEditFailure>`) — `index` is the failing change (rendering or running), and `statement` its failing statement, with a password masked | — |
 | `DbTablePageResult` | host → UI | `project_id`, `session`, `query`, `result` (`Result<DbPage, DbFailure>`), `elapsed_ms` | — |

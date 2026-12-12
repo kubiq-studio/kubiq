@@ -210,6 +210,10 @@ pub enum PanelKind {
     /// One plan analyzer tab (`state/db/analyzer.rs`), named by its key — `dbplan:<session>`.
     /// A centre tab, several at once. Never saved into a layout, like [`Self::Browser`].
     DbPlan(String),
+    /// One object panel (`state/db/object.rs`) of an advanced PostgreSQL connection: a database,
+    /// a schema, a view, a sequence or a function, named by its key — `dbobject:<conn>:<object>`.
+    /// A centre tab, several at once. Never saved into a layout, like [`Self::DbPlan`].
+    DbObject(String),
     /// The window's database jobs (PostgreSQL advanced mode): a list and the log of the one
     /// selected. One per window. A bottom panel beside the SQL tabs, read while the work goes on.
     /// Never rebuilt from a saved layout: the jobs live in memory only.
@@ -263,6 +267,8 @@ impl PanelKind {
     pub const DB_SETTINGS: &'static str = "kubiq.db.settings";
     /// The name every plan analyzer tab answers, on [`Self::DB_TABLE`]'s terms.
     pub const DB_PLAN: &'static str = "kubiq.db.plan";
+    /// The name every object panel answers, on [`Self::DB_TABLE`]'s terms.
+    pub const DB_OBJECT: &'static str = "kubiq.db.object";
 
     /// The name every named-board tab answers, on [`Self::DB_TABLE`]'s terms: the slug travels in
     /// the payload.
@@ -299,6 +305,7 @@ impl PanelKind {
             | PanelKind::DbTablespaces(_)
             | PanelKind::DbSettings(_)
             | PanelKind::DbPlan(_)
+            | PanelKind::DbObject(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
             | PanelKind::MissionView(_) => PanelClass::Centre,
@@ -332,6 +339,7 @@ impl PanelKind {
             | PanelKind::DbTablespaces(_)
             | PanelKind::DbSettings(_)
             | PanelKind::DbPlan(_)
+            | PanelKind::DbObject(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
             | PanelKind::MissionView(_) => Region::Centre,
@@ -399,6 +407,7 @@ impl PanelKind {
             PanelKind::DbTablespaces(_) => Self::DB_TABLESPACES,
             PanelKind::DbSettings(_) => Self::DB_SETTINGS,
             PanelKind::DbPlan(_) => Self::DB_PLAN,
+            PanelKind::DbObject(_) => Self::DB_OBJECT,
             PanelKind::DbJobs => "kubiq.db.jobs",
             PanelKind::Browser(_) => "kubiq.browser",
             PanelKind::Board(_) => Self::BOARD,
@@ -480,7 +489,8 @@ impl PanelKind {
             | PanelKind::DbActivity(key)
             | PanelKind::DbTablespaces(key)
             | PanelKind::DbSettings(key)
-            | PanelKind::DbPlan(key) => Some(key.as_str()),
+            | PanelKind::DbPlan(key)
+            | PanelKind::DbObject(key) => Some(key.as_str()),
             _ => None,
         }
     }
@@ -594,7 +604,8 @@ impl PanelKind {
             | PanelKind::DbActivity(_)
             | PanelKind::DbTablespaces(_)
             | PanelKind::DbSettings(_)
-            | PanelKind::DbPlan(_) => {
+            | PanelKind::DbPlan(_)
+            | PanelKind::DbObject(_) => {
                 at.has_project && matches!(at.rail_mode, Some(RailMode::DB)) && at.file_open
             }
             // A browser tab is drawn in every mode, while the project still holds it
@@ -662,6 +673,7 @@ impl PanelKind {
                     | PanelKind::DbTablespaces(_)
                     | PanelKind::DbSettings(_)
                     | PanelKind::DbPlan(_)
+                    | PanelKind::DbObject(_)
                     | PanelKind::Board(_)
                     | PanelKind::Task
                     | PanelKind::AgentsExplorer
@@ -685,6 +697,7 @@ impl PanelKind {
                 | PanelKind::DbTablespaces(_)
                 | PanelKind::DbSettings(_)
                 | PanelKind::DbPlan(_)
+                | PanelKind::DbObject(_)
                 | PanelKind::DbJobs
                 | PanelKind::Browser(_)
                 | PanelKind::Logs

@@ -2698,6 +2698,17 @@ pub enum Message {
         request: DbQueryId,
         table: TableRef,
     },
+    /// The properties of a database, a schema, a view, a sequence or a function, with its DDL,
+    /// for the object panel. One message for every kind: the kind is the
+    /// [`crate::db::PgObjectRef`] variant. On the window's tree session, in the object's
+    /// database. PostgreSQL advanced connections only; read-only. Answered with
+    /// [`Message::DbObjectPropsResult`].
+    DbObjectProps {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+        object: crate::db::PgObjectRef,
+    },
 
     /// Run a batch of advanced-mode changes on the window's admin session, as one unit: one
     /// transaction when [`kubiq_db::pg::change::batch_is_transactional`] allows it, statement by
@@ -2773,7 +2784,50 @@ pub enum Message {
         target: crate::db::MaintenanceTarget,
         action: crate::db::MaintenanceAction,
     },
-    /// Stop a running job: `pg_cancel_backend` on its session's backend. A job that has ended, or
+    /// Import a file into a table (`COPY … FROM STDIN`) or export a table or a query to a file
+    /// (`COPY … TO STDOUT`), as a job on the window's admin session of the connection. The host
+    /// reads or writes `path` itself and streams it over the driver's COPY protocol: no
+    /// server-side path, no external program. `path` is a path on the host's machine; a relative
+    /// one is resolved against the project's folder. The host renders the statement for the
+    /// server's version. An import is one `COPY` statement: every row goes in, or none. Advanced
+    /// PostgreSQL connections; an import needs one that is not read-only. Answered like
+    /// [`Message::DbMaintenance`], with [`Message::DbJobProgress`] while the data moves.
+    DbCopy {
+        project_id: ProjectId,
+        conn: DbConnId,
+        job: crate::ids::DbJobId,
+        /// The database to run in; `None` is the connection's own.
+        database: Option<String>,
+        spec: crate::db::CopySpec,
+        path: String,
+    },
+    /// Back up one database to `file` with `pg_dump`, as a job. The host finds `pg_dump`, reads its
+    /// version, and refuses one older than the server. It runs the tool with no shell, the
+    /// password in `PGPASSWORD` only, and through the connection's SSH tunnel if it has one. `file`
+    /// is a path on the host's machine; a relative one is resolved against the project's folder.
+    /// Advanced PostgreSQL connections. Answered like [`Message::DbMaintenance`]: `DbJobStarted`
+    /// carries the command line, password masked, and `DbJobOutput` the tool's output lines.
+    DbBackup {
+        project_id: ProjectId,
+        conn: DbConnId,
+        job: crate::ids::DbJobId,
+        database: String,
+        file: String,
+        options: crate::db::DumpOptions,
+    },
+    /// Restore `file` into `database`, as a job: an archive through `pg_restore`, a plain SQL
+    /// script through a `psql` that has `\restrict`. Otherwise as [`Message::DbBackup`]. The
+    /// window asks the user first.
+    DbRestore {
+        project_id: ProjectId,
+        conn: DbConnId,
+        job: crate::ids::DbJobId,
+        database: String,
+        file: String,
+        options: crate::db::RestoreOptions,
+    },
+    /// Stop a running job: `pg_cancel_backend` on its session's backend (a backup or restore: the
+    /// tool is killed). A job that has ended, or
     /// that another window started, is left alone. Answers nothing of its own: the job's
     /// [`Message::DbJobFinished`] says `Cancelled`.
     DbJobCancel {
@@ -2851,6 +2905,13 @@ pub enum Message {
         request: DbQueryId,
         result: Result<Box<TableProps>, DbFailure>,
     },
+    /// Answer to [`Message::DbObjectProps`], to the asker.
+    DbObjectPropsResult {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+        result: Result<Box<crate::db::PgObjectProps>, DbFailure>,
+    },
     /// Answer to [`Message::DbAdminApply`], to the asker: the count of statements run, or the
     /// failure. Its `index` is the failing change, never a statement index. A failed
     /// transactional batch changed nothing.
@@ -2911,6 +2972,14 @@ pub enum Message {
         project_id: ProjectId,
         job: crate::ids::DbJobId,
         lines: Vec<crate::db::PgNotice>,
+    },
+    /// How far a running job is, to the asker: `done` of `total` bytes, `total` `None` when it is
+    /// not known (an export). Sent a few times a second at most.
+    DbJobProgress {
+        project_id: ProjectId,
+        job: crate::ids::DbJobId,
+        done: u64,
+        total: Option<u64>,
     },
     /// A job has ended, to the asker: done, or why not. `Cancelled` is a Stop. `elapsed_ms` is
     /// the statement's run time, zero for a job refused before it started.
@@ -4659,6 +4728,8 @@ impl Message {
             | Message::CreateDbFile { project_id, .. }
             | Message::DbExportDbml { project_id, .. }
             | Message::DbTableProps { project_id, .. }
+            | Message::DbObjectProps { project_id, .. }
+            | Message::DbObjectPropsResult { project_id, .. }
             | Message::DbAdminApply { project_id, .. }
             | Message::DbAdminApplied { project_id, .. }
             | Message::DbRoles { project_id, .. }
@@ -4672,6 +4743,10 @@ impl Message {
             | Message::DbSignalBackend { project_id, .. }
             | Message::DbBackendSignaled { project_id, .. }
             | Message::DbMaintenance { project_id, .. }
+            | Message::DbCopy { project_id, .. }
+            | Message::DbBackup { project_id, .. }
+            | Message::DbRestore { project_id, .. }
+            | Message::DbJobProgress { project_id, .. }
             | Message::DbJobCancel { project_id, .. }
             | Message::DbJobStarted { project_id, .. }
             | Message::DbJobOutput { project_id, .. }
@@ -4883,6 +4958,8 @@ impl Message {
             | Message::CreateDbFile { project_id, .. }
             | Message::DbExportDbml { project_id, .. }
             | Message::DbTableProps { project_id, .. }
+            | Message::DbObjectProps { project_id, .. }
+            | Message::DbObjectPropsResult { project_id, .. }
             | Message::DbAdminApply { project_id, .. }
             | Message::DbAdminApplied { project_id, .. }
             | Message::DbRoles { project_id, .. }
@@ -4896,6 +4973,10 @@ impl Message {
             | Message::DbSignalBackend { project_id, .. }
             | Message::DbBackendSignaled { project_id, .. }
             | Message::DbMaintenance { project_id, .. }
+            | Message::DbCopy { project_id, .. }
+            | Message::DbBackup { project_id, .. }
+            | Message::DbRestore { project_id, .. }
+            | Message::DbJobProgress { project_id, .. }
             | Message::DbJobCancel { project_id, .. }
             | Message::DbJobStarted { project_id, .. }
             | Message::DbJobOutput { project_id, .. }

@@ -1047,6 +1047,18 @@ impl AppState {
                     .is_some_and(|open| open.db.maintenance.is_some()),
             ),
             (
+                Layer::DbCopy,
+                self.active_seen
+                    .and_then(|id| self.projects.get(&id))
+                    .is_some_and(|open| open.db.copy.is_some()),
+            ),
+            (
+                Layer::DbUtility,
+                self.active_seen
+                    .and_then(|id| self.projects.get(&id))
+                    .is_some_and(|open| open.db.utility.is_some()),
+            ),
+            (
                 Layer::KbPassword,
                 self.active_seen
                     .and_then(|id| self.projects.get(&id))
@@ -1416,6 +1428,18 @@ impl AppState {
                 .is_some_and(|dialog| self.kb_password_is_modal(dialog))
         }) {
             self.cancel_kb_password(cx);
+        } else if let Some(confirming) = self
+            .db(cx)
+            .and_then(|db| db.utility.as_ref())
+            .map(|dialog| dialog.confirming)
+        {
+            // The restore confirm goes back to the dialog; the dialog itself closes.
+            match confirming {
+                true => self.keep_db_utility(cx),
+                false => self.close_db_utility(cx),
+            }
+        } else if self.db(cx).is_some_and(|db| db.copy.is_some()) {
+            self.close_db_copy(cx);
         } else if let Some(confirming) = self
             .db(cx)
             .and_then(|db| db.maintenance.as_ref())

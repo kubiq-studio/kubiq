@@ -19,10 +19,15 @@ pub use kubiq_db::conn::{ConnectionConfig, DbKind, SslMode};
 pub use kubiq_db::dbml::StructureScope;
 pub use kubiq_db::pg::activity::PgActivity;
 pub use kubiq_db::pg::change::PgChange;
+pub use kubiq_db::pg::copy::{
+    CopyDirection, CopyFormat, CopyOptions, CopyOutcome, CopySource, CopySpec, ForceColumns,
+};
+pub use kubiq_db::pg::dump::{DumpContent, DumpFormat, DumpOptions, RestoreOptions, Section};
 pub use kubiq_db::pg::maintenance::{
     AnalyzeOptions, ClusterOptions, IndexCleanup, MaintenanceAction, MaintenanceTarget, PgNotice,
     ReindexOptions, VacuumOptions,
 };
+pub use kubiq_db::pg::objects::{PgObjectProps, PgObjectRef};
 pub use kubiq_db::pg::{PgRole, TableProps};
 pub use kubiq_db::pg::{PgSetting, PgTablespace, PgTablespaces};
 pub use kubiq_db::edit::RowEdit;
@@ -844,6 +849,61 @@ mod tests {
                 job: crate::ids::DbJobId::generate(),
                 result: Ok(()),
                 elapsed_ms: 4200,
+            },
+            Message::DbCopy {
+                project_id,
+                conn,
+                job: crate::ids::DbJobId::generate(),
+                database: Some("app".into()),
+                spec: CopySpec {
+                    direction: CopyDirection::Import,
+                    source: CopySource::Table {
+                        schema: "public".into(),
+                        name: "orders".into(),
+                        columns: vec!["id".into()],
+                    },
+                    options: CopyOptions {
+                        header: true,
+                        force_null: ForceColumns::All,
+                        on_error_ignore: true,
+                        reject_limit: Some(10),
+                        ..CopyOptions::default()
+                    },
+                },
+                path: "data/orders.csv".into(),
+            },
+            Message::DbBackup {
+                project_id,
+                conn,
+                job: crate::ids::DbJobId::generate(),
+                database: "shop".into(),
+                file: "backups/shop.dump".into(),
+                options: DumpOptions {
+                    format: DumpFormat::Directory,
+                    content: DumpContent::SchemaOnly,
+                    schemas: vec!["sales".into()],
+                    jobs: Some(4),
+                    ..DumpOptions::default()
+                },
+            },
+            Message::DbRestore {
+                project_id,
+                conn,
+                job: crate::ids::DbJobId::generate(),
+                database: "shop_copy".into(),
+                file: "backups/shop.dump".into(),
+                options: RestoreOptions {
+                    sections: vec![Section::PreData, Section::Data],
+                    clean: true,
+                    if_exists: true,
+                    ..RestoreOptions::default()
+                },
+            },
+            Message::DbJobProgress {
+                project_id,
+                job: crate::ids::DbJobId::generate(),
+                done: 1024,
+                total: Some(4096),
             },
             Message::DbJobFinished {
                 project_id,

@@ -99,6 +99,7 @@ impl Node {
             | NodeKind::Note
             | NodeKind::Admin
             | NodeKind::AdminPanel(_) => Load::Done,
+            NodeKind::Object(ref obj) if !obj.kind.is_relation() => Load::Done,
             _ => Load::Idle,
         };
         Node {
@@ -129,10 +130,12 @@ impl Node {
 
     /// Whether the row has a disclosure arrow.
     pub fn expandable(&self) -> bool {
-        !matches!(
-            self.kind,
-            NodeKind::Column { .. } | NodeKind::Note | NodeKind::AdminPanel(_)
-        )
+        match &self.kind {
+            NodeKind::Column { .. } | NodeKind::Note | NodeKind::AdminPanel(_) => false,
+            // A sequence or a function has no columns.
+            NodeKind::Object(obj) => obj.kind.is_relation(),
+            _ => true,
+        }
     }
 
     /// The panel a press on this row opens, for a row of the Admin group.
@@ -195,9 +198,10 @@ impl Node {
                 database: database.clone(),
                 schema: Some(schema.clone()),
             }),
-            NodeKind::Object(obj) => Some(DbNode::Columns {
+            NodeKind::Object(obj) if obj.kind.is_relation() => Some(DbNode::Columns {
                 table: obj.table_ref(),
             }),
+            NodeKind::Object(_) => None,
             NodeKind::Group(_)
             | NodeKind::Column { .. }
             | NodeKind::Note
@@ -331,13 +335,13 @@ fn groups(pid: &str, conn: DbConnId, kind: DbKind, objects: Vec<DbObject>) -> Ve
         group.children = members
             .into_iter()
             .map(|obj| {
-                let mut node = Node::new(
-                    &group.id,
-                    "o",
-                    conn,
-                    NodeKind::Object(obj.clone()),
-                    &obj.name,
-                );
+                // An overloaded function shows its arguments, so each overload has its own id.
+                let label = match &obj.args {
+                    Some(args) => format!("{}({args})", obj.name),
+                    None => obj.name.clone(),
+                };
+                let mut node =
+                    Node::new(&group.id, "o", conn, NodeKind::Object(obj.clone()), &label);
                 if let Some(target) = &obj.target {
                     node.detail = format!("-> {target}");
                 }
@@ -475,6 +479,8 @@ pub enum DbMenuRow {
     AdvancedDatabase,
     /// A schema of an advanced PostgreSQL connection: a container plus `REINDEX SCHEMA`.
     AdvancedSchema,
+    /// A sequence or a function of an advanced PostgreSQL connection: Properties and Copy DDL.
+    AdvancedObject,
     Column,
 }
 
@@ -502,6 +508,12 @@ pub enum DbAction {
     CopyDdl,
     /// The Maintenance dialog, on this statement (advanced mode).
     Maintenance(super::maintenance::MaintKind),
+    /// The Import / Export dialog, on this direction (advanced mode).
+    Copy(kubiq_db::pg::copy::CopyDirection),
+    /// The Backup dialog of a database (advanced mode).
+    Backup,
+    /// The Restore dialog of a database (advanced mode).
+    Restore,
     /// The line between two groups. An action so it holds a slot in the list the pick indexes.
     Separator,
 }
@@ -529,6 +541,10 @@ impl DbAction {
                 super::maintenance::MaintKind::Reindex => "Maintenance: Reindex\u{2026}",
                 super::maintenance::MaintKind::Cluster => "Maintenance: Cluster\u{2026}",
             },
+            DbAction::Copy(kubiq_db::pg::copy::CopyDirection::Import) => "Import data\u{2026}",
+            DbAction::Copy(kubiq_db::pg::copy::CopyDirection::Export) => "Export data\u{2026}",
+            DbAction::Backup => "Backup\u{2026}",
+            DbAction::Restore => "Restore\u{2026}",
             DbAction::Separator => "",
         }
     }
@@ -581,18 +597,29 @@ pub fn db_menu_entries(row: DbMenuRow) -> Vec<DbAction> {
             vec![DbAction::OpenData, DbAction::OpenInSql],
             vec![DbAction::Properties, DbAction::CopyDdl],
             MAINTENANCE.to_vec(),
+            vec![
+                DbAction::Copy(kubiq_db::pg::copy::CopyDirection::Import),
+                DbAction::Copy(kubiq_db::pg::copy::CopyDirection::Export),
+            ],
             vec![DbAction::CopyName, DbAction::Refresh],
             DBML.to_vec(),
         ],
         DbMenuRow::AdvancedDatabase => vec![
             vec![DbAction::NewSql, DbAction::RefreshCounts],
             MAINTENANCE.to_vec(),
+            vec![DbAction::Backup, DbAction::Restore],
+            vec![DbAction::Properties, DbAction::CopyDdl],
             DBML.to_vec(),
         ],
         DbMenuRow::AdvancedSchema => vec![
             vec![DbAction::NewSql, DbAction::RefreshCounts],
             vec![DbAction::Maintenance(super::maintenance::MaintKind::Reindex)],
+            vec![DbAction::Properties, DbAction::CopyDdl],
             DBML.to_vec(),
+        ],
+        DbMenuRow::AdvancedObject => vec![
+            vec![DbAction::Properties, DbAction::CopyDdl],
+            vec![DbAction::CopyName],
         ],
         DbMenuRow::Column => vec![vec![DbAction::CopyName]],
     };
@@ -902,6 +929,7 @@ impl DbTreeState {
                 DbMenuRow::AdvancedRelation
             }
             NodeKind::Object(obj) if obj.kind.is_relation() => DbMenuRow::Relation,
+            NodeKind::Object(_) if self.advanced.contains(&conn) => DbMenuRow::AdvancedObject,
             NodeKind::Column { .. } => DbMenuRow::Column,
             NodeKind::Object(_)
             | NodeKind::Group(_)
@@ -926,6 +954,7 @@ mod tests {
             target: None,
             comment: None,
             approx_rows: rows,
+            args: None,
         }
     }
 
@@ -1193,6 +1222,35 @@ mod tests {
     }
 
     #[test]
+    fn a_sequence_or_a_function_is_a_leaf_with_its_own_menu() {
+        let conn = DbConnId::generate();
+        let mut function = object(ObjectKind::Function, "add", None);
+        function.args = Some("integer, integer".into());
+        let node = Node::new("p", "o", conn, NodeKind::Object(function), "add(integer, integer)");
+        assert!(!node.expandable());
+        assert_eq!(node.load, Load::Done);
+        assert!(node.request(DbKind::Postgres).is_none());
+        assert!(node.table_ref().is_none());
+        let seq = Node::new(
+            "p",
+            "o",
+            conn,
+            NodeKind::Object(object(ObjectKind::Sequence, "s", None)),
+            "s",
+        );
+        assert!(!seq.expandable());
+        assert_eq!(
+            db_menu_entries(DbMenuRow::AdvancedObject),
+            vec![
+                DbAction::Properties,
+                DbAction::CopyDdl,
+                DbAction::Separator,
+                DbAction::CopyName
+            ]
+        );
+    }
+
+    #[test]
     fn the_menu_row_follows_the_node_and_the_connection_state() {
         let (tree, id) = loaded();
         let up = DbConnState::Connected {
@@ -1237,6 +1295,9 @@ mod tests {
                 Maintenance(M::Reindex),
                 Maintenance(M::Cluster),
                 Separator,
+                Copy(kubiq_db::pg::copy::CopyDirection::Import),
+                Copy(kubiq_db::pg::copy::CopyDirection::Export),
+                Separator,
                 CopyName,
                 Refresh,
                 Separator,
@@ -1247,7 +1308,18 @@ mod tests {
         assert_eq!(Maintenance(M::Vacuum).label(), "Maintenance: Vacuum\u{2026}");
         assert_eq!(
             db_menu_entries(DbMenuRow::AdvancedSchema),
-            [NewSql, RefreshCounts, Separator, Maintenance(M::Reindex), Separator, CopyDbml, OpenDbml]
+            [
+                NewSql,
+                RefreshCounts,
+                Separator,
+                Maintenance(M::Reindex),
+                Separator,
+                Properties,
+                CopyDdl,
+                Separator,
+                CopyDbml,
+                OpenDbml
+            ]
         );
         assert_eq!(tree.databases(id), vec!["shop".to_string()]);
     }

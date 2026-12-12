@@ -82,6 +82,20 @@ pub const PROCESS_TOAST: PgVersion = PgVersion::major(14);
 pub const REINDEX_TABLESPACE: PgVersion = PgVersion::major(14);
 /// `BUFFER_USAGE_LIMIT`.
 pub const BUFFER_USAGE_LIMIT: PgVersion = PgVersion::major(16);
+/// `COPY (ENCODING …)`.
+pub const COPY_ENCODING: PgVersion = PgVersion(90100);
+/// `COPY (FORCE_NULL …)`.
+pub const COPY_FORCE_NULL: PgVersion = PgVersion(90400);
+/// `COPY (HEADER)` in text format.
+pub const COPY_TEXT_HEADER: PgVersion = PgVersion::major(15);
+/// `COPY (DEFAULT …)`.
+pub const COPY_DEFAULT: PgVersion = PgVersion::major(16);
+/// `COPY (ON_ERROR ignore)`.
+pub const COPY_ON_ERROR: PgVersion = PgVersion::major(17);
+/// `FORCE_NOT_NULL *` and `FORCE_NULL *`.
+pub const COPY_FORCE_ALL: PgVersion = PgVersion::major(17);
+/// `COPY (REJECT_LIMIT n)`.
+pub const COPY_REJECT_LIMIT: PgVersion = PgVersion::major(18);
 
 /// The refusal of an option the server lacks.
 pub fn too_old(option: &str, gate: PgVersion, server: PgVersion) -> String {

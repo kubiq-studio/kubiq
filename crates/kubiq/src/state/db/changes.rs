@@ -64,6 +64,10 @@ pub enum Slot {
     TablespaceOwner(String),
     TablespaceComment(String),
     DropTablespace(String),
+    /// One edit of the object panel (`super::object`): `name`, `owner`, `comment`,
+    /// `definition`, `option:<name>`, `options`, `tablespace`, `sequence`, `value`, `refresh`,
+    /// `create`, `drop`. The panel edits one object, so the key alone is enough.
+    Object(String),
     /// A change no view makes. Never replaced.
     Other,
 }
@@ -136,6 +140,40 @@ pub fn slot(change: &PgChange) -> Slot {
         PgChange::SetTablespaceOwner { name, .. } => Slot::TablespaceOwner(name.clone()),
         PgChange::SetTablespaceComment { name, .. } => Slot::TablespaceComment(name.clone()),
         PgChange::DropTablespace { name } => Slot::DropTablespace(name.clone()),
+        PgChange::GrantOn { grantee, .. } => Slot::Grant(grantee.clone()),
+        PgChange::RevokeOn { grantee, .. } => Slot::Revoke(grantee.clone()),
+        PgChange::SetViewOption { name, .. } => Slot::Object(format!("option:{name}")),
+        other => Slot::Object(object_key(other).to_string()),
+    }
+}
+
+/// The [`Slot::Object`] key of an object panel's change.
+fn object_key(change: &PgChange) -> &'static str {
+    match change {
+        PgChange::RenameDatabase { .. }
+        | PgChange::RenameSchema { .. }
+        | PgChange::RenameView { .. }
+        | PgChange::RenameSequence { .. }
+        | PgChange::RenameFunction { .. } => "name",
+        PgChange::SetDatabaseOwner { .. }
+        | PgChange::SetSchemaOwner { .. }
+        | PgChange::SetViewOwner { .. }
+        | PgChange::SetSequenceOwner { .. }
+        | PgChange::SetFunctionOwner { .. } => "owner",
+        PgChange::SetDatabaseComment { .. }
+        | PgChange::SetSchemaComment { .. }
+        | PgChange::SetViewComment { .. }
+        | PgChange::SetSequenceComment { .. }
+        | PgChange::SetFunctionComment { .. } => "comment",
+        PgChange::ReplaceView { .. } | PgChange::ReplaceFunction { .. } => "definition",
+        PgChange::SetDatabaseOptions { .. } => "options",
+        PgChange::SetDatabaseTablespace { .. } => "tablespace",
+        PgChange::AlterSequence { .. } => "sequence",
+        PgChange::SetSequenceValue { .. } => "value",
+        PgChange::RefreshMaterializedView { .. } => "refresh",
+        PgChange::CreateDatabase { .. } | PgChange::CreateSchema { .. } => "create",
+        PgChange::DropDatabase { .. } | PgChange::DropSchema { .. } => "drop",
+        _ => "other",
     }
 }
 
@@ -164,6 +202,13 @@ fn target(change: &PgChange) -> Option<String> {
             format!("the admin option of {member} in {role}")
         }
         PgChange::DropTablespace { name } => format!("tablespace {name}"),
+        PgChange::DropDatabase { name, .. } => format!("database {name}"),
+        PgChange::DropSchema { name, .. } => format!("schema {name}"),
+        PgChange::RevokeOn {
+            grantee,
+            privileges,
+            ..
+        } => format!("{} from {grantee}", privileges.join(", ")),
         PgChange::AlterRole { name, attrs } => {
             let lost: Vec<&str> = [(attrs.superuser, "SUPERUSER"), (attrs.login, "LOGIN")]
                 .into_iter()
@@ -200,6 +245,10 @@ pub fn phase(change: &PgChange) -> u8 {
         | PgChange::RenameRole { .. }
         | PgChange::RenameTablespace { .. } => 5,
         PgChange::SetOwner { .. } | PgChange::SetTablespace { .. } => 6,
+        // The object panel: every other change names the object by its original name, so the
+        // rename runs last.
+        change if slot(change) == Slot::Object("owner".into()) => 6,
+        change if slot(change) == Slot::Object("name".into()) => 7,
         _ => 4,
     }
 }

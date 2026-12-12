@@ -1,7 +1,8 @@
 //! Confirmed writes: every change an agent asks of a database waits for the user's *Apply* (`D262`).
 //!
 //! A write tool (`execute`, `apply_changes`, `edit_rows`, `cancel_backend`, `terminate_backend`,
-//! `run_maintenance`, a writing `run_editor`) runs nothing. It
+//! `run_maintenance`, `import_table`, `backup_database`, `restore_database`, a writing
+//! `run_editor`) runs nothing. It
 //! checks its arguments, renders the SQL it would run, files a [`PendingWrite`] here and arms a
 //! confirm dialog against the calling conversation ([`crate::armed::Armed`], `D210`). The tool
 //! returns at once. The dialog is raised when the turn ends, with the connection, the database and
@@ -103,6 +104,24 @@ pub enum Write {
         action: kubiq_proto::db::MaintenanceAction,
         timeout: Duration,
     },
+    /// `import_table`: one `COPY … FROM STDIN` of a file inside the project, on the agents'
+    /// admin session. Every row goes in, or none.
+    Import {
+        spec: kubiq_proto::db::CopySpec,
+        /// The file, resolved inside the project.
+        path: PathBuf,
+        /// The file as the agent named it, relative to the project.
+        file: String,
+        timeout: Duration,
+    },
+    /// `backup_database` or `restore_database`: `pg_dump`, `pg_restore` or `psql` on a file
+    /// inside the project. The preview is the command line, password masked.
+    Utility {
+        task: crate::db::utility::Task,
+        /// The file as the agent named it, relative to the project.
+        file: String,
+        timeout: Duration,
+    },
 }
 
 /// What the user said about one write.
@@ -184,15 +203,30 @@ impl PendingWrite {
                     ""
                 }
             ),
+            Write::Import { spec, file, .. } => format!(
+                "import the file '{file}' into table {} (every row goes in, or none)",
+                spec.source.label()
+            ),
+            Write::Utility {
+                task: crate::db::utility::Task::Backup(_),
+                file,
+                ..
+            } => format!("back up the database to the file '{file}'"),
+            Write::Utility { file, .. } => format!(
+                "restore the file '{file}' into the database (what the file holds replaces or \
+                 adds to what is there)"
+            ),
         }
     }
 
-    /// The confirm dialog: one single-select question, the SQL in the *Apply* preview.
+    /// The confirm dialog: one single-select question, the SQL in the *Apply* preview. A backup or
+    /// a restore shows its command line.
     pub fn question(&self) -> AskQuestion {
+        let command = matches!(self.write, Write::Utility { .. });
         let sql = self
             .preview
             .iter()
-            .map(|s| format!("{s};"))
+            .map(|s| if command { s.clone() } else { format!("{s};") })
             .collect::<Vec<_>>()
             .join("\n");
         AskQuestion {
@@ -206,7 +240,11 @@ impl PendingWrite {
             options: vec![
                 AskOption {
                     label: APPLY.to_string(),
-                    description: "Run this SQL now.".to_string(),
+                    description: if command {
+                        "Run this command now.".to_string()
+                    } else {
+                        "Run this SQL now.".to_string()
+                    },
                     preview: Some(sql),
                 },
                 AskOption {

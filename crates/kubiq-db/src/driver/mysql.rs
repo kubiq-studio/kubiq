@@ -189,6 +189,7 @@ impl Connection for MySql {
                     // MySQL prints "VIEW" as a view's comment
                     comment: comment.filter(|c| !c.is_empty() && c != "VIEW"),
                     approx_rows: approx_rows.filter(|_| kind == ObjectKind::Table),
+                    args: None,
                 }
             })
             .collect())

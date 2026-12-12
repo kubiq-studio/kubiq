@@ -19,6 +19,20 @@ pub fn keyword(letter: char) -> Option<&'static str> {
     })
 }
 
+/// The database privileges, in `GRANT` order.
+pub const DATABASE_PRIVILEGES: [&str; 3] = ["CREATE", "CONNECT", "TEMPORARY"];
+/// The schema privileges.
+pub const SCHEMA_PRIVILEGES: [&str; 2] = ["USAGE", "CREATE"];
+/// The sequence privileges.
+pub const SEQUENCE_PRIVILEGES: [&str; 3] = ["USAGE", "SELECT", "UPDATE"];
+/// The function and procedure privileges.
+pub const FUNCTION_PRIVILEGES: [&str; 1] = ["EXECUTE"];
+
+/// The position of a keyword in `all`. Unknown keywords sort last.
+pub fn rank_in(all: &[&str], keyword: &str) -> usize {
+    all.iter().position(|k| *k == keyword).unwrap_or(all.len())
+}
+
 /// The position of a keyword in [`TABLE_PRIVILEGES`]. Unknown keywords sort last.
 pub fn rank(keyword: &str) -> usize {
     TABLE_PRIVILEGES

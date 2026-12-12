@@ -1,0 +1,340 @@
+//! An import or an export job: one `COPY … FROM STDIN` or `COPY … TO STDOUT`, on the admin
+//! session of a connection (`Key::Admin`), like a maintenance job.
+//!
+//! The host reads or writes the file itself and streams it through the driver's COPY protocol
+//! ([`Connection::copy_in`], [`Connection::copy_out`]). No server-side path and no external
+//! program is involved, so a remote host and a tunnel work the same way. The path is a path on
+//! the host's machine. A relative one is resolved against the project's folder.
+//!
+//! An import is one `COPY` statement in autocommit: every row goes in, or none does. An export is
+//! written to `<file>.part` and renamed over the file only when the server has sent every row, so
+//! a failed or stopped export leaves the old file as it was.
+//!
+//! Progress goes to the window as [`Message::DbJobProgress`], at most every [`BATCH`]: the bytes
+//! sent of the file's size on import, the bytes written on export. A Stop is seen between two
+//! chunks ([`super::session::Runs::stopped`]). An export's Stop also cancels the server's
+//! statement. The end is one `INFO` line in the log, then `DbJobFinished`.
+
+use std::fs::File;
+use std::io::BufWriter;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use kubiq_db::DbError;
+use kubiq_db::driver::Connection;
+use kubiq_db::pg::copy::{CopyDirection, CopyOutcome, CopySpec};
+use kubiq_db::pg::maintenance::PgNotice;
+use kubiq_proto::db::{DbFailure, DbFailureKind};
+use kubiq_proto::ids::{DbJobId, DbQueryId};
+use kubiq_proto::messages::Message;
+
+use super::jobs;
+use super::maintenance::server_version;
+use super::session::Origin;
+
+/// How often a running copy says how far it is, and looks for a Stop.
+const BATCH: Duration = Duration::from_millis(250);
+
+/// One import or export, as a session runs it.
+pub struct Copy {
+    pub job: DbJobId,
+    /// The run its statement is armed with ([`super::session::Runs::begin_job`]).
+    pub query: DbQueryId,
+    /// `None`: the database the connection opened on.
+    pub database: Option<String>,
+    pub spec: CopySpec,
+    /// The file, already resolved ([`resolve_path`]).
+    pub path: PathBuf,
+    /// `None`: no limit; the window's Stop ends it.
+    pub timeout: Option<Duration>,
+    /// An agent's job answers here, once, rather than to a window.
+    pub reply: Option<flume::Sender<CopyReport>>,
+}
+
+/// How an agent's copy went.
+#[derive(Clone, Debug)]
+pub struct CopyReport {
+    /// The statement run, when it got that far.
+    pub statement: Option<String>,
+    pub result: Result<CopyOutcome, DbFailure>,
+    pub elapsed_ms: u64,
+}
+
+impl CopyReport {
+    pub fn refused(failure: DbFailure) -> Self {
+        Self {
+            statement: None,
+            result: Err(failure),
+            elapsed_ms: 0,
+        }
+    }
+}
+
+/// `path` on the host: an absolute path as it is, a relative one inside `project`.
+pub fn resolve_path(project: &Path, path: &str) -> Result<PathBuf, DbFailure> {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err(DbFailure::new(DbFailureKind::Query, "the copy needs a file"));
+    }
+    let path = Path::new(path);
+    if path.is_absolute() {
+        return Ok(path.to_path_buf());
+    }
+    if project.as_os_str().is_empty() {
+        return Err(DbFailure::new(
+            DbFailureKind::Query,
+            "a relative file path needs the project's folder, and the host does not know it",
+        ));
+    }
+    Ok(project.join(path))
+}
+
+impl Copy {
+    /// The answer to a job that could not start.
+    pub fn refuse(&self, o: &Origin, failure: DbFailure) -> Option<Message> {
+        o.runs.end_job(self.job);
+        if let Some(reply) = &self.reply {
+            let _ = reply.send(CopyReport::refused(failure));
+            return None;
+        }
+        Some(Message::DbJobFinished {
+            project_id: o.project,
+            job: self.job,
+            result: Err(failure),
+            elapsed_ms: 0,
+        })
+    }
+}
+
+/// Run the job and answer. Answers whether the connection is still good.
+pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, c: Copy) -> bool {
+    let started = Instant::now();
+    let mut statement = None;
+    let result = execute(o, conn, &c, &mut statement);
+    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    o.runs.end_job(c.job);
+    let keep = result
+        .as_ref()
+        .map_or_else(|e| e.kind != DbFailureKind::Disconnected, |_| true);
+    match c.reply {
+        Some(reply) => {
+            let _ = reply.send(CopyReport {
+                statement,
+                result,
+                elapsed_ms,
+            });
+        }
+        None => {
+            if let Ok(outcome) = &result {
+                o.say(Message::DbJobOutput {
+                    project_id: o.project,
+                    job: c.job,
+                    lines: vec![PgNotice {
+                        severity: "INFO".into(),
+                        message: summary(c.spec.direction, outcome),
+                    }],
+                });
+            }
+            o.say(Message::DbJobFinished {
+                project_id: o.project,
+                job: c.job,
+                result: result.map(|_| ()),
+                elapsed_ms,
+            });
+        }
+    }
+    keep
+}
+
+/// `120 rows imported, 4.1 MB read`, `4.1 MB written`.
+pub fn summary(direction: CopyDirection, outcome: &CopyOutcome) -> String {
+    let size = size(outcome.bytes);
+    match (direction, outcome.rows) {
+        (CopyDirection::Import, Some(rows)) => format!("{rows} rows imported, {size} read"),
+        (CopyDirection::Import, None) => format!("{size} read"),
+        (CopyDirection::Export, _) => format!("{size} written"),
+    }
+}
+
+/// A byte count as a person reads it.
+fn size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["kB", "MB", "GB", "TB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64 / 1024.0;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
+}
+
+fn file_failure(what: &str, path: &Path, error: std::io::Error) -> DbFailure {
+    DbFailure::new(
+        DbFailureKind::Query,
+        format!("cannot {what} {}: {error}", path.display()),
+    )
+}
+
+fn execute(
+    o: &Origin,
+    conn: &mut Box<dyn Connection>,
+    c: &Copy,
+    statement: &mut Option<String>,
+) -> Result<CopyOutcome, DbFailure> {
+    jobs::require_advanced(o, &**conn)?;
+    let import = c.spec.direction == CopyDirection::Import;
+    if import && conn.is_read_only() {
+        return Err(DbFailure::new(
+            DbFailureKind::ReadOnly,
+            "read-only: this connection is read-only",
+        ));
+    }
+    let database = c
+        .database
+        .clone()
+        .filter(|d| !d.is_empty())
+        .or_else(|| conn.home_database());
+    if let Some(db) = database {
+        conn.use_database(&db).map_err(|e| jobs::failure(&e))?;
+    }
+    let ms = c.timeout.map_or(0, |t| t.as_millis().max(1));
+    conn.execute(&format!("SET statement_timeout = {ms}"))
+        .map_err(|e| jobs::failure(&e))?;
+    let version = server_version(conn)?;
+    let sql = c
+        .spec
+        .render(version)
+        .map_err(|e| DbFailure::new(DbFailureKind::Query, e))?;
+    *statement = Some(sql.clone());
+
+    // The file first: a file that cannot be opened is a refusal, not a started job.
+    let part = c.path.with_file_name(format!(
+        "{}.part",
+        c.path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()
+    ));
+    let (mut source, mut sink, total) = if import {
+        let file = File::open(&c.path).map_err(|e| file_failure("open", &c.path, e))?;
+        let total = file.metadata().ok().map(|m| m.len());
+        (Some(file), None, total)
+    } else {
+        let file = File::create(&part).map_err(|e| file_failure("create", &part, e))?;
+        (None, Some(BufWriter::new(file)), None)
+    };
+
+    // A job stopped while queued ends here, never announced as started.
+    if o.runs.arm(c.query, conn.cancel_handle()) {
+        if sink.is_some() {
+            drop(sink);
+            let _ = std::fs::remove_file(&part);
+        }
+        return Err(DbFailure::new(
+            DbFailureKind::Cancelled,
+            DbError::Cancelled.to_string(),
+        ));
+    }
+    if c.reply.is_none() {
+        o.say(Message::DbJobStarted {
+            project_id: o.project,
+            conn: o.conn,
+            job: c.job,
+            statement: sql.clone(),
+        });
+    }
+
+    let begun = Instant::now();
+    let mut last = begun;
+    let mut timed_out = false;
+    let window = c.reply.is_none();
+    let mut progress = |done: u64| -> bool {
+        if last.elapsed() < BATCH {
+            return true;
+        }
+        last = Instant::now();
+        if window {
+            o.say(Message::DbJobProgress {
+                project_id: o.project,
+                job: c.job,
+                done,
+                total,
+            });
+        }
+        if c.timeout.is_some_and(|t| begun.elapsed() > t) {
+            timed_out = true;
+            return false;
+        }
+        !o.runs.stopped(c.query)
+    };
+    let outcome = match (&mut source, &mut sink) {
+        (Some(file), _) => conn.copy_in(&sql, file, &mut progress),
+        (_, Some(file)) => conn.copy_out(&sql, file, &mut progress),
+        _ => unreachable!("an import has a source, an export a sink"),
+    };
+    drop(sink);
+    let outcome = match outcome {
+        Ok(Some(outcome)) => Ok(outcome),
+        Ok(None) => Err(DbFailure::new(
+            DbFailureKind::Unsupported,
+            "This engine has no COPY.",
+        )),
+        Err(DbError::Cancelled) if timed_out => Err(jobs::failure(&DbError::Timeout)),
+        Err(e) => Err(jobs::failure(&e)),
+    };
+    let outcome = match outcome {
+        Ok(done) if !import => std::fs::rename(&part, &c.path)
+            .map(|_| done)
+            .map_err(|e| file_failure("write", &c.path, e)),
+        other => other,
+    };
+    if !import && outcome.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    if window && let Ok(done) = &outcome {
+        o.say(Message::DbJobProgress {
+            project_id: o.project,
+            job: c.job,
+            done: done.bytes,
+            total: total.or(Some(done.bytes)),
+        });
+    }
+    jobs::log(o, &sql, begun, outcome.as_ref().ok().and_then(|d| d.rows), outcome.as_ref().err());
+    outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_relative_path_lands_in_the_project() {
+        let project = Path::new("/work/shop");
+        assert_eq!(
+            resolve_path(project, " data/orders.csv ").unwrap(),
+            PathBuf::from("/work/shop/data/orders.csv")
+        );
+        assert_eq!(
+            resolve_path(project, "/tmp/o.csv").unwrap(),
+            PathBuf::from("/tmp/o.csv")
+        );
+        assert!(resolve_path(project, "  ").is_err());
+        assert!(resolve_path(Path::new(""), "o.csv").is_err());
+    }
+
+    #[test]
+    fn the_summary_says_rows_and_size() {
+        let outcome = CopyOutcome {
+            bytes: 3 * 1024 * 1024 / 2,
+            rows: Some(120),
+        };
+        assert_eq!(
+            summary(CopyDirection::Import, &outcome),
+            "120 rows imported, 1.5 MB read"
+        );
+        assert_eq!(
+            summary(CopyDirection::Export, &CopyOutcome { bytes: 12, rows: None }),
+            "12 B written"
+        );
+    }
+}

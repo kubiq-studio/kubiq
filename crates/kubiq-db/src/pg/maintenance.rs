@@ -348,8 +348,12 @@ pub struct PgNotice {
 }
 
 impl PgNotice {
-    /// `INFO: vacuuming "shop.public.audit_log"`.
+    /// `INFO: vacuuming "shop.public.audit_log"`. A line with no severity is a tool's own output
+    /// line (a backup or a restore), shown as it is.
     pub fn line(&self) -> String {
+        if self.severity.is_empty() {
+            return self.message.clone();
+        }
         format!("{}: {}", self.severity, self.message)
     }
 }

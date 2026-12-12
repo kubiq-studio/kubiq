@@ -16,6 +16,10 @@
 //! connection with the advanced mode on ([`AgentConn::advanced`]). `preview_changes` is a pure
 //! rendering and needs no connection.
 //!
+//! - `copy`: `export_table` (both servers, a file inside the project) and `import_table` (the
+//!   write server, confirmed), over `COPY`
+//! - `utility`: `backup_database` and `restore_database` (the write server, confirmed), through
+//!   `pg_dump`, `pg_restore` or `psql`, on a file inside the project
 //! - `encode`: a result as TOON, with the cell rules and the output cap
 //! - `blobs`: what a cut or binary cell was, kept for `get_blob`
 //! - `confirm`: the writes waiting for the user, and the report of how they went
@@ -30,6 +34,8 @@
 
 pub mod blobs;
 pub mod confirm;
+mod copy;
+mod utility;
 pub mod encode;
 
 use std::sync::Arc;
@@ -130,6 +136,8 @@ pub fn call(
         "list_objects" => list_objects(write, &who, &args, reach),
         "describe_table" => describe_table(write, &who, &args, reach),
         "table_properties" => table_properties(write, &who, &args, reach),
+        "object_properties" => object_properties(write, &who, &args, reach, false),
+        "object_ddl" => object_properties(write, &who, &args, reach, true),
         "list_roles" => list_roles(write, &who, &args, reach),
         "list_tablespaces" => list_tablespaces(write, &who, &args, reach),
         "list_settings" => list_settings(write, &who, &args, reach),
@@ -145,6 +153,10 @@ pub fn call(
         "cancel_backend" => signal_backend(&who, &args, reach, false),
         "terminate_backend" => signal_backend(&who, &args, reach, true),
         "run_maintenance" => run_maintenance(&who, &args, reach),
+        "export_table" => copy::export_table(write, &who, &args, reach),
+        "import_table" => copy::import_table(&who, &args, reach),
+        "backup_database" => utility::backup_database(&who, &args, reach),
+        "restore_database" => utility::restore_database(&who, &args, reach),
         "get_blob" => get_blob(&who, &args, reach),
         "open_editor" => open_editor(write, &who, &args, reach),
         "read_editor" => read_editor(&who, &args, reach),
@@ -165,6 +177,9 @@ pub fn write_only(tool: &str) -> bool {
             | "cancel_backend"
             | "terminate_backend"
             | "run_maintenance"
+            | "import_table"
+            | "backup_database"
+            | "restore_database"
     )
 }
 
@@ -913,6 +928,25 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
             action.clone(),
             *timeout,
         )),
+        Write::Import {
+            spec,
+            path,
+            timeout,
+            ..
+        } => copy::import_report(&reach.db.copy(
+            who.project,
+            &who.path,
+            conn.id,
+            write.database.clone(),
+            spec.clone(),
+            path.clone(),
+            *timeout,
+        )),
+        Write::Utility {
+            task,
+            file,
+            timeout,
+        } => utility::run(reach, &who, conn.id, write.database.clone(), task, file, *timeout),
     }
 }
 
@@ -1072,6 +1106,73 @@ fn table_properties(
             timeout_of(args)?,
         )
         .map_err(|failure| failure_text(&failure))?;
+    let mut value = serde_json::to_value(&*props)
+        .map_err(|error| format!("the answer could not be encoded: {error}"))?;
+    if let Value::Object(map) = &mut value {
+        map.insert("connection".into(), json!(conn.name));
+    }
+    toon_of(&value)
+}
+
+/// The object `kind`, `name`, `schema`, `database` and `args` name.
+fn object_ref(args: &Args) -> Result<kubiq_proto::db::PgObjectRef, String> {
+    use kubiq_proto::db::PgObjectRef;
+    let name = args.required_text("name")?.trim().to_string();
+    let database = args.optional("database")?;
+    let schema = || -> Result<String, String> {
+        Ok(args.optional("schema")?.unwrap_or_else(|| "public".to_string()))
+    };
+    Ok(match args.required_text("kind")?.trim() {
+        "database" => PgObjectRef::Database { name },
+        "schema" => PgObjectRef::Schema { database, name },
+        "view" => PgObjectRef::View {
+            database,
+            schema: schema()?,
+            name,
+        },
+        "sequence" => PgObjectRef::Sequence {
+            database,
+            schema: schema()?,
+            name,
+        },
+        "function" => PgObjectRef::Function {
+            database,
+            schema: schema()?,
+            name,
+            args: args.optional("args")?,
+        },
+        other => {
+            return Err(format!(
+                "kind '{other}' is not database, schema, view, sequence or function"
+            ));
+        }
+    })
+}
+
+/// `object_properties`, or with `ddl_only` `object_ddl`.
+fn object_properties(
+    write: bool,
+    who: &Who,
+    args: &Args,
+    reach: &SqlReach,
+    ddl_only: bool,
+) -> Result<Value, String> {
+    let conn = advanced(write, who, args, reach)?;
+    let object = object_ref(args)?;
+    let props = reach
+        .db
+        .object_props(
+            who.key,
+            who.project,
+            &who.path,
+            conn.id,
+            object,
+            timeout_of(args)?,
+        )
+        .map_err(|failure| failure_text(&failure))?;
+    if ddl_only {
+        return toon_of(&json!({"connection": conn.name, "ddl": props.ddl}));
+    }
     let mut value = serde_json::to_value(&*props)
         .map_err(|error| format!("the answer could not be encoded: {error}"))?;
     if let Value::Object(map) = &mut value {

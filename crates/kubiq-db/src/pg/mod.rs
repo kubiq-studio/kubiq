@@ -7,8 +7,11 @@
 pub mod acl;
 pub mod activity;
 pub mod change;
+pub mod copy;
 pub mod ddl;
+pub mod dump;
 pub mod maintenance;
+pub mod objects;
 pub mod plan;
 pub mod scram;
 pub mod version;
@@ -64,6 +67,9 @@ pub struct TableGeneral {
     /// `ftoptions` of a foreign table, as `key=value`.
     #[serde(default)]
     pub foreign_options: Vec<String>,
+    /// `relispopulated` of a materialized view; `None` for the other kinds.
+    #[serde(default)]
+    pub populated: Option<bool>,
 }
 
 /// One column, in `attnum` order.

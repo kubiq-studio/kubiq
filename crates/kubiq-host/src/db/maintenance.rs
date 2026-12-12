@@ -209,7 +209,7 @@ fn execute(
 }
 
 /// `server_version_num` of the session.
-fn server_version(conn: &mut Box<dyn Connection>) -> Result<PgVersion, DbFailure> {
+pub(super) fn server_version(conn: &mut Box<dyn Connection>) -> Result<PgVersion, DbFailure> {
     let rows = conn
         .query("SHOW server_version_num", Some(1))
         .map_err(|e| jobs::failure(&e))?;

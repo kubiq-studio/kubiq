@@ -10,6 +10,7 @@ use crate::state::MenuId;
 use crate::state::db::open_file::{SQLITE_HEADER, has_sqlite_header};
 use crate::state::db::tree::{AdminPanel, DbAction, DbKey, DbMenu, DbTreeState, NodeKind, Toggled};
 use crate::state::db::{DbmlSink, SqliteOpen, SqliteStage, SqliteStep};
+use crate::state::db::utility::UtilityKind;
 use gpui::ClipboardItem;
 use kubiq_proto::db::{DbConnState, DbKind, DbListing};
 use kubiq_proto::ids::DbExportId;
@@ -111,9 +112,20 @@ impl AppState {
         };
         let (relation, expandable) = (node.table_ref().is_some(), node.expandable());
         let admin = node.admin_panel();
+        // A sequence or a function has no table: a double-click opens its object panel.
+        let leaf = (!relation && !expandable && db.tree.advanced.contains(&conn))
+            .then(|| crate::state::db::object::object_ref(node))
+            .flatten();
         self.focus_db_tree(window, cx);
         if let Some(panel) = admin {
             self.open_db_admin_panel(conn, panel, cx);
+            cx.notify();
+            return;
+        }
+        if let Some(object) = leaf {
+            if clicks >= 2 {
+                self.open_db_object(conn, object, cx);
+            }
             cx.notify();
             return;
         }
@@ -230,12 +242,19 @@ impl AppState {
         let Some(node) = self
             .db(cx)
             .and_then(|db| db.tree.node(conn, &menu.node))
-            .map(|node| (node.label.clone(), node.database(), node.table_ref()))
+            .map(|node| {
+                (
+                    node.label.clone(),
+                    node.database(),
+                    node.table_ref(),
+                    crate::state::db::object::object_ref(node),
+                )
+            })
         else {
             cx.notify();
             return;
         };
-        let (label, database, table) = node;
+        let (label, database, table, object) = node;
 
         match action {
             DbAction::Connect => self.connect_db(conn, cx),
@@ -280,9 +299,12 @@ impl AppState {
                     self.open_db_node_table(conn, &menu.node, cx);
                 }
             }
-            // Properties: the table tab, on its General view.
+            // Properties: the object panel of a database, a schema, a view, a sequence or a
+            // function; the table tab, on its General view, of a table.
             DbAction::Properties => {
-                if let Some(table) = &table {
+                if let Some(object) = object {
+                    self.open_db_object(conn, object, cx);
+                } else if let Some(table) = &table {
                     self.open_db_node_table(conn, &menu.node, cx);
                     let key = crate::state::db::db_table_key(conn, table);
                     self.db_table_set_view(&key, crate::state::db::table::TableView::General, cx);
@@ -290,7 +312,12 @@ impl AppState {
             }
             // Copy DDL: ask for the properties. Their reply puts the DDL on the clipboard.
             DbAction::CopyDdl => {
-                if let Some(table) = table {
+                if let Some(object) = object {
+                    let request = self.ask_db_object_props(project, conn, object);
+                    if let Some(open) = self.projects.get_mut(&project) {
+                        open.db.ddl_copies.push(request);
+                    }
+                } else if let Some(table) = table {
                     let request = self.ask_db_table_props(project, conn, table);
                     if let Some(open) = self.projects.get_mut(&project) {
                         open.db.ddl_copies.push(request);
@@ -301,6 +328,9 @@ impl AppState {
             DbAction::CopyDbml => self.export_dbml(conn, &menu.node, DbmlSink::Copy, cx),
             DbAction::OpenDbml => self.export_dbml(conn, &menu.node, DbmlSink::Open, cx),
             DbAction::Maintenance(kind) => self.open_db_maintenance(conn, &menu.node, kind, cx),
+            DbAction::Copy(direction) => self.open_db_copy(conn, &menu.node, direction, cx),
+            DbAction::Backup => self.open_db_utility(conn, &menu.node, UtilityKind::Backup, cx),
+            DbAction::Restore => self.open_db_utility(conn, &menu.node, UtilityKind::Restore, cx),
             DbAction::Separator => {}
         }
         cx.notify();

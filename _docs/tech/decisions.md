@@ -6504,6 +6504,24 @@ set are tested once, against fixtures.
 **Cost:** the analyzer reads PostgreSQL only. Each open analyzer tab holds one more connection to
 the server.
 
+### D264 — Backup and restore run the PostgreSQL tools on the host, through the session's dial
+
+A backup or a restore runs `pg_dump`, `pg_restore` or `psql` as a child of the host, with no
+shell. It is a job on the connection's admin session. The tool connects with the config that
+session dialled, so an SSH tunnel's local port carries it, and the password goes in `PGPASSWORD`
+on the child only. The file is a path on the host's machine. A window may name any path. An agent
+names a path relative to the project, and the host keeps it inside the project's folder. A plain
+SQL restore runs only through a `psql` that has `\restrict`, with a random key sent first.
+
+**Why:** the tools are the only complete dump format, and a port of them would be wrong in a new
+way each release. The session's dial holds the password and the tunnel, so nothing asks
+for them twice. An agent with write access to a database still must not write files outside its
+project, and a SQL script must not run shell commands.
+
+**Cost:** the host needs the PostgreSQL client tools, at least as new as the server for a backup.
+A drone answers `Unavailable`. A plain SQL restore cannot stop at the first error, because the
+file's own `\restrict` line fails against the host's key.
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

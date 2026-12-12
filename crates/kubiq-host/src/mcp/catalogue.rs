@@ -513,6 +513,34 @@ const SQL_TABLE_PROPERTIES: ToolSpec = ToolSpec {
         "required": ["table"]
     }"#,
 };
+/// The arguments `object_properties` and `object_ddl` share.
+macro_rules! pg_object_schema {
+    () => {
+        r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "kind": {"type": "string", "enum": ["database", "schema", "view", "sequence", "function"], "description": "view covers materialized views; function covers procedures."},
+            "database": {"type": "string", "description": "The database the object is in. Omit for the connection's own. Not used for kind database."},
+            "schema": {"type": "string", "default": "public", "description": "For view, sequence and function."},
+            "name": {"type": "string"},
+            "args": {"type": "string", "description": "A function's identity arguments, as `integer, text`. Needed only for an overloaded name."},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        },
+        "required": ["kind", "name"]
+    }"#
+    };
+}
+const SQL_OBJECT_PROPERTIES: ToolSpec = ToolSpec {
+    name: "object_properties",
+    description: "The properties of one PostgreSQL database, schema, view or materialized view, sequence, or function or procedure, as the user's object panel shows them, with its DDL. A database: owner, encoding, collation, locale provider, tablespace, connection limit, template and connection flags, size, comment, privileges. A schema: owner, comment, privileges, object counts. A view: owner, definition, options (check_option, security_barrier, security_invoker), comment, privileges, and for a materialized view populated, tablespace and indexes. A sequence: type, start, increment, bounds, cache, cycle, owning column, last value. A function: arguments, result, language, volatility, strict, security definer, parallel, cost, rows, settings, body. Needs a connection with the PostgreSQL advanced mode on.",
+    schema: pg_object_schema!(),
+};
+const SQL_OBJECT_DDL: ToolSpec = ToolSpec {
+    name: "object_ddl",
+    description: "The reverse-engineered DDL of one PostgreSQL database, schema, view or materialized view, sequence, or function or procedure: the CREATE statement, then its owner, comment and grants. Needs a connection with the PostgreSQL advanced mode on. For a table use table_properties.",
+    schema: pg_object_schema!(),
+};
 const SQL_LIST_ROLES: ToolSpec = ToolSpec {
     name: "list_roles",
     description: "Every role of a PostgreSQL server: its attributes (login, superuser, createdb, createrole, inherit, replication, bypassrls, connection limit, expiry), memberships, parameters and comment. Needs a connection with the PostgreSQL advanced mode on.",
@@ -603,6 +631,67 @@ const SQL_RUN_MAINTENANCE: ToolSpec = ToolSpec {
         "required": ["action", "target"]
     }"#,
 };
+/// The arguments `export_table` and `import_table` share.
+macro_rules! sql_copy_properties {
+    () => {
+        r#""connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Omit for the connection's own."},
+            "schema": {"type": "string", "description": "Default public."},
+            "table": {"type": "string"},
+            "columns": {"type": "array", "items": {"type": "string"}, "description": "Omit for every column, in table order."},
+            "path": {"type": "string", "description": "The file, relative to the project folder. It must be inside the project."},
+            "options": {"type": "object", "description": "COPY options: format (\"csv\"|\"text\"|\"binary\", default csv), header (boolean), delimiter, quote, escape (one character each), null, encoding (\"UTF8\"), force_quote (export), force_not_null and force_null (import): \"all\" or {\"columns\": [\"a\"]}; import only: default, on_error_ignore (boolean, PostgreSQL 17), reject_limit (PostgreSQL 18, needs on_error_ignore). An option the server lacks is refused with the version it needs."},
+            "timeout_ms": {"type": "integer", "minimum": 1000, "maximum": 3600000, "default": 900000}"#
+    };
+}
+const SQL_EXPORT_TABLE: ToolSpec = ToolSpec {
+    name: "export_table",
+    description: "Export a PostgreSQL table to a file inside the project, with COPY TO STDOUT: the host writes the file. Runs at once and answers the bytes written. A file that is there is replaced only when the export succeeds. Needs a connection with the PostgreSQL advanced mode on.",
+    schema: concat!(
+        r#"{"type": "object", "properties": {"#,
+        sql_copy_properties!(),
+        r#"}, "required": ["table", "path"]}"#
+    ),
+};
+const SQL_IMPORT_TABLE: ToolSpec = ToolSpec {
+    name: "import_table",
+    description: "Ask to import a file inside the project into a PostgreSQL table, with COPY FROM STDIN: the host reads the file. It is one statement: every row goes in, or none. Nothing runs at once: the user is asked to Apply or Reject the exact statement, the table, the file and the database when your turn ends, so end your turn after this call. The outcome, with the rows imported, arrives as your next message. Needs a connection with the PostgreSQL advanced mode on.",
+    schema: concat!(
+        r#"{"type": "object", "properties": {"#,
+        sql_copy_properties!(),
+        r#"}, "required": ["table", "path"]}"#
+    ),
+};
+const SQL_BACKUP_DATABASE: ToolSpec = ToolSpec {
+    name: "backup_database",
+    description: "Ask to back up one PostgreSQL database to a file inside the project, with pg_dump on the host. Nothing runs at once: the user is asked to Apply or Reject the command line, the database and the file when your turn ends, so end your turn after this call. The outcome, with the command run and pg_dump's output (the first 100 and the last 100 lines), arrives as your next message. The host refuses a pg_dump older than the server, and says which version it needs. Needs a connection with the PostgreSQL advanced mode on. An option the server or pg_dump lacks is refused with the version it needs.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Omit for the connection's own."},
+            "file": {"type": "string", "description": "The backup's path, relative to the project's folder, without '..'. Missing folders are made. A directory-format backup is a folder."},
+            "options": {"type": "object", "description": "pg_dump options, all optional: format (custom|directory|tar|plain, default custom), content (all|schema_only|data_only), sections ([pre_data|data|post_data], not with content), schemas, exclude_schemas, tables, exclude_tables (lists of pg_dump patterns), no_owner, no_privileges, clean, if_exists (needs clean), create, no_comments, large_objects, inserts, column_inserts, on_conflict_do_nothing (booleans), rows_per_insert, jobs (directory format only), compression (0-9, not tar) (integers), encoding (string)."},
+            "timeout_ms": {"type": "integer", "minimum": 1000, "maximum": 21600000, "default": 3600000}
+        },
+        "required": ["file"]
+    }"#,
+};
+const SQL_RESTORE_DATABASE: ToolSpec = ToolSpec {
+    name: "restore_database",
+    description: "Ask to restore a backup file inside the project into one PostgreSQL database. A custom, directory or tar archive runs through pg_restore. A plain SQL file runs through psql, with \\restrict sent first so that no backslash command in the file runs; a psql without \\restrict is refused. Nothing runs at once: the user is asked to Apply or Reject the command line, the target database and the file when your turn ends, so end your turn after this call. The outcome, with the tool's output, arrives as your next message. Needs a connection with the PostgreSQL advanced mode on.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "The target database. Omit for the connection's own."},
+            "file": {"type": "string", "description": "The backup's path, relative to the project's folder, without '..'. It must exist."},
+            "options": {"type": "object", "description": "pg_restore options, all optional: content (all|schema_only|data_only), sections ([pre_data|data|post_data], not with content), schemas, exclude_schemas, tables (lists of names), no_owner, no_privileges, clean, if_exists (needs clean), create (makes the database the archive names), single_transaction, exit_on_error, no_data_for_failed_tables, no_comments (booleans), jobs (integer, not with single_transaction). A plain SQL file takes single_transaction only, and refuses exit_on_error."},
+            "timeout_ms": {"type": "integer", "minimum": 1000, "maximum": 21600000, "default": 3600000}
+        },
+        "required": ["file"]
+    }"#,
+};
 const SQL_EXPLAIN: ToolSpec = ToolSpec {
     name: "explain",
     description: "The plan of one PostgreSQL statement, analyzed: totals, the five slowest nodes (exclusive time, percent, rows, estimate) and the findings (severity, rule, node, title, hint, a candidate fix). Never the raw plan. Without `analyze` nothing executes. With `analyze` the statement executes inside a transaction that is rolled back: a read-only statement runs at once in a read-only transaction. A statement that writes, may write (a function the read-only check does not know) or does not parse is refused on kubiq-sql-read, and on kubiq-sql-write it waits for the user's Apply like any write, so end your turn after asking. A rollback does not undo sequence values or work outside the database.",
@@ -633,13 +722,13 @@ const SQL_ANALYZE_PLAN: ToolSpec = ToolSpec {
 /// The `PgChange` JSON shape, shared by the two change tools' descriptions.
 macro_rules! pg_change_shape {
     () => {
-        " `changes` is a list (1 to 50) of PgChange objects. Each object has exactly one key, the change kind, whose value holds its fields. `table` is always {\"schema\": \"public\", \"name\": \"orders\"}. Optional fields may be left out or null; boolean fields are required. Kinds and fields: RenameTable{table,to}; SetOwner{table,owner}; SetTablespace{table,tablespace|null}; SetTableComment{table,comment|null}; AddColumn{table,column:{name,data_type,not_null,default?,comment?}}; DropColumn{table,name,cascade}; RenameColumn{table,from,to}; SetColumnType{table,name,data_type,using?}; SetNotNull{table,name,not_null}; SetColumnDefault{table,name,default|null}; SetColumnComment{table,name,comment|null}; AddConstraint{table,name?,definition} (definition like \"CHECK (qty > 0)\" or \"FOREIGN KEY (c) REFERENCES t (id)\"); DropConstraint{table,name,cascade}; CreateIndex{table,index:{name?,unique,method?,columns:[...],predicate?,concurrently}}; DropIndex{schema,name,concurrently}; Grant{table,grantee,privileges:[\"SELECT\",...],with_grant}; Revoke{table,grantee,privileges}; CreateRole{name,attrs}; AlterRole{name,attrs}; RenameRole{from,to}; DropRole{name}; SetRoleComment{name,comment|null}; GrantMembership{role,member,admin}; RevokeMembership{role,member,grantors?}; RevokeAdminOption{role,member,grantors?} (keeps the membership; grantors, PostgreSQL 16 and later, names each grant to revoke, as list_roles gives them: an empty list revokes only your own grant); SetRoleParameter{role,name,value|null,database?} (database: that database only; a list parameter such as search_path takes \"a, b\"); CreateTablespace{name,owner?,location,options:[\"seq_page_cost=1.1\",...]}; RenameTablespace{from,to}; SetTablespaceOwner{name,owner}; SetTablespaceComment{name,comment|null}; DropTablespace{name}. attrs holds optional login, superuser, createdb, createrole, inherit, replication, bypassrls (booleans), connection_limit (-1 is no limit), valid_until, password. A CreateIndex or DropIndex with concurrently true, a CreateTablespace and a DropTablespace must each be the only change of its batch. SQL fragments (data_type, default, definition, predicate, using) may not hold a `;`, a comment, a `$` outside quotes, an E'...' string or a backslash in a string literal. Example: [{\"AddColumn\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"column\": {\"name\": \"note\", \"data_type\": \"text\", \"not_null\": false}}}, {\"CreateIndex\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"index\": {\"unique\": false, \"columns\": [\"customer_id\"], \"concurrently\": false}}}, {\"Grant\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"grantee\": \"reporting\", \"privileges\": [\"SELECT\"], \"with_grant\": false}}]"
+        " `changes` is a list (1 to 50) of PgChange objects. Each object has exactly one key, the change kind, whose value holds its fields. `table` is always {\"schema\": \"public\", \"name\": \"orders\"}. Optional fields may be left out or null; boolean fields are required. Kinds and fields: RenameTable{table,to}; SetOwner{table,owner}; SetTablespace{table,tablespace|null}; SetTableComment{table,comment|null}; AddColumn{table,column:{name,data_type,not_null,default?,comment?}}; DropColumn{table,name,cascade}; RenameColumn{table,from,to}; SetColumnType{table,name,data_type,using?}; SetNotNull{table,name,not_null}; SetColumnDefault{table,name,default|null}; SetColumnComment{table,name,comment|null}; AddConstraint{table,name?,definition} (definition like \"CHECK (qty > 0)\" or \"FOREIGN KEY (c) REFERENCES t (id)\"); DropConstraint{table,name,cascade}; CreateIndex{table,index:{name?,unique,method?,columns:[...],predicate?,concurrently}}; DropIndex{schema,name,concurrently}; Grant{table,grantee,privileges:[\"SELECT\",...],with_grant}; Revoke{table,grantee,privileges}; CreateRole{name,attrs}; AlterRole{name,attrs}; RenameRole{from,to}; DropRole{name}; SetRoleComment{name,comment|null}; GrantMembership{role,member,admin}; RevokeMembership{role,member,grantors?}; RevokeAdminOption{role,member,grantors?} (keeps the membership; grantors, PostgreSQL 16 and later, names each grant to revoke, as list_roles gives them: an empty list revokes only your own grant); SetRoleParameter{role,name,value|null,database?} (database: that database only; a list parameter such as search_path takes \"a, b\"); CreateTablespace{name,owner?,location,options:[\"seq_page_cost=1.1\",...]}; RenameTablespace{from,to}; SetTablespaceOwner{name,owner}; SetTablespaceComment{name,comment|null}; DropTablespace{name}; CreateDatabase{name,options:{owner?,template?,encoding?,locale_provider?,locale?,tablespace?,connection_limit?,is_template?}}; DropDatabase{name,force}; RenameDatabase{from,to}; SetDatabaseOwner{name,owner}; SetDatabaseOptions{name,options:{connection_limit?,is_template?,allow_connections?}}; SetDatabaseTablespace{name,tablespace}; SetDatabaseComment{name,comment|null}; CreateSchema{name,owner?}; RenameSchema{from,to}; SetSchemaOwner{name,owner}; SetSchemaComment{name,comment|null}; DropSchema{name,cascade}; ReplaceView{view:{schema,name},definition,options:[\"check_option=local\",...]} (definition is the SELECT; options replace the view's own); SetViewOption{view,name,value|null}; RenameView{view,materialized,to}; SetViewOwner{view,materialized,owner}; SetViewComment{view,materialized,comment|null}; RefreshMaterializedView{view,concurrently,with_data}; AlterSequence{sequence:{schema,name},options:{data_type?,increment?,min?,max?,start?,restart?,cache?,cycle?,owned_by?}} (min, max: a number or null for NO MINVALUE/NO MAXVALUE; restart: a number or null for the start value; owned_by: {table,column} or null for NONE; leave a field out to keep it); SetSequenceValue{sequence,value,is_called}; RenameSequence{sequence,to}; SetSequenceOwner{sequence,owner}; SetSequenceComment{sequence,comment|null}; RenameFunction{function,to}; SetFunctionOwner{function,owner}; SetFunctionComment{function,comment|null}; ReplaceFunction{function,definition} (definition: one whole CREATE OR REPLACE FUNCTION or PROCEDURE statement, as object_ddl gives it); GrantOn{object,grantee,privileges,with_grant}; RevokeOn{object,grantee,privileges}. function is {schema,name,args,procedure} with args the identity arguments (\"integer, text\"). object is {\"Database\": {\"name\": ...}}, {\"Schema\": {\"name\": ...}}, {\"Sequence\": {schema,name}} or {\"Function\": function}; its privileges are CREATE, CONNECT, TEMPORARY for a database, USAGE, CREATE for a schema, USAGE, SELECT, UPDATE for a sequence and EXECUTE for a function. A view's grants are Grant and Revoke with the view as table. CreateDatabase, DropDatabase and SetDatabaseTablespace must each be the only change of its batch. A database rename, move or drop fails while another session is connected to it. attrs holds optional login, superuser, createdb, createrole, inherit, replication, bypassrls (booleans), connection_limit (-1 is no limit), valid_until, password. A CreateIndex or DropIndex with concurrently true, a CreateTablespace and a DropTablespace must each be the only change of its batch. SQL fragments (data_type, default, definition, predicate, using) may not hold a `;`, a comment, a `$` outside quotes, an E'...' string or a backslash in a string literal. Example: [{\"AddColumn\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"column\": {\"name\": \"note\", \"data_type\": \"text\", \"not_null\": false}}}, {\"CreateIndex\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"index\": {\"unique\": false, \"columns\": [\"customer_id\"], \"concurrently\": false}}}, {\"Grant\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"grantee\": \"reporting\", \"privileges\": [\"SELECT\"], \"with_grant\": false}}]"
     };
 }
 const SQL_PREVIEW_CHANGES: ToolSpec = ToolSpec {
     name: "preview_changes",
     description: concat!(
-        "Render PostgreSQL advanced-mode changes to the SQL they would run, without running anything. Secrets (role passwords) are masked. Use it to check a batch before apply_changes. `transactional` says whether the batch can run in one transaction (a CONCURRENTLY index change, CREATE TABLESPACE and DROP TABLESPACE cannot, and must be alone in their batch).",
+        "Render PostgreSQL advanced-mode changes to the SQL they would run, without running anything. Secrets (role passwords) are masked. Use it to check a batch before apply_changes. `transactional` says whether the batch can run in one transaction (a CONCURRENTLY index change, CREATE and DROP TABLESPACE, CREATE and DROP DATABASE and a database tablespace move cannot, and must be alone in their batch). A change the server's version lacks is refused when it runs.",
         pg_change_shape!()
     ),
     schema: r#"{
@@ -653,7 +742,7 @@ const SQL_PREVIEW_CHANGES: ToolSpec = ToolSpec {
 const SQL_APPLY_CHANGES: ToolSpec = ToolSpec {
     name: "apply_changes",
     description: concat!(
-        "Ask to apply PostgreSQL advanced-mode changes (tables, columns, constraints, indexes, privileges, roles, tablespaces) on a connection with the advanced mode on. Nothing runs at once: the user is shown the SQL and asked to Apply or Reject it when your turn ends, so end your turn after this call. Once applied the host renders the changes again and runs them as one transaction where it can, and the result (statements run, or the failing statement) arrives as your next message.",
+        "Ask to apply PostgreSQL advanced-mode changes (tables, columns, constraints, indexes, privileges, roles, tablespaces, databases, schemas, views, sequences, functions) on a connection with the advanced mode on. Nothing runs at once: the user is shown the SQL and asked to Apply or Reject it when your turn ends, so end your turn after this call. Once applied the host renders the changes again and runs them as one transaction where it can, and the result (statements run, or the failing statement) arrives as your next message.",
         pg_change_shape!()
     ),
     schema: r#"{
@@ -2176,6 +2265,8 @@ pub const SERVERS: &[ServerSpec] = &[
             SQL_LIST_OBJECTS,
             SQL_DESCRIBE_TABLE,
             SQL_TABLE_PROPERTIES,
+            SQL_OBJECT_PROPERTIES,
+            SQL_OBJECT_DDL,
             SQL_LIST_ROLES,
             SQL_LIST_TABLESPACES,
             SQL_LIST_SETTINGS,
@@ -2185,6 +2276,7 @@ pub const SERVERS: &[ServerSpec] = &[
             SQL_QUERY,
             SQL_EXPLAIN,
             SQL_ANALYZE_PLAN,
+            SQL_EXPORT_TABLE,
             SQL_GET_BLOB,
             SQL_OPEN_EDITOR,
             SQL_READ_EDITOR,
@@ -2195,12 +2287,14 @@ pub const SERVERS: &[ServerSpec] = &[
     ServerSpec {
         name: KUBIQ_SQL_WRITE,
         title: "SQL (read and write)",
-        description: "Read and change the project's databases, on the connections the user marked read-write. Everything the read server does, plus execute, apply_changes, edit_rows, cancel_backend, terminate_backend and run_maintenance. Every write waits for the user: they are asked to Apply or Reject it when your turn ends, and the outcome arrives as your next message. Look before you write (list_objects, describe_table), keep statements narrow, and end your turn after asking for a write.",
+        description: "Read and change the project's databases, on the connections the user marked read-write. Everything the read server does, plus execute, apply_changes, edit_rows, cancel_backend, terminate_backend, run_maintenance, import_table, backup_database and restore_database. Every write waits for the user: they are asked to Apply or Reject it when your turn ends, and the outcome arrives as your next message. Look before you write (list_objects, describe_table), keep statements narrow, and end your turn after asking for a write.",
         tools: &[
             SQL_LIST_CONNECTIONS,
             SQL_LIST_OBJECTS,
             SQL_DESCRIBE_TABLE,
             SQL_TABLE_PROPERTIES,
+            SQL_OBJECT_PROPERTIES,
+            SQL_OBJECT_DDL,
             SQL_LIST_ROLES,
             SQL_LIST_TABLESPACES,
             SQL_LIST_SETTINGS,
@@ -2216,6 +2310,10 @@ pub const SERVERS: &[ServerSpec] = &[
             SQL_CANCEL_BACKEND,
             SQL_TERMINATE_BACKEND,
             SQL_RUN_MAINTENANCE,
+            SQL_EXPORT_TABLE,
+            SQL_IMPORT_TABLE,
+            SQL_BACKUP_DATABASE,
+            SQL_RESTORE_DATABASE,
             SQL_GET_BLOB,
             SQL_OPEN_EDITOR,
             SQL_READ_EDITOR,

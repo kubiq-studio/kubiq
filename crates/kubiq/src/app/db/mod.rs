@@ -25,8 +25,10 @@ use kubiq_proto::messages::Secret;
 
 mod activity;
 mod analyzer;
+mod copy;
 mod explorer;
 mod maintenance;
+mod object;
 mod pg_settings;
 mod roles;
 mod settings;
@@ -34,6 +36,7 @@ mod sql;
 mod table;
 mod table_props;
 mod tablespaces;
+mod utility;
 
 /// One page of a table: the structured request, never SQL. The host renders it with the same
 /// `kubiq_db::edit` functions the preview used.
@@ -398,6 +401,10 @@ impl AppState {
                     .db
                     .tablespaces_tab(&key)
                     .is_some_and(|tab| tab.close_blocked())
+                || open
+                    .db
+                    .object_tab(&key)
+                    .is_some_and(|tab| tab.close_blocked())
         });
         if blocked {
             self.workbench.file_dialog = Some(FileDialog::DiscardChanges { key });
@@ -419,6 +426,8 @@ impl AppState {
             PanelKind::DbRoles(key.to_string())
         } else if crate::state::db::db_tablespaces_from_key(key).is_some() {
             PanelKind::DbTablespaces(key.to_string())
+        } else if crate::state::db::object::db_object_from_key(key).is_some() {
+            PanelKind::DbObject(key.to_string())
         } else if db_table_from_key(key).is_some() {
             PanelKind::DbTable(key.to_string())
         } else {
@@ -441,6 +450,12 @@ impl AppState {
         if crate::state::db::db_activity_from_key(key).is_some() {
             if let Some(open) = self.projects.get_mut(&project) {
                 open.db.activity.retain(|tab| tab.key != key);
+            }
+            return;
+        }
+        if crate::state::db::object::db_object_from_key(key).is_some() {
+            if let Some(open) = self.projects.get_mut(&project) {
+                open.db.objects.retain(|tab| tab.key != key);
             }
             return;
         }
@@ -496,6 +511,7 @@ impl AppState {
             | PanelKind::DbTablespaces(_)
             | PanelKind::DbSettings(_)
             | PanelKind::DbPlan(_)
+            | PanelKind::DbObject(_)
             | PanelKind::DbActivity(_)),
         ) = self.workbench.active_panel.clone()
         else {
@@ -525,6 +541,11 @@ impl AppState {
                 .tablespaces
                 .iter()
                 .any(|tab| tab.key == key && tab.close_blocked())
+            || open
+                .db
+                .objects
+                .iter()
+                .any(|tab| tab.key == key && tab.close_blocked())
         {
             self.workbench.file_dialog = Some(FileDialog::DiscardChanges { key });
             cx.notify();
@@ -539,6 +560,7 @@ impl AppState {
     fn close_db_tabs_of(&mut self, project: ProjectId, conn: DbConnId) {
         self.close_db_admin_panels_of(project, conn);
         self.close_db_plans_of(project, conn);
+        self.close_db_objects_of(project, conn);
         let Some(open) = self.projects.get_mut(&project) else {
             return;
         };
@@ -601,9 +623,12 @@ impl AppState {
         self.build_db_sql_widgets(window, cx);
         self.build_db_roles_widgets(window, cx);
         self.build_db_spaces_widgets(window, cx);
+        self.build_db_object_widgets(window, cx);
         self.build_db_settings_widgets(window, cx);
         self.build_db_activity_widgets(window, cx);
         self.build_db_maintenance_widgets(window, cx);
+        self.build_db_copy_widgets(window, cx);
+        self.build_db_utility_widgets(window, cx);
         self.build_db_form_widgets(window, cx);
     }
 
@@ -754,6 +779,13 @@ impl AppState {
                 ..
             } => self.on_db_table_props(project_id, request, result, cx),
 
+            Message::DbObjectPropsResult {
+                project_id,
+                request,
+                result,
+                ..
+            } => self.on_db_object_props(project_id, request, result, cx),
+
             Message::DbEditsApplied {
                 project_id,
                 session,
@@ -769,6 +801,8 @@ impl AppState {
             } => {
                 if self.db_roles_owns(project_id, request) {
                     self.on_db_roles_applied(project_id, request, result, cx)
+                } else if self.db_object_owns(project_id, request) {
+                    self.on_db_object_applied(project_id, request, result, cx)
                 } else if self.db_spaces_owns(project_id, request) {
                     self.on_db_spaces_applied(project_id, request, result, cx)
                 } else {
@@ -862,6 +896,13 @@ impl AppState {
                 job,
                 lines,
             } => self.on_db_job_output(project_id, job, lines, cx),
+
+            Message::DbJobProgress {
+                project_id,
+                job,
+                done,
+                total,
+            } => self.on_db_job_progress(project_id, job, done, total, cx),
 
             Message::DbJobFinished {
                 project_id,

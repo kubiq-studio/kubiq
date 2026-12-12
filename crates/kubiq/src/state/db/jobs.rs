@@ -60,6 +60,8 @@ pub struct DbJob {
     pub elapsed_ms: Option<u64>,
     /// Stop was pressed and the answer has not come.
     pub stopping: bool,
+    /// How far an import or an export is: bytes done, and the total when it is known.
+    pub progress: Option<(u64, Option<u64>)>,
 }
 
 impl DbJob {
@@ -95,6 +97,7 @@ impl DbJobs {
                 started: None,
                 elapsed_ms: None,
                 stopping: false,
+                progress: None,
             },
         );
         self.selected = Some(id);
@@ -133,6 +136,15 @@ impl DbJobs {
         let over = job.lines.len().saturating_sub(MAX_LINES);
         job.lines.drain(..over);
         job.dropped += over;
+        true
+    }
+
+    /// How far a running job is. A job that ended keeps its last figure.
+    pub fn progress(&mut self, id: DbJobId, done: u64, total: Option<u64>) -> bool {
+        let Some(job) = self.get_mut(id).filter(|job| !job.state.finished()) else {
+            return false;
+        };
+        job.progress = Some((done, total));
         true
     }
 
@@ -204,6 +216,8 @@ mod tests {
         assert!(jobs.started(a, "VACUUM public.t".into()));
         assert_eq!(jobs.get(a).unwrap().state, JobState::Running);
         assert!(jobs.output(a, vec![notice("vacuuming")]));
+        assert!(jobs.progress(a, 10, Some(40)));
+        assert_eq!(jobs.get(a).unwrap().progress, Some((10, Some(40))));
         assert!(!jobs.output(DbJobId::generate(), vec![notice("stray")]));
         let done = jobs.finished(a, Ok(()), 4200).unwrap();
         assert_eq!((done.state.word(), done.seconds()), ("done", 4.2));

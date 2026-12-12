@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use kubiq_db::conn::DbKind;
+use kubiq_db::conn::{ConnectionConfig, DbKind};
 use kubiq_db::driver::{self, CancelHandle, Connection};
 use kubiq_proto::bus::{ClientId, Mailbox};
 use kubiq_proto::db::{DbConnState, DbFailure, DbFailureKind};
@@ -53,6 +53,10 @@ pub struct Origin {
     /// says nothing: its dial is not the explorer's connection, and a failed one fails the job,
     /// not the connection.
     pub announce: bool,
+    /// The config the last dial used: the password filled in, and an SSH tunnel's local host and
+    /// port in place of the server's. A backup or restore tool connects with it
+    /// ([`super::utility`]). `None` until the first dial.
+    pub dialled: Option<ConnectionConfig>,
 }
 
 impl Origin {
@@ -243,6 +247,12 @@ impl Runs {
         }
     }
 
+    /// Whether a run was stopped: cancelled, or no longer in the table. A job that streams data
+    /// (an import or an export) asks between chunks.
+    pub fn stopped(&self, query: DbQueryId) -> bool {
+        self.table().get(&query).is_none_or(|run| run.cancelled)
+    }
+
     /// The job is over, however it ended.
     pub fn end_job(&self, job: DbJobId) {
         if let Some((_, query)) = self.jobs().remove(&job) {
@@ -375,10 +385,14 @@ impl Worker {
         o.state(DbConnState::Connecting);
         // A redial after a lost connection gets a fresh forward; the old one goes first.
         self.tunnel = None;
-        let result = dial(o).map(|(conn, tunnel, server)| {
+        let mut dialled = None;
+        let result = dial(o).map(|(conn, tunnel, server, config)| {
             self.tunnel = tunnel;
+            dialled = Some(config);
             (conn, server)
         });
+        self.origin.dialled = dialled;
+        let o = &self.origin;
         if o.closed() {
             // Dropping the connection and the tunnel is the whole of it; nobody is told.
             self.tunnel = None;
@@ -400,7 +414,8 @@ impl Worker {
     }
 }
 
-type Dialled = (Box<dyn Connection>, Option<Tunnel>, String);
+/// The connection, its tunnel, the server's version, and the config as dialled.
+type Dialled = (Box<dyn Connection>, Option<Tunnel>, String, ConnectionConfig);
 
 fn closed() -> DbFailure {
     DbFailure::new(DbFailureKind::Disconnected, "the session was closed")
@@ -444,7 +459,7 @@ fn dial(o: &Origin) -> Result<Dialled, DbFailure> {
         failure
     })?;
     let server = version(&mut *conn);
-    Ok((conn, tunnel, server))
+    Ok((conn, tunnel, server, config))
 }
 
 /// The server's version string, first line of it; empty when it will not say.

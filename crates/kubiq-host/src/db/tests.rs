@@ -1652,3 +1652,262 @@ fn postgres_maintenance_end_to_end() {
         .execute(&format!("DROP DATABASE {db} WITH (FORCE)"))
         .unwrap();
 }
+
+/// An export and an import over `COPY`, as a window's jobs and as an agent's, against
+/// `DBX_TEST_PG_URL`. The host writes and reads the file; a relative path is in the project.
+#[test]
+fn postgres_copy_end_to_end() {
+    use kubiq_proto::db::{CopyDirection, CopyOptions, CopySource, CopySpec};
+    let Some(url) = std::env::var("DBX_TEST_PG_URL").ok().filter(|u| !u.is_empty()) else {
+        return;
+    };
+    let base = kubiq_db::conn::parse_connection_string(&url).unwrap();
+    let mut admin = driver::connect(&base).unwrap();
+    let db = "kubiq_live_host_copy";
+    admin
+        .execute(&format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)"))
+        .unwrap();
+    admin.execute(&format!("CREATE DATABASE {db}")).unwrap();
+    let mut direct_cfg = base.clone();
+    direct_cfg.database = Some(db.into());
+    let mut direct = driver::connect(&direct_cfg).unwrap();
+    direct
+        .execute("CREATE TABLE t AS SELECT n AS id, md5(n::text) AS v FROM generate_series(1, 500) n")
+        .unwrap();
+
+    let rig = Rig::new();
+    std::fs::create_dir_all(rig.project_path()).unwrap();
+    let mut config = base.clone();
+    config.name = "live".into();
+    config.database = Some(db.into());
+    let password = config.password.take().unwrap_or_default();
+    rig.send(Message::SaveDbConnection {
+        project_id: rig.project,
+        id: None,
+        config: Box::new(config),
+        password: SecretEdit::Set(Secret::new(password)),
+        remember: true,
+        agent: Some(agent(DbAgentAccess::Rw, false, "live")),
+        ssh: None,
+        advanced: true,
+    });
+    let conn = rig.listed()[0].id;
+    let spec = |direction| CopySpec {
+        direction,
+        source: CopySource::Table {
+            schema: "public".into(),
+            name: "t".into(),
+            columns: Vec::new(),
+        },
+        options: CopyOptions::default(),
+    };
+    let job = |direction, path: &str| {
+        let job = kubiq_proto::ids::DbJobId::generate();
+        rig.send(Message::DbCopy {
+            project_id: rig.project,
+            conn,
+            job,
+            database: None,
+            spec: spec(direction),
+            path: path.into(),
+        });
+        let mut progress = None;
+        let result = rig.next(|m| match m {
+            Message::DbJobProgress { job: j, done, .. } if j == job => {
+                progress = Some(done);
+                None
+            }
+            Message::DbJobFinished { job: j, result, .. } if j == job => Some(result),
+            _ => None,
+        });
+        (result, progress)
+    };
+
+    let (result, progress) = job(CopyDirection::Export, "t.csv");
+    assert!(result.is_ok(), "{result:?}");
+    let file = rig.project_path().join("t.csv");
+    let written = std::fs::read(&file).unwrap();
+    assert_eq!(progress, Some(written.len() as u64), "the last progress is the whole file");
+    assert!(!rig.project_path().join("t.csv.part").exists());
+
+    direct.execute("TRUNCATE t").unwrap();
+    let (result, _) = job(CopyDirection::Import, "t.csv");
+    assert!(result.is_ok(), "{result:?}");
+    let count = |c: &mut Box<dyn driver::Connection>| match &c.query("SELECT count(*) FROM t", None).unwrap().rows[0][0] {
+        Value::Int(n) => *n,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(count(&mut direct), 500);
+
+    // A file that is not there is refused before the job starts.
+    let (result, _) = job(CopyDirection::Import, "missing.csv");
+    assert!(result.unwrap_err().message.contains("missing.csv"));
+
+    // An agent's import of a bad file keeps no row.
+    std::fs::write(rig.project_path().join("bad.csv"), "501,a\nx,b\n").unwrap();
+    let report = rig.agents().copy(
+        rig.project,
+        &rig.project_path(),
+        conn,
+        None,
+        spec(CopyDirection::Import),
+        rig.project_path().join("bad.csv"),
+        Duration::from_secs(30),
+    );
+    assert!(report.statement.is_some(), "{:?}", report.result);
+    assert!(report.result.is_err());
+    assert_eq!(count(&mut direct), 500);
+
+    drop(direct);
+    drop(rig);
+    admin
+        .execute(&format!("DROP DATABASE {db} WITH (FORCE)"))
+        .unwrap();
+}
+
+/// Backup and restore end to end against a live PostgreSQL server: a window backs up a scratch
+/// database in the custom format and restores it into a second one; an agent does the same in the
+/// plain format, restored through `psql` with `\restrict`. The table must come back the same.
+/// Needs `pg_dump`, `pg_restore` and `psql` on the host. Runs only when `DBX_TEST_PG_URL` names a
+/// superuser connection; without it, it returns at once.
+#[test]
+fn postgres_backup_and_restore_end_to_end() {
+    use kubiq_proto::db::{DumpFormat, DumpOptions, RestoreOptions};
+    let Some(url) = std::env::var("DBX_TEST_PG_URL").ok().filter(|u| !u.is_empty()) else {
+        return;
+    };
+    let base = kubiq_db::conn::parse_connection_string(&url).unwrap();
+    let mut admin = driver::connect(&base).unwrap();
+    let (src, dst, plain) = ("kubiq_live_dump_src", "kubiq_live_dump_dst", "kubiq_live_dump_plain");
+    for db in [src, dst, plain] {
+        admin
+            .execute(&format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)"))
+            .unwrap();
+        admin.execute(&format!("CREATE DATABASE {db}")).unwrap();
+    }
+    let table = |db: &str| {
+        let mut config = base.clone();
+        config.database = Some(db.into());
+        let mut conn = driver::connect(&config).unwrap();
+        let rows = conn
+            .query("SELECT count(*)::text, string_agg(name, ',' ORDER BY id) FROM t", None)
+            .unwrap();
+        rows.rows[0].iter().map(|v| v.to_string()).collect::<Vec<_>>()
+    };
+
+    let rig = Rig::new();
+    std::fs::create_dir_all(rig.project_path()).unwrap();
+    let mut config = base.clone();
+    config.name = "live".into();
+    config.database = Some(src.into());
+    let password = config.password.take().unwrap_or_default();
+    rig.send(Message::SaveDbConnection {
+        project_id: rig.project,
+        id: None,
+        config: Box::new(config),
+        password: SecretEdit::Set(Secret::new(password.clone())),
+        remember: true,
+        agent: Some(agent(DbAgentAccess::Rw, false, "live")),
+        ssh: None,
+        advanced: true,
+    });
+    let conn = rig.listed()[0].id;
+    let made = rig.run(
+        conn,
+        DbSessionId::generate(),
+        &[
+            "CREATE TABLE t (id integer PRIMARY KEY, name text NOT NULL)",
+            "INSERT INTO t VALUES (1, 'ada'), (2, 'grace'), (3, 'it''s')",
+        ],
+        DbRunOptions::default(),
+    );
+    assert!(made.iter().all(Result::is_ok), "{made:?}");
+    let expected = table(src);
+
+    // A window: custom format, the job's command line says what ran, the password masked.
+    let finish = |job: kubiq_proto::ids::DbJobId| {
+        let mut command = None;
+        let result = rig.next(|m| match m {
+            Message::DbJobStarted { job: j, statement, .. } if j == job => {
+                command = Some(statement);
+                None
+            }
+            Message::DbJobFinished { job: j, result, .. } if j == job => Some(result),
+            _ => None,
+        });
+        (command, result)
+    };
+    let job = kubiq_proto::ids::DbJobId::generate();
+    rig.send(Message::DbBackup {
+        project_id: rig.project,
+        conn,
+        job,
+        database: src.into(),
+        file: "backups/src.dump".into(),
+        options: DumpOptions::default(),
+    });
+    let (command, result) = finish(job);
+    assert!(result.is_ok(), "{result:?}");
+    let command = command.expect("the job said it started");
+    assert!(command.contains("pg_dump") && command.contains("--format=c"), "{command}");
+    if !password.is_empty() {
+        assert!(command.starts_with("PGPASSWORD=••••") && !command.contains(&password));
+    }
+    assert!(rig.project_path().join("backups/src.dump").is_file());
+    let job = kubiq_proto::ids::DbJobId::generate();
+    rig.send(Message::DbRestore {
+        project_id: rig.project,
+        conn,
+        job,
+        database: dst.into(),
+        file: "backups/src.dump".into(),
+        options: RestoreOptions {
+            exit_on_error: true,
+            ..RestoreOptions::default()
+        },
+    });
+    let (command, result) = finish(job);
+    assert!(result.is_ok(), "{result:?}");
+    assert!(command.unwrap().contains("pg_restore"));
+    assert_eq!(table(dst), expected);
+
+    // An agent: a plain SQL file, restored through psql. A file outside the project is refused.
+    let agents = rig.agents();
+    let wait = Duration::from_secs(60);
+    let backup = |file: &str| {
+        agents.utility(
+            rig.project,
+            &rig.project_path(),
+            conn,
+            src.into(),
+            file,
+            utility::Task::Backup(DumpOptions {
+                format: DumpFormat::Plain,
+                ..DumpOptions::default()
+            }),
+            wait,
+        )
+    };
+    assert!(backup("../outside.sql").result.is_err());
+    let report = backup("backups/src.sql");
+    assert!(report.result.is_ok(), "{:?}", report.result);
+    let report = agents.utility(
+        rig.project,
+        &rig.project_path(),
+        conn,
+        plain.into(),
+        "backups/src.sql",
+        utility::Task::Restore(RestoreOptions::default()),
+        wait,
+    );
+    assert!(report.result.is_ok(), "{:?} {:?}", report.result, report.notice_lines());
+    assert!(report.statement.unwrap().contains("\\restrict"));
+    assert_eq!(table(plain), expected);
+
+    drop(rig);
+    for db in [src, dst, plain] {
+        admin
+            .execute(&format!("DROP DATABASE {db} WITH (FORCE)"))
+            .unwrap();
+    }
+}

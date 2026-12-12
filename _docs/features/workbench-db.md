@@ -7,7 +7,7 @@ summary: The rail's opt-in DB mode — the project's saved database connections 
 read_when: you are changing the DB mode — the explorer, a table or SQL tab, the connection form, the Databases settings section, the host's database sessions, how a password is kept, or the `kubiq-db` engine
 updated: 2026-12-12
 verified: 2026-11-10
-code_anchors: [crates/kubiq/src/state/db/open_file.rs, crates/kubiq/tests/db_open_file.rs, crates/kubiq-db/src/lib.rs, crates/kubiq-db/src/sql/readonly.rs, crates/kubiq-db/src/edit.rs, crates/kubiq-db/src/driver/mod.rs, crates/kubiq-db/src/dbml.rs, crates/kubiq-db/src/pg/mod.rs, crates/kubiq-db/src/pg/ddl.rs, crates/kubiq-db/src/pg/acl.rs, crates/kubiq-db/src/pg/change.rs, crates/kubiq-db/src/pg/scram.rs, crates/kubiq-host/src/mcp/sql/confirm.rs, crates/kubiq-db/src/driver/postgres/props.rs, crates/kubiq-db/src/driver/structure.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-host/src/db/mod.rs, crates/kubiq-host/src/db/session.rs, crates/kubiq-host/src/db/jobs.rs, crates/kubiq-host/src/db/store.rs, crates/kubiq-host/src/db/secrets.rs, crates/kubiq-host/src/db/agent.rs, crates/kubiq-host/src/db/editors.rs, crates/kubiq-host/src/db/tunnel.rs, crates/kubiq/src/state/db/mod.rs, crates/kubiq/src/state/db/tree.rs, crates/kubiq/src/state/db/table.rs, crates/kubiq/src/state/db/sql.rs, crates/kubiq/src/state/db/pending.rs, crates/kubiq/src/state/db/changes.rs, crates/kubiq/src/state/db/roles.rs, crates/kubiq/src/app/db/roles.rs, crates/kubiq/src/ui/db/roles.rs, crates/kubiq/src/app/db/table_props.rs, crates/kubiq/src/ui/db/table_edit.rs, crates/kubiq/src/app/db/mod.rs, crates/kubiq/src/app/db/table.rs, crates/kubiq/src/app/db/sql.rs, crates/kubiq/src/ui/db/mod.rs, crates/kubiq/src/ui/db/explorer.rs, crates/kubiq/src/ui/db/table.rs, crates/kubiq/src/ui/db/table_props.rs, crates/kubiq/src/ui/db/sql.rs, crates/kubiq/src/ui/db/conn_form.rs, crates/kubiq/src/ui/db/settings.rs, crates/kubiq-db/src/pg/plan/mod.rs, crates/kubiq/src/ui/db/analyzer.rs, crates/kubiq-db/src/pg/maintenance.rs, crates/kubiq-db/src/pg/version.rs, crates/kubiq-db/src/driver/postgres/notice.rs, crates/kubiq-host/src/db/maintenance.rs, crates/kubiq/src/state/db/maintenance.rs, crates/kubiq/src/state/db/jobs.rs, crates/kubiq/src/app/db/maintenance.rs, crates/kubiq/src/ui/db/maintenance.rs, crates/kubiq/src/ui/db/jobs.rs]
+code_anchors: [crates/kubiq/src/state/db/open_file.rs, crates/kubiq/tests/db_open_file.rs, crates/kubiq-db/src/lib.rs, crates/kubiq-db/src/sql/readonly.rs, crates/kubiq-db/src/edit.rs, crates/kubiq-db/src/driver/mod.rs, crates/kubiq-db/src/dbml.rs, crates/kubiq-db/src/pg/mod.rs, crates/kubiq-db/src/pg/ddl.rs, crates/kubiq-db/src/pg/acl.rs, crates/kubiq-db/src/pg/change.rs, crates/kubiq-db/src/pg/scram.rs, crates/kubiq-host/src/mcp/sql/confirm.rs, crates/kubiq-db/src/driver/postgres/props.rs, crates/kubiq-db/src/driver/structure.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-host/src/db/mod.rs, crates/kubiq-host/src/db/session.rs, crates/kubiq-host/src/db/jobs.rs, crates/kubiq-host/src/db/store.rs, crates/kubiq-host/src/db/secrets.rs, crates/kubiq-host/src/db/agent.rs, crates/kubiq-host/src/db/editors.rs, crates/kubiq-host/src/db/tunnel.rs, crates/kubiq/src/state/db/mod.rs, crates/kubiq/src/state/db/tree.rs, crates/kubiq/src/state/db/table.rs, crates/kubiq/src/state/db/sql.rs, crates/kubiq/src/state/db/pending.rs, crates/kubiq/src/state/db/changes.rs, crates/kubiq/src/state/db/roles.rs, crates/kubiq/src/app/db/roles.rs, crates/kubiq/src/ui/db/roles.rs, crates/kubiq/src/app/db/table_props.rs, crates/kubiq/src/ui/db/table_edit.rs, crates/kubiq/src/app/db/mod.rs, crates/kubiq/src/app/db/table.rs, crates/kubiq/src/app/db/sql.rs, crates/kubiq/src/ui/db/mod.rs, crates/kubiq/src/ui/db/explorer.rs, crates/kubiq/src/ui/db/table.rs, crates/kubiq/src/ui/db/table_props.rs, crates/kubiq/src/ui/db/sql.rs, crates/kubiq/src/ui/db/conn_form.rs, crates/kubiq/src/ui/db/settings.rs, crates/kubiq-db/src/pg/plan/mod.rs, crates/kubiq/src/ui/db/analyzer.rs, crates/kubiq-db/src/pg/maintenance.rs, crates/kubiq-db/src/pg/version.rs, crates/kubiq-db/src/driver/postgres/notice.rs, crates/kubiq-host/src/db/maintenance.rs, crates/kubiq/src/state/db/maintenance.rs, crates/kubiq/src/state/db/jobs.rs, crates/kubiq/src/app/db/maintenance.rs, crates/kubiq/src/ui/db/maintenance.rs, crates/kubiq/src/ui/db/jobs.rs, crates/kubiq-db/src/pg/dump.rs, crates/kubiq-host/src/db/utility.rs, crates/kubiq-host/src/mcp/sql/utility.rs, crates/kubiq/src/state/db/utility.rs, crates/kubiq/src/app/db/utility.rs, crates/kubiq/src/ui/db/utility.rs, crates/kubiq-db/src/pg/copy.rs, crates/kubiq-db/src/driver/postgres/copy.rs, crates/kubiq-host/src/db/copy.rs, crates/kubiq-host/src/mcp/sql/copy.rs, crates/kubiq/src/state/db/copy.rs, crates/kubiq/src/app/db/copy.rs, crates/kubiq/src/ui/db/copy.rs, crates/kubiq-db/src/pg/objects.rs, crates/kubiq-db/src/driver/postgres/objects.rs, crates/kubiq/src/state/db/object.rs, crates/kubiq/src/app/db/object.rs, crates/kubiq/src/ui/db/object.rs]
 depends_on: [feat-workbench, tech-transport, tech-ui, tech-architecture]
 review_cycle: monthly
 ---
@@ -179,6 +179,26 @@ adds **Properties** (the table tab on its General view) and **Copy DDL** (a `DbT
 view is `CREATE OR REPLACE VIEW … AS`, a materialized view `… AS … WITH NO DATA`, a foreign table
 `CREATE FOREIGN TABLE … SERVER … OPTIONS`. On those three, only the Privileges view edits.
 
+A database, a schema, a view, a materialized view, a sequence or a function of an advanced
+connection opens an **object panel** (`dbobject:<conn>:<kind>:<database>:<label>`,
+`state/db/object.rs`, a `PanelKind::DbObject` never saved in a layout): from **Properties** on its
+row, or a double-click on a sequence or a function. The explorer lists sequences and functions
+(`ObjectKind::Sequence`, `ObjectKind::Function`) under a PostgreSQL schema. They have no
+children. A function row shows its identity arguments, so each overload is its own row. **Copy DDL**
+on these rows puts `PgObjectProps::ddl` on the clipboard. The panel reads `DbObjectProps` and has
+the views General, Definition (a view or a function), Privileges and SQL. General edits the name,
+the owner, the comment, a database's connection limit, *Allow connections* and *Template database*,
+a sequence's increment, minimum, maximum, cache, cycle and current value (`setval`), and a view's
+`security_barrier` and `security_invoker` (PostgreSQL 15). It lists the read-only facts, offers
+**Refresh** and **Refresh concurrently** on a materialized view and **Drop** on a database or a
+schema. Definition edits a view's query (`CREATE OR REPLACE VIEW`) or a function's whole
+`CREATE OR REPLACE` statement. A materialized view's and an aggregate's definition are read-only.
+Privileges is one row of boxes per grantee, and *Add grantee* lists the roles that hold nothing. As
+in the Tablespaces panel, every edit is a pending change, and an edit back to the original removes
+it. A rename runs last, after the owner. A database's batch runs in the maintenance database
+(`postgres`, or `template1` for `postgres` itself). When a change fails because other sessions use
+the database, the error says so and the strip offers **Open Activity**.
+
 **Activity** is the first Admin row. It opens the **Activity panel** (`Activity · <connection>`, keyed
 `dbactivity:<conn>`, `state/db/activity.rs`). The panel polls `DbActivity` every 1, 2, 5, 10 or 30 s,
 only while it is drawn, with one request in flight. Pause stops the poll. It has a database picker,
@@ -347,18 +367,22 @@ the engine's guard); the write server sees `rw` connections only and adds `execu
 | `list_connections` | name, engine, database, access, default, `advanced`, description |
 | `list_objects`, `describe_table` | databases, schemas, tables and a table's columns |
 | `table_properties` (advanced) | one table's `TableProps` as TOON: general, columns, constraints, indexes, privileges, statistics, DDL |
+| `object_properties`, `object_ddl` (advanced) | one database, schema, view, sequence or function (`kind`, `name`, `schema?`, `database?`, `args?`) as TOON, or its DDL only. An overloaded function without `args` is refused, and the refusal lists the overloads |
 | `list_roles` (advanced) | every `PgRole` of the server |
 | `list_tablespaces`, `list_settings` (advanced) | every `PgTablespace`; every `PgSetting`, `filter?` on the name |
 | `list_activity` (advanced) | the `PgActivity` of the server: sessions, locks, prepared transactions, counters; `database?` |
 | `cancel_backend`, `terminate_backend` (write only, advanced, confirmed) | `pg_cancel_backend` or `pg_terminate_backend` of one `pid` |
 | `run_maintenance` (write only, advanced, confirmed) | `VACUUM`, `ANALYZE`, `REINDEX` or `CLUSTER` on a database, schema, table or index; `options?`, `timeout_ms?` (default 15 min). The report has the statement, the time and the server's notices (the first 100 and the last 100 lines). No `database` is the connection's configured one |
+| `backup_database`, `restore_database` (write only, advanced, confirmed) | `pg_dump` to, or `pg_restore` / `psql` from, a `file` inside the project; `options?` (`DumpOptions`, `RestoreOptions`), `timeout_ms?` (default 1 h). The confirm shows the command line. The report has the command, the time and the tool's output (the first 100 and the last 100 lines) |
+| `export_table` (advanced) | `COPY … TO STDOUT` of one table to a `path` inside the project; `columns?`, `options?` (`CopyOptions`), `timeout_ms?` (default 15 min). Both servers, not confirmed: it reads the table and writes only that file |
+| `import_table` (write only, advanced, confirmed) | `COPY … FROM STDIN` of a file inside the project into one table; the same arguments. The confirm names the table, the file and the database. The report has the rows and the statement |
 | `preview_changes` | a JSON list of `PgChange`, rendered with `Render::Preview` (secrets masked); runs nothing, needs no connection |
 | `export_dbml` | the structure as DBML text (see below); `schema?`, `tables?[]`, `timeout_ms?` |
 | `query` | one read-only statement |
 | `explain` (PostgreSQL) | the plan digest of one statement: totals, the worst nodes and the top findings; `analyze?`, `buffers?`. The read server refuses an analyze of a statement that is not read-only. On the write server that analyze is confirmed |
 | `analyze_plan` | the same digest of an `EXPLAIN (FORMAT JSON)` output the agent gives; needs no connection |
 | `execute` (write only, confirmed) | up to 20 statements, each autocommitted, stopping at the first failure |
-| `apply_changes` (write only, advanced, confirmed) | up to 50 `PgChange`s, run as the window's batch is: one transaction unless a `CONCURRENTLY` index change or `CREATE`/`DROP TABLESPACE` forbids it, and such a change runs alone |
+| `apply_changes` (write only, advanced, confirmed) | up to 50 `PgChange`s, run as the window's batch is: one transaction unless a `CONCURRENTLY` index change, `CREATE`/`DROP TABLESPACE`, `CREATE`/`DROP DATABASE` or `ALTER DATABASE … SET TABLESPACE` forbids it, and such a change runs alone |
 | `edit_rows` (write only, confirmed) | up to 200 row edits of one table (`insert`, `update`, `delete`), as `RowEdit`s in one transaction; a key must name every primary key column |
 | `get_blob` | the rest of a cut or binary cell, by id |
 | `open_editor`, `read_editor`, `edit_editor`, `run_editor` | the named query editors shared with the user; a writing `run_editor` is confirmed |
@@ -476,6 +500,17 @@ from its parent's index (`PgIndex::inherited`, from `pg_inherits`) is written `C
 EXISTS`, because creating the partition makes it again. The live suite runs
 the DDL of every relation kind again in an empty database and reads back the same properties.
 
+`DbObjectProps` names a `PgObjectRef` (database, schema, view, sequence or function) and has the
+same gate. `Job::ObjectProps` calls `Connection::object_props` (`driver/postgres/objects.rs`), in
+the database the reference names. The answer is a `PgObjectProps`: the server version, the role
+and tablespace names for the choices, a `PgObject` and its DDL. A view reuses `props::read`, so it
+is a `TableProps`, and a materialized view adds `populated`. The read is version-gated: the locale
+provider and locale on 15 and later, ICU rules on 16, sequences need 10 (`pg_sequence`), `prokind`
+and procedures need 11. A database's size is read only with `CONNECT`. Privileges come from
+`aclexplode` with `acldefault` for an empty ACL. The DDL (`pg::objects::*_ddl`) adds
+`REVOKE ALL … FROM PUBLIC` when `PUBLIC` lacks its default privileges, so the DDL makes the same
+grants again. The live suite runs each DDL again and reads back the same properties.
+
 ## Advanced mode — changes and roles
 
 **A change is a structure, never SQL.** A window sends `DbAdminApply` with a `Vec<PgChange>`
@@ -494,6 +529,19 @@ of it back. A `CONCURRENTLY` index change cannot run in a transaction, so it mus
 batch (`validate_batch`, inside `render_batch`) and runs in autocommit. A statement may run for 15
 minutes from a window (`ADMIN_TIMEOUT`) and for `timeout_ms` from an agent. `DbEditFailure.index` is
 the failing **change**, for a rendering and a run error alike.
+
+**Object changes** (`pg/objects.rs`): create, rename, owner, options, tablespace, comment and drop
+of a database; create, rename, owner, comment and drop of a schema; `ReplaceView`, `SetViewOption`,
+rename, owner, comment and `RefreshMaterializedView [CONCURRENTLY]`; `AlterSequence`,
+`SetSequenceValue` (`setval`), rename, owner and comment; rename, owner, comment and
+`ReplaceFunction` of a function or a procedure; and `GrantOn` / `RevokeOn` on a database, schema,
+sequence or function. `ReplaceView` and `ReplaceFunction` take the text through `one_statement`:
+one statement, no `;` outside quotes, no comment, no `E'…'`. `CREATE DATABASE`, `DROP DATABASE`
+and `ALTER DATABASE … SET TABLESPACE` run alone. Before it runs a batch, the host reads the
+server version and refuses a change the version cannot run (`gate_batch`: `DROP DATABASE … FORCE`
+on 13, `LOCALE_PROVIDER` on 15, `builtin` on 17, `security_invoker` on 15, sequences and `AS` on
+10, procedures on 11). A failure that says other sessions use the database gets a hint
+(`failure_hint`) that points to the Activity panel.
 
 **Masking.** A role password is `RolePassword`. Its `Debug` prints no text. `Render::Preview` writes
 `PASSWORD 'xxxxxx'`. `Render::Run` writes its SCRAM-SHA-256 verifier (`pg::scram`, a fresh salt), as
@@ -582,6 +630,63 @@ resolves the database when it files the write, so the confirm names it. All agen
 session per connection (`Key::Admin(None, _)`), closed after `IDLE` like theirs. A job waits
 behind another agent's, and that wait counts against its timeout. The report keeps the first 100
 and the last 100 notices, with "… N lines omitted" between them.
+
+## Advanced mode — backup and restore
+
+A database row of an advanced connection has **Backup…** and **Restore…**. Each opens a dialog
+(`ui/db/utility.rs`, `Layer::DbUtility`) with the file, the options of `pg_dump` or `pg_restore`,
+the schema and table patterns, and the command line as a preview, password masked
+(`PGPASSWORD=••••`). A backup proposes `backups/<database>.dump`, which follows the format. A
+restore's preview takes a `.sql` file for a plain SQL script. A restore always asks with the danger
+confirm, which names the target database. Run sends `DbBackup` or `DbRestore` and the job shows in
+the Jobs panel. The job's command line is the `DbJobStarted` statement, and each output line is a
+`DbJobOutput` line with no severity.
+
+`kubiq_db::pg::dump` builds the argument lists. It is pure and tested without a server. Every gate
+is checked against the lower of the tool's version and the server's (`--no-comments` 11,
+`--rows-per-insert` 12, `--large-objects` 16, else `--blobs`). `--jobs` goes only with the
+directory format. The database name goes in a conninfo string (`--dbname "dbname='x'"`), so a
+name with `=` adds no option. The password never goes on the command line.
+
+The host (`db/utility.rs`) runs the job on the window's admin session, like a maintenance job. It
+finds the tool in `PATH`, then in the platform's install folders. It reads each candidate's
+`--version` and takes the first that fits. A `pg_dump` older than the server is refused, with the
+version it needs. The tool connects with the config the session dialled, so an SSH tunnel's local
+port carries it too. The password goes in `PGPASSWORD` on the child only. The host sniffs a restore
+file: a folder, `PGDMP` or a tar header goes to `pg_restore`, anything else to `psql`. `psql` runs
+only if it has `\restrict` (14.24, 15.19, 16.15, 17.11, 18.6 and later). The host sends
+`\restrict <random key>` before the file with `-X`, so no backslash command in the file runs.
+Otherwise the job is refused and the message says to read the file in a SQL tab. `psql` goes on
+after a failed statement, so a plain restore fails if any output line holds `ERROR:`. Stop kills the
+tool, and so do a closed session and the quit (`utility::kill_all`). A failed or stopped backup
+removes the file it started, never one that was there before.
+
+An agent reaches the same runner through `backup_database` and `restore_database` on the write
+server, both confirmed (`D264`). The file is relative to the project and must land inside it
+(`files::path`).
+
+## Advanced mode — import and export
+
+A table row of an advanced connection has **Import data…** and **Export data…**. A table tab's Data
+view has **Import…** and **Export…** in its view strip. Each opens the **Import / Export dialog**
+(`ui/db/copy.rs`, `Layer::DbCopy`): the file, the format (CSV, text, binary), the header line, the
+delimiter, the columns, the NULL text and the encoding. An import adds "Skip rows that do not
+convert" (`ON_ERROR ignore`, 17), the `DEFAULT` text (16) and the reject limit (18). An export in
+CSV adds "Quote every value". The footer shows the statement `kubiq_db::pg::copy` renders, gated
+on the server version like maintenance. The file is a path on the host's machine, typed as text,
+and a relative path is in the project's folder (`<table>.csv` by default). The window never opens
+it.
+
+Run sends `DbCopy` and the job shows in the Jobs panel. The host (`db/copy.rs`) runs it on the
+admin session, like a maintenance job. It reads or writes the file itself and streams it through
+the driver's COPY protocol (`Connection::copy_in`, `copy_out`, on `sqlx-postgres`'s `copy_in_raw`
+and `copy_out_raw`). No server-side path and no `psql` are involved, so a tunnel works the same. An
+import is one `COPY` in autocommit: every row goes in, or none. An export writes `<file>.part` and
+renames it over the file only on success. `DbJobProgress` gives the bytes, of the file's size on
+import, and the Jobs panel draws a meter when the total is known. The end is one log line, "2000
+rows imported, 1.5 MB read". Stop is seen between two chunks. An import then sends `CopyFail`. An
+export also cancels the server's statement and reads the rest of the stream, so the session stays
+usable. Export is allowed on a read-only connection, import is not. Gaps are `G544`.
 
 ## Advanced mode — the plan analyzer
 

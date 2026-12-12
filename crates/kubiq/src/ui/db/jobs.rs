@@ -1,4 +1,5 @@
-//! The Jobs panel: the maintenance jobs this window started, a bottom tab.
+//! The Jobs panel: the maintenance, import and export jobs this window started, a bottom tab.
+//! An import or an export shows its bytes, with a meter when the total is known.
 //!
 //! The list on the left (statement, state badge, elapsed time), the log of the selected job on the
 //! right: the statement, the server's notices as they came, then the outcome. Stop cancels a
@@ -16,7 +17,9 @@ use crate::state::db::jobs::{DbJob, JobState};
 use crate::theme::{self, Family, Role};
 use crate::ui::dock::TabInfo;
 use crate::ui::eid;
-use crate::ui::kit::{KubiqIcon, badge, elided, ghost_button_if, icon_button_if, mono, panel};
+use crate::ui::kit::{
+    KubiqIcon, badge, elided, ghost_button_if, icon_button_if, meter, mono, panel,
+};
 
 /// The list's width at `ui_scale = 1.0`.
 const LIST_WIDTH: f32 = 300.0;
@@ -38,6 +41,16 @@ fn state_colour(state: &JobState) -> Rgba {
         JobState::Done => theme::success(),
         JobState::Failed(_) => theme::danger(),
         JobState::Cancelled => theme::warning(),
+    }
+}
+
+/// A byte count as a person reads it.
+fn bytes(n: u64) -> String {
+    match n {
+        0..1_024 => format!("{n} B"),
+        1_024..1_048_576 => format!("{:.1} kB", n as f64 / 1_024.0),
+        1_048_576..1_073_741_824 => format!("{:.1} MB", n as f64 / 1_048_576.0),
+        _ => format!("{:.2} GB", n as f64 / 1_073_741_824.0),
     }
 }
 
@@ -133,7 +146,7 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
             .p_3()
             .text_size(size)
             .text_color(theme::text_muted())
-            .child("No job yet. Start one from a database, schema or table row's Maintenance entries.")
+            .child("No job yet. Start one from a database, schema or table row's Maintenance, Import or Export entries.")
             .into_any_element(),
         Some(job) => {
             let outcome = match &job.state {
@@ -161,6 +174,19 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
                 .gap_1()
                 .overflow_y_scroll()
                 .child(mono(job.statement.clone(), theme::text_strong()))
+                .when_some(job.progress, |log, (done, total)| {
+                    let line = match total {
+                        Some(total) => format!("{} of {}", bytes(done), bytes(total)),
+                        None => bytes(done),
+                    };
+                    log.when_some(total.filter(|t| *t > 0), |log, total| {
+                        log.child(meter(
+                            (done as f64 / total as f64).min(1.0) as f32,
+                            theme::accent(),
+                        ))
+                    })
+                    .child(mono(line, theme::text_muted()))
+                })
                 .when(job.dropped > 0, |log| {
                     log.child(mono(
                         format!("… {} earlier lines dropped", job.dropped),
@@ -171,6 +197,9 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
                     let colour = match line.severity.as_str() {
                         "WARNING" => theme::warning(),
                         "ERROR" | "FATAL" | "PANIC" => theme::danger(),
+                        // A backup or restore tool's own line: its words say what it is.
+                        "" if line.message.to_lowercase().contains("error") => theme::danger(),
+                        "" if line.message.to_lowercase().contains("warning") => theme::warning(),
                         _ => theme::text(),
                     };
                     mono(line.line(), colour)

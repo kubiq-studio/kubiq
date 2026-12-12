@@ -1381,6 +1381,17 @@ fn refusal(message: &Message) -> Option<Message> {
             request: *request,
             result: Err(unavailable(NOT_HERE)),
         },
+        DbObjectProps {
+            project_id,
+            conn,
+            request,
+            ..
+        } => DbObjectPropsResult {
+            project_id: *project_id,
+            conn: *conn,
+            request: *request,
+            result: Err(unavailable(NOT_HERE)),
+        },
         DbRoles {
             project_id,
             conn,
@@ -1423,6 +1434,15 @@ fn refusal(message: &Message) -> Option<Message> {
             result: Err(unavailable(NOT_HERE)),
         },
         DbMaintenance {
+            project_id, job, ..
+        }
+        | DbCopy {
+            project_id, job, ..
+        }
+        | DbBackup {
+            project_id, job, ..
+        }
+        | DbRestore {
             project_id, job, ..
         } => DbJobFinished {
             project_id: *project_id,

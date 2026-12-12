@@ -5293,12 +5293,16 @@ impl Coordinator {
             | Message::DbTree { .. }
             | Message::DbExportDbml { .. }
             | Message::DbTableProps { .. }
+            | Message::DbObjectProps { .. }
             | Message::DbRoles { .. }
             | Message::DbTablespaces { .. }
             | Message::DbSettings { .. }
             | Message::DbActivity { .. }
             | Message::DbSignalBackend { .. }
             | Message::DbMaintenance { .. }
+            | Message::DbCopy { .. }
+            | Message::DbBackup { .. }
+            | Message::DbRestore { .. }
             | Message::DbJobCancel { .. }
             | Message::DbAdminApply { .. }
             | Message::DbTablePage { .. }

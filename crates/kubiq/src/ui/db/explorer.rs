@@ -266,6 +266,8 @@ fn mark(node: &Node, state: &DbConnState) -> (Icon, Rgba) {
         NodeKind::Object(obj) => match obj.kind {
             ObjectKind::Table => (Icon::new(IconName::LayoutDashboard), theme::accent()),
             ObjectKind::Synonym => (Icon::new(IconName::ExternalLink), theme::text_muted()),
+            ObjectKind::Sequence => (Icon::new(IconName::SortAscending), theme::text_muted()),
+            ObjectKind::Function => (Icon::new(IconName::SquareTerminal), theme::text_muted()),
             _ => (Icon::new(IconName::Eye), theme::info()),
         },
         NodeKind::Column { pk: true } => (Icon::new(IconName::Asterisk), theme::warning()),

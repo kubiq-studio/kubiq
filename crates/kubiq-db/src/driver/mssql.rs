@@ -416,6 +416,7 @@ impl Connection for MsSql {
                         .ok()
                         .flatten()
                         .and_then(|n| u64::try_from(n).ok()),
+                    args: None,
                 })
             })
             .collect())

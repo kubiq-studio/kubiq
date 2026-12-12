@@ -5,32 +5,31 @@
 
 use super::lit;
 use crate::model::{DbError, Result};
-use crate::pg::acl::rank;
 use crate::pg::ddl::render_table;
 use crate::pg::{PgColumn, PgConstraint, PgIndex, PgPrivilege, PgStat, TableGeneral, TableProps};
 
-type Row = Vec<Option<String>>;
+pub(super) type Row = Vec<Option<String>>;
 
 /// Separator of the lists the queries fold into one cell (the ASCII unit separator).
-const SEP: char = '\u{1f}';
+pub(super) const SEP: char = '\u{1f}';
 
-fn s(r: &Row, i: usize) -> Option<String> {
+pub(super) fn s(r: &Row, i: usize) -> Option<String> {
     r.get(i).cloned().flatten()
 }
 
-fn st(r: &Row, i: usize) -> String {
+pub(super) fn st(r: &Row, i: usize) -> String {
     s(r, i).unwrap_or_default()
 }
 
-fn flag(r: &Row, i: usize) -> bool {
+pub(super) fn flag(r: &Row, i: usize) -> bool {
     s(r, i).is_some_and(|t| t == "t")
 }
 
-fn ch(r: &Row, i: usize) -> Option<char> {
+pub(super) fn ch(r: &Row, i: usize) -> Option<char> {
     s(r, i).and_then(|t| t.chars().next())
 }
 
-fn list(r: &Row, i: usize) -> Vec<String> {
+pub(super) fn list(r: &Row, i: usize) -> Vec<String> {
     s(r, i)
         .filter(|t| !t.is_empty())
         .map(|t| t.split(SEP).map(String::from).collect())
@@ -56,7 +55,8 @@ pub(super) fn read(
            CASE WHEN c.relispartition THEN pg_get_expr(c.relpartbound, c.oid) END, \
            c.oid::text, \
            CASE WHEN c.relkind IN ('v', 'm') THEN pg_get_viewdef(c.oid, true) END, \
-           fs.srvname::text, array_to_string(ft.ftoptions, chr(31)) \
+           fs.srvname::text, array_to_string(ft.ftoptions, chr(31)), \
+           CASE WHEN c.relkind = 'm' THEN c.relispopulated END \
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
          LEFT JOIN pg_tablespace ts ON ts.oid = c.reltablespace \
          LEFT JOIN pg_foreign_table ft ON ft.ftrelid = c.oid \
@@ -94,6 +94,7 @@ pub(super) fn read(
             view_definition: s(g, 14),
             foreign_server: s(g, 15),
             foreign_options: list(g, 16),
+            populated: s(g, 17).map(|t| t == "t"),
         },
         ..TableProps::default()
     };
@@ -208,8 +209,15 @@ pub(super) fn read(
     Ok(props)
 }
 
-/// One [`PgPrivilege`] per (grantee, grantor), keywords in grant order.
+/// One [`PgPrivilege`] per (grantee, grantor), keywords in table grant order.
 fn group_privileges(acl: &[Row]) -> Vec<PgPrivilege> {
+    group_privileges_in(acl, &crate::pg::acl::TABLE_PRIVILEGES)
+}
+
+/// One [`PgPrivilege`] per (grantee, grantor), keywords in the order of `all`. The rows are
+/// grantee, grantor, keyword, grantable (`aclexplode`).
+pub(super) fn group_privileges_in(acl: &[Row], all: &[&str]) -> Vec<PgPrivilege> {
+    let rank = |k: &String| crate::pg::acl::rank_in(all, k);
     let mut out: Vec<PgPrivilege> = Vec::new();
     for r in acl {
         let (grantee, grantor) = (st(r, 0), st(r, 1));
@@ -234,8 +242,8 @@ fn group_privileges(acl: &[Row]) -> Vec<PgPrivilege> {
         out[at].privileges.push(kw);
     }
     for p in &mut out {
-        p.privileges.sort_by_key(|k| rank(k));
-        p.grantable.sort_by_key(|k| rank(k));
+        p.privileges.sort_by_key(rank);
+        p.grantable.sort_by_key(rank);
     }
     out
 }

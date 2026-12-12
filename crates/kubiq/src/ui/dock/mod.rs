@@ -404,6 +404,7 @@ impl WorkbenchPanel {
             PanelKind::DbTablespaces(key) => db::tablespaces::tab(app, key, cx),
             PanelKind::DbSettings(key) => db::pg_settings::tab(app, key, cx),
             PanelKind::DbPlan(key) => db::analyzer::tab(app, key),
+            PanelKind::DbObject(key) => db::object::tab(app, key, cx),
             PanelKind::DbJobs => db::jobs::tab(app, cx),
             PanelKind::Browser(key) => browser::tab(app, key, cx),
             // One slot, two things in it: the tab says which, the way a file's tab says what it is
@@ -709,7 +710,8 @@ impl BasePanel for WorkbenchPanel {
                 | PanelKind::DbActivity(_)
                 | PanelKind::DbTablespaces(_)
                 | PanelKind::DbSettings(_)
-                | PanelKind::DbPlan(_) => {
+                | PanelKind::DbPlan(_)
+                | PanelKind::DbObject(_) => {
                     app.closed_db_panel(&kind, cx)
                 }
                 PanelKind::Browser(_) => app.closed_browser_panel(&kind, cx),
@@ -854,6 +856,7 @@ fn body(
         PanelKind::DbTablespaces(key) => db::tablespaces::render(app, key, window, cx),
         PanelKind::DbSettings(key) => db::pg_settings::render(app, key, cx),
         PanelKind::DbPlan(key) => db::analyzer::render(app, key, window, cx),
+        PanelKind::DbObject(key) => db::object::render(app, key, window, cx),
         PanelKind::DbJobs => db::jobs::render(app, window, cx),
         PanelKind::Browser(key) => browser::render(app, key, window, cx),
         PanelKind::Task => board::panel(app, window, cx),

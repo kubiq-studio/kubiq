@@ -32,6 +32,10 @@ pub enum Layer {
     DbPassword,
     /// The Maintenance dialog of an advanced PostgreSQL connection, and its lock confirm.
     DbMaintenance,
+    /// The Import / Export dialog of an advanced PostgreSQL connection.
+    DbCopy,
+    /// The Backup or Restore dialog of an advanced PostgreSQL connection, and the restore confirm.
+    DbUtility,
     /// The password a protected wiki asks for (`D206`), over the explorer or the settings page.
     KbPassword,
     /// The application settings page.

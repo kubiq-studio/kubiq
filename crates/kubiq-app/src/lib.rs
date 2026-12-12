@@ -606,11 +606,13 @@ fn window(hub: bus::Hub, paths: Vec<PathBuf>, listener: Option<handoff::Listener
         app::BusHub::install(hub, cx);
 
         // The host's worker threads are not joined on quit, so the database SSH tunnels — `ssh`
-        // children in process groups of their own — are ended here, whichever path quits; and on
+        // children in process groups of their own — and the backup and restore tools are ended
+        // here, whichever path quits; and on
         // a panic of this thread, which takes the process with it. This binary is the one place
         // that names both halves, so it is where the host is told.
         cx.on_app_quit(|_| {
             kubiq_host::db::tunnel::kill_all_tunnels();
+            kubiq_host::db::utility::kill_all();
             async {}
         })
         .detach();
@@ -618,6 +620,7 @@ fn window(hub: bus::Hub, paths: Vec<PathBuf>, listener: Option<handoff::Listener
         std::panic::set_hook(Box::new(move |info| {
             if std::thread::current().name() == Some("main") {
                 kubiq_host::db::tunnel::kill_all_tunnels();
+                kubiq_host::db::utility::kill_all();
             }
             previous(info);
         }));

@@ -172,7 +172,7 @@ impl AppState {
     /// Redraw while a job runs, so its elapsed time moves. One loop per window: it starts only if
     /// none runs, and runs while any open project has a job queued or running, so a project that
     /// comes back to the screen finds it still going.
-    fn tick_db_jobs(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn tick_db_jobs(&mut self, cx: &mut Context<Self>) {
         if self.db_jobs_ticking {
             return;
         }

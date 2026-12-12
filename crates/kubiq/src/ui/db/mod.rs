@@ -18,16 +18,19 @@ use crate::ui::{empty, mark};
 
 pub mod activity;
 pub mod analyzer;
+pub mod copy;
 pub mod explorer;
 pub mod jobs;
 pub mod keys;
 pub mod maintenance;
+pub mod object;
 pub mod pg_settings;
 pub mod roles;
 pub mod settings;
 pub mod sql;
 pub mod table;
 pub mod tablespaces;
+pub mod utility;
 
 /// The centre with no table open: the explorer is what opens one, so that is what it points at.
 /// As soon as a table is open the table panels *are* the centre and this steps aside, as

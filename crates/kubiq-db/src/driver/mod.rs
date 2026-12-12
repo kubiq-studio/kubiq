@@ -230,6 +230,16 @@ pub trait Connection: Send {
         Ok(None)
     }
 
+    /// The advanced-mode property read of a database, a schema, a view, a sequence or a function
+    /// ([`crate::pg::objects::PgObjectProps`]), with its DDL. Catalog queries only, unlogged, in
+    /// the object's database. Only PostgreSQL has it; every other engine answers `Ok(None)`.
+    fn object_props(
+        &mut self,
+        _object: &crate::pg::objects::PgObjectRef,
+    ) -> Result<Option<crate::pg::objects::PgObjectProps>> {
+        Ok(None)
+    }
+
     /// Every role of the server ([`PgRole`]), for the Roles panel. Catalog queries only,
     /// unlogged. Only PostgreSQL has it; every other engine answers `Ok(None)`.
     fn roles(&mut self) -> Result<Option<Vec<PgRole>>> {
@@ -284,6 +294,33 @@ pub trait Connection: Send {
     ) -> Result<ExecOutcome> {
         let _ = notice;
         self.execute_with(sql, opts)
+    }
+
+    /// Run one `COPY … FROM STDIN` ([`crate::pg::copy::render_copy`]) and stream `source` to it,
+    /// in chunks. `progress` gets the bytes sent so far after each chunk, and stops the copy
+    /// when it answers `false`: the copy is aborted and the call fails with
+    /// [`DbError::Cancelled`]. One `COPY` is one statement in autocommit, so a failure keeps no
+    /// row. Only PostgreSQL has it; every other engine answers `Ok(None)`.
+    fn copy_in(
+        &mut self,
+        _sql: &str,
+        _source: &mut dyn std::io::Read,
+        _progress: &mut dyn FnMut(u64) -> bool,
+    ) -> Result<Option<crate::pg::copy::CopyOutcome>> {
+        Ok(None)
+    }
+
+    /// Run one `COPY … TO STDOUT` and write what the server sends to `sink`. `progress` gets the
+    /// bytes written so far, and stops the copy when it answers `false`: the server's statement
+    /// is cancelled from a side session, and the call fails with [`DbError::Cancelled`]. Only
+    /// PostgreSQL has it; every other engine answers `Ok(None)`.
+    fn copy_out(
+        &mut self,
+        _sql: &str,
+        _sink: &mut dyn std::io::Write,
+        _progress: &mut dyn FnMut(u64) -> bool,
+    ) -> Result<Option<crate::pg::copy::CopyOutcome>> {
+        Ok(None)
     }
 }
 

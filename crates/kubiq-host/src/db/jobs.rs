@@ -21,7 +21,7 @@ use kubiq_proto::db::{
     DbEditFailure, DbFailure, DbFailureKind, DbListing, DbNode, DbOutcome, DbPage, DbRun,
     DbRunOptions, PgActivity, PgChange, PgRole, RowEdit, TableProps,
 };
-use kubiq_proto::db::{PgSetting, PgTablespaces};
+use kubiq_proto::db::{PgObjectProps, PgObjectRef, PgSetting, PgTablespaces};
 use kubiq_proto::ids::{DbExportId, DbQueryId, DbSessionId};
 use kubiq_proto::messages::Message;
 
@@ -114,6 +114,17 @@ pub enum Job {
         request: DbQueryId,
         table: TableRef,
     },
+    /// An object's properties (a database, a schema, a view, a sequence, a function), for a
+    /// window. PostgreSQL advanced mode only; catalog reads.
+    ObjectProps {
+        request: DbQueryId,
+        object: PgObjectRef,
+    },
+    /// The same, for an agent.
+    AgentObjectProps {
+        object: PgObjectRef,
+        reply: flume::Sender<Result<Box<PgObjectProps>, DbFailure>>,
+    },
     /// A batch of advanced-mode changes, for a window. PostgreSQL advanced mode only.
     AdminApply {
         request: DbQueryId,
@@ -194,6 +205,10 @@ pub enum Job {
     /// One maintenance statement, on the admin session, for a window or an agent. PostgreSQL
     /// advanced mode only.
     Maintenance(super::maintenance::Maintenance),
+    /// An import or an export over `COPY`, on the connection's admin session.
+    Copy(super::copy::Copy),
+    /// A backup or a restore through an external tool, on the connection's admin session.
+    Utility(super::utility::Utility),
 }
 
 /// Who goes first on an agent's signal: the job starting it, or the caller giving up. Exactly one
@@ -295,6 +310,12 @@ impl Job {
                 request: *request,
                 result: Err(failure),
             },
+            Job::ObjectProps { request, .. } => Message::DbObjectPropsResult {
+                project_id,
+                conn: o.conn,
+                request: *request,
+                result: Err(failure),
+            },
             Job::AdminApply { request, .. } => Message::DbAdminApplied {
                 project_id,
                 conn: o.conn,
@@ -389,11 +410,17 @@ impl Job {
                 let _ = reply.send(Err(failure));
                 return None;
             }
+            Job::AgentObjectProps { reply, .. } => {
+                let _ = reply.send(Err(failure));
+                return None;
+            }
             Job::AgentDbml { reply, .. } => {
                 let _ = reply.send(Err(failure));
                 return None;
             }
             Job::Maintenance(m) => return m.refuse(o, failure),
+            Job::Copy(c) => return c.refuse(o, failure),
+            Job::Utility(u) => return u.refuse(o, failure),
         })
     }
 }
@@ -745,6 +772,23 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
             let _ = reply.send(result);
             keep
         }
+        Job::ObjectProps { request, object } => {
+            let result = object_props(o, conn, &object);
+            let keep = keeps(&result);
+            o.say(Message::DbObjectPropsResult {
+                project_id: o.project,
+                conn: o.conn,
+                request,
+                result,
+            });
+            keep
+        }
+        Job::AgentObjectProps { object, reply } => {
+            let result = object_props(o, conn, &object);
+            let keep = keeps(&result);
+            let _ = reply.send(result);
+            keep
+        }
         Job::AgentDbml {
             database,
             scope,
@@ -756,6 +800,8 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
             keep
         }
         Job::Maintenance(m) => super::maintenance::run(o, conn, m),
+        Job::Copy(c) => super::copy::run(o, conn, c),
+        Job::Utility(u) => super::utility::run(o, conn, u),
     }
 }
 
@@ -783,6 +829,24 @@ fn table_props(
 ) -> Result<Box<TableProps>, DbFailure> {
     require_advanced(o, &**conn)?;
     match conn.table_props(table) {
+        Ok(Some(props)) => Ok(Box::new(props)),
+        Ok(None) => Err(DbFailure::new(
+            DbFailureKind::Unsupported,
+            "This engine has no advanced mode.",
+        )),
+        Err(e) => Err(failure(&e)),
+    }
+}
+
+/// The property read of a database, a schema, a view, a sequence or a function. Same gate as
+/// [`table_props`].
+fn object_props(
+    o: &Origin,
+    conn: &mut Box<dyn Connection>,
+    object: &PgObjectRef,
+) -> Result<Box<PgObjectProps>, DbFailure> {
+    require_advanced(o, &**conn)?;
+    match conn.object_props(object) {
         Ok(Some(props)) => Ok(Box::new(props)),
         Ok(None) => Err(DbFailure::new(
             DbFailureKind::Unsupported,
@@ -907,6 +971,9 @@ fn apply_changes(
     }
     change::validate_batch(changes)
         .map_err(|(index, e)| at(index, "", DbFailure::new(DbFailureKind::Query, e)))?;
+    let version = super::maintenance::server_version(conn).map_err(|f| at(0, "", f))?;
+    kubiq_db::pg::objects::gate_batch(changes, version)
+        .map_err(|(index, e)| at(index, "", DbFailure::new(DbFailureKind::Unsupported, e)))?;
     let mut steps = Vec::new();
     for (item, c) in changes.iter().enumerate() {
         let render = |mode| {
@@ -939,7 +1006,15 @@ fn apply_changes(
     if steps.iter().any(|s| s.secret) {
         let _ = conn.query("SELECT 1", Some(1));
     }
-    ran?;
+    ran.map_err(|mut e| {
+        let hint = changes
+            .get(e.index as usize)
+            .and_then(|c| kubiq_db::pg::objects::failure_hint(c, &e.failure.message));
+        if let Some(hint) = hint {
+            e.failure.message = format!("{} {hint}", e.failure.message);
+        }
+        e
+    })?;
     Ok(u32::try_from(steps.len()).unwrap_or(u32::MAX))
 }
 
