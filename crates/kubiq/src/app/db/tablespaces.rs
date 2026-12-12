@@ -275,7 +275,8 @@ impl AppState {
             .map(|tab| tab.key.clone())
             .collect();
         for key in unbuilt {
-            let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter tablespaces…"));
+            let filter =
+                cx.new(|cx| InputState::new(window, cx).placeholder("Filter tablespaces…"));
             let tab_key = key.clone();
             let subscription = cx.subscribe_in(
                 &filter,
@@ -412,7 +413,13 @@ impl AppState {
         cx.notify();
     }
 
-    fn db_spaces_text(&mut self, key: &str, field: SpaceField, text: String, cx: &mut Context<Self>) {
+    fn db_spaces_text(
+        &mut self,
+        key: &str,
+        field: SpaceField,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
         let text = text.trim().to_string();
         self.db_spaces_edit(key, cx, |batch, entry| match field {
             SpaceField::Name => spaces::set_name(batch, entry, text),
@@ -437,7 +444,9 @@ impl AppState {
     }
 
     pub(crate) fn db_spaces_set_owner(&mut self, key: &str, owner: String, cx: &mut Context<Self>) {
-        self.db_spaces_edit(key, cx, |batch, entry| spaces::set_owner(batch, entry, owner));
+        self.db_spaces_edit(key, cx, |batch, entry| {
+            spaces::set_owner(batch, entry, owner)
+        });
         self.db_spaces_close_owner_menu(key, cx);
     }
 

@@ -10,9 +10,8 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Subscription,
-    div, px,
+    AnyElement, App, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Subscription, div, px,
 };
 use gpui_component::IconName;
 use gpui_component::input::{Input, InputState};
@@ -88,7 +87,9 @@ pub fn render(app: &AppState, key: &str, cx: &mut Context<AppState>) -> AnyEleme
             IconName::RotateCw,
             "Read the settings again",
             !tab.loading(),
-            click(cx, key, |this, key, _, cx| this.db_pg_settings_reload(key, cx)),
+            click(cx, key, |this, key, _, cx| {
+                this.db_pg_settings_reload(key, cx)
+            }),
         ))
         .child(div().flex_1())
         .when(restart > 0, |this| {

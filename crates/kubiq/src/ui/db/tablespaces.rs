@@ -250,7 +250,9 @@ fn row(
     };
     let name = space.name.clone();
     div()
-        .id(ElementId::Name(format!("db-space:{key}:{}", space.name).into()))
+        .id(ElementId::Name(
+            format!("db-space:{key}:{}", space.name).into(),
+        ))
         .flex()
         .flex_col()
         .flex_none()
@@ -433,7 +435,9 @@ fn detail(
                 },
                 !tab.applying(),
                 "The batch is running",
-                click(cx, key, |this, key, _, cx| this.db_spaces_toggle_drop(key, cx)),
+                click(cx, key, |this, key, _, cx| {
+                    this.db_spaces_toggle_drop(key, cx)
+                }),
             ))
         });
 
@@ -512,7 +516,10 @@ fn detail(
     if !entry.new {
         rows.push(labelled(
             "Size",
-            value_box(eid("db-space-size", key), spaces::size_text(space.size_bytes)),
+            value_box(
+                eid("db-space-size", key),
+                spaces::size_text(space.size_bytes),
+            ),
             Vec::new(),
         ));
     }
@@ -761,9 +768,15 @@ fn dialog(
                 input(
                     1,
                     "Location",
-                    vec![help("An empty directory on the server, owned by the server's user.")],
+                    vec![help(
+                        "An empty directory on the server, owned by the server's user.",
+                    )],
                 ),
-                input(2, "Options", vec![help("key=value, separated by commas. Optional.")]),
+                input(
+                    2,
+                    "Options",
+                    vec![help("key=value, separated by commas. Optional.")],
+                ),
             ],
         ))
         .when_some(dialog.error.clone(), |this, error| {
@@ -781,13 +794,17 @@ fn dialog(
             "db-spaces-dialog-cancel",
             None,
             "Cancel",
-            click(cx, key, |this, key, _, cx| this.db_spaces_close_dialog(key, cx)),
+            click(cx, key, |this, key, _, cx| {
+                this.db_spaces_close_dialog(key, cx)
+            }),
         ))
         .child(primary_button(
             "db-spaces-dialog-save",
             None,
             "Add to pending",
-            click(cx, key, |this, key, _, cx| this.db_spaces_dialog_save(key, cx)),
+            click(cx, key, |this, key, _, cx| {
+                this.db_spaces_dialog_save(key, cx)
+            }),
         ))
         .into_any_element();
     let close = key.to_string();

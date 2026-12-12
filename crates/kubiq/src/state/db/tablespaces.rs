@@ -149,7 +149,9 @@ impl DbTablespacesTab {
             Ok(_) => {
                 let n = self.batch.len();
                 let renamed = self.batch.changes().iter().find_map(|c| match c {
-                    PgChange::RenameTablespace { from, to } if self.selected.as_ref() == Some(from) => {
+                    PgChange::RenameTablespace { from, to }
+                        if self.selected.as_ref() == Some(from) =>
+                    {
                         Some(to.clone())
                     }
                     _ => None,
@@ -400,9 +402,11 @@ pub fn ddl(space: &PgTablespace) -> String {
     }
     changes
         .iter()
-        .flat_map(|c| match kubiq_db::pg::change::render(c, kubiq_db::pg::change::Render::Preview) {
-            Ok(stmts) => stmts.into_iter().map(|s| format!("{s};")).collect(),
-            Err(error) => vec![format!("-- {error}")],
+        .flat_map(|c| {
+            match kubiq_db::pg::change::render(c, kubiq_db::pg::change::Render::Preview) {
+                Ok(stmts) => stmts.into_iter().map(|s| format!("{s};")).collect(),
+                Err(error) => vec![format!("-- {error}")],
+            }
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -427,7 +431,10 @@ mod tests {
     #[test]
     fn a_key_reads_back_to_its_connection() {
         let conn = DbConnId::generate();
-        assert_eq!(db_tablespaces_from_key(&db_tablespaces_key(conn)), Some(conn));
+        assert_eq!(
+            db_tablespaces_from_key(&db_tablespaces_key(conn)),
+            Some(conn)
+        );
         assert_eq!(db_tablespaces_from_key("dbroles:x"), None);
     }
 
@@ -448,8 +455,16 @@ mod tests {
         let last = batch.batch().pop().unwrap();
         assert!(matches!(last, PgChange::RenameTablespace { .. }));
         toggle_drop(&mut batch, &entry);
-        assert_eq!(batch.changes(), &[PgChange::DropTablespace { name: "fast".into() }]);
-        assert_eq!(batch.destructive_targets(), vec!["tablespace fast".to_string()]);
+        assert_eq!(
+            batch.changes(),
+            &[PgChange::DropTablespace {
+                name: "fast".into()
+            }]
+        );
+        assert_eq!(
+            batch.destructive_targets(),
+            vec!["tablespace fast".to_string()]
+        );
         assert!(batch.render_error().is_none(), "a drop alone applies");
         toggle_drop(&mut batch, &entry);
         assert!(batch.is_empty());
@@ -477,7 +492,12 @@ mod tests {
         assert!(!tab.batch.transactional());
         // anything else beside it blocks Apply, with the reason
         set_comment(&mut tab.batch, &held("fast"), Some("x".into()));
-        assert!(tab.batch.render_error().unwrap().contains("CREATE TABLESPACE"));
+        assert!(
+            tab.batch
+                .render_error()
+                .unwrap()
+                .contains("CREATE TABLESPACE")
+        );
         toggle_drop(&mut tab.batch, &entry);
         assert_eq!(tab.batch.len(), 1, "dropping a new one removes its create");
     }
@@ -486,7 +506,10 @@ mod tests {
     fn the_filter_and_the_size() {
         let mut tab = DbTablespacesTab::new(DbConnId::generate());
         tab.list = Some(Ok(PgTablespaces {
-            tablespaces: vec![held("fast"), held("slow")].into_iter().map(|e| e.space).collect(),
+            tablespaces: vec![held("fast"), held("slow")]
+                .into_iter()
+                .map(|e| e.space)
+                .collect(),
             roles: vec![],
         }));
         tab.filter = "SLO".into();

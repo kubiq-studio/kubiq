@@ -80,7 +80,16 @@ mod tests {
     use super::*;
 
     fn row(cells: &[&str]) -> Row {
-        cells.iter().map(|c| if c.is_empty() { None } else { Some(c.to_string()) }).collect()
+        cells
+            .iter()
+            .map(|c| {
+                if c.is_empty() {
+                    None
+                } else {
+                    Some(c.to_string())
+                }
+            })
+            .collect()
     }
 
     #[test]
@@ -90,7 +99,14 @@ mod tests {
                 vec![row(&["app"]), row(&["postgres"])]
             } else {
                 vec![
-                    row(&["fast", "app", "/mnt/fast", "8192", &format!("seq_page_cost=1.1{SEP}random_page_cost=1.5"), "SSD"]),
+                    row(&[
+                        "fast",
+                        "app",
+                        "/mnt/fast",
+                        "8192",
+                        &format!("seq_page_cost=1.1{SEP}random_page_cost=1.5"),
+                        "SSD",
+                    ]),
                     row(&["pg_global", "postgres", "", "", "", ""]),
                 ]
             })
@@ -101,7 +117,10 @@ mod tests {
         assert_eq!(fast.owner, "app");
         assert_eq!(fast.location, "/mnt/fast");
         assert_eq!(fast.size_bytes, Some(8192));
-        assert_eq!(fast.options, vec!["seq_page_cost=1.1", "random_page_cost=1.5"]);
+        assert_eq!(
+            fast.options,
+            vec!["seq_page_cost=1.1", "random_page_cost=1.5"]
+        );
         assert_eq!(fast.comment.as_deref(), Some("SSD"));
         assert!(!fast.builtin);
         let global = &read.tablespaces[1];
@@ -112,10 +131,28 @@ mod tests {
     #[test]
     fn rows_map_to_settings() {
         let read = settings(|_| {
-            Ok(vec![row(&[
-                "work_mem", "4096", "kB", "Resource Usage / Memory", "Sets the work memory.", "user",
-                "default", "f",
-            ]), row(&["shared_buffers", "16384", "8kB", "Resource Usage / Memory", "x", "postmaster", "configuration file", "t"])])
+            Ok(vec![
+                row(&[
+                    "work_mem",
+                    "4096",
+                    "kB",
+                    "Resource Usage / Memory",
+                    "Sets the work memory.",
+                    "user",
+                    "default",
+                    "f",
+                ]),
+                row(&[
+                    "shared_buffers",
+                    "16384",
+                    "8kB",
+                    "Resource Usage / Memory",
+                    "x",
+                    "postmaster",
+                    "configuration file",
+                    "t",
+                ]),
+            ])
         })
         .unwrap();
         assert_eq!(read[0].name, "work_mem");

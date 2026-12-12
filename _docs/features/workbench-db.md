@@ -153,12 +153,33 @@ the **Roles panel** (`Roles · <connection>`, one per connection). It reads `DbR
 Refresh. The list has a filter, **Add role** (`+`) and **Show built-in roles**. A row says `login ·
 N sessions` or `group · N members`, with `superuser` and `expired` badges. The detail's sections are
 General (name, the seven attributes, a masked **New password**, valid until, connection limit,
-comment), Membership, Parameters (`ALTER ROLE … SET`) and SQL (`role_ddl`). A built-in role is
+comment), Membership, Parameters (`ALTER ROLE … [IN DATABASE d] SET`, a per-database row badged
+`in d`, the Add dialog with a database picker) and SQL (`role_ddl`). A built-in role is
 read-only. Every edit is a pending change, with the table tab's Pending strip and confirm. The
 attributes are one `AlterRole`, the password another. **Add role** makes a pending `CreateRole`,
-edited in place, whose name is read-only. **Drop role** takes the role's other changes with it. A
-held admin option is not taken off here. The password lives only in the batch: every rendering shows
+edited in place, whose name is read-only. **Drop role** takes the role's other changes with it.
+Unticking a held ADMIN is a `RevokeAdminOption`. The password lives only in the batch: every rendering shows
 `'xxxxxx'`, and Apply, Discard and closing the panel drop it.
+
+The Admin rows **Tablespaces** and **Settings** open two more panels per connection. The
+**Tablespaces panel** (`dbtablespaces:<conn>`, `state/db/tablespaces.rs`) reads `DbTablespaces`:
+name, owner, location, size, options and comment. Name, owner and comment edit as pending changes,
+**New tablespace** (`+`) makes a pending `CreateTablespace`, and a drop asks first. `CREATE
+TABLESPACE` and `DROP TABLESPACE` must each be alone in a batch (`runs_alone`): the strip says so and
+Apply waits. `pg_default` and `pg_global` are read-only. The **Settings panel** (`dbsettings:<conn>`,
+`state/db/pg_settings.rs`) reads `DbSettings` and shows `pg_settings` read-only, grouped by category
+(folding), with a filter on name, description and category. A table row of an advanced connection
+adds **Properties** (the table tab on its General view) and **Copy DDL** (a `DbTableProps` whose
+`ddl` goes to the clipboard, `DbState::ddl_copies`) to its menu.
+
+**Activity** is the first Admin row. It opens the **Activity panel** (`Activity · <connection>`, keyed
+`dbactivity:<conn>`, `state/db/activity.rs`). The panel polls `DbActivity` every 1, 2, 5, 10 or 30 s,
+only while it is drawn, with one request in flight. Pause stops the poll. It has a database picker,
+**Hide idle**, a filter, four stat tiles with sparklines (sessions, TPS, blocks hit, temp, the
+`db_chart_1..4` tokens, `kit::spark`) and the views Sessions, Locks and Prepared. TPS comes from two
+samples of `pg_stat_database`. A blocked row names its blocker, and a row open for 60 s is marked.
+**Cancel** and **Terminate** send `DbSignalBackend` behind a confirm. **Ask agent** opens a new agent
+with the read SQL server and the session's facts.
 
 **A SQL tab runs what the cursor is on.** Several tabs can be open at once in the centre, each
 with its own connection, database picker and text. **Run** takes the selection, else the statement
@@ -288,8 +309,8 @@ bindings in the `DbTable` and `DbSql` key contexts. Widgets that need a `Window`
 in `render`. A table or SQL tab mints a `DbSessionId` when it opens and every request carries it, so
 a reply for a closed tab is discarded by id; a run mints a `DbQueryId`, which is also what
 Stop cancels by. The mode is registered in `ui/rail.rs`'s `modes()` straight after Git, with
-`RailMode::DB` (`state/workbench.rs`), `View::Db` (`state/nav.rs`) and the four `PanelKind` arms in
-`state/dock.rs` (`DbExplorer`, `DbTable`, `DbSql` and `DbRoles`, keyed `dbroles:<conn>`). Its colours are seven `db_*` theme tokens, listed in
+`RailMode::DB` (`state/workbench.rs`), `View::Db` (`state/nav.rs`) and the `PanelKind` arms in
+`state/dock.rs` (`DbExplorer`, `DbTable`, `DbSql`, `DbRoles`, `DbTablespaces`, `DbSettings` and `DbActivity`, keyed `dbroles:<conn>`, `dbtablespaces:<conn>`, `dbsettings:<conn>` and `dbactivity:<conn>`). The Tablespaces and Settings panels are `tablespaces.rs` and `pg_settings.rs` in `app/db/` and `ui/db/`. Its colours are the `db_*` theme tokens, listed in
 [UI and design](../tech/ui-and-design.md).
 
 ## The SQL MCP servers
@@ -306,11 +327,14 @@ the engine's guard); the write server sees `rw` connections only and adds `execu
 | `list_objects`, `describe_table` | databases, schemas, tables and a table's columns |
 | `table_properties` (advanced) | one table's `TableProps` as TOON: general, columns, constraints, indexes, privileges, statistics, DDL |
 | `list_roles` (advanced) | every `PgRole` of the server |
+| `list_tablespaces`, `list_settings` (advanced) | every `PgTablespace` with the role names; every `PgSetting`, `filter?` on the name |
+| `list_activity` (advanced) | the `PgActivity` of the server: sessions, locks, prepared transactions, counters; `database?` |
+| `cancel_backend`, `terminate_backend` (write only, advanced, confirmed) | `pg_cancel_backend` or `pg_terminate_backend` of one `pid` |
 | `preview_changes` | a JSON list of `PgChange`, rendered with `Render::Preview` (secrets masked); runs nothing, needs no connection |
 | `export_dbml` | the structure as DBML text (see below); `schema?`, `tables?[]`, `timeout_ms?` |
 | `query` | one read-only statement |
 | `execute` (write only, confirmed) | up to 20 statements, each autocommitted, stopping at the first failure |
-| `apply_changes` (write only, advanced, confirmed) | up to 50 `PgChange`s, run as the window's batch is: one transaction unless a `CONCURRENTLY` index change forbids it |
+| `apply_changes` (write only, advanced, confirmed) | up to 50 `PgChange`s, run as the window's batch is: one transaction unless a `CONCURRENTLY` index change or `CREATE`/`DROP TABLESPACE` forbids it, and such a change runs alone |
 | `edit_rows` (write only, confirmed) | up to 200 row edits of one table (`insert`, `update`, `delete`), as `RowEdit`s in one transaction; a key must name every primary key column |
 | `get_blob` | the rest of a cut or binary cell, by id |
 | `open_editor`, `read_editor`, `edit_editor`, `run_editor` | the named query editors shared with the user; a writing `run_editor` is confirmed |
@@ -452,12 +476,23 @@ text, and `ExecOptions::secret` makes the driver log a placeholder. sqlx's own s
 
 **Roles.** `DbRoles` runs `Connection::roles` (`driver/postgres/roles.rs`): `pg_roles`,
 `pg_auth_members` in both directions, one membership per role (PostgreSQL 16 keeps one row per
-grantor) with the admin option of any grant, the `pg_db_role_setting` rows of the role and of the
-current database, the role comment and the open sessions from `pg_stat_activity`. A role is built-in
-when its name starts with `pg_`. `DbRoles` and `DbAdminApply` run on the window's tree session and
+grantor) with the admin option of any grant, the role's own `pg_db_role_setting` rows
+(`parameters`) and its per-database rows (`db_parameters`), the role comment and the open sessions
+from `pg_stat_activity`. A list GUC (`LIST_PARAMETERS`, e.g. `search_path`) renders item by item.
+A role is built-in when its name starts with `pg_`. `DbTablespaces` and `DbSettings` run
+`Connection::tablespaces` and `Connection::settings` (`driver/postgres/server.rs`) with the
+`DbRoles` gate. A size is read only where the role may read it. `DbRoles` and `DbAdminApply` run on the window's tree session and
 have the same gate as `DbTableProps`. `DbAdminApply` also refuses a read-only connection. An agent
 reaches the same code through `AgentDb::apply_changes`, `AgentDb::roles` and `AgentDb::table_props`
 (`kubiq-host/src/db/agent.rs`). `apply_changes` needs agent access `rw`.
+
+**Activity.** `DbActivity` runs `Connection::activity` (`driver/postgres/activity.rs`) into a
+`pg::activity::PgActivity`: client backends of `pg_stat_activity` with `pg_blocking_pids`, the locks
+of `pg_locks` without the panel's own, `pg_prepared_xacts`, and the sums of `pg_stat_database` with
+`clock_timestamp()`. A database name filters all four. `DbSignalBackend` runs
+`pg_cancel_backend` or `pg_terminate_backend` (`signal_sql`) and answers `DbBackendSignaled` with the
+server's boolean. Both have the `DbRoles` gate, and the signal also refuses a read-only connection.
+Agents reach them through `AgentDb::activity` and `AgentDb::signal_backend` (access `rw`).
 
 ## Failure
 

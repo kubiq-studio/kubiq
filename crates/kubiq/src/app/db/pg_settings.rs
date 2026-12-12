@@ -78,7 +78,12 @@ impl AppState {
     }
 
     /// Fold a category shut, or open it again.
-    pub(crate) fn db_pg_settings_fold(&mut self, key: &str, category: &str, cx: &mut Context<Self>) {
+    pub(crate) fn db_pg_settings_fold(
+        &mut self,
+        key: &str,
+        category: &str,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(tab) = self.db_pg_settings_mut(key, cx) {
             tab.toggle_fold(category);
             cx.notify();

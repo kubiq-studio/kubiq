@@ -1418,7 +1418,11 @@ tab, so a reply for a closed tab is discarded by id; `DbQueryId` — minted by t
 | `DbExportDbml` | UI → host | `project_id`, `conn`, `request` (`DbExportId`), `database?` (`None` = the session's current one), `scope` (`StructureScope`) — runs on the window's tree session, catalog reads only | `DbDbmlReady` |
 | `DbTableProps` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `table` (`TableRef`) — runs on the window's tree session, catalog reads only; PostgreSQL with the advanced mode on | `DbTablePropsResult` |
 | `DbRoles` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`) — runs on the window's tree session, catalog reads only; PostgreSQL with the advanced mode on | `DbRolesResult` |
-| `DbAdminApply` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `database?`, `changes[]` (`PgChange`) — the changes travel as structures and the host renders them; one transaction unless a change cannot run in one, and such a `CONCURRENTLY` index change must be alone in its batch; PostgreSQL with the advanced mode on, not read-only | `DbAdminApplied` |
+| `DbTablespaces` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`) — as `DbRoles` | `DbTablespacesResult` |
+| `DbSettings` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`) — as `DbRoles` | `DbSettingsResult` |
+| `DbActivity` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `database?` (`None` = all) — runs on the window's tree session, catalog reads only; PostgreSQL with the advanced mode on; the panel polls it | `DbActivityResult` |
+| `DbSignalBackend` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `pid`, `terminate` (`false` = cancel the query) — PostgreSQL with the advanced mode on, not read-only | `DbBackendSignaled` |
+| `DbAdminApply` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `database?`, `changes[]` (`PgChange`) — the changes travel as structures and the host renders them; one transaction unless a change cannot run in one, and such a change (a `CONCURRENTLY` index change, `CREATE` or `DROP TABLESPACE`) must be alone in its batch; PostgreSQL with the advanced mode on, not read-only | `DbAdminApplied` |
 | `DbTablePage` | UI → host | `project_id`, `conn`, `session`, `query`, `table` (`TableRef`), `filter`, `order_by`, `limit`, `offset`, `count`, `read_only` | `DbTablePageResult` |
 | `DbQuery` | UI → host | `project_id`, `conn`, `session`, `query`, `database?`, `statements[]`, `run` (`DbRun`), `opts` (`DbRunOptions`) | one `DbQueryResult` per statement |
 | `DbApplyEdits` | UI → host | `project_id`, `conn`, `session`, `query`, `table`, `edits[]` (`RowEdit`) | `DbEditsApplied` |
@@ -1433,6 +1437,10 @@ tab, so a reply for a closed tab is discarded by id; `DbQueryId` — minted by t
 | `DbDbmlReady` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<String /* DBML */, DbFailure>`) | — |
 | `DbTablePropsResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<Box<TableProps>, DbFailure>`) — `Unsupported` off PostgreSQL or with the mode off, `Unavailable` from a drone | — |
 | `DbRolesResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<Vec<PgRole>, DbFailure>`) — `Unsupported` off PostgreSQL or with the mode off, `Unavailable` from a drone | — |
+| `DbTablespacesResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<PgTablespaces, DbFailure>`) — the tablespaces and every role name; failures as `DbRolesResult` | — |
+| `DbSettingsResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<Vec<PgSetting>, DbFailure>`) — the rows of `pg_settings`; failures as `DbRolesResult` | — |
+| `DbActivityResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<Box<PgActivity>, DbFailure>`) — sessions, locks, prepared transactions and counters with the server's sample time; failures as `DbRolesResult` | — |
+| `DbBackendSignaled` | host → UI | `project_id`, `conn`, `request`, `pid`, `terminate`, `result` (`Result<bool /* the server's answer */, DbFailure>`) — `ReadOnly` on a read-only connection, failures as `DbRolesResult` | — |
 | `DbAdminApplied` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<u32 /* statements run */, DbEditFailure>`) — `index` is the failing change (rendering or running), and `statement` its failing statement, with a password masked | — |
 | `DbTablePageResult` | host → UI | `project_id`, `session`, `query`, `result` (`Result<DbPage, DbFailure>`), `elapsed_ms` | — |
 | `DbQueryResult` | host → UI | `project_id`, `session`, `query`, `index`, `last`, `result` (`Result<DbOutcome, DbFailure>`), `elapsed_ms` | — |

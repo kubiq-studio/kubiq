@@ -172,6 +172,7 @@ a harness is a small secondary tag, never where one is being *chosen*.
 | `choice_group(id, options, selected, enabled, on_pick)`, `pill_row(children)` | A closed set of two to five options, one selected, wrapping |
 | `text_field(id, input, Width, window, cx)`, `text_field_with(.., build)` | One text entry in the kit's frame, focus read from the input. `build` adds `.readonly(true)` or `.mask_toggle()` |
 | `row_action(id, RowAction, on_click)` → `RowActionButton` (`.tip(..)`, `.enabled(..)`) | A list row's verb, icon-only, 24px: `Connect`, `Disconnect`, `Show`, `Hide`, `Start`, `Stop`, `Refresh`, `Check`, `Test`, `StopTest`, `Terminal`, `Copy`, `Forget`, `Edit`, `Rename`, `Clone`, `Delete` — fixed icon and tooltip each, in that order on a row |
+| `spark(values, colour, width, height)` | A sparkline: one 1.5px stroke over the values, scaled to their range. Colour from a token such as `theme::db_chart(n)` |
 | `elided(...)`, `elided_with(...)` | Truncate with the system ellipsis, whole string as tooltip — takes an element id |
 | `meter(fraction, colour)` | The flat meter |
 | `progress_ring(pct, diameter)`, `progress_ring_in(pct, diameter, fill)` | A canvas ring; `_in` takes its own fill token |

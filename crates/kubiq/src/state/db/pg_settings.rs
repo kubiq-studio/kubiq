@@ -180,7 +180,10 @@ mod tests {
             names,
             vec![
                 ("Autovacuum", vec!["autovacuum"]),
-                ("Resource Usage / Memory", vec!["shared_buffers", "work_mem"]),
+                (
+                    "Resource Usage / Memory",
+                    vec!["shared_buffers", "work_mem"]
+                ),
             ]
         );
     }
