@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The window's shell — the activity rail and the ten modes it selects between, the dock of movable panels the user arranges around the centre, the titlebar and its navigator, the projects a window holds and the empty state one with none shows, the picker that adds, clones and opens them, project and application settings, the Tools dialog, the file picker any screen raises, and the status bar that reports on all of it. Each mode's own screen has a document of its own.
 read_when: you are changing the window layout, the rail, the dock, where a panel may sit or when it is drawn, the titlebar, the navigator, the project picker, cloning a project, project or application settings, the Tools dialog, remote hosts, the file picker, vim mode, or the status bar
-updated: 2026-12-11
+updated: 2026-12-12
 verified: 2026-12-09
 code_anchors: [crates/kubiq/src/state/workspace.rs, crates/kubiq/src/app/workspace.rs, crates/kubiq/src/ui/workspace.rs, crates/kubiq/tests/workspaces.rs, crates/kubiq/src/ui/trust.rs, crates/kubiq/src/app/browser.rs, crates/kubiq/src/state/browser.rs, crates/kubiq/src/ui/browser.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/onboarding.rs, crates/kubiq/src/state/onboarding.rs, crates/kubiq/src/ui/search.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/state/mod.rs, crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/windows.rs, crates/kubiq/src/state/when.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/tests/prefs.rs, crates/kubiq-host/src/projects.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/tab_menu.rs, crates/kubiq/src/ui/menus.rs, crates/kubiq/src/ext/menu.rs, crates/kubiq/src/ui/overflow_menu.rs, crates/kubiq/src/ui/new_project_menu.rs, crates/kubiq/src/ui/run_tool_menu.rs, crates/kubiq/src/ui/hidden_agents_menu.rs, crates/kubiq/tests/new_project.rs, crates/kubiq/tests/dock.rs, crates/kubiq/tests/mode_restore.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/ui/logs.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq/src/ui/rail.rs, crates/kubiq/src/ext/rail.rs, crates/kubiq/tests/rail_container.rs, crates/kubiq/src/ui/project_face.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/src/ui/project_menu.rs, crates/kubiq/src/ui/all_projects.rs, crates/kubiq/src/ui/empty.rs, crates/kubiq/src/ui/status_bar.rs, crates/kubiq/src/state/updates.rs, crates/kubiq/src/app/updates.rs, crates/kubiq/src/ui/size.rs, crates/kubiq/src/app/size.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ext/settings.rs, crates/kubiq/src/ui/sink/ext_demo.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/app/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/tests/settings.rs, crates/kubiq/tests/settings_container.rs, crates/kubiq/src/state/catalog.rs, crates/kubiq/src/app/catalog.rs, crates/kubiq/src/ui/catalog.rs, crates/kubiq/tests/catalog.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq-host/src/cli_shortcut.rs, crates/kubiq-host/src/shell_integration.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/tests/file_picker.rs, crates/kubiq/src/state/vim/mod.rs, crates/kubiq/src/state/vim/step.rs, crates/kubiq/src/state/vim/motion.rs, crates/kubiq/src/state/vim/object.rs, crates/kubiq/src/state/vim/search.rs, crates/kubiq/src/app/vim.rs, crates/kubiq/tests/vim.rs, crates/kubiq/src/state/nav.rs, crates/kubiq/src/state/nav/text.rs, crates/kubiq/src/state/navigator.rs, crates/kubiq/src/app/nav.rs, crates/kubiq/src/ui/navigator.rs, crates/kubiq/tests/nav.rs, crates/kubiq/tests/nav_text.rs, crates/kubiq/tests/bookmarks.rs, crates/kubiq/tests/navigator.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/clone.rs, crates/kubiq/src/app/clone.rs, crates/kubiq/src/ui/clone.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-host/src/repos/mod.rs, crates/kubiq-host/src/repos/list.rs, crates/kubiq-host/src/repos/clone.rs, crates/kubiq/src/state/remote.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq/src/app/ssh_connect.rs, crates/kubiq/src/app/unix_connect.rs, crates/kubiq/src/ui/remote_connect.rs, crates/kubiq/src/app/host_browse.rs, crates/kubiq/src/app/hosts.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/state/run_picker.rs, crates/kubiq/src/state/about.rs, crates/kubiq/src/app/about.rs, crates/kubiq/src/ui/about.rs, crates/kubiq/src/state/devtools.rs, crates/kubiq/src/app/devtools.rs, crates/kubiq/src/ui/devtools.rs, crates/kubiq/src/devtools/mod.rs, crates/kubiq/src/devtools/codec.rs, crates/kubiq/src/devtools/detect.rs, crates/kubiq/src/devtools/diff.rs, crates/kubiq/src/devtools/hash.rs, crates/kubiq/src/devtools/jwt.rs, crates/kubiq/src/devtools/lorem.rs, crates/kubiq/src/devtools/time.rs, crates/kubiq/src/devtools/uuids.rs, crates/kubiq/src/app/policy.rs, crates/kubiq/src/state/policy.rs, crates/kubiq/src/ui/policy.rs]
 depends_on: [tech-ui]
@@ -1409,32 +1409,109 @@ on is never hidden. The kitchen
 sink still draws the larger
 fixture nav; that page is how the furniture is looked at, not how the application is configured.
 
-**A settings page that manages records is a list page with a drill-in editor** — the pattern the
-Remote section is built on, with its furniture in `ui/kit/settings.rs`:
+**Every settings page follows one set of rules.** They apply to application settings, project
+settings and every section an edition registers. The Remote section is the reference
+implementation, and its furniture is in `ui/kit/settings.rs`. The rollout plan is
+[`wip/settings-ux.md`](../wip/settings-ux.md).
 
-- **Tabs or groups.** A section whose content splits into peers a person visits one at a time
-  (Remote's Remotes / Host mode / Settings) takes a `tab_strip` under the section, its tab kept on
-  the settings state; content read together stays one column of `heading`-led groups.
-- **List page.** `list_header` — title, count, and the Add as an icon+label `primary_button` at its
-  right — over `list_row`s, every one `SETTINGS_LIST_ROW` high: name and one-line detail at the
-  left, status chips, then the verbs as icon-only `row_action`s with tooltips. What does not fit
-  the line (a feature line of `check_label`s, a test verdict) sits under the row. A switch that is
-  one click with no other input is an inline `check_label` on the list; anything that needs typing
-  is the editor's.
-- **Drill-in editor.** Add or Edit replaces the tab's content — the strip and the other blocks
-  with it — by a `detail_page`: Back and a breadcrumb (`Remotes › build box`), the form in
-  `form_group`s, a body that scrolls on its own, and a footer pinned at the bottom
-  (`settings_detail_height`) with the destructive `delete_control` at the left and Cancel / Save at
-  the right. The strip hides while editing because the breadcrumb already names the tab and Back
-  returns to it, and a tab switch could otherwise strand unsaved changes behind another tab.
-  Never an editor inline in a list, never a modal over the settings overlay.
-- **Questions in place.** Delete is confirmed inside the footer, and Back (or Escape) with changes
-  asks "Discard unsaved changes?" as an `inline_confirm` banner under the header: the editor's
-  values are snapshotted when it opens (`AppState::detail_begin`) and compared on Back
-  (`detail_may_leave`). Delete lives in the editor, not on the row, wherever the row has one.
-- **Extending it.** A Remote block declares `detail` beside `render` (`ext::remote`); while one
-  answers `Some`, the section draws that alone. An edition's targets use exactly this seam. Escape on any drill-in runs the page's own Back
-  (`kit::detail_back`): a changed editor raises the discard question, a second Escape keeps editing.
+- **One shell.** Both dialogs share the header, the size rule, the nav and the close. The header
+  names the dialog. The project dialog also names the project and its elided path. The close is an
+  icon with the tooltip "Close (Esc)". The nav search is pinned above the nav scroller, in the
+  `search` slot of `settings_split`. The nav may show group labels. Every nav icon is distinct. A
+  disabled nav row has a tooltip that gives the reason. When a section opens, its nav row scrolls
+  into view.
+- **Size.** The supported minimum window is 1024×640. The dialog is min(820×scale, viewport −
+  margin) wide and min(560×scale, viewport − margin) high. The `detail_page` and every pinned bar
+  follow the clamped height. Below a breakpoint the nav narrows from 210 to 180. The body never
+  scrolls horizontally.
+- **Section anatomy.** A pinned section bar (`kit::section_bar`) is at the top of the body. It
+  holds the title, an optional count, an optional `tab_strip`, an optional filter field, and the
+  section's one primary action at the right. The body scrolls under it. A note has at most two
+  short sentences. Longer rationale goes to a `label_hint` tooltip or to the documents.
+- **Tabs.** A section whose peer groups a person visits one at a time puts a `tab_strip` in the
+  section bar: Remote (Remotes / Host mode / Settings), Harnesses (Installed / Registry /
+  Identities), Connectors (Connections / Certificates / App registrations). The tab is kept on the
+  settings state. Policies stays one list with group labels and a filter. Content read together
+  stays one column of `heading`-led groups. The tabs hide while a detail page is open, because the
+  breadcrumb names the tab and Back returns to it.
+
+**A setting saves in one of two ways, and a page never mixes them for one value.**
+
+| Model | Applies to | Saves |
+|---|---|---|
+| Immediate | A check box, a choice group, a picker | On change |
+| Immediate, committed | A plain text setting | On Enter or blur, with a transient "Saved" status under the row, or an error status when the value is not valid |
+| Draft | Anything edited in a form: a record editor, the project's General identity, the Task sync binding, the project's Remote | On Save, in a `detail_page` with a pinned `detail_footer` |
+
+The draft footer has Delete at the left, with an inline confirm, and Cancel and Save at the right.
+Save is disabled until the form is ready, and its tooltip gives the reason. Leaving a changed draft
+asks "Discard unsaved changes?" inline. Back, Escape, a nav switch, the close and an outside click
+all ask. The editor's values are snapshotted when it opens (`AppState::detail_begin`) and compared
+on leave (`detail_may_leave`). Escape on a drill-in runs the page's own Back (`kit::detail_back`). A
+second Escape keeps editing. The project dialog has no dialog-wide footer. In create mode, General
+is a draft form whose footer button is **Create project**. Every other section shows the
+`requires_record` empty state, "Create the project first.", with a button that opens General.
+
+**A settings page that manages records is a list page with a drill-in editor.**
+
+- **List page.** A `record_list` is a `list_header` over `list_row`s. The header holds the title,
+  the count, the primary Add at the right, and a filter field when the list can exceed about seven
+  rows. A row is one line, `SETTINGS_LIST_ROW` high: an elided name and detail, status chips, then
+  the verbs as icon-only `row_action`s. What does not fit the line (a feature line of
+  `check_label`s, a test verdict) sits under the row. A one-click switch with no other input is an
+  inline `check_label`.
+- **Drill-in editor.** Add or Edit replaces the tab's content with a `detail_page`: Back, a
+  breadcrumb (`Remotes › build box`), the form in `form_group`s, a body that scrolls, and the
+  pinned footer. An editor is never inline in a list and never a modal over the settings dialog. A
+  registry browse or an import is a drill-in page too.
+- **Delete.** Delete lives in the editor footer. A row with no editor (a skill folder, an exclude,
+  a grant) keeps a Delete on the row, and the row confirms it in place with `inline_confirm`.
+  Every destructive verb confirms in place: Unbind, Clear history, Reset profile, Forget host,
+  Remove source.
+- **Extending it.** A Remote block declares `detail` beside `render` (`ext::remote`). While one
+  answers `Some`, the section draws that alone. An edition's targets use exactly this seam.
+
+**Controls follow the shape of the choice.**
+
+| Choice | Control |
+|---|---|
+| A boolean | `check_box` in a `setting_row`. There is no switch control. |
+| Two states with their own names, or three states | `choice_group` (Pull only / Two-way; The remote wins / Kubiq wins; Close / Keep on error / Keep open) |
+| A closed set of two to five named options | `choice_group`, segmented, wrapping |
+| An open or growing set, or more than about seven options | `Picker` or `MultiPicker`. The search turns on above eight options. |
+| A small closed multi-select set | `toggle_pill`s or `check_label`s |
+| Selecting rows in a list | `check_label` |
+
+A control never cycles through options it hides.
+
+**Buttons.** A row verb or a small tool is an icon-only button, and it always has a tooltip. An
+action in a bar or a footer is a text button: Add…, Save, Cancel, Test, Connect, Install. A view
+has at most one primary button. A disabled button stays visible and is drawn disabled. Its tooltip
+gives the reason.
+
+**Feedback goes where its scope is.**
+
+| Scope | Primitive | Placement |
+|---|---|---|
+| A row or field result: a test verdict, a validation, "Saved" | `kit::status_line(kind, text)` | Directly under the row or field, wrapping |
+| A section error | `kit::banner(kind, text, dismiss)` | Under the section bar. Each section keeps its own state. |
+| A fire-and-forget result: Cleared history, Profile reset, Copied | `kit::toast` | Window toast |
+| Waiting | `kit::loading` | Where the result will appear |
+
+**Messages.** An error says what failed and on what:
+`Move failed: <reason>. Your data did not move.` A note says what the setting does, in at most two
+sentences. A note names no internal id (`A7`, `Gnn`, `Dnn`) and gives no design rationale. A
+pointer to another section is a button that opens it, and it uses the section's nav label. A state
+that repeats uses one shared string.
+
+**Overflow.** Every name, id, path, URL, command, pattern and error is drawn through `kit::elided`,
+with the full text in the tooltip, or wraps under the row. Nothing long sits in a `flex_none`
+cell. In a row, the verbs column is `flex_none` and the text column is `min_w(0)` and `flex_1`, so
+a chip never covers a verb. A text field fills its column up to a maximum width. Only a short code
+gets a fixed width. A pill row wraps.
+
+**A section is checked against screenshots.** `just ux-shots --only <section> --size 1440x900
+--size 1024x640` draws it against the fixture. The kitchen sink draws every settings primitive.
 
 **The theme editor is a modal over that page, not more rows in it.** Appearance is a fixed panel
 with a nav down its left, so a token list beside a colour picker above a live specimen does not fit
