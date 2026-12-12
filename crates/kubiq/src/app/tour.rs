@@ -8,6 +8,11 @@
 //! ends. Run it against a throwaway `--config-root`: the tour switches tiers on and the switch is
 //! remembered.
 //!
+//! Two more variables narrow a run, for UX review (`_tools/ux-shots.py`). `KUBIQ_TOUR_ONLY` is a
+//! comma-separated list of substrings: only the steps whose name contains one of them run, and they
+//! keep their full-tour number. `KUBIQ_TOUR_SIZE=<w>x<h>` resizes the window, in logical pixels,
+//! before the first step, to check a screen at a smaller resolution.
+//!
 //! The steps are generated from the registries where one exists — every rail mode, every app
 //! settings section and every project settings section, contributed ones included — so an edition's
 //! additions are in the tour with no change here.
@@ -58,6 +63,24 @@ fn dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// The step-name substrings `KUBIQ_TOUR_ONLY` names. Empty means every step.
+fn only() -> Vec<String> {
+    std::env::var("KUBIQ_TOUR_ONLY")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// The window size `KUBIQ_TOUR_SIZE` asks for, as `<w>x<h>` in logical pixels.
+fn tour_size() -> Option<(f32, f32)> {
+    let v = std::env::var("KUBIQ_TOUR_SIZE").ok()?;
+    let (w, h) = v.split_once('x')?;
+    Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
+}
+
 /// Start the tour on this window, when `KUBIQ_TOUR` asks for one. Called once per window from
 /// [`open_window`]; only the first window takes it.
 pub(super) fn start(view: WeakEntity<AppState>, window: &mut Window, cx: &mut App) {
@@ -69,6 +92,9 @@ pub(super) fn start(view: WeakEntity<AppState>, window: &mut Window, cx: &mut Ap
     if let Err(error) = std::fs::create_dir_all(&dir) {
         tracing::error!("tour: cannot create {}: {error}", dir.display());
         return;
+    }
+    if let Some((w, h)) = tour_size() {
+        window.resize(size(px(w), px(h)));
     }
     window
         .spawn(cx, async move |cx| {
@@ -93,7 +119,11 @@ pub(super) fn start(view: WeakEntity<AppState>, window: &mut Window, cx: &mut Ap
             }
             let steps = steps();
             let total = steps.len();
+            let only = only();
             for (n, Step { name, open }) in steps.into_iter().enumerate() {
+                if !only.is_empty() && !only.iter().any(|o| name.contains(o.as_str())) {
+                    continue;
+                }
                 let file = dir.join(format!("{n:02}-{name}.png"));
                 let opened = view.update_in(cx, |s, window, cx| {
                     reset(s, window, cx);
