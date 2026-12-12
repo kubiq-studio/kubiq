@@ -103,3 +103,25 @@ fn compact_numbers() {
     assert_eq!(compact(123_400), "123k");
     assert_eq!(compact(1_200_000), "1.2M");
 }
+
+#[test]
+fn bucket_lands_on_its_local_day() {
+    use chrono::FixedOffset;
+    // 2026-12-12 03:00 UTC is still 12-11 at UTC-8, and already 08:30 on 12-12 at +05:30.
+    let rows = vec![row(12, 3, "a", 100, 0)];
+    let west = FixedOffset::west_opt(8 * 3600).unwrap();
+    let now_west = west.with_ymd_and_hms(2026, 12, 12, 10, 0, 0).unwrap();
+    let usage = aggregate_in(&rows, now_west, 7);
+    assert_eq!(usage.today, 0);
+    let day = usage.days.iter().find(|d| d.total > 0).unwrap();
+    assert_eq!(day.date, NaiveDate::from_ymd_opt(2026, 12, 11).unwrap());
+
+    // 2026-12-11 22:00 UTC is 12-12 03:30 at +05:30, but 12-11 in UTC.
+    let rows = vec![row(11, 22, "a", 100, 0)];
+    let east = FixedOffset::east_opt(5 * 3600 + 1800).unwrap();
+    let now_east = east.with_ymd_and_hms(2026, 12, 12, 10, 0, 0).unwrap();
+    let usage = aggregate_in(&rows, now_east, 7);
+    assert!(usage.today > 0);
+    let day = usage.days.iter().find(|d| d.total > 0).unwrap();
+    assert_eq!(day.date, NaiveDate::from_ymd_opt(2026, 12, 12).unwrap());
+}

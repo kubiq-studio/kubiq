@@ -1139,6 +1139,13 @@ impl Conversation {
         self.sent_unechoed += 1;
     }
 
+    /// Whether this window sent a prompt whose echo has not arrived. Before the first `Started`,
+    /// this is what tells an agent that is launching for its first prompt from one that waits
+    /// for that prompt.
+    pub fn prompt_owed(&self) -> bool {
+        self.sent_unechoed > 0
+    }
+
     /// The agent itself is talking, so a turn is running. Before this launch's `Started` it can
     /// only be history an ACP `session/load` is replaying — see [`Self::replayed`].
     fn agent_working(&mut self) {

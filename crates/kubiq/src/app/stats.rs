@@ -1,5 +1,8 @@
 use super::*;
-use crate::state::stats::{AgentFilter, FeedKind, TokenRange, now_ms};
+use crate::state::stats::{
+    AgentFilter, AgentState, FeedKind, RetryPlan, StopPlan, TokenRange, now_ms,
+};
+use kubiq_proto::conversation::StopReason;
 
 impl AppState {
     /// Which of the Control screen's two pages is up.
@@ -68,6 +71,7 @@ impl AppState {
     /// Pick the Token usage span.
     pub fn set_token_range(&mut self, range: TokenRange, cx: &mut Context<Self>) {
         self.stats.range = range;
+        self.stats.refresh_usage();
         cx.notify();
     }
 }
@@ -128,7 +132,10 @@ impl AppState {
                     model: conversation.model.as_ref().map(|model| {
                         crate::state::conversation::short_model_label(&conversation.harness, model)
                     }),
-                    task: crate::state::stats::current_task(conversation),
+                    task: crate::state::stats::current_task(conversation).or_else(|| {
+                        (!conversation.launched && state == AgentState::Idle)
+                            .then(|| crate::state::stats::READY_TASK.to_string())
+                    }),
                     started_at: conversation.started_at,
                     tokens: conversation.total_tokens(),
                 });
@@ -180,28 +187,43 @@ impl AppState {
         cx.notify();
     }
 
-    /// Run a failed agent again. A harness that is still up gets its last prompt again; one that
-    /// has gone is resumed.
+    /// Run a failed agent again — see [`RetryPlan`]. A failed turn gets its prompt again, a
+    /// harness that has gone is resumed, and an error from any other act is only cleared.
     pub fn control_retry(&mut self, project: ProjectId, agent: AgentId, cx: &mut Context<Self>) {
         let Some(open) = self.projects.get(&project) else {
             return;
         };
         let name = agent_name(open, agent);
-        let Some(conversation) = open.conversations.get(&agent) else {
+        let Some(plan) = open.conversations.get(&agent).map(RetryPlan::of) else {
             return;
         };
-        let alive = conversation.launched && conversation.run != Run::Ended;
-        match (alive, conversation.sent.last().cloned()) {
-            (true, Some(prompt)) => self.send_prompt(agent, prompt),
-            _ => self.resume_agent(agent, cx),
+        let text = match plan {
+            RetryPlan::Resend(prompt) => {
+                self.send_prompt(agent, prompt);
+                Some(format!("Sent the last prompt to `{name}` again"))
+            }
+            RetryPlan::Resume => {
+                self.resume_agent(agent, cx);
+                Some(format!("Resuming `{name}`"))
+            }
+            RetryPlan::ClearError => {
+                if let Some(conversation) = self
+                    .projects
+                    .get_mut(&project)
+                    .and_then(|open| open.conversations.get_mut(&agent))
+                {
+                    conversation.error = None;
+                    if conversation.stop_reason == Some(StopReason::Failed) {
+                        conversation.stop_reason = None;
+                    }
+                }
+                None
+            }
+        };
+        if let Some(text) = text {
+            self.stats
+                .log(now_ms(), FeedKind::Retry, text, Some(project), Some(agent));
         }
-        self.stats.log(
-            now_ms(),
-            FeedKind::Retry,
-            format!("Retrying `{name}`"),
-            Some(project),
-            Some(agent),
-        );
         cx.notify();
     }
 
@@ -216,17 +238,37 @@ impl AppState {
         cx.notify();
     }
 
-    /// The Stop confirm answered yes: kill the harness and keep the transcript.
+    /// The Stop confirm answered yes: take the agent off the live list — see [`StopPlan`]. A
+    /// running harness is killed and its transcript kept. An agent that is already gone only
+    /// closes the dialog.
     pub fn confirm_stop_agent(&mut self, cx: &mut Context<Self>) {
         let Some((project, agent)) = self.stats.confirm_stop.take() else {
             return;
         };
-        let name = self
-            .projects
-            .get(&project)
-            .map(|open| agent_name(open, agent))
-            .unwrap_or_else(|| "agent".to_string());
-        self.abort_agent(agent, cx);
+        let Some(open) = self.projects.get_mut(&project) else {
+            cx.notify();
+            return;
+        };
+        let name = agent_name(open, agent);
+        let kept = open
+            .work
+            .agent(agent)
+            .is_some_and(|record| record.persistent || record.restorable);
+        let Some(conversation) = open.conversations.get_mut(&agent) else {
+            cx.notify();
+            return;
+        };
+        match StopPlan::of(conversation, kept) {
+            StopPlan::Gone | StopPlan::Keep => {
+                cx.notify();
+                return;
+            }
+            // The harness ended with a failure. The host has nothing left to stop, so the window
+            // reads the end as a stop and the row leaves the list. The transcript stays.
+            StopPlan::Dismiss => conversation.stop_reason = Some(StopReason::Cancelled),
+            StopPlan::Abort => self.abort_agent(agent, cx),
+            StopPlan::End => self.end_conversation(agent, cx),
+        }
         self.stats.log(
             now_ms(),
             FeedKind::Stopped,

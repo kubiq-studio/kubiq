@@ -867,7 +867,7 @@ impl AppState {
 
     /// The project the New agent dialog is aimed at, the way a start resolves it: the Teams
     /// override while this window still holds it, else the window's own project.
-    fn new_agent_target_project(&self, cx: &App) -> Option<ProjectId> {
+    pub(super) fn new_agent_target_project(&self, cx: &App) -> Option<ProjectId> {
         self.new_agent_project
             .filter(|id| self.projects.contains_key(id))
             .or_else(|| self.project(cx))
@@ -910,7 +910,16 @@ impl AppState {
             initial_prompt: Some(self.new_agent_initial_prompt.read(cx).value().to_string()),
             mcps: form.opened_mcps.clone(),
         };
+        // The form is rebuilt below. A refused new-workspace start parked its first turn and its
+        // links under an id nothing will start now, as in `close_new_agent`.
+        let parked = form
+            .workspace_start
+            .filter(|_| form.workspace_error.is_some());
+        if let Some(id) = parked {
+            self.forget_parked_start(id);
+        }
         self.new_agent_project = Some(project);
+        // `open_new_agent` asks the catalog for the form's scope, which now reads this pick.
         self.open_new_agent(open, window, cx);
     }
 
@@ -1101,10 +1110,7 @@ impl AppState {
         // up and the user confirming it, and a `StartConversation` against one this window no
         // longer holds is a conversation with nowhere to land — so a stale aim falls back to the
         // active project rather than being sent.
-        let project_id = self
-            .new_agent_project
-            .filter(|id| self.projects.contains_key(id))
-            .or_else(|| self.project(cx))?;
+        let project_id = self.new_agent_target_project(cx)?;
         if self.bus.is_pinned_unserved(project_id) {
             self.show_remote_not_attached(cx);
             return None;
@@ -1315,6 +1321,10 @@ impl AppState {
             form.workspace_error = None;
             form.open = None;
             self.workbench.new_agent = Some(form);
+            // The form stays aimed where this start went. `take_startable_new_agent` spent the
+            // pick, and without it the **Project** row, the Workspace row and a retry after a
+            // refusal would all fall back to the active project.
+            self.new_agent_project = Some(project_id);
         }
         cx.notify();
         Some(agent_id)
@@ -1464,6 +1474,8 @@ impl AppState {
             .is_some_and(|form| form.workspace_start == Some(agent_id))
         {
             self.workbench.new_agent = None;
+            // The aim `start_new_agent` put back for the waiting form is spent now.
+            self.new_agent_project = None;
         }
     }
 
@@ -1536,7 +1548,15 @@ impl AppState {
                 args: Vec::new(),
                 picks,
             }),
-            None => self.spawn_pane(Some(form.agent_type.clone()), Vec::new(), picks, cx),
+            // The project the start resolved to, which the **Project** row may have picked: not
+            // necessarily the active one.
+            None => self.spawn_pane_in(
+                project_id,
+                Some(form.agent_type.clone()),
+                Vec::new(),
+                picks,
+                cx,
+            ),
         }
         // **Release the aim.** A form raised from a chat header or the sink wrote down where the
         // conversation it was about to produce should land, and the only place that claim is spent

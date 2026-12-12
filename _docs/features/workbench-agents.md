@@ -106,8 +106,11 @@ as it is filled in has to be re-read after every answer.
 is set when the dialog opens while the rail mode is Control, or when the window has no active
 project. The row is a dropdown of the window's projects in rail order, each with its colour dot. It
 opens on the active project, else the first one. Picking a project re-seeds the form for it — the
-last start, the definitions and the Resume history — and writes the pick into
-`AppState::new_agent_project`. A start into a project that is not active launches without a switch of
+last start, the definitions, the Resume history, and the skills and MCP servers of its catalog
+layer — and writes the pick into `AppState::new_agent_project`. `new_agent_target_project()` reads
+the pick, and both the launch and `form_catalog_scope()` use it. *Start in terminal* spawns the pane
+in the picked project through `spawn_pane_in()`. A refused new-workspace start puts the form back
+with the pick restored, so a retry goes to the same project. A start into a project that is not active launches without a switch of
 project or rail mode, and `reveal_agent_for_mode()` returns early when the active project does not
 hold the new conversation. In any other case the row is hidden and the dialog uses the current project.
 

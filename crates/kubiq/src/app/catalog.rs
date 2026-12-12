@@ -152,12 +152,13 @@ impl AppState {
     }
 
     /// The layer a New agent modal or a definition form draws its skills and catalog MCP servers
-    /// from, besides the application's: the project the form is written for, else the one the
-    /// window is on.
+    /// from, besides the application's: the project the form is written for, else, for a start,
+    /// the project the start is aimed at — the **Project** row's pick where it holds one, the way
+    /// the launch path resolves it.
     pub fn form_catalog_scope(&self, cx: &App) -> Option<ProjectId> {
         let form = self.new_agent_form()?;
         form.project.or_else(|| match form.purpose {
-            crate::state::new_agent::Purpose::Start => self.project(cx),
+            crate::state::new_agent::Purpose::Start => self.new_agent_target_project(cx),
             crate::state::new_agent::Purpose::AgentDefinition => None,
         })
     }

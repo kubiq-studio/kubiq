@@ -36,7 +36,7 @@ window with an empty catalogue opens it and still reads something true.
 in the warning colour, and its text carries the meaning. **New Agent** is the only primary button
 on the screen. **New Mission** is a secondary button. Each shows its shortcut as a keycap:
 ⇧⌘N and ⇧⌘M (Ctrl on Linux and Windows). The shortcuts work from any mode and do nothing while
-either dialog is open.
+a dialog, a menu or any other overlay is up.
 
 **Opened from Control, both dialogs ask for a project.** The New Agent and New Mission dialogs show
 a Project field first when the rail mode is Control, or when the window has no active project. From
@@ -52,8 +52,10 @@ terminal agent pane is not listed, because a pane carries no state, model or spe
 
 **The state of an agent is one of five, and each has a shape and a word.** Waiting (an open
 permission request) is an amber square, "Needs you". Error (a failed run or an error) is a red
-diamond, "Failed". Starting (not launched yet) reads "Starting…". Running (in a turn) is a filled
-green dot, "Working". Idle is a hollow grey dot, "Idle". The text is always shown, so colour is
+diamond, "Failed". Starting (a first prompt is on its way and the harness has not launched) reads "Starting…". Running (in a turn) is a filled
+green dot, "Working". Idle is a hollow grey dot, "Idle". A new agent with no first prompt is
+Idle, and its task line reads "Ready — waiting for a first message": the host launches the harness
+only at the first prompt. The text is always shown, so colour is
 never the only cue. The same order sorts the rows inside a project group.
 
 **Overview has four tiles.** *Agents live* shows the live count, "of N this run", the working and
@@ -76,10 +78,14 @@ directly, so the agent's project does not need to be the active one.
 
 **Stop asks first.** The confirm reads "Stop *name*? Its current tool run is cancelled. The
 conversation is kept, so you can resume it later from the Agents mode." Confirm aborts the harness
-process and keeps the transcript.
+process and keeps the transcript. An agent that never launched and has an empty transcript is
+ended instead, because the host has no process to abort. An agent whose run ended with a failure has
+no process either, so Stop only takes its row off the list. The feed logs "Stopped" only when Stop
+did one of these.
 
-**Retry resends or resumes.** If the harness is still up, Retry sends the last prompt again.
-Otherwise it resumes the conversation.
+**Retry resends, resumes or clears.** If the harness is not up, Retry resumes the conversation.
+If the last block of the transcript is a user prompt with no answer after it, the turn failed, and
+Retry sends that prompt again. Otherwise the error came from another request, and Retry clears it.
 
 **The right column shows the projects and the activity.** A project block has the colour dot, the
 name, "x need you" or "n agents", the branch, the changed-file count or "clean", and links to the
@@ -95,7 +101,8 @@ against the daily average, the mix of input, output and the rest, and the messag
 A stacked column chart shows the tokens per day by project, in the project colours, with a tooltip
 for each day. A bar list shows the share of each model. A table shows the top ten rows by project,
 harness, model and subagent. The meter has no agent dimension, so a row names the harness, not one
-agent. **No cost is drawn**, because Kubiq has no price table. Today's column grows while the
+agent. **No cost is drawn**, because Kubiq has no price table. The page sums the rows once for each reading and for each range change, not for each frame.
+Today's column grows while the
 agents run, because each poll returns the current hour.
 
 **Spend is what this screen reports; what is left is not on it.** The meter answers "what did the
@@ -153,6 +160,9 @@ push. The window asks every two seconds while Control is the rail mode and stops
 not, and one flag on the screen's state keeps a second timer from starting behind the first.
 Entering the mode starts the loop, and so does restoring a project that was left in it, which never
 goes through the mode switch.
+
+**The host answers with the last 62 days of hourly rows.** The page reads at most 60 local days, the
+range and the period before it, and the two days spare cover the time zone.
 
 **A reply goes only to the window that asked.** Two windows watching the screen take their own
 samples, which is what keeps a sample a sample rather than a broadcast of one window's timing.
@@ -232,9 +242,8 @@ patches, not the counts a turn's spend belongs to, and a guessed count is worse 
 - [`../tech/transport-contract.md`](../tech/transport-contract.md) — the two message variants and the polling rule
 - [`../tech/project-structure.md`](../tech/project-structure.md) — the config root the meter's file sits in
 - [`../tech/decisions.md`](../tech/decisions.md) — `D78`, SQLite for the meter and what it costs
-- [`../backlog.md`](../backlog.md) — the Control gaps, `G531`–`G536`
+- [`../backlog.md`](../backlog.md) — the Control gaps, `G531`–`G544`
 
 ## Next steps
 
-- Bound the history the host answers with, now that the chart reads at most 60 days.
 - Report cost beside tokens, once a price table exists.

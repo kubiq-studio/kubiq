@@ -487,6 +487,7 @@ change what Kubiq does (here), or where a document lives (there)?
 | G541 | The Control feed wraps an agent or tool name in backticks. A tool title that holds backticks itself renders the wrong spans as code. | [`features/stats.md`](./features/stats.md) |
 | G542 | A Claude Code turn with merged prompts ends with one `TurnEnded` for each prompt, so the Control feed logs one "finished" entry for each. | [`features/stats.md`](./features/stats.md) |
 | G543 | The Token usage legend shows the top six projects, and the chart draws a segment for every project. A project removed from the catalogue reads "No project", like spend with no project. The stack order is not fixed (spec §7.2). | [`features/stats.md`](./features/stats.md) |
+| G544 | Retry on a Control row whose run ended with a failure sends `ResumeConversation`. The host keeps no pending entry for an ended conversation, so nothing restarts. A failed turn whose prompt never reached the transcript is cleared, not resent. | [`features/stats.md`](./features/stats.md) |
 
 
 ## Related docs

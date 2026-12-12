@@ -66,6 +66,19 @@ impl AppState {
         let Some(project_id) = self.project(cx) else {
             return;
         };
+        self.spawn_pane_in(project_id, agent_type, args, picks, cx);
+    }
+
+    /// [`Self::spawn_pane`] in a named project rather than the active one. The New agent dialog
+    /// uses it: its **Project** row can aim a start at a project that is not the active one.
+    pub fn spawn_pane_in(
+        &mut self,
+        project_id: ProjectId,
+        agent_type: Option<String>,
+        args: Vec<String>,
+        picks: AgentPicks,
+        cx: &mut Context<Self>,
+    ) {
         if self.bus.is_pinned_unserved(project_id) {
             self.show_remote_not_attached(cx);
             return;
@@ -3125,6 +3138,7 @@ impl AppState {
                     self.bus.note_remote_stats(host, &stats);
                 } else {
                     self.stats.host = Some(stats);
+                    self.stats.refresh_usage();
                     // One sample of the working count per reading: the sparkline's clock.
                     let working = self.control_working(cx);
                     self.stats.sample(working);

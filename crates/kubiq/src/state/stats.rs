@@ -170,9 +170,22 @@ pub struct StatsState {
     pub working: VecDeque<usize>,
     /// The agent the Stop confirm asks about, while it is up.
     pub confirm_stop: Option<(ProjectId, AgentId)>,
+    /// The Token usage sums for the current reading and range. Kept here so a frame does not
+    /// sum the history again. See [`StatsState::refresh_usage`].
+    pub usage: Option<crate::state::token_usage::Usage>,
 }
 
 impl StatsState {
+    /// Sum the host's usage history again for the current range. Call it when a new reading
+    /// arrives or the range changes. A reading every two seconds also moves the local day.
+    pub fn refresh_usage(&mut self) {
+        let days = self.range.days();
+        self.usage = self
+            .host
+            .as_ref()
+            .map(|host| crate::state::token_usage::aggregate(&host.history, days));
+    }
+
     /// Add an entry to the top of the activity feed, and drop the oldest past [`FEED_KEPT`].
     pub fn log(
         &mut self,
@@ -239,15 +252,21 @@ impl AgentState {
         if conversation.run == Run::Working {
             return Some(AgentState::Running);
         }
+        // An unloaded conversation has started before and has no harness now. An unload clears
+        // neither `error` nor `stop_reason`, so this check comes before the error check.
+        if !conversation.launched && conversation.started_at.is_some() {
+            return None;
+        }
         if conversation.error.is_some() || failed {
             return Some(AgentState::Error);
         }
         if !conversation.launched {
-            // An unloaded conversation has started before. A new one has not.
-            return conversation
-                .started_at
-                .is_none()
-                .then_some(AgentState::Starting);
+            // The host launches a new agent at its first prompt. Until that prompt goes, the agent
+            // is ready and waits for it.
+            return Some(match first_prompt_sent(conversation) {
+                true => AgentState::Starting,
+                false => AgentState::Idle,
+            });
         }
         Some(AgentState::Idle)
     }
@@ -280,6 +299,91 @@ impl AgentState {
             AgentFilter::NeedsYou => self.needs(),
             AgentFilter::Working => self.working(),
             AgentFilter::Idle => self == AgentState::Idle,
+        }
+    }
+}
+
+/// The task line of a new agent that waits for its first prompt.
+pub const READY_TASK: &str = "Ready \u{2014} waiting for a first message";
+
+/// Whether a not-launched conversation has a first prompt on its way: sent and not echoed yet,
+/// or queued.
+fn first_prompt_sent(conversation: &Conversation) -> bool {
+    conversation.prompt_owed() || !conversation.queued.is_empty()
+}
+
+/// What Retry does for a failed agent.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum RetryPlan {
+    /// The last turn failed: send its prompt again.
+    Resend(String),
+    /// The harness is gone: start it again.
+    Resume,
+    /// The error came from an act that was not a turn (a config change, a cancel, a permission
+    /// answer). Nothing is to run again, so only the error is cleared.
+    ClearError,
+}
+
+impl RetryPlan {
+    pub fn of(conversation: &Conversation) -> RetryPlan {
+        let alive = conversation.launched && conversation.run != Run::Ended;
+        if !alive {
+            return RetryPlan::Resume;
+        }
+        match failed_prompt(conversation) {
+            Some(prompt) => RetryPlan::Resend(prompt),
+            None => RetryPlan::ClearError,
+        }
+    }
+}
+
+/// The prompt of a turn that failed: the last user block, when nothing the agent said or did
+/// comes after it.
+fn failed_prompt(conversation: &Conversation) -> Option<String> {
+    let last = conversation
+        .blocks
+        .iter()
+        .rposition(|block| !matches!(block, ConvBlock::Compacted))?;
+    match &conversation.blocks[last] {
+        ConvBlock::User { text, .. } if !text.trim().is_empty() => Some(text.clone()),
+        _ => None,
+    }
+}
+
+/// What Stop does for one agent.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StopPlan {
+    /// The agent is not listed any more. Nothing to do.
+    Gone,
+    /// A harness runs, or is launching for its first prompt: kill it and keep the conversation.
+    Abort,
+    /// A new agent that never launched and holds nothing: the host holds it only as a launch
+    /// recipe, and `EndConversation` is the one message that removes one.
+    End,
+    /// The harness ended already. Only the window still lists it, so the window lets it go.
+    Dismiss,
+    /// No harness and no safe way to remove it: a kept or revived conversation not launched yet.
+    Keep,
+}
+
+impl StopPlan {
+    /// `kept` is whether the agent's work record is persistent or restorable: `EndConversation`
+    /// deletes the run directory, so it never goes to a conversation that can come back.
+    pub fn of(conversation: &Conversation, kept: bool) -> StopPlan {
+        if AgentState::of(conversation).is_none() {
+            return StopPlan::Gone;
+        }
+        if conversation.run == Run::Ended {
+            return StopPlan::Dismiss;
+        }
+        if conversation.launched
+            || (conversation.error.is_none() && first_prompt_sent(conversation))
+        {
+            return StopPlan::Abort;
+        }
+        match !kept && conversation.blocks.is_empty() {
+            true => StopPlan::End,
+            false => StopPlan::Keep,
         }
     }
 }
@@ -332,7 +436,8 @@ pub fn elapsed(span_ms: i64) -> String {
 pub fn short_tokens(tokens: u64) -> String {
     match tokens {
         0..=999 => tokens.to_string(),
-        1_000..=999_999 => format!("{:.1}k", tokens as f64 / 1_000.0),
+        // Below 999.95k, so the one-decimal rounding never prints "1000.0k".
+        1_000..=999_949 => format!("{:.1}k", tokens as f64 / 1_000.0),
         _ => format!("{:.1}M", tokens as f64 / 1_000_000.0),
     }
 }

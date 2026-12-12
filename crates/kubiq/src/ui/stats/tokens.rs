@@ -13,7 +13,7 @@ use kubiq_proto::ids::ProjectId;
 use crate::app::AppState;
 use crate::state::stats::TokenRange;
 use crate::state::token_usage::{
-    self, Day, TopRow, Usage, aggregate, axis, compact, mix, show_x_label, x_label,
+    self, Day, TopRow, Usage, axis, compact, mix, show_x_label, x_label,
 };
 use crate::theme::{self, Family, Role};
 use crate::ui::empty::empty_panel;
@@ -32,11 +32,7 @@ pub(crate) fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     let view = cx.entity();
     let days = range.days();
 
-    let usage = app
-        .stats
-        .host
-        .as_ref()
-        .map(|host| aggregate(&host.history, days));
+    let usage = app.stats.usage.as_ref();
     let empty = app
         .stats
         .host
@@ -44,7 +40,6 @@ pub(crate) fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         .is_some_and(|host| host.history.is_empty());
 
     let start = usage
-        .as_ref()
         .and_then(|usage| usage.days.first())
         .map(|day| day.date.format("%b %-d").to_string());
     let note = match start {
@@ -85,7 +80,7 @@ pub(crate) fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         ));
 
     let mut page = div().flex().flex_col().gap_6().child(top_bar);
-    page = page.child(tiles(usage.as_ref(), days));
+    page = page.child(tiles(usage, days));
 
     if empty {
         page = page.child(section(
@@ -223,7 +218,7 @@ impl Tile {
             .child(
                 div()
                     .font_family(theme::MONO_FONT)
-                    .text_size(px(28.))
+                    .text_size(theme::font(Family::Chrome, Role::Title) * 1.75)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text_strong())
                     .child(SharedString::from(self.value)),

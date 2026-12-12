@@ -119,14 +119,14 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         .on_action(
             cx.listener(|this, _: &ZoomOut, window, cx| this.nudge_text_ratio(-1, window, cx)),
         )
-        // ⇧⌘N and ⇧⌘M start work from anywhere. Ignored while either dialog is already up.
+        // ⇧⌘N and ⇧⌘M start work from anywhere. Ignored while any dialog or overlay is up.
         .on_action(cx.listener(|this, _: &StartNewAgent, window, cx| {
-            if this.workbench.new_agent.is_none() && this.workbench.new_mission.is_none() {
+            if this.top_layer().is_none() {
                 this.open_new_agent_direct(window, cx);
             }
         }))
         .on_action(cx.listener(|this, _: &StartNewMission, window, cx| {
-            if this.workbench.new_agent.is_none() && this.workbench.new_mission.is_none() {
+            if this.top_layer().is_none() {
                 this.open_new_mission(window, cx);
             }
         }))
