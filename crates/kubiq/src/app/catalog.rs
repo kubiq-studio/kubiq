@@ -10,7 +10,7 @@
 use super::*;
 use crate::state::catalog::{
     CatalogLayer, McpFields, McpForm, RegistryBrowse, SkillBrowse, compose_mcp, mcp_fields,
-    mcp_ready, registry_id, source_id,
+    mcp_ready, mcp_section, registry_id, skills_section, source_id,
 };
 use crate::state::file_picker::{
     Commit, PickKind, PickerCount, PickerOwner, PickerRequest, PickerView,
@@ -40,6 +40,10 @@ pub struct CatalogInputs {
     pub mcp_paste: Entity<TextareaState>,
     /// The registry search's query.
     pub registry_search: Entity<InputState>,
+    /// The Skills and MCP servers lists' filters, shown above
+    /// [`crate::ui::kit::RECORD_LIST_FILTER_ABOVE`] rows.
+    pub skill_filter: Entity<InputState>,
+    pub mcp_filter: Entity<InputState>,
 }
 
 impl CatalogInputs {
@@ -67,6 +71,8 @@ impl CatalogInputs {
             mcp_description: line(window, cx, "What it is for (optional)"),
             mcp_paste: area(window, cx, "{ \"mcpServers\": { \u{2026} } }"),
             registry_search: line(window, cx, "Search the MCP registry\u{2026}"),
+            skill_filter: line(window, cx, "Filter skills"),
+            mcp_filter: line(window, cx, "Filter servers"),
         }
     }
 
@@ -85,12 +91,28 @@ impl CatalogInputs {
             self.mcp_description.read(cx).focus_handle(cx),
             self.mcp_paste.read(cx).focus_handle(cx),
             self.registry_search.read(cx).focus_handle(cx),
+            self.skill_filter.read(cx).focus_handle(cx),
+            self.mcp_filter.read(cx).focus_handle(cx),
         ]
     }
 }
 
 fn clear(input: &Entity<InputState>, window: &mut Window, cx: &mut Context<AppState>) {
     input.update(cx, |state, cx| state.set_value("", window, cx));
+}
+
+/// An MCP form's state as the unsaved-changes check compares it: the kind and every box.
+fn form_values(kind: McpKind, fields: &McpFields) -> Vec<String> {
+    vec![
+        crate::state::catalog::kind_label(kind).to_string(),
+        fields.id.clone(),
+        fields.command.clone(),
+        fields.args.clone(),
+        fields.env.clone(),
+        fields.url.clone(),
+        fields.headers.clone(),
+        fields.description.clone(),
+    ]
 }
 
 fn set(input: &Entity<InputState>, text: &str, window: &mut Window, cx: &mut Context<AppState>) {
@@ -188,13 +210,19 @@ impl AppState {
             browse.installing = None;
             browse.loading = false;
         }
-        catalog.error = Some(error);
+        let section = catalog.refused_section();
+        self.workbench
+            .settings
+            .errors
+            .insert(section, crate::state::settings::Notice::error(error));
         cx.notify();
     }
 
-    pub fn dismiss_catalog_error(&mut self, cx: &mut Context<Self>) {
-        self.workbench.settings.catalog.error = None;
-        cx.notify();
+    /// A request is about to go from the page of `section`: its last refusal is old news, and a
+    /// refusal of this one is filed under it.
+    fn catalog_asks(&mut self, section: crate::state::settings::SettingsSection) {
+        self.workbench.settings.catalog.asked = Some(section);
+        self.workbench.settings.errors.remove(&section);
     }
 
     // ── Skills ──────────────────────────────────────────────────────
@@ -246,7 +274,12 @@ impl AppState {
         path: String,
         cx: &mut Context<Self>,
     ) {
-        self.workbench.settings.catalog.error = None;
+        self.catalog_asks(skills_section(scope));
+        let catalog = &mut self.workbench.settings.catalog;
+        // The "Add skill" page that raised the picker has done its job.
+        if catalog.browse.as_ref().is_some_and(|it| it.scope == scope) {
+            catalog.browse = None;
+        }
         let from = match scan {
             true => SkillAdd::Folder { path },
             false => SkillAdd::Link { path, id: None },
@@ -256,7 +289,7 @@ impl AppState {
     }
 
     pub fn remove_skill(&mut self, scope: Option<ProjectId>, id: String, cx: &mut Context<Self>) {
-        self.workbench.settings.catalog.error = None;
+        self.catalog_asks(skills_section(scope));
         self.bus.send(Message::RemoveSkill { scope, id });
         cx.notify();
     }
@@ -267,24 +300,42 @@ impl AppState {
         path: String,
         cx: &mut Context<Self>,
     ) {
-        self.workbench.settings.catalog.error = None;
+        self.catalog_asks(skills_section(scope));
         self.bus.send(Message::RemoveSkillFolder { scope, path });
         cx.notify();
     }
 
-    /// Open the repository browser for a layer and list what the sources offer.
-    pub fn open_skill_browse(
-        &mut self,
-        scope: Option<ProjectId>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        clear(&self.catalog_inputs.skill_search, window, cx);
-        self.workbench.settings.catalog.error = None;
+    /// Open the "Add skill" drill-in page for a layer: its three ways in.
+    pub fn open_skill_browse(&mut self, scope: Option<ProjectId>, cx: &mut Context<Self>) {
+        self.catalog_asks(skills_section(scope));
         self.workbench.settings.catalog.browse = Some(SkillBrowse::new(scope));
+        self.detail_begin(Vec::new());
+        cx.notify();
+    }
+
+    /// The third way in: the repository browser, listing what the sources offer.
+    pub fn browse_skill_repositories(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(browse) = self.workbench.settings.catalog.browse.as_mut() else {
+            return;
+        };
+        browse.listing = true;
+        clear(&self.catalog_inputs.skill_search, window, cx);
+        let search = self.catalog_inputs.skill_search.read(cx).focus_handle(cx);
+        window.focus(&search, cx);
         // The sources are the application's, whichever layer an install lands in.
         self.ask_catalog(None);
         self.search_skills(cx);
+    }
+
+    /// Back on the "Add skill" page: from the repository browser to the three ways in, else to
+    /// the list.
+    pub fn back_skill_browse(&mut self, cx: &mut Context<Self>) {
+        let catalog = &mut self.workbench.settings.catalog;
+        match catalog.browse.as_mut() {
+            Some(browse) if browse.listing => browse.listing = false,
+            _ => catalog.browse = None,
+        }
+        cx.notify();
     }
 
     pub fn close_skill_browse(&mut self, cx: &mut Context<Self>) {
@@ -344,7 +395,7 @@ impl AppState {
         };
         browse.installing = Some(SkillBrowse::key(&result));
         let scope = browse.scope;
-        self.workbench.settings.catalog.error = None;
+        self.catalog_asks(skills_section(scope));
         self.bus.send(Message::AddSkill {
             scope,
             from: SkillAdd::Remote {
@@ -362,9 +413,19 @@ impl AppState {
         clear(&self.catalog_inputs.source_url, window, cx);
         clear(&self.catalog_inputs.source_subpath, window, cx);
         self.workbench.settings.catalog.add_source = true;
+        self.detail_begin(vec![String::new(), String::new()]);
         let url = self.catalog_inputs.source_url.read(cx).focus_handle(cx);
         window.focus(&url, cx);
         cx.notify();
+    }
+
+    /// What the "Add source" page's two boxes hold, for the unsaved-changes check.
+    pub fn add_source_values(&self, cx: &App) -> Vec<String> {
+        let inputs = &self.catalog_inputs;
+        vec![
+            inputs.source_url.read(cx).value().to_string(),
+            inputs.source_subpath.read(cx).value().to_string(),
+        ]
     }
 
     pub fn close_add_source(&mut self, cx: &mut Context<Self>) {
@@ -412,7 +473,7 @@ impl AppState {
             },
         });
         self.workbench.settings.catalog.add_source = false;
-        self.workbench.settings.catalog.error = None;
+        self.catalog_asks(skills_section(None));
         self.bus.send(Message::SaveSkillSources { sources });
         cx.notify();
     }
@@ -420,7 +481,7 @@ impl AppState {
     pub fn remove_skill_source(&mut self, id: String, cx: &mut Context<Self>) {
         let mut sources = self.workbench.settings.catalog.global.sources.clone();
         sources.retain(|it| it.id != id);
-        self.workbench.settings.catalog.error = None;
+        self.catalog_asks(skills_section(None));
         self.bus.send(Message::SaveSkillSources { sources });
         cx.notify();
     }
@@ -444,10 +505,43 @@ impl AppState {
             }
             None => McpFields::default(),
         };
+        self.detail_begin(form_values(form.kind(), &fields));
         form.fill = Some(fields);
         set_area(&self.catalog_inputs.mcp_paste, "", window, cx);
-        self.workbench.settings.catalog.error = None;
+        self.catalog_asks(mcp_section(scope));
         self.workbench.settings.catalog.form = Some(form);
+        cx.notify();
+    }
+
+    /// What the MCP form holds, for the unsaved-changes check: a fill not yet written to the
+    /// boxes counts as what they hold.
+    pub fn mcp_form_values(&self, cx: &App) -> Vec<String> {
+        let Some(form) = self.workbench.settings.catalog.form.as_ref() else {
+            return Vec::new();
+        };
+        let fields = form
+            .fill
+            .clone()
+            .unwrap_or_else(|| self.mcp_form_fields(cx));
+        form_values(form.kind(), &fields)
+    }
+
+    /// Escape while a catalog drill-in page is up: the page's own Back, so a changed form asks
+    /// first. With no page drawn this frame, close the top one.
+    pub fn catalog_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.run_detail_back(window, cx) {
+            return;
+        }
+        let catalog = &mut self.workbench.settings.catalog;
+        if catalog.registry.is_some() {
+            catalog.registry = None;
+        } else if catalog.add_source {
+            catalog.add_source = false;
+        } else if catalog.form.is_some() {
+            catalog.form = None;
+        } else {
+            catalog.browse = None;
+        }
         cx.notify();
     }
 
@@ -489,8 +583,13 @@ impl AppState {
     /// What the form's boxes say, as a record of the kind the pills say.
     pub fn mcp_form_record(&self, cx: &App) -> Option<CatalogMcp> {
         let form = self.workbench.settings.catalog.form.as_ref()?;
+        Some(compose_mcp(form.kind(), &self.mcp_form_fields(cx)))
+    }
+
+    /// What the form's boxes say, as typed.
+    fn mcp_form_fields(&self, cx: &App) -> McpFields {
         let inputs = &self.catalog_inputs;
-        let fields = McpFields {
+        McpFields {
             id: inputs.mcp_id.read(cx).value().to_string(),
             command: inputs.mcp_command.read(cx).value().to_string(),
             args: inputs.mcp_args.read(cx).value().to_string(),
@@ -498,8 +597,7 @@ impl AppState {
             url: inputs.mcp_url.read(cx).value().to_string(),
             headers: inputs.mcp_headers.read(cx).value().to_string(),
             description: inputs.mcp_description.read(cx).value().to_string(),
-        };
-        Some(compose_mcp(form.kind(), &fields))
+        }
     }
 
     pub fn save_mcp_form(&mut self, cx: &mut Context<Self>) {
@@ -526,7 +624,7 @@ impl AppState {
         id: String,
         cx: &mut Context<Self>,
     ) {
-        self.workbench.settings.catalog.error = None;
+        self.catalog_asks(mcp_section(scope));
         self.bus.send(Message::RemoveCatalogMcp { scope, id });
         cx.notify();
     }

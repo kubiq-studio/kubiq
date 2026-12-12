@@ -32,7 +32,7 @@ use crate::theme::{self, Family, Role};
 use crate::ui::empty;
 use crate::ui::kit::{
     ContextItem, KubiqIcon, badge, check_box, context_menu, elided_with, file_row, filter_bar,
-    icon_button_tip, modal, panel, panel_header, primary_button, twisty,
+    icon_button_if, modal, panel, panel_header, primary_button, twisty,
 };
 
 /// The key context the panel is answered in, and the one the component library gives the field
@@ -102,14 +102,17 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             .flex()
             .items_center()
             .gap_1()
-            .child(icon_button_tip(
+            .child(icon_button_if(
                 "db-add",
                 IconName::Plus,
                 "Add connection",
                 true,
-                cx.listener(|this, _, window, cx| this.open_db_conn_form(None, window, cx)),
+                cx.listener(|this, _, window, cx| {
+                    this.open_db_settings(cx);
+                    this.open_db_conn_form(None, window, cx)
+                }),
             ))
-            .child(icon_button_tip(
+            .child(icon_button_if(
                 "db-settings",
                 IconName::Settings,
                 "Database settings",
@@ -414,7 +417,7 @@ fn line(
             );
         }
         if matches!(state, DbConnState::Failed(_)) {
-            line = line.child(icon_button_tip(
+            line = line.child(icon_button_if(
                 ("db-retry", ix),
                 IconName::RotateCw,
                 "Retry",

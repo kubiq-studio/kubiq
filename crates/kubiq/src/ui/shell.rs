@@ -23,7 +23,7 @@ use crate::theme;
 use crate::ui::ident::Identified as _;
 use crate::ui::sink::project as project_settings;
 use crate::ui::{
-    catalog, git, handler, kit, new_agent, new_mission, rail, remote_connect, remote_hosts, ribbon,
+    git, handler, kit, new_agent, new_mission, rail, remote_connect, remote_hosts, ribbon,
     settings, status_bar, titlebar,
 };
 use kubiq_proto::git::GitResetMode;
@@ -57,24 +57,32 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         .on_action(cx.listener(AppState::open_outline))
         .on_action(cx.listener(AppState::open_references))
         .on_action(cx.listener(AppState::go_to_symbol))
-        .on_action(cx.listener(|this, _: &crate::ui::code_nav::ReferencesNext, _, cx| {
-            this.step_references(true, cx)
-        }))
-        .on_action(cx.listener(|this, _: &crate::ui::code_nav::ReferencesPrev, _, cx| {
-            this.step_references(false, cx)
-        }))
+        .on_action(
+            cx.listener(|this, _: &crate::ui::code_nav::ReferencesNext, _, cx| {
+                this.step_references(true, cx)
+            }),
+        )
+        .on_action(
+            cx.listener(|this, _: &crate::ui::code_nav::ReferencesPrev, _, cx| {
+                this.step_references(false, cx)
+            }),
+        )
         .on_action(cx.listener(|this, _: &OpenHelp, window, cx| this.reveal_help(window, cx)))
         .on_action(cx.listener(|this, _: &PointAtSomething, _, cx| this.open_help_target(cx)))
         .on_action(cx.listener(AppState::back))
         .on_action(cx.listener(AppState::forward))
         .on_action(cx.listener(AppState::toggle_bookmark))
         .on_action(cx.listener(AppState::open_navigator))
-        .on_action(cx.listener(|this, _: &crate::ui::project_menu::OpenProjectPicker, window, cx| {
-            this.open_project_picker(window, cx)
-        }))
-        .on_action(cx.listener(|this, _: &crate::ui::project_menu::OpenAllProjects, window, cx| {
-            this.open_all_projects(window, cx)
-        }))
+        .on_action(cx.listener(
+            |this, _: &crate::ui::project_menu::OpenProjectPicker, window, cx| {
+                this.open_project_picker(window, cx)
+            },
+        ))
+        .on_action(cx.listener(
+            |this, _: &crate::ui::project_menu::OpenAllProjects, window, cx| {
+                this.open_all_projects(window, cx)
+            },
+        ))
         // Task sync. Both no-op on an unbound project, so neither chord is taken from anything
         // else on a board that is nobody's mirror.
         .on_action(
@@ -204,22 +212,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 .as_ref()
                 .map(|_| project_settings::overlay(app, window, cx)),
         )
-        // The knowledge base's "Add source" question, over the project settings page that raised
-        // it — painted here rather than from that page for the reason the login modal is painted
-        // over settings: a modal drawn inside the page it overlays is a modal the page can clip.
-        .children(
-            app.workbench
-                .kb_source
-                .as_ref()
-                .map(|_| crate::ui::kb::source_form::render(app, window, cx)),
-        )
-        // The database family's two modals, in `Layer`'s order: the connection form (raised from
-        // the Databases section or the explorer's +), and over it the password a connection asked
-        // for.
-        .children(
-            app.db_form_open(cx)
-                .then(|| crate::ui::db::settings::conn_form::render(app, window, cx)),
-        )
+        // The password a database connection asked for, over the settings page.
         .children(
             app.db(cx)
                 .is_some_and(|db| db.password_prompt.is_some())
@@ -228,7 +221,11 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         // The password a protected wiki asks for, in `Layer`'s order after the database's.
         .children(
             app.kb(cx)
-                .is_some_and(|kb| kb.password.is_some())
+                .is_some_and(|kb| {
+                    kb.password
+                        .as_ref()
+                        .is_some_and(|dialog| app.kb_password_is_modal(dialog))
+                })
                 .then(|| crate::ui::kb::password::render(app, window, cx)),
         )
         // Application settings is a page with a nav, not the kit's one-question modal, so it is
@@ -238,16 +235,6 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 .settings
                 .open
                 .then(|| settings::overlay(app, window, cx)),
-        )
-        // The login modal, over the settings page that raised it — painted after it so it is on
-        // top, and painted here rather than from that page because a login outlives it: closing
-        // settings mid-flow must not take the harness's own sign-in with it.
-        .children(
-            app.workbench
-                .settings
-                .login
-                .as_ref()
-                .map(|_| settings::login(app, window, cx)),
         )
         // The New agent modal, over the settings page and the forms it raises: it is opened from
         // the workbench rather than from settings, and a start question left under an open page
@@ -266,170 +253,15 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 .as_ref()
                 .map(|_| new_mission::render(app, window, cx)),
         )
-        // The definition form, painted beside the login modal: both are raised from the harnesses
-        // section, and only one is ever up.
+        // The extra-folders dialog of the agent definition editor (a drill-in page in either
+        // settings dialog), painted over the dialog that holds the page.
         .children(
             app.workbench
                 .settings
                 .definition_form
-                .as_ref()
-                .map(|_| settings::definition_form(app, window, cx)),
-        )
-        // The catalog's four modals, raised from the Skills and MCP servers pages — in the rung
-        // order `Layer` declares, so the registry search sits over the form that may have raised
-        // it.
-        .children(
-            app.workbench
-                .settings
-                .catalog
-                .browse
-                .as_ref()
-                .map(|_| catalog::skill_browse(app, window, cx)),
-        )
-        .children(
-            app.workbench
-                .settings
-                .catalog
-                .add_source
-                .then(|| catalog::add_source(app, window, cx)),
-        )
-        .children(
-            app.workbench
-                .settings
-                .catalog
-                .form
-                .as_ref()
-                .map(|_| catalog::mcp_form(app, window, cx)),
-        )
-        .children(
-            app.workbench
-                .settings
-                .catalog
-                .registry
-                .as_ref()
-                .map(|_| catalog::mcp_registry(app, window, cx)),
-        )
-        // The policy manager's modals, in `Layer` order: the editor over the page, the clone
-        // prompt over the editor, then the import and removal questions.
-        .children(
-            app.workbench
-                .policy
-                .editor
-                .as_ref()
-                .map(|_| crate::ui::policy::editor_modal(app, window, cx)),
-        )
-        .children(
-            app.workbench
-                .policy
-                .clone_as
-                .as_ref()
-                .map(|_| crate::ui::policy::clone_prompt(app, window, cx)),
-        )
-        .children(
-            app.workbench
-                .policy
-                .import
-                .as_ref()
-                .map(|_| crate::ui::policy::import_modal(app, window, cx)),
-        )
-        .children(
-            app.workbench
-                .policy
-                .confirm_delete
-                .as_ref()
-                .map(|_| crate::ui::policy::delete_confirm(app, window, cx)),
-        )
-        // The accounts section's rename, delete or sign-out question — painted after the login
-        // modal for the same reason that one is painted after the settings page: each can be up
-        // over what raised it and has to be on top.
-        .children(
-            app.workbench
-                .settings
-                .dialog
-                .as_ref()
-                .map(|_| settings::account_dialog(app, window, cx)),
-        )
-        // The connect flow, painted here rather than from the connectors section for the reason
-        // the login modal is: a flow outlives the page that started it, and closing settings
-        // mid-flow must not abandon a browser sign-in already under way.
-        .children(
-            app.workbench
-                .settings
-                .connect
-                .as_ref()
-                .map(|_| settings::connect(app, window, cx)),
-        )
-        // The application-registration form, painted beside the connect modal rather than over it:
-        // the two share their fields, so only one is ever up.
-        .children(
-            app.workbench
-                .settings
-                .app_form
-                .as_ref()
-                .map(|_| settings::app_form(app, window, cx)),
-        )
-        // The connectors section's rename, disconnect or forget question — over the connect
-        // modal, since either can be up over what raised it.
-        .children(
-            app.workbench
-                .settings
-                .connector
-                .as_ref()
-                .map(|_| settings::connector_dialog(app, window, cx)),
-        )
-        // The certificate question, last of the three: it interrupts a running flow, so it has
-        // to sit on top of the modal that flow is drawn in.
-        .children(
-            app.workbench
-                .settings
-                .cert
-                .as_ref()
-                .map(|_| settings::certificate(app, window, cx)),
-        )
-        // The API-provider form, raised from the assistance section — painted here for the reason
-        // every settings modal above it is: where a dialog is asked for is not where it is drawn.
-        .children(
-            app.workbench
-                .settings
-                .ai_form
-                .as_ref()
-                .map(|_| settings::ai_form(app, window, cx)),
-        )
-        // The provider test, beside the form rather than over it: both are raised from a provider
-        // row, and only one is ever up.
-        .children(
-            app.workbench
-                .settings
-                .ai_test
-                .as_ref()
-                .map(|_| settings::ai_test(app, window, cx)),
-        )
-        // The removal question, last of the three: it is raised from the same row and has to sit
-        // on top of whatever raised it.
-        .children(
-            app.workbench
-                .settings
-                .ai_remove
-                .as_ref()
-                .map(|_| settings::ai_remove(app, window, cx)),
-        )
-        // The SSH-profile form is a drill-in page of the Remote section (`settings::ssh_detail`),
-        // not a modal. Its removal question, raised from the list row, still is.
-        .children(
-            app.workbench
-                .settings
-                .ssh_remove
-                .as_ref()
-                .map(|_| settings::ssh_remove(app, window, cx)),
-        )
-        // The Stop-drone question, raised from the Drones section — over whatever raised it, on
-        // the same terms as the SSH-profile removal above it.
-        .children(
-            app.workbench
-                .settings
-                .drone_stop
-                .as_ref()
-                .map(|_| settings::drone_stop(app, window, cx)),
+                .clone()
+                .filter(|form| form.folders_open)
+                .map(|form| new_agent::folders_modal(app, &form, window, cx)),
         )
         // The clone modal, over the picker that raised it and over the settings page, since the
         // omni search can raise it from anywhere.
@@ -580,15 +412,8 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 .as_ref()
                 .map(|_| crate::ui::browser::auth_prompt(app, window, cx)),
         )
-        // The theme editor, then the name prompt over it. At the window root for the reason the
-        // size prompt is: the Appearance section raises the editor, the editor and the Themes row
-        // both raise the prompt, and neither is where either is drawn.
-        .children(
-            app.workbench
-                .theme_editor
-                .as_ref()
-                .map(|_| crate::ui::themes::editor(app, window, cx)),
-        )
+        // The theme name prompt, raised by the Appearance section's New theme… and the editor's
+        // Rename. At the window root for the reason the size prompt is.
         .children(
             app.workbench
                 .theme_prompt
@@ -720,6 +545,11 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         // The bell's list, painted last of the overlays: it is reached from the titlebar, which
         // is above every screen, so it has to be above every dialog a screen raised.
         .child(crate::ui::notifications::render(app, window, cx))
+        // Toasts: fire-and-forget results, above every dialog and taking no mouse.
+        .children(crate::ui::kit::overlay::toast_layer(
+            &app.workbench.toasts.queue,
+            window,
+        ))
         // The onboarding wizard: its dialog, or — on a step that points at a place — the outline
         // and the callout beside it. After every dialog, because it is raised over whatever the
         // window was showing; under in-place help, which can point at the wizard's own controls.
@@ -937,7 +767,6 @@ fn overlaid(app: &AppState, cx: &App) -> bool {
         || workbench.size_prompt.is_some()
         || app.browser_width_prompt.is_some()
         || app.browser_auth_prompt.is_some()
-        || workbench.theme_editor.is_some()
         || workbench.theme_prompt.is_some()
         || workbench.confirm_close_pane.is_some()
         || workbench.origin_confirm.is_some()

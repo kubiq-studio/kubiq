@@ -525,8 +525,6 @@ pub struct DbTreeState {
     /// The tree as a focus of its own, separate from the filter above it. Made in `render`, where
     /// there is a `Context`.
     pub focus: Option<FocusHandle>,
-    /// The connection the Databases settings section is asking to remove, until it is answered.
-    pub removing: Option<DbConnId>,
     /// The Test each settings row last sent, looked up in `DbState::probes`.
     pub tests: HashMap<DbConnId, DbProbeId>,
     /// The password prompt's field, made when the prompt first needs one.

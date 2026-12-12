@@ -295,7 +295,10 @@ fn saving_the_mcp_form_writes_the_record_and_waits_for_the_layer(cx: &mut TestAp
     );
     fixture.state.read_with(cx, |state, _| {
         let catalog = &state.workbench.settings.catalog;
-        assert_eq!(catalog.error.as_deref(), Some("no"));
+        // Filed under the section of the page that asked: the form's own layer.
+        let section =
+            kubiq::state::catalog::mcp_section(catalog.form.as_ref().and_then(|form| form.scope));
+        assert_eq!(state.workbench.settings.error(section), Some("no"));
         assert_eq!(
             catalog.form.as_ref().and_then(|it| it.error.as_deref()),
             Some("no")
@@ -422,7 +425,14 @@ fn a_sign_in_ends_only_on_its_own_grant_or_its_own_failure(cx: &mut TestAppConte
     });
     let flow = fixture
         .state
-        .read_with(cx, |state, _| state.workbench.settings.mcp_signin.as_ref().map(|it| it.flow))
+        .read_with(cx, |state, _| {
+            state
+                .workbench
+                .settings
+                .mcp_signin
+                .as_ref()
+                .map(|it| it.flow)
+        })
         .expect("the panel is up");
 
     fixture.state.update(cx, |state, cx| {
@@ -441,7 +451,12 @@ fn a_sign_in_ends_only_on_its_own_grant_or_its_own_failure(cx: &mut TestAppConte
         assert_eq!(settings.mcp_auth.len(), 2, "keyed by layer and id");
 
         state.apply_mcp_sign_in_failed(flow, "refused".to_string(), cx);
-        let signin = state.workbench.settings.mcp_signin.as_ref().expect("still up");
+        let signin = state
+            .workbench
+            .settings
+            .mcp_signin
+            .as_ref()
+            .expect("still up");
         assert_eq!(signin.error.as_deref(), Some("refused"));
 
         // The grant of the panel's own server and layer ends it, a failed flow included.

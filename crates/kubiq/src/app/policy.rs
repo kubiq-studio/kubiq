@@ -22,22 +22,39 @@ impl AppState {
     }
 
     pub fn dismiss_policy_error(&mut self, cx: &mut Context<Self>) {
-        self.workbench.policy.error = None;
+        self.set_policy_notice(None);
         cx.notify();
+    }
+
+    /// The host's last refusal, shown as the Policies section's banner.
+    fn set_policy_notice(&mut self, text: Option<String>) {
+        let section = SettingsSection(crate::ext::ids::POLICIES);
+        let errors = &mut self.workbench.settings.errors;
+        match text {
+            Some(text) => {
+                errors.insert(section, crate::state::settings::Notice::error(text));
+            }
+            None => {
+                errors.remove(&section);
+            }
+        }
     }
 
     // ── The editor ──────────────────────────────────────────────────
 
     /// Raise the editor on an empty local policy.
     pub fn open_policy_editor_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.workbench.policy.error = None;
-        self.workbench.policy.editor = Some(PolicyEditor::blank(window, cx));
+        self.set_policy_notice(None);
+        let editor = PolicyEditor::blank(window, cx);
+        let values = editor.values(cx);
+        self.detail_begin(values);
+        self.workbench.policy.editor = Some(editor);
         cx.notify();
     }
 
     /// Ask the host for a policy; the editor opens when `PolicyBody` arrives.
     pub fn open_policy_editor(&mut self, name: String, cx: &mut Context<Self>) {
-        self.workbench.policy.error = None;
+        self.set_policy_notice(None);
         self.bus.send(Message::ReadPolicy { name });
         cx.notify();
     }
@@ -45,17 +62,24 @@ impl AppState {
     pub fn close_policy_editor(&mut self, cx: &mut Context<Self>) {
         self.workbench.policy.editor = None;
         self.workbench.policy.fill = None;
-        self.workbench.policy.error = None;
+        self.set_policy_notice(None);
         cx.notify();
     }
 
     /// Build the editor over a `PolicyBody` the wire left waiting. Run once a frame, where there
     /// is a window to make the boxes with.
     pub(super) fn sync_policy_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workbench.policy.list_filter.is_none() {
+            self.workbench.policy.list_filter =
+                Some(cx.new(|cx| InputState::new(window, cx).placeholder("Filter policies")));
+        }
         let Some(fill) = self.workbench.policy.fill.take() else {
             return;
         };
-        self.workbench.policy.editor = Some(PolicyEditor::from_body(&fill, window, cx));
+        let editor = PolicyEditor::from_body(&fill, window, cx);
+        let values = editor.values(cx);
+        self.detail_begin(values);
+        self.workbench.policy.editor = Some(editor);
         cx.notify();
     }
 
@@ -78,8 +102,7 @@ impl AppState {
                 .iter()
                 .any(|p| p.name == name)
         {
-            self.workbench.policy.error =
-                Some(format!("A policy named \"{name}\" already exists."));
+            self.set_policy_notice(Some(format!("A policy named \"{name}\" already exists.")));
             cx.notify();
             return;
         }
@@ -92,7 +115,7 @@ impl AppState {
         if let Some(editor) = self.workbench.policy.editor.as_mut() {
             editor.saving = true;
         }
-        self.workbench.policy.error = None;
+        self.set_policy_notice(None);
         self.bus.send(message);
         cx.notify();
     }
@@ -140,14 +163,21 @@ impl AppState {
         self.with_editor(cx, |editor| editor.remove_path(rule, index));
     }
 
-    pub fn policy_cycle_path(
+    pub fn policy_set_path_choice(
         &mut self,
         rule: Option<usize>,
         index: usize,
         matching: bool,
+        choice: usize,
         cx: &mut Context<Self>,
     ) {
-        self.with_editor(cx, |editor| editor.cycle_path(rule, index, matching));
+        self.with_editor(cx, |editor| {
+            editor.set_path_choice(rule, index, matching, choice)
+        });
+    }
+
+    pub fn toggle_policy_requires_menu(&mut self, cx: &mut Context<Self>) {
+        self.with_editor(cx, |editor| editor.requires_open = !editor.requires_open);
     }
 
     pub fn policy_add_env(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -175,24 +205,21 @@ impl AppState {
     // ── The list's own verbs ────────────────────────────────────────
 
     pub fn set_policy_default(&mut self, name: String, default: bool, cx: &mut Context<Self>) {
-        self.workbench.policy.error = None;
+        self.set_policy_notice(None);
         self.bus.send(Message::SetPolicyDefault { name, default });
         cx.notify();
     }
 
-    pub fn ask_delete_policy(&mut self, name: String, cx: &mut Context<Self>) {
-        self.workbench.policy.confirm_delete = Some(name);
-        cx.notify();
-    }
-
-    pub fn cancel_delete_policy(&mut self, cx: &mut Context<Self>) {
-        self.workbench.policy.confirm_delete = None;
-        cx.notify();
-    }
-
-    pub fn confirm_delete_policy(&mut self, cx: &mut Context<Self>) {
-        if let Some(name) = self.workbench.policy.confirm_delete.take() {
-            self.workbench.policy.error = None;
+    /// The editor's Delete, once confirmed: remove the local policy it is open on.
+    pub fn delete_policy_editor(&mut self, cx: &mut Context<Self>) {
+        let name = self
+            .workbench
+            .policy
+            .editor
+            .take()
+            .and_then(|editor| editor.replaces);
+        self.set_policy_notice(None);
+        if let Some(name) = name {
             self.bus.send(Message::DeletePolicy { name });
         }
         cx.notify();
@@ -220,7 +247,7 @@ impl AppState {
             state.set_value(&suggestion, window, cx);
             state.focus(window, cx);
         });
-        self.workbench.policy.error = None;
+        self.set_policy_notice(None);
         self.workbench.policy.clone_as = Some(PolicyCloneAs { source, name });
         cx.notify();
     }
@@ -251,14 +278,14 @@ impl AppState {
     pub fn open_policy_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let import = PolicyImport::new(window, cx);
         import.url.update(cx, |state, cx| state.focus(window, cx));
-        self.workbench.policy.error = None;
+        self.set_policy_notice(None);
         self.workbench.policy.import = Some(import);
         cx.notify();
     }
 
     pub fn close_policy_import(&mut self, cx: &mut Context<Self>) {
         self.workbench.policy.import = None;
-        self.workbench.policy.error = None;
+        self.set_policy_notice(None);
         cx.notify();
     }
 
@@ -274,7 +301,7 @@ impl AppState {
             .filter(|git_ref| !git_ref.is_empty());
         import.busy = true;
         import.result = None;
-        self.workbench.policy.error = None;
+        self.set_policy_notice(None);
         self.bus.send(Message::ImportPolicies { url, git_ref });
         cx.notify();
     }
@@ -318,7 +345,7 @@ impl AppState {
         if let Some(import) = state.import.as_mut() {
             import.busy = false;
         }
-        state.error = Some(error);
+        self.set_policy_notice(Some(error));
         cx.notify();
     }
 

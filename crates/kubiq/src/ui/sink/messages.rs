@@ -263,6 +263,7 @@ fn actions(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         .child(icon_button(
             "sink-tape-follow",
             IconName::ArrowDown,
+            "Follow the tape",
             state.follow,
             cx.listener(|this, _, _, cx| this.toggle_sink_message_follow(cx)),
         ))

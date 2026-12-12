@@ -1094,12 +1094,11 @@ impl AppState {
                     {
                         open.git_view.diff = Some(diff.clone());
                     }
-                    if diff.ignore_eol {
-                        if let Some(file) =
+                    if diff.ignore_eol
+                        && let Some(file) =
                             open.editor.open.iter_mut().find(|file| file.key() == key)
-                        {
-                            file.attach_diff(diff);
-                        }
+                    {
+                        file.attach_diff(diff);
                     }
                 }
                 cx.notify();
@@ -1867,7 +1866,7 @@ impl AppState {
     /// Answers with the message when it belongs to another family.
     fn receive_work(
         &mut self,
-        host: HostRef,
+        _host: HostRef,
         message: Message,
         cx: &mut Context<Self>,
     ) -> Option<Message> {
@@ -2428,7 +2427,7 @@ impl AppState {
             // bare message.
             Message::OnBoard { board, message } => {
                 if board.is_default() {
-                    return self.receive_work(host, *message, cx);
+                    return self.receive_work(_host, *message, cx);
                 }
                 match *message {
                     Message::WorkList {
@@ -3165,6 +3164,11 @@ impl AppState {
                     .new_agent_form()
                     .and_then(|form| form.thinking.clone())
                     .filter(|it| !it.is_empty());
+                // The preselection below is not the user's change: an untouched definition
+                // editor takes it as its new baseline, so Back does not ask to discard it.
+                let editor_clean = self.workbench.new_agent.is_none()
+                    && self.workbench.settings.definition_form.is_some()
+                    && self.definition_form_values(cx) == self.workbench.settings.detail.snapshot;
                 if let Some(form) = self.new_agent_form_mut()
                     && form.agent_type == agent_type
                     && form.account == account
@@ -3190,6 +3194,10 @@ impl AppState {
                     form.probing = false;
                     form.model = model;
                     form.thinking = thinking;
+                }
+                if editor_clean {
+                    let values = self.definition_form_values(cx);
+                    self.detail_begin(values);
                 }
                 cx.notify();
             }
@@ -3439,7 +3447,17 @@ impl AppState {
                 cx.notify();
             }
             Message::AccountError { error } => {
-                self.workbench.settings.error = Some(error);
+                // Identities are shown on the harness and both definition pages.
+                for section in [
+                    SettingsSection(ext_ids::HARNESSES),
+                    SettingsSection(ext_ids::AGENT_DEFINITIONS),
+                    SettingsSection(ext_ids::PROJECT_AGENT_DEFINITIONS),
+                ] {
+                    self.workbench.settings.errors.insert(
+                        section,
+                        crate::state::settings::Notice::error(error.clone()),
+                    );
+                }
                 // A host that refuses the harness family (a drone) refuses a registry check or
                 // install with this, so neither may be left reading as in flight.
                 self.workbench.settings.acp_registry.checking = false;
@@ -3591,7 +3609,10 @@ impl AppState {
                 cx.notify();
             }
             Message::ConnectorError { error } => {
-                self.workbench.settings.error = Some(error);
+                self.workbench.settings.errors.insert(
+                    SettingsSection(ext_ids::CONNECTORS),
+                    crate::state::settings::Notice::error(error),
+                );
                 cx.notify();
             }
 
@@ -3821,7 +3842,23 @@ impl AppState {
             // failing, so there is no list to put back and no dialog to reopen.
             Message::AiProviderError { provider_id, error } => {
                 tracing::warn!("provider {provider_id:?} refused: {error}");
-                self.workbench.settings.error = Some(error);
+                // Name the provider: the line is under the section bar, not under a row.
+                let name = self
+                    .workbench
+                    .settings
+                    .ai_providers
+                    .iter()
+                    .find(|info| Some(info.provider.id) == provider_id)
+                    .map(|info| info.provider.name.clone());
+                let text = crate::ui::kit::plain_error(&error);
+                let text = match name {
+                    Some(name) => format!("{name}: {text}"),
+                    None => text,
+                };
+                self.workbench.settings.errors.insert(
+                    SettingsSection(ext_ids::ASSIST),
+                    crate::state::settings::Notice::error(text),
+                );
                 cx.notify();
             }
 

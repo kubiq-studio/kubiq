@@ -67,6 +67,7 @@ pub fn render(
                 .child(icon_button(
                     "board-detail-close",
                     IconName::Close,
+                    "Close",
                     false,
                     cx.listener(|this, _, _, cx| this.close_task_detail(cx)),
                 )),
@@ -121,17 +122,14 @@ fn empty_fields_toggle(app: &AppState, cx: &mut Context<AppState>) -> impl IntoE
         } else {
             IconName::EyeOff
         },
-        showing,
-        cx.listener(|this, _, _, cx| this.toggle_task_empty_fields(cx)),
-    )
-    .tooltip(move |window, cx| {
-        gpui_component::tooltip::Tooltip::new(if showing {
+        if showing {
             "Hide empty fields"
         } else {
             "Show empty fields"
-        })
-        .build(window, cx)
-    })
+        },
+        showing,
+        cx.listener(|this, _, _, cx| this.toggle_task_empty_fields(cx)),
+    )
 }
 
 fn body(

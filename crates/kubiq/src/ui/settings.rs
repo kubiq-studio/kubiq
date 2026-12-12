@@ -6,12 +6,12 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, ClipboardItem, Context, ElementId, Focusable, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, anchored,
-    deferred, div, point, px,
+    AnyElement, ClipboardItem, Context, ElementId, Focusable, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred,
+    div, point, px,
 };
 use gpui_component::input::Input;
-use gpui_component::{Icon, IconName, Sizable as _};
+use gpui_component::{Icon, IconName};
 use kubiq_proto::assist::{AiProviderInfo, AiProviderKind, AssistProvider, ModelRole};
 use kubiq_proto::connectors::{
     AuthKind, CertReason, Connection, InstanceNeed, OAUTH_REDIRECT, OauthApp, ProviderId,
@@ -19,8 +19,7 @@ use kubiq_proto::connectors::{
 };
 use kubiq_proto::ids::{PaneId, ProjectId};
 use kubiq_proto::messages::{
-    AccountInfo, AcpRegistryStatus, AgentDefinition, CliShortcutAction, LoginStatus,
-    ShellIntegrationAction,
+    AccountInfo, AcpRegistryStatus, CliShortcutAction, LoginStatus, ShellIntegrationAction,
 };
 use kubiq_proto::projects::IndexLevel;
 use kubiq_proto::settings::{AgentHome, RemoteCarrier, SshAuth, SshProfile};
@@ -33,19 +32,25 @@ use crate::ext::settings::{
 use crate::ext::{Registry, SlotId, ids};
 use crate::state::Layer;
 use crate::state::settings::{
-    AccountDialog, AiProviderForm, AssistInfo, CliShortcut, ConnectApp, ConnectStep,
-    ConnectorDialog, LoginStep, MarkdownOpen, SettingsSection, SshMethod, TabClose, ToolEditScope,
-    connect_error_note, describe_status, drone_uptime, drone_version_skew, magnitude,
+    AiProviderForm, AssistInfo, CliShortcut, ConnectApp, ConnectStep, LoginStep, MarkdownOpen,
+    SettingsSection, SshMethod, TabClose, ToolEditScope, connect_error_note, describe_status,
+    drone_uptime, drone_version_skew, magnitude,
 };
+use crate::state::settings::{ConnectorTab, FIELD_AGENT_HOME, FIELD_GRANT_PATH, HarnessTab};
 use crate::theme;
 use crate::theme::{Family, Role};
 use crate::ui::kit::{
-    KubiqIcon, RowAction, Tab, badge, card, check_box, check_label, choice_pill, column,
-    confirm_modal, delete_control, detail_footer, detail_page, elided, field, form_group,
-    ghost_button, heading, icon_button, icon_button_tip, inline_confirm, label_block, list_header,
-    list_row, menu::Picker, meter, modal, modal_note, modal_sized, mono, nav_item, primary_button,
-    prompt_modal, quota_ring as kit_quota_ring, removable_tag, row_action, section_label,
-    setting_row, settings_split, slab, state_chip, status_dot, tab_strip, toggle_pill,
+    DialogSpec, KubiqIcon, NavGroup, RowAction, Tab, check_box, check_label, choice_pill, column,
+    delete_control, detail_banners, detail_footer, detail_page, elided, field, form_group,
+    ghost_button, heading, hint_row, icon_button, inline_confirm, label_block, list_header,
+    list_row, menu::Picker, meter, modal_note, mono, nav_item, pill_row, primary_button,
+    quota_ring as kit_quota_ring, removable_tag, row_action, row_delete_confirm, setting_row,
+    settings_search, settings_split, slab, tab_strip, toggle_pill,
+};
+use crate::ui::kit::{
+    ListHeader, Status, Width, banner, check_box_if, choice_group, discard_confirm,
+    ghost_button_if, list_row_with, loading, primary_button_if, record_list, row_verb, section_bar,
+    section_page, setting_row_status, state_chip, status_line, text_field, type_tag,
 };
 use crate::ui::sink::project::Form;
 use crate::ui::size;
@@ -61,16 +66,16 @@ pub fn help_page() -> Option<&'static str> {
 
 pub fn overlay(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
     // A drill-in page drawn below re-registers its Back for Escape; none drawn leaves none.
-    crate::ui::kit::clear_detail_back();
+    crate::ui::kit::clear_detail_back(window);
     let viewport = window.viewport_size();
     // Every modal this page raises — the login, the forms, the questions over them — is painted
     // over it, and a click inside one is outside this panel's bounds. `AppState::covered` is what
     // keeps a click in the login modal from taking the page out from under it.
-    let panel = dialog(app, window, cx).on_mouse_down_out(cx.listener(|this, _, _, cx| {
+    let panel = dialog(app, window, cx).on_mouse_down_out(cx.listener(|this, _, window, cx| {
         if this.covered(Layer::Settings) {
             return;
         }
-        this.close_settings(cx);
+        this.settings_detail_may_go(window, cx, |this, _, cx| this.close_settings(cx));
     }));
 
     deferred(
@@ -96,115 +101,77 @@ fn dialog(
     window: &Window,
     cx: &mut Context<AppState>,
 ) -> gpui::Stateful<gpui::Div> {
-    let viewport = window.viewport_size();
-
-    div()
-        .id("app-settings-dialog")
-        .w(px(theme::settings_width()))
-        .h(px(theme::settings_height()))
-        .max_w(viewport.width)
-        .max_h(viewport.height)
-        .flex()
-        .flex_col()
-        .bg(theme::surface_raised())
-        .border_l(px(theme::accent_edge()))
-        .border_color(theme::accent())
-        .shadow_lg()
-        .child(header(cx))
-        .child(settings_split(
+    let spec = DialogSpec {
+        id: "app-settings".into(),
+        edge: theme::accent(),
+        mark: None,
+        title: "Settings".into(),
+        subtitle: None,
+        on_close: Box::new(cx.listener(|this, _, window, cx| {
+            this.settings_detail_may_go(window, cx, |this, _, cx| this.close_settings(cx));
+        })),
+    };
+    crate::ui::kit::dialog(spec, window, || {
+        settings_split(
             "app-settings",
-            nav(app, window, cx),
+            Some(settings_search(&app.settings_search, window, cx)),
+            nav(app, cx),
             body(app, window, cx),
-        ))
-}
-
-fn header(cx: &mut Context<AppState>) -> AnyElement {
-    div()
-        .h(px(52.))
-        .px_3()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .child(
-            div()
-                .text_size(theme::font(Family::Chrome, Role::Title))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme::text())
-                .child("Settings"),
+            window,
         )
-        .child(icon_button(
-            "app-settings-close",
-            IconName::Close,
-            false,
-            cx.listener(|this, _, _, cx| this.close_settings(cx)),
-        ))
-        .into_any_element()
+    })
 }
 
-/// The overlay's nav rows. The column they are drawn in — and the scroll that keeps a nav longer
-/// than the panel reachable — is [`settings_split`]'s, shared with the project dialog.
-fn nav(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> Vec<AnyElement> {
+/// The overlay's nav rows, one [`NavGroup`] per registry group under its label. The column they
+/// are drawn in — the pinned search above them, and the scroll that keeps a nav longer than the
+/// panel reachable — is [`settings_split`]'s, shared with the project dialog.
+fn nav(app: &AppState, cx: &mut Context<AppState>) -> Vec<NavGroup> {
     let current = app.workbench.settings.nav;
     let settings = &app.workbench.settings;
-    let mut rows = vec![settings_search(&app.settings_search, window, cx)];
-    let listed: Vec<AnyElement> = crate::ext::settings::app_sections()
-        .iter()
-        .filter(|spec| spec.listed(&settings.ui, &settings.filter))
-        .map(|spec| {
-            let item = SettingsSection(spec.id);
-            nav_item(
-                ElementId::Name(format!("app-settings-nav-{}", spec.label).into()),
-                (spec.icon)(),
-                spec.label,
-                None,
-                item == current,
-                true,
-                cx.listener(move |this, _, window, cx| {
-                    this.set_settings_nav(item, cx);
-                    // The Size section draws the same two sliders the popover does, and their
-                    // state is the window's; arriving at the section is what puts them back on
-                    // the axes. See `AppState::sync_size_sliders`.
-                    this.sync_size_sliders(window, cx);
-                }),
-            )
-        })
-        .collect();
-    if listed.is_empty() {
-        rows.push(no_match());
+    let mut groups = Vec::new();
+    for &group in SettingsContainer::App.groups() {
+        let mut selected = None;
+        let rows: Vec<AnyElement> = crate::ext::settings::app_sections()
+            .iter()
+            .filter(|spec| spec.group == group && spec.listed(&settings.ui, &settings.filter))
+            .enumerate()
+            .map(|(ix, spec)| {
+                let item = SettingsSection(spec.id);
+                if item == current {
+                    selected = Some(ix);
+                }
+                nav_item(
+                    ElementId::Name(format!("app-settings-nav-{}", spec.label).into()),
+                    (spec.icon)(),
+                    spec.label,
+                    item == current,
+                    true,
+                    cx.listener(move |this, _, window, cx| {
+                        this.settings_detail_may_go(window, cx, move |this, window, cx| {
+                            this.set_settings_nav(item, cx);
+                            // The Size section draws the same two sliders the popover does, and
+                            // their state is the window's; arriving at the section is what puts
+                            // them back on the axes. See `AppState::sync_size_sliders`.
+                            this.sync_size_sliders(window, cx);
+                        });
+                    }),
+                )
+                .into_any_element()
+            })
+            .collect();
+        if rows.is_empty() {
+            continue;
+        }
+        let mut nav_group = NavGroup::new(rows).selected(selected);
+        if let Some(label) = SettingsContainer::group_label(group) {
+            nav_group = nav_group.label(label);
+        }
+        groups.push(nav_group);
     }
-    rows.extend(listed);
-    rows
-}
-
-/// The search box at the top of either settings nav: a field over `input`, whose text the nav
-/// filters its sections by (`SettingsSectionSpec::matches`). Shared by the overlay and the
-/// project dialog rather than a kit primitive — it is settings furniture, not a control.
-pub(crate) fn settings_search(
-    input: &gpui::Entity<gpui_component::input::InputState>,
-    window: &Window,
-    cx: &gpui::App,
-) -> AnyElement {
-    let focused = input.read(cx).focus_handle(cx).is_focused(window);
-    field(theme::accent(), focused)
-        .h(px(30.))
-        .flex_none()
-        .gap_2()
-        .mb_1()
-        .child(
-            Icon::new(IconName::Search)
-                .with_size(gpui_component::Size::XSmall)
-                .text_color(theme::text_faint()),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .text_size(theme::font(Family::Chrome, Role::Body))
-                .child(Input::new(input).appearance(false)),
-        )
-        .into_any_element()
+    if groups.is_empty() {
+        groups.push(NavGroup::new(vec![no_match()]));
+    }
+    groups
 }
 
 /// What the nav says when the search box matches no section.
@@ -257,7 +224,7 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
                 "rail modes",
             ],
             || IconName::Palette.into(),
-            |ctx, _, cx| appearance(ctx.app, cx),
+            |ctx, window, cx| appearance(ctx.app, window, cx),
         ),
     );
     add(
@@ -279,7 +246,7 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
                 "reset",
             ],
             || KubiqIcon::SizeInterfaceLarge.into(),
-            |ctx, _, cx| size_section(ctx.app, cx),
+            |ctx, window, cx| size_section(ctx.app, window, cx),
         ),
     );
     add(
@@ -316,7 +283,7 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
                 "mission term",
             ],
             || IconName::File.into(),
-            |ctx, _, cx| editor(ctx.app, cx),
+            |ctx, window, cx| editor(ctx.app, window, cx),
         ),
     );
     add(
@@ -333,7 +300,7 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
                 "ripgrep",
             ],
             || IconName::Search.into(),
-            |ctx, _, cx| search(ctx.app, cx),
+            |ctx, window, cx| search(ctx.app, window, cx),
         ),
     );
 
@@ -361,7 +328,7 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
                     "quota",
                 ],
                 || KubiqIcon::HarnessAny.into(),
-                |ctx, _, cx| harnesses(ctx.app, cx),
+                |ctx, window, cx| harnesses(ctx.app, window, cx),
             )
         },
     );
@@ -374,7 +341,7 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
             // The rail's own Agents mark, so the section that writes a setup and the screen that
             // runs one read as the same thing.
             || KubiqIcon::ModeAgents.into(),
-            |ctx, _, cx| agent_definitions(ctx.app, cx),
+            |ctx, window, cx| agent_definitions(ctx.app, window, cx),
         ),
     );
     add(
@@ -386,7 +353,9 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
                 "Skills",
                 &["catalog", "catalogue", "agent skills"],
                 || IconName::BookOpen.into(),
-                |ctx, _, cx| crate::ui::catalog::skills_page(ctx.app, None, "app-skills", cx),
+                |ctx, window, cx| {
+                    crate::ui::catalog::skills_page(ctx.app, None, "app-skills", window, cx)
+                },
             )
         },
     );
@@ -398,8 +367,10 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
                 ids::MCP_SERVERS,
                 "MCP servers",
                 &["mcp", "tools", "servers", "catalog", "catalogue"],
-                || IconName::Network.into(),
-                |ctx, window, cx| crate::ui::catalog::mcp_page(ctx.app, None, "app-mcp", window, cx),
+                || KubiqIcon::SettingsMcp.into(),
+                |ctx, window, cx| {
+                    crate::ui::catalog::mcp_page(ctx.app, None, "app-mcp", window, cx)
+                },
             )
         },
     );
@@ -416,7 +387,7 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
                 "permissions",
             ],
             || KubiqIcon::Isolation.into(),
-            |ctx, _, cx| isolation(ctx.app, cx),
+            |ctx, window, cx| isolation(ctx.app, window, cx),
         ),
     );
     add(
@@ -437,8 +408,8 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
                     "import",
                     "default",
                 ],
-                || KubiqIcon::Isolation.into(),
-                |ctx, _, cx| crate::ui::policy::section(ctx.app, cx),
+                || KubiqIcon::SettingsPolicies.into(),
+                |ctx, window, cx| crate::ui::policy::section(ctx.app, window, cx),
             )
         },
     );
@@ -459,7 +430,7 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
                     "llm",
                 ],
                 || IconName::Cpu.into(),
-                |ctx, _, cx| assist(ctx.app, cx),
+                |ctx, window, cx| assist(ctx.app, window, cx),
             )
         },
     );
@@ -481,7 +452,7 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
                     "accounts",
                 ],
                 || KubiqIcon::FamilyConnectors.into(),
-                |ctx, _, cx| connectors(ctx.app, cx),
+                |ctx, window, cx| connectors(ctx.app, window, cx),
             )
         },
     );
@@ -531,7 +502,15 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
             ..section(
                 ids::PUBLISHES,
                 "HTTP publish",
-                &["publish", "http", "serve", "static", "web server", "port", "url"],
+                &[
+                    "publish",
+                    "http",
+                    "serve",
+                    "static",
+                    "web server",
+                    "port",
+                    "url",
+                ],
                 || IconName::Globe.into(),
                 |ctx, _, cx| publishes_section(ctx.app, cx),
             )
@@ -547,7 +526,9 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
                 "Tools",
                 &["runners", "commands", "scripts", "run", "system tools"],
                 || IconName::Play.into(),
-                |ctx, _, cx| crate::ui::tools::panel(ctx.app, cx, ToolEditScope::System),
+                |ctx, window, cx| {
+                    crate::ui::tools::panel(ctx.app, window, cx, ToolEditScope::System)
+                },
             )
         },
     );
@@ -648,38 +629,42 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
 /// The two switches every [`Tier`] asks. Turning one off hides the ways in, never what is running.
 fn experimental(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     let ui = &app.workbench.settings.ui;
-    column(vec![
-        heading(
-            "Experimental",
-            "Features still being shaped, and the application's own test furniture. Off hides \
-             their settings sections, rail modes and menu rows; nothing already running is \
-             stopped.",
-        ),
-        setting_row(
-            "Enable experimental settings",
-            "Remote hosts, drones, connectors, and any feature an edition marks experimental.",
-            check_box(
-                "app-settings-experimental",
-                ui.experimental,
-                cx.listener(|this, _, _, cx| this.toggle_experimental(cx)),
-            )
-            .into_any_element(),
-        ),
-        setting_row(
-            "Enable dev settings",
-            "The kitchen sink rail mode, and any developer screen an edition contributes.",
-            check_box(
-                "app-settings-dev",
-                ui.dev_settings,
-                cx.listener(|this, _, _, cx| this.toggle_dev_settings(cx)),
-            )
-            .into_any_element(),
-        ),
-    ])
+    section_page(
+        "app-experimental",
+        section_bar("app-experimental", "Experimental", None, None, None, None),
+        vec![
+            note(
+                "Features still being shaped, and the application's own test furniture. Off \
+                 hides their settings sections, rail modes and menu rows. Nothing already \
+                 running stops.",
+                theme::text_muted(),
+            ),
+            setting_row(
+                "Enable experimental settings",
+                "Remote hosts, drones, connectors, and any feature an edition marks experimental.",
+                check_box(
+                    "app-settings-experimental",
+                    ui.experimental,
+                    cx.listener(|this, _, _, cx| this.toggle_experimental(cx)),
+                )
+                .into_any_element(),
+            ),
+            setting_row(
+                "Enable dev settings",
+                "The kitchen sink rail mode, and any developer screen an edition contributes.",
+                check_box(
+                    "app-settings-dev",
+                    ui.dev_settings,
+                    cx.listener(|this, _, _, cx| this.toggle_dev_settings(cx)),
+                )
+                .into_any_element(),
+            ),
+        ],
+    )
 }
 
 /// One overlay section, with the fields the overlay never varies already filled in: it is always
-/// offered and stable, it prints no count, and it asks nothing on arrival. `group` is a placeholder
+/// offered and stable, and it asks nothing on arrival. `group` is a placeholder
 /// that `sections`' own `add` stamps over.
 fn section(
     id: SlotId,
@@ -697,7 +682,6 @@ fn section(
         gate: SectionGate::Always,
         tier: Tier::Stable,
         keywords,
-        count: None,
         on_show: None,
         render,
     }
@@ -709,15 +693,26 @@ fn body(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyEleme
         form: Form::Live,
         project: None,
     };
-    match app.workbench.settings.nav.spec() {
-        // A section whose tier is switched off is not drawn even when the nav stands on it.
-        Some(spec) if app.workbench.settings.ui.offers(spec.tier) => {
-            (spec.render)(&ctx, window, cx)
-        }
-        // The nav stands on a section nothing is registered under — a second edition removed it
-        // while the overlay was open. Draws nothing rather than falling back to another page.
-        _ => div().into_any_element(),
+    match shown_section(app) {
+        Some(spec) => (spec.render)(&ctx, window, cx),
+        None => div().into_any_element(),
     }
+}
+
+/// The section the body draws. A section whose tier is switched off is not drawn even when the
+/// nav stands on it: the first section the nav still lists is drawn instead, so the body is never
+/// blank. `None` when the nav stands on a section nothing is registered under — a second edition
+/// removed it while the overlay was open — which draws nothing rather than another page.
+pub fn shown_section(app: &AppState) -> Option<&'static SettingsSectionSpec> {
+    let offers = |spec: &SettingsSectionSpec| app.workbench.settings.ui.offers(spec.tier);
+    let spec = app.workbench.settings.nav.spec()?;
+    if offers(spec) {
+        return Some(spec);
+    }
+    crate::ext::settings::app_sections()
+        .iter()
+        .copied()
+        .find(|spec| offers(spec))
 }
 
 /// The trims one family is offered, as ratios over what it would otherwise draw at.
@@ -733,7 +728,11 @@ const TRIMS: &[(f32, &str)] = &[
     (1.25, "Larger"),
 ];
 
-fn appearance(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+fn appearance(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    // The theme editor is a drill-in page of this section, in place of its form.
+    if app.workbench.theme_editor.is_some() {
+        return crate::ui::themes::detail(app, window, cx);
+    }
     let palette = app.workbench.theme_id;
     let view = cx.entity();
     let algo = app.workbench.settings.ui.teams_algo;
@@ -741,46 +740,36 @@ fn appearance(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     let modes = crate::ui::sink::project::modes_block(app, true, cx);
 
     let mut rows = vec![
-        heading(
-            "Appearance",
-            "The palette and the accent it is dressed in, and what the window's own chrome \
-             shows. How big any of it is drawn is the Size section below.",
+        hint_row(
+            "app-settings-theme-hint",
+            "Theme",
+            "A palette, or a theme you made. A theme is a fork of a built-in palette plus the \
+             colours you changed. A build that retunes the palette moves your theme with it.",
+            crate::ui::themes::theme_picker(app, cx),
         ),
-        setting_row(
-            "Palette",
-            "Which family of neutrals the window is built out of. Each family has both grounds; \
-             the ground below stays where it is.",
-            palette_choice(palette, cx),
-        ),
-        setting_row(
+        hint_row(
+            "app-settings-ground-hint",
             "Ground",
-            "Dark or light \u{2014} the same flip the titlebar offers, within the family above.",
+            "Dark or light, within the palette family.",
             ground_choice(palette, cx),
         ),
-        setting_row(
+        hint_row(
+            "app-settings-accent-hint",
             "Accent",
-            "The one hue every accent-coloured token derives from. The first swatch is the \
-             palette's own; project swatches are identity, not accent, and do not follow this.",
+            "The hue every accent colour derives from. The first swatch is the palette's own. \
+             Project swatches are identity and do not follow this.",
             accent_choice(palette, cx),
         ),
-        setting_row(
+        hint_row(
+            "app-settings-brightness-hint",
             "Text brightness",
-            "Every text colour in the window, brighter or dimmer together \u{2014} the same four \
-             shades a markdown document's reading options offer. Primary is the palette as \
-             written; a document's own shade picks among the four as they now stand.",
+            "Every text colour in the window, brighter or dimmer together. Primary is the \
+             palette as written.",
             crate::ui::size::brightness_pills("app-settings", cx),
         ),
         setting_row(
-            "Themes",
-            "Themes you made, beside the palettes above. One is a fork of a built-in plus the \
-             colours you changed \u{2014} everything else follows the palette it came from, so a \
-             build that retunes that palette moves your theme with it.",
-            crate::ui::themes::themes_row(app, cx),
-        ),
-        setting_row(
             "Open projects in the rail",
-            "The projects this window holds, as coloured badges under the mode icons \u{2014} the \
-             most recent first, and only as many as the rail has room for.",
+            "Open projects as coloured badges under the mode icons, most recent first.",
             check_box(
                 "app-settings-rail-projects",
                 app.workbench.settings.ui.rail_projects,
@@ -790,9 +779,8 @@ fn appearance(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         ),
         setting_row(
             "Capture the window",
-            "The titlebar button and its keystroke that photograph this window into an untitled \
-             tab. On Windows and X11 this switch is the only thing standing between the \
-             application and a screenshot.",
+            "Shows the capture button in the titlebar. On Windows and X11, turn it off to block \
+             screenshots of Kubiq.",
             check_box(
                 "app-settings-capture",
                 app.workbench.settings.ui.capture_enabled,
@@ -813,9 +801,7 @@ fn appearance(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         ),
         setting_row(
             "Teams arrangement",
-            "How a fresh Teams graph lays itself out, in every project this window takes on from \
-             now. A canvas already open, and the toolbar's own arrangement control on it, are \
-             untouched \u{2014} this only seeds what a new one opens in.",
+            "How a new Teams graph lays itself out. A canvas already open is not changed.",
             Picker::new("app-settings-teams-algo", algo.label())
                 .icon(IconName::LayoutDashboard)
                 .items(
@@ -841,12 +827,16 @@ fn appearance(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     ];
     // Beside the rail's other switch, "Open projects in the rail".
     rows.extend(modes);
-    column(rows)
+    section_page(
+        "app-appearance",
+        section_bar("app-appearance", "Appearance", None, None, None, None),
+        rows,
+    )
 }
 
 /// Kubiq updating itself: which channel it follows, whether it looks and downloads on its own, and
 /// the one thing the updater is doing now. The host does the work; every control here is a message
-/// to it, and a build that cannot update says why and leaves them dim.
+/// to it. A build that cannot update says why in a banner and draws the controls disabled.
 fn updates(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     use kubiq_proto::update::{ApplyMode, UpdateChannel, UpdateStatus};
 
@@ -856,64 +846,41 @@ fn updates(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         state.status,
         UpdateStatus::Checking | UpdateStatus::Downloading { .. } | UpdateStatus::Applying { .. }
     );
-    let colour = match &state.status {
-        UpdateStatus::Failed { .. } => theme::danger(),
-        UpdateStatus::Disabled { .. } => theme::warning(),
-        UpdateStatus::Available { .. } | UpdateStatus::Ready { .. } => theme::accent(),
-        UpdateStatus::UpToDate { .. } => theme::success(),
-        _ => theme::text_faint(),
+    let off_reason = match &state.status {
+        UpdateStatus::Disabled { reason } => reason.clone(),
+        _ => String::new(),
     };
-    // A control the build cannot honour: half opacity and a listener that does nothing.
-    let gate = |live: bool, button: gpui::Stateful<gpui::Div>| {
-        if live {
-            button.into_any_element()
-        } else {
-            button.opacity(0.5).into_any_element()
-        }
-    };
+    let view = cx.entity();
 
-    let channels: Vec<AnyElement> = UpdateChannel::ALL
+    let channel_options: Vec<(&str, Option<&str>)> = UpdateChannel::ALL
         .iter()
-        .copied()
-        .map(|channel| {
-            gate(
-                live,
-                choice_pill(
-                    ElementId::Name(
-                        format!("app-settings-update-channel-{}", channel.slug()).into(),
-                    ),
-                    channel.label(),
-                    channel == state.settings.channel,
-                    cx.listener(move |this, _, _, cx| {
-                        if this.workbench.updates.enabled() {
-                            this.set_update_channel(channel, cx);
-                        }
-                    }),
-                ),
-            )
-        })
+        .map(|channel| (channel.label(), (!live).then_some(off_reason.as_str())))
         .collect();
+    let channels = choice_group(
+        "app-settings-update-channel",
+        &channel_options,
+        UpdateChannel::ALL
+            .iter()
+            .position(|channel| *channel == state.settings.channel)
+            .unwrap_or(0),
+        live,
+        crate::ui::indexed(&view, |this, ix, _, cx| {
+            if this.workbench.updates.enabled()
+                && let Some(channel) = UpdateChannel::ALL.get(ix)
+            {
+                this.set_update_channel(*channel, cx);
+            }
+        }),
+    );
 
-    let mut buttons: Vec<AnyElement> = vec![gate(
-        live && !busy,
-        ghost_button(
-            "app-settings-update-check",
-            None,
-            "Check now",
-            cx.listener(|this, _, _, cx| {
-                if this.workbench.updates.enabled() {
-                    this.check_for_updates(cx);
-                }
-            }),
-        ),
-    )];
-    match &state.status {
+    // The one action the status offers, beside the version it is about.
+    let primary: Option<AnyElement> = match &state.status {
         UpdateStatus::Available {
             apply: ApplyMode::Manual,
             info,
         } => {
             let url = info.notes_url.clone();
-            buttons.push(
+            Some(
                 primary_button(
                     "app-settings-update-page",
                     None,
@@ -921,9 +888,9 @@ fn updates(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
                     cx.listener(move |_, _, _, cx| cx.open_url(&url)),
                 )
                 .into_any_element(),
-            );
+            )
         }
-        UpdateStatus::Available { .. } => buttons.push(
+        UpdateStatus::Available { .. } => Some(
             primary_button(
                 "app-settings-update-download",
                 None,
@@ -932,29 +899,47 @@ fn updates(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             )
             .into_any_element(),
         ),
-        UpdateStatus::Ready { .. } => {
-            buttons.push(
-                primary_button(
-                    "app-settings-update-restart",
-                    None,
-                    "Restart and install",
-                    cx.listener(|this, _, _, cx| this.request_restart_to_update(cx)),
-                )
-                .into_any_element(),
-            );
-            if !state.on_quit {
-                buttons.push(
-                    ghost_button(
-                        "app-settings-update-on-quit",
-                        None,
-                        "Install on quit",
-                        cx.listener(|this, _, _, cx| this.install_update_on_quit(cx)),
-                    )
-                    .into_any_element(),
-                );
+        UpdateStatus::Ready { .. } => Some(
+            primary_button(
+                "app-settings-update-restart",
+                None,
+                "Restart and install",
+                cx.listener(|this, _, _, cx| this.request_restart_to_update(cx)),
+            )
+            .into_any_element(),
+        ),
+        _ => None,
+    };
+
+    // The section's own action, in the bar.
+    let check_now = ghost_button_if(
+        "app-settings-update-check",
+        None,
+        "Check now",
+        live && !busy,
+        if live {
+            "The updater is busy."
+        } else {
+            off_reason.as_str()
+        },
+        cx.listener(|this, _, _, cx| {
+            if this.workbench.updates.enabled() {
+                this.check_for_updates(cx);
             }
-        }
-        _ => {}
+        }),
+    )
+    .into_any_element();
+    let mut buttons: Vec<AnyElement> = Vec::new();
+    if matches!(state.status, UpdateStatus::Ready { .. }) && !state.on_quit {
+        buttons.push(
+            ghost_button(
+                "app-settings-update-on-quit",
+                None,
+                "Install on quit",
+                cx.listener(|this, _, _, cx| this.install_update_on_quit(cx)),
+            )
+            .into_any_element(),
+        );
     }
     if let Some(info) = state.info().filter(|info| !info.notes_url.is_empty()) {
         let url = info.notes_url.clone();
@@ -969,325 +954,321 @@ fn updates(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         );
     }
 
-    column(vec![
-        heading(
-            "Updates",
-            "Kubiq looking for a newer build of itself, from the release feed compiled into this \
-             one. Nothing is installed without your say: a download waits until you restart or \
-             quit.",
-        ),
-        setting_row(
-            "Version",
-            "The build running now.",
-            mono(
+    let mut body: Vec<AnyElement> = Vec::new();
+    if !live {
+        body.push(banner(
+            "app-settings-update-disabled",
+            Status::Warning,
+            &state.line(),
+            None,
+        ));
+    }
+    body.push(setting_row(
+        "Version",
+        "The build running now.",
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_3()
+            .child(mono(
                 if state.current_version.is_empty() {
                     crate::version::FULL.to_string()
                 } else {
                     state.current_version.clone()
                 },
                 theme::text_muted(),
-            )
+            ))
+            .children(primary)
             .into_any_element(),
-        ),
-        setting_row(
-            "Channel",
-            "Which releases to follow. Beta includes stable; nightly includes both.",
-            pill_row(channels),
-        ),
-        setting_row(
-            "Check for updates automatically",
-            "Shortly after start, then every few hours.",
-            gate(
-                live,
-                check_box(
-                    "app-settings-update-auto-check",
-                    state.settings.auto_check,
-                    cx.listener(|this, _, _, cx| {
-                        if this.workbench.updates.enabled() {
-                            this.toggle_update_auto_check(cx);
-                        }
-                    }),
-                ),
-            ),
-        ),
-        setting_row(
-            "Download updates automatically",
-            "Fetch an available update in the background. Installing it is always your call.",
-            gate(
-                live,
-                check_box(
-                    "app-settings-update-auto-download",
-                    state.settings.auto_download,
-                    cx.listener(|this, _, _, cx| {
-                        if this.workbench.updates.enabled() {
-                            this.toggle_update_auto_download(cx);
-                        }
-                    }),
-                ),
-            ),
-        ),
-        div()
-            .flex()
-            .flex_none()
-            .child(state_chip(state.line(), colour, 1.0))
-            .into_any_element(),
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .children(buttons)
-            .into_any_element(),
-    ])
+    ));
+    body.push(setting_row(
+        "Channel",
+        "Which releases to follow. Beta includes stable. Nightly includes both.",
+        channels.into_any_element(),
+    ));
+    body.push(setting_row(
+        "Check for updates automatically",
+        "Shortly after start, then every few hours.",
+        check_box_if(
+            "app-settings-update-auto-check",
+            state.settings.auto_check,
+            live,
+            off_reason.clone(),
+            cx.listener(|this, _, _, cx| {
+                if this.workbench.updates.enabled() {
+                    this.toggle_update_auto_check(cx);
+                }
+            }),
+        )
+        .into_any_element(),
+    ));
+    body.push(setting_row(
+        "Download updates automatically",
+        "Fetch an available update in the background. Installing it is always your call.",
+        check_box_if(
+            "app-settings-update-auto-download",
+            state.settings.auto_download,
+            live,
+            off_reason.clone(),
+            cx.listener(|this, _, _, cx| {
+                if this.workbench.updates.enabled() {
+                    this.toggle_update_auto_download(cx);
+                }
+            }),
+        )
+        .into_any_element(),
+    ));
+    if live {
+        let kind = match &state.status {
+            UpdateStatus::Failed { .. } => Some(Status::Error),
+            UpdateStatus::Checking
+            | UpdateStatus::Downloading { .. }
+            | UpdateStatus::Applying { .. } => Some(Status::Pending),
+            UpdateStatus::UpToDate { .. }
+            | UpdateStatus::Available { .. }
+            | UpdateStatus::Ready { .. } => Some(Status::Ok),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            body.push(status_line(kind, &state.line()));
+        }
+    }
+    if !buttons.is_empty() {
+        body.push(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .children(buttons)
+                .into_any_element(),
+        );
+    }
+    section_page(
+        "app-updates",
+        section_bar("app-updates", "Updates", None, None, None, Some(check_now)),
+        body,
+    )
 }
 
 /// Where the feedback modal posts to: the destination compiled into this build, the user's
 /// override of either half, and a check against the service. The key is never on this side — the
-/// host sends whether one is set, where from, and a prefix.
+/// host sends whether one is set and where from. It is edited with `secret_row`, never on blur.
 fn feedback(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
-    use crate::state::settings::FeedbackTest;
+    use crate::state::settings::{FIELD_FEEDBACK_KEY, FIELD_FEEDBACK_URL, FeedbackTest};
+    use crate::ui::kit::{SecretClear, SecretState, SecretVerbs, secret_row};
     use kubiq_proto::feedback::FeedbackSource;
 
-    let intro = heading(
-        "Feedback",
-        "Where the feedback modal sends a report. This build may carry a destination compiled in; \
-         an override here wins over it field by field, and clearing one goes back to it. The key \
-         is kept in the system keychain and never shown.",
+    let bar = section_bar("app-feedback", "Feedback", None, None, None, None);
+    let intro = note(
+        "Where the feedback form sends a report. An override here wins over the built-in value.",
+        theme::text_muted(),
     );
     let Some(settings) = app.workbench.settings.feedback.as_ref() else {
-        return column(vec![
-            intro,
-            modal_note("Asking the host\u{2026}").into_any_element(),
-        ]);
+        return section_page(
+            "app-feedback",
+            bar,
+            vec![
+                intro,
+                loading("app-feedback-loading", Some("Asking the host\u{2026}")).into_any_element(),
+            ],
+        );
     };
 
-    let shown = |text: String, source: FeedbackSource| {
-        let colour = match source {
-            FeedbackSource::Override => theme::accent(),
-            FeedbackSource::Compiled => theme::text_muted(),
-            FeedbackSource::None => theme::text_faint(),
-        };
+    // A value that is not set already says "Not set" or "No URL", so it gets no second badge.
+    let source_badge = |source: FeedbackSource| match source {
+        FeedbackSource::None => None,
+        source => Some(type_tag(source.label())),
+    };
+
+    let mut rows = vec![intro];
+    if let Some(error) = &settings.error {
+        rows.push(status_line(
+            Status::Error,
+            &crate::ui::kit::plain_error(error),
+        ));
+    }
+    rows.push(setting_row(
+        "Intake URL",
+        "Where reports are posted, as it resolves now.",
         div()
             .flex()
             .flex_none()
+            .min_w(px(0.))
+            .max_w(px(320.))
             .items_center()
             .gap_2()
-            .child(mono(text, theme::text_muted()))
-            .child(badge(source.label(), colour))
-            .into_any_element()
-    };
-    let line = |input: &gpui::Entity<gpui_component::input::InputState>, masked: bool| {
-        let focused = input.read(cx).focus_handle(cx).is_focused(window);
-        let mut field_input = Input::new(input).appearance(false);
-        if masked {
-            field_input = field_input.mask_toggle();
-        }
-        field(theme::border(), focused)
-            .h(px(30.))
-            .w(px(300.))
-            .px_2()
-            .child(field_input)
-            .into_any_element()
-    };
-
-    let mut rows = vec![
-        intro,
-        setting_row(
-            "Intake URL",
-            "Where reports are posted, as it resolves now.",
-            shown(
-                settings.url.clone().unwrap_or_else(|| "none".to_string()),
-                settings.url_source,
-            ),
-        ),
-        setting_row(
-            "Key",
-            "The intake key reports are posted with \u{2014} its first characters only.",
-            shown(
-                settings
-                    .key_prefix
-                    .clone()
-                    .unwrap_or_else(|| "none".to_string()),
-                settings.key_source,
-            ),
-        ),
-    ];
-    if settings.url.is_none() && !settings.key_set {
-        rows.push(
-            modal_note(
-                "No feedback destination is configured: this build was compiled without one and \
-                 no override is set. The feedback modal's send button stays disabled until both \
-                 a URL and a key are set.",
-            )
+            .child(elided(
+                "app-feedback-url-value",
+                settings.url.clone().unwrap_or_else(|| "No URL".to_string()),
+                theme::text_muted(),
+                theme::font(Family::Chrome, Role::Body),
+            ))
+            .children(source_badge(settings.url_source))
             .into_any_element(),
-        );
-    } else if settings.url.is_none() || !settings.key_set {
-        rows.push(
-            modal_note(if settings.url.is_none() {
-                "A key is set but no URL: reports cannot be sent until one is."
-            } else {
-                "A URL is set but no key: reports cannot be sent until one is."
-            })
-            .into_any_element(),
-        );
+    ));
+    if settings.url.is_none() {
+        rows.push(status_line(Status::Warning, "Add a URL to send reports."));
     }
-    rows.push(setting_row(
-        "URL override",
-        "Leave empty to keep the current override, or the compiled default if there is none.",
-        line(&app.feedback_url_input, false),
-    ));
-    rows.push(setting_row(
-        "Key override",
-        "Paste a new intake key. Leave empty to keep the one in use.",
-        line(&app.feedback_key_input, true),
-    ));
 
-    let mut buttons: Vec<AnyElement> = vec![
-        primary_button(
-            "app-settings-feedback-save",
-            None,
-            "Save",
-            cx.listener(|this, _, window, cx| this.save_feedback_settings(window, cx)),
-        )
-        .into_any_element(),
-    ];
+    let mut url_control = div()
+        .flex()
+        .flex_1()
+        .min_w(px(220.))
+        .max_w(px(crate::ui::kit::TEXT_FIELD_MAX))
+        .items_center()
+        .gap_2()
+        .child(div().flex_1().min_w(px(0.)).child(text_field(
+            "app-settings-feedback-url",
+            &app.feedback_url_input,
+            Width::Fill,
+            window,
+            cx,
+        )));
     if settings.url_source == FeedbackSource::Override {
-        buttons.push(
-            ghost_button(
-                "app-settings-feedback-clear-url",
-                None,
-                "Clear URL override",
-                cx.listener(|this, _, _, cx| this.clear_feedback_override(true, false, cx)),
+        url_control = url_control.child(crate::ui::kit::icon_button(
+            "app-settings-feedback-clear-url",
+            IconName::Close,
+            "Clear the URL override",
+            false,
+            cx.listener(|this, _, _, cx| this.clear_feedback_override(true, false, cx)),
+        ));
+    }
+    rows.push(setting_row_status(
+        "URL override",
+        "Empty keeps the current URL. Saved when you press Enter or leave the field.",
+        url_control.into_any_element(),
+        field_status(app, FIELD_FEEDBACK_URL),
+    ));
+
+    let key_state = if app.workbench.settings.secret_edit == Some(FIELD_FEEDBACK_KEY) {
+        SecretState::Edit {
+            field: text_field(
+                "app-settings-feedback-key",
+                &app.feedback_key_input,
+                Width::Fixed(px(theme::scaled(220.))),
+                window,
+                cx,
             )
             .into_any_element(),
-        );
+            ready: !app.feedback_key_input.read(cx).value().trim().is_empty(),
+        }
+    } else if app.workbench.settings.row_confirm.as_deref() == Some("app-settings-feedback-key") {
+        SecretState::Clearing
+    } else {
+        SecretState::Read {
+            set: settings.key_set,
+            source: source_badge(settings.key_source),
+        }
+    };
+    let clearable = settings.key_source == FeedbackSource::Override;
+    rows.push(secret_row(
+        "app-settings-feedback-key",
+        "Key override",
+        "The intake key reports are posted with. It is kept in the system keychain and never \
+         shown.",
+        key_state,
+        field_status(app, FIELD_FEEDBACK_KEY),
+        SecretVerbs {
+            on_edit: Box::new(cx.listener(|this, _, window, cx| {
+                this.set_secret_edit(Some(FIELD_FEEDBACK_KEY), window, cx)
+            })),
+            on_save: Box::new(cx.listener(|this, _, _, cx| this.save_feedback_key(cx))),
+            on_cancel: Box::new(
+                cx.listener(|this, _, window, cx| this.set_secret_edit(None, window, cx)),
+            ),
+            clear: clearable.then(|| SecretClear {
+                on_ask: Box::new(cx.listener(|this, _, _, cx| {
+                    this.ask_row_delete("app-settings-feedback-key".to_string(), cx)
+                })),
+                on_yes: Box::new(
+                    cx.listener(|this, _, _, cx| this.clear_feedback_override(false, true, cx)),
+                ),
+                on_no: Box::new(cx.listener(|this, _, _, cx| this.keep_row(cx))),
+            }),
+        },
+    ));
+    if !settings.key_set && app.workbench.settings.secret_edit != Some(FIELD_FEEDBACK_KEY) {
+        rows.push(status_line(Status::Warning, "Add a key to send reports."));
     }
-    if settings.key_source == FeedbackSource::Override {
-        buttons.push(
-            ghost_button(
-                "app-settings-feedback-clear-key",
-                None,
-                "Clear key override",
-                cx.listener(|this, _, _, cx| this.clear_feedback_override(false, true, cx)),
-            )
-            .into_any_element(),
-        );
+    // A typed key asks before a nav switch, Escape or close drops it.
+    if app.workbench.settings.secret_edit == Some(FIELD_FEEDBACK_KEY)
+        && app.workbench.settings.detail.confirm_back
+    {
+        rows.push(inline_confirm(
+            "app-settings-feedback-key-discard",
+            "Discard the typed key?",
+            "Discard",
+            "Keep editing",
+            false,
+            cx.listener(|this, _, window, cx| this.set_secret_edit(None, window, cx)),
+            cx.listener(|this, _, _, cx| this.detail_keep(cx)),
+        ));
     }
+
     let testing = matches!(
         app.workbench.settings.feedback_test,
         Some(FeedbackTest::Running)
     );
-    let test = ghost_button(
-        "app-settings-feedback-test",
-        None,
-        "Test",
-        cx.listener(|this, _, _, cx| this.test_feedback(cx)),
-    );
-    buttons.push(if testing {
-        test.opacity(0.5).into_any_element()
-    } else {
-        test.into_any_element()
-    });
     rows.push(
         div()
             .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .children(buttons)
+            .child(ghost_button_if(
+                "app-settings-feedback-test",
+                None,
+                "Test",
+                !testing,
+                "A test is running.",
+                cx.listener(|this, _, _, cx| this.test_feedback(cx)),
+            ))
             .into_any_element(),
     );
-
-    if let Some(error) = &settings.error {
-        rows.push(state_chip(error.clone(), theme::danger(), 1.0).into_any_element());
-    }
     match &app.workbench.settings.feedback_test {
-        Some(FeedbackTest::Running) => {
-            rows.push(state_chip("Testing\u{2026}", theme::text_faint(), 1.0).into_any_element())
-        }
-        Some(FeedbackTest::Done(result)) if result.ok => rows.push(
-            state_chip(
-                match &result.key_name {
-                    Some(name) => format!("Connected \u{2014} key \u{201c}{name}\u{201d}"),
-                    None => "Connected".to_string(),
-                },
-                theme::success(),
-                1.0,
-            )
-            .into_any_element(),
-        ),
-        Some(FeedbackTest::Done(result)) => rows.push(
-            state_chip(
-                result
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| "The test failed".to_string()),
-                theme::danger(),
-                1.0,
-            )
-            .into_any_element(),
-        ),
+        Some(FeedbackTest::Running) => rows.push(status_line(Status::Pending, "Testing\u{2026}")),
+        Some(FeedbackTest::Done(result)) if result.ok => rows.push(status_line(
+            Status::Ok,
+            &match &result.key_name {
+                Some(name) => format!("Connected, key \u{201c}{name}\u{201d}."),
+                None => "Connected.".to_string(),
+            },
+        )),
+        Some(FeedbackTest::Done(result)) => rows.push(status_line(
+            Status::Error,
+            &result
+                .error
+                .as_ref()
+                .map(|reason| {
+                    format!(
+                        "Test failed: {}.",
+                        crate::ui::kit::plain_error(reason).trim_end_matches('.')
+                    )
+                })
+                .unwrap_or_else(|| "Test failed.".to_string()),
+        )),
         None => {}
     }
 
-    column(rows)
-}
-
-/// A row of pills, which is how every choice on this page is drawn.
-fn pill_row(children: Vec<AnyElement>) -> AnyElement {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_1()
-        .children(children)
-        .into_any_element()
-}
-
-/// The palette families, one pill each, labelled by the member with the ground in use.
-///
-/// A family is a palette and its counterpart, so listing only the palettes whose ground matches
-/// the current one names each family exactly once — and picking one keeps the ground where it is.
-fn palette_choice(current: theme::ThemeId, cx: &mut Context<AppState>) -> AnyElement {
-    let ground = current.mode();
-    pill_row(
-        theme::ThemeId::all()
-            .filter(|id| id.mode() == ground)
-            .map(|id| {
-                choice_pill(
-                    ElementId::Name(format!("app-settings-palette-{}", id.slug()).into()),
-                    id.name(),
-                    id == current,
-                    cx.listener(move |this, _, _, cx| this.set_palette(id, cx)),
-                )
-                .into_any_element()
-            })
-            .collect(),
-    )
+    section_page("app-feedback", bar, rows)
 }
 
 /// The two grounds. Picking the one already lit is not a flip, so it does nothing.
 fn ground_choice(current: theme::ThemeId, cx: &mut Context<AppState>) -> AnyElement {
     let counterpart = current.counterpart();
     let dark = current.mode() == theme::Mode::Dark;
-    let pill = |id: &'static str, label: &'static str, active: bool| {
-        choice_pill(
-            id,
-            label,
-            active,
-            cx.listener(move |this, _, _, cx| {
-                if !active {
-                    this.set_palette(counterpart, cx);
-                }
-            }),
-        )
-        .into_any_element()
-    };
-
-    pill_row(vec![
-        pill("app-settings-ground-dark", "Dark", dark),
-        pill("app-settings-ground-light", "Light", !dark),
-    ])
+    let view = cx.entity();
+    choice_group(
+        "app-settings-ground",
+        &[("Dark", None), ("Light", None)],
+        if dark { 0 } else { 1 },
+        true,
+        crate::ui::indexed(&view, move |this, ix, _, cx| {
+            if (ix == 0) != dark {
+                this.set_palette(counterpart, cx);
+            }
+        }),
+    )
+    .into_any_element()
 }
 
 /// The accents, as swatches: the palette's own first, then every accent the build ships.
@@ -1317,7 +1298,7 @@ fn accent_choice(palette: theme::ThemeId, cx: &mut Context<AppState>) -> AnyElem
         )
     }));
 
-    pill_row(swatches)
+    pill_row(swatches).into_any_element()
 }
 
 fn accent_swatch(
@@ -1363,107 +1344,94 @@ const PILL_EPSILON: f32 = 0.005;
 ///
 /// **Every control here is the one the status-bar popover draws** — `ui::size` builds both, so a
 /// change to either lands in one place. What is extra is what does not belong in a popover: the
-/// preset list with rename and delete, and the three trims. Those stay pills (§5 of the
-/// proposal): three more continuous controls for a preference most users never touch is a worse
-/// page, and a trim is a nudge rather than an axis.
-fn size_section(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+/// preset list with rename and delete, and the three trims. Reset is the bar's own ghost button.
+fn size_section(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
     let metrics = theme::metrics();
+    let reset = ghost_button(
+        "app-settings-size-reset",
+        None,
+        "Reset",
+        cx.listener(|this, _, window, cx| this.reset_size(window, cx)),
+    )
+    .tooltip(|window, cx| {
+        gpui_component::tooltip::Tooltip::new(
+            "Both sizes back to the defaults. The three text trims stay where you put them.",
+        )
+        .build(window, cx)
+    })
+    .into_any_element();
 
-    column(vec![
-        heading(
-            "Size",
-            "Two axes and nothing else: how big the whole window is drawn, and how big text is \
-             drawn inside it. A preset names a point on both.",
-        ),
-        setting_row(
-            "Preset",
-            "The four the build ships, plus whatever you have saved. Saving is on the size \
-             control at the right of the status bar; a preset carries the two sizes and nothing \
-             else \u{2014} not the palette, not the accent.",
-            size::preset_pills(app, "app-settings-size", cx),
-        ),
-        setting_row(
-            "Interface size",
-            "Every chrome row, the rail, the padding inside a pane, every icon, and the text \
-             with them. Every proportion is held, so this is the same window at a different \
-             distance. Regions you have dragged to a size keep it.",
-            size::settings_slider(size::interface_slider(app, "app-settings-ui-scale")),
-        ),
-        setting_row(
-            "Text size",
-            "How big text is drawn inside that window \u{2014} denser or airier type in the same \
-             furniture. The one control here that changes a proportion.",
-            size::settings_slider(size::text_slider(app, "app-settings-text-ratio")),
-        ),
-        setting_row(
-            "Saved presets",
-            "Rename or forget one. The four the build ships cannot be deleted; saving over one \
-             replaces it for you, and forgetting what you saved brings it back.",
-            size::preset_list(app, cx),
-        ),
-        setting_row(
-            "Chrome text",
-            "The titlebar, the status bar, the rail, tabs, menus, modals, settings and pickers, \
-             nudged against the other two families. Growing it reflows the window.",
-            trim_choice(theme::Family::Chrome, metrics.chrome_trim, cx),
-        ),
-        setting_row(
-            "Conversation text",
-            "The transcript, the tool blocks, the composer and the agents columns \u{2014} read \
-             as prose, at a size that has nothing to do with the size code is read at.",
-            trim_choice(theme::Family::Conversation, metrics.conversation_trim, cx),
-        ),
-        setting_row(
-            "Content text",
-            "The editor, the viewer, the explorer tree, search results and the terminal panes. \
-             One setting for all of Kubiq rather than the project's, and the same value \
-             \u{2318}= / \u{2318}- move.",
-            trim_choice(theme::Family::Content, metrics.content_trim, cx),
-        ),
-        setting_row(
-            "Reset",
-            "Both axes back to the size every constant declares. The three trims above are a \
-             different preference and stay where you put them.",
-            ghost_button(
-                "app-settings-size-reset",
-                None,
-                "Reset",
-                cx.listener(|this, _, window, cx| this.reset_size(window, cx)),
-            )
-            .into_any_element(),
-        ),
-    ])
+    section_page(
+        "app-size",
+        section_bar("app-size", "Size", None, None, None, Some(reset)),
+        vec![
+            setting_row(
+                "Interface size",
+                "How big the whole window is drawn: rows, rail, padding, icons and text, in the \
+                 same proportions. Regions you dragged to a size keep it.",
+                size::settings_slider(
+                    size::interface_slider(app, "app-settings-ui-scale"),
+                    metrics.ui_scale,
+                ),
+            ),
+            setting_row(
+                "Text size",
+                "How big text is drawn inside that window. It is the one control here that \
+                 changes a proportion.",
+                size::settings_slider(
+                    size::text_slider(app, "app-settings-text-ratio"),
+                    metrics.text_ratio,
+                ),
+            ),
+            size::preset_list(app, window, cx),
+            setting_row(
+                "Chrome text",
+                "The titlebar, status bar, rail, tabs, menus, modals and settings. Growing it \
+                 reflows the window.",
+                trim_choice(theme::Family::Chrome, metrics.chrome_trim, cx),
+            ),
+            setting_row(
+                "Conversation text",
+                "The transcript, tool blocks, composer and agents columns.",
+                trim_choice(theme::Family::Conversation, metrics.conversation_trim, cx),
+            ),
+            setting_row(
+                "Content text",
+                "The editor, viewer, explorer tree, search results and terminal panes. \u{2318}= \
+                 and \u{2318}- move the same value.",
+                trim_choice(theme::Family::Content, metrics.content_trim, cx),
+            ),
+        ],
+    )
 }
 
 /// One family's trim, as the ladder in [`TRIMS`], one lit.
 fn trim_choice(family: theme::Family, current: f32, cx: &mut Context<AppState>) -> AnyElement {
-    let key = family.name();
-    pill_row(
+    let labels: Vec<(&str, Option<&str>)> = TRIMS.iter().map(|(_, label)| (*label, None)).collect();
+    let view = cx.entity();
+    choice_group(
+        ElementId::Name(format!("app-settings-{}-trim", family.name()).into()),
+        &labels,
         TRIMS
             .iter()
-            .copied()
-            .map(|(trim, label)| {
-                choice_pill(
-                    ElementId::Name(format!("app-settings-{key}-trim-{label}").into()),
-                    label,
-                    (current - trim).abs() < PILL_EPSILON,
-                    cx.listener(move |this, _, _, cx| this.set_trim(family, trim, cx)),
-                )
-                .into_any_element()
-            })
-            .collect(),
+            .position(|(trim, _)| (current - trim).abs() < PILL_EPSILON)
+            .unwrap_or(usize::MAX),
+        true,
+        crate::ui::indexed(&view, move |this, ix, _, cx| {
+            if let Some((trim, _)) = TRIMS.get(ix) {
+                this.set_trim(family, *trim, cx);
+            }
+        }),
     )
+    .into_any_element()
 }
 
 fn file_explorer(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     let on = app.workbench.settings.ui.explorer_preview;
     let host = &app.workbench.settings.host;
-    column(vec![
-        heading(
-            "File explorer",
-            "How a click on a file in the tree opens it, and where projects Kubiq fetches land.",
-        ),
-        setting_row(
+    let mut rows = vec![
+        hint_row(
+            "app-settings-explorer-preview-hint",
             "Open files in previews",
             "A single click opens a temporary tab, replaced by the next preview. Double-click, \
              Shift-click and Shift-Enter open permanently either way.",
@@ -1474,10 +1442,11 @@ fn file_explorer(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             )
             .into_any_element(),
         ),
-        setting_row(
+        hint_row(
+            "app-settings-explorer-hidden-hint",
             "Show hidden files",
-            "Dotfiles and dot-folders in the tree, the flat list and the filter. Off, they are \
-             not rows at all — the eye in the explorer's header is the same switch.",
+            "Dotfiles and dot-folders in the tree, the flat list and the filter. The eye in the \
+             explorer's header is the same switch.",
             check_box(
                 "app-settings-explorer-hidden",
                 app.workbench.settings.ui.explorer_hidden,
@@ -1487,7 +1456,7 @@ fn file_explorer(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         ),
         folder_row(
             "Default project folder",
-            "Where a clone lands unless the clone modal is pointed somewhere else.",
+            "Where a clone lands unless the clone modal points somewhere else.",
             "app-settings-projects-root",
             host.projects_root.as_deref(),
             false,
@@ -1495,21 +1464,44 @@ fn file_explorer(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         ),
         folder_row(
             "Ephemeral folder",
-            "Where a throwaway clone lands \u{2014} and the only tree Kubiq will delete a project \
-             folder from.",
+            "Where a throwaway clone lands. It is the only tree Kubiq deletes a project folder \
+             from.",
             "app-settings-ephemeral-root",
             host.ephemeral_root.as_deref(),
             true,
             cx,
         ),
-    ])
+    ];
+    // A chooser the system refused to open is said here, where it was asked.
+    if let Some(error) = app
+        .workbench
+        .settings
+        .error(SettingsSection(ids::FILE_EXPLORER))
+    {
+        rows.insert(
+            0,
+            banner(
+                "app-file-explorer-error",
+                Status::Error,
+                error,
+                Some(Box::new(cx.listener(|this, _, _, cx| {
+                    this.dismiss_section_notice(SettingsSection(ids::FILE_EXPLORER), cx)
+                }))),
+            ),
+        );
+    }
+    section_page(
+        "app-file-explorer",
+        section_bar("app-file-explorer", "File explorer", None, None, None, None),
+        rows,
+    )
 }
 
 /// One host-owned folder, and the platform's own chooser for it.
 ///
 /// **An empty value is drawn as a placeholder, never as a path.** The host resolves its own
 /// default and the contract does not name one, so the interface saying where that is would be a
-/// guess the user could not correct.
+/// guess the user could not correct. Clear is disabled while the value is the default.
 fn folder_row(
     label: &str,
     note: &str,
@@ -1518,9 +1510,10 @@ fn folder_row(
     ephemeral: bool,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
-    let (text, colour) = match value.map(str::trim).filter(|path| !path.is_empty()) {
+    let held = value.map(str::trim).filter(|path| !path.is_empty());
+    let (text, colour) = match held {
         Some(path) => (path.to_string(), theme::text_muted()),
-        None => ("The host's own default".to_string(), theme::text_faint()),
+        None => ("Default".to_string(), theme::text_faint()),
     };
 
     setting_row(
@@ -1545,10 +1538,12 @@ fn folder_row(
                 "Choose\u{2026}",
                 cx.listener(move |this, _, _, cx| this.choose_clone_root(ephemeral, cx)),
             ))
-            .child(ghost_button(
+            .child(ghost_button_if(
                 ElementId::Name(format!("{id}-clear").into()),
                 None,
                 "Clear",
+                held.is_some(),
+                "Already the default.",
                 cx.listener(move |this, _, _, cx| {
                     this.set_clone_root(String::new(), ephemeral, cx)
                 }),
@@ -1557,119 +1552,134 @@ fn folder_row(
     )
 }
 
-fn editor(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+fn editor(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
     let current = app.workbench.settings.ui.markdown_open;
     let vim = app.workbench.settings.ui.vim_mode;
-    let pills: Vec<AnyElement> = MarkdownOpen::all()
-        .iter()
-        .copied()
-        .map(|choice| {
-            choice_pill(
-                ElementId::Name(format!("app-settings-markdown-{}", choice.label()).into()),
-                choice.label(),
-                choice == current,
-                cx.listener(move |this, _, _, cx| this.set_markdown_open(choice, cx)),
-            )
-            .into_any_element()
-        })
-        .collect();
+    let view = cx.entity();
+    let open = MarkdownOpen::all();
+    let open_labels: Vec<(&str, Option<&str>)> =
+        open.iter().map(|choice| (choice.label(), None)).collect();
+    let markdown = choice_group(
+        "app-settings-markdown",
+        &open_labels,
+        open.iter()
+            .position(|choice| *choice == current)
+            .unwrap_or(0),
+        true,
+        crate::ui::indexed(&view, move |this, ix, _, cx| {
+            if let Some(choice) = open.get(ix) {
+                this.set_markdown_open(*choice, cx);
+            }
+        }),
+    );
 
-    column(vec![
-        heading(
-            "Editor",
-            "How a file opens. Already-open tabs keep the layout they were left in.",
-        ),
-        setting_row(
-            "Markdown opens in",
-            "New markdown files start in this layout. Source, preview and split remain available \
-             on the tab.",
-            div().flex().gap_1().children(pills).into_any_element(),
-        ),
-        setting_row(
-            "Vim mode",
-            "Modal editing in the code editor and in every multi-line box \u{2014} the chat \
-             composer, an agent's input, a task description. Single-line fields are unaffected. \
-             The status bar reports the mode, and switches this on and off too.",
-            check_box(
-                "app-settings-vim-mode",
-                vim,
-                cx.listener(|this, _, _, cx| this.toggle_vim_mode(cx)),
-            )
-            .into_any_element(),
-        ),
-        heading(
-            "Closing a tab",
-            "What the \u{d7} does on a tab that is a view onto something the host keeps running. \
-             Both endings are always on the tab's right-click menu whatever these say.",
-        ),
-        setting_row(
-            "Terminal tab",
-            "A pane running a plain shell. Hide leaves it running and reattachable from the \
-             new-pane menu's Detached group; Close kills it, and asks first.",
-            tab_close_choice(
-                "terminal",
-                app.workbench.settings.ui.terminal_close,
-                cx,
-                |this, choice, cx| this.set_terminal_close(choice, cx),
+    section_page(
+        "app-editor",
+        section_bar("app-editor", "Editor", None, None, None, None),
+        // A page with form groups puts every row in one, so each group has the same rule and
+        // the same space above it.
+        vec![
+            form_group(
+                "Editing",
+                vec![
+                    hint_row(
+                        "app-settings-markdown-hint",
+                        "Markdown opens in",
+                        "New markdown files start in this layout. Open tabs keep theirs.",
+                        markdown.into_any_element(),
+                    ),
+                    hint_row(
+                        "app-settings-vim-hint",
+                        "Vim mode",
+                        "Modal editing in the code editor and in every multi-line box. \
+                         Single-line fields are unaffected. The status bar reports the mode and \
+                         switches it too.",
+                        check_box(
+                            "app-settings-vim-mode",
+                            vim,
+                            cx.listener(|this, _, _, cx| this.toggle_vim_mode(cx)),
+                        )
+                        .into_any_element(),
+                    ),
+                    hint_row(
+                        "app-settings-restore-hint",
+                        "Restore conversations",
+                        "A chat left open when Kubiq stops comes back at the next start and \
+                         loads its session again. Only for an agent that can load a past \
+                         session. Off, the tab comes back and waits for Restore.",
+                        check_box(
+                            "app-settings-restore-conversations",
+                            app.workbench.settings.host.restore_conversations,
+                            cx.listener(|this, _, _, cx| this.toggle_restore_conversations(cx)),
+                        )
+                        .into_any_element(),
+                    ),
+                ],
             ),
-        ),
-        setting_row(
-            "Agent terminal tab",
-            "A pane running an agent harness. Hide leaves the harness working in the background; \
-             Close kills it, and the screen it has been writing to goes with it.",
-            tab_close_choice(
-                "agent-terminal",
-                app.workbench.settings.ui.agent_terminal_close,
-                cx,
-                |this, choice, cx| this.set_agent_terminal_close(choice, cx),
+            form_group(
+                "Closing a tab",
+                vec![
+                    hint_row(
+                        "app-settings-terminal-close-hint",
+                        "Terminal tab",
+                        "A pane running a plain shell. Hide leaves it running. Close kills it \
+                         and asks first.",
+                        tab_close_choice(
+                            "terminal",
+                            app.workbench.settings.ui.terminal_close,
+                            cx,
+                            |this, choice, cx| this.set_terminal_close(choice, cx),
+                        ),
+                    ),
+                    hint_row(
+                        "app-settings-agent-terminal-close-hint",
+                        "Agent terminal tab",
+                        "A pane running an agent harness. Hide leaves the harness working. \
+                         Close kills it.",
+                        tab_close_choice(
+                            "agent-terminal",
+                            app.workbench.settings.ui.agent_terminal_close,
+                            cx,
+                            |this, choice, cx| this.set_agent_terminal_close(choice, cx),
+                        ),
+                    ),
+                    hint_row(
+                        "app-settings-agent-chat-close-hint",
+                        "Agent chat tab",
+                        "A view onto a conversation the host owns. Hide leaves the conversation \
+                         running. Close deletes it and asks first.",
+                        tab_close_choice(
+                            "agent-chat",
+                            app.workbench.settings.ui.agent_chat_close,
+                            cx,
+                            |this, choice, cx| this.set_agent_chat_close(choice, cx),
+                        ),
+                    ),
+                ],
             ),
-        ),
-        setting_row(
-            "Agent chat tab",
-            "A view onto a conversation the host owns. Hide takes the view away and leaves the \
-             conversation running; Close deletes it, and asks first.",
-            tab_close_choice(
-                "agent-chat",
-                app.workbench.settings.ui.agent_chat_close,
-                cx,
-                |this, choice, cx| this.set_agent_chat_close(choice, cx),
+            form_group(
+                "Board",
+                vec![setting_row_status(
+                    "Mission term",
+                    "The word for a task that can have children and a plan: mission, epic, user \
+                     story. A project may override it.",
+                    text_field(
+                        "app-settings-mission-term",
+                        &app.mission_term_input,
+                        Width::Fixed(px(theme::scaled(220.))),
+                        window,
+                        cx,
+                    )
+                    .into_any_element(),
+                    field_status(app, crate::state::settings::FIELD_MISSION_TERM),
+                )],
             ),
-        ),
-        setting_row(
-            "Restore conversations",
-            "A chat left open when Kubiq stops \u{2014} a quit, a crash \u{2014} comes back at the \
-             next start, its harness loading the session again. Only for an agent that can load \
-             a past session, or a conversation marked persistent. Off, the tab comes back and \
-             waits for Restore.",
-            check_box(
-                "app-settings-restore-conversations",
-                app.workbench.settings.host.restore_conversations,
-                cx.listener(|this, _, _, cx| this.toggle_restore_conversations(cx)),
-            )
-            .into_any_element(),
-        ),
-        heading(
-            "Board",
-            "What the tasks board calls things, application-wide. A project may override this in \
-             its own settings.",
-        ),
-        setting_row(
-            "Mission term",
-            "The word for a task allowed to have children and to carry a plan \u{2014} mission, \
-             epic, user story, whatever this team calls it. The board's mission cards, filters \
-             and creation path all read it from here.",
-            field(theme::border(), false)
-                .h(px(30.))
-                .w(px(220.))
-                .px_2()
-                .child(Input::new(&app.mission_term_input).appearance(false))
-                .into_any_element(),
-        ),
-    ])
+        ],
+    )
 }
 
-/// The two endings a tab's × can have, one lit — the shape `index_level_choice` uses, for the
-/// three rows that each pick between the same pair.
+/// The two endings a tab's × can have, one lit, for the three rows that each pick between the
+/// same pair.
 ///
 /// The mutator is passed in rather than the setting being named here: the three differ only in
 /// which field they write, and a control that knew which one it was would be three controls.
@@ -1677,160 +1687,141 @@ fn tab_close_choice(
     slug: &'static str,
     current: TabClose,
     cx: &mut Context<AppState>,
-    set: impl Fn(&mut AppState, TabClose, &mut Context<AppState>) + Clone + 'static,
+    set: impl Fn(&mut AppState, TabClose, &mut Context<AppState>) + 'static,
 ) -> AnyElement {
-    let pills: Vec<AnyElement> = TabClose::all()
-        .into_iter()
-        .map(|choice| {
-            let set = set.clone();
-            choice_pill(
-                ElementId::Name(format!("app-settings-{slug}-close-{}", choice.label()).into()),
-                choice.label(),
-                choice == current,
-                cx.listener(move |this, _, _, cx| set(this, choice, cx)),
+    let all = TabClose::all();
+    let labels: Vec<(&str, Option<&str>)> =
+        all.iter().map(|choice| (choice.label(), None)).collect();
+    let view = cx.entity();
+    choice_group(
+        ElementId::Name(format!("app-settings-{slug}-close").into()),
+        &labels,
+        all.iter()
+            .position(|choice| *choice == current)
+            .unwrap_or(0),
+        true,
+        crate::ui::indexed(&view, move |this, ix, _, cx| {
+            if let Some(choice) = all.get(ix) {
+                set(this, *choice, cx);
+            }
+        }),
+    )
+    .into_any_element()
+}
+
+/// What every project search does: how much is indexed, what is skipped, and what it falls back
+/// to. The excludes are tags with a field that adds. The fallback tools are a comma-separated
+/// line. Both commit on Enter and on blur with "Saved" under them — see the subscriptions in
+/// `app/boot.rs`, and `sync_settings_fields` for what fills the fallback line.
+fn search(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    use crate::state::settings::{FIELD_SEARCH_EXCLUDES, FIELD_SEARCH_FALLBACKS};
+
+    let excludes = &app.workbench.settings.host.search_excludes;
+    let pending = app.workbench.settings.row_confirm.as_deref();
+    let tags: Vec<AnyElement> = excludes
+        .iter()
+        .enumerate()
+        .map(|(index, glob)| {
+            // Keyed on the pattern, not its index: a list that changes under the question must
+            // not move it onto another pattern.
+            let ask = format!("app-settings-exclude:{glob}");
+            removable_tag(
+                ElementId::Name(format!("app-settings-exclude-tag-{index}").into()),
+                ElementId::Name(format!("app-settings-exclude-remove-{index}").into()),
+                glob.clone(),
+                glob.clone(),
+                theme::surface(),
+                theme::border(),
+                theme::text(),
+                false,
+                |_, _, _| {},
+                cx.listener(move |this, _, _, cx| this.ask_row_delete(ask.clone(), cx)),
             )
             .into_any_element()
         })
         .collect();
-
-    div()
+    let confirm = excludes
+        .iter()
+        .find(|glob| pending == Some(format!("app-settings-exclude:{glob}").as_str()))
+        .map(|glob| {
+            let removed = glob.clone();
+            row_delete_confirm(
+                &format!("app-settings-exclude:{glob}"),
+                "this pattern",
+                cx.listener(move |this, _, _, cx| {
+                    this.keep_row(cx);
+                    this.remove_search_exclude(&removed, cx)
+                }),
+                cx.listener(|this, _, _, cx| this.keep_row(cx)),
+            )
+        });
+    let mut excluded = div()
+        .w(gpui::relative(1.))
+        .py_3()
         .flex()
-        .flex_none()
-        .items_center()
-        .gap_1()
-        .children(pills)
-        .into_any_element()
-}
-
-/// What every project search does: how much is indexed, what is skipped, and what it falls back
-/// to. The two lists are comma-separated lines that commit on Enter and on blur — see the
-/// subscriptions in `app.rs`, and `sync_settings_fields` for what fills them.
-fn search(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
-    let line = |input| {
-        field(theme::border(), false)
-            .h(px(30.))
-            .w(px(300.))
-            .px_2()
-            .child(Input::new(input).appearance(false))
-            .into_any_element()
-    };
-
-    column(vec![
-        heading(
-            "Search",
-            "What every project search skips, and what it falls back to. Comma-separated, and \
-             written down when the field is left or Enter is pressed.",
-        ),
-        setting_row(
+        .flex_col()
+        .gap_2()
+        .border_b_1()
+        .border_color(theme::border())
+        .child(label_block(
             "Excluded paths",
-            "Globs every project search skips, on top of the ignore rules the project already \
-             carries. Emptying the field searches everything those rules allow.",
-            line(&app.search_excludes_input),
-        ),
-        setting_row(
-            "Keep an index",
-            "What Kubiq remembers about a project so a search need not re-read it. Off walks every \
-             file on every query. Full text reads only the files that could match. Adding symbols \
-             also records what each file defines, which costs a parse of every file and is what \
-             jumping to a definition needs. A project can override this in its own settings.",
-            index_level_choice(app.workbench.settings.host.index_level, cx),
-        ),
-        setting_row(
-            "Fallback tools",
-            "External tools tried in order, and only when the built-in matcher cannot answer a \
-             query \u{2014} a pattern its stricter regex engine refuses. Empty means there is no \
-             fallback. `find` and `fd` are refused whatever is typed here: they match file names \
-             rather than contents, so they cannot answer a content search.",
-            line(&app.search_fallbacks_input),
-        ),
-    ])
-}
-
-/// Whether Kubiq may write a line of prose for the user, and which backend writes it.
-///
-/// **Every sentence about the backend comes from the host.** Whether assistance can run, which
-/// model is running and why it cannot are the host's answers — asked with `GetAssist` and never
-/// inferred here — so this section names no platform and no vendor of its own. What it authors is
-/// only what Kubiq does with the answer.
-fn assist(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
-    let state = app.workbench.settings.assist.clone();
-    // Nothing has answered yet reads as "checking", never as a refusal: a window that has just
-    // opened knows nothing about this machine, which is not the same as being told no.
-    let chip = match &state {
-        None => state_chip(
-            "Checking what this host can do\u{2026}",
-            theme::text_faint(),
-            1.0,
+            "Globs every project search skips, on top of the project's ignore rules. Press \
+             Enter or leave the field to add one.",
+        ));
+    excluded = if tags.is_empty() {
+        excluded.child(
+            div()
+                .text_size(theme::font(Family::Chrome, Role::Label))
+                .text_color(theme::text_faint())
+                .child("Nothing excluded."),
         )
-        .into_any_element(),
-        Some(info) if info.available => {
-            state_chip(assist_available(info), theme::success(), 1.0).into_any_element()
-        }
-        Some(_) => {
-            state_chip("Assistance is unavailable here", theme::warning(), 1.0).into_any_element()
-        }
+    } else {
+        excluded.child(pill_row(tags))
     };
-
-    // The on-device switch is offered only where that backend could actually answer. The setting
-    // being off is the one negative answer the user can undo from here, so it keeps its controls
-    // live — and a configured API provider is never gated by it, since whether one can answer is
-    // not a question about this machine's own model.
-    let switchable = state.as_ref().is_none_or(AssistInfo::switchable);
-
-    let mut rows = vec![heading(
-        "Assistance",
-        "Kubiq writing a short line of prose it would otherwise invent mechanically \u{2014} a \
-         commit message from what is staged. Off by default, and never more than a suggestion: it \
-         fills an editable field, and it renames nothing.",
-    )];
-
-    // What the host last refused about a provider — a key it could not file, a list it could not
-    // fetch. The same banner the harnesses and connectors sections read.
-    if let Some(error) = app.workbench.settings.error.clone() {
-        rows.push(error_banner(&error, cx));
-    }
-
-    rows.push(div().flex().flex_none().child(chip).into_any_element());
-    rows.push(setting_row(
-        "Suggestions",
-        "Which backend writes one. Off calls no model at all, which is what a build with this \
-         untouched does; a provider below writes one over its own API.",
-        assist_provider_choice(app, switchable, cx),
+    excluded = excluded.children(confirm).child(text_field(
+        "app-settings-search-excludes",
+        &app.search_excludes_input,
+        Width::Fill,
+        window,
+        cx,
     ));
-
-    // A naming runs through the provider above, so it is dimmed and inert while that is off — the
-    // same shape confinement takes where the platform cannot run it. The row that would make it
-    // run is the one directly above, so nothing is trapped by this.
-    let namable = !matches!(app.workbench.settings.host.assist, AssistProvider::Off);
-    let mut naming = check_box(
-        "app-settings-auto-name",
-        app.workbench.settings.host.auto_name_conversations,
-        cx.listener(move |this, _, _, cx| {
-            if namable {
-                this.toggle_auto_name_conversations(cx);
-            }
-        }),
-    );
-    if !namable {
-        naming = naming.opacity(0.5);
-    }
-    rows.push(setting_row(
-        "Name conversations",
-        "Kubiq reads the opening exchange of a conversation and writes a title for its tab, with a \
-         five-word summary on hover. Runs once per conversation, through the provider above, so \
-         it does nothing while that is off.",
-        naming.into_any_element(),
-    ));
-
-    // The host's own sentence about why, kept on screen rather than hidden: the harnesses section
-    // makes the same choice for a harness that is not installed.
-    if let Some(detail) = state.as_ref().and_then(|info| info.detail.clone()) {
-        rows.push(note(&detail, theme::text_muted()));
+    if let Some((kind, text)) = field_status(app, FIELD_SEARCH_EXCLUDES) {
+        excluded = excluded.child(status_line(kind, text));
     }
 
-    rows.push(ai_providers(app, cx));
-
-    column(rows)
+    section_page(
+        "app-search",
+        section_bar("app-search", "Search", None, None, None, None),
+        vec![
+            excluded.into_any_element(),
+            hint_row(
+                "app-settings-index-hint",
+                "Keep an index",
+                "Off: every search reads all files. Full text: faster search. Full text + \
+                 symbols: also Go to definition.",
+                index_level_choice(app.workbench.settings.host.index_level, cx),
+            ),
+            setting_row_status(
+                "Fallback tools",
+                "External tools tried in order when the built-in matcher cannot answer. Empty \
+                 means no fallback, and tools that match file names only are refused.",
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(220.))
+                    .max_w(px(crate::ui::kit::TEXT_FIELD_MAX))
+                    .child(text_field(
+                        "app-settings-search-fallbacks",
+                        &app.search_fallbacks_input,
+                        Width::Fill,
+                        window,
+                        cx,
+                    ))
+                    .into_any_element(),
+                field_status(app, FIELD_SEARCH_FALLBACKS),
+            ),
+        ],
+    )
 }
 
 /// What an available backend's chip says: the name the host gave it, and how much it can hold.
@@ -1844,1054 +1835,45 @@ fn assist_available(info: &AssistInfo) -> String {
     }
 }
 
-/// Every backend on offer, one lit: off, this platform's own model, and one pill per configured
-/// API provider. The closed-choice shape [`index_level_choice`] draws.
-///
-/// **Only the on-device pill is gated by `switchable`.** Whether a local model can run is the
-/// host's answer about that one backend, so a machine without one still offers Off and every
-/// configured provider — a provider's availability is whether it is configured, which is a fact
-/// this half holds. Without that split, a host with no local backend would dim the whole row and
-/// leave a user unable to switch away from it.
-fn assist_provider_choice(
-    app: &AppState,
-    switchable: bool,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let current = app.workbench.settings.host.assist.clone();
-    let mut pills = vec![
-        assist_pill(
-            "app-settings-assist-off".into(),
-            "Off".into(),
-            &current,
-            AssistProvider::Off,
-            true,
-            cx,
-        ),
-        assist_pill(
-            "app-settings-assist-on-device".into(),
-            "On-device".into(),
-            &current,
-            AssistProvider::OnDevice,
-            switchable,
-            cx,
-        ),
-    ];
-    for info in &app.workbench.settings.ai_providers {
-        let provider_id = info.provider.id;
-        pills.push(assist_pill(
-            ElementId::Name(format!("app-settings-assist-{provider_id}").into()),
-            info.provider.name.clone().into(),
-            &current,
-            AssistProvider::Api { provider_id },
-            true,
-            cx,
-        ));
-    }
-
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .flex_wrap()
-        .gap_1()
-        .children(pills)
-        .into_any_element()
-}
-
-/// One backend pill. `live: false` is the dead treatment every ruled-out control in this panel
-/// gets: half opacity, and a listener that does nothing rather than one that lies.
-fn assist_pill(
-    id: ElementId,
-    label: SharedString,
-    current: &AssistProvider,
-    provider: AssistProvider,
-    live: bool,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let pill = choice_pill(
-        id,
-        label,
-        *current == provider,
-        cx.listener(move |this, _, _, cx| {
-            if live {
-                this.set_assist_provider(provider.clone(), cx);
-            }
-        }),
-    );
-
-    if live {
-        pill.into_any_element()
-    } else {
-        pill.opacity(0.5).into_any_element()
-    }
-}
-
-/// The configured API providers, one row each, with a way to add the next one.
-///
-/// Drawn whether or not there are any, for the reason [`oauth_apps`] is: a section that vanishes
-/// when the list is empty is a section with no way to add the first row, which is exactly the
-/// state every user arrives in.
-fn ai_providers(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
-    let providers = app.workbench.settings.ai_providers.clone();
-    let mut section = div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .pt_4()
-        .child(section_label("API providers"))
-        .child(modal_note(
-            "A model behind somebody else\u{2019}s API, reached with a key this machine keeps in \
-             its own credential store \u{2014} never in the settings file, and never shown again \
-             once it is filed. Several are ordinary: a local endpoint and a hosted one are two \
-             providers, not a conflict.",
-        ))
-        .child(div().flex().items_center().gap_3().child(primary_button(
-            "app-settings-ai-add",
-            Some(IconName::Plus),
-            "Add provider\u{2026}",
-            cx.listener(|this, _, window, cx| this.open_ai_form(None, window, cx)),
-        )));
-
-    if providers.is_empty() {
-        return section
-            .child(
-                div()
-                    .text_size(theme::font(Family::Chrome, Role::Meta))
-                    .text_color(theme::text_faint())
-                    .child(SharedString::from(
-                        "No providers. Assistance runs on this platform\u{2019}s own model, or on \
-                         nothing at all.",
-                    )),
-            )
-            .into_any_element();
-    }
-
-    section = section.children(providers.iter().map(|info| ai_provider_row(info, cx)));
-    section.into_any_element()
-}
-
-/// One provider: what it is, which models it names, whether a key is filed, and the three things
-/// that can be done to it. Built on [`oauth_row`]'s shape, which answers the same kind of
-/// question — a record the host holds, and a credential it only says the presence of.
-fn ai_provider_row(info: &AiProviderInfo, cx: &mut Context<AppState>) -> AnyElement {
-    let id = info.provider.id;
-    // A provider with no model is unfinished rather than broken: it is what every provider looks
-    // like for the moment between being saved and having one picked, so the row says which half
-    // is missing and where the fix is.
-    let unset = info.provider.fast_model.trim().is_empty();
-    let models = match (&info.provider.smart_model, unset) {
-        (_, true) => "no model chosen \u{b7} Edit picks one".to_string(),
-        (Some(smart), false) => format!("{} \u{b7} {smart}", info.provider.fast_model),
-        (None, false) => info.provider.fast_model.clone(),
-    };
-    // The contract names no URL for a kind's own endpoint — the host resolves it — so neither
-    // does this row.
-    let where_it_is = info
-        .provider
-        .base_url
-        .clone()
-        .unwrap_or_else(|| "the kind\u{2019}s own endpoint".to_string());
-    let (chip, colour) = if info.has_key {
-        ("key filed", theme::success())
-    } else {
-        ("no key", theme::text_faint())
-    };
-
-    setting_row(
-        &format!(
-            "{} \u{b7} {}",
-            info.provider.name,
-            info.provider.kind.label()
-        ),
-        &format!("{models} \u{b7} {where_it_is}"),
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(badge(chip, colour))
-            // Warning rather than danger: nothing is wrong, something is not finished.
-            .children(unset.then(|| badge("no model", theme::warning())))
-            .child(row_action(
-                ElementId::Name(format!("app-settings-ai-{id}-test").into()),
-                RowAction::Test,
-                cx.listener(move |this, _, _, cx| this.open_ai_test(id, cx)),
-            ))
-            .child(row_action(
-                ElementId::Name(format!("app-settings-ai-{id}-edit").into()),
-                RowAction::Edit,
-                cx.listener(move |this, _, window, cx| this.open_ai_form(Some(id), window, cx)),
-            ))
-            .child(
-                row_action(
-                    ElementId::Name(format!("app-settings-ai-{id}-remove").into()),
-                    RowAction::Delete,
-                    cx.listener(move |this, _, _, cx| this.open_remove_ai_provider(id, cx)),
-                )
-                .tip("Remove"),
-            )
-            .into_any_element(),
-    )
-}
-
 /// The three indexing levels, one lit.
 ///
 /// Named for what they cost the user rather than for what they are: "Full text" and "Full text +
 /// symbols" say what is kept, where `light` and `full` would only say which is bigger.
 fn index_level_choice(current: IndexLevel, cx: &mut Context<AppState>) -> AnyElement {
-    let pill = |id: &'static str, label: &'static str, level: IndexLevel| {
-        choice_pill(
-            id,
-            label,
-            current == level,
-            cx.listener(move |this, _, _, cx| this.set_index_level(level, cx)),
-        )
-    };
-
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap_1()
-        .child(pill("app-settings-index-none", "Off", IndexLevel::None))
-        .child(pill(
-            "app-settings-index-light",
-            "Full text",
-            IndexLevel::Light,
-        ))
-        .child(pill(
-            "app-settings-index-full",
-            "Full text + symbols",
-            IndexLevel::Full,
-        ))
-        .into_any_element()
-}
-
-/// Confinement, the home a confined agent runs with, and the directories it may reach past its
-/// policy. Every value here is host-owned, so each control writes the Host layer.
-///
-/// **Confinement of terminal panes is macOS, Linux and Windows.** `confined_launch` in the
-/// harness library renders a `sandbox-exec` policy on macOS; on Linux and Windows it renders this
-/// same binary invoked again, which runs in the pane and lets isol8 create the harness from in
-/// there, onto the pty or ConPTY the host already opened. Anywhere else the toggle is disabled
-/// rather than offering a switch that does nothing.
-fn isolation(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
-    let host = &app.workbench.settings.host;
-    let supported = cfg!(any(
-        target_os = "macos",
-        target_os = "linux",
-        target_os = "windows"
-    ));
-
-    let mut toggle = check_box(
-        "app-settings-isolate-agents",
-        host.isolate_agents,
-        cx.listener(move |this, _, _, cx| {
-            if supported {
-                this.toggle_isolate_agents(cx);
+    const LEVELS: [(IndexLevel, &str); 3] = [
+        (IndexLevel::None, "Off"),
+        (IndexLevel::Light, "Full text"),
+        (IndexLevel::Full, "Full text + symbols"),
+    ];
+    let labels: Vec<(&str, Option<&str>)> =
+        LEVELS.iter().map(|(_, label)| (*label, None)).collect();
+    let view = cx.entity();
+    choice_group(
+        "app-settings-index",
+        &labels,
+        LEVELS
+            .iter()
+            .position(|(level, _)| *level == current)
+            .unwrap_or(0),
+        true,
+        crate::ui::indexed(&view, |this, ix, _, cx| {
+            if let Some((level, _)) = LEVELS.get(ix) {
+                this.set_index_level(*level, cx);
             }
         }),
-    );
-    if !supported {
-        toggle = toggle.opacity(0.5);
-    }
-
-    column(vec![
-        heading(
-            "Isolation",
-            "What an agent may reach, and whose home it runs in. These are the host's own \
-             settings, so they apply to every agent this host starts.",
-        ),
-        div()
-            .flex()
-            .flex_none()
-            .child(match supported {
-                true => state_chip(
-                    "Confinement available on this machine",
-                    theme::success(),
-                    1.0,
-                ),
-                false => state_chip(
-                    "Confinement is macOS, Linux and Windows only \u{2014} agents here run \
-                     unconfined",
-                    theme::warning(),
-                    1.0,
-                ),
-            })
-            .into_any_element(),
-        setting_row(
-            "Confine agents to their project",
-            "An agent reads and writes only its project's folder, plus a throwaway configuration \
-             of its own. Off, an agent can reach anywhere on the machine.",
-            toggle.into_any_element(),
-        ),
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(label_block(
-                "The agent's home",
-                "Which $HOME a confined agent runs with.",
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .children(home_cards(host, cx)),
-            )
-            .when(matches!(host.agent_home, AgentHome::Named(_)), |this| {
-                this.child(
-                    field(theme::border(), false)
-                        .h(px(30.))
-                        .w(px(300.))
-                        .px_2()
-                        .child(Input::new(&app.agent_home_input).appearance(false)),
-                )
-            })
-            .into_any_element(),
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(label_block(
-                "Extra grants",
-                "Directories an agent may reach beyond its policy \u{2014} a toolchain installed \
-                 somewhere unusual, a shared cache. Read-only unless you say otherwise.",
-            ))
-            .child(grant_chips(app, cx))
-            .into_any_element(),
-    ])
+    )
+    .into_any_element()
 }
 
-/// The three homes, one lit. The same card shape the kitchen sink draws the permission modes in.
-fn home_cards(
-    host: &kubiq_proto::settings::HostSettings,
-    cx: &mut Context<AppState>,
-) -> Vec<AnyElement> {
-    const HOMES: [(&str, &str, &str); 3] = [
-        (
-            "inherit",
-            "Your home",
-            "Recommended. The agent reads and writes only what its policy grants, inside your own \
-             home, so your toolchain works.",
-        ),
-        (
-            "ephemeral",
-            "A fresh one each run",
-            "Nothing an agent leaves behind survives. Nothing it needs is there either: cargo, \
-             npm and dotnet will not find their caches.",
-        ),
-        (
-            "named",
-            "A named home",
-            "Kept under Kubiq's own state, so a second run finds what the first left. You \
-             populate it yourself.",
-        ),
-    ];
-
-    HOMES
-        .iter()
-        .map(|(key, label, note)| {
-            let home = match *key {
-                "ephemeral" => AgentHome::Ephemeral,
-                "named" => AgentHome::Named(String::new()),
-                _ => AgentHome::Inherit,
-            };
-            let selected =
-                std::mem::discriminant(&host.agent_home) == std::mem::discriminant(&home);
-
-            card(
-                ElementId::Name(format!("app-settings-home-{key}").into()),
-                if selected {
-                    theme::accent()
-                } else {
-                    theme::border()
-                },
-                selected,
-            )
-            .px_3()
-            .py_2()
-            .gap_1()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(status_dot(
-                        if selected {
-                            theme::accent()
-                        } else {
-                            theme::text_faint()
-                        },
-                        if selected {
-                            theme::accent_soft()
-                        } else {
-                            theme::surface()
-                        },
-                    ))
-                    .child(label_block(label, note)),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| this.set_agent_home(home.clone(), cx)))
-            .into_any_element()
-        })
-        .collect()
-}
-
-/// One removable chip per grant, then the field a path is typed into. Clicking a chip flips it
-/// between read-only and read-write; the `\u{d7}` drops it.
-fn grant_chips(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
-    let chips: Vec<AnyElement> = app
-        .workbench
-        .settings
-        .host
-        .extra_grants
-        .iter()
-        .enumerate()
-        .map(|(index, grant)| {
-            let (word, colour, fill) = match grant.write {
-                true => ("rw", theme::warning(), theme::warning_soft()),
-                false => ("ro", theme::text_muted(), theme::surface()),
-            };
-            removable_tag(
-                ElementId::Name(format!("app-settings-grant-{index}").into()),
-                ElementId::Name(format!("app-settings-grant-drop-{index}").into()),
-                format!("{} \u{b7} {word}", grant.path),
-                format!(
-                    "{} \u{2014} {}. Click to make it {}.",
-                    grant.path,
-                    if grant.write {
-                        "read-write"
-                    } else {
-                        "read-only"
-                    },
-                    if grant.write {
-                        "read-only"
-                    } else {
-                        "read-write"
-                    },
-                ),
-                fill,
-                colour,
-                colour,
-                false,
-                cx.listener(move |this, _, _, cx| this.toggle_grant_write(index, cx)),
-                cx.listener(move |this, _, _, cx| this.remove_extra_grant(index, cx)),
-            )
-            .into_any_element()
-        })
-        .collect();
-
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .flex_wrap()
-        .children(chips)
-        .child(
-            field(theme::border(), false)
-                .h(px(26.))
-                .w(px(200.))
-                .px_2()
-                .child(Input::new(&app.grant_path_input).appearance(false)),
-        )
-        .child(icon_button_tip(
-            "app-settings-grant-add",
-            IconName::Plus,
-            "Add grant",
-            true,
-            cx.listener(|this, _, window, cx| this.add_extra_grant(window, cx)),
-        ))
-        .into_any_element()
-}
-
-/// Two lists, in the order the reader needs them: the harnesses this machine has, then the
-/// identities registered here.
-///
-/// They are different kinds of thing and the section says so rather than running them together:
-/// a harness is a tool the host found and the command it is started with, an identity is a
-/// config home one or more harnesses sign into. `Add harness` belongs to the second list,
-/// because signing in is what makes an identity (`D194`).
-fn harnesses(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
-    let mut rows = vec![heading(
-        "Harnesses",
-        "Every agent runs on a harness, as an identity. One identity signs in to a harness \
-         once, and every agent running as it shares that login.",
-    )];
-    if let Some(error) = app.workbench.settings.error.clone() {
-        rows.push(error_banner(&error, cx));
-    }
-    rows.push(section_label("Installed").into_any_element());
-    rows.push(harness_list(app, cx));
-    rows.push(section_label("ACP registry").into_any_element());
-    rows.push(acp_registry(app, cx));
-    rows.push(section_label("Identities").into_any_element());
-    rows.push(
-        div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .child(primary_button(
-                "app-settings-add-harness",
-                Some(IconName::Plus),
-                "Add harness",
-                cx.listener(|this, _, window, cx| this.open_harness_login(window, cx)),
-            ))
-            .into_any_element(),
-    );
-    rows.push(accounts(app, cx));
-    rows.extend(acp_switches(app, cx));
-    column(rows)
-}
-
-/// One switch per ACP harness that is a *second* wire onto a tool that already has a native one —
-/// `claude-code-acp` and `codex-acp` as the library lists them today.
-///
-/// **Off by default, and the pairing is read from the list rather than named here**
-/// ([`crate::state::WorkbenchState::native_sibling`]). The native path is the better one — no
-/// adapter process, no npm dependency between Kubiq and the model, and three readings no ACP
-/// adapter states (`D95`) — so offering both wires for one tool in every start menu is two rows
-/// where the user has one question. On, the harness is offered everywhere any other is, including
-/// `harness_list`'s inventory above; off, it is offered nowhere and this switch is the only place
-/// it is still named at all — so this list always draws every sibling regardless of its switch,
-/// or turning one back on becomes impossible.
-///
-/// At the end of the section because it qualifies the list above rather than adding to it.
-fn acp_switches(app: &AppState, cx: &mut Context<AppState>) -> Vec<AnyElement> {
-    app.workbench
-        .acp_siblings()
-        .into_iter()
-        .map(|info| {
-            // Named for the tool, not for the adapter: "Enable Claude Code ACP" is the question,
-            // and the native sibling is what holds the tool's own name.
-            let native = app
-                .workbench
-                .native_sibling(info)
-                .map(|it| it.label.clone())
-                .unwrap_or_else(|| info.label.clone());
-            let id = info.id.clone();
-            let on = app.workbench.settings.ui.acp_enabled.contains(&info.id);
-            setting_row(
-                &format!("Enable {native} ACP"),
-                "Offer this tool's Agent Client Protocol wire as a harness of its own. Off, the \
-                 native wire is the only one on offer \u{2014} it runs no adapter process and \
-                 states the context window, a delegate's spend and the full token breakdown, none \
-                 of which ACP carries. Off, its row above in Installed disappears too; this \
-                 switch is what brings it back.",
-                check_box(
-                    ElementId::Name(format!("app-settings-acp-enable-{}", info.id).into()),
-                    on,
-                    cx.listener(move |this, _, _, cx| this.toggle_acp_harness(id.clone(), cx)),
-                )
-                .into_any_element(),
-            )
-        })
-        .collect()
-}
-
-/// The ACP registry: a `Check` button and the origin note, then one row per registry agent this
-/// machine has something of — installed (`Add` / `Remove`, with an update label), needing an
-/// adapter (`Install`), or needing node / uv first. Agents not found, downloadable or runnable via
-/// `npx` / `uvx` are counted behind `Show N more` and listed when it is on, each with `Locate…`.
-fn acp_registry(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
-    let view = &app.workbench.settings.acp_registry;
-    let added = &app.workbench.settings.host.acp_agents;
-    let small = theme::font(Family::Chrome, Role::Meta);
-    let body = theme::font(Family::Chrome, Role::Body);
-
-    let check = if view.checking {
-        div()
-            .text_size(body)
-            .text_color(theme::text_faint())
-            .child("Checking\u{2026}")
-            .into_any_element()
-    } else {
-        ghost_button(
-            "app-settings-acp-registry-check",
-            Some(IconName::Search),
-            "Check",
-            cx.listener(|this, _, _, cx| this.check_acp_registry(cx)),
-        )
-        .tooltip(|window, cx| {
-            gpui_component::tooltip::Tooltip::new(
-                "Fetch the ACP agent registry and look for its agents on this machine",
-            )
-            .build(window, cx)
-        })
-        .into_any_element()
-    };
-    let mut col = div().flex().flex_col().gap_1().child(
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(check)
-            .children(view.note.clone().map(|note| {
-                div()
-                    .text_size(small)
-                    .text_color(theme::text_muted())
-                    .child(note)
-            })),
-    );
-    let Some(agents) = &view.agents else {
-        return col.into_any_element();
-    };
-
-    for agent in agents {
-        let id = agent.id.clone();
-        let action: AnyElement = if let Some(builtin) = &agent.builtin {
-            div()
-                .text_size(small)
-                .text_color(theme::text_faint())
-                .child(format!("Built in as {builtin}"))
-                .into_any_element()
-        } else {
-            let locate = |id: String, cx: &mut Context<AppState>| {
-                ghost_button(
-                    ElementId::Name(format!("app-settings-acp-{id}-locate").into()),
-                    None,
-                    "Locate\u{2026}",
-                    cx.listener(move |this, _, window, cx| {
-                        this.open_harness_command(Some(id.clone()), window, cx)
-                    }),
-                )
-                .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new(
-                        "Tell Kubiq where this agent's command is on this machine",
-                    )
-                    .build(window, cx)
-                })
-            };
-            match agent.status {
-                AcpRegistryStatus::NotInstalled
-                | AcpRegistryStatus::Downloadable
-                | AcpRegistryStatus::ViaRunner
-                    if !view.show_more =>
-                {
-                    continue;
-                }
-                AcpRegistryStatus::NotInstalled => locate(id, cx).into_any_element(),
-                AcpRegistryStatus::Downloadable if view.installing.contains(&agent.id) => div()
-                    .text_size(small)
-                    .text_color(theme::text_faint())
-                    .child("Downloading\u{2026}")
-                    .into_any_element(),
-                AcpRegistryStatus::Downloadable => {
-                    let (name, url, verified) =
-                        (agent.name.clone(), agent.detail.clone(), agent.verified);
-                    let tip = SharedString::from(agent.detail.clone());
-                    let download_id = id.clone();
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .when(!verified, |row| {
-                            row.child(
-                                div()
-                                    .text_size(small)
-                                    .text_color(theme::warning())
-                                    .child("unverified"),
-                            )
-                        })
-                        .child(
-                            ghost_button(
-                                ElementId::Name(
-                                    format!("app-settings-acp-{}-download", agent.id).into(),
-                                ),
-                                Some(IconName::ArrowDown),
-                                "Download",
-                                cx.listener(move |this, _, _, cx| {
-                                    if verified {
-                                        this.install_acp_adapter(download_id.clone(), false, cx)
-                                    } else {
-                                        this.open_download_unverified(
-                                            download_id.clone(),
-                                            name.clone(),
-                                            url.clone(),
-                                            cx,
-                                        )
-                                    }
-                                }),
-                            )
-                            .tooltip(move |window, cx| {
-                                gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-                            }),
-                        )
-                        .child(locate(id, cx))
-                        .into_any_element()
-                }
-                AcpRegistryStatus::ViaRunner => {
-                    let runner = agent.runner.clone().unwrap_or_else(|| "npx".to_string());
-                    let on = added.contains(&agent.id);
-                    let add_id = id.clone();
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_size(small)
-                                .text_color(theme::text_faint())
-                                .child(format!("runs via {runner}")),
-                        )
-                        .child(ghost_button(
-                            ElementId::Name(format!("app-settings-acp-{}-add", agent.id).into()),
-                            Some(if on { IconName::Minus } else { IconName::Plus }),
-                            if on { "Remove" } else { "Add" },
-                            cx.listener(move |this, _, _, cx| {
-                                this.toggle_acp_agent(add_id.clone(), cx)
-                            }),
-                        ))
-                        .child(locate(id, cx))
-                        .into_any_element()
-                }
-                AcpRegistryStatus::Installed => {
-                    let on = added.contains(&agent.id);
-                    let updating = view.installing.contains(&agent.id);
-                    let (name, verified) = (agent.name.clone(), agent.verified);
-                    let update_id = id.clone();
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .children(agent.update.as_ref().map(|version| {
-                            if updating {
-                                return div()
-                                    .text_size(small)
-                                    .text_color(theme::text_faint())
-                                    .child("Updating\u{2026}")
-                                    .into_any_element();
-                            }
-                            let version = version.clone();
-                            ghost_button(
-                                ElementId::Name(
-                                    format!("app-settings-acp-{}-update", agent.id).into(),
-                                ),
-                                Some(IconName::ArrowDown),
-                                format!("Update to {version}"),
-                                cx.listener(move |this, _, _, cx| {
-                                    if verified {
-                                        this.install_acp_adapter(update_id.clone(), false, cx)
-                                    } else {
-                                        this.open_download_unverified(
-                                            update_id.clone(),
-                                            name.clone(),
-                                            String::new(),
-                                            cx,
-                                        )
-                                    }
-                                }),
-                            )
-                            .into_any_element()
-                        }))
-                        .child(ghost_button(
-                            ElementId::Name(format!("app-settings-acp-{}-add", agent.id).into()),
-                            Some(if on { IconName::Minus } else { IconName::Plus }),
-                            if on { "Remove" } else { "Add" },
-                            cx.listener(move |this, _, _, cx| {
-                                this.toggle_acp_agent(id.clone(), cx)
-                            }),
-                        ))
-                        .into_any_element()
-                }
-                AcpRegistryStatus::NeedsAdapter if view.installing.contains(&agent.id) => div()
-                    .text_size(small)
-                    .text_color(theme::text_faint())
-                    .child("Installing\u{2026}")
-                    .into_any_element(),
-                AcpRegistryStatus::NeedsAdapter => {
-                    let command = SharedString::from(agent.detail.clone());
-                    ghost_button(
-                        ElementId::Name(format!("app-settings-acp-{}-install", agent.id).into()),
-                        Some(IconName::ArrowDown),
-                        "Install",
-                        cx.listener(move |this, _, _, cx| {
-                            this.install_acp_adapter(id.clone(), false, cx)
-                        }),
-                    )
-                    .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(command.clone()).build(window, cx)
-                    })
-                    .into_any_element()
-                }
-                AcpRegistryStatus::NeedsInstaller => div()
-                    .text_size(small)
-                    .text_color(theme::warning())
-                    .child(format!("Needs {} to install its adapter", agent.detail))
-                    .into_any_element(),
-            }
-        };
-        let detail = match agent.status {
-            AcpRegistryStatus::Installed => agent.detail.clone(),
-            _ => agent.description.clone(),
-        };
-        let outcome = view.installed.get(&agent.id).cloned();
-        col = col.child(
-            div()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .py_1()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_w(px(0.))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .gap_2()
-                                        .text_size(body)
-                                        .text_color(theme::text())
-                                        .child(agent.name.clone())
-                                        .child(
-                                            div()
-                                                .text_size(small)
-                                                .text_color(theme::text_faint())
-                                                .child(agent.version.clone()),
-                                        ),
-                                )
-                                .child(elided(
-                                    ElementId::Name(
-                                        format!("app-settings-acp-{}-detail", agent.id).into(),
-                                    ),
-                                    detail,
-                                    theme::text_muted(),
-                                    small,
-                                )),
-                        )
-                        .child(action),
-                )
-                .children(outcome.map(|(ok, detail)| {
-                    div()
-                        .text_size(small)
-                        .text_color(if ok {
-                            theme::success()
-                        } else {
-                            theme::danger()
-                        })
-                        .child(if detail.is_empty() {
-                            if ok {
-                                "Installed".to_string()
-                            } else {
-                                "Install failed".to_string()
-                            }
-                        } else {
-                            detail
-                        })
-                })),
-        );
-    }
-    let more = agents
-        .iter()
-        .filter(|it| {
-            it.builtin.is_none()
-                && matches!(
-                    it.status,
-                    AcpRegistryStatus::NotInstalled
-                        | AcpRegistryStatus::Downloadable
-                        | AcpRegistryStatus::ViaRunner
-                )
-        })
-        .count();
-    if more > 0 {
-        col = col.child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(ghost_button(
-                    "app-settings-acp-registry-more",
-                    None,
-                    if view.show_more {
-                        "Show fewer".to_string()
-                    } else {
-                        format!("Show {more} more")
-                    },
-                    cx.listener(|this, _, _, cx| this.toggle_acp_show_more(cx)),
-                ))
-                .child(
-                    div()
-                        .text_size(small)
-                        .text_color(theme::text_faint())
-                        .child("Registry agents not installed on this machine."),
-                ),
-        );
-    }
-    col.into_any_element()
-}
-
-/// One row per harness the host lists: its name, drawn faint when it is not installed, how much
-/// of its plan is left, the command Kubiq starts it with where that is still a question, and what
-/// an ACP harness said it can do.
-///
-/// Nothing here is signed in — that is the identity's, one list down. This says which tools
-/// exist, how much each one has left and how it is launched.
-///
-/// **`Command` is drawn on every row**, built-in and registry alike: the harness this machine
-/// found is not always the one the user wants run. A row with an override reads `Custom command`,
-/// read from `HostSettings::agent_commands`, which is on this side of the wire.
-///
-/// **An ACP harness with a native sibling and its switch off draws no row here at all**
-/// ([`crate::state::WorkbenchState::acp_sibling_gated`]) — this list is the inventory of what is
-/// offered, and a gated sibling is offered nowhere. Its `Enable <tool> ACP` switch, drawn by
-/// [`acp_switches`], is the only thing that still names it, and turning that switch on is what
-/// brings its row back.
-fn harness_list(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
-    let now_ms = chrono::Utc::now().timestamp_millis();
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .children(
-            app.workbench
-                .agent_types
-                .iter()
-                .filter(|info| !app.workbench.acp_sibling_gated(info))
-                .map(|info| {
-                    let id = info.id.clone();
-                    let custom = app
-                        .workbench
-                        .settings
-                        .host
-                        .agent_commands
-                        .contains_key(&info.id);
-                    // A harness row runs as nobody, so the reading it shows is its first signed-in
-                    // identity's — the same figure that identity's own block draws, not a second one, and
-                    // named as that identity's rather than left to read as the harness's own total. With
-                    // no identity there is nothing to read at all, which `harness_quota` says in as many
-                    // words.
-                    let account = app
-                        .workbench
-                        .settings
-                        .accounts_for(&info.id)
-                        .first()
-                        .map(|it| it.id.clone());
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap_2()
-                                .py_1()
-                                .child(
-                                    div()
-                                        .text_size(theme::font(Family::Chrome, Role::Body))
-                                        .text_color(if info.available {
-                                            theme::text()
-                                        } else {
-                                            theme::text_faint()
-                                        })
-                                        .child(SharedString::from(info.label.clone())),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .child(ghost_button(
-                                            ElementId::Name(
-                                                format!("app-settings-{}-command", info.id).into(),
-                                            ),
-                                            None,
-                                            if custom { "Custom command" } else { "Command" },
-                                            cx.listener(move |this, _, window, cx| {
-                                                this.open_harness_command(
-                                                    Some(id.clone()),
-                                                    window,
-                                                    cx,
-                                                )
-                                            }),
-                                        ))
-                                        .children(capabilities_button(app, &info.id, cx)),
-                                ),
-                        )
-                        .child(harness_quota(
-                            app,
-                            account.as_deref(),
-                            &info.id,
-                            now_ms,
-                            QuotaScope::Harness,
-                            cx,
-                        ))
-                        .into_any_element()
-                }),
-        )
-        .into_any_element()
-}
-
-/// The saved setups, their own section: what exists, and the one button that writes another.
-///
-/// Its own section rather than the tail of Harnesses (where it lived until `T-206`): a harness is
-/// a tool this machine has and a definition is a recipe written against one, and reading a list of
-/// recipes under the heading of the tools is what made the two read as one list.
-fn agent_definitions(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
-    let mut rows = vec![heading(
-        "Agent definitions",
-        "A definition is a saved setup \u{2014} which harness, as whom, on which model, with what \
-         it may do without asking. Every start is offered one, and a mission's coordinator and \
-         workers are chosen from them.",
-    )];
-    if let Some(error) = app.workbench.settings.error.clone() {
-        rows.push(error_banner(&error, cx));
-    }
-    rows.push(add_definition_button(
+/// The Agent definitions section: the shared renderer, at the application level.
+fn agent_definitions(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    crate::ui::agent_definitions::panel(
         app,
-        "app-settings-add-definition",
-        None,
+        window,
         cx,
-    ));
-    rows.push(definitions(app, cx));
-    column(rows)
-}
-
-/// `Add agent`, drawn unavailable where the host would refuse it.
-///
-/// **A refusal the interface can see coming is drawn, not waited for.** With no harness on this
-/// machine a definition names nothing that could run, and the host rejects the save; the button
-/// says so on its hover and takes no click, rather than opening a form whose Save fails. Editing
-/// an existing definition stays available on such a machine — that is the host's rule too, and it
-/// is what repairs one.
-pub(crate) fn add_definition_button(
-    app: &AppState,
-    id: &'static str,
-    project: Option<ProjectId>,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    if !app.can_write_definition() {
-        return div()
-            .id(ElementId::Name(format!("{id}-unavailable").into()))
-            .opacity(0.5)
-            .child(ghost_button(
-                id,
-                Some(IconName::Plus),
-                "Add agent",
-                |_, _, _| {},
-            ))
-            .tooltip({
-                let reason = app.no_harness_reason();
-                move |window, cx| gpui_component::tooltip::Tooltip::new(reason).build(window, cx)
-            })
-            .into_any_element();
-    }
-    div()
-        .child(ghost_button(
-            id,
-            Some(IconName::Plus),
-            "Add agent",
-            cx.listener(move |this, _, window, cx| {
-                this.open_definition_form(None, project, window, cx)
-            }),
-        ))
-        .into_any_element()
+        crate::ui::agent_definitions::Level::App,
+        true,
+    )
 }
 
 /// The `kubiq` command on the shell's `PATH`.
@@ -2900,11 +1882,17 @@ pub(crate) fn add_definition_button(
 /// directories were considered. The interface owns none of these paths and asks for one of three
 /// actions; `app/settings.rs` sends them and the answer redraws this section.
 fn command_line(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+    let bar = section_bar("app-command-line", "Command line", None, None, None, None);
+    let intro = note(COMMAND_LINE_NOTE, theme::text_muted());
     let Some(cli) = app.workbench.settings.cli.clone() else {
-        return column(vec![
-            heading(COMMAND_LINE_NOTE.0, COMMAND_LINE_NOTE.1),
-            note("Looking\u{2026}", theme::text_faint()),
-        ]);
+        return section_page(
+            "app-command-line",
+            bar,
+            vec![
+                intro,
+                loading("app-command-line-loading", Some("Looking\u{2026}")).into_any_element(),
+            ],
+        );
     };
 
     let installed = cli.installed.is_some();
@@ -2920,66 +1908,101 @@ fn command_line(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         .find(|dir| dir.chosen)
         .is_some_and(|dir| dir.on_path);
 
-    let status = match (&cli.installed, cli.stale, cli.target.is_some(), on_path) {
+    // `None` is a plain fact with no verdict in it, drawn as a faint line.
+    let (text, kind) = match (&cli.installed, cli.stale, cli.target.is_some(), on_path) {
         (_, _, false, _) => (
-            "No directory on this machine can hold the command.".to_string(),
-            theme::danger(),
+            "Cannot install: no writable folder on PATH.".to_string(),
+            Some(Status::Error),
         ),
         (Some(path), true, ..) => (
-            format!("{path} \u{2014} launches another build of Kubiq"),
-            theme::danger(),
+            format!("Out of date: {path} opens a different Kubiq build."),
+            Some(Status::Error),
         ),
-        (Some(path), false, _, true) => (format!("{path} \u{b7} on PATH"), theme::text_muted()),
+        (Some(path), false, _, true) => (format!("{path} is on PATH."), Some(Status::Ok)),
         (Some(path), false, _, false) => (
-            format!("{path} \u{b7} not on PATH \u{2014} add it to your shell profile"),
-            theme::text_faint(),
+            format!("{path} is not on PATH. Add its folder to your shell profile."),
+            Some(Status::Warning),
         ),
-        (None, .., true) => (format!("would be written to {target}"), theme::text_faint()),
+        (None, .., true) => (format!("Installs to {target}."), None),
         (None, ..) => (
-            format!("would be written to {target} \u{b7} not on PATH"),
-            theme::text_faint(),
+            format!("Installs to {target}. That folder is not on PATH."),
+            Some(Status::Warning),
         ),
     };
 
-    let mut rows = vec![
-        heading(COMMAND_LINE_NOTE.0, COMMAND_LINE_NOTE.1),
-        setting_row(
-            "The `kubiq` command",
-            "`kubiq .` opens a folder as a project and `kubiq README.md` opens a file, in the \
-             window that already holds it when there is one.",
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(
-                    primary_button(
-                        "app-settings-cli-action",
-                        Some(IconName::SquareTerminal),
-                        verb,
-                        cx.listener(move |this, _, _, cx| {
-                            this.ask_cli_shortcut(action);
-                            cx.notify();
-                        }),
-                    )
-                    .when(cli.target.is_none(), |button| button.opacity(0.5)),
-                )
-                .child(note(&status.0, status.1))
-                .into_any_element(),
-        ),
-    ];
+    let remove_key = "app-settings-cli-remove";
+    let control = if verb == "Remove" {
+        if app.workbench.settings.row_confirm.as_deref() == Some(remove_key) {
+            inline_confirm(
+                remove_key,
+                "Remove the kubiq command?",
+                "Remove",
+                "Keep",
+                true,
+                cx.listener(move |this, _, _, cx| {
+                    this.keep_row(cx);
+                    this.ask_cli_shortcut(action);
+                    cx.notify();
+                }),
+                cx.listener(|this, _, _, cx| this.keep_row(cx)),
+            )
+        } else {
+            ghost_button(
+                remove_key,
+                Some(IconName::Delete),
+                verb,
+                cx.listener(|this, _, _, cx| this.ask_row_delete(remove_key.to_string(), cx)),
+            )
+            .into_any_element()
+        }
+    } else {
+        primary_button_if(
+            "app-settings-cli-action",
+            Some(IconName::SquareTerminal),
+            verb,
+            cli.target.is_some(),
+            "Cannot install: no writable folder on PATH.",
+            cx.listener(move |this, _, _, cx| {
+                this.ask_cli_shortcut(action);
+                cx.notify();
+            }),
+        )
+        .into_any_element()
+    };
+
+    let mut rows = vec![intro];
     if let Some(error) = cli.error.clone() {
-        rows.push(error_banner(&error, cx));
+        rows.push(banner(
+            "app-command-line-error",
+            Status::Error,
+            &error,
+            Some(Box::new(cx.listener(|this, _, _, cx| {
+                this.dismiss_section_notice(SettingsSection(ids::COMMAND_LINE), cx)
+            }))),
+        ));
     }
+    rows.push(match kind {
+        Some(kind) => setting_row_status(
+            "The kubiq command",
+            "kubiq . opens a folder as a project. kubiq README.md opens a file. Both use the \
+             window that already holds it, when there is one.",
+            control,
+            Some((kind, text.as_str())),
+        ),
+        None => setting_row_status(
+            "The kubiq command",
+            &format!("kubiq . opens a folder as a project. kubiq README.md opens a file. {text}"),
+            control,
+            None,
+        ),
+    });
     rows.push(candidate_list(&cli));
-    column(rows)
+    section_page("app-command-line", bar, rows)
 }
 
-/// The section's own heading, named once because the "looking" state draws it too.
-const COMMAND_LINE_NOTE: (&str, &str) = (
-    "Command line",
-    "A small script Kubiq writes into a directory on your PATH. Removing it removes only that \
-     script \u{2014} never a `kubiq` you put there yourself.",
-);
+/// The section's own intro, named once because the "looking" state draws it too.
+const COMMAND_LINE_NOTE: &str = "A small script Kubiq writes into a directory on your PATH. \
+     Removing it removes only that script, never a kubiq you put there yourself.";
 
 /// *Open in Kubiq* on Explorer's right-click menu.
 ///
@@ -2987,20 +2010,35 @@ const COMMAND_LINE_NOTE: (&str, &str) = (
 /// registry key and names no executable, and `app/settings.rs` sends one of three actions whose
 /// answer redraws this section.
 fn shell_integration(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+    let bar = section_bar(
+        "app-shell-integration",
+        "Shell integration",
+        None,
+        None,
+        None,
+        None,
+    );
+    let intro = note(SHELL_INTEGRATION_NOTE, theme::text_muted());
     let Some(shell) = app.workbench.settings.shell.clone() else {
-        return column(vec![
-            heading(SHELL_INTEGRATION_NOTE.0, SHELL_INTEGRATION_NOTE.1),
-            note("Looking\u{2026}", theme::text_faint()),
-        ]);
+        return section_page(
+            "app-shell-integration",
+            bar,
+            vec![
+                intro,
+                loading("app-shell-integration-loading", Some("Looking\u{2026}"))
+                    .into_any_element(),
+            ],
+        );
     };
     if !shell.supported {
-        return column(vec![
-            heading(SHELL_INTEGRATION_NOTE.0, SHELL_INTEGRATION_NOTE.1),
-            note(
-                "This host has no file-manager menu Kubiq can join.",
-                theme::text_faint(),
-            ),
-        ]);
+        return section_page(
+            "app-shell-integration",
+            bar,
+            vec![
+                intro,
+                note("Not available on this system.", theme::text_faint()),
+            ],
+        );
     }
 
     let (verb, action) = match (shell.installed, shell.stale) {
@@ -3010,57 +2048,94 @@ fn shell_integration(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     };
     let status = match (shell.installed, shell.stale) {
         (true, true) => (
-            "Installed \u{2014} launches another build of Kubiq",
-            theme::danger(),
+            "Out of date: it opens a different Kubiq build.",
+            Some(Status::Error),
         ),
-        (true, false) => (
-            "Installed \u{b7} on the right-click menu",
-            theme::text_muted(),
-        ),
-        (false, _) => ("Not installed", theme::text_faint()),
+        (true, false) => ("Installed on the right-click menu.", Some(Status::Ok)),
+        (false, _) => ("Not installed.", None),
+    };
+
+    let remove_key = "app-settings-shell-remove";
+    let control = if verb == "Remove" {
+        if app.workbench.settings.row_confirm.as_deref() == Some(remove_key) {
+            inline_confirm(
+                remove_key,
+                "Remove Open in Kubiq?",
+                "Remove",
+                "Keep",
+                true,
+                cx.listener(move |this, _, _, cx| {
+                    this.keep_row(cx);
+                    this.ask_shell_integration(action);
+                    cx.notify();
+                }),
+                cx.listener(|this, _, _, cx| this.keep_row(cx)),
+            )
+        } else {
+            ghost_button(
+                remove_key,
+                Some(IconName::Delete),
+                verb,
+                cx.listener(|this, _, _, cx| this.ask_row_delete(remove_key.to_string(), cx)),
+            )
+            .into_any_element()
+        }
+    } else {
+        primary_button_if(
+            "app-settings-shell-action",
+            Some(IconName::FolderOpen),
+            verb,
+            shell.command.is_some(),
+            "Kubiq cannot find its own executable.",
+            cx.listener(move |this, _, _, cx| {
+                this.ask_shell_integration(action);
+                cx.notify();
+            }),
+        )
+        .into_any_element()
     };
 
     let mut rows = vec![
-        heading(SHELL_INTEGRATION_NOTE.0, SHELL_INTEGRATION_NOTE.1),
-        setting_row(
+        intro,
+        setting_row_status(
             "Open in Kubiq",
-            "Right-click a file, a folder, or the empty space inside an open folder and pick Open \
-             in Kubiq: the path opens in the window that is already up.",
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(
-                    primary_button(
-                        "app-settings-shell-action",
-                        Some(IconName::FolderOpen),
-                        verb,
-                        cx.listener(move |this, _, _, cx| {
-                            this.ask_shell_integration(action);
-                            cx.notify();
-                        }),
-                    )
-                    .when(shell.command.is_none(), |button| button.opacity(0.5)),
-                )
-                .child(note(status.0, status.1))
-                .into_any_element(),
+            "Right-click a file, a folder, or the empty space inside an open folder and pick \
+             Open in Kubiq. The path opens in the window that is already up.",
+            control,
+            status.1.map(|kind| (kind, status.0)),
         ),
     ];
+    if status.1.is_none() {
+        rows.push(note(status.0, theme::text_faint()));
+    }
     if let Some(command) = &shell.command {
-        rows.push(note(&format!("Runs {command}"), theme::text_faint()));
+        rows.push(
+            elided(
+                "app-shell-command",
+                format!("Runs {command}"),
+                theme::text_faint(),
+                theme::font(Family::Chrome, Role::Meta),
+            )
+            .into_any_element(),
+        );
     }
     if let Some(error) = shell.error.clone() {
-        rows.push(error_banner(&error, cx));
+        rows.push(banner(
+            "app-shell-integration-error",
+            Status::Error,
+            &error,
+            Some(Box::new(cx.listener(|this, _, _, cx| {
+                this.dismiss_section_notice(SettingsSection(ids::SHELL_INTEGRATION), cx)
+            }))),
+        ));
     }
-    column(rows)
+    section_page("app-shell-integration", bar, rows)
 }
 
-/// The section's own heading, named once because the "looking" state draws it too.
-const SHELL_INTEGRATION_NOTE: (&str, &str) = (
-    "Shell integration",
-    "Adds Open in Kubiq to the Explorer right-click menu for files, folders and folder \
-     backgrounds, for the current user only. Removing it removes only the entries Kubiq wrote.",
-);
+/// The section's own intro, named once because the "looking" state draws it too.
+const SHELL_INTEGRATION_NOTE: &str = "Adds Open in Kubiq to the Explorer right-click menu for \
+     files, folders and folder backgrounds, for the current user only. Removing it removes only \
+     the entries Kubiq wrote.";
 
 /// Every directory considered, in the order the host considered them, so a machine that has none
 /// of them says why rather than failing silently.
@@ -3068,51 +2143,39 @@ fn candidate_list(cli: &CliShortcut) -> AnyElement {
     let rows: Vec<AnyElement> = cli
         .candidates
         .iter()
-        .map(|dir| {
-            let chosen = dir.chosen;
+        .enumerate()
+        .map(|(index, dir)| {
             let state = match (dir.exists, dir.on_path) {
-                (false, _) => "missing",
-                (true, true) => "exists \u{b7} on PATH",
-                (true, false) => "exists \u{b7} not on PATH",
+                (false, _) => "Missing",
+                (true, true) => "Exists, on PATH",
+                (true, false) => "Exists, not on PATH",
             };
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_size(theme::font(Family::Chrome, Role::Meta))
-                .child(
-                    div()
-                        .w(px(220.))
-                        .text_color(if chosen {
-                            theme::text()
-                        } else {
-                            theme::text_muted()
-                        })
-                        .child(SharedString::from(dir.path.clone())),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .text_color(theme::text_faint())
-                        .child(SharedString::from(state)),
-                )
-                .when(chosen, |row| {
-                    row.child(
-                        div()
-                            .text_color(theme::accent())
-                            .child(SharedString::from("\u{2713} chosen")),
-                    )
-                })
-                .into_any_element()
+            let chips = if dir.chosen {
+                vec![state_chip("Chosen", theme::success(), 1.0).into_any_element()]
+            } else {
+                Vec::new()
+            };
+            list_row(
+                ElementId::Name(format!("app-cli-dir-{index}").into()),
+                &dir.path,
+                state,
+                chips,
+                Vec::new(),
+            )
         })
         .collect();
 
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .children(rows)
-        .into_any_element()
+    record_list(
+        "app-cli-dirs",
+        ListHeader {
+            title: "Folders considered".into(),
+            count: rows.len(),
+            filter: None,
+            add: None,
+        },
+        rows,
+        note("No folder on PATH was considered.", theme::text_faint()),
+    )
 }
 
 /// One line of status beside a control, in the weight the settings rows use for it.
@@ -3124,338 +2187,6 @@ fn note(text: &str, colour: gpui::Rgba) -> AnyElement {
         .into_any_element()
 }
 
-/// What the host last refused for a rename, delete or sign-out. The same warning-banner shape
-/// `ui/project_menu.rs`'s row confirmations use, dismissible because it is history the moment
-/// it is read.
-pub(crate) fn error_banner(error: &str, cx: &mut Context<AppState>) -> AnyElement {
-    div()
-        .px_3()
-        .py_2()
-        .flex()
-        .items_center()
-        .gap_2()
-        .bg(theme::warning_soft())
-        .border_l(px(theme::accent_edge()))
-        .border_color(theme::warning())
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .text_size(theme::font(Family::Chrome, Role::Label))
-                .text_color(theme::text())
-                .child(SharedString::from(error.to_string())),
-        )
-        .child(ghost_button(
-            "app-settings-account-error-dismiss",
-            None,
-            "Dismiss",
-            cx.listener(|this, _, _, cx| this.dismiss_account_error(cx)),
-        ))
-        .into_any_element()
-}
-
-/// The identities registered here, each with the harnesses it can actually start.
-///
-/// What a block shows is a *reference*: a name, and which harnesses have a config home signed
-/// in under it, each with the check status last asked for. No credential and no path — neither
-/// ever crosses the bus, so neither is here to draw.
-fn accounts(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
-    if app.workbench.settings.accounts.is_empty() {
-        return div()
-            .px_3()
-            .py_8()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_1()
-            .child(
-                div()
-                    .text_size(theme::font(Family::Chrome, Role::Body))
-                    .text_color(theme::text_muted())
-                    .child(SharedString::from("No identities registered.")),
-            )
-            .child(
-                div()
-                    .text_size(theme::font(Family::Chrome, Role::Meta))
-                    .text_color(theme::text_faint())
-                    .child(SharedString::from(
-                        "Add one to sign in — the harness runs its own login, into that \
-                         identity's config home.",
-                    )),
-            )
-            .into_any_element();
-    }
-
-    let now_ms = chrono::Utc::now().timestamp_millis();
-    let accounts = app.workbench.settings.accounts.clone();
-
-    div()
-        .flex()
-        .flex_col()
-        .gap_4()
-        .children(
-            accounts
-                .iter()
-                .map(|account| account_block(app, account, now_ms, cx)),
-        )
-        .into_any_element()
-}
-
-/// The saved setups, one row each: what it is called, and what it starts.
-///
-/// Empty says so in one line rather than drawing a headed list with nothing under it: this is the
-/// section's own list now, so the absence is the section's answer.
-fn definitions(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
-    if app.workbench.settings.definitions.is_empty() {
-        return note("No agent definitions yet.", theme::text_faint());
-    }
-    let definitions = app.workbench.settings.definitions.clone();
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        // No section label: the section's own heading says the same words a line above it.
-        .children(
-            definitions
-                .iter()
-                .map(|definition| definition_row(app, definition, None, cx)),
-        )
-        .into_any_element()
-}
-
-/// One saved setup: `reviewer — Codex · gpt-5 · plan`, and the way back into its form.
-///
-/// Every field after the harness is optional and an empty one is left out rather than drawn as an
-/// empty pill. A definition naming a harness this machine does not have reads faint, the same way a
-/// harness row that is not installed does.
-pub(crate) fn definition_row(
-    app: &AppState,
-    definition: &AgentDefinition,
-    scope: Option<ProjectId>,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let available = app
-        .workbench
-        .agent_types
-        .iter()
-        .any(|info| info.id == definition.agent_type && info.available);
-
-    let mut parts = vec![harness_label(app, &definition.agent_type).to_string()];
-    parts.extend(definition.account.clone().filter(|it| !it.is_empty()));
-    parts.extend(definition.model.clone().filter(|it| !it.is_empty()));
-    parts.extend(
-        definition
-            .mode
-            .as_deref()
-            .filter(|it| !it.is_empty())
-            .map(|mode| mode_label(app, &definition.agent_type, mode).to_string()),
-    );
-    // The MCP servers this definition launches with — saved on it the same way the account, model
-    // and mode above are, so the summary line names everything a run of it starts composed of.
-    if !definition.mcps.is_empty() {
-        parts.push(match definition.mcps.len() {
-            1 => "1 MCP".to_string(),
-            n => format!("{n} MCPs"),
-        });
-    }
-    if !definition.skills.is_empty() {
-        parts.push(match definition.skills.len() {
-            1 => "1 skill".to_string(),
-            n => format!("{n} skills"),
-        });
-    }
-
-    let edit = definition.clone();
-    let clone_id = definition.id.clone();
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .py_1()
-        .child(
-            // The text part takes what the actions leave and clips; the actions never shrink.
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .gap_0p5()
-                .min_w(px(0.))
-                .overflow_hidden()
-                .child(
-                    // Title line: the name and its tags; clipped, never pushed into the actions.
-                    div()
-                        .flex()
-                        .items_center()
-                        .h(px(26.))
-                        .gap_2()
-                        .min_w(px(0.))
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_size(theme::font(Family::Chrome, Role::Body))
-                                // A switched-off setup reads faint for the same reason a harness
-                                // that is not installed does: it is listed, and it is not on offer.
-                                .text_color(if available && !definition.disabled {
-                                    theme::text()
-                                } else {
-                                    theme::text_faint()
-                                })
-                                .child(SharedString::from(definition.id.clone())),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .gap_2()
-                                .children(definition_marks(definition)),
-                        ),
-                )
-                // The summary gets a line of its own, full column width, elided with the whole
-                // text on hover — beside the name it was squeezed into the actions.
-                .child(
-                    elided(
-                        ElementId::Name(
-                            format!("app-settings-definition-{}-summary", definition.id).into(),
-                        ),
-                        parts.join(" \u{b7} "),
-                        theme::text_muted(),
-                        theme::font(Family::Chrome, Role::Meta),
-                    )
-                    // `elided` fills a row; in this column it is one line tall, not a share of it.
-                    .flex_none(),
-                )
-                // What the definition is for, under the name — one line, elided rather than
-                // wrapped: this row is a summary, not the form.
-                .children(
-                    definition
-                        .description
-                        .as_deref()
-                        .filter(|it| !it.is_empty())
-                        .map(|description| {
-                            elided(
-                                ElementId::Name(
-                                    format!(
-                                        "app-settings-definition-{}-description",
-                                        definition.id
-                                    )
-                                    .into(),
-                                ),
-                                description.to_string(),
-                                theme::text_muted(),
-                                theme::font(Family::Chrome, Role::Meta),
-                            )
-                            .flex_none()
-                        }),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_1()
-                // A project's own row also switches off from here; a global has its off switch
-                // in the form. Both delete, in the scope the row lives in. The text verb comes
-                // before the icons.
-                .when(scope.is_some(), |row| {
-                    let toggle = definition.clone();
-                    row.child(ghost_button(
-                        ElementId::Name(
-                            format!("app-settings-definition-{}-toggle", definition.id).into(),
-                        ),
-                        None,
-                        if definition.disabled {
-                            "Enable"
-                        } else {
-                            "Disable"
-                        },
-                        cx.listener(move |this, _, _, cx| {
-                            this.toggle_definition_disabled(toggle.clone(), cx)
-                        }),
-                    ))
-                })
-                .child(row_action(
-                    ElementId::Name(
-                        format!("app-settings-definition-{}-edit", definition.id).into(),
-                    ),
-                    RowAction::Edit,
-                    cx.listener(move |this, _, window, cx| {
-                        this.open_definition_form(Some(edit.clone()), None, window, cx)
-                    }),
-                ))
-                .child(row_action(
-                    ElementId::Name(
-                        format!("app-settings-definition-{}-clone", definition.id).into(),
-                    ),
-                    RowAction::Clone,
-                    cx.listener(move |this, _, _, cx| {
-                        this.clone_definition(clone_id.clone(), scope, cx)
-                    }),
-                ))
-                .child(row_action(
-                    ElementId::Name(
-                        format!("app-settings-definition-{}-delete", definition.id).into(),
-                    ),
-                    RowAction::Delete,
-                    {
-                        let delete_id = definition.id.clone();
-                        cx.listener(move |this, _, _, cx| {
-                            this.open_delete_definition(delete_id.clone(), scope, cx)
-                        })
-                    },
-                )),
-        )
-        .into_any_element()
-}
-
-/// The badges a row wears for what the record says about itself: its tags, and the off switch.
-/// The two role tags take the colours the roles always had; any other tag is a plain label. Colour,
-/// not wording alone — "Off" is a status, and the status group is what says so.
-fn definition_marks(definition: &AgentDefinition) -> Vec<AnyElement> {
-    let mut marks = Vec::new();
-    for tag in &definition.tags {
-        let colour = match tag.as_str() {
-            kubiq_proto::messages::TAG_COORDINATOR => theme::accent(),
-            kubiq_proto::messages::TAG_WORKER => theme::info(),
-            kubiq_proto::messages::TAG_DOC => theme::agent_controlled(),
-            _ => theme::text_muted(),
-        };
-        marks.push(badge(tag, colour).into_any_element());
-    }
-    if definition.disabled {
-        marks.push(badge("Off", theme::warning()).into_any_element());
-    }
-    // A harness agent says so, and where its copies are — the folders as the host named them.
-    if let Some(local) = &definition.local {
-        marks.push(badge("Local", theme::info()).into_any_element());
-        if !local.folders.is_empty() {
-            marks.push(
-                div()
-                    .text_size(theme::font(Family::Chrome, Role::Meta))
-                    .text_color(theme::text_faint())
-                    .child(SharedString::from(local.folders.join(", ")))
-                    .into_any_element(),
-            );
-        }
-    }
-    marks
-}
-
-/// A mode's display name, through the harness's own list — falling back to the raw value when
-/// the harness is gone or no longer offers it.
-fn mode_label<'a>(app: &'a AppState, agent_type: &str, mode: &'a str) -> &'a str {
-    app.workbench
-        .agent_types
-        .iter()
-        .find(|info| info.id == agent_type)
-        .and_then(|info| info.modes.iter().find(|choice| choice.value == mode))
-        .map(|choice| choice.name.as_str())
-        .unwrap_or(mode)
-}
-
 /// The harness's display name, resolved through what the host offers — falling back to the
 /// raw id when the host does not (or no longer) list that harness.
 fn harness_label<'a>(app: &'a AppState, agent_type: &'a str) -> &'a str {
@@ -3465,204 +2196,6 @@ fn harness_label<'a>(app: &'a AppState, agent_type: &'a str) -> &'a str {
         .find(|info| info.id == agent_type)
         .map(|info| info.label.as_str())
         .unwrap_or(agent_type)
-}
-
-/// One account: its header, and one line per harness signed into its config home.
-fn account_block(
-    app: &AppState,
-    account: &AccountInfo,
-    now_ms: i64,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let id = account.id.clone();
-
-    let header = {
-        let rename_id = id.clone();
-        let delete_id = id.clone();
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .py_1()
-            .border_b_1()
-            .border_color(theme::border())
-            .child(
-                div()
-                    .text_size(theme::font(Family::Chrome, Role::Body))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme::text())
-                    .child(SharedString::from(id.clone())),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(row_action(
-                        ElementId::Name(format!("app-settings-account-{id}-rename").into()),
-                        RowAction::Rename,
-                        cx.listener(move |this, _, window, cx| {
-                            this.open_rename_account(rename_id.clone(), window, cx)
-                        }),
-                    ))
-                    .child(row_action(
-                        ElementId::Name(format!("app-settings-account-{id}-delete").into()),
-                        RowAction::Delete,
-                        cx.listener(move |this, _, _, cx| {
-                            this.open_delete_account(delete_id.clone(), cx)
-                        }),
-                    )),
-            )
-    };
-
-    let rows: Vec<AnyElement> = if account.logged_in.is_empty() {
-        vec![
-            div()
-                .py_1()
-                .text_size(theme::font(Family::Chrome, Role::Meta))
-                .text_color(theme::text_faint())
-                .child(SharedString::from("not signed in"))
-                .into_any_element(),
-        ]
-    } else {
-        account
-            .logged_in
-            .iter()
-            .map(|agent_type| {
-                // The row and what the plan has left are one block: the usage sits under the
-                // login it is about, indented under it, rather than in a section of its own that
-                // would have to name the harness a second time.
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(harness_row(app, &id, agent_type, now_ms, cx))
-                    .child(harness_quota(
-                        app,
-                        Some(&id),
-                        agent_type,
-                        now_ms,
-                        QuotaScope::Account,
-                        cx,
-                    ))
-                    .into_any_element()
-            })
-            .collect()
-    };
-
-    div()
-        .flex()
-        .flex_col()
-        .child(header)
-        .child(div().flex().flex_col().gap_1().pl_1().pt_1().children(rows))
-        .into_any_element()
-}
-
-/// One harness under one account: its display name, its last-checked status, and the three
-/// things that can be done to that home's login rather than to the account as a whole.
-///
-/// What the harness *is* — its command, what it said it can do — belongs to
-/// [`harness_list`] one section up, where it is stated once instead of once per identity.
-fn harness_row(
-    app: &AppState,
-    account: &str,
-    agent_type: &str,
-    now_ms: i64,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let label = harness_label(app, agent_type).to_string();
-    let status = app
-        .workbench
-        .settings
-        .statuses
-        .get(&(agent_type.to_string(), account.to_string()));
-
-    let status_line = status.map(|status| {
-        let colour = if matches!(status, LoginStatus::Expired { .. }) {
-            theme::danger()
-        } else if matches!(status, LoginStatus::Missing) {
-            theme::text_faint()
-        } else {
-            theme::text_muted()
-        };
-        div()
-            .text_size(theme::font(Family::Chrome, Role::Meta))
-            .text_color(colour)
-            .child(SharedString::from(describe_status(status, now_ms)))
-            .into_any_element()
-    });
-
-    let (check_id, reauth_id, signout_id) = (
-        ElementId::Name(format!("app-settings-account-{account}-{agent_type}-check").into()),
-        ElementId::Name(format!("app-settings-account-{account}-{agent_type}-reauth").into()),
-        ElementId::Name(format!("app-settings-account-{account}-{agent_type}-signout").into()),
-    );
-
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .py_1()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .min_w(px(0.))
-                .child(
-                    div()
-                        .text_size(theme::font(Family::Chrome, Role::Body))
-                        .text_color(theme::text())
-                        .child(SharedString::from(label)),
-                )
-                .children(status_line),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(ghost_button(
-                    reauth_id,
-                    None,
-                    "Re-authenticate",
-                    cx.listener({
-                        let account = account.to_string();
-                        let agent_type = agent_type.to_string();
-                        move |this, _, _, cx| {
-                            this.reauthenticate_harness(agent_type.clone(), account.clone(), cx)
-                        }
-                    }),
-                ))
-                .child(ghost_button(
-                    signout_id,
-                    None,
-                    "Sign out",
-                    cx.listener({
-                        let account = account.to_string();
-                        let agent_type = agent_type.to_string();
-                        move |this, _, _, cx| {
-                            this.open_sign_out(agent_type.clone(), account.clone(), cx)
-                        }
-                    }),
-                ))
-                .child(
-                    row_action(
-                        check_id,
-                        RowAction::Test,
-                        cx.listener({
-                            let account = account.to_string();
-                            let agent_type = agent_type.to_string();
-                            move |this, _, _, cx| {
-                                this.check_harness_login(agent_type.clone(), account.clone(), cx)
-                            }
-                        }),
-                    )
-                    .tip("Check"),
-                ),
-        )
-        .into_any_element()
 }
 
 /// Which section a quota block is drawn in. Two things turn on it, and both are why this is a
@@ -3864,42 +2397,6 @@ fn harness_quota(
     block.child(foot).into_any_element()
 }
 
-/// What an ACP harness said it can do, behind an icon beside that harness's `Command` under
-/// `Installed` (`T-207`).
-///
-/// A fact about the tool, not about who it runs as, so it sits on the harness row rather than on
-/// an identity's. Drawn only for a harness that speaks ACP — for any other there is nothing to say
-/// that the absence of the button does not already say. The reading itself is its own dialog now:
-/// inline, it was a block per harness that a reader had to scroll past to reach the next one. See
-/// [`crate::ui::acp_capabilities::dialog`].
-fn capabilities_button(
-    app: &AppState,
-    agent_type: &str,
-    cx: &mut Context<AppState>,
-) -> Option<AnyElement> {
-    if !app
-        .workbench
-        .agent_type(agent_type)
-        .is_some_and(|info| info.acp)
-    {
-        return None;
-    }
-    let id = agent_type.to_string();
-    Some(
-        icon_button(
-            ElementId::Name(format!("app-settings-{agent_type}-capabilities").into()),
-            IconName::Info,
-            false,
-            cx.listener(move |this, _, _, cx| this.open_capabilities(id.clone(), cx)),
-        )
-        .tooltip(|window, cx| {
-            gpui_component::tooltip::Tooltip::new("What this harness said it can do")
-                .build(window, cx)
-        })
-        .into_any_element(),
-    )
-}
-
 /// One window the provider states: what it calls it, how full it is, the reading in words, and
 /// when it comes back.
 ///
@@ -3973,701 +2470,6 @@ fn quota_gauge_row(
     }
 }
 
-/// The rename, delete or sign-out question over one account, drawn from the same place the
-/// login modal is: over the settings page, so it layers correctly above it.
-pub fn account_dialog(
-    app: &AppState,
-    window: &mut Window,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let view = cx.entity();
-    match app.workbench.settings.dialog.clone() {
-        None => div().into_any_element(),
-        Some(AccountDialog::Rename { account }) => {
-            let value = app.account_rename_input.read(cx).value().to_string();
-            let enabled = !value.trim().is_empty() && value.trim() != account;
-            prompt_modal(
-                "app-settings-account-rename",
-                "Rename account",
-                Some("Every harness signed in here keeps its login and answers to the new name."),
-                "Name",
-                &app.account_rename_input,
-                "Rename",
-                enabled,
-                crate::ui::handler(&view, |this, _, cx| this.confirm_rename_account(cx)),
-                crate::ui::handler(&view, |this, _, cx| this.close_account_dialog(cx)),
-                window,
-                cx,
-            )
-        }
-        Some(AccountDialog::Delete { account }) => confirm_modal(
-            "app-settings-account-delete",
-            "Delete account",
-            &format!(
-                "Delete {account}? Every harness config home under it goes with it, and the \
-                 logins the harnesses kept there. Unlike forgetting a project, there is nothing \
-                 left behind."
-            ),
-            "Delete",
-            true,
-            crate::ui::handler(&view, |this, _, cx| this.confirm_delete_account(cx)),
-            crate::ui::handler(&view, |this, _, cx| this.close_account_dialog(cx)),
-            window,
-        ),
-        Some(AccountDialog::SignOut {
-            agent_type,
-            account,
-        }) => {
-            let label = harness_label(app, &agent_type).to_string();
-            confirm_modal(
-                "app-settings-account-signout",
-                "Sign out",
-                &format!(
-                    "Sign {account} out of {label}? {account} keeps its other harnesses — only \
-                     {label}'s config home for {account}, and the login it holds, is removed."
-                ),
-                "Sign out",
-                true,
-                crate::ui::handler(&view, |this, _, cx| this.confirm_sign_out(cx)),
-                crate::ui::handler(&view, |this, _, cx| this.close_account_dialog(cx)),
-                window,
-            )
-        }
-        Some(AccountDialog::DownloadUnverified { name, url, .. }) => confirm_modal(
-            "app-settings-acp-download-unverified",
-            "Download unverified binary",
-            &format!(
-                "{name} publishes no checksum for this download, so Kubiq cannot check it is the \
-                 file the registry meant.{} Download it anyway?",
-                if url.is_empty() {
-                    String::new()
-                } else {
-                    format!(" It comes from {url}.")
-                }
-            ),
-            "Download",
-            true,
-            crate::ui::handler(&view, |this, _, cx| this.confirm_download_unverified(cx)),
-            crate::ui::handler(&view, |this, _, cx| this.close_account_dialog(cx)),
-            window,
-        ),
-        Some(AccountDialog::DeleteDefinition { id, project }) => confirm_modal(
-            "definition-delete",
-            "Delete agent",
-            &if let Some(folders) = app
-                .workbench
-                .settings
-                .project_definitions
-                .iter()
-                .find(|it| it.id == id && it.project == project)
-                .and_then(|it| it.local.as_ref())
-            {
-                format!(
-                    "Delete the local agent {id}? Its file is removed from {} \u{2014} every \
-                     harness that reads it loses it.",
-                    folders.folders.join(", ")
-                )
-            } else if project.is_some() {
-                format!(
-                    "Delete {id} from this project? The setup is gone for good; the \
-                     application's own agents are not touched."
-                )
-            } else {
-                format!(
-                    "Delete the global agent {id}? The setup is gone for good, and projects \
-                     that use it lose it; a project's own agent of the same name is not touched."
-                )
-            },
-            "Delete",
-            true,
-            crate::ui::handler(&view, |this, _, cx| this.confirm_delete_definition(cx)),
-            crate::ui::handler(&view, |this, _, cx| this.close_account_dialog(cx)),
-            window,
-        ),
-    }
-}
-
-/// The definition form: a name, and every question a start answers.
-///
-/// It is [`crate::ui::new_agent::body`] with a name field above it — a definition is a saved answer
-/// to the same questions, so it asks them with the same rows rather than with a second set that
-/// would drift. What it drops is what a saved setup does not have: the definition half of the target
-/// picker, and the Start button.
-pub fn definition_form(
-    app: &AppState,
-    window: &mut Window,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let Some(form) = app.workbench.settings.definition_form.clone() else {
-        return div().into_any_element();
-    };
-    let view = cx.entity();
-    let named = !app.definition_id_input.read(cx).value().trim().is_empty();
-    let ready = named && !form.agent_type.is_empty();
-
-    let body = div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .pt_3()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(crate::ui::kit::label_hint(
-                    "app-settings-definition-name-hint",
-                    "Name",
-                    "What to call this setup. Saving over an existing name replaces it.",
-                ))
-                .child(
-                    field(
-                        theme::border(),
-                        app.definition_id_input
-                            .read(cx)
-                            .focus_handle(cx)
-                            .is_focused(window),
-                    )
-                    .h(px(30.))
-                    .px_2()
-                    .child(Input::new(&app.definition_id_input).appearance(false)),
-                ),
-        )
-        .child(crate::ui::new_agent::body(app, window, cx))
-        .into_any_element();
-
-    // The same action row the New agent modal draws: what is not built yet on the left, what the
-    // form is for on the right.
-    let footer = crate::ui::new_agent::footer_row(
-        app,
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(ghost_button(
-                "app-settings-definition-cancel",
-                None,
-                "Cancel",
-                cx.listener(|this, _, _, cx| this.close_definition_form(cx)),
-            ))
-            .child(
-                primary_button(
-                    "app-settings-definition-save",
-                    None,
-                    "Save",
-                    cx.listener(|this, _, _, cx| this.save_new_agent_definition(cx)),
-                )
-                .when(!ready, |button| button.opacity(0.5)),
-            )
-            .into_any_element(),
-        cx,
-    );
-
-    crate::ui::new_agent::confirmable(
-        div().child(modal(
-            "app-settings-definition",
-            theme::accent(),
-            "Agent",
-            body,
-            footer,
-            crate::ui::dismiss(&view, Layer::AgentDefinitionForm, |this, _, cx| {
-                this.close_definition_form(cx)
-            }),
-            window,
-        )),
-        cx,
-    )
-    .when(form.folders_open, |this| {
-        this.child(crate::ui::new_agent::folders_modal(app, &form, window, cx))
-    })
-    .into_any_element()
-}
-
-/// The login modal: pick a harness, name the identity, watch the harness do its own login into
-/// that identity's config home (`D194`) — or, with nobody to sign in, the command editor on the
-/// same first step.
-///
-/// Four steps, one at a time, and the user can leave at any of them. Leaving a running login
-/// abandons it, which is safe by construction: the host reads the closed pane as a sign-in that
-/// did not finish, and no account is written.
-///
-/// This is a modal rather than a tab on purpose: an OAuth flow wants the whole of the user's
-/// attention for the half-minute it takes, and a login that scrolled away behind a pane is a
-/// login nobody finishes.
-pub fn login(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
-    let Some(login) = &app.workbench.settings.login else {
-        return div().into_any_element();
-    };
-    let view = cx.entity();
-    // Only the Running step is a full-screen TUI's terminal; every other step is a short
-    // question and stays at the ordinary modal width — a 960px-wide modal holding one text
-    // field would look absurd.
-    let wide = matches!(login.step, LoginStep::Running { .. });
-
-    let (title, body, footer) = match &login.step {
-        LoginStep::Choosing { agent_type } => (
-            if login.command_only {
-                "Harness command"
-            } else {
-                "Add harness"
-            },
-            choosing(app, agent_type.as_deref(), login.command_only, window, cx),
-            choosing_footer(
-                agent_type.is_some(),
-                login.command_only,
-                // A harness that can sign in by code offers that beside its own pane sign-in.
-                agent_type.as_deref().is_some_and(|id| {
-                    app.workbench
-                        .agent_types
-                        .iter()
-                        .any(|info| info.id == id && info.device_login)
-                }),
-                cx,
-            ),
-        ),
-        // The connector flow's own device-code body: the same thing asked the same way. The
-        // window it is good for is the host's wait, fifteen minutes.
-        LoginStep::DeviceCode {
-            verification_url,
-            user_code,
-            ..
-        } => (
-            "Signing in",
-            device_code(user_code, verification_url, 15 * 60, cx),
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(ghost_button(
-                    "app-settings-login-cancel-code",
-                    None,
-                    "Cancel",
-                    cx.listener(|this, _, _, cx| this.close_harness_login(cx)),
-                ))
-                .into_any_element(),
-        ),
-        LoginStep::Starting { agent_type } => (
-            "Signing in",
-            starting(app, agent_type),
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(ghost_button(
-                    "app-settings-login-cancel-starting",
-                    None,
-                    "Cancel",
-                    cx.listener(|this, _, _, cx| this.close_harness_login(cx)),
-                ))
-                .into_any_element(),
-        ),
-        LoginStep::Running { pane } => (
-            "Signing in",
-            running(app, *pane, &login.links, cx),
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                // Not "Abort": a harness whose login is its ordinary screen (grok) never ends
-                // by itself, so this button is how a finished sign-in gets reported. It stops
-                // the harness and the modal stays up to say how it went — the X beside the
-                // title is still the way out that reports nothing.
-                .child(ghost_button(
-                    "app-settings-login-abort",
-                    None,
-                    "Done",
-                    cx.listener(|this, _, _, cx| this.finish_harness_login(cx)),
-                ))
-                .into_any_element(),
-        ),
-        LoginStep::Done { signed_in, message } => (
-            if *signed_in {
-                "Signed in"
-            } else {
-                "Not signed in"
-            },
-            div().pt_3().child(modal_note(message)).into_any_element(),
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(primary_button(
-                    "app-settings-login-done",
-                    None,
-                    "Close",
-                    cx.listener(|this, _, _, cx| this.close_harness_login(cx)),
-                ))
-                .into_any_element(),
-        ),
-    };
-
-    if wide {
-        modal_sized(
-            "app-settings-login",
-            theme::accent(),
-            theme::login_modal_width(),
-            Some(theme::login_modal_height()),
-            title,
-            None,
-            body,
-            footer,
-            crate::ui::dismiss(&view, Layer::Login, |this, _, cx| {
-                this.close_harness_login(cx)
-            }),
-            window,
-        )
-    } else {
-        modal(
-            "app-settings-login",
-            theme::accent(),
-            title,
-            body,
-            footer,
-            crate::ui::dismiss(&view, Layer::Login, |this, _, cx| {
-                this.close_harness_login(cx)
-            }),
-            window,
-        )
-    }
-}
-
-/// Step one: which harness, and what to call the identity — the command editor being the same
-/// step with the identity half left off.
-fn choosing(
-    app: &AppState,
-    chosen: Option<&str>,
-    command_only: bool,
-    window: &mut Window,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let focused = app
-        .login_account_input
-        .read(cx)
-        .focus_handle(cx)
-        .is_focused(window);
-
-    div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .pt_3()
-        .child(modal_note(if command_only {
-            "The command Kubiq starts this harness with. Empty runs the harness's own command."
-        } else {
-            "The harness runs its own sign-in, into this identity's config home. It keeps and \
-             refreshes its login there, and every agent running as this identity shares it."
-        }))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(label_block(
-                    "Harness",
-                    if command_only {
-                        "Which tool this command starts."
-                    } else {
-                        "Which tool this identity signs in to."
-                    },
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        // Every harness, installed or not: one that is missing is exactly the
-                        // case a custom command fixes, so it reads faint — the way a definition
-                        // naming an absent harness does — and stays pickable.
-                        //
-                        // A sign-in offers fewer: only a harness that runs from the account's
-                        // own config home has anywhere for this flow to log into (`D194`).
-                        .children(
-                            app.workbench
-                                .agent_types
-                                .iter()
-                                // A harness offered nowhere a run begins is offered nothing to
-                                // sign in to either: a login against a wire the window will not
-                                // start is a credential nothing can use. The command editor
-                                // shares this picker and is *not* narrowed — it is reached from
-                                // the row under `Installed`, which stays drawn whatever the
-                                // switch says, and a row whose button opened an empty picker
-                                // would be a command nobody could edit.
-                                .filter(|agent_type| {
-                                    command_only || app.workbench.harness_offered(agent_type)
-                                })
-                                .filter(|agent_type| command_only || agent_type.shares_home)
-                                .map(|agent_type| {
-                                    let id = agent_type.id.clone();
-                                    choice_pill(
-                                        ElementId::Name(
-                                            format!("app-settings-login-harness-{}", agent_type.id)
-                                                .into(),
-                                        ),
-                                        &agent_type.label,
-                                        chosen == Some(agent_type.id.as_str()),
-                                        cx.listener(move |this, _, window, cx| {
-                                            this.pick_login_harness(id.clone(), window, cx)
-                                        }),
-                                    )
-                                    .when(!agent_type.available, |pill| pill.opacity(0.55))
-                                }),
-                        )
-                        // A registry agent that was not found is in no list yet; its pill is the
-                        // one thing that says what this command is for.
-                        .children(
-                            chosen
-                                .filter(|id| {
-                                    command_only
-                                        && !app.workbench.agent_types.iter().any(|it| it.id == *id)
-                                })
-                                .map(|id| {
-                                    let name = app
-                                        .workbench
-                                        .settings
-                                        .acp_registry
-                                        .agents
-                                        .iter()
-                                        .flatten()
-                                        .find(|it| it.id == id)
-                                        .map_or(id, |it| it.name.as_str());
-                                    choice_pill(
-                                        ElementId::Name(
-                                            format!("app-settings-login-harness-{id}").into(),
-                                        ),
-                                        name,
-                                        true,
-                                        |_, _, _| {},
-                                    )
-                                }),
-                        ),
-                ),
-        )
-        .when(chosen.is_some(), |body| {
-            body.child(login_command(app, window, cx))
-        })
-        .when(!command_only, |body| {
-            body.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(label_block(
-                        "Name",
-                        "What to call this identity. One name can sign in to several harnesses.",
-                    ))
-                    .child(
-                        field(theme::border(), focused)
-                            .h(px(30.))
-                            .px_2()
-                            .child(Input::new(&app.login_account_input).appearance(false)),
-                    ),
-            )
-        })
-        .into_any_element()
-}
-
-/// The custom command for the picked harness: a ghost button that opens a field, the field
-/// itself, and the one line the host answered when `Check` was pressed.
-///
-/// Empty means "whatever the library would run", which is what the placeholder says. Closing the
-/// field is what saves it, so an emptied field closed again is how an override is removed.
-fn login_command(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
-    let login = app.workbench.settings.login.as_ref();
-    let open = login.is_some_and(|it| it.command_open);
-    let focused = app
-        .login_command_input
-        .read(cx)
-        .focus_handle(cx)
-        .is_focused(window);
-
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(div().child(ghost_button(
-            "app-settings-login-command-toggle",
-            None,
-            if open {
-                "Hide command"
-            } else {
-                "Custom command"
-            },
-            cx.listener(|this, _, _, cx| this.toggle_login_command(cx)),
-        )))
-        .when(open, |body| {
-            body.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        field(theme::border(), focused)
-                            .flex_1()
-                            .h(px(30.))
-                            .px_2()
-                            .child(Input::new(&app.login_command_input).appearance(false)),
-                    )
-                    // A chooser opens on the machine the window runs on, so it is only offered
-                    // when that is the host the path is for.
-                    .when(matches!(app.active_host(), HostRef::Local), |row| {
-                        row.child(ghost_button(
-                            "app-settings-login-command-browse",
-                            None,
-                            "Browse\u{2026}",
-                            cx.listener(|this, _, window, cx| {
-                                this.browse_harness_command(window, cx)
-                            }),
-                        ))
-                    })
-                    .child(ghost_button(
-                        "app-settings-login-command-check",
-                        None,
-                        "Check",
-                        cx.listener(|this, _, _, cx| this.check_login_command(cx)),
-                    )),
-            )
-            .children(
-                login
-                    .and_then(|it| it.command_check.as_ref())
-                    .map(|(ok, detail)| {
-                        note(
-                            detail,
-                            if *ok {
-                                theme::success()
-                            } else {
-                                theme::danger()
-                            },
-                        )
-                    }),
-            )
-        })
-        .into_any_element()
-}
-
-/// Step one's footer: `Sign in`, or `Save` when the modal is only editing a command. Either is
-/// dead until a harness is picked, because the other half of what `Sign in` needs — the name —
-/// is in a field this function cannot read without a window.
-fn choosing_footer(
-    picked: bool,
-    command_only: bool,
-    by_code: bool,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let action = if command_only {
-        primary_button(
-            "app-settings-login-save",
-            None,
-            "Save",
-            cx.listener(|this, _, _, cx| this.save_harness_command(cx)),
-        )
-    } else {
-        primary_button(
-            "app-settings-login-start",
-            None,
-            "Sign in",
-            cx.listener(|this, _, _, cx| this.start_harness_login(cx)),
-        )
-    };
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(ghost_button(
-            "app-settings-login-cancel",
-            None,
-            "Cancel",
-            cx.listener(|this, _, _, cx| this.close_harness_login(cx)),
-        ))
-        .when(by_code && !command_only, |row| {
-            row.child(ghost_button(
-                "app-settings-login-start-code",
-                None,
-                "Sign in with a code",
-                cx.listener(|this, _, _, cx| this.start_device_login(cx)),
-            ))
-        })
-        .child(action.when(!picked, |button| button.opacity(0.5)))
-        .into_any_element()
-}
-
-/// Between `Choosing` and `Running`: `BeginHarnessLogin` is on its way and nothing has
-/// answered yet. Without this step the picker — or, for a re-authentication, nothing at all —
-/// sat on screen after the button was pressed, reading as though the click had done nothing.
-fn starting(app: &AppState, agent_type: &str) -> AnyElement {
-    let text = format!("Starting {}\u{2026}", harness_label(app, agent_type));
-    div().pt_3().child(modal_note(&text)).into_any_element()
-}
-
-/// Step two: the harness's own login, in a real terminal.
-///
-/// This step draws in `modal_sized`'s fill shape (see `login()`), so this whole body — not just
-/// the terminal box — is a fixed-size, non-scrolling flex column: the terminal gets `flex_1` and
-/// `min_h(0)`, the pattern `ui/terminal.rs::pane` already expects, and actually fills the space
-/// because its ancestors now resolve to a real height instead of a scrolling column's hugged one.
-/// A box inside a scroller never resolves a height to measure, which is why the emulator — which
-/// measures its own bounds to decide the geometry it reports to the harness — used to sit in a
-/// hard-coded, cramped box instead.
-///
-/// The links list is capped rather than left to grow: a long list must not squeeze the terminal
-/// down, so it is `flex_none` with a `max_h` and its own scroll once there are enough URLs to
-/// need it.
-fn running(
-    app: &AppState,
-    pane: PaneId,
-    links: &[String],
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let note = "Finish the sign-in below. It may open a browser; come back here when it is done.";
-    let mut body = div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.))
-        .gap_3()
-        .pt_3()
-        .child(modal_note(note))
-        .child(
-            // `flex()` is not decoration: `terminal::pane` returns a `flex_1` column, and under
-            // the dock its parent is a flex container so it fills the panel. A plain block
-            // wrapper gives it no flex context, so it hugs its content and the emulator draws as
-            // a one-line black band across the top of an otherwise empty box.
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.))
-                .border_1()
-                .border_color(theme::border())
-                .child(crate::ui::terminal::pane(app, pane, cx)),
-        );
-
-    if !links.is_empty() {
-        body = body
-            .child(modal_note(
-                "The harness's own output printed these — offered as buttons because a \
-                 terminal is a poor place to click text.",
-            ))
-            .child(
-                div()
-                    .id("app-settings-login-links")
-                    .flex_none()
-                    .max_h(px(140.))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .children(
-                        links
-                            .iter()
-                            .enumerate()
-                            .map(|(index, url)| login_link_row(index, url.clone(), cx)),
-                    ),
-            );
-    }
-
-    body.into_any_element()
-}
-
 /// One URL the login pane printed: a button that opens it, and a small icon that copies it.
 /// Truncated so a long URL cannot blow out the modal's fixed width — the full string is still
 /// the element's tooltip, via [`elided`].
@@ -4710,95 +2512,13 @@ pub(crate) fn login_link_row(index: usize, url: String, cx: &mut Context<AppStat
         .child(icon_button(
             ElementId::Name(format!("app-settings-login-link-{index}-copy").into()),
             IconName::Copy,
+            "Copy link",
             false,
             cx.listener(move |_, _, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(copy_url.clone()));
             }),
         ))
         .into_any_element()
-}
-
-/// The identities Kubiq holds at external services.
-///
-/// Built like [`harnesses`] and reading the same three lists — connections, pinned certificates
-/// and configured OAuth applications — off `host`, which is where the host keeps them. Nothing
-/// here is mirrored into interface state, and nothing here calls the network: a row's status is
-/// whatever the host last said, never something a render asks for.
-fn connectors(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
-    let mut rows = vec![heading(
-        "Connectors",
-        "Identities at GitHub, GitLab and the rest \u{2014} used to read issues and open pull \
-         requests. Several per provider is ordinary: a work account and a personal one are two \
-         connections, not a conflict.",
-    )];
-    if let Some(error) = app.workbench.settings.error.clone() {
-        rows.push(error_banner(&error, cx));
-    }
-    rows.push(
-        div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .child(primary_button(
-                "app-settings-connect",
-                Some(IconName::Plus),
-                "Connect\u{2026}",
-                cx.listener(|this, _, window, cx| this.open_connect(window, cx)),
-            ))
-            .child(ghost_button(
-                "app-settings-app-registration",
-                Some(IconName::Plus),
-                "App registration\u{2026}",
-                cx.listener(|this, _, window, cx| this.open_app_form(None, window, cx)),
-            ))
-            .into_any_element(),
-    );
-
-    let connections = &app.workbench.settings.host.connections;
-    if connections.is_empty() {
-        rows.push(
-            div()
-                .px_3()
-                .py_8()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_1()
-                .child(
-                    div()
-                        .text_size(theme::font(Family::Chrome, Role::Body))
-                        .text_color(theme::text_muted())
-                        .child(SharedString::from("No connections.")),
-                )
-                .child(
-                    div()
-                        .text_size(theme::font(Family::Chrome, Role::Meta))
-                        .text_color(theme::text_faint())
-                        .child(SharedString::from(
-                            "Connect one to let agents reach its issues and pull requests.",
-                        )),
-                )
-                .into_any_element(),
-        );
-    } else {
-        let now_ms = chrono::Utc::now().timestamp_millis();
-        rows.push(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .children(
-                    connections
-                        .iter()
-                        .map(|connection| connection_row(app, connection, now_ms, cx)),
-                )
-                .into_any_element(),
-        );
-    }
-
-    rows.push(trusted_certs(app, cx));
-    rows.push(oauth_apps(app, cx));
-    column(rows)
 }
 
 /// The Remote section's base blocks (`ext::remote`): saved hosts, SSH profiles and the drones they
@@ -4870,8 +2590,9 @@ pub fn remote_blocks(reg: &mut Registry<crate::ext::remote::RemoteBlockSpec>) {
     );
 }
 
-/// The Remote section: a tab strip over the blocks registered for the tab it stands on — or, while
-/// one of those blocks has its drill-in editor open, that editor alone. The strip is hidden then:
+/// The Remote section: a section bar with the tab strip, over the blocks registered for the tab it
+/// stands on — or, while one of those blocks has its drill-in editor open, that editor alone. The
+/// bar is hidden then:
 /// the breadcrumb names the tab and Back returns to it, and a tab switch cannot strand an editor
 /// with unsaved changes behind another tab.
 fn remote_section(ctx: &SectionCtx<'_>, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
@@ -4906,22 +2627,42 @@ fn remote_section(ctx: &SectionCtx<'_>, window: &Window, cx: &mut Context<AppSta
         None,
         None,
     );
-    let mut rows = vec![div().flex().child(strip).into_any_element()];
+    let bar = crate::ui::kit::section_bar(
+        "app-settings-remote",
+        "Remote",
+        None,
+        Some(strip.into_any_element()),
+        None,
+        None,
+    );
+    let mut rows = Vec::new();
     let blocks: Vec<AnyElement> = crate::ext::remote::tab_blocks(current)
         .filter(|block| app.offers(block.tier))
         .map(|block| (block.render)(ctx, window, cx))
         .collect();
     if blocks.is_empty() {
         rows.push(note(
-            "Nothing here while experimental settings are off.",
+            "Turn on Experimental settings to manage remote hosts.",
             theme::text_faint(),
         ));
+        rows.push(
+            div()
+                .flex()
+                .child(ghost_button(
+                    "app-settings-remote-open-experimental",
+                    None,
+                    "Open Experimental",
+                    cx.listener(|this, _, _, cx| {
+                        this.set_settings_nav(SettingsSection(ids::EXPERIMENTAL), cx);
+                    }),
+                ))
+                .into_any_element(),
+        );
     }
     rows.extend(blocks);
-    column(rows)
+    crate::ui::kit::section_page("app-settings-remote", bar, rows)
 }
 
-/// Arriving at the Remote section runs every offered block's own `on_show`.
 /// The live HTTP publishes, grouped by project: the project's name, then a row for each folder.
 fn publishes_section(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     let mut groups: Vec<(ProjectId, Vec<&kubiq_proto::publish::PublishInfo>)> = Vec::new();
@@ -4931,59 +2672,103 @@ fn publishes_section(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             None => groups.push((publish.project_id, vec![publish])),
         }
     }
-    let mut page = div().flex().flex_col().gap_2().child(heading(
+    let bar = section_bar(
+        "app-publishes",
         "HTTP publish",
+        Some(app.publishes.live.len()),
+        None,
+        None,
+        None,
+    );
+    let mut page = vec![note(
         "Project folders served over HTTP. A publish also stops when its project closes, when the window closes or when the project is forgotten.",
-    ));
+        theme::text_faint(),
+    )];
+    let pending = app.workbench.settings.row_confirm.as_deref();
     if groups.is_empty() {
-        page = page.child(note("Nothing is published.", theme::text_faint()));
+        page.push(note("Nothing is published.", theme::text_faint()));
     }
     for (project, rows) in groups {
         let name = crate::state::windows::WindowRegistry::read(cx)
             .project(project)
             .map(|snapshot| snapshot.record.name.clone())
             .unwrap_or_else(|| "Unknown project".to_string());
-        page = page.child(section_label(&name));
-        for publish in rows {
-            let folder = match publish.rel_path.is_empty() {
-                true => "/ (project root)".to_string(),
-                false => publish.rel_path.clone(),
-            };
-            let mut detail = format!("{}  \u{b7}  bind {}", publish.url, publish.bind);
-            if crate::app::publish::is_unspecified(&publish.bind)
-                && let Some(ip) = crate::app::publish::lan_ipv4()
-            {
-                detail.push_str(&format!("  \u{b7}  network http://{ip}:{}/", publish.port));
-            }
-            let url = publish.url.clone();
-            let id = publish.id;
-            let key = format!("app-settings-publish-{id}");
-            page = page.child(list_row(
-                ElementId::Name(key.clone().into()),
-                &folder,
-                &detail,
-                Vec::new(),
-                vec![
-                    row_action(
-                        ElementId::Name(format!("{key}-open").into()),
-                        RowAction::Open,
-                        cx.listener(move |this, _, _, cx| this.open_publish_url(url.clone(), cx)),
+        let count = rows.len();
+        let rows: Vec<AnyElement> = rows
+            .into_iter()
+            .map(|publish| {
+                let folder = match publish.rel_path.is_empty() {
+                    true => "/ (project root)".to_string(),
+                    false => publish.rel_path.clone(),
+                };
+                let mut detail = format!("{}  \u{b7}  bind {}", publish.url, publish.bind);
+                if crate::app::publish::is_unspecified(&publish.bind)
+                    && let Some(ip) = crate::app::publish::lan_ipv4()
+                {
+                    detail.push_str(&format!("  \u{b7}  network http://{ip}:{}/", publish.port));
+                }
+                let url = publish.url.clone();
+                let id = publish.id;
+                let key = format!("app-settings-publish-{id}");
+                let stop_key = format!("{key}:stop");
+                let sub = (pending == Some(stop_key.as_str())).then(|| {
+                    inline_confirm(
+                        &stop_key,
+                        "Stop publishing this folder?",
+                        "Stop",
+                        "Keep",
+                        true,
+                        cx.listener(move |this, _, _, cx| {
+                            this.keep_row(cx);
+                            this.stop_publish(project, id);
+                        }),
+                        cx.listener(|this, _, _, cx| this.keep_row(cx)),
                     )
-                    .into_any_element(),
-                    row_action(
-                        ElementId::Name(format!("{key}-stop").into()),
-                        RowAction::Stop,
-                        cx.listener(move |this, _, _, _| this.stop_publish(project, id)),
-                    )
-                    .tip("Stop publish")
-                    .into_any_element(),
-                ],
-            ));
-        }
+                });
+                list_row_with(
+                    ElementId::Name(key.clone().into()),
+                    &folder,
+                    &detail,
+                    Vec::new(),
+                    vec![
+                        row_action(
+                            ElementId::Name(format!("{key}-open").into()),
+                            RowAction::Open,
+                            cx.listener(move |this, _, _, cx| {
+                                this.open_publish_url(url.clone(), cx)
+                            }),
+                        )
+                        .into_any_element(),
+                        row_action(
+                            ElementId::Name(format!("{key}-stop").into()),
+                            RowAction::Stop,
+                            cx.listener(move |this, _, _, cx| {
+                                this.ask_row_delete(stop_key.clone(), cx)
+                            }),
+                        )
+                        .tip("Stop publish")
+                        .into_any_element(),
+                    ],
+                    sub,
+                )
+            })
+            .collect();
+        page.push(record_list(
+            &format!("app-publishes-{project}"),
+            ListHeader {
+                title: name.into(),
+                count,
+                filter: None,
+                add: None,
+            },
+            rows,
+            note("Nothing is published.", theme::text_faint()),
+        ));
     }
-    page.into_any_element()
+    crate::ui::kit::section_page("app-publishes", bar, page)
 }
 
+/// Arriving at the Remote section runs every offered block's own `on_show`.
 fn remote_on_show(app: &mut AppState, cx: &mut Context<AppState>) {
     for block in crate::ext::remote::blocks() {
         if let Some(show) = block.on_show
@@ -5015,7 +2800,11 @@ fn drone_list_block(
                 .h(px(30.))
                 .w(px(300.))
                 .px_2()
-                .child(Input::new(input).appearance(false))
+                .child(
+                    Input::new(input)
+                        .appearance(false)
+                        .text_size(theme::font(Family::Chrome, Role::Body)),
+                )
                 .into_any_element(),
         ),
     ])
@@ -5045,43 +2834,37 @@ fn hosts_section(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     let open = app.workbench.settings.host_picker_open;
 
     column(vec![
-        heading(
-            "Hosts",
-            "The local machine, always attached, plus any host reached over \u{201c}Remote \
-             hosts\u{201d} in the titlebar. Picking one here only changes where a new pane \
-             or a new project lands by default \u{2014} it never moves one that already exists.",
+        crate::ui::kit::section_note(
+            "The local machine is always attached. Picking a host here sets where a new pane or project starts. It never moves an existing one.",
         ),
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(label_block("Active host", ""))
-            .child(
-                Picker::new(
-                    "app-settings-host-picker",
-                    items.get(selected).cloned().unwrap_or_default(),
-                )
-                .items(items)
-                .selected(selected)
-                .open(open)
-                .on_toggle(crate::ui::handler(&view, |this, _, cx| {
-                    this.toggle_host_picker(cx)
-                }))
-                .on_pick({
-                    let view = view.clone();
-                    let rows = rows.clone();
-                    move |index, window, cx| {
-                        let Some((entry, _)) = rows.get(index).cloned() else {
-                            return;
-                        };
-                        view.update(cx, |this, cx| this.pick_host_menu_entry(entry, window, cx));
-                    }
-                })
-                .on_dismiss(crate::ui::handler(&view, |this, _, cx| {
-                    this.toggle_host_picker(cx)
-                })),
+        setting_row(
+            "Active host",
+            "Where a new pane or a new project lands by default.",
+            Picker::new(
+                "app-settings-host-picker",
+                items.get(selected).cloned().unwrap_or_default(),
             )
+            .items(items)
+            .selected(selected)
+            .open(open)
+            .on_toggle(crate::ui::handler(&view, |this, _, cx| {
+                this.toggle_host_picker(cx)
+            }))
+            .on_pick({
+                let view = view.clone();
+                let rows = rows.clone();
+                move |index, window, cx| {
+                    let Some((entry, _)) = rows.get(index).cloned() else {
+                        return;
+                    };
+                    view.update(cx, |this, cx| this.pick_host_menu_entry(entry, window, cx));
+                }
+            })
+            .on_dismiss(crate::ui::handler(&view, |this, _, cx| {
+                this.toggle_host_picker(cx)
+            }))
             .into_any_element(),
+        ),
         div()
             .flex()
             .flex_col()
@@ -5116,6 +2899,7 @@ fn hosts_section(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
                     attached,
                     reconnecting,
                     &app.workbench.settings.failed_hosts,
+                    app.workbench.settings.row_confirm.as_deref(),
                     cx,
                 )
             }))
@@ -5136,47 +2920,64 @@ fn host_row(
     attached: Option<HostId>,
     reconnecting: bool,
     failed: &std::collections::HashSet<String>,
+    pending: Option<&str>,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let address = host.address.clone();
+    let forget_key = format!("app-settings-host-{address}-forget");
+    let confirming = pending == Some(forget_key.as_str());
     let save_id = host.id.clone();
-    let (chip, colour) = if attached.is_some() {
-        ("attached", theme::text_faint())
+    // A saved host with nothing to report wears no chip: every row here is saved.
+    let chip = if attached.is_some() {
+        Some(("Attached", theme::success()))
     } else if reconnecting {
-        ("reconnecting", theme::warning())
+        Some(("Reconnecting", theme::warning()))
     } else if failed.contains(&host.address) {
-        ("last attempt failed", theme::danger())
+        Some(("Last attempt failed", theme::danger()))
     } else {
-        ("saved", theme::text_faint())
+        None
     };
 
     let mut actions: Vec<AnyElement> = attached
         .map(|id| {
-            row_action(
+            row_verb(
                 ElementId::Name(format!("app-settings-host-{address}-disconnect").into()),
-                RowAction::Disconnect,
+                "Disconnect",
+                true,
+                "",
                 cx.listener(move |this, _, _, cx| {
                     this.disconnect_host(id, cx);
                 }),
             )
-            .into_any_element()
         })
         .into_iter()
         .collect();
-    actions.push(
+    actions.push(if confirming {
+        row_delete_confirm(
+            &forget_key,
+            "this host",
+            cx.listener(move |this, _, _, cx| {
+                this.keep_row(cx);
+                this.forget_remote_host(save_id.clone(), cx)
+            }),
+            cx.listener(|this, _, _, cx| this.keep_row(cx)),
+        )
+    } else {
         row_action(
-            ElementId::Name(format!("app-settings-host-{address}-forget").into()),
+            ElementId::Name(forget_key.clone().into()),
             RowAction::Delete,
-            cx.listener(move |this, _, _, cx| this.forget_remote_host(save_id.clone(), cx)),
+            cx.listener(move |this, _, _, cx| this.ask_row_delete(forget_key.clone(), cx)),
         )
         .tip("Forget")
-        .into_any_element(),
-    );
+        .into_any_element()
+    });
     list_row(
         ElementId::Name(format!("app-settings-host-{address}").into()),
         &host.name,
         &host.address,
-        vec![badge(chip, colour).into_any_element()],
+        chip.map(|(chip, colour)| state_chip(chip, colour, 1.0).into_any_element())
+            .into_iter()
+            .collect(),
         actions,
     )
 }
@@ -5198,7 +2999,7 @@ fn ssh_profiles(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             primary_button(
                 "app-settings-ssh-add",
                 Some(IconName::Plus),
-                "Add",
+                "Add SSH profile",
                 cx.listener(|this, _, window, cx| this.open_ssh_form(None, window, cx)),
             )
             .into_any_element(),
@@ -5259,27 +3060,31 @@ fn ssh_profile_row(app: &AppState, profile: &SshProfile, cx: &mut Context<AppSta
     // none — see this function's own note.
     let filed = profile.auth.has_secret();
     let chip = match &profile.auth {
-        SshAuth::KeyFile { .. } if filed => Some(("passphrase filed", theme::success())),
-        SshAuth::KeyFile { .. } => Some(("no passphrase", theme::text_faint())),
-        SshAuth::Password { .. } if filed => Some(("password filed", theme::success())),
+        SshAuth::KeyFile { .. } if filed => Some(("Passphrase filed", theme::success())),
+        SshAuth::KeyFile { .. } => Some(("No passphrase", theme::text_faint())),
+        SshAuth::Password { .. } if filed => Some(("Password filed", theme::success())),
         // Warning rather than danger: nothing is wrong, something is not finished — a password
         // profile with no password cannot dial.
-        SshAuth::Password { .. } => Some(("no password", theme::warning())),
+        SshAuth::Password { .. } => Some(("No password", theme::warning())),
         SshAuth::Agent | SshAuth::ConfigAlias => None,
     };
 
     // The same Test the RDP targets carry: the button turns into "Stop test" while it runs, and
     // the verdict is a line under the row.
     let test_button = if testing {
-        row_action(
+        row_verb(
             ElementId::Name(format!("app-settings-ssh-{id}-test").into()),
-            RowAction::StopTest,
+            "Stop test",
+            true,
+            "",
             cx.listener(move |this, _, _, cx| this.stop_ssh_test(id, cx)),
         )
     } else {
-        row_action(
+        row_verb(
             ElementId::Name(format!("app-settings-ssh-{id}-test").into()),
-            RowAction::Test,
+            "Test",
+            true,
+            "",
             cx.listener(move |this, _, _, cx| this.check_picked_ssh_profile(id, cx)),
         )
     };
@@ -5292,51 +3097,22 @@ fn ssh_profile_row(app: &AppState, profile: &SshProfile, cx: &mut Context<AppSta
         })
     };
 
-    // Verbs in the canonical order; Delete is the editor's, behind its inline confirm.
-    let mut actions = vec![test_button.into_any_element()];
-    if profile.terminal_enabled {
-        actions.push(
-            row_action(
-                ElementId::Name(format!("app-settings-ssh-{id}-terminal").into()),
-                RowAction::Terminal,
-                cx.listener(move |this, _, _, cx| this.open_ssh_terminal(id, cx)),
-            )
-            .into_any_element(),
-        );
-    }
-    // Offered only where there is one to forget: a control that clears nothing is a control that
-    // lies about what is filed.
-    if filed {
-        actions.push(
-            row_action(
-                ElementId::Name(format!("app-settings-ssh-{id}-forget").into()),
-                RowAction::Forget,
-                cx.listener(move |this, _, _, cx| this.forget_ssh_secret(id, cx)),
-            )
-            .into_any_element(),
-        );
-    }
-    actions.push(
+    // One quick verb (Test) and Edit. The terminal opens from the new-pane menu. Forget secret,
+    // Clone and Delete are in the editor.
+    let actions = vec![
+        test_button,
         row_action(
             ElementId::Name(format!("app-settings-ssh-{id}-edit").into()),
             RowAction::Edit,
             cx.listener(move |this, _, window, cx| this.open_ssh_form(Some(id), window, cx)),
         )
         .into_any_element(),
-    );
-    actions.push(
-        row_action(
-            ElementId::Name(format!("app-settings-ssh-{id}-clone").into()),
-            RowAction::Clone,
-            cx.listener(move |this, _, _, cx| this.clone_ssh_profile(id, cx)),
-        )
-        .into_any_element(),
-    );
+    ];
     let row = list_row(
         ElementId::Name(format!("app-settings-ssh-{id}").into()),
         &profile.name,
         &format!("{address} \u{b7} {method}"),
-        chip.map(|(text, colour)| badge(text, colour).into_any_element())
+        chip.map(|(text, colour)| state_chip(text, colour, 1.0).into_any_element())
             .into_iter()
             .collect(),
         actions,
@@ -5458,7 +3234,7 @@ fn drones_section(app: &AppState, window: &Window, cx: &mut Context<AppState>) -
     if !served.is_empty() {
         rows.push(heading(
             "Served hosts",
-            "Hosts reached over a socket (`kubiq --serve`): their tunnels ride a second \
+            "Hosts reached over a socket (kubiq --serve): their tunnels ride a second \
              connection with the same token and the same pinned key.",
         ));
         rows.extend(served.iter().map(|host| {
@@ -5551,7 +3327,7 @@ fn drone_host_section(
         }
         Some(list) => children.extend(
             list.iter()
-                .map(|drone| drone_row(&host_id, drone, busy, cx)),
+                .map(|drone| drone_row(app, &host_id, drone, busy, cx)),
         ),
     }
     children.extend(tunnels_block(app, host, window, cx));
@@ -5680,7 +3456,7 @@ fn tunnels_detail(
                     primary_button(
                         ElementId::Name(format!("{prefix}-tunnel-add").into()),
                         Some(IconName::Plus),
-                        "Add",
+                        "Add tunnel",
                         cx.listener(|this, _, window, cx| this.add_tunnel(window, cx)),
                     )
                     .into_any_element(),
@@ -5706,13 +3482,14 @@ fn tunnels_detail(
     let footer = detail_footer(
         &prefix,
         true,
+        "",
         None,
         cx.listener(|this, _, _, cx| this.close_tunnel_form(cx)),
         cx.listener(|this, _, _, cx| this.save_tunnel_form(cx)),
     );
     Some(detail_page(
         "app-settings-tunnels",
-        &["Remotes", &host.name, "Tunnels"],
+        &["Remote", &host.name, "Tunnels"],
         move |_, _, cx| {
             view.update(cx, |this, cx| {
                 let values = tunnel_form_values(this, cx);
@@ -5728,8 +3505,9 @@ fn tunnels_detail(
 }
 
 /// One running drone: its roots, uptime, pane count, version (flagged on skew) and linger, with
-/// a Stop that raises the danger confirm rather than acting at once.
+/// a Stop that asks in place rather than acting at once: stopping kills every pane it holds.
 fn drone_row(
+    app: &AppState,
     host_id: &str,
     drone: &DroneState,
     busy: bool,
@@ -5746,7 +3524,27 @@ fn drone_row(
 
     let host_id = host_id.to_string();
     let socket = drone.socket.clone();
-    let roots_for_stop = drone.roots.clone();
+    let key = format!("app-settings-drones-{host_id}-{socket}-stop");
+    let verb = if app.workbench.settings.row_confirm.as_deref() == Some(key.as_str()) {
+        inline_confirm(
+            &key,
+            "Stop this drone? Every pane it holds ends.",
+            "Stop",
+            "Keep",
+            true,
+            cx.listener(move |this, _, _, cx| this.stop_drone(host_id.clone(), socket.clone(), cx)),
+            cx.listener(|this, _, _, cx| this.keep_row(cx)),
+        )
+    } else {
+        row_action(
+            ElementId::Name(key.clone().into()),
+            RowAction::Stop,
+            cx.listener(move |this, _, _, cx| this.ask_row_delete(key.clone(), cx)),
+        )
+        .tip("Stop the drone")
+        .enabled(!busy)
+        .into_any_element()
+    };
 
     setting_row(
         &roots,
@@ -5762,27 +3560,13 @@ fn drone_row(
             .items_center()
             .gap_2()
             .children(skew.then(|| {
-                badge(
-                    "version differs \u{2014} stop, redeploy, reattach",
+                state_chip(
+                    "Version differs \u{2014} stop, redeploy, reattach",
                     theme::warning(),
+                    1.0,
                 )
             }))
-            .child(
-                row_action(
-                    ElementId::Name(format!("app-settings-drones-{host_id}-{socket}-stop").into()),
-                    RowAction::Stop,
-                    cx.listener(move |this, _, _, cx| {
-                        this.open_drone_stop(
-                            host_id.clone(),
-                            socket.clone(),
-                            roots_for_stop.clone(),
-                            cx,
-                        )
-                    }),
-                )
-                .tip("Stop the drone")
-                .enabled(!busy),
-            )
+            .child(verb)
             .into_any_element(),
     )
 }
@@ -5805,136 +3589,6 @@ fn certificate_uses(app: &AppState, at: &str) -> usize {
         .count()
 }
 
-/// One connection: who it is, where, and what the host last said about its token.
-///
-/// The status is read out of what already arrived — never asked for here. A `CheckConnection`
-/// from a render would be a network call on every frame, which is exactly what the `probe` flag
-/// on that message exists to keep out of this path.
-fn connection_row(
-    app: &AppState,
-    connection: &Connection,
-    now_ms: i64,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let id = connection.id;
-    let label = connection.label.clone();
-    let status = app.workbench.settings.connection_status.get(&id);
-    let pinned = connection
-        .instance
-        .as_deref()
-        .and_then(origin)
-        .is_some_and(|at| {
-            app.workbench
-                .settings
-                .host
-                .trusted_certs
-                .iter()
-                .any(|cert| cert.origin == at)
-        });
-
-    let chip = status.map(|status| {
-        let (colour, text) = match status {
-            LoginStatus::Valid { .. } => (theme::success(), "valid"),
-            LoginStatus::Expired { .. } => (theme::danger(), "expired"),
-            LoginStatus::Unknown => (theme::text_faint(), "unknown"),
-            LoginStatus::Missing => (theme::text_faint(), "missing"),
-        };
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_2()
-            .child(state_chip(text, colour, 1.0))
-            .child(
-                div()
-                    .text_size(theme::font(Family::Chrome, Role::Meta))
-                    .text_color(theme::text_faint())
-                    .child(SharedString::from(describe_status(status, now_ms))),
-            )
-            .into_any_element()
-    });
-
-    let where_it_lives = connection
-        .instance
-        .clone()
-        .unwrap_or_else(|| "cloud".to_string());
-
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .py_1()
-        .border_b_1()
-        .border_color(theme::border())
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .flex_1()
-                .min_w(px(0.))
-                .child(badge(connection.provider.glyph(), theme::accent()))
-                .child(
-                    div()
-                        .text_size(theme::font(Family::Chrome, Role::Body))
-                        .text_color(theme::text())
-                        .child(SharedString::from(label.clone())),
-                )
-                .child(
-                    div()
-                        .text_size(theme::font(Family::Chrome, Role::Meta))
-                        .text_color(theme::text_muted())
-                        .child(SharedString::from(connection.account.clone())),
-                )
-                // A self-hosted base URL can be long enough to push everything else off the
-                // panel, so it is elided with the whole of it as the tooltip.
-                .child(elided(
-                    ElementId::Name(format!("app-settings-connection-{id}-instance").into()),
-                    where_it_lives,
-                    theme::text_faint(),
-                    theme::font(theme::Family::Chrome, theme::Role::Meta),
-                ))
-                .children(chip)
-                .when(pinned, |row| row.child(badge("pinned", theme::warning()))),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(
-                    row_action(
-                        ElementId::Name(format!("app-settings-connection-{id}-check").into()),
-                        RowAction::Test,
-                        cx.listener(move |this, _, _, cx| this.check_connection(id, cx)),
-                    )
-                    .tip("Check"),
-                )
-                .child(row_action(
-                    ElementId::Name(format!("app-settings-connection-{id}-rename").into()),
-                    RowAction::Rename,
-                    cx.listener({
-                        let label = label.clone();
-                        move |this, _, window, cx| {
-                            this.open_rename_connection(id, label.clone(), window, cx)
-                        }
-                    }),
-                ))
-                .child(
-                    row_action(
-                        ElementId::Name(format!("app-settings-connection-{id}-disconnect").into()),
-                        RowAction::Delete,
-                        cx.listener(move |this, _, _, cx| {
-                            this.open_disconnect(id, label.clone(), cx)
-                        }),
-                    )
-                    .tip("Disconnect"),
-                ),
-        )
-        .into_any_element()
-}
-
 /// An epoch-second timestamp as a date. The host sends seconds and has no opinion about how a
 /// date is written; this is that opinion, in one place.
 fn on_day(epoch_seconds: i64) -> String {
@@ -5953,139 +3607,6 @@ fn fingerprint(sha256: &str) -> String {
         .map(|pair| String::from_utf8_lossy(pair).to_string())
         .collect::<Vec<_>>()
         .join(":")
-}
-
-/// The certificates the user has vouched for, one line each.
-///
-/// A pin is keyed by origin rather than by connection, so a line says how many connections stop
-/// trusting the server if it goes — the number the confirmation repeats.
-fn trusted_certs(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
-    let certs = app.workbench.settings.host.trusted_certs.clone();
-    if certs.is_empty() {
-        return div().into_any_element();
-    }
-
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .pt_4()
-        .child(section_label("Trusted certificates"))
-        .children(certs.iter().map(|cert| cert_row(app, cert, cx)))
-        .into_any_element()
-}
-
-fn cert_row(app: &AppState, cert: &TrustedCert, cx: &mut Context<AppState>) -> AnyElement {
-    let uses = certificate_uses(app, &cert.origin);
-    let short: String = fingerprint(&cert.sha256).chars().take(23).collect();
-    let origin = cert.origin.clone();
-
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .py_1()
-        .child(
-            div()
-                .w(px(200.))
-                .text_size(theme::font(Family::Chrome, Role::Meta))
-                .text_color(theme::text())
-                .child(SharedString::from(cert.origin.clone())),
-        )
-        .child(mono(short, theme::text_muted()).text_size(theme::font(Family::Chrome, Role::Meta)))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .text_size(theme::font(Family::Chrome, Role::Meta))
-                .text_color(theme::text_faint())
-                .child(SharedString::from(format!(
-                    "{} \u{b7} until {} \u{b7} {uses} connection{}",
-                    cert.issuer,
-                    on_day(cert.not_after),
-                    if uses == 1 { "" } else { "s" }
-                ))),
-        )
-        .child(
-            row_action(
-                ElementId::Name(format!("app-settings-cert-{origin}-forget").into()),
-                RowAction::Delete,
-                cx.listener(move |this, _, _, cx| this.open_forget_cert(origin.clone(), uses, cx)),
-            )
-            .tip("Forget"),
-        )
-        .into_any_element()
-}
-
-/// The application registrations Kubiq authenticates *as*, where one was registered rather than
-/// built in.
-///
-/// Drawn whether or not there are any: a section that vanishes when the list is empty is a section
-/// with no way to add the first row, which is exactly the state a user arrives in. The client id is
-/// public and rides the settings blob; only the secret is material, which is why the row says
-/// whether one is set rather than showing anything.
-fn oauth_apps(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
-    let apps = app.workbench.settings.host.oauth_apps.clone();
-    let mut section = div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .pt_4()
-        .child(section_label("App registrations"))
-        .child(modal_note(&format!(
-            "An application registered at the provider, which Kubiq then signs in through. Register \
-             it with {OAUTH_REDIRECT} as its callback \u{2014} that is the address this machine \
-             listens on, and a browser flow fails at the provider without it."
-        )));
-
-    if apps.is_empty() {
-        return section
-            .child(
-                div()
-                    .text_size(theme::font(Family::Chrome, Role::Meta))
-                    .text_color(theme::text_faint())
-                    .child(SharedString::from(
-                        "No registrations. Connections use whatever application this build ships, \
-                         where it ships one.",
-                    )),
-            )
-            .into_any_element();
-    }
-
-    section = section.children(apps.iter().map(|entry| oauth_row(entry, cx)));
-    section.into_any_element()
-}
-
-fn oauth_row(entry: &OauthApp, cx: &mut Context<AppState>) -> AnyElement {
-    let where_it_is = entry.origin.clone().unwrap_or_else(|| "cloud".to_string());
-    let id = entry.id;
-    let name = entry.name.clone();
-    let (chip, colour) = if entry.has_secret {
-        ("secret set", theme::success())
-    } else {
-        ("no secret", theme::text_faint())
-    };
-
-    setting_row(
-        &format!("{} \u{b7} {}", entry.name, entry.provider.label()),
-        &format!("{where_it_is} \u{b7} {}", entry.client_id),
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(badge(chip, colour))
-            .child(row_action(
-                ElementId::Name(format!("app-settings-oauth-{id}-edit").into()),
-                RowAction::Edit,
-                cx.listener(move |this, _, window, cx| this.open_app_form(Some(id), window, cx)),
-            ))
-            .child(row_action(
-                ElementId::Name(format!("app-settings-oauth-{id}-delete").into()),
-                RowAction::Delete,
-                cx.listener(move |this, _, _, cx| this.open_delete_app(id, name.clone(), cx)),
-            ))
-            .into_any_element(),
-    )
 }
 
 /// One read-only value with a copy button — the redirect URL, which the user has to paste into the
@@ -6115,177 +3636,13 @@ fn copyable(id: &'static str, value: &str, cx: &mut Context<AppState>) -> AnyEle
         .child(icon_button(
             ElementId::Name(format!("{id}-copy").into()),
             IconName::Copy,
+            "Copy",
             false,
             cx.listener(move |_, _, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
             }),
         ))
         .into_any_element()
-}
-
-/// The application-registration form: name it, say which provider and where, and give it the id
-/// the provider issued.
-///
-/// The provider picker calls `above_modal`, without which the list paints under the panel holding
-/// it and reads as a control that does nothing.
-pub fn app_form(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
-    let Some(form) = app.workbench.settings.app_form.clone() else {
-        return div().into_any_element();
-    };
-    let view = cx.entity();
-    let focused = |input: &gpui::Entity<gpui_component::input::InputState>| {
-        input.read(cx).focus_handle(cx).is_focused(window)
-    };
-    let named = !app.login_account_input.read(cx).value().trim().is_empty();
-    let identified = !app
-        .connect_client_id_input
-        .read(cx)
-        .value()
-        .trim()
-        .is_empty();
-
-    let providers: Vec<&str> = ProviderId::all()
-        .iter()
-        .map(|provider| provider.label())
-        .collect();
-    let picked = ProviderId::all()
-        .iter()
-        .position(|provider| *provider == form.provider)
-        .unwrap_or(0);
-
-    let text_field = |label: &str,
-                      note: &str,
-                      input: &gpui::Entity<gpui_component::input::InputState>|
-     -> AnyElement {
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(label_block(label, note))
-            .child(
-                field(theme::border(), focused(input))
-                    .h(px(30.))
-                    .px_2()
-                    .child(Input::new(input).appearance(false)),
-            )
-            .into_any_element()
-    };
-
-    let body = div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .pt_3()
-        .child(text_field(
-            "Name",
-            "What to call this registration \u{2014} \"team ci\", \"personal\". Several may exist \
-             for one provider and one install.",
-            &app.login_account_input,
-        ))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(label_block(
-                    "Provider",
-                    "Which service the application is registered at.",
-                ))
-                .child(
-                    Picker::new("app-settings-app-form-provider", form.provider.label())
-                        .items(providers)
-                        .selected(picked)
-                        .open(form.open)
-                        .above_modal()
-                        .on_toggle(crate::ui::handler(&view, |this, _, cx| {
-                            this.toggle_app_provider_picker(cx)
-                        }))
-                        .on_pick({
-                            let view = view.clone();
-                            move |index, window, cx| {
-                                let provider = ProviderId::all()[index];
-                                view.update(cx, |this, cx| {
-                                    this.pick_app_provider(provider, window, cx)
-                                });
-                            }
-                        })
-                        .on_dismiss(crate::ui::handler(&view, |this, _, cx| {
-                            this.toggle_app_provider_picker(cx)
-                        })),
-                ),
-        )
-        .child(text_field(
-            "URL",
-            "The base URL the application is registered at. The provider\u{2019}s own cloud to \
-             start with; replace it with a self-managed install.",
-            &app.connect_instance_input,
-        ))
-        .child(text_field(
-            "Client id",
-            "What the provider issued when the application was registered. Public \u{2014} it \
-             travels in the query string of every authorization URL.",
-            &app.connect_client_id_input,
-        ))
-        .child(text_field(
-            "Client secret",
-            "Only for a confidential application. Kept in the machine\u{2019}s credential store, \
-             never in the settings file, and never shown again.",
-            &app.connect_secret_input,
-        ))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(label_block(
-                    "Callback URL",
-                    "Register this at the provider, exactly as it reads. It is the address this \
-                     machine listens on, and a browser flow fails without it.",
-                ))
-                .child(copyable(
-                    "app-settings-app-form-redirect",
-                    OAUTH_REDIRECT,
-                    cx,
-                )),
-        )
-        .into_any_element();
-
-    let footer = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(ghost_button(
-            "app-settings-app-form-cancel",
-            None,
-            "Cancel",
-            cx.listener(|this, _, window, cx| this.close_app_form(window, cx)),
-        ))
-        .child(
-            primary_button(
-                "app-settings-app-form-save",
-                None,
-                "Save",
-                cx.listener(|this, _, window, cx| this.save_app_form(window, cx)),
-            )
-            .when(!(named && identified), |button| button.opacity(0.5)),
-        )
-        .into_any_element();
-
-    modal(
-        "app-settings-app-form-modal",
-        theme::accent(),
-        if form.id.is_some() {
-            "Edit app registration"
-        } else {
-            "App registration"
-        },
-        body,
-        footer,
-        crate::ui::dismiss(&view, Layer::AppForm, |this, window, cx| {
-            this.close_app_form(window, cx)
-        }),
-        window,
-    )
 }
 
 /// One labelled box in a form modal — [`app_form`]'s own field shape, as a function because the
@@ -6303,203 +3660,19 @@ fn form_field(
         .gap_2()
         .child(label_block(label, note))
         .child(
+            // A field under its label: `Width::Fill`'s width, capped like every drill-in field.
             field(theme::border(), focused)
                 .h(px(30.))
+                .w_full()
+                .max_w(px(crate::ui::kit::TEXT_FIELD_MAX))
                 .px_2()
-                .child(Input::new(input).appearance(false)),
+                .child(
+                    Input::new(input)
+                        .appearance(false)
+                        .text_size(theme::font(Family::Chrome, Role::Body)),
+                ),
         )
         .into_any_element()
-}
-
-/// The API-provider form: which protocol, where, with which key, on which two models.
-///
-/// A [`modal`] rather than a [`prompt_modal`] because it asks several questions, and built on
-/// [`app_form`]'s shape for the same reason that one is built on the login modal's — it is the
-/// same kind of question, and a second visual language for it would be a second thing to learn.
-///
-/// **The key is write-only.** The box is always empty when the form opens, because the host never
-/// sends a key and this half has none to draw. On an edit that is also how the stored key is kept:
-/// blank means `key: None`, and only a typed one replaces what is filed.
-///
-/// **The model questions only exist on an edit.** A provider's model list is the provider's own
-/// answer, asked for by id, and an add has no id until the host mints one — so an add asks no
-/// model question at all, and needs none: writing the record is what files the key and makes the
-/// host list that provider's models, so an edit opens on a full list. A provider with no model is
-/// a real record in the meantime, and its row says so. On an edit each model is a box with a
-/// picker beside it: the list fills the box, and typing in it is equally valid — see
-/// [`model_row`].
-pub fn ai_form(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
-    let Some(form) = app.workbench.settings.ai_form.clone() else {
-        return div().into_any_element();
-    };
-    let view = cx.entity();
-    let editing = form.id.is_some();
-    let named = !app.ai_name_input.read(cx).value().trim().is_empty();
-    let keyed = !app.ai_key_input.read(cx).value().trim().is_empty();
-    // A name is the only thing the host requires of a record, and a key is what makes an add
-    // writable at all; an edit already has one filed, so a blank key box there is a choice rather
-    // than an omission. A model is not required: a provider with none is exactly what one looks
-    // like between being given a key and having its models listed.
-    let ready = named && (editing || keyed);
-
-    // Read up front, because the ring is drawn by the parent and every field wants the same
-    // answer: which box holds the keyboard.
-    let focused = |input: &gpui::Entity<gpui_component::input::InputState>| {
-        input.read(cx).focus_handle(cx).is_focused(window)
-    };
-    let name_focus = focused(&app.ai_name_input);
-    let url_focus = focused(&app.ai_base_url_input);
-    let key_focus = focused(&app.ai_key_input);
-    let fast_focus = focused(&app.ai_fast_model_input);
-    let smart_focus = focused(&app.ai_smart_model_input);
-
-    let kinds: Vec<AnyElement> = AiProviderKind::ALL
-        .iter()
-        .map(|kind| {
-            let kind = *kind;
-            choice_pill(
-                ElementId::Name(format!("app-settings-ai-kind-{}", kind.code()).into()),
-                kind.label(),
-                form.kind == kind,
-                cx.listener(move |this, _, _, cx| this.pick_ai_kind(kind, cx)),
-            )
-            .into_any_element()
-        })
-        .collect();
-
-    let models: AnyElement = match form.id {
-        Some(provider_id) => {
-            let now_ms = chrono::Utc::now().timestamp_millis();
-            let listed = match app.workbench.settings.ai_models.get(&provider_id) {
-                Some(list) => format!(
-                    "{} models \u{b7} listed {} ago",
-                    list.models.len(),
-                    magnitude(now_ms - list.fetched_at_ms)
-                ),
-                None => "Never listed \u{2014} press Refresh, or type the id yourself.".to_string(),
-            };
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(model_row(
-                    app,
-                    &form,
-                    ModelRole::Fast,
-                    fast_focus,
-                    &view,
-                    window,
-                    cx,
-                ))
-                .child(model_row(
-                    app,
-                    &form,
-                    ModelRole::Smart,
-                    smart_focus,
-                    &view,
-                    window,
-                    cx,
-                ))
-                .child(note(&listed, theme::text_faint()))
-                .into_any_element()
-        }
-        // No model question at all. An add has no id, so there is no list to pick from, and
-        // nothing worth typing from memory either: saving is what makes the list exist.
-        None => note(
-            "No model yet. Saving this files the key and asks the provider what it can run; Edit \
-             then chooses the fast model from that list, and a smart one if you want it \u{2014} \
-             or takes a model id typed by hand, for a provider that will not list its own. Until \
-             one is set the provider reports itself unavailable, which is what its row says.",
-            theme::text_faint(),
-        ),
-    };
-
-    let body = div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .pt_3()
-        .child(modal_note(
-            "A model behind an API, and the key to reach it. The key is filed in this \
-             machine\u{2019}s credential store under the record\u{2019}s own id, and is never \
-             read back \u{2014} not by this form, and not by anything else.",
-        ))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(label_block(
-                    "Kind",
-                    "Which wire protocol the endpoint speaks. Everything a deployment varies \
-                     \u{2014} the host, the path, the deployment name \u{2014} is the URL below \
-                     rather than a kind of its own.",
-                ))
-                .child(div().flex().flex_wrap().gap_2().children(kinds)),
-        )
-        .child(form_field(
-            "Name",
-            "What to call it \u{2014} \"local\", \"work\". Several of one kind are ordinary, so \
-             the name is what tells them apart.",
-            &app.ai_name_input,
-            name_focus,
-        ))
-        .child(form_field(
-            "Base URL",
-            "The endpoint, when it is not the kind\u{2019}s own. Empty means the kind\u{2019}s \
-             own, which the host resolves.",
-            &app.ai_base_url_input,
-            url_focus,
-        ))
-        .child(form_field(
-            "API key",
-            if editing {
-                "Leave it blank to keep the key already filed. Typing one replaces it."
-            } else {
-                "Required. It crosses once, on its way to this machine\u{2019}s credential store."
-            },
-            &app.ai_key_input,
-            key_focus,
-        ))
-        .child(models)
-        .into_any_element();
-
-    let footer = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(ghost_button(
-            "app-settings-ai-form-cancel",
-            None,
-            "Cancel",
-            cx.listener(|this, _, window, cx| this.close_ai_form(window, cx)),
-        ))
-        .child(
-            primary_button(
-                "app-settings-ai-form-save",
-                None,
-                "Save",
-                cx.listener(|this, _, window, cx| this.save_ai_form(window, cx)),
-            )
-            .when(!ready, |button| button.opacity(0.5)),
-        )
-        .into_any_element();
-
-    modal(
-        "app-settings-ai-form-modal",
-        theme::accent(),
-        if editing {
-            "Edit provider"
-        } else {
-            "Add provider"
-        },
-        body,
-        footer,
-        crate::ui::dismiss(&view, Layer::AiForm, |this, window, cx| {
-            this.close_ai_form(window, cx)
-        }),
-        window,
-    )
 }
 
 /// One model question on an edit: the box the id lives in, the picker that fills it, and — on the
@@ -6542,7 +3715,11 @@ fn model_row(
                 .flex_1()
                 .min_w(px(0.))
                 .px_2()
-                .child(Input::new(input).appearance(false)),
+                .child(
+                    Input::new(input)
+                        .appearance(false)
+                        .text_size(theme::font(Family::Chrome, Role::Body)),
+                ),
         )
         .child(model_picker(app, form, role, view, window, cx));
     // One Refresh for the two rows: it re-asks for the provider's whole list, which is what both
@@ -6660,38 +3837,6 @@ fn model_picker(
     picker.into_any_element()
 }
 
-/// The removal question. Danger, because the key in the machine's credential store goes with the
-/// record and there is nothing left behind to reattach a re-added provider to.
-pub fn ai_remove(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
-    let Some(provider_id) = app.workbench.settings.ai_remove else {
-        return div().into_any_element();
-    };
-    let view = cx.entity();
-    // A provider another window has already removed leaves the question naming nothing, which is
-    // still answerable — the host has already forgotten it.
-    let name = app
-        .workbench
-        .settings
-        .ai_provider(provider_id)
-        .map(|info| info.provider.name.clone())
-        .unwrap_or_else(|| "this provider".to_string());
-
-    confirm_modal(
-        "app-settings-ai-remove",
-        "Remove provider",
-        &format!(
-            "Remove {name}? The key filed under it goes from this machine\u{2019}s credential \
-             store with it, so adding it again is a new record and a re-typed key. If assistance \
-             names this provider, it falls back to calling no model at all."
-        ),
-        "Remove",
-        true,
-        crate::ui::handler(&view, |this, _, cx| this.confirm_remove_ai_provider(cx)),
-        crate::ui::handler(&view, |this, _, cx| this.close_remove_ai_provider(cx)),
-        window,
-    )
-}
-
 /// The SSH-profile editor: what to call the target, where it is, and what it takes to unlock it —
 /// a drill-in page of the Remote section (`ui::kit::detail_page`), drawn in place of the Remotes
 /// tab while [`SettingsState::ssh_form`](crate::state::settings::SettingsState) is open.
@@ -6744,8 +3889,7 @@ pub fn ssh_detail(
     let mut connection = vec![
         form_field(
             "Name",
-            "What to call it \u{2014} \"build box\", \"jump\". Several targets on one machine \
-             are ordinary, so the name is what tells them apart.",
+            "What to call this target. The name tells apart several targets on one machine.",
             &app.ssh_name_input,
             focused(&app.ssh_name_input),
         ),
@@ -6808,8 +3952,8 @@ pub fn ssh_detail(
         auth.push(form_field(
             form.method.secret_label(),
             if editing {
-                "Leave it blank to keep what is already filed. Typing one replaces it; \
-                 \u{201c}Forget secret\u{201d} on the row is what clears it."
+                "Leave it blank to keep what is already filed. Typing one replaces it. \
+                 \u{201c}Forget secret\u{201d} clears it."
             } else {
                 "Optional \u{2014} an unencrypted key needs none. It crosses once, on its way to \
                  this machine\u{2019}s credential store."
@@ -6817,6 +3961,27 @@ pub fn ssh_detail(
             &app.ssh_secret_input,
             focused(&app.ssh_secret_input),
         ));
+    }
+    // Offered only where there is one to forget: a control that clears nothing is a control that
+    // lies about what is filed.
+    if let Some(id) = form.id
+        && app
+            .workbench
+            .settings
+            .ssh_profile(id)
+            .is_some_and(|profile| profile.auth.has_secret())
+    {
+        auth.push(
+            div()
+                .flex()
+                .child(ghost_button(
+                    "app-settings-ssh-forget",
+                    Some(IconName::Delete),
+                    "Forget secret",
+                    cx.listener(move |this, _, _, cx| this.forget_ssh_secret(id, cx)),
+                ))
+                .into_any_element(),
+        );
     }
 
     let mut terminal = vec![
@@ -6851,23 +4016,37 @@ pub fn ssh_detail(
             cx.listener(|this, _, _, cx| this.detail_keep(cx)),
         )
     });
+    // The footer's left: Delete and, for a saved profile, Clone (a copy in the list).
     let delete = form.id.map(|id| {
-        delete_control(
-            "app-settings-ssh-form",
-            "this profile and its filed secret",
-            detail.confirm_delete,
-            cx.listener(|this, _, _, cx| this.detail_ask_delete(cx)),
-            cx.listener(move |this, _, window, cx| {
-                this.workbench.settings.ssh_remove = Some(id);
-                this.confirm_remove_ssh_profile(cx);
-                this.close_ssh_form(window, cx);
-            }),
-            cx.listener(|this, _, _, cx| this.detail_keep(cx)),
-        )
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(delete_control(
+                "app-settings-ssh-form",
+                "this profile and its filed secret",
+                detail.confirm_delete,
+                cx.listener(|this, _, _, cx| this.detail_ask_delete(cx)),
+                cx.listener(move |this, _, window, cx| {
+                    this.remove_ssh_profile(id, cx);
+                    this.close_ssh_form(window, cx);
+                }),
+                cx.listener(|this, _, _, cx| this.detail_keep(cx)),
+            ))
+            .when(!detail.confirm_delete, |this| {
+                this.child(ghost_button(
+                    "app-settings-ssh-clone",
+                    Some(IconName::Copy),
+                    "Clone",
+                    cx.listener(move |this, _, _, cx| this.clone_ssh_profile(id, cx)),
+                ))
+            })
+            .into_any_element()
     });
     let footer = detail_footer(
         "app-settings-ssh-form",
         ready,
+        "Name and address are required, and a key file needs a path.",
         delete,
         cx.listener(|this, _, window, cx| this.close_ssh_form(window, cx)),
         cx.listener(|this, _, window, cx| this.save_ssh_form(window, cx)),
@@ -6882,7 +4061,7 @@ pub fn ssh_detail(
 
     Some(detail_page(
         "app-settings-ssh-form",
-        &["Remotes", &crumb],
+        &["Remote", &crumb],
         move |_, window, cx| view.update(cx, |this, cx| this.ssh_detail_back(window, cx)),
         banner,
         vec![
@@ -6892,559 +4071,6 @@ pub fn ssh_detail(
         ],
         footer,
     ))
-}
-
-/// The removal question. Danger, because the secret filed under the record's id goes with it:
-/// the host prunes what the incoming list no longer names.
-pub fn ssh_remove(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
-    let Some(profile_id) = app.workbench.settings.ssh_remove else {
-        return div().into_any_element();
-    };
-    let view = cx.entity();
-    // A profile another window has already removed leaves the question naming nothing, which is
-    // still answerable — the list here no longer holds it either.
-    let name = app
-        .workbench
-        .settings
-        .ssh_profile(profile_id)
-        .map(|profile| profile.name.clone())
-        .unwrap_or_else(|| "this profile".to_string());
-
-    confirm_modal(
-        "app-settings-ssh-remove",
-        "Remove SSH profile",
-        &format!(
-            "Remove {name}? Any passphrase or password filed under it goes from this \
-             machine\u{2019}s credential store with it, so adding it again is a new record and a \
-             re-typed secret. The key file on disk is untouched."
-        ),
-        "Remove",
-        true,
-        crate::ui::handler(&view, |this, _, cx| this.confirm_remove_ssh_profile(cx)),
-        crate::ui::handler(&view, |this, _, cx| this.close_remove_ssh_profile(cx)),
-        window,
-    )
-}
-
-/// The Stop-drone question. Danger, because it kills every pane the drone holds — the same
-/// footing [`ssh_remove`] stands on, over a different consequence.
-pub fn drone_stop(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
-    let Some(confirm) = app.workbench.settings.drone_stop.clone() else {
-        return div().into_any_element();
-    };
-    let view = cx.entity();
-    let roots = if confirm.roots.is_empty() {
-        "(login directory)".to_string()
-    } else {
-        confirm.roots.join(", ")
-    };
-
-    confirm_modal(
-        "app-settings-drone-stop",
-        "Stop drone",
-        &format!(
-            "Stop the drone serving {roots}? Every pane it holds ends with it. Reaching that \
-             folder again over ssh with the Session or Managed lifetime starts a fresh drone."
-        ),
-        "Stop",
-        true,
-        crate::ui::handler(&view, |this, _, cx| this.confirm_drone_stop(cx)),
-        crate::ui::handler(&view, |this, _, cx| this.close_drone_stop(cx)),
-        window,
-    )
-}
-
-/// The provider test: one short answer from one provider, drawn as it arrives.
-///
-/// **The streaming is the point.** A check that shows a spinner until the whole answer lands says
-/// nothing about how long the first token took, which is most of what a user is checking. So the
-/// body draws whatever `SuggestChunk` has delivered so far, and a "waiting" line before the first
-/// one — see [`crate::state::settings::AiTest`].
-pub fn ai_test(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
-    let Some(test) = app.workbench.settings.ai_test.clone() else {
-        return div().into_any_element();
-    };
-    let view = cx.entity();
-    let running = test.suggest_id.is_some();
-    let ran = !test.answer.is_empty() || test.error.is_some();
-
-    let roles = div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .child(test_role_pill(
-            "app-settings-ai-test-fast",
-            "Fast",
-            ModelRole::Fast,
-            test.role,
-            true,
-            cx,
-        ))
-        .child(test_role_pill(
-            "app-settings-ai-test-smart",
-            "Smart",
-            ModelRole::Smart,
-            test.role,
-            test.has_smart,
-            cx,
-        ));
-
-    let answer: AnyElement = match &test.error {
-        Some(error) => note(error, theme::danger()),
-        None if !test.answer.is_empty() => slab(theme::accent())
-            .p_2()
-            .child(
-                div()
-                    .text_size(theme::font(Family::Chrome, Role::Body))
-                    .text_color(theme::text())
-                    .child(SharedString::from(test.answer.clone())),
-            )
-            .into_any_element(),
-        None if running => note("Waiting for the first token\u{2026}", theme::text_faint()),
-        None => note(
-            "Nothing yet. Run the test to see what this provider answers.",
-            theme::text_faint(),
-        ),
-    };
-
-    let body = div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .pt_3()
-        .child(modal_note(
-            "One short answer from this provider, to the host\u{2019}s own prompt. It is the one \
-             subject that names its backend instead of using the selected one, because the \
-             provider just configured is what is being checked \u{2014} and it streams, so a \
-             first token arrives long before the last.",
-        ))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(label_block(
-                    "Model",
-                    "Which of the provider\u{2019}s two models answers. Smart is offered only \
-                     where one is configured.",
-                ))
-                .child(roles),
-        )
-        .child(div().flex().items_center().gap_2().child(primary_button(
-            "app-settings-ai-test-run",
-            None,
-            if ran { "Rerun" } else { "Run test" },
-            cx.listener(|this, _, _, cx| this.run_ai_test(cx)),
-        )))
-        .child(answer)
-        .into_any_element();
-
-    let footer = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(ghost_button(
-            "app-settings-ai-test-close",
-            None,
-            "Close",
-            cx.listener(|this, _, _, cx| this.close_ai_test(cx)),
-        ))
-        .into_any_element();
-
-    modal(
-        "app-settings-ai-test-modal",
-        theme::accent(),
-        &format!("Test {}", test.name),
-        body,
-        footer,
-        crate::ui::dismiss(&view, Layer::AiTest, |this, _, cx| this.close_ai_test(cx)),
-        window,
-    )
-}
-
-/// One of the test's two role pills. Smart is drawn dead rather than dropped where the provider
-/// configured no smart model: a row that vanishes reads as gone, not as unset.
-fn test_role_pill(
-    id: &'static str,
-    label: &'static str,
-    role: ModelRole,
-    current: ModelRole,
-    live: bool,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let pill = choice_pill(
-        id,
-        label,
-        current == role,
-        cx.listener(move |this, _, _, cx| this.pick_ai_test_role(role, cx)),
-    );
-
-    if live {
-        pill.into_any_element()
-    } else {
-        pill.opacity(0.5).into_any_element()
-    }
-}
-
-/// The connect modal: pick a provider and a flow, then watch it run.
-///
-/// A near-twin of [`login`], and a modal for the same reason: a browser flow wants the whole of
-/// the user's attention for the half-minute it takes. Every step is leavable, and leaving sends
-/// `CancelConnect` — a flow that stored no token left nothing behind.
-///
-/// Which flows a provider offers is read off the table in `kubiq_proto::connectors` rather than
-/// branched on here: an Azure DevOps Server connection is simply never shown a browser button.
-pub fn connect(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
-    let Some(connect) = &app.workbench.settings.connect else {
-        return div().into_any_element();
-    };
-    let view = cx.entity();
-
-    let cancel = |id: &'static str, cx: &mut Context<AppState>| {
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(ghost_button(
-                id,
-                None,
-                "Cancel",
-                cx.listener(|this, _, window, cx| this.cancel_connect(window, cx)),
-            ))
-            .into_any_element()
-    };
-
-    let (title, body, footer) = match &connect.step {
-        ConnectStep::Choosing { provider, auth } => (
-            "Connect",
-            choosing_connector(
-                app,
-                *provider,
-                *auth,
-                connect.app,
-                connect.app_open,
-                window,
-                cx,
-            ),
-            connect_footer(app, provider.is_some() && auth.is_some(), cx),
-        ),
-        ConnectStep::Starting | ConnectStep::Opening => (
-            "Connecting",
-            div()
-                .pt_3()
-                .child(modal_note(&format!(
-                    "Starting a {} connection\u{2026}",
-                    connect.provider.label()
-                )))
-                .into_any_element(),
-            cancel("app-settings-connect-cancel-starting", cx),
-        ),
-        ConnectStep::DeviceCode {
-            user_code,
-            verification_url,
-            expires_in,
-        } => (
-            "Enter this code",
-            device_code(user_code, verification_url, *expires_in, cx),
-            cancel("app-settings-connect-cancel-device", cx),
-        ),
-        ConnectStep::AwaitingCallback { port, url } => (
-            "Waiting for the browser",
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .pt_3()
-                .child(modal_note(&format!(
-                    "Finish the sign-in in your browser. Kubiq is listening on port {port} for the \
-                     answer; the link is here in case the browser did not open."
-                )))
-                .child(login_link_row(0, url.clone(), cx))
-                .child(redirect_paste(
-                    app,
-                    "app-settings-connect-redirect",
-                    window,
-                    cx,
-                    AppState::submit_connect_redirect,
-                ))
-                .into_any_element(),
-            cancel("app-settings-connect-cancel-callback", cx),
-        ),
-        ConnectStep::Exchanging => (
-            "Connecting",
-            div()
-                .pt_3()
-                .child(modal_note("Trading that for an identity\u{2026}"))
-                .into_any_element(),
-            cancel("app-settings-connect-cancel-exchanging", cx),
-        ),
-        ConnectStep::NeedSecret { prompt } => (
-            "Paste a token",
-            need_secret(app, prompt, window, cx),
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(ghost_button(
-                    "app-settings-connect-cancel-secret",
-                    None,
-                    "Cancel",
-                    cx.listener(|this, _, window, cx| this.cancel_connect(window, cx)),
-                ))
-                .child(primary_button(
-                    "app-settings-connect-submit-secret",
-                    None,
-                    "Continue",
-                    cx.listener(|this, _, window, cx| this.submit_connect_secret(window, cx)),
-                ))
-                .into_any_element(),
-        ),
-        ConnectStep::AwaitingCertificate => (
-            "Waiting on a certificate",
-            div()
-                .pt_3()
-                .child(modal_note(
-                    "This server's certificate did not validate. The question is over this \
-                     modal; nothing continues until it is answered.",
-                ))
-                .into_any_element(),
-            cancel("app-settings-connect-cancel-cert", cx),
-        ),
-        ConnectStep::Failed { error } => (
-            "Not connected",
-            div()
-                .pt_3()
-                .child(modal_note(&connect_error_note(error)))
-                .into_any_element(),
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(ghost_button(
-                    "app-settings-connect-close",
-                    None,
-                    "Close",
-                    cx.listener(|this, _, window, cx| this.cancel_connect(window, cx)),
-                ))
-                // Back to the picker with the fields as they were left: a wrong URL is corrected
-                // by editing it, not by typing the whole form again.
-                .child(primary_button(
-                    "app-settings-connect-retry",
-                    None,
-                    "Try again",
-                    cx.listener(|this, _, _, cx| this.retry_connect(cx)),
-                ))
-                .into_any_element(),
-        ),
-    };
-
-    modal(
-        "app-settings-connect-modal",
-        theme::accent(),
-        title,
-        body,
-        footer,
-        crate::ui::dismiss(&view, Layer::Connect, |this, window, cx| {
-            this.cancel_connect(window, cx)
-        }),
-        window,
-    )
-}
-
-/// Step one: which provider, which application, and which flow.
-///
-/// Where the identity lives is the *application's* fact rather than a second thing to type: a
-/// registration knows its own instance, so picking one sets both and neither can disagree with the
-/// other. Typing a base URL is still offered, because a pasted token needs no application at all
-/// and a self-hosted install must stay reachable without one registered — and that field asks for a
-/// base URL, not a host name, since an on-premises install can live under a path.
-#[allow(clippy::too_many_arguments)]
-fn choosing_connector(
-    app: &AppState,
-    chosen: Option<ProviderId>,
-    auth: Option<AuthKind>,
-    picked_app: ConnectApp,
-    app_open: bool,
-    window: &mut Window,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let typed = app.connect_instance_input.read(cx).value().to_string();
-    let registration = match picked_app {
-        ConnectApp::Registration(id) => app
-            .workbench
-            .settings
-            .host
-            .oauth_apps
-            .iter()
-            .find(|held| held.id == id),
-        _ => None,
-    };
-    let self_hosted = match picked_app {
-        ConnectApp::Bundled => false,
-        ConnectApp::Registration(_) => registration.is_some_and(|held| held.origin.is_some()),
-        ConnectApp::Instance => !typed.trim().is_empty(),
-    };
-    // Built before the borrow below: the picker wants `cx` mutably, and `focused` holds it.
-    let application =
-        chosen.map(|provider| application_picker(app, provider, picked_app, app_open, cx));
-    let focused = |input: &gpui::Entity<gpui_component::input::InputState>| {
-        input.read(cx).focus_handle(cx).is_focused(window)
-    };
-
-    let providers: Vec<AnyElement> = ProviderId::all()
-        .iter()
-        .copied()
-        .map(|provider| {
-            choice_pill(
-                ElementId::Name(format!("app-settings-connect-provider-{provider:?}").into()),
-                provider.label(),
-                chosen == Some(provider),
-                cx.listener(move |this, _, _, cx| this.pick_connect_provider(provider, cx)),
-            )
-            .into_any_element()
-        })
-        .collect();
-
-    let mut body = div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .pt_3()
-        .child(modal_note(
-            "Kubiq signs in on your behalf and keeps the token in the machine's credential \
-             store. Nothing is written to a file you could paste into an issue.",
-        ))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(label_block(
-                    "Provider",
-                    "Which service this identity is at.",
-                ))
-                .child(div().flex().flex_wrap().gap_2().children(providers)),
-        );
-
-    if let Some(provider) = chosen {
-        body = body.children(application);
-
-        if picked_app == ConnectApp::Instance && provider.instance_need() != InstanceNeed::Never {
-            let note = match provider.instance_need() {
-                InstanceNeed::Required => {
-                    "The base URL of the install \u{2014} there is no hosted service for this one."
-                }
-                _ => "The base URL of a self-managed install. Empty is the provider's own cloud.",
-            };
-            body = body.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(label_block("Instance", note))
-                    .child(
-                        field(theme::border(), focused(&app.connect_instance_input))
-                            .h(px(30.))
-                            .px_2()
-                            .child(Input::new(&app.connect_instance_input).appearance(false)),
-                    ),
-            );
-        }
-
-        // Read off the provider table rather than branched on here: a provider with no flow at
-        // this location offers nothing, and says so.
-        let flows = provider.flows(self_hosted);
-        let pills: Vec<AnyElement> = flows
-            .iter()
-            .copied()
-            .map(|kind| {
-                choice_pill(
-                    ElementId::Name(format!("app-settings-connect-auth-{kind:?}").into()),
-                    auth_label(kind),
-                    auth == Some(kind),
-                    cx.listener(move |this, _, _, cx| this.pick_connect_auth(kind, cx)),
-                )
-                .into_any_element()
-            })
-            .collect();
-
-        body = body.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(label_block(
-                    "How",
-                    if flows.is_empty() {
-                        "No flow works here. Check the instance URL."
-                    } else {
-                        "A pasted token needs no registered application; a browser flow does."
-                    },
-                ))
-                .child(div().flex().flex_wrap().gap_2().children(pills)),
-        );
-
-        if let Some(kind) = auth
-            && provider.needs_client_id(kind, self_hosted)
-            && picked_app == ConnectApp::Instance
-        {
-            // Nothing registered and nothing built in: the browser flow has no application to open
-            // as, so it is refused here rather than at an authorization URL with no id in it.
-            if app.workbench.settings.host.oauth_apps.is_empty() {
-                body = body.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(modal_note(
-                            "A browser flow on a self-managed install needs an application \
-                             registered on that install. Register one, or paste a token instead.",
-                        ))
-                        .child(ghost_button(
-                            "app-settings-connect-register",
-                            Some(IconName::Plus),
-                            "App registration\u{2026}",
-                            cx.listener(|this, _, window, cx| this.open_app_form(None, window, cx)),
-                        )),
-                );
-            }
-            body = body.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(label_block(
-                        "Application id",
-                        "A browser flow on a self-managed install uses an application registered \
-                         on that install \u{2014} whoever administers it has the id.",
-                    ))
-                    .child(
-                        field(theme::border(), focused(&app.connect_client_id_input))
-                            .h(px(30.))
-                            .px_2()
-                            .child(Input::new(&app.connect_client_id_input).appearance(false)),
-                    ),
-            );
-        }
-    }
-
-    body.child(
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(label_block(
-                "Name",
-                "What to call this identity \u{2014} \"work\", \"personal\". Freely renamed later.",
-            ))
-            .child(
-                field(theme::border(), focused(&app.login_account_input))
-                    .h(px(30.))
-                    .px_2()
-                    .child(Input::new(&app.login_account_input).appearance(false)),
-            ),
-    )
-    .into_any_element()
 }
 
 /// Which application the flow authenticates as, as a list of what is actually available.
@@ -7540,32 +4166,6 @@ fn auth_label(kind: AuthKind) -> &'static str {
     }
 }
 
-/// Step one's footer. The confirm is dead until both pills are picked and the name is typed —
-/// the name is read out of the field here, since that is the only place with a `cx` to read it.
-fn connect_footer(app: &AppState, picked: bool, cx: &mut Context<AppState>) -> AnyElement {
-    let named = !app.login_account_input.read(cx).value().trim().is_empty();
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(ghost_button(
-            "app-settings-connect-cancel",
-            None,
-            "Cancel",
-            cx.listener(|this, _, window, cx| this.cancel_connect(window, cx)),
-        ))
-        .child(
-            primary_button(
-                "app-settings-connect-start",
-                None,
-                "Connect",
-                cx.listener(|this, _, _, cx| this.start_connect(cx)),
-            )
-            .when(!(picked && named), |button| button.opacity(0.5)),
-        )
-        .into_any_element()
-}
-
 /// The device flow: a code to type somewhere else. Drawn large and monospaced because it is
 /// transcribed by hand, and offered to the clipboard beside it.
 fn device_code(
@@ -7581,6 +4181,7 @@ fn device_code(
         .gap_3()
         .pt_3()
         .child(modal_note(&format!(
+            // settings-lint: allow
             "Open the link below and type this code. It is good for about {} minutes.",
             expires_in / 60
         )))
@@ -7595,6 +4196,7 @@ fn device_code(
                 .child(icon_button(
                     "app-settings-connect-code-copy",
                     IconName::Copy,
+                    "Copy code",
                     false,
                     cx.listener(move |_, _, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
@@ -7627,6 +4229,7 @@ pub(crate) fn redirect_paste(
         .flex_col()
         .gap_2()
         .child(modal_note(
+            // settings-lint: allow
             "Paste the redirect URL. Use it when the browser ends on a page that does not load, \
              for example when Kubiq runs on another machine. Copy the address from the browser.",
         ))
@@ -7641,7 +4244,11 @@ pub(crate) fn redirect_paste(
                         .min_w(px(0.))
                         .h(px(30.))
                         .px_2()
-                        .child(Input::new(&app.connect_redirect_input).appearance(false)),
+                        .child(
+                            Input::new(&app.connect_redirect_input)
+                                .appearance(false)
+                                .text_size(theme::font(Family::Chrome, Role::Body)),
+                        ),
                 )
                 .child(primary_button(
                     id,
@@ -7653,62 +4260,2768 @@ pub(crate) fn redirect_paste(
         .into_any_element()
 }
 
-/// The token step. The field is plain: this kit has no masked input, so a pasted token is on
-/// screen until the modal closes.
-// ponytail: unmasked secret field. Masking belongs in `kit::field`, not here, and nothing else
-// needs it yet.
-fn need_secret(
-    app: &AppState,
-    prompt: &str,
-    window: &mut Window,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let focused = app
-        .connect_secret_input
-        .read(cx)
-        .focus_handle(cx)
-        .is_focused(window);
+// ── Section furniture shared by Harnesses, Connectors, Assistance and Isolation ──
 
+/// A faint one-line note: what an empty list or an absent reading says.
+fn faint(text: &str) -> AnyElement {
+    note(text, theme::text_faint())
+}
+
+/// A label and its note over one control, in a drill-in form.
+fn labelled(label: &str, about: &str, control: AnyElement) -> AnyElement {
     div()
         .flex()
         .flex_col()
-        .gap_3()
-        .pt_3()
-        .child(modal_note(prompt))
+        .gap_2()
+        .child(label_block(label, about))
+        .child(control)
+        .into_any_element()
+}
+
+/// The host's last refusal for `section`, as that section's banner. `None` when nothing was
+/// refused. A drill-in page draws it too, so a refusal that lands while the page is open is seen.
+pub(crate) fn section_banner(
+    app: &AppState,
+    id: &str,
+    section: SettingsSection,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
+    let notice = app.workbench.settings.notice(section)?;
+    Some(banner(
+        id,
+        notice.kind,
+        &crate::ui::kit::plain_error(&notice.text),
+        Some(Box::new(cx.listener(move |this, _, _, cx| {
+            this.dismiss_section_notice(section, cx)
+        }))),
+    ))
+}
+
+/// A section's tabs, for its section bar.
+fn section_tabs<T: Copy + PartialEq + 'static>(
+    id: &'static str,
+    all: &'static [T],
+    current: T,
+    label: fn(T) -> &'static str,
+    set: fn(&mut AppState, T, &mut Context<AppState>),
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let view = cx.entity();
+    let active = all.iter().position(|tab| *tab == current).unwrap_or(0);
+    tab_strip(
+        id,
+        all.iter().map(|tab| Tab::new(label(*tab))).collect(),
+        active,
+        move |ix, _, cx| {
+            if let Some(tab) = all.get(ix).copied() {
+                view.update(cx, |this, cx| set(this, tab, cx));
+            }
+        },
+        None,
+        None,
+    )
+    .into_any_element()
+}
+
+/// A footer with no draft to save: the buttons at the right.
+fn page_footer(buttons: Vec<AnyElement>) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(div().flex_1())
+        .children(buttons)
+        .into_any_element()
+}
+
+/// The status kind a login check reads as.
+fn login_status_kind(status: &LoginStatus) -> Status {
+    match status {
+        LoginStatus::Valid { .. } => Status::Ok,
+        LoginStatus::Expired { .. } => Status::Error,
+        LoginStatus::Missing => Status::Warning,
+        LoginStatus::Unknown => Status::Pending,
+    }
+}
+
+// ── Assistance ──────────────────────────────────────────────────────
+
+/// Assistance: which backend writes a suggestion, whether conversations are named, and the API
+/// providers. A provider's form, test and removal are one drill-in page.
+fn assist(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    if app.workbench.settings.ai_form.is_some() {
+        return ai_provider_detail(app, window, cx);
+    }
+    let state = app.workbench.settings.assist.clone();
+    // Nothing has answered yet reads as "checking", never as a refusal. Only the on-device
+    // backend is gated by the host's answer: a configured API provider never is.
+    let switchable = state.as_ref().is_none_or(AssistInfo::switchable);
+
+    let bar = section_bar(
+        "app-settings-assist",
+        "Assistance",
+        None,
+        None,
+        None,
+        Some(
+            primary_button(
+                "app-settings-ai-add",
+                Some(IconName::Plus),
+                "Add provider",
+                cx.listener(|this, _, window, cx| this.open_ai_provider(None, window, cx)),
+            )
+            .into_any_element(),
+        ),
+    );
+
+    let mut body = Vec::new();
+    body.extend(section_banner(
+        app,
+        "app-settings-assist-banner",
+        SettingsSection(ids::ASSIST),
+        cx,
+    ));
+    match &state {
+        None => body.push(
+            loading(
+                "app-settings-assist-checking",
+                Some("Checking assistance on this host\u{2026}"),
+            )
+            .into_any_element(),
+        ),
+        Some(info) if info.available => {
+            body.push(status_line(Status::Ok, &assist_available(info)));
+            if let Some(detail) = &info.detail {
+                body.push(note(detail, theme::text_muted()));
+            }
+        }
+        Some(info) => body.push(status_line(
+            Status::Warning,
+            info.detail
+                .as_deref()
+                .unwrap_or("Assistance is not available on this host."),
+        )),
+    }
+
+    body.push(setting_row(
+        "Suggestions",
+        "Which backend writes a suggestion, such as a commit message. Off calls no model.",
+        assist_provider_picker(app, switchable, cx),
+    ));
+
+    let namable = !matches!(app.workbench.settings.host.assist, AssistProvider::Off);
+    body.push(setting_row(
+        "Name conversations",
+        "Writes a title for a conversation's tab from its opening exchange. It uses the \
+         Suggestions backend.",
+        check_box_if(
+            "app-settings-auto-name",
+            app.workbench.settings.host.auto_name_conversations,
+            namable,
+            "Choose a Suggestions backend first.",
+            cx.listener(|this, _, _, cx| this.toggle_auto_name_conversations(cx)),
+        )
+        .into_any_element(),
+    ));
+
+    let providers = &app.workbench.settings.ai_providers;
+    let rows = providers
+        .iter()
+        .map(|info| ai_provider_row(info, cx))
+        .collect();
+    body.push(record_list(
+        "app-settings-ai-providers",
+        ListHeader {
+            title: "API providers".into(),
+            count: providers.len(),
+            filter: None,
+            add: None,
+        },
+        rows,
+        faint("No API providers. Add one to use a hosted or local model."),
+    ));
+
+    section_page("app-settings-assist", bar, body)
+}
+
+/// Every backend on offer: Off, this platform's own model, and each configured API provider.
+/// The on-device row is disabled, with the reason, where the host says it cannot run.
+fn assist_provider_picker(
+    app: &AppState,
+    switchable: bool,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let view = cx.entity();
+    let current = app.workbench.settings.host.assist.clone();
+    let mut choices = vec![AssistProvider::Off, AssistProvider::OnDevice];
+    let mut items = vec!["Off".to_string(), "On-device".to_string()];
+    for info in &app.workbench.settings.ai_providers {
+        choices.push(AssistProvider::Api {
+            provider_id: info.provider.id,
+        });
+        items.push(info.provider.name.clone());
+    }
+    let selected = choices
+        .iter()
+        .position(|choice| *choice == current)
+        .unwrap_or(0);
+    let label = items.get(selected).cloned().unwrap_or_default();
+    let mut picker = Picker::new("app-settings-assist-provider", label)
+        .items(items)
+        .selected(selected)
+        .open(app.workbench.settings.assist_picker_open)
+        .on_toggle(crate::ui::handler(&view, |this, _, cx| {
+            this.toggle_assist_picker(cx)
+        }))
+        .on_dismiss(crate::ui::handler(&view, |this, _, cx| {
+            this.toggle_assist_picker(cx)
+        }))
+        .on_pick({
+            let view = view.clone();
+            move |index, _, cx| {
+                let Some(choice) = choices.get(index).cloned() else {
+                    return;
+                };
+                view.update(cx, |this, cx| {
+                    this.toggle_assist_picker(cx);
+                    this.set_assist_provider(choice, cx);
+                });
+            }
+        });
+    if !switchable {
+        picker = picker
+            .disabled([1])
+            .row_tooltips([("On-device", "No on-device model is available on this host.")]);
+    }
+    picker.into_any_element()
+}
+
+/// One provider: its name and kind, its models and endpoint, and Edit. A provider with no key
+/// says so under the row.
+fn ai_provider_row(info: &AiProviderInfo, cx: &mut Context<AppState>) -> AnyElement {
+    let id = info.provider.id;
+    let unset = info.provider.fast_model.trim().is_empty();
+    let models = match (&info.provider.smart_model, unset) {
+        (_, true) => "No model selected.".to_string(),
+        (Some(smart), false) => format!("{} \u{b7} {smart}", info.provider.fast_model),
+        (None, false) => info.provider.fast_model.clone(),
+    };
+    let where_it_is = info
+        .provider
+        .base_url
+        .clone()
+        .unwrap_or_else(|| "Default endpoint".to_string());
+    list_row_with(
+        ElementId::Name(format!("app-settings-ai-{id}").into()),
+        &format!(
+            "{} \u{b7} {}",
+            info.provider.name,
+            info.provider.kind.label()
+        ),
+        &format!("{models} \u{b7} {where_it_is}"),
+        Vec::new(),
+        vec![
+            row_action(
+                ElementId::Name(format!("app-settings-ai-{id}-edit").into()),
+                RowAction::Edit,
+                cx.listener(move |this, _, window, cx| this.open_ai_provider(Some(id), window, cx)),
+            )
+            .into_any_element(),
+        ],
+        (!info.has_key).then(|| status_line(Status::Warning, "No key is stored.")),
+    )
+}
+
+/// The provider page: the record, its models and its test, with Delete, Cancel and Save in the
+/// footer.
+///
+/// **The key is write-only.** The box is always empty when the page opens. On an edit a blank
+/// key keeps the stored one. **The model questions and the test exist only on an edit**: an add
+/// has no id yet, so there is no model list to pick from and nothing to test.
+fn ai_provider_detail(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    let Some(form) = app.workbench.settings.ai_form.clone() else {
+        return div().into_any_element();
+    };
+    let prefix = "app-settings-ai-form";
+    let view = cx.entity();
+    let editing = form.id.is_some();
+    let name = app.ai_name_input.read(cx).value().trim().to_string();
+    let keyed = !app.ai_key_input.read(cx).value().trim().is_empty();
+    let ready = !name.is_empty() && (editing || keyed);
+    let crumb = if name.is_empty() || !editing {
+        "New provider".to_string()
+    } else {
+        name
+    };
+    let detail = &app.workbench.settings.detail;
+
+    let confirm = detail.confirm_back.then(|| {
+        discard_confirm(
+            prefix,
+            cx.listener(|this, _, window, cx| this.close_ai_provider(window, cx)),
+            cx.listener(|this, _, _, cx| this.detail_keep(cx)),
+        )
+    });
+    // A provider the host refused files its refusal under the section: shown on this page too.
+    let refusal = section_banner(
+        app,
+        "app-settings-assist-banner",
+        SettingsSection(ids::ASSIST),
+        cx,
+    );
+    let banner = detail_banners([confirm, refusal]);
+    let delete = form.id.map(|id| {
+        delete_control(
+            prefix,
+            "this provider and its key",
+            detail.confirm_delete,
+            cx.listener(|this, _, _, cx| this.detail_ask_delete(cx)),
+            cx.listener(move |this, _, window, cx| this.remove_ai_provider(id, window, cx)),
+            cx.listener(|this, _, _, cx| this.detail_keep(cx)),
+        )
+    });
+    let footer = detail_footer(
+        prefix,
+        ready,
+        "Name and key are required.",
+        delete,
+        cx.listener(|this, _, window, cx| this.close_ai_provider(window, cx)),
+        cx.listener(|this, _, window, cx| this.save_ai_provider(window, cx)),
+    );
+
+    let kinds: Vec<(&str, Option<&str>)> = AiProviderKind::ALL
+        .iter()
+        .map(|kind| (kind.label(), None))
+        .collect();
+    let kind_view = view.clone();
+    let kind = choice_group(
+        format!("{prefix}-kind"),
+        &kinds,
+        AiProviderKind::ALL
+            .iter()
+            .position(|kind| *kind == form.kind)
+            .unwrap_or(0),
+        true,
+        move |ix, _, cx| {
+            if let Some(kind) = AiProviderKind::ALL.get(ix).copied() {
+                kind_view.update(cx, |this, cx| this.pick_ai_kind(kind, cx));
+            }
+        },
+    )
+    .into_any_element();
+
+    let field = |key: &str, input: &gpui::Entity<gpui_component::input::InputState>| {
+        text_field(format!("{prefix}-{key}"), input, Width::Fill, window, cx).into_any_element()
+    };
+    let mut groups = vec![form_group(
+        "Provider",
+        vec![
+            labelled("Kind", "The wire protocol the endpoint speaks.", kind),
+            labelled(
+                "Name",
+                "What to call it, such as \"local\" or \"work\".",
+                field("name", &app.ai_name_input),
+            ),
+            labelled(
+                "Base URL",
+                "The endpoint. Empty uses the kind's default endpoint.",
+                field("base-url", &app.ai_base_url_input),
+            ),
+            labelled(
+                "API key",
+                if editing {
+                    "Empty keeps the stored key. A typed key replaces it."
+                } else {
+                    "Required. It is kept in this machine's credential store."
+                },
+                field("key", &app.ai_key_input),
+            ),
+        ],
+    )];
+
+    match form.id {
+        Some(provider_id) => {
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let listed = match app.workbench.settings.ai_models.get(&provider_id) {
+                Some(list) => format!(
+                    "{} models \u{b7} listed {} ago",
+                    list.models.len(),
+                    magnitude(now_ms - list.fetched_at_ms)
+                ),
+                None => "Never listed. Press Refresh, or type the model id.".to_string(),
+            };
+            let fast_focus = app
+                .ai_fast_model_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window);
+            let smart_focus = app
+                .ai_smart_model_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window);
+            groups.push(form_group(
+                "Models",
+                vec![
+                    model_row(app, &form, ModelRole::Fast, fast_focus, &view, window, cx),
+                    model_row(app, &form, ModelRole::Smart, smart_focus, &view, window, cx),
+                    faint(&listed),
+                ],
+            ));
+            groups.push(ai_test_group(app, cx));
+        }
+        None => groups.push(faint(
+            "Save the provider to list its models. Then edit it to choose one.",
+        )),
+    }
+
+    detail_page(
+        prefix,
+        &["Assistance", &crumb],
+        move |_, window, cx| {
+            view.update(cx, |this, cx| {
+                let values = this.ai_form_values(cx);
+                if this.detail_may_leave(values, cx) {
+                    this.close_ai_provider(window, cx);
+                }
+            })
+        },
+        banner,
+        groups,
+        footer,
+    )
+}
+
+/// The provider test, on the provider page: which model answers, the run button, and the answer
+/// as it streams in.
+fn ai_test_group(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+    let Some(test) = app.workbench.settings.ai_test.clone() else {
+        return div().into_any_element();
+    };
+    let view = cx.entity();
+    let running = test.suggest_id.is_some();
+    let ran = !test.answer.is_empty() || test.error.is_some();
+    let role = choice_group(
+        "app-settings-ai-test-role",
+        &[
+            ("Fast", None),
+            (
+                "Smart",
+                Some(if test.has_smart {
+                    "Test the smart model."
+                } else {
+                    "No smart model is set."
+                }),
+            ),
+        ],
+        match test.role {
+            ModelRole::Fast => 0,
+            ModelRole::Smart => 1,
+        },
+        true,
+        move |ix, _, cx| {
+            let role = if ix == 1 {
+                ModelRole::Smart
+            } else {
+                ModelRole::Fast
+            };
+            view.update(cx, |this, cx| this.pick_ai_test_role(role, cx));
+        },
+    )
+    .into_any_element();
+
+    let answer: Option<AnyElement> = match &test.error {
+        Some(error) => Some(status_line(Status::Error, &format!("Test failed: {error}"))),
+        None if !test.answer.is_empty() => Some(
+            slab(theme::accent())
+                .p_2()
+                .child(
+                    div()
+                        .text_size(theme::font(Family::Chrome, Role::Body))
+                        .text_color(theme::text())
+                        .child(SharedString::from(test.answer.clone())),
+                )
+                .into_any_element(),
+        ),
+        None if running => Some(
+            loading(
+                "app-settings-ai-test-waiting",
+                Some("Waiting for the first token\u{2026}"),
+            )
+            .into_any_element(),
+        ),
+        None => None,
+    };
+
+    form_group(
+        "Test",
+        vec![labelled(
+            "Model",
+            "Which model answers the test prompt.",
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(role)
+                .child(ghost_button(
+                    "app-settings-ai-test-run",
+                    Some(IconName::Play),
+                    if ran { "Run again" } else { "Run test" },
+                    cx.listener(|this, _, _, cx| this.run_ai_test(cx)),
+                ))
+                .into_any_element(),
+        )]
+        .into_iter()
+        .chain(answer)
+        .collect(),
+    )
+}
+
+// ── Isolation ───────────────────────────────────────────────────────
+
+/// Confinement, the home a confined agent runs with, and the folders it may reach past its
+/// policy. Every value here is host-owned, so each control writes the Host layer.
+///
+/// **Confinement of terminal panes is macOS, Linux and Windows.** Anywhere else the check box is
+/// disabled, with the reason.
+fn isolation(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    let host = &app.workbench.settings.host;
+    let supported = cfg!(any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "windows"
+    ));
+    let bar = section_bar(
+        "app-settings-isolation",
+        "Isolation",
+        None,
+        None,
+        None,
+        None,
+    );
+
+    let mut body = Vec::new();
+    body.extend(section_banner(
+        app,
+        "app-settings-isolation-banner",
+        SettingsSection(ids::ISOLATION),
+        cx,
+    ));
+    body.push(setting_row_status(
+        "Confine agents to their project",
+        "An agent reads and writes only its project's folder and a temporary configuration. \
+         Off, an agent can reach anywhere on the machine.",
+        check_box_if(
+            "app-settings-isolate-agents",
+            host.isolate_agents,
+            supported,
+            "Confinement is available on macOS, Linux and Windows only.",
+            cx.listener(|this, _, _, cx| this.toggle_isolate_agents(cx)),
+        )
+        .into_any_element(),
+        (!supported).then_some((Status::Warning, "Agents on this machine run unconfined.")),
+    ));
+
+    let view = cx.entity();
+    let selected = match host.agent_home {
+        AgentHome::Inherit => 0,
+        AgentHome::Ephemeral => 1,
+        AgentHome::Named(_) => 2,
+    };
+    body.push(setting_row(
+        "The agent's home",
+        "Which $HOME a confined agent runs with.",
+        choice_group(
+            "app-settings-home",
+            &[
+                (
+                    "Your home",
+                    Some(
+                        "Recommended. The agent uses your own home, limited to what its policy \
+                         grants, so your toolchain works.",
+                    ),
+                ),
+                (
+                    "Fresh each run",
+                    Some(
+                        "Nothing the agent leaves survives. Tool caches, such as cargo and npm, \
+                         are not there either.",
+                    ),
+                ),
+                (
+                    "Named home",
+                    Some(
+                        "Kept under Kubiq's own state, so the next run finds what the last one \
+                         left. You fill it yourself.",
+                    ),
+                ),
+            ],
+            selected,
+            true,
+            move |ix, _, cx| {
+                let home = match ix {
+                    1 => AgentHome::Ephemeral,
+                    2 => AgentHome::Named(String::new()),
+                    _ => AgentHome::Inherit,
+                };
+                view.update(cx, |this, cx| this.set_agent_home(home, cx));
+            },
+        )
+        .into_any_element(),
+    ));
+    if matches!(host.agent_home, AgentHome::Named(_)) {
+        let status = field_status(app, FIELD_AGENT_HOME);
+        body.push(setting_row_status(
+            "Home name",
+            "The folder name of the kept home. Saved on Enter or when you leave the field.",
+            text_field(
+                "app-settings-home-name",
+                &app.agent_home_input,
+                Width::Fixed(px(240.)),
+                window,
+                cx,
+            )
+            .into_any_element(),
+            status,
+        ));
+    }
+
+    body.push(grants(app, window, cx));
+    section_page("app-settings-isolation", bar, body)
+}
+
+/// One field's last result, while it is still shown.
+fn field_status<'a>(app: &'a AppState, field: &'static str) -> Option<(Status, &'a str)> {
+    app.workbench
+        .settings
+        .field_notices
+        .get(field)
+        .filter(|notice| notice.shown())
+        .map(|notice| (notice.kind, notice.text.as_str()))
+}
+
+/// The extra grants, one row each, then the field a path is added from.
+fn grants(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    let grants = &app.workbench.settings.host.extra_grants;
+    let rows = grants
+        .iter()
+        .enumerate()
+        .map(|(index, grant)| grant_row(app, index, &grant.path, grant.write, cx))
+        .collect();
+    let status = field_status(app, FIELD_GRANT_PATH);
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(record_list(
+            "app-settings-grants",
+            ListHeader {
+                title: "Extra grants".into(),
+                count: grants.len(),
+                filter: None,
+                add: None,
+            },
+            rows,
+            faint("No extra grants. An agent reaches only what its policy allows."),
+        ))
         .child(
-            field(theme::border(), focused)
-                .h(px(30.))
-                .px_2()
-                .child(Input::new(&app.connect_secret_input).appearance(false)),
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(text_field(
+                    "app-settings-grant-path",
+                    &app.grant_path_input,
+                    Width::Fill,
+                    window,
+                    cx,
+                ))
+                .child(icon_button(
+                    "app-settings-grant-add",
+                    IconName::Plus,
+                    "Add grant",
+                    false,
+                    cx.listener(|this, _, window, cx| this.add_extra_grant(window, cx)),
+                )),
+        )
+        .children(status.map(|(kind, text)| status_line(kind, text)))
+        .child(faint(
+            "A folder an agent may reach beyond its policy. A new grant is read-only.",
+        ))
+        .into_any_element()
+}
+
+/// One grant: its path, its access, and Delete, which asks in place.
+fn grant_row(
+    app: &AppState,
+    index: usize,
+    path: &str,
+    write: bool,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    // Keyed on the path, not the index, on the excludes' rule.
+    let key = format!("app-settings-grant-drop:{path}");
+    let actions = if app.workbench.settings.row_confirm.as_deref() == Some(key.as_str()) {
+        vec![row_delete_confirm(
+            &key,
+            "this grant",
+            cx.listener(move |this, _, _, cx| {
+                this.keep_row(cx);
+                this.remove_extra_grant(index, cx)
+            }),
+            cx.listener(|this, _, _, cx| this.keep_row(cx)),
+        )]
+    } else {
+        let view = cx.entity();
+        vec![
+            choice_group(
+                format!("app-settings-grant-{index}-access"),
+                &[
+                    ("Read", Some("The agent may read this folder.")),
+                    (
+                        "Read-write",
+                        Some("The agent may read and write this folder."),
+                    ),
+                ],
+                usize::from(write),
+                true,
+                move |ix, _, cx| {
+                    view.update(cx, |this, cx| this.set_grant_write(index, ix == 1, cx));
+                },
+            )
+            .into_any_element(),
+            row_action(
+                ElementId::Name(format!("app-settings-grant-{index}-delete").into()),
+                RowAction::Delete,
+                cx.listener(move |this, _, _, cx| this.ask_row_delete(key.clone(), cx)),
+            )
+            .into_any_element(),
+        ]
+    };
+    list_row(
+        ElementId::Name(format!("app-settings-grant-{index}").into()),
+        path,
+        "",
+        Vec::new(),
+        actions,
+    )
+}
+
+// ── Harnesses ───────────────────────────────────────────────────────
+
+/// Harnesses: the tools this machine has, the ACP registry, and the identities they sign in as,
+/// one tab each. A command, a sign-in, a harness's capabilities and an identity each open a
+/// drill-in page in place of the tabs.
+/// The Harnesses section's refusal banner: over the tabs, and over each of its drill-in pages, so a
+/// refusal that lands while one is open is seen there.
+fn harnesses_banner(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyElement> {
+    section_banner(
+        app,
+        "app-settings-harnesses-banner",
+        SettingsSection(ids::HARNESSES),
+        cx,
+    )
+}
+
+fn harnesses(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    let settings = &app.workbench.settings;
+    if settings.login.is_some() {
+        return login_detail(app, window, cx);
+    }
+    if let Some(agent_type) = settings.harness_capabilities.clone() {
+        return capabilities_detail(app, &agent_type, cx);
+    }
+    if let Some(account) = settings
+        .identity
+        .as_ref()
+        .and_then(|id| settings.accounts.iter().find(|it| it.id == *id))
+        .cloned()
+    {
+        return identity_detail(app, &account, window, cx);
+    }
+
+    let tab = settings.harness_tab;
+    let tabs = section_tabs(
+        "app-settings-harness-tabs",
+        HarnessTab::ALL,
+        tab,
+        HarnessTab::label,
+        AppState::set_harness_tab,
+        cx,
+    );
+    let primary = match tab {
+        HarnessTab::Installed => None,
+        HarnessTab::Registry if settings.acp_registry.checking => Some(
+            loading(
+                "app-settings-acp-registry-checking",
+                Some("Checking\u{2026}"),
+            )
+            .into_any_element(),
+        ),
+        HarnessTab::Registry => Some(
+            ghost_button(
+                "app-settings-acp-registry-check",
+                Some(IconName::Search),
+                "Check registry",
+                cx.listener(|this, _, _, cx| this.check_acp_registry(cx)),
+            )
+            .tooltip(|window, cx| {
+                gpui_component::tooltip::Tooltip::new(
+                    "Fetch the ACP agent registry and look for its agents on this machine",
+                )
+                .build(window, cx)
+            })
+            .into_any_element(),
+        ),
+        HarnessTab::Identities => Some(
+            primary_button(
+                "app-settings-add-identity",
+                Some(IconName::Plus),
+                "Add identity",
+                cx.listener(|this, _, window, cx| this.open_harness_login(window, cx)),
+            )
+            .into_any_element(),
+        ),
+    };
+    // Each tab is one list: its count is on the bar, and the list has no sub-heading.
+    let count = match tab {
+        HarnessTab::Installed => Some(
+            app.workbench
+                .agent_types
+                .iter()
+                .filter(|info| !app.workbench.acp_sibling_gated(info))
+                .count(),
+        ),
+        HarnessTab::Registry => acp_registry_shown(&settings.acp_registry),
+        HarnessTab::Identities => Some(settings.accounts.len()),
+    };
+    let bar = section_bar(
+        "app-settings-harnesses",
+        "Harnesses",
+        count,
+        Some(tabs),
+        None,
+        primary,
+    );
+
+    let mut body = Vec::new();
+    body.extend(harnesses_banner(app, cx));
+    match tab {
+        HarnessTab::Installed => body.push(harness_list(app, cx)),
+        HarnessTab::Registry => body.extend(acp_registry(app, cx)),
+        HarnessTab::Identities => body.push(identity_list(app, cx)),
+    }
+    section_page("app-settings-harnesses", bar, body)
+}
+
+/// One row per harness the host lists: its name, its command, its ACP switch where it has an
+/// ACP sibling, its capabilities where it speaks ACP, and the plan of its first signed-in
+/// identity under it.
+///
+/// **An ACP harness with a native sibling and its switch off draws no row** — it is offered
+/// nowhere. Its switch is on the native tool's row, which is what brings it back.
+fn harness_list(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let infos: Vec<&kubiq_proto::messages::AgentTypeInfo> = app
+        .workbench
+        .agent_types
+        .iter()
+        .filter(|info| !app.workbench.acp_sibling_gated(info))
+        .collect();
+    if infos.is_empty() {
+        return loading(
+            "app-settings-harnesses-loading",
+            Some("Loading harnesses\u{2026}"),
+        )
+        .into_any_element();
+    }
+    div()
+        .flex()
+        .flex_col()
+        .children(
+            infos
+                .iter()
+                .map(|info| installed_row(app, info, now_ms, cx)),
         )
         .into_any_element()
 }
 
-/// The certificate a flow stopped on, as something to read rather than click through.
+fn installed_row(
+    app: &AppState,
+    info: &kubiq_proto::messages::AgentTypeInfo,
+    now_ms: i64,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let id = info.id.clone();
+    let custom = app
+        .workbench
+        .settings
+        .host
+        .agent_commands
+        .contains_key(&info.id);
+    let detail = if !info.available {
+        "Not installed. Set its command to use it."
+    } else if custom {
+        "Custom command"
+    } else {
+        "Default command"
+    };
+
+    let mut actions = Vec::new();
+    // The ACP sibling's switch, named for the tool: the native row holds the tool's own name.
+    for sibling in app.workbench.acp_siblings() {
+        if app
+            .workbench
+            .native_sibling(sibling)
+            .is_none_or(|native| native.id != info.id)
+        {
+            continue;
+        }
+        let sibling_id = sibling.id.clone();
+        let on = app.workbench.settings.ui.acp_enabled.contains(&sibling.id);
+        let tip = SharedString::from(format!(
+            "Adds {}'s ACP connection as a separate harness. The native connection reports more.",
+            info.label
+        ));
+        actions.push(
+            check_label(
+                ElementId::Name(format!("app-settings-acp-enable-{}", sibling.id).into()),
+                "ACP",
+                on,
+                true,
+                cx.listener(move |this, _, _, cx| this.toggle_acp_harness(sibling_id.clone(), cx)),
+            )
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+            })
+            .into_any_element(),
+        );
+    }
+    if info.acp {
+        let caps = id.clone();
+        actions.push(
+            icon_button(
+                ElementId::Name(format!("app-settings-{}-capabilities", info.id).into()),
+                IconName::Info,
+                "Capabilities",
+                false,
+                cx.listener(move |this, _, _, cx| this.open_harness_capabilities(caps.clone(), cx)),
+            )
+            .into_any_element(),
+        );
+    }
+    actions.push(
+        row_action(
+            ElementId::Name(format!("app-settings-{}-command", info.id).into()),
+            RowAction::Edit,
+            cx.listener(move |this, _, window, cx| {
+                this.open_harness_command(Some(id.clone()), window, cx)
+            }),
+        )
+        .tip("Edit command")
+        .into_any_element(),
+    );
+
+    // A harness row runs as nobody: the plan it shows is its first signed-in identity's.
+    let account = app
+        .workbench
+        .settings
+        .accounts_for(&info.id)
+        .first()
+        .map(|it| it.id.clone());
+    let quota = Some(harness_quota(
+        app,
+        account.as_deref(),
+        &info.id,
+        now_ms,
+        QuotaScope::Harness,
+        cx,
+    ));
+    list_row_with(
+        ElementId::Name(format!("app-settings-harness-{}", info.id).into()),
+        &info.label,
+        detail,
+        Vec::new(),
+        actions,
+        quota,
+    )
+}
+
+/// The ACP registry: one row per registry agent this machine has something of. Agents not
+/// found, downloadable or run through a runner are counted behind "Show N more".
+/// A registry agent the list folds away until "Show more": not built in, and not on this machine.
+fn acp_registry_hidden(agent: &kubiq_proto::messages::AcpRegistryAgent) -> bool {
+    agent.builtin.is_none()
+        && matches!(
+            agent.status,
+            AcpRegistryStatus::NotInstalled
+                | AcpRegistryStatus::Downloadable
+                | AcpRegistryStatus::ViaRunner
+        )
+}
+
+/// How many registry rows the list shows, for the section bar. `None` before the first check.
+fn acp_registry_shown(view: &crate::state::settings::AcpRegistryView) -> Option<usize> {
+    let agents = view.agents.as_ref()?;
+    Some(
+        agents
+            .iter()
+            .filter(|agent| view.show_more || !acp_registry_hidden(agent))
+            .count(),
+    )
+}
+
+fn acp_registry(app: &AppState, cx: &mut Context<AppState>) -> Vec<AnyElement> {
+    let view = &app.workbench.settings.acp_registry;
+    let mut out = Vec::new();
+    if let Some(text) = &view.note {
+        out.push(status_line(Status::Warning, text));
+    }
+    let Some(agents) = view.agents.clone() else {
+        out.push(faint(
+            "Check the registry to list the ACP agents it knows and find them on this machine.",
+        ));
+        return out;
+    };
+    let more = agents
+        .iter()
+        .filter(|agent| acp_registry_hidden(agent))
+        .count();
+    let shown: Vec<_> = agents
+        .iter()
+        .filter(|agent| view.show_more || !acp_registry_hidden(agent))
+        .collect();
+    let count = shown.len();
+    let rows = shown
+        .into_iter()
+        .map(|agent| registry_row(app, agent, cx))
+        .collect();
+    out.push(record_list(
+        "app-settings-acp-registry",
+        ListHeader::untitled(count, None),
+        rows,
+        faint("No registry agent is installed on this machine."),
+    ));
+    if more > 0 {
+        out.push(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(ghost_button(
+                    "app-settings-acp-registry-more",
+                    None,
+                    if view.show_more {
+                        "Show fewer".to_string()
+                    } else {
+                        format!("Show {more} more")
+                    },
+                    cx.listener(|this, _, _, cx| this.toggle_acp_show_more(cx)),
+                ))
+                .child(faint("Registry agents not installed on this machine."))
+                .into_any_element(),
+        );
+    }
+    out
+}
+
+/// One registry agent. Add and Remove are text verbs on the row; download, update, install and
+/// locate are icon buttons. The last outcome is a status line under the row.
+fn registry_row(
+    app: &AppState,
+    agent: &kubiq_proto::messages::AcpRegistryAgent,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let view = &app.workbench.settings.acp_registry;
+    let id = agent.id.clone();
+    let added = app.workbench.settings.host.acp_agents.contains(&agent.id);
+    let busy = view.installing.contains(&agent.id);
+    let key = format!("app-settings-acp-{}-unverified", agent.id);
+    let element =
+        |verb: &str| ElementId::Name(format!("app-settings-acp-{}-{verb}", agent.id).into());
+
+    let locate = |cx: &mut Context<AppState>| {
+        let id = id.clone();
+        icon_button(
+            element("locate"),
+            IconName::FolderOpen,
+            "Locate its command",
+            false,
+            cx.listener(move |this, _, window, cx| {
+                this.open_harness_command(Some(id.clone()), window, cx)
+            }),
+        )
+        .into_any_element()
+    };
+    let add_remove = |cx: &mut Context<AppState>| {
+        let id = id.clone();
+        ghost_button(
+            element("add"),
+            None,
+            if added { "Remove" } else { "Add" },
+            cx.listener(move |this, _, _, cx| this.toggle_acp_agent(id.clone(), cx)),
+        )
+        .into_any_element()
+    };
+    // A download with no published checksum asks in place first.
+    let download = |verb: &str, tip: String, cx: &mut Context<AppState>| {
+        let (id, key, verified) = (id.clone(), key.clone(), agent.verified);
+        icon_button(
+            element(verb),
+            IconName::ArrowDown,
+            tip,
+            false,
+            cx.listener(move |this, _, _, cx| {
+                if verified {
+                    this.install_acp_adapter(id.clone(), false, cx)
+                } else {
+                    this.ask_row_delete(key.clone(), cx)
+                }
+            }),
+        )
+        .into_any_element()
+    };
+    let waiting = |verb: &str, text: &str| loading(element(verb), Some(text)).into_any_element();
+
+    let mut chips = Vec::new();
+    let mut sub = None;
+    let mut detail = match agent.status {
+        AcpRegistryStatus::Installed => agent.detail.clone(),
+        _ => agent.description.clone(),
+    };
+    let actions: Vec<AnyElement> = if app.workbench.settings.row_confirm.as_deref()
+        == Some(key.as_str())
+    {
+        let yes = id.clone();
+        vec![inline_confirm(
+            &key,
+            "No checksum is published. Download anyway?",
+            "Download",
+            "Keep",
+            true,
+            cx.listener(move |this, _, _, cx| this.download_unverified(yes.clone(), cx)),
+            cx.listener(|this, _, _, cx| this.keep_row(cx)),
+        )]
+    } else if let Some(builtin) = &agent.builtin {
+        detail = format!("Built in as {builtin}");
+        Vec::new()
+    } else {
+        match agent.status {
+            AcpRegistryStatus::NotInstalled => vec![locate(cx)],
+            AcpRegistryStatus::Downloadable if busy => {
+                vec![waiting("downloading", "Downloading\u{2026}")]
+            }
+            AcpRegistryStatus::Downloadable => {
+                if !agent.verified {
+                    chips.push(state_chip("Unverified", theme::warning(), 1.0).into_any_element());
+                }
+                vec![
+                    download("download", format!("Download {}", agent.detail), cx),
+                    locate(cx),
+                ]
+            }
+            AcpRegistryStatus::ViaRunner => {
+                let runner = agent.runner.clone().unwrap_or_else(|| "npx".to_string());
+                detail = format!("Runs through {runner} \u{b7} {detail}");
+                vec![add_remove(cx), locate(cx)]
+            }
+            AcpRegistryStatus::Installed => {
+                let mut verbs = Vec::new();
+                if let Some(version) = &agent.update {
+                    verbs.push(if busy {
+                        waiting("updating", "Updating\u{2026}")
+                    } else {
+                        download("update", format!("Update to {version}"), cx)
+                    });
+                }
+                verbs.push(add_remove(cx));
+                verbs
+            }
+            AcpRegistryStatus::NeedsAdapter if busy => {
+                vec![waiting("installing", "Installing\u{2026}")]
+            }
+            AcpRegistryStatus::NeedsAdapter => {
+                let id = id.clone();
+                vec![
+                    icon_button(
+                        element("install"),
+                        IconName::ArrowDown,
+                        format!("Install: {}", agent.detail),
+                        false,
+                        cx.listener(move |this, _, _, cx| {
+                            this.install_acp_adapter(id.clone(), false, cx)
+                        }),
+                    )
+                    .into_any_element(),
+                ]
+            }
+            AcpRegistryStatus::NeedsInstaller => {
+                sub = Some(status_line(
+                    Status::Warning,
+                    &format!("Needs {} to install its adapter.", agent.detail),
+                ));
+                Vec::new()
+            }
+        }
+    };
+
+    if let Some((ok, text)) = view.installed.get(&agent.id) {
+        let text = match (text.is_empty(), ok) {
+            (false, _) => text.clone(),
+            (true, true) => "Installed.".to_string(),
+            (true, false) => "Install failed.".to_string(),
+        };
+        sub = Some(status_line(
+            if *ok { Status::Ok } else { Status::Error },
+            &text,
+        ));
+    } else if added
+        && agent.builtin.is_none()
+        && matches!(
+            agent.status,
+            AcpRegistryStatus::Installed | AcpRegistryStatus::ViaRunner
+        )
+    {
+        sub = sub.or_else(|| Some(status_line(Status::Ok, "Added as a harness.")));
+    }
+
+    list_row_with(
+        element("row"),
+        &agent.name,
+        &format!("{} \u{b7} {detail}", agent.version),
+        chips,
+        actions,
+        sub,
+    )
+}
+
+/// The identities registered here, one row each: who, and which harnesses it is signed in to.
+fn identity_list(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+    let settings = &app.workbench.settings;
+    let rows = settings
+        .accounts
+        .iter()
+        .map(|account| {
+            let id = account.id.clone();
+            let signed = if account.logged_in.is_empty() {
+                "Not signed in".to_string()
+            } else {
+                account
+                    .logged_in
+                    .iter()
+                    .map(|agent_type| harness_label(app, agent_type))
+                    .collect::<Vec<_>>()
+                    .join(" \u{b7} ")
+            };
+            let expired: Vec<&str> = account
+                .logged_in
+                .iter()
+                .filter(|agent_type| {
+                    matches!(
+                        settings
+                            .statuses
+                            .get(&((*agent_type).clone(), account.id.clone())),
+                        Some(LoginStatus::Expired { .. })
+                    )
+                })
+                .map(|agent_type| harness_label(app, agent_type))
+                .collect();
+            let sub = (!expired.is_empty()).then(|| {
+                status_line(
+                    Status::Error,
+                    &format!("Sign-in expired: {}.", expired.join(", ")),
+                )
+            });
+            list_row_with(
+                ElementId::Name(format!("app-settings-account-{id}").into()),
+                &account.id,
+                &signed,
+                Vec::new(),
+                vec![
+                    row_action(
+                        ElementId::Name(format!("app-settings-account-{id}-edit").into()),
+                        RowAction::Edit,
+                        cx.listener(move |this, _, window, cx| {
+                            this.open_identity(id.clone(), window, cx)
+                        }),
+                    )
+                    .into_any_element(),
+                ],
+                sub,
+            )
+        })
+        .collect();
+    record_list(
+        "app-settings-identities",
+        ListHeader::untitled(settings.accounts.len(), None),
+        rows,
+        faint("No identities. Add one to sign in to a harness."),
+    )
+}
+
+/// One identity's page: its name, then one row per harness it is signed in to, with Check,
+/// Sign in again and Sign out. Delete, Cancel and Save in the footer.
+fn identity_detail(
+    app: &AppState,
+    account: &AccountInfo,
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let prefix = "app-settings-identity";
+    let view = cx.entity();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let detail = &app.workbench.settings.detail;
+    let ready = !app.account_rename_input.read(cx).value().trim().is_empty();
+
+    let confirm = detail.confirm_back.then(|| {
+        discard_confirm(
+            prefix,
+            cx.listener(|this, _, _, cx| this.close_identity(cx)),
+            cx.listener(|this, _, _, cx| this.detail_keep(cx)),
+        )
+    });
+    let banner = detail_banners([confirm, harnesses_banner(app, cx)]);
+    let delete = Some(delete_control(
+        prefix,
+        "this identity and its sign-ins",
+        detail.confirm_delete,
+        cx.listener(|this, _, _, cx| this.detail_ask_delete(cx)),
+        cx.listener(|this, _, _, cx| this.delete_identity(cx)),
+        cx.listener(|this, _, _, cx| this.detail_keep(cx)),
+    ));
+    let footer = detail_footer(
+        prefix,
+        ready,
+        "Name the identity first.",
+        delete,
+        cx.listener(|this, _, _, cx| this.close_identity(cx)),
+        cx.listener(|this, _, _, cx| this.save_identity(cx)),
+    );
+
+    let logins: Vec<AnyElement> = if account.logged_in.is_empty() {
+        vec![faint("Not signed in to any harness.")]
+    } else {
+        account
+            .logged_in
+            .iter()
+            .map(|agent_type| login_row(app, &account.id, agent_type, now_ms, cx))
+            .collect()
+    };
+    let body = vec![
+        form_group(
+            "Identity",
+            vec![labelled(
+                "Name",
+                "What to call this identity. Every harness signed in here keeps its login.",
+                text_field(
+                    format!("{prefix}-name"),
+                    &app.account_rename_input,
+                    Width::Fill,
+                    window,
+                    cx,
+                )
+                .into_any_element(),
+            )],
+        ),
+        form_group("Sign-ins", logins),
+    ];
+
+    detail_page(
+        prefix,
+        &["Identities", &account.id],
+        move |_, _, cx| {
+            view.update(cx, |this, cx| {
+                let values = this.identity_values(cx);
+                if this.detail_may_leave(values, cx) {
+                    this.close_identity(cx);
+                }
+            })
+        },
+        banner,
+        body,
+        footer,
+    )
+}
+
+/// One harness under one identity: its last-checked status and its plan under it, with Check,
+/// Sign in again and Sign out (which asks in place).
+fn login_row(
+    app: &AppState,
+    account: &str,
+    agent_type: &str,
+    now_ms: i64,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let label = harness_label(app, agent_type).to_string();
+    let status = app
+        .workbench
+        .settings
+        .statuses
+        .get(&(agent_type.to_string(), account.to_string()));
+    let key = format!("app-settings-identity-signout-{agent_type}");
+    let element = |verb: &str| {
+        ElementId::Name(format!("app-settings-account-{account}-{agent_type}-{verb}").into())
+    };
+    let actions = if app.workbench.settings.row_confirm.as_deref() == Some(key.as_str()) {
+        let agent_type = agent_type.to_string();
+        vec![inline_confirm(
+            &key,
+            &format!("Sign out of {label}?"),
+            "Sign out",
+            "Keep",
+            true,
+            cx.listener(move |this, _, _, cx| this.sign_out_identity(agent_type.clone(), cx)),
+            cx.listener(|this, _, _, cx| this.keep_row(cx)),
+        )]
+    } else {
+        let (check, reauth) = (
+            (agent_type.to_string(), account.to_string()),
+            (agent_type.to_string(), account.to_string()),
+        );
+        vec![
+            row_action(
+                element("check"),
+                RowAction::Check,
+                cx.listener(move |this, _, _, cx| {
+                    this.check_harness_login(check.0.clone(), check.1.clone(), cx)
+                }),
+            )
+            .tip("Check sign-in")
+            .into_any_element(),
+            icon_button(
+                element("reauth"),
+                IconName::Redo,
+                "Sign in again",
+                false,
+                cx.listener(move |this, _, _, cx| {
+                    this.reauthenticate_harness(reauth.0.clone(), reauth.1.clone(), cx)
+                }),
+            )
+            .into_any_element(),
+            row_action(
+                element("signout"),
+                RowAction::Disconnect,
+                cx.listener(move |this, _, _, cx| this.ask_row_delete(key.clone(), cx)),
+            )
+            .tip("Sign out")
+            .into_any_element(),
+        ]
+    };
+    let sub =
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .children(status.map(|status| {
+                status_line(login_status_kind(status), &describe_status(status, now_ms))
+            }))
+            .child(harness_quota(
+                app,
+                Some(account),
+                agent_type,
+                now_ms,
+                QuotaScope::Account,
+                cx,
+            ))
+            .into_any_element();
+    list_row_with(element("row"), &label, "", Vec::new(), actions, Some(sub))
+}
+
+/// What an ACP harness said it can do, as a drill-in page of the Installed tab.
+fn capabilities_detail(app: &AppState, agent_type: &str, cx: &mut Context<AppState>) -> AnyElement {
+    let info = app.workbench.agent_type(agent_type);
+    let acp = info.is_some_and(|info| info.acp);
+    let title = info
+        .map(|info| info.label.clone())
+        .filter(|label| !label.is_empty())
+        .unwrap_or_else(|| agent_type.to_string());
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let view = cx.entity();
+    detail_page(
+        "app-settings-capabilities",
+        &["Installed", &title, "Capabilities"],
+        move |_, _, cx| view.update(cx, |this, cx| this.close_harness_capabilities(cx)),
+        harnesses_banner(app, cx),
+        vec![crate::ui::acp_capabilities::panel(
+            agent_type,
+            app.workbench.settings.acp_capabilities(agent_type),
+            acp,
+            now_ms,
+        )],
+        page_footer(vec![
+            ghost_button(
+                "app-settings-capabilities-close",
+                None,
+                "Close",
+                cx.listener(|this, _, _, cx| this.close_harness_capabilities(cx)),
+            )
+            .into_any_element(),
+        ]),
+    )
+}
+
+/// The sign-in flow and the harness command editor, as a drill-in page of the Harnesses section.
 ///
-/// Every field here is public — a certificate is what a server hands anyone who connects — and
-/// all of it is on screen because the point is that the user checks it against what their
-/// administrator told them. Dismissing is declining: the flow stays stopped.
-pub fn certificate(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
-    let Some(prompt) = &app.workbench.settings.cert else {
+/// Every step can be left: Back abandons the step on screen, which is always safe. A running
+/// login is a full-screen harness in a real terminal, so that step gives the terminal a fixed
+/// height inside the page.
+fn login_detail(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    let Some(login) = app.workbench.settings.login.clone() else {
+        return div().into_any_element();
+    };
+    let prefix = "app-settings-login";
+    let view = cx.entity();
+    // Only the first step holds a draft (`AppState::login_values`), so only it can raise this.
+    let confirm = app.workbench.settings.detail.confirm_back.then(|| {
+        discard_confirm(
+            prefix,
+            cx.listener(|this, _, _, cx| this.close_harness_login(cx)),
+            cx.listener(|this, _, _, cx| this.detail_keep(cx)),
+        )
+    });
+    let cancel = |id: &'static str, cx: &mut Context<AppState>| {
+        page_footer(vec![
+            ghost_button(
+                id,
+                Some(IconName::Close),
+                "Cancel",
+                cx.listener(|this, _, _, cx| this.close_harness_login(cx)),
+            )
+            .into_any_element(),
+        ])
+    };
+
+    let (crumb, body, footer): (&str, Vec<AnyElement>, AnyElement) = match &login.step {
+        LoginStep::Choosing { agent_type } => (
+            if login.command_only {
+                "Harness command"
+            } else {
+                "Add identity"
+            },
+            choosing(app, agent_type.as_deref(), login.command_only, window, cx),
+            choosing_footer(
+                app,
+                agent_type.is_some(),
+                login.command_only,
+                // A harness that can sign in by code offers that beside its pane sign-in.
+                agent_type.as_deref().is_some_and(|id| {
+                    app.workbench
+                        .agent_types
+                        .iter()
+                        .any(|info| info.id == id && info.device_login)
+                }),
+                cx,
+            ),
+        ),
+        // The window a device code is good for is the host's wait, fifteen minutes.
+        LoginStep::DeviceCode {
+            verification_url,
+            user_code,
+            ..
+        } => (
+            "Signing in",
+            vec![device_code(user_code, verification_url, 15 * 60, cx)],
+            cancel("app-settings-login-cancel-code", cx),
+        ),
+        LoginStep::Starting { agent_type } => (
+            "Signing in",
+            vec![
+                loading(
+                    "app-settings-login-starting",
+                    Some(&format!(
+                        "Starting {}\u{2026}",
+                        harness_label(app, agent_type)
+                    )),
+                )
+                .into_any_element(),
+            ],
+            cancel("app-settings-login-cancel-starting", cx),
+        ),
+        LoginStep::Running { pane } => (
+            "Signing in",
+            running(app, *pane, &login.links, cx),
+            // Not "Abort": a harness whose login is its ordinary screen never ends by itself,
+            // so this is how a finished sign-in gets reported. Back reports nothing.
+            page_footer(vec![
+                primary_button(
+                    "app-settings-login-abort",
+                    Some(IconName::Check),
+                    "Done",
+                    cx.listener(|this, _, _, cx| this.finish_harness_login(cx)),
+                )
+                .into_any_element(),
+            ]),
+        ),
+        LoginStep::Done { signed_in, message } => (
+            if *signed_in {
+                "Signed in"
+            } else {
+                "Not signed in"
+            },
+            vec![status_line(
+                if *signed_in {
+                    Status::Ok
+                } else {
+                    Status::Error
+                },
+                message,
+            )],
+            page_footer(vec![
+                primary_button(
+                    "app-settings-login-done",
+                    None,
+                    "Close",
+                    cx.listener(|this, _, _, cx| this.close_harness_login(cx)),
+                )
+                .into_any_element(),
+            ]),
+        ),
+    };
+
+    detail_page(
+        prefix,
+        &[
+            if login.command_only {
+                "Installed"
+            } else {
+                "Identities"
+            },
+            crumb,
+        ],
+        move |_, _, cx| view.update(cx, |this, cx| this.login_back(cx)),
+        detail_banners([confirm, harnesses_banner(app, cx)]),
+        body,
+        footer,
+    )
+}
+
+/// Step one: which harness, and what to call the identity — the command editor being the same
+/// step without the identity half.
+fn choosing(
+    app: &AppState,
+    chosen: Option<&str>,
+    command_only: bool,
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> Vec<AnyElement> {
+    // Every harness for the command editor, installed or not: a missing one is exactly what a
+    // custom command fixes, so it stays pickable and its tooltip says why it is not installed.
+    // A sign-in offers only a harness that is offered somewhere a run begins and that runs
+    // from the identity's own config home (`D194`).
+    let mut pills: Vec<AnyElement> = app
+        .workbench
+        .agent_types
+        .iter()
+        .filter(|agent_type| command_only || app.workbench.harness_offered(agent_type))
+        .filter(|agent_type| command_only || agent_type.shares_home)
+        .map(|agent_type| {
+            let id = agent_type.id.clone();
+            let pill = choice_pill(
+                ElementId::Name(format!("app-settings-login-harness-{}", agent_type.id).into()),
+                &agent_type.label,
+                chosen == Some(agent_type.id.as_str()),
+                cx.listener(move |this, _, window, cx| {
+                    this.pick_login_harness(id.clone(), window, cx)
+                }),
+            );
+            if agent_type.available {
+                pill.into_any_element()
+            } else {
+                pill.tooltip(|window, cx| {
+                    gpui_component::tooltip::Tooltip::new(
+                        "Not installed on this machine. Set its command to use it.",
+                    )
+                    .build(window, cx)
+                })
+                .into_any_element()
+            }
+        })
+        .collect();
+    // A registry agent that was not found is in no list yet: its pill names what the command
+    // is for.
+    if let Some(id) =
+        chosen.filter(|id| command_only && !app.workbench.agent_types.iter().any(|it| it.id == *id))
+    {
+        let name = app
+            .workbench
+            .settings
+            .acp_registry
+            .agents
+            .iter()
+            .flatten()
+            .find(|it| it.id == id)
+            .map_or(id, |it| it.name.as_str());
+        pills.push(
+            choice_pill(
+                ElementId::Name(format!("app-settings-login-harness-{id}").into()),
+                name,
+                true,
+                |_, _, _| {},
+            )
+            .into_any_element(),
+        );
+    }
+
+    let mut rows = vec![labelled(
+        "Harness",
+        if command_only {
+            "The tool this command starts. Empty runs the harness's own command."
+        } else {
+            "The tool this identity signs in to. The harness runs its own sign-in."
+        },
+        pill_row(pills).into_any_element(),
+    )];
+    if chosen.is_some() {
+        rows.push(login_command(app, window, cx));
+    }
+    if !command_only {
+        rows.push(labelled(
+            "Name",
+            "What to call this identity. One identity can sign in to several harnesses.",
+            text_field(
+                "app-settings-login-account",
+                &app.login_account_input,
+                Width::Fill,
+                window,
+                cx,
+            )
+            .into_any_element(),
+        ));
+    }
+    vec![form_group(
+        if command_only { "Command" } else { "Sign-in" },
+        rows,
+    )]
+}
+
+/// The custom command for the picked harness: a toggle that opens the field, the field, and the
+/// answer of the last Check under it. Empty means the library's own command.
+fn login_command(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    let login = app.workbench.settings.login.as_ref();
+    let open = login.is_some_and(|it| it.command_open);
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(div().child(ghost_button(
+            "app-settings-login-command-toggle",
+            None,
+            if open {
+                "Hide command"
+            } else {
+                "Custom command"
+            },
+            cx.listener(|this, _, _, cx| this.toggle_login_command(cx)),
+        )))
+        .when(open, |body| {
+            body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(text_field(
+                        "app-settings-login-command",
+                        &app.login_command_input,
+                        Width::Fill,
+                        window,
+                        cx,
+                    ))
+                    // A chooser opens on the machine the window runs on, so it is offered only
+                    // when that is the host the path is for.
+                    .when(matches!(app.active_host(), HostRef::Local), |row| {
+                        row.child(icon_button(
+                            "app-settings-login-command-browse",
+                            IconName::FolderOpen,
+                            "Choose file",
+                            false,
+                            cx.listener(|this, _, window, cx| {
+                                this.browse_harness_command(window, cx)
+                            }),
+                        ))
+                    })
+                    .child(ghost_button(
+                        "app-settings-login-command-check",
+                        None,
+                        "Check",
+                        cx.listener(|this, _, _, cx| this.check_login_command(cx)),
+                    )),
+            )
+            .children(
+                login
+                    .and_then(|it| it.command_check.as_ref())
+                    .map(|(ok, detail)| {
+                        status_line(if *ok { Status::Ok } else { Status::Error }, detail)
+                    }),
+            )
+        })
+        .into_any_element()
+}
+
+/// Step one's footer: Cancel, "Sign in with a code" where the harness offers it, and Sign in —
+/// or Save when the page only edits a command.
+fn choosing_footer(
+    app: &AppState,
+    picked: bool,
+    command_only: bool,
+    by_code: bool,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let named = !app.login_account_input.read(cx).value().trim().is_empty();
+    let mut buttons = vec![
+        ghost_button(
+            "app-settings-login-cancel",
+            Some(IconName::Close),
+            "Cancel",
+            cx.listener(|this, _, _, cx| this.close_harness_login(cx)),
+        )
+        .into_any_element(),
+    ];
+    if command_only {
+        buttons.push(
+            primary_button_if(
+                "app-settings-login-save",
+                Some(IconName::Check),
+                "Save",
+                picked,
+                "Pick a harness first.",
+                cx.listener(|this, _, _, cx| this.save_harness_command(cx)),
+            )
+            .into_any_element(),
+        );
+    } else {
+        let ready = picked && named;
+        if by_code {
+            buttons.push(
+                ghost_button_if(
+                    "app-settings-login-start-code",
+                    None,
+                    "Sign in with a code",
+                    ready,
+                    "Pick a harness and name the identity first.",
+                    cx.listener(|this, _, _, cx| this.start_device_login(cx)),
+                )
+                .into_any_element(),
+            );
+        }
+        buttons.push(
+            primary_button_if(
+                "app-settings-login-start",
+                None,
+                "Sign in",
+                ready,
+                "Pick a harness and name the identity first.",
+                cx.listener(|this, _, _, cx| this.start_harness_login(cx)),
+            )
+            .into_any_element(),
+        );
+    }
+    page_footer(buttons)
+}
+
+/// Step two: the harness's own login, in a real terminal.
+///
+/// The page body scrolls, so the terminal box gets a fixed height: a box inside a scroller
+/// resolves no height for the emulator to measure. The links list is capped and scrolls on its
+/// own, so a long list cannot squeeze the terminal.
+fn running(
+    app: &AppState,
+    pane: PaneId,
+    links: &[String],
+    cx: &mut Context<AppState>,
+) -> Vec<AnyElement> {
+    let mut body = vec![
+        note(
+            "Finish the sign-in below. It may open a browser. Come back here when it is done.",
+            theme::text_muted(),
+        ),
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .h(px((theme::settings_detail_height() - 200.).max(220.)))
+            .border_1()
+            .border_color(theme::border())
+            .child(crate::ui::terminal::pane(app, pane, cx))
+            .into_any_element(),
+    ];
+    if !links.is_empty() {
+        body.push(note(
+            "Links the harness printed. Click one to open it.",
+            theme::text_muted(),
+        ));
+        body.push(
+            div()
+                .id("app-settings-login-links")
+                .flex_none()
+                .max_h(px(140.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .children(
+                    links
+                        .iter()
+                        .enumerate()
+                        .map(|(index, url)| login_link_row(index, url.clone(), cx)),
+                )
+                .into_any_element(),
+        );
+    }
+    body
+}
+
+// ── Connectors ──────────────────────────────────────────────────────
+
+/// The identities Kubiq holds at external services, the certificates the user pinned, and the
+/// applications it signs in through — one tab each. Connect, a certificate question and an app
+/// registration each open a drill-in page.
+///
+/// Nothing here calls the network: a row's status is whatever the host last said.
+fn connectors(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    let settings = &app.workbench.settings;
+    if settings.app_form.is_some() {
+        return app_form_detail(app, window, cx);
+    }
+    if settings.connect.is_some() {
+        return connect_detail(app, window, cx);
+    }
+    let tab = settings.connector_tab;
+    let tabs = section_tabs(
+        "app-settings-connector-tabs",
+        ConnectorTab::ALL,
+        tab,
+        ConnectorTab::label,
+        AppState::set_connector_tab,
+        cx,
+    );
+    let primary = match tab {
+        ConnectorTab::Connections => Some(
+            primary_button(
+                "app-settings-connect",
+                Some(IconName::Plus),
+                "Add connection",
+                cx.listener(|this, _, window, cx| this.open_connect(window, cx)),
+            )
+            .into_any_element(),
+        ),
+        ConnectorTab::Certificates => None,
+        ConnectorTab::AppRegistrations => Some(
+            primary_button(
+                "app-settings-app-registration",
+                Some(IconName::Plus),
+                "Add app registration",
+                cx.listener(|this, _, window, cx| this.open_app_registration(None, window, cx)),
+            )
+            .into_any_element(),
+        ),
+    };
+    // Each tab is one list: its count is on the bar, and the list has no sub-heading.
+    let count = match tab {
+        ConnectorTab::Connections => settings.host.connections.len(),
+        ConnectorTab::Certificates => settings.host.trusted_certs.len(),
+        ConnectorTab::AppRegistrations => settings.host.oauth_apps.len(),
+    };
+    let bar = section_bar(
+        "app-settings-connectors",
+        "Connectors",
+        Some(count),
+        Some(tabs),
+        None,
+        primary,
+    );
+
+    let mut body = Vec::new();
+    body.extend(connectors_banner(app, cx));
+    match tab {
+        ConnectorTab::Connections => {
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let connections = &settings.host.connections;
+            let rows = connections
+                .iter()
+                .map(|connection| connection_row(app, connection, now_ms, window, cx))
+                .collect();
+            body.push(record_list(
+                "app-settings-connections",
+                ListHeader::untitled(connections.len(), None),
+                rows,
+                faint("No connections. Add one to let agents reach its issues and pull requests."),
+            ));
+        }
+        ConnectorTab::Certificates => {
+            let certs = &settings.host.trusted_certs;
+            let rows = certs.iter().map(|cert| cert_row(app, cert, cx)).collect();
+            body.push(record_list(
+                "app-settings-certs",
+                ListHeader::untitled(certs.len(), None),
+                rows,
+                faint("No pinned certificates. A connect flow asks before it pins one."),
+            ));
+        }
+        ConnectorTab::AppRegistrations => {
+            let apps = &settings.host.oauth_apps;
+            let rows = apps.iter().map(|entry| oauth_row(entry, cx)).collect();
+            body.push(note(
+                &format!("Register an application at the provider with {OAUTH_REDIRECT} as its callback URL."),
+                theme::text_muted(),
+            ));
+            body.push(record_list(
+                "app-settings-oauth-apps",
+                ListHeader::untitled(apps.len(), None),
+                rows,
+                faint("No registrations. Connections use the application this build ships, where there is one."),
+            ));
+        }
+    }
+    section_page("app-settings-connectors", bar, body)
+}
+
+/// The `row_confirm` key of a connection row while its label is edited in place.
+pub(crate) fn connection_rename_key(id: kubiq_proto::ids::ConnectionId) -> String {
+    format!("app-settings-connection-{id}-rename")
+}
+
+/// One connection: its label, its provider, account and instance, and what the host last said
+/// about its token under the row. Disconnect asks in place, and Rename edits the label in place.
+fn connection_row(
+    app: &AppState,
+    connection: &Connection,
+    now_ms: i64,
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let id = connection.id;
+    let label = connection.label.clone();
+    let status = app.workbench.settings.connection_status.get(&id);
+    let pinned = connection
+        .instance
+        .as_deref()
+        .and_then(origin)
+        .is_some_and(|at| {
+            app.workbench
+                .settings
+                .host
+                .trusted_certs
+                .iter()
+                .any(|cert| cert.origin == at)
+        });
+    let where_it_lives = connection
+        .instance
+        .clone()
+        .unwrap_or_else(|| "cloud".to_string());
+    let key = format!("app-settings-connection-{id}-disconnect");
+    let rename_key = connection_rename_key(id);
+    let pending = app.workbench.settings.row_confirm.as_deref();
+    let actions = if pending == Some(rename_key.as_str()) {
+        let value = app.account_rename_input.read(cx).value().trim().to_string();
+        let reason = if value.is_empty() {
+            "Type a name first"
+        } else if value == label {
+            "The name is unchanged"
+        } else {
+            ""
+        };
+        vec![
+            text_field(
+                ElementId::Name(format!("{rename_key}-field").into()),
+                &app.account_rename_input,
+                Width::Fixed(px(200.)),
+                window,
+                cx,
+            )
+            .into_any_element(),
+            ghost_button(
+                ElementId::Name(format!("{rename_key}-cancel").into()),
+                None,
+                "Cancel",
+                cx.listener(|this, _, _, cx| this.keep_row(cx)),
+            )
+            .into_any_element(),
+            primary_button_if(
+                ElementId::Name(format!("{rename_key}-save").into()),
+                None,
+                "Save",
+                reason.is_empty(),
+                reason,
+                cx.listener(move |this, _, _, cx| this.save_connection_rename(id, cx)),
+            )
+            .into_any_element(),
+        ]
+    } else if pending == Some(key.as_str()) {
+        vec![inline_confirm(
+            &key,
+            "Disconnect? Its stored token is deleted.",
+            "Disconnect",
+            "Keep",
+            true,
+            cx.listener(move |this, _, _, cx| this.disconnect_connection(id, cx)),
+            cx.listener(|this, _, _, cx| this.keep_row(cx)),
+        )]
+    } else {
+        vec![
+            row_verb(
+                ElementId::Name(format!("app-settings-connection-{id}-check").into()),
+                "Test",
+                true,
+                "",
+                cx.listener(move |this, _, _, cx| this.check_connection(id, cx)),
+            ),
+            row_action(
+                ElementId::Name(format!("app-settings-connection-{id}-rename").into()),
+                RowAction::Rename,
+                cx.listener(move |this, _, window, cx| {
+                    this.start_connection_rename(id, label.clone(), window, cx)
+                }),
+            )
+            .tip("Rename")
+            .into_any_element(),
+            row_action(
+                ElementId::Name(format!("app-settings-connection-{id}-disconnect").into()),
+                RowAction::Delete,
+                cx.listener(move |this, _, _, cx| this.ask_row_delete(key.clone(), cx)),
+            )
+            .tip("Disconnect")
+            .into_any_element(),
+        ]
+    };
+    list_row_with(
+        ElementId::Name(format!("app-settings-connection-{id}").into()),
+        &connection.label,
+        &format!(
+            "{} \u{b7} {} \u{b7} {where_it_lives}",
+            connection.provider.label(),
+            connection.account
+        ),
+        if pinned {
+            vec![type_tag("Pinned")]
+        } else {
+            Vec::new()
+        },
+        actions,
+        status
+            .map(|status| status_line(login_status_kind(status), &describe_status(status, now_ms))),
+    )
+}
+
+/// One pinned certificate: its origin, issuer, expiry, fingerprint and how many connections live
+/// there. Forget asks in place.
+fn cert_row(app: &AppState, cert: &TrustedCert, cx: &mut Context<AppState>) -> AnyElement {
+    let uses = certificate_uses(app, &cert.origin);
+    let short: String = fingerprint(&cert.sha256).chars().take(23).collect();
+    let origin = cert.origin.clone();
+    let key = format!("app-settings-cert-{origin}-forget");
+    let actions = if app.workbench.settings.row_confirm.as_deref() == Some(key.as_str()) {
+        vec![inline_confirm(
+            &key,
+            &format!(
+                "Forget this certificate? {uses} connection{} stop trusting it.",
+                if uses == 1 { "" } else { "s" }
+            ),
+            "Forget",
+            "Keep",
+            true,
+            cx.listener(move |this, _, _, cx| this.forget_certificate(origin.clone(), cx)),
+            cx.listener(|this, _, _, cx| this.keep_row(cx)),
+        )]
+    } else {
+        // No drill-in: the one verb is a labelled "Forget", confirmed in place.
+        vec![row_verb(
+            ElementId::Name(format!("app-settings-cert-{}-forget", cert.origin).into()),
+            "Forget",
+            true,
+            "",
+            cx.listener(move |this, _, _, cx| this.ask_row_delete(key.clone(), cx)),
+        )]
+    };
+    let expired = cert.not_after < chrono::Utc::now().timestamp();
+    list_row_with(
+        ElementId::Name(format!("app-settings-cert-{}", cert.origin).into()),
+        &cert.origin,
+        &format!(
+            "{} \u{b7} until {} \u{b7} {short} \u{b7} {uses} connection{}",
+            cert.issuer,
+            on_day(cert.not_after),
+            if uses == 1 { "" } else { "s" }
+        ),
+        Vec::new(),
+        actions,
+        expired.then(|| {
+            status_line(
+                Status::Warning,
+                &format!("Expired on {}.", on_day(cert.not_after)),
+            )
+        }),
+    )
+}
+
+/// One app registration: its name, provider, origin and client id, whether a secret is set, and
+/// Edit. Delete is on its page.
+fn oauth_row(entry: &OauthApp, cx: &mut Context<AppState>) -> AnyElement {
+    let where_it_is = entry.origin.clone().unwrap_or_else(|| "cloud".to_string());
+    let id = entry.id;
+    let (chip, colour) = if entry.has_secret {
+        ("Secret set", theme::success())
+    } else {
+        ("No secret", theme::text_faint())
+    };
+    list_row(
+        ElementId::Name(format!("app-settings-oauth-{id}").into()),
+        &entry.name,
+        &format!(
+            "{} \u{b7} {where_it_is} \u{b7} {}",
+            entry.provider.label(),
+            entry.client_id
+        ),
+        vec![state_chip(chip, colour, 1.0).into_any_element()],
+        vec![
+            row_action(
+                ElementId::Name(format!("app-settings-oauth-{id}-edit").into()),
+                RowAction::Edit,
+                cx.listener(move |this, _, window, cx| {
+                    this.open_app_registration(Some(id), window, cx)
+                }),
+            )
+            .into_any_element(),
+        ],
+    )
+}
+
+/// The app-registration page: name it, say which provider and where, and give it the id the
+/// provider issued. Delete, Cancel and Save in the footer.
+fn app_form_detail(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    let Some(form) = app.workbench.settings.app_form.clone() else {
+        return div().into_any_element();
+    };
+    let prefix = "app-settings-app-form";
+    let view = cx.entity();
+    let name = app.login_account_input.read(cx).value().trim().to_string();
+    let identified = !app
+        .connect_client_id_input
+        .read(cx)
+        .value()
+        .trim()
+        .is_empty();
+    let ready = !name.is_empty() && identified;
+    let crumb = if name.is_empty() || form.id.is_none() {
+        "New registration".to_string()
+    } else {
+        name
+    };
+    let detail = &app.workbench.settings.detail;
+
+    let confirm = detail.confirm_back.then(|| {
+        discard_confirm(
+            prefix,
+            cx.listener(|this, _, window, cx| this.close_app_form(window, cx)),
+            cx.listener(|this, _, _, cx| this.detail_keep(cx)),
+        )
+    });
+    let banner = detail_banners([confirm, connectors_banner(app, cx)]);
+    let delete = form.id.map(|_| {
+        delete_control(
+            prefix,
+            "this registration and its secret",
+            detail.confirm_delete,
+            cx.listener(|this, _, _, cx| this.detail_ask_delete(cx)),
+            cx.listener(|this, _, window, cx| this.delete_app_registration(window, cx)),
+            cx.listener(|this, _, _, cx| this.detail_keep(cx)),
+        )
+    });
+    let footer = detail_footer(
+        prefix,
+        ready,
+        "Name and client id are required.",
+        delete,
+        cx.listener(|this, _, window, cx| this.close_app_form(window, cx)),
+        cx.listener(|this, _, window, cx| this.save_app_form(window, cx)),
+    );
+
+    let providers: Vec<&str> = ProviderId::all()
+        .iter()
+        .map(|provider| provider.label())
+        .collect();
+    let picked = ProviderId::all()
+        .iter()
+        .position(|provider| *provider == form.provider)
+        .unwrap_or(0);
+    let picker = Picker::new("app-settings-app-form-provider", form.provider.label())
+        .items(providers)
+        .selected(picked)
+        .open(form.open)
+        .on_toggle(crate::ui::handler(&view, |this, _, cx| {
+            this.toggle_app_provider_picker(cx)
+        }))
+        .on_pick({
+            let view = view.clone();
+            move |index, window, cx| {
+                let provider = ProviderId::all()[index];
+                view.update(cx, |this, cx| this.pick_app_provider(provider, window, cx));
+            }
+        })
+        .on_dismiss(crate::ui::handler(&view, |this, _, cx| {
+            this.toggle_app_provider_picker(cx)
+        }))
+        .into_any_element();
+    let field = |key: &str, input: &gpui::Entity<gpui_component::input::InputState>| {
+        text_field(format!("{prefix}-{key}"), input, Width::Fill, window, cx).into_any_element()
+    };
+    let body = vec![
+        form_group(
+            "Registration",
+            vec![
+                labelled(
+                    "Name",
+                    "What to call this registration, such as \"team ci\" or \"personal\".",
+                    field("name", &app.login_account_input),
+                ),
+                labelled(
+                    "Provider",
+                    "The service the application is registered at.",
+                    picker,
+                ),
+                labelled(
+                    "URL",
+                    "The base URL the application is registered at. Change it for a \
+                     self-managed install.",
+                    field("url", &app.connect_instance_input),
+                ),
+                labelled(
+                    "Client id",
+                    "The id the provider issued for the application.",
+                    field("client-id", &app.connect_client_id_input),
+                ),
+                labelled(
+                    "Client secret",
+                    "Only for a confidential application. Kept in this machine's credential \
+                     store and never shown again.",
+                    field("secret", &app.connect_secret_input),
+                ),
+            ],
+        ),
+        form_group(
+            "Callback",
+            vec![labelled(
+                "Callback URL",
+                "Register this at the provider exactly as it reads. A browser flow fails \
+                 without it.",
+                copyable("app-settings-app-form-redirect", OAUTH_REDIRECT, cx),
+            )],
+        ),
+    ];
+
+    detail_page(
+        prefix,
+        &["Connectors", "App registrations", &crumb],
+        move |_, window, cx| {
+            view.update(cx, |this, cx| {
+                let values = this.app_form_values(cx);
+                if this.detail_may_leave(values, cx) {
+                    this.close_app_form(window, cx);
+                }
+            })
+        },
+        banner,
+        body,
+        footer,
+    )
+}
+
+/// The connect flow, as a drill-in page of the Connections tab: pick a provider and a flow, then
+/// follow it. Back cancels the flow, which stored nothing if it did not finish.
+///
+/// A certificate the flow stopped on replaces the page until it is answered.
+fn connect_detail(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    let Some(connect) = app.workbench.settings.connect.clone() else {
+        return div().into_any_element();
+    };
+    if app.workbench.settings.cert.is_some() {
+        return certificate_detail(app, cx);
+    }
+    let prefix = "app-settings-connect";
+    let view = cx.entity();
+    // Only the picker step holds a draft (`AppState::connect_values`), so only it can raise this.
+    let confirm = app.workbench.settings.detail.confirm_back.then(|| {
+        discard_confirm(
+            prefix,
+            cx.listener(|this, _, window, cx| this.cancel_connect(window, cx)),
+            cx.listener(|this, _, _, cx| this.detail_keep(cx)),
+        )
+    });
+    let cancel = |id: &'static str, cx: &mut Context<AppState>| {
+        page_footer(vec![
+            ghost_button(
+                id,
+                Some(IconName::Close),
+                "Cancel",
+                cx.listener(|this, _, window, cx| this.cancel_connect(window, cx)),
+            )
+            .into_any_element(),
+        ])
+    };
+
+    let (crumb, body, footer): (&str, Vec<AnyElement>, AnyElement) = match &connect.step {
+        ConnectStep::Choosing { provider, auth } => (
+            "Connect",
+            vec![choosing_connector(
+                app,
+                *provider,
+                *auth,
+                connect.app,
+                connect.app_open,
+                window,
+                cx,
+            )],
+            connect_footer(app, provider.is_some() && auth.is_some(), cx),
+        ),
+        ConnectStep::Starting | ConnectStep::Opening => (
+            "Connecting",
+            vec![
+                loading(
+                    "app-settings-connect-starting",
+                    Some(&format!(
+                        "Starting a {} connection\u{2026}",
+                        connect.provider.label()
+                    )),
+                )
+                .into_any_element(),
+            ],
+            cancel("app-settings-connect-cancel-starting", cx),
+        ),
+        ConnectStep::DeviceCode {
+            user_code,
+            verification_url,
+            expires_in,
+        } => (
+            "Enter this code",
+            vec![device_code(user_code, verification_url, *expires_in, cx)],
+            cancel("app-settings-connect-cancel-device", cx),
+        ),
+        ConnectStep::AwaitingCallback { port, url } => (
+            "Waiting for the browser",
+            vec![
+                note(
+                    &format!(
+                        "Finish the sign-in in your browser. Kubiq listens on port {port} for \
+                         the answer. Open the link if the browser did not open."
+                    ),
+                    theme::text_muted(),
+                ),
+                login_link_row(0, url.clone(), cx),
+                redirect_paste(
+                    app,
+                    "app-settings-connect-redirect",
+                    window,
+                    cx,
+                    AppState::submit_connect_redirect,
+                ),
+            ],
+            cancel("app-settings-connect-cancel-callback", cx),
+        ),
+        ConnectStep::Exchanging => (
+            "Connecting",
+            vec![
+                loading(
+                    "app-settings-connect-exchanging",
+                    Some("Finishing sign-in\u{2026}"),
+                )
+                .into_any_element(),
+            ],
+            cancel("app-settings-connect-cancel-exchanging", cx),
+        ),
+        ConnectStep::NeedSecret { prompt } => {
+            let typed = !app.connect_secret_input.read(cx).value().trim().is_empty();
+            (
+                "Paste a token",
+                vec![labelled(
+                    "Token",
+                    prompt,
+                    text_field(
+                        "app-settings-connect-secret",
+                        &app.connect_secret_input,
+                        Width::Fill,
+                        window,
+                        cx,
+                    )
+                    .into_any_element(),
+                )],
+                page_footer(vec![
+                    ghost_button(
+                        "app-settings-connect-cancel-secret",
+                        Some(IconName::Close),
+                        "Cancel",
+                        cx.listener(|this, _, window, cx| this.cancel_connect(window, cx)),
+                    )
+                    .into_any_element(),
+                    primary_button_if(
+                        "app-settings-connect-submit-secret",
+                        None,
+                        "Continue",
+                        typed,
+                        "Paste the token first.",
+                        cx.listener(|this, _, window, cx| this.submit_connect_secret(window, cx)),
+                    )
+                    .into_any_element(),
+                ]),
+            )
+        }
+        ConnectStep::AwaitingCertificate => (
+            "Waiting on a certificate",
+            vec![
+                loading(
+                    "app-settings-connect-cert",
+                    Some("Waiting on the server's certificate\u{2026}"),
+                )
+                .into_any_element(),
+            ],
+            cancel("app-settings-connect-cancel-cert", cx),
+        ),
+        ConnectStep::Failed { error } => (
+            "Not connected",
+            vec![status_line(Status::Error, &connect_error_note(error))],
+            page_footer(vec![
+                ghost_button(
+                    "app-settings-connect-close",
+                    None,
+                    "Close",
+                    cx.listener(|this, _, window, cx| this.cancel_connect(window, cx)),
+                )
+                .into_any_element(),
+                // Back to the picker with the fields as they were left.
+                primary_button(
+                    "app-settings-connect-retry",
+                    None,
+                    "Try again",
+                    cx.listener(|this, _, _, cx| this.retry_connect(cx)),
+                )
+                .into_any_element(),
+            ]),
+        ),
+    };
+
+    detail_page(
+        prefix,
+        &["Connectors", crumb],
+        move |_, window, cx| view.update(cx, |this, cx| this.connect_back(window, cx)),
+        detail_banners([confirm, connectors_banner(app, cx)]),
+        body,
+        footer,
+    )
+}
+
+/// The Connectors section's refusal banner: over the tabs, and over each of its drill-in pages, so
+/// a refusal that lands while one is open is seen there.
+fn connectors_banner(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyElement> {
+    section_banner(
+        app,
+        "app-settings-connectors-banner",
+        SettingsSection(ids::CONNECTORS),
+        cx,
+    )
+}
+
+/// Step one: which provider, which application, which flow, and the name.
+///
+/// Where the identity lives is the application's fact: picking a registration sets the instance
+/// and the client id together. A typed base URL is still offered, because a pasted token needs no
+/// application and a self-hosted install must stay reachable without one.
+#[allow(clippy::too_many_arguments)]
+fn choosing_connector(
+    app: &AppState,
+    chosen: Option<ProviderId>,
+    auth: Option<AuthKind>,
+    picked_app: ConnectApp,
+    app_open: bool,
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let typed = app.connect_instance_input.read(cx).value().to_string();
+    let registration = match picked_app {
+        ConnectApp::Registration(id) => app
+            .workbench
+            .settings
+            .host
+            .oauth_apps
+            .iter()
+            .find(|held| held.id == id),
+        _ => None,
+    };
+    let self_hosted = match picked_app {
+        ConnectApp::Bundled => false,
+        ConnectApp::Registration(_) => registration.is_some_and(|held| held.origin.is_some()),
+        ConnectApp::Instance => !typed.trim().is_empty(),
+    };
+    let application =
+        chosen.map(|provider| application_picker(app, provider, picked_app, app_open, cx));
+
+    let providers: Vec<AnyElement> = ProviderId::all()
+        .iter()
+        .copied()
+        .map(|provider| {
+            choice_pill(
+                ElementId::Name(format!("app-settings-connect-provider-{provider:?}").into()),
+                provider.label(),
+                chosen == Some(provider),
+                cx.listener(move |this, _, _, cx| this.pick_connect_provider(provider, cx)),
+            )
+            .into_any_element()
+        })
+        .collect();
+
+    let mut rows = vec![labelled(
+        "Provider",
+        "The service this identity is at. The token is kept in this machine's credential store.",
+        pill_row(providers).into_any_element(),
+    )];
+
+    if let Some(provider) = chosen {
+        rows.extend(application);
+
+        if picked_app == ConnectApp::Instance && provider.instance_need() != InstanceNeed::Never {
+            let about = match provider.instance_need() {
+                InstanceNeed::Required => {
+                    "The base URL of the install. This provider has no \
+                                           hosted service."
+                }
+                _ => "The base URL of a self-managed install. Empty is the provider's own cloud.",
+            };
+            rows.push(labelled(
+                "Instance",
+                about,
+                text_field(
+                    "app-settings-connect-instance",
+                    &app.connect_instance_input,
+                    Width::Fill,
+                    window,
+                    cx,
+                )
+                .into_any_element(),
+            ));
+        }
+
+        // Read off the provider table: a provider with no flow at this location offers none.
+        let flows = provider.flows(self_hosted);
+        let pills: Vec<AnyElement> = flows
+            .iter()
+            .copied()
+            .map(|kind| {
+                choice_pill(
+                    ElementId::Name(format!("app-settings-connect-auth-{kind:?}").into()),
+                    auth_label(kind),
+                    auth == Some(kind),
+                    cx.listener(move |this, _, _, cx| this.pick_connect_auth(kind, cx)),
+                )
+                .into_any_element()
+            })
+            .collect();
+        rows.push(labelled(
+            "How",
+            if flows.is_empty() {
+                "No flow works here. Check the instance URL."
+            } else {
+                "A pasted token needs no registered application. A browser flow does."
+            },
+            pill_row(pills).into_any_element(),
+        ));
+
+        if let Some(kind) = auth
+            && provider.needs_client_id(kind, self_hosted)
+            && picked_app == ConnectApp::Instance
+        {
+            if app.workbench.settings.host.oauth_apps.is_empty() {
+                rows.push(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap_2()
+                        .child(status_line(
+                            Status::Warning,
+                            "A browser flow on a self-managed install needs an application \
+                             registered there. Register one, or paste a token.",
+                        ))
+                        .child(ghost_button(
+                            "app-settings-connect-register",
+                            Some(IconName::Plus),
+                            "Add app registration",
+                            cx.listener(|this, _, window, cx| {
+                                this.open_app_registration(None, window, cx)
+                            }),
+                        ))
+                        .into_any_element(),
+                );
+            }
+            rows.push(labelled(
+                "Application id",
+                "The id of an application registered on that install. Its administrator has it.",
+                text_field(
+                    "app-settings-connect-client-id",
+                    &app.connect_client_id_input,
+                    Width::Fill,
+                    window,
+                    cx,
+                )
+                .into_any_element(),
+            ));
+        }
+    }
+
+    rows.push(labelled(
+        "Name",
+        "What to call this identity, such as \"work\" or \"personal\".",
+        text_field(
+            "app-settings-connect-name",
+            &app.login_account_input,
+            Width::Fill,
+            window,
+            cx,
+        )
+        .into_any_element(),
+    ));
+    form_group("Connection", rows)
+}
+
+/// Step one's footer: Cancel and Connect, which waits for a provider, a flow and a name.
+fn connect_footer(app: &AppState, picked: bool, cx: &mut Context<AppState>) -> AnyElement {
+    let named = !app.login_account_input.read(cx).value().trim().is_empty();
+    page_footer(vec![
+        ghost_button(
+            "app-settings-connect-cancel",
+            Some(IconName::Close),
+            "Cancel",
+            cx.listener(|this, _, window, cx| this.cancel_connect(window, cx)),
+        )
+        .into_any_element(),
+        primary_button_if(
+            "app-settings-connect-start",
+            None,
+            "Connect",
+            picked && named,
+            "Pick a provider and a flow, and name the connection.",
+            cx.listener(|this, _, _, cx| this.start_connect(cx)),
+        )
+        .into_any_element(),
+    ])
+}
+
+/// The certificate a connect flow stopped on, to read rather than click through. Every field is
+/// public. Back declines: the flow stays stopped.
+fn certificate_detail(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+    let Some(prompt) = app.workbench.settings.cert.clone() else {
         return div().into_any_element();
     };
     let view = cx.entity();
     let cert = prompt.cert.clone();
     let copy = fingerprint(&cert.sha256);
-
     let reason = match cert.reason {
         CertReason::UnknownIssuer if cert.self_signed => {
-            "This certificate signs for itself: nothing vouches for it but the server offering it."
+            "The certificate signs for itself. Nothing vouches for it but the server."
         }
-        CertReason::UnknownIssuer => "Nothing this machine trusts vouches for this certificate.",
+        CertReason::UnknownIssuer => "Nothing this machine trusts vouches for the certificate.",
         CertReason::HostnameMismatch => {
-            "This certificate is for a different name than the one being connected to."
+            "The certificate is for a different name than the one being connected to."
         }
-        CertReason::Expired => "This certificate has expired.",
-        CertReason::NotYetValid => "This certificate is not valid yet.",
+        CertReason::Expired => "The certificate has expired.",
+        CertReason::NotYetValid => "The certificate is not valid yet.",
     };
-
     let detail = |label: &str, value: String| {
         div()
             .flex()
@@ -7729,164 +7042,81 @@ pub fn certificate(app: &AppState, window: &mut Window, cx: &mut Context<AppStat
                     .text_color(theme::text())
                     .child(SharedString::from(value)),
             )
+            .into_any_element()
     };
-
-    let body = div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .pt_3()
-        .child(modal_note(reason))
-        .child(modal_note(&format!(
-            "It belongs to {}. A pin is keyed by the server, so every connection to it \u{2014} \
-             now and later \u{2014} shares this answer.",
-            prompt.origin
-        )))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(detail("Subject", cert.subject.clone()))
-                .child(detail(
+    let body = vec![
+        status_line(Status::Warning, reason),
+        note(
+            &format!(
+                "It belongs to {}. Every connection to this server shares the answer.",
+                prompt.origin
+            ),
+            theme::text_muted(),
+        ),
+        form_group(
+            "Certificate",
+            vec![
+                detail("Subject", cert.subject.clone()),
+                detail(
                     "Alternative names",
                     if cert.sans.is_empty() {
                         "none".to_string()
                     } else {
                         cert.sans.join(", ")
                     },
-                ))
-                .child(detail("Issuer", cert.issuer.clone()))
-                .child(detail("Valid from", on_day(cert.not_before)))
-                .child(detail("Valid to", on_day(cert.not_after))),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    slab(theme::warning())
-                        .flex_1()
-                        .min_w(px(0.))
-                        .px_2()
-                        .py_2()
-                        .child(
-                            mono(copy.clone(), theme::text())
-                                .text_size(theme::font(Family::Chrome, Role::Meta)),
-                        ),
-                )
-                .child(icon_button(
-                    "app-settings-cert-copy",
-                    IconName::Copy,
-                    false,
-                    cx.listener(move |_, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
-                    }),
-                )),
-        )
-        .into_any_element();
-
-    let footer = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(ghost_button(
-            "app-settings-cert-cancel",
-            None,
-            "Cancel",
-            cx.listener(|this, _, _, cx| this.cancel_certificate(cx)),
-        ))
-        .child(primary_button(
-            "app-settings-cert-trust",
-            None,
-            "Trust this certificate",
-            cx.listener(|this, _, _, cx| this.trust_certificate(cx)),
-        ))
-        .into_any_element();
-
-    modal(
-        "app-settings-cert",
-        theme::warning(),
-        "Check this certificate",
-        body,
-        footer,
-        crate::ui::handler(&view, |this, _, cx| this.cancel_certificate(cx)),
-        window,
-    )
-}
-
-/// The rename, disconnect or forget-certificate question over the connectors section, drawn
-/// from the same place the connect modal is so it layers above it.
-pub fn connector_dialog(
-    app: &AppState,
-    window: &mut Window,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let view = cx.entity();
-    match app.workbench.settings.connector.clone() {
-        None => div().into_any_element(),
-        Some(ConnectorDialog::Rename { label, .. }) => {
-            let value = app.account_rename_input.read(cx).value().to_string();
-            let enabled = !value.trim().is_empty() && value.trim() != label;
-            prompt_modal(
-                "app-settings-connection-rename",
-                "Rename connection",
-                Some(
-                    "The name is yours; everything that references this connection keeps working.",
                 ),
-                "Name",
-                &app.account_rename_input,
-                "Rename",
-                enabled,
-                crate::ui::handler(&view, |this, _, cx| this.confirm_rename_connection(cx)),
-                crate::ui::handler(&view, |this, _, cx| this.close_connector_dialog(cx)),
-                window,
-                cx,
+                detail("Issuer", cert.issuer.clone()),
+                detail("Valid from", on_day(cert.not_before)),
+                detail("Valid to", on_day(cert.not_after)),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        slab(theme::warning())
+                            .flex_1()
+                            .min_w(px(0.))
+                            .px_2()
+                            .py_2()
+                            .child(
+                                mono(copy.clone(), theme::text())
+                                    .text_size(theme::font(Family::Chrome, Role::Meta)),
+                            ),
+                    )
+                    .child(icon_button(
+                        "app-settings-cert-copy",
+                        IconName::Copy,
+                        "Copy fingerprint",
+                        false,
+                        cx.listener(move |_, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                        }),
+                    ))
+                    .into_any_element(),
+            ],
+        ),
+    ];
+    detail_page(
+        "app-settings-cert",
+        &["Connectors", "Check this certificate"],
+        move |_, _, cx| view.update(cx, |this, cx| this.cancel_certificate(cx)),
+        connectors_banner(app, cx),
+        body,
+        page_footer(vec![
+            ghost_button(
+                "app-settings-cert-cancel",
+                Some(IconName::Close),
+                "Cancel",
+                cx.listener(|this, _, _, cx| this.cancel_certificate(cx)),
             )
-        }
-        Some(ConnectorDialog::Disconnect { label, .. }) => confirm_modal(
-            "app-settings-connection-disconnect",
-            "Disconnect",
-            &format!(
-                "Disconnect {label}? Its stored token goes with it. Any certificate you pinned \
-                 for that server stays \u{2014} it belongs to the server, and forgetting it is \
-                 its own action below."
-            ),
-            "Disconnect",
-            true,
-            crate::ui::handler(&view, |this, _, cx| this.confirm_disconnect(cx)),
-            crate::ui::handler(&view, |this, _, cx| this.close_connector_dialog(cx)),
-            window,
-        ),
-        Some(ConnectorDialog::ForgetCert { origin, uses }) => confirm_modal(
-            "app-settings-cert-forget",
-            "Forget certificate",
-            &format!(
-                "Stop trusting the certificate at {origin}? {uses} connection{} live there, and \
-                 the next request to it validates normally \u{2014} which is what failed before \
-                 you vouched for it.",
-                if uses == 1 { "" } else { "s" }
-            ),
-            "Forget",
-            true,
-            crate::ui::handler(&view, |this, _, cx| this.confirm_forget_cert(cx)),
-            crate::ui::handler(&view, |this, _, cx| this.close_connector_dialog(cx)),
-            window,
-        ),
-        Some(ConnectorDialog::DeleteApp { name, .. }) => confirm_modal(
-            "app-settings-oauth-delete",
-            "Delete registration",
-            &format!(
-                "Delete {name}? Its client secret goes with it. Connections made under it keep \
-                 working \u{2014} each holds its own client id \u{2014} but nothing can be \
-                 connected under it again."
-            ),
-            "Delete",
-            true,
-            crate::ui::handler(&view, |this, _, cx| this.confirm_delete_app(cx)),
-            crate::ui::handler(&view, |this, _, cx| this.close_connector_dialog(cx)),
-            window,
-        ),
-    }
+            .into_any_element(),
+            primary_button(
+                "app-settings-cert-trust",
+                None,
+                "Trust this certificate",
+                cx.listener(|this, _, _, cx| this.trust_certificate(cx)),
+            )
+            .into_any_element(),
+        ]),
+    )
 }

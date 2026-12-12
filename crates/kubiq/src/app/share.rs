@@ -181,9 +181,7 @@ impl AppState {
                     total_bytes,
                 };
                 // A progress that arrives after its share went is dropped.
-                let Some(live) = self.shares.live.iter_mut().find(|s| s.id == share_id) else {
-                    return None;
-                };
+                let live = self.shares.live.iter_mut().find(|s| s.id == share_id)?;
                 live.phase = phase;
                 match self
                     .shares
@@ -215,9 +213,10 @@ impl AppState {
                 }
                 // The dialog falls back to setup, which needs the summary again. A failure with
                 // no share id is the summary's own, so it is not asked again.
-                let reopened = self.shares.form.as_ref().is_some_and(|form| {
-                    form.project == project_id && form.rel_path == rel_path
-                });
+                let reopened =
+                    self.shares.form.as_ref().is_some_and(|form| {
+                        form.project == project_id && form.rel_path == rel_path
+                    });
                 if reopened && share_id.is_some() {
                     self.ask_share_summary(project_id, rel_path.clone());
                 }
@@ -424,7 +423,11 @@ impl AppState {
         if form.confirm_delete {
             self.confirm_share_delete(cx);
         } else if let Some(share) = live {
-            if let Some(url) = share.url.clone().filter(|_| share.phase == SharePhase::Ready) {
+            if let Some(url) = share
+                .url
+                .clone()
+                .filter(|_| share.phase == SharePhase::Ready)
+            {
                 self.copy_share_link(url, cx);
             }
         } else {

@@ -353,7 +353,7 @@ impl MdView {
         let size = theme::font(Family::Chrome, Role::Body);
 
         let step = |id: &'static str, icon: IconName, tip: &'static str, forward: bool| {
-            crate::ui::kit::icon_button_tip(
+            crate::ui::kit::icon_button_if(
                 id,
                 icon,
                 tip,
@@ -428,7 +428,7 @@ impl MdView {
                     "Next match",
                     true,
                 ))
-                .child(crate::ui::kit::icon_button_tip(
+                .child(crate::ui::kit::icon_button_if(
                     "md-find-close",
                     Icon::new(IconName::Close).with_size(Size::XSmall),
                     "Close",

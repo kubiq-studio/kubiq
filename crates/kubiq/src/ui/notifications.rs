@@ -147,17 +147,13 @@ fn rule_row(index: usize, rule: &MuteRule, cx: &mut Context<AppState>) -> AnyEle
                         )),
                 ),
         )
-        .child(
-            icon_button(
-                ("notification-unmute", index),
-                IconName::Eye,
-                false,
-                cx.listener(move |this, _, _, _| this.unmute(scope.clone())),
-            )
-            .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("Turn this back on").build(window, cx)
-            }),
-        )
+        .child(icon_button(
+            ("notification-unmute", index),
+            IconName::Eye,
+            "Turn this back on",
+            false,
+            cx.listener(move |this, _, _, _| this.unmute(scope.clone())),
+        ))
         .into_any_element()
 }
 
@@ -234,6 +230,7 @@ fn row(item: &Notification, cx: &mut Context<AppState>) -> AnyElement {
             icon_button(
                 eid("notification-read", id),
                 IconName::Check,
+                "Mark as read",
                 false,
                 cx.listener(move |this, _, _, _| this.read_notification(Some(id))),
             )
@@ -242,6 +239,7 @@ fn row(item: &Notification, cx: &mut Context<AppState>) -> AnyElement {
         .child(icon_button(
             eid("notification-drop", id),
             IconName::Delete,
+            "Dismiss",
             false,
             cx.listener(move |this, _, _, _| this.dismiss_notification(Some(id))),
         ));
@@ -298,10 +296,10 @@ fn mute_control(item: &Notification, cx: &mut Context<AppState>) -> AnyElement {
     icon_button(
         eid("notification-mute", item.id),
         IconName::EyeOff,
+        tip.clone(),
         false,
         cx.listener(move |this, _, _, cx| this.begin_mute(scope.clone(), cx)),
     )
-    .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
     .into_any_element()
 }
 

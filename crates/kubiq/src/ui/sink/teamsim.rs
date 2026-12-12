@@ -185,6 +185,7 @@ fn toolbar(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         .child(icon_button(
             "teamsim-fit",
             IconName::Maximize,
+            "Fit to window",
             false,
             click(cx, |this, cx| this.reset_teamsim_zoom(cx)),
         ))

@@ -247,7 +247,7 @@ Repositories section above the five ref sections, from `state/git.rs`'s `repo_en
 the project's `WorkspaceRow`s; it is absent when both return nothing, and capped in height so a project of many clones scrolls it.
 `git::toolbar()` is the strip itself,
 painted by `ui/shell.rs` above the dock while the rail is on Git; it carries the HEAD pill, the
-icon buttons — each a `kit::icon_button_tip`, an icon button that names itself in a tooltip and
+icon buttons — each a `kit::icon_button_if`, an icon button that names itself in a tooltip and
 draws faint and inert when disabled — checkout / fetch all / pull / push / branch / stash / undo / refresh, the
 in-progress label and the working-tree count. `branch_button()` owns the `Branch` popover (`MenuId::GitNewBranch`):
 a text field and a `Create` button, submitted by `submit_git_branch()`. `AppState::write_git()` sends `WriteProjectGit`

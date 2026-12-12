@@ -20,9 +20,7 @@ use gpui::{
 };
 use gpui_component::input::Textarea;
 use kubiq_proto::mcp::{McpAuthStatus, McpInfo};
-use kubiq_proto::messages::{
-    AgentTypeInfo, STANDARD_AGENT_TAGS, TAG_COORDINATOR, TAG_DOC, TAG_WORKER,
-};
+use kubiq_proto::messages::{AgentTypeInfo, STANDARD_AGENT_TAGS, TAG_DOC};
 
 use crate::app::{AppState, DialogConfirm, SubmitSearch};
 use crate::state::Layer;
@@ -44,7 +42,7 @@ use kubiq_proto::workspace::WorkspaceRefusal;
 
 /// How wide every control in the right-hand column is drawn. One width for all of them, so the
 /// column of pickers reads as a column rather than as a ragged edge.
-const CONTROL_WIDTH: f32 = 230.;
+const CONTROL_WIDTH: f32 = crate::theme::SETTINGS_CONTROL_WIDTH;
 
 /// The modal. Its body is [`body`]; only the title and the footer are its own.
 pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
@@ -233,9 +231,7 @@ fn mcp_auth_warning(app: &AppState, cx: &App) -> Option<AnyElement> {
             let scope = settings.catalog.mcp_scope(project, name);
             matches!(
                 auth.get(&(scope, (*name).clone())),
-                Some(
-                    McpAuthStatus::Missing | McpAuthStatus::Expired | McpAuthStatus::Failed(_)
-                )
+                Some(McpAuthStatus::Missing | McpAuthStatus::Expired | McpAuthStatus::Failed(_))
             )
         })
         .map(String::as_str)
@@ -252,7 +248,7 @@ fn mcp_auth_warning(app: &AppState, cx: &App) -> Option<AnyElement> {
             .flex_1()
             .min_w(px(0.))
             .child(elided(
-                eid("new-agent-mcp-auth", &needing.join(",")),
+                eid("new-agent-mcp-auth", needing.join(",")),
                 text,
                 theme::warning(),
                 theme::font(theme::Family::Chrome, theme::Role::Micro),
@@ -767,7 +763,7 @@ const MCP_PANEL_WIDTH: f32 = 340.;
 const MCP_PANEL_MAX_HEIGHT: f32 = 320.;
 
 /// The rows both forms share, top to bottom. Drawn from whichever form is up.
-pub fn body(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+pub fn body(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
     let Some(form) = app.new_agent_form().cloned() else {
         return div().into_any_element();
     };
@@ -842,18 +838,39 @@ pub fn body(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> 
         |this, target, window, cx| this.pick_new_agent_target(target, window, cx),
     )
     .row_tooltips(target_tips);
-    rows = rows.child(
+    // The start dialog draws the lead question at the body's full width. The definition editor
+    // is a settings drill-in: there the picker sits at the right like every other row's control.
+    let lead = if tabbed {
         div()
             .flex()
             .flex_col()
             .gap_1()
-            .pb_2()
             .child(label_hint(
                 "new-agent-target-hint",
                 target_label,
                 target_note,
             ))
             .child(target_picker)
+            .into_any_element()
+    } else {
+        hint_row(
+            "new-agent-target-hint",
+            target_label,
+            target_note,
+            div()
+                .flex_none()
+                .w(px(CONTROL_WIDTH))
+                .child(target_picker)
+                .into_any_element(),
+        )
+    };
+    rows = rows.child(
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .pb_2()
+            .child(lead)
             // What the chosen definition runs on, and the one control that turns it into rows.
             .children(on_agents.then(|| customize_row(app, &form, cx)))
             .children(empty.then(|| {
@@ -1369,7 +1386,7 @@ fn workspace_block(
     view: &Entity<AppState>,
     form: &NewAgentForm,
     choices: WorkspaceChoices,
-    window: &mut Window,
+    window: &Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let mut offered: Vec<(String, Option<WorkspacePick>)> = choices
@@ -1548,7 +1565,7 @@ fn tab_strip(current: NewAgentTab, cx: &mut Context<AppState>) -> AnyElement {
 
 /// The Resume tab: a filter field, then one row per harness conversation kept on disk. Rows and
 /// clicks read one list, `AppState::harness_history_shown`, so a click means the row under it.
-fn resume_list(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+fn resume_list(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
     let focused = app
         .picker_search
         .read(cx)
@@ -1834,18 +1851,13 @@ fn tags_block(
     app: &AppState,
     form: &NewAgentForm,
     live: bool,
-    window: &mut Window,
+    window: &Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let mut chips: Vec<AnyElement> = STANDARD_AGENT_TAGS
         .iter()
         .map(|tag| {
-            let colour = match *tag {
-                TAG_COORDINATOR => theme::accent(),
-                TAG_WORKER => theme::info(),
-                TAG_DOC => theme::agent_controlled(),
-                _ => theme::text_muted(),
-            };
+            let colour = crate::ui::agent_definitions::role_colour(tag);
             let name = tag.to_string();
             toggle_pill(
                 ElementId::Name(format!("new-agent-tag-{tag}").into()),
@@ -2391,8 +2403,8 @@ fn on_agents_tab(form: &NewAgentForm) -> bool {
 /// The pair the form holds is pinned on where the list does not otherwise offer it, so this
 /// control never reads as unanswered while the form is answered.
 pub fn pair_rows(app: &AppState, form: &NewAgentForm) -> Vec<(String, Option<Pair>)> {
-    let held =
-        (!form.agent_type.is_empty()).then(|| (form.agent_type.as_str(), form.account.as_deref()));
+    let held = (!form.agent_type.is_empty())
+        .then_some((form.agent_type.as_str(), form.account.as_deref()));
     app.workbench
         .harness_choices(&app.workbench.settings.accounts, &[], held)
         .into_iter()

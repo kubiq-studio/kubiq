@@ -1,7 +1,7 @@
 //! The Databases settings section's handlers: the connection form, Test, the SQLite file chooser,
 //! *New database…*, and removing a connection.
 //!
-//! The form is `DbState::form`, painted at the window root (`ui::db::conn_form`). Its text fields
+//! The form is `DbState::form`, a drill-in page of the section (`ui::db::conn_form`). Its text fields
 //! are inputs built when it opens; everything else is on the model, and `edit_db_form` is the one
 //! door a control that flips a flag goes through. **A password is only ever typed**: Save and Test
 //! read the field and send what is there as a [`SecretEdit`], and the form is never seeded with one.
@@ -148,9 +148,11 @@ impl AppState {
             ),
         });
         self.workbench.open_menu = None;
+        let snapshot = form.values(cx);
         if let Some(db) = self.db_mut(cx) {
             db.form = Some(form);
         }
+        self.detail_begin(snapshot);
         cx.notify();
     }
 
@@ -159,12 +161,23 @@ impl AppState {
         if let Some(db) = self.db_mut(cx) {
             db.form = None;
         }
-        cx.notify();
+        self.detail_keep(cx);
     }
 
-    /// Whether the form is up — what `ui::shell` and the overlay stack ask.
-    pub fn db_form_open(&self, cx: &App) -> bool {
-        self.db(cx).is_some_and(|db| db.form.is_some())
+    /// What the form holds now, to compare with what it opened with (the leave guard).
+    pub fn db_form_values(&self, cx: &App) -> Vec<String> {
+        self.db(cx)
+            .and_then(|db| db.form.as_ref())
+            .map(|form| form.values(cx))
+            .unwrap_or_default()
+    }
+
+    /// The footer's Delete, confirmed: remove the connection the form edits and close the page.
+    pub fn delete_db_form_connection(&mut self, conn: DbConnId, cx: &mut Context<Self>) {
+        if let Some(project) = self.project(cx) {
+            self.delete_db_connection(project, conn);
+        }
+        self.close_db_form(cx);
     }
 
     /// Flip a flag or set a field of the form that is not a text input.
@@ -385,26 +398,6 @@ impl AppState {
         if let Some(db) = self.db_mut(cx) {
             db.tree.tests.insert(conn, probe);
         }
-        cx.notify();
-    }
-
-    /// Ask whether to remove a connection; the row turns into the question.
-    pub fn ask_remove_db(&mut self, conn: Option<DbConnId>, cx: &mut Context<Self>) {
-        if let Some(db) = self.db_mut(cx) {
-            db.tree.removing = conn;
-        }
-        cx.notify();
-    }
-
-    /// The question answered yes.
-    pub fn confirm_remove_db(&mut self, cx: &mut Context<Self>) {
-        let Some(project) = self.project(cx) else {
-            return;
-        };
-        let Some(conn) = self.db_mut(cx).and_then(|db| db.tree.removing.take()) else {
-            return;
-        };
-        self.delete_db_connection(project, conn);
         cx.notify();
     }
 }

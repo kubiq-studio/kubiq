@@ -266,12 +266,10 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
         !app.workbench.file_filter.trim().is_empty() && drawn.iter().all(|row| row.path.is_empty());
     // The folders of this project the host serves over HTTP: they wear a globe.
     let project = app.project(cx);
-    let published = |rel: &str| {
-        project.and_then(|project| app.publishes.of_folder(project, rel).cloned())
-    };
-    let shared = |rel: &str| {
-        project.is_some_and(|project| app.shares.of_path(project, rel).is_some())
-    };
+    let published =
+        |rel: &str| project.and_then(|project| app.publishes.of_folder(project, rel).cloned());
+    let shared =
+        |rel: &str| project.is_some_and(|project| app.shares.of_path(project, rel).is_some());
     let rows: Vec<AnyElement> = drawn
         .iter()
         .map(|row| {
@@ -362,6 +360,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
                 .child(icon_button(
                     "explorer-new",
                     IconName::Plus,
+                    "New file or folder",
                     false,
                     cx.listener(|this, event: &ClickEvent, _, cx| {
                         // The plus is the empty-area menu: new file and new folder live there,
@@ -374,12 +373,14 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
                 .child(icon_button(
                     "explorer-collapse",
                     IconName::ChevronsUpDown,
+                    "Collapse all folders",
                     false,
                     cx.listener(|this, _, _, cx| this.collapse_explorer(cx)),
                 ))
                 .child(icon_button(
                     "explorer-hidden",
                     IconName::Eye,
+                    "Show hidden files",
                     app.workbench.settings.ui.explorer_hidden,
                     cx.listener(|this, _, _, cx| this.toggle_explorer_hidden(cx)),
                 )),
@@ -494,6 +495,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
     body.into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn line(
     row: &Row,
     tree: bool,
@@ -640,8 +642,7 @@ fn line(
                         .text_color(theme::accent()),
                 )
                 .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new("Shared via wormhole")
-                        .build(window, cx)
+                    gpui_component::tooltip::Tooltip::new("Shared via wormhole").build(window, cx)
                 }),
         );
     }

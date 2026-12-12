@@ -10,8 +10,8 @@
 use crate::app::AppState;
 use crate::ext::settings::{SectionCtx, SectionGate, SettingsContainer, SettingsSectionSpec};
 use crate::ext::{Registry, ids};
-use crate::ui::eid;
-use crate::ui::kit::{check_box, choice_pill, column, heading, setting_row};
+use crate::ui::indexed;
+use crate::ui::kit::{check_box, choice_group, section_bar, section_page, setting_row};
 use gpui::{AnyElement, Context, IntoElement, Window};
 use gpui_component::{Icon, IconName};
 
@@ -54,7 +54,6 @@ pub fn register(reg: &mut Registry<SettingsSectionSpec>) {
                 "motion",
                 "chart theme",
             ],
-            count: None,
             on_show: None,
             render,
         },
@@ -63,72 +62,70 @@ pub fn register(reg: &mut Registry<SettingsSectionSpec>) {
 
 fn render(_ctx: &SectionCtx<'_>, _window: &Window, cx: &mut Context<AppState>) -> AnyElement {
     let settings = ui(cx).settings.clone();
+    let view = cx.entity();
 
-    let quality = QUALITY.map(|(label, value)| {
-        choice_pill(
-            eid("archify-quality", label),
-            label,
-            settings.quality.as_deref() == value,
-            cx.listener(move |app, _, _window, cx| {
-                app.update_archify_settings(|s| s.quality = value.map(str::to_string), cx);
-                cx.refresh_windows();
-            }),
-        )
-    });
-    let palette = PALETTES.map(|(label, value)| {
-        choice_pill(
-            eid("archify-palette", label),
-            label,
-            settings.palette == value,
-            cx.listener(move |app, _, _window, cx| {
-                app.update_archify_settings(|s| s.palette = value.to_string(), cx);
-                cx.refresh_windows();
-            }),
-        )
-    });
+    let quality_labels = QUALITY.map(|(label, _)| (label, None));
+    let quality_at = QUALITY
+        .iter()
+        .position(|(_, value)| *value == settings.quality.as_deref())
+        .unwrap_or(0);
+    let quality = choice_group(
+        "archify-quality",
+        &quality_labels,
+        quality_at,
+        true,
+        indexed(&view, |app, ix, _, cx| {
+            let value = QUALITY[ix].1;
+            app.update_archify_settings(|s| s.quality = value.map(str::to_string), cx);
+            cx.refresh_windows();
+        }),
+    );
+    let palette_labels = PALETTES.map(|(label, _)| (label, None));
+    let palette_at = PALETTES
+        .iter()
+        .position(|(_, value)| *value == settings.palette)
+        .unwrap_or(0);
+    let palette = choice_group(
+        "archify-palette",
+        &palette_labels,
+        palette_at,
+        true,
+        indexed(&view, |app, ix, _, cx| {
+            let value = PALETTES[ix].1;
+            app.update_archify_settings(|s| s.palette = value.to_string(), cx);
+            cx.refresh_windows();
+        }),
+    );
 
-    column(vec![
-        heading(
-            "Diagrams",
-            "How Archify diagrams are checked and drawn. Kept in the Diagrams store, not in the \
-             project.",
-        ),
-        setting_row(
-            "Quality profile",
-            "Overrides the severity of the layout gates for every diagram. \u{201c}Document\u{201d} \
-             follows each file's own meta.quality_profile.",
-            pills(quality),
-        ),
-        setting_row(
-            "Palette",
-            "The visual preset. \u{201c}Document\u{201d} follows each file's own meta.visual_preset \
-             (classic when it names none). Classic keeps the Kubiq chrome around Archify's kind \
-             colours; the others are Archify's own tables and take the whole picture.",
-            pills(palette),
-        ),
-        setting_row(
-            "Motion",
-            "Off: the camera jumps to a node instead of gliding, fades are instant and the trace \
-             comets stand still (the OS reduced-motion setting does the same).",
-            check_box(
-                "archify-motion",
-                settings.motion,
-                cx.listener(|app, _, _window, cx| {
-                    app.update_archify_settings(|s| s.motion = !s.motion, cx);
-                    cx.refresh_windows();
-                }),
-            )
-            .into_any_element(),
-        ),
-    ])
-}
-
-/// A row of pills.
-fn pills<const N: usize>(pills: [gpui::Stateful<gpui::Div>; N]) -> AnyElement {
-    use gpui::{ParentElement, Styled};
-    gpui::div()
-        .flex()
-        .gap_1()
-        .children(pills)
-        .into_any_element()
+    section_page(
+        "archify",
+        section_bar("archify", "Diagrams", None, None, None, None),
+        vec![
+            setting_row(
+                "Quality profile",
+                "Overrides the layout gates for every diagram. Document follows each file's own \
+                 quality profile.",
+                quality.into_any_element(),
+            ),
+            setting_row(
+                "Palette",
+                "The visual preset. Document follows each file's own preset. Classic keeps the \
+                 Kubiq chrome. The others take the whole picture.",
+                palette.into_any_element(),
+            ),
+            setting_row(
+                "Motion",
+                "Off: the camera jumps to a node, fades are instant and trace comets stand still.",
+                check_box(
+                    "archify-motion",
+                    settings.motion,
+                    cx.listener(|app, _, _window, cx| {
+                        app.update_archify_settings(|s| s.motion = !s.motion, cx);
+                        cx.refresh_windows();
+                    }),
+                )
+                .into_any_element(),
+            ),
+        ],
+    )
 }

@@ -269,6 +269,26 @@ categories:
       goal: how many comments a task has, as a speech balloon
       keywords: [balloon, comment, comments, speech, note]
 
+  # The settings navs' own marks (`_docs/wip/settings-ux.md` §5), adopted where the borrowed glyph
+  # was already worn by another row of the same nav.
+  settings:
+    settings-policies:
+      goal: the sandbox policies agents run under — a shield, told apart from isolation's frame
+      source: "adopted:ShieldCheck"
+      keywords: [policy, policies, rules, sandbox, allow]
+    settings-browser:
+      goal: the built-in browser's settings — a window, told apart from the globe of a publish
+      source: "adopted:AppWindow"
+      keywords: [browser, web, window, history, cookies]
+    settings-kb:
+      goal: the sources a knowledge base reads — a library, told apart from a skill's open book
+      source: "adopted:Library"
+      keywords: [knowledge base, kb, documents, sources, library]
+    settings-mcp:
+      goal: the MCP servers agents take tools from — a server, told apart from the agents graph
+      source: "adopted:Server"
+      keywords: [mcp, server, servers, tools]
+
   # The capture editor's toolbar (`ui/viewer/image_edit.rs`). Undo, redo, copy, delete and the
   # stroke colour are `IconName::Undo`, `Redo`, `Copy`, `Delete` and `Palette` at the call site;
   # only the seven tools with no Lucide equivalent are drawn.

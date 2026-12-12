@@ -343,7 +343,11 @@ mod tests {
         assert_eq!(walk(&mut state, true), Some(("src/b.rs".into(), 1)));
         assert_eq!(walk(&mut state, true), Some(("src/b.rs".into(), 3)));
         assert_eq!(walk(&mut state, true), Some(("tests/a.rs".into(), 2)));
-        assert_eq!(walk(&mut state, true), Some(("src/b.rs".into(), 1)), "wraps");
+        assert_eq!(
+            walk(&mut state, true),
+            Some(("src/b.rs".into(), 1)),
+            "wraps"
+        );
         assert_eq!(walk(&mut state, false), Some(("tests/a.rs".into(), 2)));
         state.set_path_filter(" SRC ");
         assert_eq!(walk(&mut state, true), Some(("src/b.rs".into(), 1)));

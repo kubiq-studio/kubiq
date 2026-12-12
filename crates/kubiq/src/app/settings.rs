@@ -3,9 +3,7 @@ use super::ssh_connect::{self, DroneState, HostCheck};
 use super::*;
 use crate::state::file_picker::PickerRequest;
 use crate::state::new_agent::{NewAgentForm, Purpose};
-use crate::state::settings::{
-    DroneStopConfirm, FeedbackTest, McpSignInFlow, ShellIntegration, Tier,
-};
+use crate::state::settings::{FeedbackTest, McpSignInFlow, ShellIntegration, Tier};
 use kubiq_proto::ids::McpSignInId;
 use kubiq_proto::mcp::{McpAuthStatus, McpSignInStage};
 use kubiq_proto::messages::ShellIntegrationAction;
@@ -444,7 +442,75 @@ impl AppState {
 
     pub fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.workbench.settings.open = false;
+        self.workbench.settings.row_confirm = None;
+        self.drop_inline_renames();
         cx.notify();
+    }
+
+    /// A preset or theme renamed in place is a row of the page on screen: it goes with the page.
+    /// The Save and New prompts are modals of their own and stay.
+    fn drop_inline_renames(&mut self) {
+        if matches!(
+            self.workbench.size_prompt,
+            Some(crate::state::SizePrompt::Rename { .. })
+        ) {
+            self.workbench.size_prompt = None;
+        }
+        if matches!(
+            self.workbench.theme_prompt,
+            Some(crate::state::ThemePrompt::Rename { .. })
+        ) {
+            self.workbench.theme_prompt = None;
+        }
+    }
+
+    /// May the page behind a nav switch or a close go away? `false` while a drill-in editor holds
+    /// changes: its own Back has raised the "Discard unsaved changes?" question, and the switch
+    /// or close waits for the answer. A second try while the question is up changes nothing.
+    ///
+    /// `then` is the switch or the close. It runs now when no page holds changes. A drill-in's
+    /// Back updates this state, so it cannot run inside this update: it runs once this update
+    /// ends, and `then` follows only if the Back closed the page.
+    pub fn settings_detail_may_go(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        if self.workbench.settings.secret_edit.is_some() {
+            if !self.workbench.settings.detail.confirm_back && self.secret_edit_may_go(window, cx) {
+                then(self, window, cx);
+            }
+            return;
+        }
+        let Some(back) = crate::ui::kit::detail_back(window) else {
+            then(self, window, cx);
+            return;
+        };
+        if self.workbench.settings.detail.confirm_back {
+            return;
+        }
+        let this = cx.entity();
+        window.defer(cx, move |window, cx| {
+            back(window, cx);
+            this.update(cx, |state, cx| {
+                if !state.workbench.settings.detail.confirm_back {
+                    // The page is gone. Its Back stays registered until the next frame.
+                    crate::ui::kit::clear_detail_back(window);
+                    then(state, window, cx);
+                }
+            });
+        });
+    }
+
+    /// Escape on a drill-in page: its own Back, run once this update ends. The Back updates this
+    /// state, so it cannot run inside this update.
+    pub fn run_detail_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(back) = crate::ui::kit::detail_back(window) else {
+            return false;
+        };
+        window.defer(cx, move |window, cx| back(window, cx));
+        true
     }
 
     pub fn set_settings_nav(&mut self, nav: SettingsSection, cx: &mut Context<Self>) {
@@ -456,6 +522,10 @@ impl AppState {
             return;
         }
         self.workbench.settings.nav = nav;
+        self.workbench.settings.row_confirm = None;
+        self.workbench.settings.secret_edit = None;
+        self.workbench.theme_editor = None;
+        self.drop_inline_renames();
         // What used to be a chain of `if nav == …` is the section's own `on_show` (`D180`): a
         // contributed section gets the same on-arrival refresh the base's own do, and the base
         // stops being the only half that can have one.
@@ -664,29 +734,6 @@ impl AppState {
         cx.notify();
     }
 
-    /// Ask before downloading a binary whose archive has no published checksum.
-    pub fn open_download_unverified(
-        &mut self,
-        id: String,
-        name: String,
-        url: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.workbench.settings.dialog = Some(AccountDialog::DownloadUnverified { id, name, url });
-        self.workbench.settings.error = None;
-        cx.notify();
-    }
-
-    /// Download the binary the confirmation was raised over.
-    pub fn confirm_download_unverified(&mut self, cx: &mut Context<Self>) {
-        let Some(AccountDialog::DownloadUnverified { id, .. }) =
-            self.workbench.settings.dialog.take()
-        else {
-            return;
-        };
-        self.install_acp_adapter(id, true, cx);
-    }
-
     /// Add registry agent `id` as a harness, or remove it. Rides the host settings whole;
     /// `ListAgentTypes` follows because the host rebuilds its harness list on that write.
     pub fn toggle_acp_agent(&mut self, id: String, cx: &mut Context<Self>) {
@@ -881,9 +928,34 @@ impl AppState {
             "" => DEFAULT_AGENT_HOME.to_string(),
             trimmed => trimmed.to_string(),
         };
+        if self.workbench.settings.host.agent_home == AgentHome::Named(name.clone()) {
+            return;
+        }
         self.workbench.settings.host.agent_home = AgentHome::Named(name);
         self.remember_host_settings();
+        self.field_saved(crate::state::settings::FIELD_AGENT_HOME, cx);
         cx.notify();
+    }
+
+    /// "Saved" under one field; the redraw after `OK_NOTICE_FOR` takes it away. A field notice
+    /// and not a section's, so it never overwrites a refusal in the section's banner.
+    pub(crate) fn field_saved(&mut self, field: &'static str, cx: &mut Context<Self>) {
+        self.workbench.settings.field_notices.insert(
+            field,
+            crate::state::settings::Notice::new(crate::state::settings::Status::Ok, "Saved"),
+        );
+        self.redraw_after_ok_notice(cx);
+    }
+
+    /// Redraw once an `Ok` notice set now is no longer shown, so the frame that drops it comes.
+    pub(crate) fn redraw_after_ok_notice(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this: gpui::WeakEntity<Self>, cx| {
+            cx.background_executor()
+                .timer(crate::state::settings::OK_NOTICE_FOR)
+                .await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
     }
 
     /// The application-wide word for [`kubiq_proto::work::Level::Mission`] — *mission*, *epic*,
@@ -897,6 +969,7 @@ impl AppState {
         }
         self.workbench.settings.host.mission_term = term;
         self.remember_host_settings();
+        self.field_saved(crate::state::settings::FIELD_MISSION_TERM, cx);
         cx.notify();
     }
 
@@ -908,9 +981,16 @@ impl AppState {
             return;
         }
         let grants = &mut self.workbench.settings.host.extra_grants;
-        if !grants.iter().any(|grant| grant.path == path) {
+        let field = crate::state::settings::FIELD_GRANT_PATH;
+        if grants.iter().any(|grant| grant.path == path) {
+            self.workbench.settings.field_notices.insert(
+                field,
+                crate::state::settings::Notice::error(format!("Already granted: {path}.")),
+            );
+        } else {
             grants.push(Grant { path, write: false });
             self.remember_host_settings();
+            self.workbench.settings.field_notices.remove(field);
         }
         self.grant_path_input
             .update(cx, |state, cx| state.set_value("", window, cx));
@@ -935,6 +1015,20 @@ impl AppState {
         grant.write = !grant.write;
         self.remember_host_settings();
         cx.notify();
+    }
+
+    /// Set one grant's access: read-only (`false`) or read-write (`true`).
+    pub fn set_grant_write(&mut self, index: usize, write: bool, cx: &mut Context<Self>) {
+        let held = self
+            .workbench
+            .settings
+            .host
+            .extra_grants
+            .get(index)
+            .map(|grant| grant.write);
+        if held.is_some_and(|held| held != write) {
+            self.toggle_grant_write(index, cx);
+        }
     }
 
     /// The tools list a tool editor reads and writes: the machine-wide rows, or one project's
@@ -963,7 +1057,29 @@ impl AppState {
             ..ToolEditor::default()
         });
         self.clear_tool_inputs(window, cx);
+        let values = self.tool_editor_values(cx);
+        self.detail_begin(values);
         cx.notify();
+    }
+
+    /// Everything the open tool editor holds, flattened — what the drill-in compares on Back.
+    pub fn tool_editor_values(&self, cx: &App) -> Vec<String> {
+        let Some(editor) = &self.workbench.settings.tool_editor else {
+            return Vec::new();
+        };
+        let mut platforms = editor.platforms.clone();
+        platforms.sort();
+        vec![
+            self.tool_name_input.read(cx).value().to_string(),
+            self.tool_command_input.read(cx).value().to_string(),
+            self.tool_args_input.read(cx).value().to_string(),
+            self.tool_env_input.read(cx).value().to_string(),
+            platforms.join(","),
+            editor.wait_on_exit.to_string(),
+            editor.wait_on_error.to_string(),
+            editor.single_instance.to_string(),
+            editor.starting_folder.clone().unwrap_or_default(),
+        ]
     }
 
     /// Open the editor on an existing row, filling the textboxes from it.
@@ -1006,6 +1122,8 @@ impl AppState {
             single_instance: tool.single_instance,
             starting_folder: tool.starting_folder.clone(),
         });
+        let values = self.tool_editor_values(cx);
+        self.detail_begin(values);
         cx.notify();
     }
 
@@ -1114,25 +1232,14 @@ impl AppState {
         cx.notify();
     }
 
-    /// Flip "wait on exit" on the editor.
-    pub fn toggle_tool_wait(&mut self, cx: &mut Context<Self>) {
+    /// Pick what the pane does when the command ends: 0 closes it, 1 keeps it open on an error,
+    /// 2 keeps it open always. It writes the same two booleans the tool stores.
+    pub fn set_tool_after_exit(&mut self, choice: usize, cx: &mut Context<Self>) {
         let Some(editor) = self.workbench.settings.tool_editor.as_mut() else {
             return;
         };
-        editor.wait_on_exit = !editor.wait_on_exit;
-        cx.notify();
-    }
-
-    /// Flip "wait on error" on the editor. The panel only offers this while "wait on exit" is
-    /// off — that already keeps the pane open on every exit, which would make this redundant.
-    pub fn toggle_tool_wait_on_error(&mut self, cx: &mut Context<Self>) {
-        let Some(editor) = self.workbench.settings.tool_editor.as_mut() else {
-            return;
-        };
-        if editor.wait_on_exit {
-            return;
-        }
-        editor.wait_on_error = !editor.wait_on_error;
+        editor.wait_on_exit = choice == 2;
+        editor.wait_on_error = choice == 1;
         cx.notify();
     }
 
@@ -1264,8 +1371,13 @@ impl AppState {
                 }
                 Ok(None) => {}
                 Err(error) => {
-                    this.workbench.settings.error =
-                        Some(format!("could not open a chooser: {error}"));
+                    this.workbench.settings.errors.insert(
+                        // The clone roots are rows of the File explorer section.
+                        SettingsSection(crate::ext::ids::FILE_EXPLORER),
+                        crate::state::settings::Notice::error(format!(
+                            "could not open a chooser: {error}"
+                        )),
+                    );
                     cx.notify();
                 }
             })
@@ -1281,7 +1393,33 @@ impl AppState {
         }
         self.workbench.settings.host.search_excludes = globs;
         self.remember_host_settings();
+        self.field_saved(crate::state::settings::FIELD_SEARCH_EXCLUDES, cx);
         cx.notify();
+    }
+
+    /// Add globs to the application-wide excludes: new ones only, in the order typed.
+    pub fn add_search_excludes(&mut self, globs: Vec<String>, cx: &mut Context<Self>) {
+        let mut all = self.workbench.settings.host.search_excludes.clone();
+        for glob in globs {
+            if !all.contains(&glob) {
+                all.push(glob);
+            }
+        }
+        self.set_search_excludes(all, cx);
+    }
+
+    /// Take one glob off the application-wide excludes.
+    pub fn remove_search_exclude(&mut self, glob: &str, cx: &mut Context<Self>) {
+        let all = self
+            .workbench
+            .settings
+            .host
+            .search_excludes
+            .iter()
+            .filter(|held| held.as_str() != glob)
+            .cloned()
+            .collect();
+        self.set_search_excludes(all, cx);
     }
 
     /// How much of a project Kubiq indexes, for every project that does not override it.
@@ -1308,6 +1446,7 @@ impl AppState {
         }
         self.workbench.settings.host.search_fallbacks = tools;
         self.remember_host_settings();
+        self.field_saved(crate::state::settings::FIELD_SEARCH_FALLBACKS, cx);
         cx.notify();
     }
 
@@ -1322,10 +1461,6 @@ impl AppState {
             _ => String::new(),
         };
         for (field, wanted) in [
-            (
-                self.search_excludes_input.clone(),
-                self.workbench.settings.host.search_excludes.join(", "),
-            ),
             (
                 self.search_fallbacks_input.clone(),
                 self.workbench.settings.host.search_fallbacks.join(", "),
@@ -1371,7 +1506,9 @@ impl AppState {
             command_open: false,
             command_check: None,
         });
-        self.workbench.settings.error = None;
+        self.workbench.settings.errors.clear();
+        let snapshot = self.login_values(cx).unwrap_or_default();
+        self.detail_begin(snapshot);
         cx.notify();
     }
 
@@ -1407,7 +1544,10 @@ impl AppState {
                 login.command_open = true;
             }
         }
-        self.workbench.settings.error = None;
+        self.workbench.settings.errors.clear();
+        // Taken once the harness's saved command is in the field: that seed is not a change.
+        let snapshot = self.login_values(cx).unwrap_or_default();
+        self.detail_begin(snapshot);
         cx.notify();
     }
 
@@ -1435,8 +1575,12 @@ impl AppState {
                 }
                 Ok(None) => {}
                 Err(error) => {
-                    this.workbench.settings.error =
-                        Some(format!("could not open a chooser: {error}"));
+                    this.workbench.settings.errors.insert(
+                        SettingsSection(crate::ext::ids::HARNESSES),
+                        crate::state::settings::Notice::error(format!(
+                            "could not open a chooser: {error}"
+                        )),
+                    );
                     cx.notify();
                 }
             })
@@ -1672,7 +1816,41 @@ impl AppState {
         {
             self.close_login_pane(pane, cx);
         }
+        self.workbench.settings.detail.confirm_back = false;
         cx.notify();
+    }
+
+    /// What the login page's first step holds that is not saved anywhere: the identity name, and
+    /// a command that differs from the override this machine already holds. `None` on every later
+    /// step, which holds no draft: Back there abandons the step, which is always safe.
+    pub fn login_values(&self, cx: &App) -> Option<Vec<String>> {
+        let LoginStep::Choosing { agent_type } = &self.workbench.settings.login.as_ref()?.step
+        else {
+            return None;
+        };
+        let saved = agent_type
+            .as_ref()
+            .and_then(|it| self.workbench.settings.host.agent_commands.get(it))
+            .map(|it| it.trim().to_string())
+            .unwrap_or_default();
+        let command = self.login_command_input.read(cx).value().trim().to_string();
+        Some(vec![
+            self.login_account_input.read(cx).value().trim().to_string(),
+            if command == saved {
+                String::new()
+            } else {
+                command
+            },
+        ])
+    }
+
+    /// The login page's Back (and Escape): the leave guard on the first step, a plain close on
+    /// the others.
+    pub fn login_back(&mut self, cx: &mut Context<Self>) {
+        let values = self.login_values(cx);
+        if values.is_none_or(|values| self.detail_may_leave(values, cx)) {
+            self.close_harness_login(cx);
+        }
     }
 
     /// Stop the running harness and wait for the outcome, keeping the modal up.
@@ -1788,7 +1966,7 @@ impl AppState {
         account: String,
         cx: &mut Context<Self>,
     ) {
-        self.workbench.settings.error = None;
+        self.workbench.settings.errors.clear();
         self.bus.send(Message::CheckHarnessLogin {
             agent_type,
             account,
@@ -1809,7 +1987,7 @@ impl AppState {
         account: String,
         cx: &mut Context<Self>,
     ) {
-        self.workbench.settings.error = None;
+        self.workbench.settings.errors.clear();
         self.workbench.settings.login = Some(LoginState {
             account: account.clone(),
             step: LoginStep::Starting {
@@ -1827,78 +2005,9 @@ impl AppState {
         cx.notify();
     }
 
-    /// Raise the rename dialog, seeded with the account's current id.
-    pub fn open_rename_account(
-        &mut self,
-        account: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.account_rename_input
-            .update(cx, |state, cx| state.set_value(&account, window, cx));
-        self.workbench.settings.dialog = Some(AccountDialog::Rename { account });
-        self.workbench.settings.error = None;
-        cx.notify();
-    }
-
-    /// Send the rename. The dialog closes optimistically; a refusal comes back as
-    /// `AccountError` and reads as the banner in the harnesses section, and `Accounts`
-    /// redraws the list on success — this method mutates no account itself.
-    pub fn confirm_rename_account(&mut self, cx: &mut Context<Self>) {
-        let new_account = self
-            .account_rename_input
-            .read(cx)
-            .value()
-            .trim()
-            .to_string();
-        let Some(AccountDialog::Rename { account }) = self.workbench.settings.dialog.take() else {
-            return;
-        };
-        if new_account.is_empty() {
-            return;
-        }
-        self.bus.send(Message::RenameAccount {
-            account,
-            new_account,
-        });
-        cx.notify();
-    }
-
-    /// Raise the delete confirmation, over one account.
-    pub fn open_delete_account(&mut self, account: String, cx: &mut Context<Self>) {
-        self.workbench.settings.dialog = Some(AccountDialog::Delete { account });
-        self.workbench.settings.error = None;
-        cx.notify();
-    }
-
-    /// Delete the account and every harness login inside it.
-    pub fn confirm_delete_account(&mut self, cx: &mut Context<Self>) {
-        let Some(AccountDialog::Delete { account }) = self.workbench.settings.dialog.take() else {
-            return;
-        };
-        self.bus.send(Message::DeleteAccount { account });
-        cx.notify();
-    }
-
-    /// Raise the sign-out confirmation, over one harness on one account.
-    pub fn open_sign_out(&mut self, agent_type: String, account: String, cx: &mut Context<Self>) {
-        self.workbench.settings.dialog = Some(AccountDialog::SignOut {
-            agent_type,
-            account,
-        });
-        self.workbench.settings.error = None;
-        cx.notify();
-    }
-
-    /// Sign one harness out, leaving the account and its other harnesses alone.
-    pub fn confirm_sign_out(&mut self, cx: &mut Context<Self>) {
-        let Some(AccountDialog::SignOut {
-            agent_type,
-            account,
-        }) = self.workbench.settings.dialog.take()
-        else {
-            return;
-        };
+    /// Sign one harness out, leaving the account and its other harnesses alone. A refusal comes
+    /// back as `AccountError`, and `Accounts` redraws the list on success.
+    pub fn sign_out(&mut self, agent_type: String, account: String, cx: &mut Context<Self>) {
         self.bus.send(Message::DeleteHarnessLogin {
             agent_type,
             account,
@@ -1906,15 +2015,9 @@ impl AppState {
         cx.notify();
     }
 
-    /// Dismiss whichever account dialog is up, with nothing sent.
-    pub fn close_account_dialog(&mut self, cx: &mut Context<Self>) {
-        self.workbench.settings.dialog = None;
-        cx.notify();
-    }
-
     /// Dismiss the last refusal the host reported for an account action.
-    pub fn dismiss_account_error(&mut self, cx: &mut Context<Self>) {
-        self.workbench.settings.error = None;
+    pub fn dismiss_section_notice(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
+        self.workbench.settings.errors.remove(&section);
         cx.notify();
     }
 
@@ -1965,7 +2068,9 @@ impl AppState {
         self.new_agent_tag_input
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.workbench.settings.definition_form = Some(form);
-        self.workbench.settings.error = None;
+        self.workbench.settings.errors.clear();
+        let values = self.definition_form_values(cx);
+        self.detail_begin(values);
         self.ask_catalog_for_form(cx);
         // What the harness offers is what the model and level rows are drawn from, so an edit
         // opens asking for it rather than showing an empty list until something is repicked.
@@ -1992,7 +2097,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let new_id = self.workbench.settings.free_definition_name(&id, project);
-        self.workbench.settings.error = None;
+        self.workbench.settings.errors.clear();
         self.bus.send(Message::CloneAgentDefinition {
             id,
             new_id,
@@ -2008,7 +2113,7 @@ impl AppState {
         definition: AgentDefinition,
         cx: &mut Context<Self>,
     ) {
-        self.workbench.settings.error = None;
+        self.workbench.settings.errors.clear();
         self.bus.send(Message::SaveAgentDefinition {
             definition: AgentDefinition {
                 disabled: !definition.disabled,
@@ -2019,25 +2124,31 @@ impl AppState {
         cx.notify();
     }
 
-    /// Raise the delete confirmation over a definition, in the scope it lives in.
-    pub fn open_delete_definition(
+    /// Everything the open definition editor holds, flattened — what the drill-in compares on
+    /// Back. The form's transient state (open lists, the catalogue) is left out: it is not an
+    /// answer the user gave.
+    pub fn definition_form_values(&self, cx: &App) -> Vec<String> {
+        let Some(form) = &self.workbench.settings.definition_form else {
+            return Vec::new();
+        };
+        vec![
+            self.definition_id_input.read(cx).value().to_string(),
+            self.new_agent_prompt.read(cx).value().to_string(),
+            self.new_agent_description.read(cx).value().to_string(),
+            format!("{:?}", form.as_definition(String::new())),
+        ]
+    }
+
+    /// Delete a definition, in the scope it lives in — the editor footer's Delete, once
+    /// confirmed in place. The host's next `AgentDefinitions` closes the editor.
+    pub fn delete_definition(
         &mut self,
         id: String,
         project: Option<ProjectId>,
         cx: &mut Context<Self>,
     ) {
-        self.workbench.settings.dialog = Some(AccountDialog::DeleteDefinition { id, project });
-        self.workbench.settings.error = None;
-        cx.notify();
-    }
-
-    /// Delete the definition the confirmation was raised over.
-    pub fn confirm_delete_definition(&mut self, cx: &mut Context<Self>) {
-        let Some(AccountDialog::DeleteDefinition { id, project }) =
-            self.workbench.settings.dialog.take()
-        else {
-            return;
-        };
+        self.workbench.settings.errors.clear();
+        self.workbench.settings.detail.confirm_delete = false;
         self.bus
             .send(Message::DeleteAgentDefinition { id, project });
         cx.notify();
@@ -2087,12 +2198,9 @@ impl AppState {
             .iter()
             .any(|it| !self.workbench.harness_offered(it))
         {
-            "The only harness installed here is a tool's ACP wire, and it is switched off \u{2014} \
-             Settings \u{203a} Harnesses is where it is switched on."
+            "Turn on the tool's ACP connection in Harnesses to add an agent definition."
         } else if !available.is_empty() {
-            "The harness installed here cannot hold a conversation \u{2014} it runs in a pane, but \
-             nothing can be started from it. Settings \u{203a} Harnesses is where another is \
-             installed."
+            "Agent definitions need a chat harness. Install one in Harnesses."
         } else {
             "No harness is installed \u{2014} Settings \u{203a} Harnesses is where one is added."
         }
@@ -2106,7 +2214,7 @@ impl AppState {
     /// against, so a second flow can never be answered by the first one's messages.
     pub fn open_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.clear_connect_inputs(window, cx);
-        self.workbench.settings.error = None;
+        self.workbench.settings.errors.clear();
         self.workbench.settings.connect = Some(ConnectState {
             connect_id: ConnectId::generate(),
             label: String::new(),
@@ -2119,6 +2227,8 @@ impl AppState {
                 auth: None,
             },
         });
+        let snapshot = self.connect_values(cx).unwrap_or_default();
+        self.detail_begin(snapshot);
         cx.notify();
     }
 
@@ -2288,7 +2398,12 @@ impl AppState {
     /// Answer an `AwaitingCallback` stage with the URL the browser was redirected to. The field
     /// is cleared straight away: the URL carries the authorization code.
     pub fn submit_connect_redirect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let value = self.connect_redirect_input.read(cx).value().trim().to_string();
+        let value = self
+            .connect_redirect_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
         let Some(connect) = &self.workbench.settings.connect else {
             return;
         };
@@ -2334,7 +2449,12 @@ impl AppState {
 
     /// Send the pasted redirect URL of the running MCP sign-in. Cleared at once, like a secret.
     pub fn submit_mcp_redirect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let value = self.connect_redirect_input.read(cx).value().trim().to_string();
+        let value = self
+            .connect_redirect_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
         let Some(signin) = &self.workbench.settings.mcp_signin else {
             return;
         };
@@ -2356,7 +2476,8 @@ impl AppState {
         if let Some(signin) = self.workbench.settings.mcp_signin.take()
             && signin.error.is_none()
         {
-            self.bus.send(Message::McpSignInCancel { flow: signin.flow });
+            self.bus
+                .send(Message::McpSignInCancel { flow: signin.flow });
         }
         self.connect_redirect_input
             .update(cx, |state, cx| state.set_value("", window, cx));
@@ -2364,7 +2485,12 @@ impl AppState {
     }
 
     /// Delete the stored grant of one remote MCP server.
-    pub fn mcp_sign_out(&mut self, scope: Option<ProjectId>, server: String, cx: &mut Context<Self>) {
+    pub fn mcp_sign_out(
+        &mut self,
+        scope: Option<ProjectId>,
+        server: String,
+        cx: &mut Context<Self>,
+    ) {
         self.bus.send(Message::McpSignOut { server, scope });
         cx.notify();
     }
@@ -2450,8 +2576,37 @@ impl AppState {
             });
         }
         self.workbench.settings.cert = None;
+        self.workbench.settings.detail.confirm_back = false;
         self.clear_connect_inputs(window, cx);
         cx.notify();
+    }
+
+    /// What the connect page's picker step holds: the provider picked and the typed fields.
+    /// `None` on every later step, which holds no draft: Back there cancels the flow.
+    pub fn connect_values(&self, cx: &App) -> Option<Vec<String>> {
+        let connect = self.workbench.settings.connect.as_ref()?;
+        let ConnectStep::Choosing { provider, .. } = &connect.step else {
+            return None;
+        };
+        let mut values = vec![format!("{provider:?}")];
+        for input in [
+            &self.login_account_input,
+            &self.connect_instance_input,
+            &self.connect_client_id_input,
+            &self.connect_secret_input,
+        ] {
+            values.push(input.read(cx).value().to_string());
+        }
+        Some(values)
+    }
+
+    /// The connect page's Back (and Escape): the leave guard on the picker step, a plain cancel
+    /// on the others.
+    pub fn connect_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let values = self.connect_values(cx);
+        if values.is_none_or(|values| self.detail_may_leave(values, cx)) {
+            self.cancel_connect(window, cx);
+        }
     }
 
     /// Back to the picker after a failure, with the fields as they were left: a wrong instance
@@ -2483,7 +2638,7 @@ impl AppState {
     /// Ask a connection's provider whether its token still works. `probe: true` is a live
     /// handshake, which is why this is a button and not something a render does.
     pub fn check_connection(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
-        self.workbench.settings.error = None;
+        self.workbench.settings.errors.clear();
         self.bus.send(Message::CheckConnection {
             connection,
             probe: true,
@@ -2491,11 +2646,8 @@ impl AppState {
         cx.notify();
     }
 
-    /// Raise the rename dialog, seeded with the connection's current label.
-    ///
-    /// The account dialog is dropped rather than left underneath: both draw
-    /// `account_rename_input`, and one field in two places is one field too many.
-    pub fn open_rename_connection(
+    /// Edit a connection's label in place, on its row, seeded with the current label.
+    pub fn start_connection_rename(
         &mut self,
         connection: ConnectionId,
         label: String,
@@ -2504,70 +2656,26 @@ impl AppState {
     ) {
         self.account_rename_input
             .update(cx, |state, cx| state.set_value(&label, window, cx));
-        self.workbench.settings.dialog = None;
-        self.workbench.settings.connector = Some(ConnectorDialog::Rename { connection, label });
-        self.workbench.settings.error = None;
+        self.workbench.settings.row_confirm =
+            Some(crate::ui::settings::connection_rename_key(connection));
         cx.notify();
     }
 
-    /// Send the rename. The dialog closes optimistically; a refusal comes back as
+    /// Send the row's new label. The row closes optimistically. A refusal comes back as
     /// `ConnectorError` and reads as the banner in this section.
-    pub fn confirm_rename_connection(&mut self, cx: &mut Context<Self>) {
+    pub fn save_connection_rename(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
         let label = self
             .account_rename_input
             .read(cx)
             .value()
             .trim()
             .to_string();
-        let Some(ConnectorDialog::Rename { connection, .. }) =
-            self.workbench.settings.connector.take()
-        else {
-            return;
-        };
         if label.is_empty() {
             return;
         }
+        self.workbench.settings.row_confirm = None;
         self.bus
             .send(Message::RenameConnection { connection, label });
-        cx.notify();
-    }
-
-    pub fn open_disconnect(
-        &mut self,
-        connection: ConnectionId,
-        label: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.workbench.settings.connector = Some(ConnectorDialog::Disconnect { connection, label });
-        self.workbench.settings.error = None;
-        cx.notify();
-    }
-
-    pub fn confirm_disconnect(&mut self, cx: &mut Context<Self>) {
-        let Some(ConnectorDialog::Disconnect { connection, .. }) =
-            self.workbench.settings.connector.take()
-        else {
-            return;
-        };
-        self.bus.send(Message::DeleteConnection { connection });
-        cx.notify();
-    }
-
-    /// Raise the forget-certificate question. `uses` is counted by the caller, which is where
-    /// the connection list is already in hand.
-    pub fn open_forget_cert(&mut self, origin: String, uses: usize, cx: &mut Context<Self>) {
-        self.workbench.settings.connector = Some(ConnectorDialog::ForgetCert { origin, uses });
-        self.workbench.settings.error = None;
-        cx.notify();
-    }
-
-    pub fn confirm_forget_cert(&mut self, cx: &mut Context<Self>) {
-        let Some(ConnectorDialog::ForgetCert { origin, .. }) =
-            self.workbench.settings.connector.take()
-        else {
-            return;
-        };
-        self.bus.send(Message::ForgetCertificate { origin });
         cx.notify();
     }
 
@@ -2628,13 +2736,12 @@ impl AppState {
         let client_id = held.map_or(String::new(), |app| app.client_id);
         self.set_app_form_fields(&name, &url, &client_id, window, cx);
         self.workbench.settings.connect = None;
-        self.workbench.settings.connector = None;
         self.workbench.settings.app_form = Some(AppForm {
             id,
             provider,
             open: false,
         });
-        self.workbench.settings.error = None;
+        self.workbench.settings.errors.clear();
         cx.notify();
     }
 
@@ -2732,21 +2839,6 @@ impl AppState {
         cx.notify();
     }
 
-    pub fn open_delete_app(&mut self, app: OauthAppId, name: String, cx: &mut Context<Self>) {
-        self.workbench.settings.connector = Some(ConnectorDialog::DeleteApp { app, name });
-        self.workbench.settings.error = None;
-        cx.notify();
-    }
-
-    pub fn confirm_delete_app(&mut self, cx: &mut Context<Self>) {
-        let Some(ConnectorDialog::DeleteApp { app, .. }) = self.workbench.settings.connector.take()
-        else {
-            return;
-        };
-        self.bus.send(Message::DeleteOauthApp { id: app });
-        cx.notify();
-    }
-
     /// Set or clear one registration's client secret. Blank clears, because a field the user
     /// emptied is a secret they meant to be rid of.
     fn send_app_secret(&mut self, app: OauthAppId, secret: &str) {
@@ -2801,11 +2893,6 @@ impl AppState {
         }
     }
 
-    pub fn close_connector_dialog(&mut self, cx: &mut Context<Self>) {
-        self.workbench.settings.connector = None;
-        cx.notify();
-    }
-
     // ── Assistance providers ────────────────────────────────────────
     //
     // Providers are the one part of the host record the interface does not write through
@@ -2850,7 +2937,7 @@ impl AppState {
             kind,
             open: None,
         });
-        self.workbench.settings.error = None;
+        self.workbench.settings.errors.clear();
         if let Some(provider_id) = id {
             self.bus.send(Message::ListAiModels {
                 provider_id,
@@ -3014,27 +3101,6 @@ impl AppState {
         }
     }
 
-    /// Raise the removal question. It is a danger confirm because the key in the OS keychain goes
-    /// with the record — there is nothing left behind to reattach a re-added provider to.
-    pub fn open_remove_ai_provider(&mut self, provider_id: AiProviderId, cx: &mut Context<Self>) {
-        self.workbench.settings.ai_remove = Some(provider_id);
-        self.workbench.settings.error = None;
-        cx.notify();
-    }
-
-    pub fn confirm_remove_ai_provider(&mut self, cx: &mut Context<Self>) {
-        let Some(provider_id) = self.workbench.settings.ai_remove.take() else {
-            return;
-        };
-        self.bus.send(Message::ForgetAiProvider { provider_id });
-        cx.notify();
-    }
-
-    pub fn close_remove_ai_provider(&mut self, cx: &mut Context<Self>) {
-        self.workbench.settings.ai_remove = None;
-        cx.notify();
-    }
-
     /// Raise the SSH-profile form — empty for one being added, seeded for one being edited.
     ///
     /// The secret box is always left empty, because a stored passphrase is never read back: the
@@ -3058,7 +3124,7 @@ impl AppState {
                 .as_ref()
                 .is_some_and(|profile| profile.terminal_enabled),
         });
-        self.workbench.settings.error = None;
+        self.workbench.settings.errors.clear();
         let values = self.ssh_form_values(cx);
         self.detail_begin(values);
         cx.notify();
@@ -3287,6 +3353,18 @@ impl AppState {
         false
     }
 
+    /// A list row's delete verb was pressed: ask in place, on the row named `key`.
+    pub fn ask_row_delete(&mut self, key: String, cx: &mut Context<Self>) {
+        self.workbench.settings.row_confirm = Some(key);
+        cx.notify();
+    }
+
+    /// Answer a list row's inline delete question with "keep".
+    pub fn keep_row(&mut self, cx: &mut Context<Self>) {
+        self.workbench.settings.row_confirm = None;
+        cx.notify();
+    }
+
     /// Answer either inline question with "keep editing".
     pub fn detail_keep(&mut self, cx: &mut Context<Self>) {
         let detail = &mut self.workbench.settings.detail;
@@ -3407,31 +3485,15 @@ impl AppState {
         cx.notify();
     }
 
-    /// Raise the removal question. A danger confirm because the secret filed under the id goes
-    /// with the row — the host prunes what the incoming list no longer names.
-    pub fn open_remove_ssh_profile(&mut self, profile_id: SshProfileId, cx: &mut Context<Self>) {
-        self.workbench.settings.ssh_remove = Some(profile_id);
-        self.workbench.settings.error = None;
-        cx.notify();
-    }
-
     /// Drop the row and write the list. No message of its own: a profile that leaves the list has
     /// its secret pruned by the host, which is what keeps a forgotten row from stranding one.
-    pub fn confirm_remove_ssh_profile(&mut self, cx: &mut Context<Self>) {
-        let Some(profile_id) = self.workbench.settings.ssh_remove.take() else {
-            return;
-        };
+    pub fn remove_ssh_profile(&mut self, profile_id: SshProfileId, cx: &mut Context<Self>) {
         self.workbench
             .settings
             .host
             .ssh_profiles
             .retain(|profile| profile.id != profile_id);
         self.remember_host_settings();
-        cx.notify();
-    }
-
-    pub fn close_remove_ssh_profile(&mut self, cx: &mut Context<Self>) {
-        self.workbench.settings.ssh_remove = None;
         cx.notify();
     }
 
@@ -3569,35 +3631,10 @@ impl AppState {
         self.check_ssh_host(profile, cx);
     }
 
-    /// Raise the Stop confirm. Stopping kills every pane the drone holds, which is why this is a
-    /// danger dialog rather than a direct click, on [`Self::open_remove_ssh_profile`]'s footing.
-    pub fn open_drone_stop(
-        &mut self,
-        host_id: String,
-        socket: String,
-        roots: Vec<String>,
-        cx: &mut Context<Self>,
-    ) {
-        self.workbench.settings.drone_stop = Some(DroneStopConfirm {
-            host_id,
-            socket,
-            roots,
-        });
-        cx.notify();
-    }
-
-    pub fn close_drone_stop(&mut self, cx: &mut Context<Self>) {
-        self.workbench.settings.drone_stop = None;
-        cx.notify();
-    }
-
-    /// Stop the drone the confirm named: `kubiq-drone --stop <socket>` over `ssh`.
-    pub fn confirm_drone_stop(&mut self, cx: &mut Context<Self>) {
-        let Some(confirm) = self.workbench.settings.drone_stop.take() else {
-            return;
-        };
-        let host_id = confirm.host_id;
-        let socket = confirm.socket;
+    /// Stop one drone, after its row's in-place question: `kubiq-drone --stop <socket>` over
+    /// `ssh`. Stopping kills every pane the drone holds.
+    pub fn stop_drone(&mut self, host_id: String, socket: String, cx: &mut Context<Self>) {
+        self.workbench.settings.row_confirm = None;
         let Some(profile) = self.ssh_profile_of(&host_id) else {
             self.workbench.settings.drones_error.insert(
                 host_id,
@@ -3675,7 +3712,7 @@ impl AppState {
             done: false,
             error: None,
         });
-        self.workbench.settings.error = None;
+        self.workbench.settings.errors.clear();
         cx.notify();
     }
 
@@ -3753,38 +3790,90 @@ impl AppState {
             .send_to(HostRef::Local, Message::QueryFeedbackSettings);
     }
 
-    /// Send whatever the two fields hold as overrides — an empty field leaves its override as it
-    /// is. The fields are emptied when the host answers without an error (the key is not kept on
-    /// this side past that), and kept for another try when it answers with one.
-    pub fn save_feedback_settings(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    /// Send the URL override the field holds, on Enter or blur. Empty and unchanged values are
+    /// ignored. A URL the contract refuses is said under the field.
+    pub fn save_feedback_url(&mut self, cx: &mut Context<Self>) {
+        use crate::state::settings::{FIELD_FEEDBACK_URL, Notice};
         let url = self.feedback_url_input.read(cx).value().trim().to_string();
-        let key = self.feedback_key_input.read(cx).value().trim().to_string();
-        if url.is_empty() && key.is_empty() {
+        let held = self
+            .workbench
+            .settings
+            .feedback
+            .as_ref()
+            .and_then(|feedback| feedback.url.clone());
+        if url.is_empty() || held.as_deref() == Some(url.as_str()) {
             return;
         }
-        if !url.is_empty() {
-            if let Err(error) = kubiq_proto::feedback::validate_url(&url) {
-                // Said in the section's own error line, with the host's answers.
-                let state = &mut self.workbench.settings;
-                if let Some(feedback) = state.feedback.as_mut() {
-                    feedback.error = Some(error);
-                }
-                cx.notify();
-                return;
-            }
+        if let Err(error) = kubiq_proto::feedback::validate_url(&url) {
+            self.workbench
+                .settings
+                .field_notices
+                .insert(FIELD_FEEDBACK_URL, Notice::error(error));
+            cx.notify();
+            return;
         }
         let change = kubiq_proto::feedback::FeedbackSettingsChange {
-            url: Some(url).filter(|url| !url.is_empty()),
-            key: Some(key)
-                .filter(|key| !key.is_empty())
-                .map(kubiq_proto::messages::Secret::new),
-            clear_url: false,
-            clear_key: false,
+            url: Some(url),
+            ..Default::default()
         };
-        self.workbench.settings.feedback_save_pending = true;
+        self.workbench.settings.feedback_save_pending = Some(FIELD_FEEDBACK_URL);
         self.bus
             .send_to(HostRef::Local, Message::SetFeedbackSettings { change });
         cx.notify();
+    }
+
+    /// Send the key the masked field holds: the Save of the key's edit flow. Empty is ignored.
+    pub fn save_feedback_key(&mut self, cx: &mut Context<Self>) {
+        let key = self.feedback_key_input.read(cx).value().trim().to_string();
+        if key.is_empty() {
+            return;
+        }
+        let change = kubiq_proto::feedback::FeedbackSettingsChange {
+            key: Some(kubiq_proto::messages::Secret::new(key)),
+            ..Default::default()
+        };
+        self.workbench.settings.feedback_save_pending =
+            Some(crate::state::settings::FIELD_FEEDBACK_KEY);
+        self.bus
+            .send_to(HostRef::Local, Message::SetFeedbackSettings { change });
+        cx.notify();
+    }
+
+    /// Open or close a secret's masked edit field (`ui::kit::secret_row`). Closing empties the
+    /// key box: a secret is never kept on this side past the edit.
+    pub fn set_secret_edit(
+        &mut self,
+        field: Option<&'static str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.workbench.settings.secret_edit = field;
+        self.workbench.settings.row_confirm = None;
+        self.workbench.settings.detail.confirm_back = false;
+        let input = self.feedback_key_input.clone();
+        input.update(cx, |state, cx| state.set_value("", window, cx));
+        if field.is_some() {
+            let handle = input.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
+        cx.notify();
+    }
+
+    /// Escape, a nav switch or a close over an open secret edit: `true` when it may go. An empty
+    /// field closes at once. A typed key raises "Discard the typed key?" in place, and a second
+    /// Escape while it is up puts the question away again.
+    pub fn secret_edit_may_go(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.workbench.settings.secret_edit.is_none() {
+            return true;
+        }
+        if self.feedback_key_input.read(cx).value().is_empty() {
+            self.set_secret_edit(None, window, cx);
+            return true;
+        }
+        let detail = &mut self.workbench.settings.detail;
+        detail.confirm_back = !detail.confirm_back;
+        cx.notify();
+        false
     }
 
     /// Drop the URL override, the key override, or both — each field goes back to the compiled
@@ -3797,6 +3886,21 @@ impl AppState {
         };
         self.bus
             .send_to(HostRef::Local, Message::SetFeedbackSettings { change });
+        let notices = &mut self.workbench.settings.field_notices;
+        notices.remove(crate::state::settings::FIELD_FEEDBACK_URL);
+        notices.remove(crate::state::settings::FIELD_FEEDBACK_KEY);
+        self.workbench.settings.row_confirm = None;
+        if url {
+            let input = self.feedback_url_input.clone();
+            cx.defer(move |cx| {
+                let Some(window) = cx.active_window() else {
+                    return;
+                };
+                let _ = window.update(cx, |_, window, cx| {
+                    input.update(cx, |state, cx| state.set_value("", window, cx));
+                });
+            });
+        }
         cx.notify();
     }
 
@@ -3827,28 +3931,33 @@ impl AppState {
             Message::FeedbackSettingsChanged { settings } => {
                 if host == HostRef::Local {
                     let state = &mut self.workbench.settings;
-                    let saved = std::mem::take(&mut state.feedback_save_pending)
-                        && settings.error.is_none();
+                    let saved = state
+                        .feedback_save_pending
+                        .take()
+                        .filter(|_| settings.error.is_none());
                     state.feedback = Some(settings);
                     // A result for the destination as it was is not one for the destination now.
                     state.feedback_test = None;
-                    if saved {
+                    if let Some(field) = saved {
+                        use crate::state::settings::FIELD_FEEDBACK_KEY;
                         // The key is not kept on this side once the host has it. Emptied after
-                        // this update, when a window can be borrowed.
-                        let inputs = [
-                            self.feedback_url_input.clone(),
-                            self.feedback_key_input.clone(),
-                        ];
-                        cx.defer(move |cx| {
-                            let Some(window) = cx.active_window() else {
-                                return;
-                            };
-                            let _ = window.update(cx, |_, window, cx| {
-                                for input in &inputs {
+                        // this update, when a window can be borrowed. Only the key's own Save
+                        // closes its edit: a URL saved while the key's edit is open leaves it.
+                        self.field_saved(field, cx);
+                        if field == FIELD_FEEDBACK_KEY {
+                            if self.workbench.settings.secret_edit == Some(FIELD_FEEDBACK_KEY) {
+                                self.workbench.settings.secret_edit = None;
+                            }
+                            let input = self.feedback_key_input.clone();
+                            cx.defer(move |cx| {
+                                let Some(window) = cx.active_window() else {
+                                    return;
+                                };
+                                let _ = window.update(cx, |_, window, cx| {
                                     input.update(cx, |state, cx| state.set_value("", window, cx));
-                                }
+                                });
                             });
-                        });
+                        }
                     }
                     cx.notify();
                 }
@@ -3865,5 +3974,254 @@ impl AppState {
             other => return Some(other),
         }
         None
+    }
+}
+
+// ── Settings drill-ins: Harnesses, Connectors, Assistance ───────────
+
+impl AppState {
+    /// Which tab the Harnesses section shows.
+    pub fn set_harness_tab(
+        &mut self,
+        tab: crate::state::settings::HarnessTab,
+        cx: &mut Context<Self>,
+    ) {
+        self.workbench.settings.harness_tab = tab;
+        self.workbench.settings.row_confirm = None;
+        cx.notify();
+    }
+
+    /// Which tab the Connectors section shows.
+    pub fn set_connector_tab(
+        &mut self,
+        tab: crate::state::settings::ConnectorTab,
+        cx: &mut Context<Self>,
+    ) {
+        self.workbench.settings.connector_tab = tab;
+        self.workbench.settings.row_confirm = None;
+        cx.notify();
+    }
+
+    /// Open one identity's drill-in page, its name field seeded with the current id.
+    pub fn open_identity(&mut self, account: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.account_rename_input
+            .update(cx, |state, cx| state.set_value(&account, window, cx));
+        self.workbench.settings.errors.clear();
+        self.workbench.settings.row_confirm = None;
+        self.detail_begin(vec![account.clone()]);
+        self.workbench.settings.identity = Some(account);
+        cx.notify();
+    }
+
+    /// The identity page's values, for its leave guard.
+    pub fn identity_values(&self, cx: &App) -> Vec<String> {
+        vec![
+            self.account_rename_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string(),
+        ]
+    }
+
+    pub fn close_identity(&mut self, cx: &mut Context<Self>) {
+        self.workbench.settings.identity = None;
+        self.workbench.settings.row_confirm = None;
+        cx.notify();
+    }
+
+    /// Save the identity page: a changed name is sent as a rename. The page closes; a refusal
+    /// reads as the section's banner.
+    pub fn save_identity(&mut self, cx: &mut Context<Self>) {
+        let Some(account) = self.workbench.settings.identity.clone() else {
+            return;
+        };
+        let name = self
+            .account_rename_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+        if name.is_empty() {
+            return;
+        }
+        if name != account {
+            self.bus.send(Message::RenameAccount {
+                account,
+                new_account: name,
+            });
+        }
+        self.close_identity(cx);
+    }
+
+    /// Delete the identity the page is open on, and close the page.
+    pub fn delete_identity(&mut self, cx: &mut Context<Self>) {
+        let Some(account) = self.workbench.settings.identity.clone() else {
+            return;
+        };
+        self.bus.send(Message::DeleteAccount { account });
+        self.close_identity(cx);
+    }
+
+    /// Sign the page's identity out of one harness, after its in-place question.
+    pub fn sign_out_identity(&mut self, agent_type: String, cx: &mut Context<Self>) {
+        let Some(account) = self.workbench.settings.identity.clone() else {
+            return;
+        };
+        self.sign_out(agent_type, account, cx);
+        self.keep_row(cx);
+    }
+
+    /// Open what an ACP harness said it can do, as a drill-in page of the Harnesses section.
+    pub fn open_harness_capabilities(&mut self, agent_type: String, cx: &mut Context<Self>) {
+        self.workbench.settings.acp_asked.remove(&agent_type);
+        self.ask_acp_capabilities(agent_type.clone());
+        self.detail_begin(Vec::new());
+        self.workbench.settings.harness_capabilities = Some(agent_type);
+        cx.notify();
+    }
+
+    pub fn close_harness_capabilities(&mut self, cx: &mut Context<Self>) {
+        self.workbench.settings.harness_capabilities = None;
+        cx.notify();
+    }
+
+    /// Open the Suggestions picker, or close it.
+    pub fn toggle_assist_picker(&mut self, cx: &mut Context<Self>) {
+        self.workbench.settings.assist_picker_open = !self.workbench.settings.assist_picker_open;
+        cx.notify();
+    }
+
+    /// Open the provider drill-in page: the form, and on an edit the test beside it.
+    pub fn open_ai_provider(
+        &mut self,
+        id: Option<AiProviderId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_ai_form(id, window, cx);
+        if let Some(id) = id {
+            self.open_ai_test(id, cx);
+        }
+        let values = self.ai_form_values(cx);
+        self.detail_begin(values);
+    }
+
+    /// The provider page's values, for its leave guard. The key counts: a typed key is a change.
+    pub fn ai_form_values(&self, cx: &App) -> Vec<String> {
+        let kind = self
+            .workbench
+            .settings
+            .ai_form
+            .as_ref()
+            .map(|form| form.kind.code().to_string())
+            .unwrap_or_default();
+        let mut values = vec![kind];
+        values.extend(
+            [
+                &self.ai_name_input,
+                &self.ai_base_url_input,
+                &self.ai_key_input,
+                &self.ai_fast_model_input,
+                &self.ai_smart_model_input,
+            ]
+            .iter()
+            .map(|input| input.read(cx).value().to_string()),
+        );
+        values
+    }
+
+    /// Close the provider page, giving up on a test still running.
+    pub fn close_ai_provider(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_ai_test(cx);
+        self.close_ai_form(window, cx);
+    }
+
+    /// Save the provider page. It closes when the form was sent.
+    pub fn save_ai_provider(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_ai_form(window, cx);
+        if self.workbench.settings.ai_form.is_none() {
+            self.close_ai_test(cx);
+        }
+    }
+
+    /// Remove the provider the page is open on, and close the page.
+    pub fn remove_ai_provider(
+        &mut self,
+        provider_id: AiProviderId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.bus.send(Message::ForgetAiProvider { provider_id });
+        self.close_ai_provider(window, cx);
+    }
+
+    /// Open the app-registration drill-in page.
+    pub fn open_app_registration(
+        &mut self,
+        id: Option<OauthAppId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_app_form(id, window, cx);
+        let values = self.app_form_values(cx);
+        self.detail_begin(values);
+    }
+
+    /// The app-registration page's values, for its leave guard.
+    pub fn app_form_values(&self, cx: &App) -> Vec<String> {
+        let provider = self
+            .workbench
+            .settings
+            .app_form
+            .as_ref()
+            .map(|form| form.provider.label().to_string())
+            .unwrap_or_default();
+        let mut values = vec![provider];
+        values.extend(
+            [
+                &self.login_account_input,
+                &self.connect_instance_input,
+                &self.connect_client_id_input,
+                &self.connect_secret_input,
+            ]
+            .iter()
+            .map(|input| input.read(cx).value().to_string()),
+        );
+        values
+    }
+
+    /// Delete the registration the page is open on, and close the page.
+    pub fn delete_app_registration(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self
+            .workbench
+            .settings
+            .app_form
+            .as_ref()
+            .and_then(|form| form.id)
+        else {
+            return;
+        };
+        self.bus.send(Message::DeleteOauthApp { id });
+        self.close_app_form(window, cx);
+    }
+
+    /// Disconnect one connection, after its in-place question.
+    pub fn disconnect_connection(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
+        self.bus.send(Message::DeleteConnection { connection });
+        self.keep_row(cx);
+    }
+
+    /// Forget one pinned certificate, after its in-place question.
+    pub fn forget_certificate(&mut self, origin: String, cx: &mut Context<Self>) {
+        self.bus.send(Message::ForgetCertificate { origin });
+        self.keep_row(cx);
+    }
+
+    /// Download a registry agent's binary that has no published checksum, after its in-place
+    /// question.
+    pub fn download_unverified(&mut self, id: String, cx: &mut Context<Self>) {
+        self.keep_row(cx);
+        self.install_acp_adapter(id, true, cx);
     }
 }

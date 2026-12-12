@@ -167,8 +167,12 @@ slots-check:
         | grep -v '^crates/kubiq/src/ext/' \
         || { echo "a SlotId literal outside crates/kubiq/src/ext/ — declare it as a const in ext::ids (D178)"; exit 1; }
 
-# check + clippy + test + the crate boundary + docs-lint + help-check + the id registry lint
-verify: check clippy test host relay ui apple docs-lint help-check slots-check
+# Settings guardrails: dimmed buttons, modals, ids in strings, bad pointers (settings-ux.md §8)
+settings-lint:
+    bash _tools/settings-lint.sh
+
+# check + clippy + test + the crate boundary + docs-lint + help-check + the id registry lint + the settings lint
+verify: check clippy test host relay ui apple docs-lint help-check slots-check settings-lint
 
 # Can a confined agent build? Run unconfined for a baseline, then under
 # `am run <harness> --isolate -- bash _tools/toolchain-smoke.sh` and diff.

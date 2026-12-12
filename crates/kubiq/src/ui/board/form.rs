@@ -65,8 +65,8 @@ fn locked(app: &AppState, task: &TaskRecord) -> bool {
 ///
 /// Inert by construction rather than by refusal: no click handler, no hover, no text cursor — and
 /// the reason in a tooltip, so the control says *why* it will not take typing instead of quietly
-/// doing nothing. The faint pill is the shape `ui::tasksrc`'s own `greyed` draws for "settled
-/// elsewhere and not yours to change", which is the precedent this follows rather than replaces.
+/// doing nothing. The faint pill is the same idea as the muted note `ui::tasksrc` draws for
+/// "settled elsewhere and not yours to change".
 fn locked_chip(id: impl Into<ElementId>, label: impl Into<SharedString>) -> AnyElement {
     let label: SharedString = label.into();
     pill(theme::border())
@@ -153,12 +153,14 @@ pub fn title(
         .child(icon_button(
             "board-title-save",
             IconName::Check,
+            "Save title",
             false,
             cx.listener(|this, _, window, cx| this.commit_task_title(window, cx)),
         ))
         .child(icon_button(
             "board-title-cancel",
             IconName::Close,
+            "Cancel",
             false,
             cx.listener(|this, _, window, cx| this.cancel_task_edit(window, cx)),
         ))
@@ -458,12 +460,14 @@ fn typed_fact(
         .child(icon_button(
             (id, 1u32),
             IconName::Check,
+            "Save",
             false,
             cx.listener(move |this, _, _, cx| commit(this, cx)),
         ))
         .child(icon_button(
             (id, 2u32),
             IconName::Close,
+            "Cancel",
             false,
             cx.listener(|this, _, window, cx| this.cancel_task_edit(window, cx)),
         ))
@@ -522,6 +526,7 @@ pub fn labels(app: &AppState, task: &TaskRecord, cx: &mut Context<AppState>) -> 
             .child(icon_button(
                 "board-label-add",
                 IconName::Plus,
+                "Add label",
                 open,
                 cx.listener(move |this, _, _, cx| match open {
                     true => this.close_menu(cx),
@@ -838,6 +843,7 @@ pub fn references(
     let mut trigger = icon_button(
         "board-reference-add",
         IconName::Plus,
+        "Add reference",
         open,
         cx.listener(|this, _, window, cx| this.toggle_reference_picker(window, cx)),
     );
@@ -1055,6 +1061,7 @@ pub fn prerequisites(
     let mut trigger = icon_button(
         "board-prerequisite-add",
         IconName::Plus,
+        "Add prerequisite",
         open,
         cx.listener(|this, _, window, cx| this.toggle_prerequisite_picker(window, cx)),
     );
@@ -1289,6 +1296,7 @@ pub fn attachments(app: &AppState, task: &TaskRecord, cx: &mut Context<AppState>
         .child(icon_button(
             "board-attachment-add",
             IconName::Plus,
+            "Attach file",
             false,
             cx.listener(move |this, _, window, cx| {
                 this.raise_task_attachment_picker(picked, window, cx)
@@ -1297,6 +1305,7 @@ pub fn attachments(app: &AppState, task: &TaskRecord, cx: &mut Context<AppState>
         .child(icon_button(
             "board-attachment-paste",
             IconName::Copy,
+            "Paste from clipboard",
             false,
             cx.listener(move |this, _, _, cx| this.paste_into_task(picked, cx)),
         ))
@@ -1505,12 +1514,14 @@ pub fn step_controls(
             .child(icon_button(
                 eid2("board-step-save", task.id, step),
                 IconName::Check,
+                "Save step",
                 false,
                 cx.listener(|this, _, window, cx| this.commit_step_title(window, cx)),
             ))
             .child(icon_button(
                 eid2("board-step-cancel", task.id, step),
                 IconName::Close,
+                "Cancel",
                 false,
                 cx.listener(|this, _, window, cx| this.cancel_task_edit(window, cx)),
             ))
@@ -1525,6 +1536,7 @@ pub fn step_controls(
         .child(icon_button(
             eid2("board-step-edit", task.id, step),
             IconName::Replace,
+            "Edit step",
             false,
             cx.listener(move |this, _, window, cx| {
                 this.begin_task_edit(Field::Step(step), window, cx)
@@ -1533,6 +1545,7 @@ pub fn step_controls(
         .child(icon_button(
             eid2("board-step-drop", task.id, step),
             IconName::Close,
+            "Remove step",
             false,
             cx.listener(move |this, _, _, cx| this.remove_task_step(step, cx)),
         ))
@@ -1678,6 +1691,7 @@ pub fn draft(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> Any
                 .child(icon_button(
                     "board-draft-close",
                     IconName::Close,
+                    "Discard draft",
                     false,
                     cx.listener(|this, _, window, cx| this.cancel_new_task(window, cx)),
                 )),

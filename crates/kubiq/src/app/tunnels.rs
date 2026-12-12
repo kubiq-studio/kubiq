@@ -406,7 +406,7 @@ impl AppState {
             crate::ui::tunnels::check_tunnels(&form.specs)?;
             let rate: Option<u64> = crate::ui::tunnels::optional(&rate_text, "The tunnel rate")?;
             if rate == Some(0) {
-                return Err("The tunnel rate is 0; leave it empty for unlimited".to_string());
+                return Err("The tunnel rate is 0. Leave it empty for no limit".to_string());
             }
             Ok(rate)
         })();

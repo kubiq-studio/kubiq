@@ -18,7 +18,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use gpui::{AnyElement, App, Context, Window};
+use gpui::{AnyElement, Context, Window};
 use gpui_component::Icon;
 use kubiq_proto::ids::ProjectId;
 
@@ -55,6 +55,19 @@ impl SettingsContainer {
         }
     }
 
+    /// The label the nav draws over a group's rows. `None` draws no label.
+    pub fn group_label(group: SlotId) -> Option<&'static str> {
+        match group {
+            g if g == ids::SETTINGS_APP_INTERFACE => Some("Interface"),
+            g if g == ids::SETTINGS_APP_AGENTS => Some("Agents"),
+            g if g == ids::SETTINGS_APP_CONNECTIVITY => Some("Connectivity"),
+            g if g == ids::SETTINGS_APP_SYSTEM => Some("System"),
+            g if g == ids::SETTINGS_PROJECT_CORE => Some("Project"),
+            g if g == ids::SETTINGS_PROJECT_CONTENT => Some("Content"),
+            _ => None,
+        }
+    }
+
     /// The container's own id.
     pub fn id(self) -> SlotId {
         match self {
@@ -74,7 +87,8 @@ pub enum SectionGate {
     /// Offered whenever its container is open. Every application section, and the project
     /// dialog's General.
     Always,
-    /// Offered once the project has a record behind it.
+    /// Needs the project's record: without one (create mode) the live dialog draws
+    /// `kit::requires_record` in its place.
     WithRecord,
     /// Fixture copy only: drawn in the sink's page, never offered by the live dialog.
     SinkOnly,
@@ -82,14 +96,16 @@ pub enum SectionGate {
 
 impl SectionGate {
     /// Whether the nav row is clickable, and whether [`AppState::set_sink_project_nav`] will move
-    /// to it. One answer, so the drawn state and the accepted state cannot disagree.
-    pub fn enabled(self, form: Form, has_record: bool) -> bool {
-        match (self, form) {
-            (_, Form::Sink) => true,
-            (SectionGate::Always, _) => true,
-            (SectionGate::WithRecord, _) => has_record,
-            (SectionGate::SinkOnly, _) => false,
-        }
+    /// to it. One answer, so the drawn state and the accepted state cannot disagree. A section
+    /// that needs a record is reachable without one: it draws [`Self::wants_record`]'s page.
+    pub fn enabled(self, form: Form) -> bool {
+        !(self == SectionGate::SinkOnly && form == Form::Live)
+    }
+
+    /// Whether the live dialog draws `kit::requires_record` in place of the section, because the
+    /// project has no record yet (create mode).
+    pub fn wants_record(self, form: Form, has_record: bool) -> bool {
+        self == SectionGate::WithRecord && form == Form::Live && !has_record
     }
 }
 
@@ -127,8 +143,6 @@ pub struct SettingsSectionSpec {
     /// What the search box matches besides the label: other names for the section and words from
     /// what it says. Case-insensitive substring; every section declares some.
     pub keywords: &'static [&'static str],
-    /// The count the nav prints beside the row. `None` prints none.
-    pub count: Option<fn(&SectionCtx<'_>, &App) -> Option<usize>>,
     /// Run when the nav arrives at this section — the asks that are only worth making because the
     /// page is now on screen.
     pub on_show: Option<fn(&mut AppState, &mut Context<AppState>)>,

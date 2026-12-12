@@ -61,6 +61,8 @@ fn escape_peels_one_layer_at_a_time(cx: &mut gpui::TestAppContext) {
             storage_pending: None,
             storage_dir: None,
             storage_error: None,
+            snapshot: None,
+            confirm_discard: None,
         });
         state.workbench.settings.open = true;
         state.workbench.confirm_end_conversation = Some(AgentId::generate());
@@ -475,7 +477,6 @@ fn a_list_going_down_gives_the_form_the_keyboard(cx: &mut gpui::TestAppContext) 
 fn an_outside_click_in_a_higher_layer_leaves_the_layer_under_it_up(cx: &mut gpui::TestAppContext) {
     use gpui::AppContext as _;
     use kubiq::state::Layer;
-    use kubiq::state::kb::{KbList, KbSourceForm};
 
     let (hub, _host) = kubiq_proto::bus::hub();
     cx.update(|cx| {
@@ -504,8 +505,7 @@ fn an_outside_click_in_a_higher_layer_leaves_the_layer_under_it_up(cx: &mut gpui
         assert!(!state.covered(Layer::ProjectSettings));
     });
 
-    // The triple this rule was found on: the project settings page, the "Add source" modal over
-    // it, and one of that modal's own lists over both.
+    // The pair this rule was found on: the project settings page and a question over it.
     state.update(cx, |state, _| {
         state.workbench.project_settings = Some(ProjectSettings {
             mode: ProjectSettingsMode::Create {
@@ -518,8 +518,14 @@ fn an_outside_click_in_a_higher_layer_leaves_the_layer_under_it_up(cx: &mut gpui
             storage_pending: None,
             storage_dir: None,
             storage_error: None,
+            snapshot: None,
+            confirm_discard: None,
         });
-        state.workbench.kb_source = Some(KbSourceForm::default());
+        state.workbench.file_dialog = Some(FileDialog::New {
+            parent: String::new(),
+            dir: false,
+            ext: None,
+        });
     });
     state.read_with(cx, |state, _| {
         assert!(
@@ -527,29 +533,16 @@ fn an_outside_click_in_a_higher_layer_leaves_the_layer_under_it_up(cx: &mut gpui
             "a click in the modal over the page would have closed the page under it"
         );
         assert!(
-            !state.covered(Layer::KbSource),
-            "the modal on top still answers its own outside click"
+            !state.covered(Layer::FileDialog),
+            "the question on top still answers its own outside click"
         );
-    });
-
-    state.update(cx, |state, _| {
-        if let Some(form) = state.workbench.kb_source.as_mut() {
-            form.open = Some(KbList::Kind);
-        }
-    });
-    state.read_with(cx, |state, _| {
-        assert!(
-            state.covered(Layer::KbSource),
-            "a click in the list is the list's, not the modal's under it"
-        );
-        assert!(state.covered(Layer::ProjectSettings));
     });
 
     // And the pair the hand-patched triple never knew about: the settings page under a file
     // question, which is the same hazard one rung further up the stack.
     state.update(cx, |state, _| {
         state.workbench.project_settings = None;
-        state.workbench.kb_source = None;
+        state.workbench.file_dialog = None;
         state.workbench.settings.open = true;
     });
     state.read_with(cx, |state, _| assert!(!state.covered(Layer::Settings)));

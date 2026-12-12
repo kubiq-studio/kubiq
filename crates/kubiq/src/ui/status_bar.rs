@@ -304,12 +304,10 @@ fn size_control(app: &AppState, cx: &mut Context<AppState>) -> impl IntoElement 
     let mut trigger = icon_button(
         "size-control",
         KubiqIcon::SizeTextLarge,
+        tip.clone(),
         open,
         cx.listener(|this, _, window, cx| this.open_size_menu(window, cx)),
-    )
-    .tooltip(move |window, cx| {
-        gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-    });
+    );
     if open {
         trigger = trigger.child(size::panel(app, cx));
     }

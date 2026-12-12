@@ -985,7 +985,10 @@ mod tests {
         assert!(!windows.add_grant(r"work\shared"));
         assert!(!windows.add_grant("D:relative"));
         let paths: Vec<_> = windows.grants.iter().map(|g| g.path.as_str()).collect();
-        assert_eq!(paths, [r"D:\work\shared", "e:/data", r"\\server\share", r"C:\"]);
+        assert_eq!(
+            paths,
+            [r"D:\work\shared", "e:/data", r"\\server\share", r"C:\"]
+        );
         assert!(form.grants.iter().all(|grant| grant.write));
 
         let definition = form.as_definition("review".into());

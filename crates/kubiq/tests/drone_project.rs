@@ -311,8 +311,8 @@ fn the_remote_nav_needs_a_record_to_attach_to(cx: &mut gpui::TestAppContext) {
         state.set_sink_project_nav(ProjectNav(ids::PROJECT_REMOTE), cx);
         assert_eq!(state.sink.project.nav, ProjectNav(ids::PROJECT_REMOTE));
 
-        // A folder not in the catalogue yet has no record to pin, so Remote is refused exactly
-        // as Tools is.
+        // Remote is `Tier::Experimental`: with experimental settings off, the nav refuses it.
+        // (A folder not in the catalogue yet reaches it otherwise, and draws `requires_record`.)
         state.workbench.project_settings = Some(ProjectSettings {
             mode: ProjectSettingsMode::Create {
                 path: "/tmp/x".to_string(),
@@ -324,6 +324,8 @@ fn the_remote_nav_needs_a_record_to_attach_to(cx: &mut gpui::TestAppContext) {
             storage_pending: None,
             storage_dir: None,
             storage_error: None,
+            snapshot: None,
+            confirm_discard: None,
         });
         state.set_sink_project_nav(ProjectNav(ids::PROJECT_REMOTE), cx);
         assert_eq!(
@@ -345,6 +347,8 @@ fn the_remote_nav_needs_a_record_to_attach_to(cx: &mut gpui::TestAppContext) {
             storage_pending: None,
             storage_dir: None,
             storage_error: None,
+            snapshot: None,
+            confirm_discard: None,
         });
         state.set_sink_project_nav(ProjectNav(ids::PROJECT_REMOTE), cx);
         assert_eq!(

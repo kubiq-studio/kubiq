@@ -522,13 +522,19 @@ fn a_folder_the_watch_drops_is_marked_until_a_listing_says_otherwise() {
             .and_then(|row| row.unwatched)
     };
     assert_eq!(mark(&tree, "target"), Some(Unwatched::Ignored));
-    assert_eq!(mark(&tree, "huge"), Some(Unwatched::TooMany { count: 5_000 }));
+    assert_eq!(
+        mark(&tree, "huge"),
+        Some(Unwatched::TooMany { count: 5_000 })
+    );
     assert_eq!(mark(&tree, "huge/one"), None);
 
     // The root's re-listing settles `target` and leaves `huge`'s own mark to `huge`'s listing.
     tree.merge(listing("", vec![dir("", "huge"), dir("", "target")]));
     assert_eq!(mark(&tree, "target"), None);
-    assert_eq!(mark(&tree, "huge"), Some(Unwatched::TooMany { count: 5_000 }));
+    assert_eq!(
+        mark(&tree, "huge"),
+        Some(Unwatched::TooMany { count: 5_000 })
+    );
     tree.merge(listing("huge", vec![file("huge", "one")]));
     assert_eq!(mark(&tree, "huge"), None);
 }

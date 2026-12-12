@@ -34,6 +34,10 @@ pub fn overlay(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> A
         return div().into_any_element();
     };
     let viewport = window.viewport_size();
+    theme::set_detail_height(Some(theme::dialog_detail_height(
+        f32::from(viewport.height),
+        0.,
+    )));
     let panel = div()
         .id("devtools-dialog")
         .w(px(theme::settings_width()))
@@ -49,8 +53,10 @@ pub fn overlay(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> A
         .child(header(cx))
         .child(settings_split(
             "devtools",
-            nav(tools, cx),
+            None,
+            vec![crate::ui::kit::NavGroup::new(nav(tools, cx))],
             body(app, tools, window, cx),
+            window,
         ))
         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
             if this.covered(Layer::Devtools) {
@@ -93,15 +99,13 @@ fn header(cx: &mut Context<AppState>) -> AnyElement {
                 .text_color(theme::text())
                 .child("Tools"),
         )
-        .child(
-            icon_button(
-                "devtools-close",
-                IconName::Close,
-                false,
-                cx.listener(|this, _, _, cx| this.close_devtools(cx)),
-            )
-            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Close").build(window, cx)),
-        )
+        .child(icon_button(
+            "devtools-close",
+            IconName::Close,
+            "Close",
+            false,
+            cx.listener(|this, _, _, cx| this.close_devtools(cx)),
+        ))
         .into_any_element()
 }
 
@@ -127,11 +131,11 @@ fn nav(tools: &DevtoolsState, cx: &mut Context<AppState>) -> Vec<AnyElement> {
                 ElementId::Name(format!("devtools-nav-{}", section.label()).into()),
                 section_icon(section),
                 section.label(),
-                None,
                 section == tools.section,
                 true,
                 cx.listener(move |this, _, _, cx| this.set_devtools_section(section, cx)),
             )
+            .into_any_element()
         })
         .collect()
 }
@@ -161,12 +165,12 @@ fn copy_button(id: impl Into<ElementId>, text: String, cx: &mut Context<AppState
     icon_button(
         id,
         IconName::Copy,
+        "Copy",
         false,
         cx.listener(move |_, _, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
         }),
     )
-    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Copy").build(window, cx))
     .into_any_element()
 }
 
@@ -424,17 +428,13 @@ fn smart(
                         this.follow_suggestion(offer.clone(), window, cx)
                     }),
                 ))
-                .child(
-                    icon_button(
-                        "devtools-clipboard-dismiss",
-                        IconName::Close,
-                        false,
-                        cx.listener(|this, _, _, cx| this.dismiss_devtools_clipboard(cx)),
-                    )
-                    .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new("Dismiss").build(window, cx)
-                    }),
-                )
+                .child(icon_button(
+                    "devtools-clipboard-dismiss",
+                    IconName::Close,
+                    "Dismiss",
+                    false,
+                    cx.listener(|this, _, _, cx| this.dismiss_devtools_clipboard(cx)),
+                ))
                 .into_any_element(),
         );
     }

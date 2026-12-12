@@ -14,17 +14,18 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Context, ElementId, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Window, div, px,
+    AnyElement, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use crate::app::AppState;
-use crate::state::prefs::SizePreset;
 use crate::state::{MenuId, SizePrompt};
 use crate::theme;
 use crate::ui::handler;
 use crate::ui::kit::{
-    KubiqIcon, Slider, choice_pill, ghost_button, popover, prompt_modal, section_label,
+    KubiqIcon, ListHeader, RowAction, Slider, Width, choice_group, choice_pill, ghost_button,
+    list_row, popover, primary_button_if, prompt_modal, record_list, row_action,
+    row_delete_confirm, section_label, state_chip, text_field,
 };
 
 /// How wide the popover draws. Wide enough that a slider has a track worth dragging and the four
@@ -97,25 +98,25 @@ pub fn text_slider(app: &AppState, id: &'static str) -> AnyElement {
 /// [`preset_pills`].
 pub fn brightness_pills(prefix: &'static str, cx: &mut Context<AppState>) -> AnyElement {
     let current = theme::text_brightness();
-    let pills: Vec<AnyElement> = crate::state::editor::TextShade::ALL
-        .into_iter()
-        .map(|level| {
-            choice_pill(
-                ElementId::Name(format!("{prefix}-brightness-{}", level.label()).into()),
-                level.label(),
-                level == current,
-                cx.listener(move |this, _, _, cx| this.set_text_brightness(level, cx)),
-            )
-            .into_any_element()
-        })
-        .collect();
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_1()
-        .children(pills)
-        .into_any_element()
+    let levels = crate::state::editor::TextShade::ALL;
+    let labels: Vec<(&str, Option<&str>)> =
+        levels.iter().map(|level| (level.label(), None)).collect();
+    let view = cx.entity();
+    choice_group(
+        ElementId::Name(format!("{prefix}-brightness").into()),
+        &labels,
+        levels
+            .iter()
+            .position(|level| *level == current)
+            .unwrap_or(usize::MAX),
+        true,
+        crate::ui::indexed(&view, move |this, ix, _, cx| {
+            if let Some(level) = levels.get(ix) {
+                this.set_text_brightness(*level, cx);
+            }
+        }),
+    )
+    .into_any_element()
 }
 
 /// What the popover's trigger says on hover: the preset the axes spell, or *Custom*.
@@ -199,38 +200,26 @@ pub fn is_open(app: &AppState) -> bool {
     app.workbench.open_menu == Some(MenuId::Size)
 }
 
-/// The name prompt both the popover's *Save preset…* and the settings list's rename raise.
-///
-/// `kit::prompt_modal` rather than a hand-rolled field, which is the rule for every naming
-/// question in the window.
+/// The name prompt the popover's *Save preset…* raises. The settings list renames a preset in
+/// its own row ([`preset_list`]), so a rename draws nothing here.
 pub fn name_prompt(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
-    let Some(prompt) = app.workbench.size_prompt.clone() else {
+    let Some(prompt @ SizePrompt::Save) = app.workbench.size_prompt.clone() else {
         return div().into_any_element();
     };
     let view = cx.entity();
     let value = app.size_name_input.read(cx).value().to_string();
     let enabled = crate::app::size_name_valid(&value, &prompt);
-    let (title, note, confirm) = match &prompt {
-        SizePrompt::Save => (
-            "Save size preset",
-            "The two sliders as they stand, under a name. A name already in use is replaced \
-             rather than doubled, and a preset carries no palette \u{2014} only the two sizes.",
-            "Save",
-        ),
-        SizePrompt::Rename { .. } => (
-            "Rename size preset",
-            "The preset keeps both its sizes; only what it is called changes.",
-            "Rename",
-        ),
-    };
 
     prompt_modal(
         "size-preset-name",
-        title,
-        Some(note),
+        "Save size preset",
+        Some(
+            "The two sliders as they stand, under a name. A name already in use is replaced \
+             rather than doubled, and a preset carries no palette \u{2014} only the two sizes.",
+        ),
         "Name",
         &app.size_name_input,
-        confirm,
+        "Save",
         enabled,
         handler(&view, |this, _, cx| this.confirm_size_prompt(cx)),
         handler(&view, |this, _, cx| this.close_size_prompt(cx)),
@@ -239,70 +228,162 @@ pub fn name_prompt(app: &AppState, window: &Window, cx: &mut Context<AppState>) 
     )
 }
 
-/// One saved preset's row in the Size settings section: what it is called, what it sets, and the
-/// two things a popover has no room for.
-pub fn preset_row(app: &AppState, preset: &SizePreset, cx: &mut Context<AppState>) -> AnyElement {
-    let name = preset.name.clone();
-    let saved = app.size_preset_is_saved(&name);
-    let lit = app.active_size_preset().map(|active| active.name) == Some(name.clone());
-    let label: SharedString = name.clone().into();
-
-    let mut row = div().flex().items_center().gap_2().child(choice_pill(
-        ElementId::Name(format!("app-settings-size-preset-{name}").into()),
-        label,
-        lit,
-        {
-            let preset = preset.clone();
-            cx.listener(move |this, _, window, cx| this.apply_size_preset(&preset, window, cx))
-        },
-    ));
-
-    // Only a preset the user made — or one they have saved over — can be renamed or deleted. A
-    // built-in is code, so there is nothing of theirs to act on.
-    if saved {
-        let rename = name.clone();
-        let delete = name.clone();
-        row = row
-            .child(ghost_button(
-                ElementId::Name(format!("app-settings-size-rename-{name}").into()),
-                None,
-                "Rename",
-                cx.listener(move |this, _, window, cx| {
-                    this.ask_size_preset_rename(rename.clone(), window, cx)
-                }),
-            ))
-            .child(ghost_button(
-                ElementId::Name(format!("app-settings-size-delete-{name}").into()),
-                None,
-                "Delete",
-                cx.listener(move |this, _, _, cx| this.delete_size_preset(&delete, cx)),
-            ));
-    }
-
-    row.into_any_element()
-}
-
-/// Every preset, one row each, for the settings section's list.
-pub fn preset_list(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
-    let rows: Vec<AnyElement> = app
-        .size_presets()
-        .iter()
-        .map(|preset| preset_row(app, preset, cx))
+/// The Size section's preset list: every preset, built-in and saved. A row applies its preset,
+/// and a preset the user saved can also be renamed and deleted. Saving the current size is the
+/// status bar's size control, not a verb here.
+pub fn preset_list(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    let presets = app.size_presets();
+    let active = app.active_size_preset().map(|preset| preset.name);
+    let pending = app.workbench.settings.row_confirm.clone();
+    let count = presets.len();
+    let rows: Vec<AnyElement> = presets
+        .into_iter()
+        .map(|preset| {
+            let name = preset.name.clone();
+            let lit = active.as_deref() == Some(name.as_str());
+            let saved = app.size_preset_is_saved(&name);
+            let delete_key = format!("app-settings-size-delete-{name}");
+            let apply = preset.clone();
+            // Only the active preset is marked. A click on the row applies a preset.
+            let chips = if lit {
+                vec![state_chip("Active", theme::accent(), 1.0).into_any_element()]
+            } else {
+                Vec::new()
+            };
+            let mut actions: Vec<AnyElement> = Vec::new();
+            let renaming = matches!(
+                &app.workbench.size_prompt,
+                Some(SizePrompt::Rename { name: old }) if *old == name
+            );
+            if saved && renaming {
+                let value = app.size_name_input.read(cx).value().to_string();
+                let prompt = SizePrompt::Rename { name: name.clone() };
+                let ready = crate::app::size_name_valid(&value, &prompt);
+                actions = vec![
+                    text_field(
+                        ElementId::Name(format!("app-settings-size-rename-{name}-field").into()),
+                        &app.size_name_input,
+                        Width::Fixed(px(theme::scaled(180.))),
+                        window,
+                        cx,
+                    )
+                    .into_any_element(),
+                    ghost_button(
+                        ElementId::Name(format!("app-settings-size-rename-{name}-cancel").into()),
+                        None,
+                        "Cancel",
+                        cx.listener(|this, _, _, cx| this.close_size_prompt(cx)),
+                    )
+                    .into_any_element(),
+                    primary_button_if(
+                        ElementId::Name(format!("app-settings-size-rename-{name}-save").into()),
+                        None,
+                        "Save",
+                        ready,
+                        "Type a new name first",
+                        cx.listener(|this, _, _, cx| this.confirm_size_prompt(cx)),
+                    )
+                    .into_any_element(),
+                ];
+            } else if saved && pending.as_deref() == Some(delete_key.as_str()) {
+                let forget = name.clone();
+                actions.push(row_delete_confirm(
+                    &delete_key,
+                    "this preset",
+                    cx.listener(move |this, _, _, cx| {
+                        this.keep_row(cx);
+                        this.delete_size_preset(&forget, cx)
+                    }),
+                    cx.listener(|this, _, _, cx| this.keep_row(cx)),
+                ));
+            } else if saved {
+                let rename = name.clone();
+                actions.push(
+                    row_action(
+                        ElementId::Name(format!("app-settings-size-rename-{name}").into()),
+                        RowAction::Rename,
+                        cx.listener(move |this, _, window, cx| {
+                            // The row's own click applies the preset: this one is not that.
+                            cx.stop_propagation();
+                            this.ask_size_preset_rename(rename.clone(), window, cx)
+                        }),
+                    )
+                    .tip("Rename")
+                    .into_any_element(),
+                );
+                actions.push(
+                    row_action(
+                        ElementId::Name(delete_key.clone().into()),
+                        RowAction::Delete,
+                        cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.ask_row_delete(delete_key.clone(), cx)
+                        }),
+                    )
+                    .into_any_element(),
+                );
+            }
+            let row = list_row(
+                ElementId::Name(format!("app-settings-size-row-{name}").into()),
+                &name,
+                if saved { "Saved" } else { "Built in" },
+                chips,
+                actions,
+            );
+            div()
+                .id(ElementId::Name(
+                    format!("app-settings-size-preset-{name}").into(),
+                ))
+                .w(gpui::relative(1.))
+                .cursor_pointer()
+                .child(row)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.apply_size_preset(&apply, window, cx)
+                }))
+                .into_any_element()
+        })
         .collect();
 
     div()
         .flex()
         .flex_col()
         .gap_1()
-        .children(rows)
+        .child(record_list(
+            "app-settings-size-presets",
+            ListHeader {
+                title: "Presets".into(),
+                count,
+                filter: None,
+                add: None,
+            },
+            rows,
+            div().into_any_element(),
+        ))
+        .child(
+            div()
+                .text_size(theme::font(theme::Family::Chrome, theme::Role::Meta))
+                .text_color(theme::text_muted())
+                .child("Save the current size from the size control in the status bar."),
+        )
         .into_any_element()
 }
 
-/// A slider in a settings row, at the width every control on that page is given.
-pub fn settings_slider(control: AnyElement) -> AnyElement {
+/// A slider in a settings row, at the width every control on that page is given, with its value
+/// as a percentage beside it.
+pub fn settings_slider(control: AnyElement, value: f32) -> AnyElement {
     div()
-        .w(px(theme::scaled(220.)))
+        .flex()
         .flex_none()
-        .child(control)
+        .items_center()
+        .gap_2()
+        .child(div().w(px(theme::scaled(220.))).flex_none().child(control))
+        .child(
+            div()
+                .w(px(theme::scaled(40.)))
+                .flex_none()
+                .text_size(theme::font(theme::Family::Chrome, theme::Role::Meta))
+                .text_color(theme::text_muted())
+                .child(SharedString::from(format!("{:.0}%", value * 100.0))),
+        )
         .into_any_element()
 }

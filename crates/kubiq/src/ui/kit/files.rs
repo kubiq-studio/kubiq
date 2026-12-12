@@ -65,8 +65,20 @@ pub fn view_switch(
         .items_center()
         .border_1()
         .border_color(theme::border())
-        .child(icon_button(tree_id, IconName::PanelLeft, tree, on_tree))
-        .child(icon_button(list_id, IconName::Menu, !tree, on_list))
+        .child(icon_button(
+            tree_id,
+            IconName::PanelLeft,
+            "Tree view",
+            tree,
+            on_tree,
+        ))
+        .child(icon_button(
+            list_id,
+            IconName::Menu,
+            "List view",
+            !tree,
+            on_list,
+        ))
 }
 
 /// The filter field's surface: a search mark, the field, and whatever the caller puts at the end

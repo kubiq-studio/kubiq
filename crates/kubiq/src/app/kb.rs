@@ -777,11 +777,138 @@ impl AppState {
             return;
         }
         self.workbench.open_menu = None;
+        self.workbench.kb_edit = None;
         self.workbench.kb_source = Some(KbSourceForm::default());
         for field in [self.kb_name_input.clone(), self.kb_url_input.clone()] {
             field.update(cx, |state, cx| state.set_value("", window, cx));
         }
+        self.detail_begin(self.kb_add_values());
         cx.notify();
+    }
+
+    /// What the "New source" page holds, flattened for the drill-in's leave guard: the answers
+    /// the user gave, not the state of a picker or of a check the host answered.
+    pub fn kb_add_values(&self) -> Vec<String> {
+        let Some(form) = self.workbench.kb_source.as_ref() else {
+            return Vec::new();
+        };
+        vec![
+            form.name.clone(),
+            format!(
+                "{:?}",
+                (
+                    form.kind,
+                    &form.path,
+                    &form.url,
+                    &form.branch,
+                    form.store,
+                    form.access,
+                    form.protected
+                )
+            ),
+        ]
+    }
+
+    /// Whether the password question for `dialog` is a modal. The settings page's own edit page
+    /// for a source draws its change-password fields in place, so there the modal stays down.
+    pub fn kb_password_is_modal(&self, dialog: &KbPasswordDialog) -> bool {
+        !(dialog.mode == KbPasswordMode::Change
+            && self.workbench.project_settings.is_some()
+            && self.workbench.kb_edit == Some(dialog.source))
+    }
+
+    /// Drill into one source's edit page: its filter, its password and the Remove. The filter
+    /// field starts on what is saved, whatever an earlier visit left in it.
+    pub fn open_kb_source_edit(
+        &mut self,
+        source: KbSourceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(filter) = self
+            .kb(cx)
+            .and_then(|kb| kb.source(source))
+            .map(|view| view.status.source.filter.clone())
+        else {
+            return;
+        };
+        if let Some(field) = self.kb_filter_inputs.get(&source).cloned() {
+            field.update(cx, |state, cx| state.set_value(&filter, window, cx));
+        }
+        self.workbench.kb_source = None;
+        self.workbench.kb_edit = Some(source);
+        self.workbench.settings.row_confirm = None;
+        self.detail_begin(self.kb_edit_values(cx));
+        cx.notify();
+    }
+
+    /// What the edit page holds: the filter, and the three password fields once anything is typed
+    /// in them. Fields that are up but empty are left out: opening Change password is not a
+    /// change, and the snapshot taken without them still matches.
+    pub fn kb_edit_values(&self, cx: &App) -> Vec<String> {
+        let Some(source) = self.workbench.kb_edit else {
+            return Vec::new();
+        };
+        let mut values = vec![
+            self.kb_filter_inputs
+                .get(&source)
+                .map(|field| field.read(cx).value().to_string())
+                .unwrap_or_default(),
+        ];
+        if let Some(dialog) = self
+            .kb(cx)
+            .and_then(|kb| kb.password.as_ref())
+            .filter(|dialog| dialog.source == source)
+        {
+            let typed: Vec<String> = [&dialog.current, &dialog.new, &dialog.confirm]
+                .iter()
+                .map(|field| field.read(cx).value().to_string())
+                .collect();
+            if typed.iter().any(|value| !value.is_empty()) {
+                values.extend(typed);
+            }
+        }
+        values
+    }
+
+    /// Leave the edit page, dropping an unsent password question with it.
+    pub fn close_kb_edit(&mut self, cx: &mut Context<Self>) {
+        self.workbench.kb_edit = None;
+        self.cancel_kb_password(cx);
+        self.detail_begin(Vec::new());
+        cx.notify();
+    }
+
+    /// The edit page's Save: write the filter, and send the new password when its fields are up.
+    /// A password the host may still refuse keeps the page open, with the refusal beside the
+    /// fields; anything else closes it.
+    pub fn save_kb_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(source) = self.workbench.kb_edit else {
+            return;
+        };
+        if let Some(filter) = self
+            .kb_filter_inputs
+            .get(&source)
+            .map(|field| field.read(cx).value().to_string())
+        {
+            self.set_kb_source_filter(source, filter, cx);
+        }
+        let asking = self
+            .kb(cx)
+            .and_then(|kb| kb.password.as_ref())
+            .is_some_and(|dialog| dialog.source == source);
+        if asking {
+            self.submit_kb_password(window, cx);
+            // The filter is saved: what is left to answer is the password's.
+            let filter = self
+                .kb_edit_values(cx)
+                .into_iter()
+                .next()
+                .unwrap_or_default();
+            self.detail_begin(vec![filter]);
+            return;
+        }
+        self.close_kb_edit(cx);
     }
 
     /// Take it down with nothing written. The browse session goes too: a picker left half-open
@@ -789,6 +916,7 @@ impl AppState {
     pub fn close_kb_source_form(&mut self, cx: &mut Context<Self>) {
         self.workbench.kb_source = None;
         self.close_host_browse();
+        self.detail_begin(Vec::new());
         cx.notify();
     }
 
@@ -1020,6 +1148,9 @@ impl AppState {
             return;
         }
         self.set_kb_sources(sources, cx);
+        if self.workbench.kb_edit == Some(source) {
+            self.close_kb_edit(cx);
+        }
     }
 
     /// Write one source's filter, a no-op when it did not change — so a blur that changed nothing
@@ -1083,8 +1214,6 @@ impl AppState {
 
         self.kb_filter_inputs
             .retain(|id, _| sources.iter().any(|source| source.id == *id));
-        self.kb_filter_subs
-            .retain(|id, _| sources.iter().any(|source| source.id == *id));
 
         for source in &sources {
             if self.kb_filter_inputs.contains_key(&source.id) {
@@ -1095,21 +1224,7 @@ impl AppState {
                     .placeholder("*.md *.excalidraw")
                     .default_value(source.filter.clone())
             });
-            let id = source.id;
-            let subscription = cx.subscribe_in(
-                &field,
-                window,
-                move |this, input, event: &InputEvent, _window, cx| {
-                    // A filter typed and clicked away must stick — the same reasoning `boot.rs`'s
-                    // comma-separated search-excludes field gives its own commit-on-blur.
-                    if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                        let value = input.read(cx).value().to_string();
-                        this.set_kb_source_filter(id, value, cx);
-                    }
-                },
-            );
             self.kb_filter_inputs.insert(source.id, field);
-            self.kb_filter_subs.insert(source.id, subscription);
         }
     }
 }

@@ -253,12 +253,11 @@ impl AppState {
                 self.open_db_settings(cx);
                 self.open_db_conn_form(Some(conn), window, cx);
             }
-            // Removing is a question, and the settings section asks it where the list is.
+            // Removing is a question, asked in the footer of the connection's own page.
             DbAction::Remove => {
                 self.open_db_settings(cx);
-                if let Some(db) = self.db_mut(cx) {
-                    db.tree.removing = Some(conn);
-                }
+                self.open_db_conn_form(Some(conn), window, cx);
+                self.detail_ask_delete(cx);
             }
             DbAction::OpenData => {
                 if table.is_some() {

@@ -189,6 +189,16 @@ impl AppState {
         cx.notify();
     }
 
+    pub fn set_sink_group(&mut self, group: usize, index: usize, cx: &mut Context<Self>) {
+        self.sink.groups[group] = index;
+        cx.notify();
+    }
+
+    pub fn toggle_sink_gated(&mut self, cx: &mut Context<Self>) {
+        self.sink.gated = !self.sink.gated;
+        cx.notify();
+    }
+
     pub fn nudge_sink(&mut self, delta: i32, cx: &mut Context<Self>) {
         self.sink.nudge(delta);
         cx.notify();
@@ -498,6 +508,57 @@ impl AppState {
 
     pub fn nudge_sink_idle(&mut self, delta: i32, cx: &mut Context<Self>) {
         self.sink.settings.nudge_idle(delta);
+        // "Saved" goes after `OK_NOTICE_FOR`; the redraw then finds it no longer shown.
+        self.redraw_after_ok_notice(cx);
+        cx.notify();
+    }
+
+    /// Open (or, with `None`, close) the Sessions section's page. Either way the draft is clean.
+    pub fn open_sink_worktree_page(
+        &mut self,
+        page: Option<crate::state::sink::WorktreePage>,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = &mut self.sink.settings;
+        settings.worktree_page = page;
+        settings.worktree_dirty = false;
+        settings.worktree_confirm = false;
+        cx.notify();
+    }
+
+    /// The page's field changed: the draft is dirty now.
+    pub fn dirty_sink_worktree_page(&mut self, cx: &mut Context<Self>) {
+        self.sink.settings.worktree_dirty = true;
+        cx.notify();
+    }
+
+    /// Back, Cancel or Escape: leave a clean page, ask first on a dirty one.
+    pub fn leave_sink_worktree_page(&mut self, cx: &mut Context<Self>) {
+        if self.sink.settings.worktree_dirty {
+            self.sink.settings.worktree_confirm = !self.sink.settings.worktree_confirm;
+            cx.notify();
+        } else {
+            self.open_sink_worktree_page(None, cx);
+        }
+    }
+
+    /// Take down one section's banner on the sink settings page.
+    pub fn dismiss_sink_settings_notice(&mut self, nav: SettingsNav, cx: &mut Context<Self>) {
+        self.sink.settings.notices.remove(&nav);
+        cx.notify();
+    }
+
+    /// Select a row of the style reference's 25-row nav specimen.
+    pub fn set_sink_kit_nav(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.sink.kit.nav = ix;
+        cx.notify();
+    }
+
+    /// Take down one of the style reference's dismissible banners.
+    pub fn dismiss_sink_kit_banner(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if let Some(up) = self.sink.kit.banners.get_mut(ix) {
+            *up = false;
+        }
         cx.notify();
     }
 
@@ -549,13 +610,12 @@ impl AppState {
         // `gate` (`D180`) — the same answer `ui::sink::project::nav` draws enabled, asked once
         // rather than written out in both places.
         if let Some(settings) = self.workbench.project_settings.as_mut() {
-            let editing = matches!(settings.mode, ProjectSettingsMode::Edit { .. });
             let offered = nav.spec().is_some_and(|spec| {
-                spec.gate.enabled(Form::Live, editing)
-                    && self.workbench.settings.ui.offers(spec.tier)
+                spec.gate.enabled(Form::Live) && self.workbench.settings.ui.offers(spec.tier)
             });
             if offered {
                 settings.nav = nav;
+                self.workbench.settings.row_confirm = None;
                 // The section's on-arrival asks, on the overlay's terms (`D180`).
                 if let Some(on_show) = nav.spec().and_then(|spec| spec.on_show) {
                     on_show(self, cx);
@@ -649,7 +709,23 @@ impl AppState {
     /// Nothing dials here. A drone is launched when the project is *opened* —
     /// `AppState::ensure_drone` — which is the moment there is something for one to serve; saving
     /// is only the record changing.
-    pub fn save_project_drone(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+    ///
+    /// `true` when something was sent.
+    pub fn save_project_drone(&mut self, project: ProjectId, cx: &mut Context<Self>) -> bool {
+        let Some(change) = self.project_drone_change(project, cx) else {
+            return false;
+        };
+        self.set_project_runs_on(project, change, cx);
+        true
+    }
+
+    /// What the Remote panel's Save would send for `project`: `None` when the draft agrees with
+    /// the record, or says "on a drone" without naming a carrier.
+    pub fn project_drone_change(
+        &self,
+        project: ProjectId,
+        cx: &App,
+    ) -> Option<kubiq_proto::projects::DroneChange> {
         let root = self
             .project_remote_root_input
             .read(cx)
@@ -659,10 +735,24 @@ impl AppState {
         let current = WindowRegistry::read(cx)
             .project(project)
             .and_then(|snapshot| snapshot.record.runs_on.clone());
-        let Some(change) = self.drone_field().change(&root, current.as_ref()) else {
-            return;
-        };
-        self.set_project_runs_on(project, change, cx);
+        self.workbench
+            .project_settings
+            .as_ref()?
+            .drone
+            .change(&root, current.as_ref())
+    }
+
+    /// Why the Remote panel's Save is off: `None` when it would send something. The fixture page
+    /// has no record behind it, so its Save is never off.
+    pub fn project_remote_blocker(&self, cx: &App) -> Option<&'static str> {
+        let project = self.editing_project()?;
+        let field = &self.workbench.project_settings.as_ref()?.drone;
+        if field.on_drone && field.profile.is_none() && field.via.is_none() {
+            return Some("Pick a carrier first.");
+        }
+        self.project_drone_change(project, cx)
+            .is_none()
+            .then_some("No changes.")
     }
 
     /// Print that field's colour into whichever hex input belongs to it.
@@ -723,12 +813,8 @@ impl AppState {
     pub fn reset_sink_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sink.project.reset();
         let name = self.sink_project_name.clone();
-        let about = self.sink_project_about.clone();
         name.update(cx, |input, cx| {
             input.set_value(crate::state::sink::PROJECT_NAME, window, cx)
-        });
-        about.update(cx, |input, cx| {
-            input.set_value(crate::state::sink::PROJECT_ABOUT, window, cx)
         });
         let initials = self.project_initials_input.clone();
         initials.update(cx, |input, cx| input.set_value("", window, cx));

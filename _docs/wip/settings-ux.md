@@ -146,7 +146,7 @@ All live in `ui/kit/settings.rs` unless stated. Each one gets a sink entry in `u
 | 9 | `choice_group` | `kit/controls.rs` | `choice_group(id, options: &[(&str, Option<&str> /*tip*/)], selected, enabled, on_pick)`. Wraps. Owns spacing. | `pill_row` (`ui/settings.rs:1223`), local `pills()` in archify and cells, Isolation cards, mode tiles, Direction/Authority `toggle_pill`s | 2, 3, 5 options, disabled option with reason, narrow |
 | 10 | `text_field` | `kit/controls.rs` | `text_field(id, &Entity<InputState>, Width::Fill \| Width::Fixed(px), cx)` — focus read from the state, `kit::field` frame, max width ~420 | `field(.., false)` hard-wired focus, `framed_active` (`ui/sink/style.rs:1078`), bare `Input` | fill, fixed 64, focused |
 | 11 | Blur-commit status | `kit/settings.rs` | `setting_row(..).status(Option<(Status, &str)>)` draws a `status_line` under the row. "Saved" clears after ~2 s. | silent blur commits | one Saved, one Error |
-| 12 | `icon_button` with tip | `kit/controls.rs:244` | `icon_button(id, icon, tip: &str, active, cb)` — tip required. `icon_button_tip` merges into it. | 114 call sites, untipped ones | – (compile check) |
+| 12 | `icon_button` with tip | `kit/controls.rs:244` | `icon_button(id, icon, tip: &str, active, cb)` — tip required. `icon_button_if` adds `enabled`. | 114 call sites, untipped ones | – (compile check) |
 | 13 | Button enabled + reason | `kit/controls.rs:463`, `:789` | `ghost_button(..).enabled(bool).disabled_reason(&str)`, same on `primary_button` | `.opacity(0.5)`, `.opacity(0.4)`, `greyed()` (`ui/tasksrc.rs:1485`), `check_box_disabled` (`ui/tools.rs:34`) | enabled, disabled with tip |
 | 14 | `detail_page` clamped | `kit/settings.rs:415` | height = the shell's measured body height (passed in or read from a thread-local set by the shell), not `settings_detail_height()` | constant height | page in a 640-high dialog |
 | 15 | `requires_record` | `kit/settings.rs` | `requires_record(on_open_general)` → "Create the project first." + button "Open General" | seven local sentences, two blank pages | as drawn |
@@ -451,8 +451,25 @@ Decided (2026-12-12):
    as they are. The sink still draws the new kit primitives (§8).
 5. **Harness registry Add/Remove.** An action: a text verb on the row (§6.10, Harnesses).
 
-Open:
+6. **Pointer to a hidden section.** A pointer button opens the target section. Where the target is
+   Experimental tier and a button exists, the button opens Experimental (Remote: "Open Experimental").
+   Where no button exists, the text says "Turn on Experimental settings".
+7. **Size "Save preset".** It stays on the status bar. The Size page does not get the action.
 
-1. **Pointer to a hidden section.** When Connectors or Remote is Experimental tier and off, does the
-   pointer button turn Experimental on, or only say so?
-2. **Size "Save preset".** Add the Save action to the Size page, or keep it on the status bar only?
+## 10. Implementation status
+
+Written against the tree on 2026-12-12. Every phase is built except the items below. The rules and
+the kit signatures are in `features/workbench.md` ("Every settings page follows one set of rules")
+and in the `kubiq-ui` skill.
+
+| Phase | State | What remains |
+|---|---|---|
+| P0 defects | Done. The project Description field is gone. | None. |
+| 1 Kit primitives | Done: `section_bar`, `section_page`, `record_list`, `status_line`, `banner`, `toast`, `choice_group`, `text_field` and `text_field_with` (read-only, mask), `secret_row`, `requires_record`, `icon_button` with a required tip, `*_button_if` with a disabled reason, the pinned nav search, `form_page`, `draft_footer`, Picker auto-search. Every primitive has a sink fixture. | The toast is drawn at the bottom of the window, not inside the dialog (`G528`). |
+| 2 Shell | Done: `kit::settings::dialog` draws both dialogs. The nav has group labels and no counts. The project dialog has no footer. | None. |
+| 3 Sections | Done: Tools, Skills, MCP servers, Agent definitions (`ui/agent_definitions.rs`), Policies, Databases, Knowledge base, Connectors, Harnesses and Assist are record lists with drill-ins. Project General, project Remote and Task sync are draft forms. Simple forms and the secrets flow follow the plan. | The Agent definition editor chooses MCP servers and skills from checklist dropdowns, not a `MultiPicker` (`G520`). |
+| 4 Messages | Done for the rows of section 7 in the base. | None in the base. |
+| 5 Guardrails | Done: `just settings-lint` runs in `just verify`. The tour has the new steps. The `kubiq-ui` skill carries the primitives and the checklist. | `clippy -D warnings` fails on lints in `kubiq-runbook` and `kubiq-archify` (`G530`). |
+
+The two `settings_container` tests carry the new expected section lists. The
+plan stays until the rows above close. Then delete this document.

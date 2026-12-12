@@ -7,9 +7,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, AnyElement, App, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Pixels, Point, RenderOnce, Rgba, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window, anchored, deferred, div, px,
+    Anchor, AnyElement, App, Div, ElementId, Entity, Focusable, FontWeight, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, Pixels, Point, RenderOnce, Rgba, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Window, anchored, deferred, div, px,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Icon, IconName, Sizable as _, Size};
@@ -245,7 +245,7 @@ impl Picker {
 }
 
 impl RenderOnce for Picker {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Picker {
             id,
             icon,
@@ -271,6 +271,19 @@ impl RenderOnce for Picker {
 
         let panel_id = ElementId::Name(format!("{id:?}-menu").into());
 
+        // A long list with no search of the caller's gets one of the picker's own, which then
+        // also does the filtering: the caller has filtered nothing.
+        let own_search = if open && search.is_none() {
+            auto_search(&id, items.len(), window, cx)
+        } else {
+            None
+        };
+        let query = own_search
+            .as_ref()
+            .map(|(state, _)| state.read(cx).value().trim().to_lowercase())
+            .unwrap_or_default();
+        let search = search.or(own_search);
+
         // The value gives way rather than pushing the chevron off the end: a field-shaped trigger
         // is one line high, and a long model id is what would otherwise widen the whole column.
         let value = match style {
@@ -294,6 +307,7 @@ impl RenderOnce for Picker {
             let rows = items
                 .into_iter()
                 .enumerate()
+                .filter(|(_, label)| query.is_empty() || label.to_lowercase().contains(&query))
                 .map(|(ix, label)| PanelRow {
                     index: ix,
                     // A picker's own current value is never the row it disables, whatever the
@@ -435,6 +449,7 @@ fn label_cell(label: SharedString, detail: Option<SharedString>) -> Div {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn menu_panel(
     id: ElementId,
     anchor: Anchor,
@@ -790,6 +805,29 @@ pub fn multi_label(
     SharedString::from(picked.join(", "))
 }
 
+/// A list longer than this gets a search field without being asked.
+pub const AUTO_SEARCH_ABOVE: usize = 8;
+
+/// The picker's own search field, for a list of `len` rows over [`AUTO_SEARCH_ABOVE`]. Its state
+/// lives as long as the list is open, keyed on the picker's id.
+fn auto_search(
+    id: &ElementId,
+    len: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<(Entity<InputState>, bool)> {
+    if len <= AUTO_SEARCH_ABOVE {
+        return None;
+    }
+    let state = window.use_keyed_state(
+        ElementId::Name(format!("{id:?}-auto-search").into()),
+        cx,
+        |window, cx| InputState::new(window, cx).placeholder("Search"),
+    );
+    let focused = state.read(cx).focus_handle(cx).is_focused(window);
+    Some((state, focused))
+}
+
 /// The order a multi-select draws its rows in: indices into the caller's `items`.
 ///
 /// **Unfiltered, the ticked rows come first** — in `items` order, then everything left in `items`
@@ -810,7 +848,7 @@ pub fn multi_order(len: usize, selected: &[usize], query: Option<&str>) -> Vec<u
 }
 
 impl RenderOnce for MultiPicker {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let MultiPicker {
             id,
             icon,
@@ -831,6 +869,16 @@ impl RenderOnce for MultiPicker {
 
         let panel_id = ElementId::Name(format!("{id:?}-menu").into());
         let label_id = ElementId::Name(format!("{id:?}-label").into());
+        let own_search = if open && search.is_none() {
+            auto_search(&id, items.len(), window, cx)
+        } else {
+            None
+        };
+        let own_query = own_search
+            .as_ref()
+            .map(|(state, _)| state.read(cx).value().trim().to_lowercase())
+            .unwrap_or_default();
+        let search = search.or(own_search);
         let label = multi_label(&items, &selected, &placeholder);
 
         // The summary elides rather than wraps, and carries itself on the hover — which is the
@@ -858,6 +906,7 @@ impl RenderOnce for MultiPicker {
                 .map(|(state, _)| state.read(cx).value().to_string());
             let rows = multi_order(items.len(), &selected, query.as_deref())
                 .into_iter()
+                .filter(|ix| own_query.is_empty() || items[*ix].to_lowercase().contains(&own_query))
                 .map(|ix| PanelRow {
                     index: ix,
                     label: items[ix].clone(),

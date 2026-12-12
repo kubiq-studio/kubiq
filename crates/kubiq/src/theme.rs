@@ -339,8 +339,24 @@ pub fn settings_height() -> f32 {
     scaled(SETTINGS_HEIGHT)
 }
 
+/// The nav's width when the window is narrower than [`SETTINGS_NARROW_BELOW`].
+pub const SETTINGS_NAV_WIDTH_NARROW: f32 = 180.0;
+/// The window width under which the settings nav narrows (`_docs/wip/settings-ux.md`, D12).
+pub const SETTINGS_NARROW_BELOW: f32 = 1280.0;
+/// The pinned bar at the top of a settings section (`ui::kit::section_bar`).
+pub const SETTINGS_SECTION_BAR: f32 = 40.0;
+
 pub fn settings_nav_width() -> f32 {
     scaled(SETTINGS_NAV_WIDTH)
+}
+
+/// The nav's width for a window `viewport_width` wide.
+pub fn settings_nav_width_at(viewport_width: f32) -> f32 {
+    if viewport_width < scaled(SETTINGS_NARROW_BELOW) {
+        scaled(SETTINGS_NAV_WIDTH_NARROW)
+    } else {
+        settings_nav_width()
+    }
 }
 
 /// What a settings detail page leaves of the panel's height: the overlay's 52px header and the
@@ -349,33 +365,65 @@ pub fn settings_nav_width() -> f32 {
 pub const SETTINGS_DETAIL_INSET: f32 = 40.0;
 pub const SETTINGS_HEADER_HEIGHT: f32 = 52.0;
 
+thread_local! {
+    /// The body height the dialog being drawn measured for itself (see [`set_detail_height`]).
+    static DETAIL_HEIGHT: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+}
+
+/// The space a settings dialog keeps free between its edge and the window's edge, on each axis
+/// (`_docs/wip/settings-ux.md`, D12).
+pub const SETTINGS_DIALOG_MARGIN: f32 = 24.0;
+
+/// A settings dialog's size in a window `viewport` wide and high: the design size, or the window
+/// less [`SETTINGS_DIALOG_MARGIN`] when that is smaller.
+pub fn settings_dialog_size(viewport_width: f32, viewport_height: f32) -> (f32, f32) {
+    (
+        settings_width().min(viewport_width - SETTINGS_DIALOG_MARGIN),
+        settings_height().min(viewport_height - SETTINGS_DIALOG_MARGIN),
+    )
+}
+
+/// The settings body's height as the dialog really draws it: clamped to the window, less the
+/// header, the body's padding and `footer` (a dialog-wide footer, if a caller has one; `0.` for
+/// the settings dialogs).
+pub fn dialog_detail_height(viewport_height: f32, footer: f32) -> f32 {
+    settings_dialog_size(f32::MAX, viewport_height).1
+        - scaled(SETTINGS_HEADER_HEIGHT)
+        - scaled(SETTINGS_DETAIL_INSET)
+        - footer
+}
+
+/// A dialog that hosts `ui::kit::detail_page` calls this each frame, before it builds its body,
+/// with [`dialog_detail_height`]. The page reads it back in [`settings_detail_height`].
+pub fn set_detail_height(height: Option<f32>) {
+    DETAIL_HEIGHT.with(|slot| slot.set(height));
+}
+
 pub fn settings_detail_height() -> f32 {
-    settings_height() - scaled(SETTINGS_HEADER_HEIGHT) - scaled(SETTINGS_DETAIL_INSET)
+    DETAIL_HEIGHT
+        .with(|slot| slot.get())
+        .unwrap_or_else(|| dialog_detail_height(f32::MAX, 0.))
 }
 
 /// One row of a settings list page (`ui::kit::list_row`): every row the same height.
 pub const SETTINGS_LIST_ROW: f32 = 44.0;
 
-/// The theme editor: a modal, not a settings row. It carries a token list, a colour picker and a
-/// specimen of every token beside each other, none of which fits in the 820×560 settings panel's
-/// right-hand column — so it is its own fixed-size surface, narrower than the page it is raised
-/// from so the page still reads as what it came out of.
-pub const THEME_EDITOR_WIDTH: f32 = 720.0;
-pub const THEME_EDITOR_HEIGHT: f32 = 520.0;
+/// The verbs column of a settings list row, reserved on every row: two icon verbs (an Edit and
+/// one quick verb). A row with fewer verbs keeps the width, so its chips line up with the rows
+/// above and below it.
+pub const SETTINGS_ROW_VERBS: f32 = 48.0;
+
+/// The right-hand column of a settings row in a drill-in or a form page: a field-style picker
+/// (`PickerStyle::Field`) or a text field drawn beside its label. One width, so the controls of
+/// every row line up. A field with its label above it is `Width::Fill` instead.
+pub const SETTINGS_CONTROL_WIDTH: f32 = 250.0;
+
 /// The token list down the editor's left side, and the live specimen strip under both.
 pub const THEME_TOKEN_LIST_WIDTH: f32 = 200.0;
 pub const THEME_SPECIMEN_HEIGHT: f32 = 150.0;
 
 pub fn theme_specimen_height() -> f32 {
     scaled(THEME_SPECIMEN_HEIGHT)
-}
-
-pub fn theme_editor_width() -> f32 {
-    scaled(THEME_EDITOR_WIDTH)
-}
-
-pub fn theme_editor_height() -> f32 {
-    scaled(THEME_EDITOR_HEIGHT)
 }
 
 pub fn theme_token_list_width() -> f32 {
@@ -1951,6 +1999,17 @@ pub fn text_faint() -> Rgba {
     Theme::current().palette.text.faint
 }
 
+/// The fill of a control that cannot be used. Drawn instead of `.opacity(..)`, so the control keeps
+/// its shape and stays legible. Both palettes through the `hover` surface.
+pub fn disabled_fill() -> Rgba {
+    hover()
+}
+
+/// The text and glyph colour of a control that cannot be used.
+pub fn disabled_text() -> Rgba {
+    text_faint()
+}
+
 /// The fourth and boldest of the reading-options text-colour picker's four rectangles (T-188).
 /// See [`TextColors::strong`].
 pub fn text_strong() -> Rgba {
@@ -2093,6 +2152,27 @@ pub fn agent_controlled() -> Rgba {
 /// The ground behind [`agent_controlled`].
 pub fn agent_controlled_soft() -> Rgba {
     Theme::current().palette.status.agent_controlled_soft
+}
+
+/// The badge ink of an agent definition's `coordinator` role tag. Derived from [`accent`], so it
+/// has a value in every palette.
+pub fn role_coordinator() -> Rgba {
+    accent()
+}
+
+/// The badge ink of an agent definition's `worker` role tag. Derived from [`info`].
+pub fn role_worker() -> Rgba {
+    info()
+}
+
+/// The badge ink of an agent definition's `doc` role tag. Derived from [`agent_controlled`].
+pub fn role_doc() -> Rgba {
+    agent_controlled()
+}
+
+/// The badge ink of any other agent definition tag. Derived from [`text_muted`].
+pub fn role_other() -> Rgba {
+    text_muted()
 }
 
 /// The tint a markdown row takes for a moment when another writer — an agent, most often —

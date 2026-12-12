@@ -25,8 +25,8 @@ use crate::app::AppState;
 use crate::state::{FileDialog, UrlTarget};
 use crate::theme;
 use crate::ui::kit::{
-    check_box, choice_pill, confirm_modal, field, ghost_button, label_block, modal, modal_note, primary_button,
-    prompt_modal,
+    check_box, choice_pill, confirm_modal, field, ghost_button, label_block, modal, modal_note,
+    primary_button, prompt_modal,
 };
 
 /// What the tick box both Rename and Remove grow under their own body says — one file's own
@@ -862,7 +862,13 @@ fn publish_dialog(
                         .child("SPA mode: serve a fallback file for unknown paths"),
                 ),
         )
-        .child(publish_field("Fallback file", &form.fallback, spa, window, cx));
+        .child(publish_field(
+            "Fallback file",
+            &form.fallback,
+            spa,
+            window,
+            cx,
+        ));
     if exposed {
         body = body.child(
             div()
@@ -959,10 +965,7 @@ fn publish_dialog(
 }
 
 /// A row of choice pills under a label.
-fn share_choices(
-    label: &str,
-    pills: Vec<AnyElement>,
-) -> AnyElement {
+fn share_choices(label: &str, pills: Vec<AnyElement>) -> AnyElement {
     div()
         .flex()
         .flex_col()
@@ -1008,8 +1011,14 @@ fn share_dialog(
 
     let live = app.shares.of_path(form.project, rel_path);
     let footer = if let Some(share) = live {
-        body = body.child(modal_note(&format!("Sharing {name} through a Send server.")));
-        match share.url.as_ref().filter(|_| share.phase == SharePhase::Ready) {
+        body = body.child(modal_note(&format!(
+            "Sharing {name} through a Send server."
+        )));
+        match share
+            .url
+            .as_ref()
+            .filter(|_| share.phase == SharePhase::Ready)
+        {
             Some(url) => {
                 let (copy, open) = (url.clone(), url.clone());
                 body = body.child(
@@ -1017,18 +1026,13 @@ fn share_dialog(
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.))
-                                .child(crate::ui::kit::elided(
-                                    "app-share-url",
-                                    url.clone(),
-                                    theme::accent(),
-                                    theme::font(theme::Family::Chrome, theme::Role::Label),
-                                )),
-                        )
-                        .child(crate::ui::kit::icon_button_tip(
+                        .child(div().flex_1().min_w(px(0.)).child(crate::ui::kit::elided(
+                            "app-share-url",
+                            url.clone(),
+                            theme::accent(),
+                            theme::font(theme::Family::Chrome, theme::Role::Label),
+                        )))
+                        .child(crate::ui::kit::icon_button_if(
                             "app-share-copy",
                             match form.copied {
                                 true => gpui_component::IconName::Check,
@@ -1043,7 +1047,7 @@ fn share_dialog(
                                 this.copy_share_link(copy.clone(), cx)
                             }),
                         ))
-                        .child(crate::ui::kit::icon_button_tip(
+                        .child(crate::ui::kit::icon_button_if(
                             "app-share-open",
                             gpui_component::IconName::ExternalLink,
                             "Open in browser",
@@ -1161,10 +1165,7 @@ fn share_dialog(
         }
         if too_big {
             body = body.child(line(
-                format!(
-                    "Too large: the limit is {}",
-                    format_size(MAX_BYTES)
-                ),
+                format!("Too large: the limit is {}", format_size(MAX_BYTES)),
                 theme::danger(),
             ));
         }

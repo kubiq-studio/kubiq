@@ -13,8 +13,8 @@ use gpui::{
 use crate::app::{AppState, HostRef, LiveRemote};
 use crate::theme;
 use crate::ui::kit::{
-    badge, elided, ghost_button, label_block, modal, modal_note, primary_button, prompt_modal,
-    setting_row,
+    elided, ghost_button, label_block, modal, modal_note, primary_button, prompt_modal,
+    row_delete_confirm, setting_row,
 };
 use kubiq_proto::settings::{RemoteScheme, SavedRemoteHost};
 
@@ -103,14 +103,15 @@ fn saved_row(
     let testing = app.workbench.remote_manager.testing.contains(&key);
     let test = app.workbench.remote_manager.tests.get(&key).cloned();
 
-    let (chip, colour) = if conn.is_some() {
-        ("attached", theme::success())
+    // A saved host with nothing to report wears no chip: every row here is saved.
+    let chip = if conn.is_some() {
+        Some(("Attached", theme::success()))
     } else if reconnect.is_some() {
-        ("reconnecting", theme::warning())
+        Some(("Reconnecting", theme::warning()))
     } else if app.workbench.settings.failed_hosts.contains(&host.address) {
-        ("last attempt failed", theme::danger())
+        Some(("Last attempt failed", theme::danger()))
     } else {
-        ("saved", theme::text_faint())
+        None
     };
 
     let mut note = match host.scheme {
@@ -146,9 +147,15 @@ fn saved_row(
     let live_id = conn.map(|conn| conn.id);
 
     let mut buttons = div().flex().items_center().gap_2();
-    buttons = buttons.child(badge(chip, colour));
+    if let Some((chip, colour)) = chip {
+        buttons = buttons.child(crate::ui::kit::state_chip(chip, colour, 1.0));
+    }
     if testing {
-        buttons = buttons.child(badge("testing…", theme::text_faint()));
+        buttons = buttons.child(crate::ui::kit::state_chip(
+            "Testing\u{2026}",
+            theme::text_faint(),
+            1.0,
+        ));
     } else {
         buttons = buttons.child(ghost_button(
             element_name(&key, "test"),
@@ -192,21 +199,37 @@ fn saved_row(
             cx.listener(move |this, _, _, cx| this.forget_tls_pin(save_id4.clone(), cx)),
         ));
     }
-    buttons = buttons
-        .child(ghost_button(
-            element_name(&key, "rename"),
-            None,
-            "Rename",
-            cx.listener(move |this, _, window, cx| {
-                this.begin_rename_remote_host(save_id2.clone(), window, cx)
-            }),
-        ))
-        .child(ghost_button(
-            element_name(&key, "forget"),
-            None,
-            "Forget",
-            cx.listener(move |this, _, _, cx| this.forget_remote_host(save_id3.clone(), cx)),
-        ));
+    buttons = buttons.child(ghost_button(
+        element_name(&key, "rename"),
+        None,
+        "Rename",
+        cx.listener(move |this, _, window, cx| {
+            this.begin_rename_remote_host(save_id2.clone(), window, cx)
+        }),
+    ));
+    // Forget drops the saved record and its token: asked in place, on this row.
+    let forget_key = format!("remote-hosts-{key}-forget");
+    buttons = buttons.child(
+        if app.workbench.settings.row_confirm.as_deref() == Some(forget_key.as_str()) {
+            row_delete_confirm(
+                &forget_key,
+                "this host",
+                cx.listener(move |this, _, _, cx| {
+                    this.keep_row(cx);
+                    this.forget_remote_host(save_id3.clone(), cx)
+                }),
+                cx.listener(|this, _, _, cx| this.keep_row(cx)),
+            )
+        } else {
+            ghost_button(
+                element_name(&key, "forget"),
+                None,
+                "Forget",
+                cx.listener(move |this, _, _, cx| this.ask_row_delete(forget_key.clone(), cx)),
+            )
+            .into_any_element()
+        },
+    );
 
     setting_row(
         &host.name,
@@ -241,7 +264,11 @@ fn orphan_row(app: &AppState, conn: &LiveRemote, cx: &mut Context<AppState>) -> 
             .flex()
             .items_center()
             .gap_2()
-            .child(badge("attached", theme::success()))
+            .child(crate::ui::kit::state_chip(
+                "Attached",
+                theme::success(),
+                1.0,
+            ))
             .child(ghost_button(
                 element_name(&conn.address, "disconnect"),
                 None,

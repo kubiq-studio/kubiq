@@ -33,7 +33,6 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, ElementId, Entity, InteractiveElement, IntoElement,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px, relative,
 };
-use gpui_component::input::Input;
 use gpui_component::{Icon, IconName};
 
 use kubiq_proto::ids::{ProjectId, TaskId};
@@ -48,13 +47,16 @@ use crate::ext::settings::{
     SectionCtx, SectionGate, SettingsContainer, SettingsSectionSpec, register,
 };
 use crate::ext::{Registry, ids};
+use crate::state::settings::Status as StatusKind;
 use crate::state::tasksrc::{ABILITIES, CAVEATS, TaskSrcMenu};
 use crate::state::{Layer, MenuId};
 use crate::theme::{self, Family, Role};
 use crate::ui::board::status_colour;
 use crate::ui::kit::{
-    KubiqIcon, Picker, PickerStyle, check_box, column, field, ghost_button, heading, mono,
-    primary_button, setting_row, state_chip, status_dot, toggle_pill,
+    KubiqIcon, MultiPicker, Picker, PickerStyle, Width, check_box, choice_group, column,
+    form_group, form_page, ghost_button, icon_button, inline_confirm, mono, primary_button,
+    primary_button_if, section_bar, section_page, setting_row, state_chip, status_dot, status_line,
+    text_field,
 };
 use crate::ui::{dismiss, handler, indexed};
 
@@ -95,7 +97,7 @@ pub fn settings_section(reg: &mut Registry<SettingsSectionSpec>) {
             // is the same question as the board, asked one level out.
             group: ids::SETTINGS_PROJECT_CORE,
             label: "Task sync",
-            icon: || Icon::new(IconName::Globe),
+            icon: || Icon::new(IconName::RefreshCw),
             // A folder not yet in the catalogue has no board to bind, on Tools' and Tasks' own
             // footing.
             gate: SectionGate::WithRecord,
@@ -109,10 +111,6 @@ pub fn settings_section(reg: &mut Registry<SettingsSectionSpec>) {
                 "binding",
                 "board",
             ],
-            count: Some(|ctx, _| {
-                let n = ctx.app.tasksrc.links.len();
-                (n > 0).then_some(n)
-            }),
             // The page is the only thing that needs the provider list, so it is asked for on
             // arrival rather than at boot — a build that never opens this page never asks.
             on_show: Some(|app, cx| app.ask_task_providers(cx)),
@@ -126,40 +124,53 @@ fn render_section(
     window: &Window,
     cx: &mut gpui::Context<AppState>,
 ) -> AnyElement {
+    page(ctx, window, cx, true)
+}
+
+/// The Task sync page without its section bar and without the pinned layout: the form groups,
+/// then the action row, in one column. For a section that draws its own bar and embeds this page
+/// in its body (the Studio edition's Task sync).
+pub fn body(ctx: &SectionCtx<'_>, window: &Window, cx: &mut gpui::Context<AppState>) -> AnyElement {
+    page(ctx, window, cx, false)
+}
+
+/// The page: with `with_bar`, the section page with its pinned bar and footer. Without, the bare
+/// column [`body`] returns.
+fn page(
+    ctx: &SectionCtx<'_>,
+    window: &Window,
+    cx: &mut gpui::Context<AppState>,
+    with_bar: bool,
+) -> AnyElement {
+    let framed = |bar: AnyElement, body: Vec<AnyElement>, footer: Option<AnyElement>| match (
+        with_bar, footer,
+    ) {
+        (true, Some(footer)) => form_page("tasksrc", Some(bar), body, footer),
+        (true, None) => section_page("tasksrc", bar, body),
+        (false, footer) => column(body.into_iter().chain(footer).collect()),
+    };
     let app = ctx.app;
     let src = &app.tasksrc;
     let caps = src.caps();
     let view = cx.entity();
+    let bar = section_bar("tasksrc", "Task sync", None, None, None, None);
 
-    let mut rows: Vec<AnyElement> = vec![heading(
-        "Task sync",
-        "Bind this project's board to a board somewhere else. Everything below the provider is \
-         drawn from what that provider declared it needs — no part of this page knows which \
-         tracker it is configuring.",
-    )];
-
-    // ── Which provider, and which identity ──────────────────────────
-    rows.push(provider_row(app, &view));
+    // ── Source: which provider, which identity, which board ─────────
+    let mut source: Vec<AnyElement> = vec![provider_row(app, &view)];
 
     let Some(draft) = src.draft.as_ref() else {
-        rows.push(note(
-            "Nothing is bound. Pick a provider above and this page fills in with what it asked \
-             for.",
-        ));
-        return column(rows).into_any_element();
+        source.push(note("Not synced. Pick a provider to start."));
+        return framed(bar, vec![form_group("Source", source)], None);
     };
 
-    // ── Which identity ──────────────────────────────────────────────
-    rows.push(connection_row(app, &view));
-
-    // ── The board ───────────────────────────────────────────────────
+    source.push(connection_row(app, &view));
     let container_labels: Vec<SharedString> = src
         .containers
         .iter()
         .map(|c| SharedString::from(c.name.clone()))
         .collect();
     let bound = src.containers.iter().position(|c| c.id == draft.container);
-    rows.push(setting_row(
+    source.push(setting_row(
         "Board",
         "What this project's tasks are bound to. Every other id on this page is only meaningful \
          inside it.",
@@ -178,34 +189,34 @@ fn render_section(
     //
     // The one loop this whole milestone exists for. It reads the schema and nothing else.
     let Some(info) = src.provider() else {
-        rows.push(note(
+        source.push(note(
             "This binding names a provider this build does not have, so its fields cannot be \
              drawn. Nothing is lost — the binding is left exactly as it is.",
         ));
-        return column(rows).into_any_element();
+        return framed(bar, vec![form_group("Source", source)], None);
     };
 
-    rows.push(sub_heading(
-        "Filter",
-        "Declared by the provider, drawn here. Test runs it.",
-    ));
+    let mut body: Vec<AnyElement> = vec![form_group("Source", source)];
+
+    let mut filter: Vec<AnyElement> =
+        vec![note("Declared by the provider, drawn here. Test runs it.")];
     for caveat in CAVEATS
         .iter()
         .filter(|c| c.at == "filter" && (c.when)(&caps))
     {
-        rows.push(note(caveat.note));
+        filter.push(note(caveat.note));
     }
     for spec in &info.config_schema {
-        rows.push(config_field(app, spec, window, &view, cx));
+        filter.push(config_field(app, spec, window, &view, cx));
     }
-    rows.push(test_row(app, &view));
+    filter.extend(test_rows(app, &view));
+    body.push(form_group("Filter", filter));
 
     // ── The lane map ────────────────────────────────────────────────
-    rows.push(sub_heading(
-        "Lanes",
+    let mut lanes: Vec<AnyElement> = vec![note(
         "Which column a remote lane lands in. A lane left unset parks its tasks where they are \
          rather than moving them somewhere nobody chose.",
-    ));
+    )];
     let statuses = Status::all();
     for lane in &src.lanes {
         let key = lane.id.as_str().to_string();
@@ -217,7 +228,7 @@ fn render_section(
             .map(|ix| ix + 1)
             .or(Some(0));
         let lane_key = key.clone();
-        rows.push(map_row(
+        lanes.push(map_row(
             lane.name.clone(),
             mapped.map(status_colour),
             picker(
@@ -235,82 +246,80 @@ fn render_section(
         ));
     }
     if src.lanes.is_empty() {
-        rows.push(note(
+        lanes.push(note(
             "No lanes have been fetched yet. They arrive with the board's facets.",
         ));
     }
+    body.push(form_group("Lanes", lanes));
 
     // ── The kind and priority maps ──────────────────────────────────
-    rows.push(sub_heading(
-        "Kinds and priorities",
-        "A word the provider used, mapped onto one of Kubiq's. Unmapped is left alone rather than \
-         guessed — a tracker without a type field says it in a label, and the same map serves \
-         both.",
+    body.push(form_group(
+        "Fields",
+        vec![
+            note(
+                "A word the provider used, mapped onto one of Kubiq's. Unmapped is left alone \
+                 rather than guessed.",
+            ),
+            word_map(app, &view, false),
+            word_map(app, &view, true),
+        ],
     ));
-    rows.push(word_map(app, &view, false));
-    rows.push(word_map(app, &view, true));
 
     // ── Direction, authority, interval ──────────────────────────────
-    rows.push(sub_heading(
-        "How it runs",
-        "The same five questions for every provider.",
-    ));
-    rows.push(direction_row(app, &view, caps));
-    rows.push(authority_row(app, &view, caps));
-    rows.push(interval_row(app, &view, caps));
-    rows.push(auto_import_row(app, &view));
-
-    // ── What this provider can and cannot do ────────────────────────
-    //
-    // Iterated, never matched. Every row is drawn whatever the answer, so two providers' pages are
-    // the same shape and the difference between them is legible.
-    rows.push(sub_heading(
-        "What this provider accepts",
-        "Lit where the provider accepts the write and the direction allows it. A row that is not \
-         lit is not broken — it is a thing this tracker does not do.",
-    ));
     let writing = draft.direction == Direction::TwoWay;
-    rows.push(
-        div()
-            .w(relative(1.))
-            .flex()
-            .flex_wrap()
-            .gap_2()
-            .py_2()
-            .children(ABILITIES.iter().map(|ability| {
-                let able = (ability.needs)(&caps);
-                let tooltip = SharedString::from(if able {
-                    ability.note.to_string()
-                } else {
-                    ability.absent.to_string()
-                });
+    body.push(form_group(
+        "Behaviour",
+        vec![
+            direction_row(app, &view, caps),
+            authority_row(app, &view, caps),
+            interval_row(app, &view, caps),
+            auto_import_row(app, &view),
+            // What this provider can and cannot do. Iterated, never matched. Every row is drawn
+            // whatever the answer, so two providers' pages are the same shape.
+            setting_row(
+                "What this provider accepts",
+                "Highlighted: writes this tracker accepts.",
                 div()
-                    .id(ElementId::Name(
-                        format!("tasksrc-cap-{}", ability.key).into(),
-                    ))
-                    .child(state_chip(
-                        ability.label,
-                        if able && writing {
-                            theme::success()
+                    .flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap_2()
+                    .children(ABILITIES.iter().map(|ability| {
+                        let able = (ability.needs)(&caps);
+                        let tooltip = SharedString::from(if able {
+                            ability.note.to_string()
                         } else {
-                            theme::text_faint()
-                        },
-                        1.0,
-                    ))
-                    .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
-                    })
-            }))
-            .into_any_element(),
-    );
+                            ability.absent.to_string()
+                        });
+                        div()
+                            .id(ElementId::Name(
+                                format!("tasksrc-cap-{}", ability.key).into(),
+                            ))
+                            .child(state_chip(
+                                ability.label,
+                                if able && writing {
+                                    theme::success()
+                                } else {
+                                    theme::text_faint()
+                                },
+                                1.0,
+                            ))
+                            .tooltip(move |window, cx| {
+                                gpui_component::tooltip::Tooltip::new(tooltip.clone())
+                                    .build(window, cx)
+                            })
+                    }))
+                    .into_any_element(),
+            ),
+        ],
+    ));
 
     // ── What differs right now ──────────────────────────────────────
-    rows.extend(drift_overview(app, &view));
+    if let Some(drift) = drift_overview(app, &view) {
+        body.push(drift);
+    }
 
-    // ── Save, unbind, import ────────────────────────────────────────
-    rows.push(actions_row(app, &view));
-
-    column(rows).into_any_element()
+    framed(bar, body, Some(actions_row(app, &view)))
 }
 
 // ── The drift overview ──────────────────────────────────────────────
@@ -325,7 +334,7 @@ fn render_section(
 /// the detail panel can only ever show one card's.
 ///
 /// Draws nothing at all when nothing differs, which is the ordinary case.
-fn drift_overview(app: &AppState, view: &Entity<AppState>) -> Vec<AnyElement> {
+fn drift_overview(app: &AppState, view: &Entity<AppState>) -> Option<AnyElement> {
     let rows: Vec<(TaskId, &FieldDrift)> = app
         .tasksrc
         .links
@@ -333,11 +342,10 @@ fn drift_overview(app: &AppState, view: &Entity<AppState>) -> Vec<AnyElement> {
         .flat_map(|link| link.drift.iter().map(move |drift| (link.task, drift)))
         .collect();
     if rows.is_empty() {
-        return Vec::new();
+        return None;
     }
 
-    let mut out = vec![sub_heading(
-        "What differs",
+    let mut out = vec![note(
         "Both sides of each field, and which way this binding's switch settles it. A row that \
          settles nowhere is one the provider will not take a write for, or one the remote mints \
          — no switch setting closes it.",
@@ -370,7 +378,7 @@ fn drift_overview(app: &AppState, view: &Entity<AppState>) -> Vec<AnyElement> {
     for (task, drift) in rows {
         out.push(drift_row(view, task, drift));
     }
-    out
+    Some(form_group("What differs", out))
 }
 
 /// One differing field: its name, the two values, the note, and the two buttons.
@@ -462,7 +470,7 @@ fn drift_value(side: &str, value: &str) -> AnyElement {
 fn config_field(
     app: &AppState,
     spec: &ConfigField,
-    _window: &Window,
+    window: &Window,
     view: &Entity<AppState>,
     cx: &mut gpui::Context<AppState>,
 ) -> AnyElement {
@@ -478,8 +486,8 @@ fn config_field(
     };
 
     let control: AnyElement = match spec.kind {
-        ConfigFieldKind::Text => text_control(app, &key, false),
-        ConfigFieldKind::Secret => text_control(app, &key, true),
+        ConfigFieldKind::Text => text_control(app, &key, window, cx),
+        ConfigFieldKind::Secret => text_control(app, &key, window, cx),
         ConfigFieldKind::Bool => {
             let on = draft.filter.flag(&key);
             let flag_key = key.clone();
@@ -521,33 +529,35 @@ fn config_field(
             let chosen = draft.filter.many(&key);
             let pick_key = key.clone();
             let ids: Vec<String> = values.iter().map(|v| v.id.clone()).collect();
-            div()
-                .flex()
-                .flex_wrap()
-                .justify_end()
-                .gap_1p5()
-                .children(values.iter().enumerate().map(|(ix, value)| {
-                    let on = chosen.iter().any(|held| held == &value.id);
-                    let key_for_click = pick_key.clone();
-                    let id = ids[ix].clone();
-                    toggle_pill(
-                        ElementId::Name(format!("tasksrc-multi-{pick_key}-{ix}").into()),
-                        value.label.clone(),
-                        theme::accent(),
-                        on,
-                        click(view, move |this, _, cx| {
-                            this.toggle_task_filter_value(key_for_click.clone(), id.clone(), cx)
-                        }),
-                    )
-                }))
-                .when(values.is_empty(), |this| {
-                    this.child(mono("nothing to pick from", theme::text_faint()))
-                })
-                .into_any_element()
+            let selected: Vec<usize> = values
+                .iter()
+                .enumerate()
+                .filter(|(_, value)| chosen.iter().any(|held| held == &value.id))
+                .map(|(ix, _)| ix)
+                .collect();
+            let menu = TaskSrcMenu::Field(key.clone());
+            let open = src.menu.as_ref() == Some(&menu);
+            MultiPicker::new(
+                ElementId::Name(format!("tasksrc-multi-{key}").into()),
+                "Any",
+            )
+            .items(values.iter().map(|v| v.label.clone()))
+            .selected(selected)
+            .style(PickerStyle::Field)
+            .open(open)
+            .on_toggle(handler(view, move |this, _, cx| {
+                this.open_tasksrc_menu(menu.clone(), cx)
+            }))
+            .on_dismiss(handler(view, |this, _, cx| this.close_menu(cx)))
+            .on_pick(indexed(view, move |this, index, _, cx| {
+                if let Some(id) = ids.get(index) {
+                    this.toggle_task_filter_value(pick_key.clone(), id.clone(), cx);
+                }
+            }))
+            .into_any_element()
         }
     };
 
-    let _ = cx;
     setting_row(&label, field_note(spec), control)
 }
 
@@ -584,17 +594,20 @@ fn field_note(spec: &ConfigField) -> &'static str {
 /// step already takes. What makes a `Secret` different is not the drawing, it is where the value
 /// goes: to the secret store on save, never into the binding file, and never read back here.
 // ponytail: unmasked secret field. Masking belongs in `kit::field`, not here.
-fn text_control(app: &AppState, key: &str, secret: bool) -> AnyElement {
-    let _ = secret;
+fn text_control(app: &AppState, key: &str, window: &Window, cx: &App) -> AnyElement {
     let Some(input) = app.tasksrc.inputs.get(key) else {
         // The buffer arrives on the frame after the schema does. A box that is not there yet is
         // drawn as absent rather than as an error.
         return mono("\u{2026}", theme::text_faint()).into_any_element();
     };
-    field(theme::border(), false)
-        .w(px(280.))
-        .child(Input::new(input).appearance(false))
-        .into_any_element()
+    text_field(
+        ElementId::Name(format!("tasksrc-text-{key}").into()),
+        input,
+        Width::Fixed(px(theme::SETTINGS_CONTROL_WIDTH)),
+        window,
+        cx,
+    )
+    .into_any_element()
 }
 
 /// **Test**: run the filter, and say how many came back.
@@ -604,66 +617,62 @@ fn text_control(app: &AppState, key: &str, secret: bool) -> AnyElement {
 /// proves is stronger than a parse: the count and the first few titles are what the filter
 /// *returns*, so a query that parses and matches nothing is visibly wrong here rather than
 /// silently wrong on the next pass.
-fn test_row(app: &AppState, view: &Entity<AppState>) -> AnyElement {
+fn test_rows(app: &AppState, view: &Entity<AppState>) -> Vec<AnyElement> {
     let src = &app.tasksrc;
     let testable = src
         .provider()
         .is_some_and(|info| info.config_schema.iter().any(|f| f.testable))
         || src.draft.is_some();
     if !testable {
-        return div().into_any_element();
+        return Vec::new();
     }
 
     let running = src.testing.is_some();
-    let result: AnyElement = match (running, src.test.as_ref()) {
-        (true, _) => mono("running\u{2026}", theme::text_muted()).into_any_element(),
-        (false, Some(test)) => div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .items_end()
-            .child(mono(
-                format!(
-                    "{} item{} matched",
-                    test.count,
-                    if test.count == 1 { "" } else { "s" }
-                ),
-                if test.count == 0 {
-                    theme::warning()
-                } else {
-                    theme::success()
-                },
-            ))
-            .children(test.sample.iter().take(3).map(|title| {
-                div()
-                    .max_w(px(320.))
-                    .truncate()
-                    .text_size(theme::font(Family::Chrome, Role::Meta))
-                    .text_color(theme::text_faint())
-                    .child(SharedString::from(title.clone()))
-            }))
-            .into_any_element(),
-        (false, None) => mono("not run", theme::text_faint()).into_any_element(),
-    };
-
-    setting_row(
+    let mut rows = vec![setting_row(
         "Test",
-        "Runs the filter against the board, read-only, and reports what came back. It checks no \
-         syntax: where a provider has a query language, that provider's own server is what \
-         validates it.",
+        "Run the filter (read-only) and show what matches.",
         div()
             .flex()
             .items_center()
-            .gap_3()
-            .child(result)
-            .child(primary_button(
+            .gap_2()
+            .child(ghost_button(
                 "tasksrc-test",
                 Some(IconName::Play),
                 "Test",
                 click(view, |this, _, cx| this.test_task_source(cx)),
             ))
+            .child(ghost_button(
+                "tasksrc-import",
+                Some(IconName::ArrowDown),
+                "Import\u{2026}",
+                click(view, |this, _, cx| this.open_task_import(cx)),
+            ))
             .into_any_element(),
-    )
+    )];
+    match (running, src.test.as_ref()) {
+        (true, _) => rows.push(status_line(StatusKind::Pending, "Running\u{2026}")),
+        (false, Some(test)) => {
+            let mut text = format!(
+                "{} item{} matched.",
+                test.count,
+                if test.count == 1 { "" } else { "s" }
+            );
+            for title in test.sample.iter().take(3) {
+                text.push('\n');
+                text.push_str(title);
+            }
+            rows.push(status_line(
+                if test.count == 0 {
+                    StatusKind::Warning
+                } else {
+                    StatusKind::Ok
+                },
+                &text,
+            ));
+        }
+        (false, None) => {}
+    }
+    rows
 }
 
 /// One half of the kind/priority map: the entries already made, plus a picker over the candidate
@@ -701,10 +710,11 @@ fn word_map(app: &AppState, view: &Entity<AppState>, priority: bool) -> AnyEleme
                 .child(mono(word.clone(), theme::text_muted()))
                 .child(mono("\u{2192}", theme::text_faint()))
                 .child(mono(mapped.clone(), theme::text()))
-                .child(ghost_button(
+                .child(icon_button(
                     ElementId::Name(format!("tasksrc-unmap-{priority}-{word}").into()),
-                    Some(IconName::Close),
-                    "",
+                    IconName::Close,
+                    "Unmap",
+                    false,
                     click(view, move |this, _, cx| {
                         this.map_task_word(removing.clone(), None, priority, cx)
                     }),
@@ -778,34 +788,38 @@ fn direction_row(app: &AppState, view: &Entity<AppState>, caps: ProviderCaps) ->
 
     setting_row(
         "Direction",
-        "Pull is the default and stays the default. A binding that silently started writing to \
-         somebody's shared board is the failure this default exists to prevent.",
-        if writable {
-            div()
-                .flex()
-                .gap_1p5()
-                .child(toggle_pill(
-                    "tasksrc-dir-pull",
+        "Pull only reads from the tracker. Two-way also writes to it.",
+        choice_group(
+            "tasksrc-dir",
+            &[
+                (
                     "Pull only",
-                    theme::accent(),
-                    !two_way,
-                    click(view, |this, _, cx| {
-                        this.set_task_direction(Direction::Pull, cx)
-                    }),
-                ))
-                .child(toggle_pill(
-                    "tasksrc-dir-two",
+                    writable.then_some("Only reads from the tracker."),
+                ),
+                (
                     "Two-way",
-                    theme::accent(),
-                    two_way,
-                    click(view, |this, _, cx| {
-                        this.set_task_direction(Direction::TwoWay, cx)
+                    Some(if writable {
+                        "Also writes to the tracker."
+                    } else {
+                        "This provider accepts no write."
                     }),
-                ))
-                .into_any_element()
-        } else {
-            greyed("Pull only \u{2014} this provider accepts no write")
-        },
+                ),
+            ],
+            usize::from(two_way),
+            writable,
+            {
+                let view = view.clone();
+                move |ix, _, cx| {
+                    let direction = if ix == 0 {
+                        Direction::Pull
+                    } else {
+                        Direction::TwoWay
+                    };
+                    view.update(cx, |this, cx| this.set_task_direction(direction, cx));
+                }
+            },
+        )
+        .into_any_element(),
     )
 }
 
@@ -816,30 +830,25 @@ fn authority_row(app: &AppState, view: &Entity<AppState>, caps: ProviderCaps) ->
     let kubiq_wins = draft.authority == Authority::KubiqWins;
     let row = setting_row(
         "When both sides changed",
-        "A switch, not a merge, and consulted only when both sides changed the same field. The \
-         loser's value is kept in a comment.",
-        div()
-            .flex()
-            .gap_1p5()
-            .child(toggle_pill(
-                "tasksrc-auth-remote",
-                "The remote wins",
-                theme::accent(),
-                !kubiq_wins,
-                click(view, |this, _, cx| {
-                    this.set_task_authority(Authority::RemoteWins, cx)
-                }),
-            ))
-            .child(toggle_pill(
-                "tasksrc-auth-kubiq",
-                "Kubiq wins",
-                theme::accent(),
-                kubiq_wins,
-                click(view, |this, _, cx| {
-                    this.set_task_authority(Authority::KubiqWins, cx)
-                }),
-            ))
-            .into_any_element(),
+        "When both sides changed a field, this side wins. The other value goes into a comment.",
+        choice_group(
+            "tasksrc-auth",
+            &[("The remote wins", None), ("Kubiq wins", None)],
+            usize::from(kubiq_wins),
+            true,
+            {
+                let view = view.clone();
+                move |ix, _, cx| {
+                    let authority = if ix == 0 {
+                        Authority::RemoteWins
+                    } else {
+                        Authority::KubiqWins
+                    };
+                    view.update(cx, |this, cx| this.set_task_authority(authority, cx));
+                }
+            },
+        )
+        .into_any_element(),
     );
 
     let caveats: Vec<AnyElement> = CAVEATS
@@ -943,8 +952,7 @@ fn provider_row(app: &AppState, view: &Entity<AppState>) -> AnyElement {
 
     setting_row(
         "Provider",
-        "What answers for this board. Which providers are offered is what this build ships with \
-         \u{2014} a second edition adds its own and this page needs no change to draw it.",
+        "The tracker to sync with.",
         picker(
             "tasksrc-provider",
             labels,
@@ -988,7 +996,7 @@ fn connection_row(app: &AppState, view: &Entity<AppState>) -> AnyElement {
         .and_then(|draft| offered.iter().position(|one| one.id == draft.connection));
 
     let control = if offered.is_empty() {
-        greyed("No connection")
+        note("No connection")
     } else {
         picker(
             "tasksrc-connection",
@@ -1003,8 +1011,7 @@ fn connection_row(app: &AppState, view: &Entity<AppState>) -> AnyElement {
 
     let row = setting_row(
         "Connection",
-        "Which identity this project calls the tracker as. The binding stores the reference and \
-         never the token \u{2014} the credential stays in the connector family's own store.",
+        "The identity this project uses to call the tracker. The binding keeps a reference, never the token.",
         control,
     );
 
@@ -1014,20 +1021,11 @@ fn connection_row(app: &AppState, view: &Entity<AppState>) -> AnyElement {
         src.provider().and_then(|info| info.connector),
         offered.is_empty(),
     ) {
-        (None, _) => Some(
-            "This build holds no connector family that can authenticate this provider, so there \
-             is nothing to offer. The provider is listed, and a binding to it cannot be completed \
-             until one exists.",
-        ),
-        (Some(_), true) => Some(
-            "No connection for this provider yet. Settings \u{203a} Connections is where one is \
-             made; it will appear here as soon as it is.",
-        ),
-        (Some(_), false) if !src.connection_held(held) => Some(
-            "This binding names a connection this build does not hold \u{2014} one made on \
-             another machine, or one since removed. Pick one above; nothing will sync until you \
-             do.",
-        ),
+        (None, _) => Some("This build cannot sign in to this provider."),
+        (Some(_), true) => Some("No connection for this provider."),
+        (Some(_), false) if !src.connection_held(held) => {
+            Some("Connection not found. Pick one to sync again.")
+        }
         _ => None,
     };
 
@@ -1040,49 +1038,80 @@ fn connection_row(app: &AppState, view: &Entity<AppState>) -> AnyElement {
 fn actions_row(app: &AppState, view: &Entity<AppState>) -> AnyElement {
     let src = &app.tasksrc;
     let can_save = src.dirty() && src.complete();
-    div()
+    let reason = if src.complete() {
+        "No changes."
+    } else {
+        "Fill every required field."
+    };
+    let unbind: Option<AnyElement> = src.saved.is_some().then(|| {
+        if app.workbench.settings.row_confirm.as_deref() == Some("tasksrc-unbind") {
+            inline_confirm(
+                "tasksrc-unbind",
+                "Unbind this source?",
+                "Unbind",
+                "Keep",
+                true,
+                click(view, |this, _, cx| {
+                    this.keep_row(cx);
+                    this.unbind_task_source(cx)
+                }),
+                click(view, |this, _, cx| this.keep_row(cx)),
+            )
+        } else {
+            ghost_button(
+                "tasksrc-unbind",
+                Some(IconName::Close),
+                "Unbind",
+                click(view, |this, _, cx| {
+                    this.ask_row_delete("tasksrc-unbind".to_string(), cx)
+                }),
+            )
+            .text_color(theme::danger())
+            .into_any_element()
+        }
+    });
+    let buttons = div()
         .w(relative(1.))
         .flex()
         .items_center()
         .gap_2()
-        .pt_4()
-        .children(src.error.as_ref().map(|error| {
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .text_size(theme::font(Family::Chrome, Role::Meta))
-                .text_color(theme::danger())
-                .child(SharedString::from(error.clone()))
-        }))
+        .children(unbind)
         .child(div().flex_1().min_w(px(0.)))
+        .children((!can_save).then(|| {
+            div()
+                .flex_none()
+                .text_size(theme::font(Family::Chrome, Role::Meta))
+                .text_color(theme::text_faint())
+                .child(SharedString::from(reason))
+        }))
         .child(ghost_button(
-            "tasksrc-import",
-            Some(IconName::ArrowDown),
-            "Import\u{2026}",
-            click(view, |this, _, cx| this.open_task_import(cx)),
+            "tasksrc-cancel",
+            None,
+            "Cancel",
+            click(view, |this, _, cx| this.cancel_task_source(cx)),
         ))
-        .child(ghost_button(
-            "tasksrc-unbind",
-            Some(IconName::Close),
-            "Unbind",
-            click(view, |this, _, cx| this.unbind_task_source(cx)),
-        ))
-        .child(if can_save {
-            primary_button(
-                "tasksrc-save",
-                Some(IconName::Check),
-                "Save binding",
-                click(view, |this, _, cx| this.save_task_source(cx)),
-            )
-            .into_any_element()
-        } else {
-            greyed(if src.dirty() {
-                "Fill every required field to save"
-            } else {
-                "Saved"
-            })
-        })
-        .into_any_element()
+        .child(primary_button_if(
+            "tasksrc-save",
+            Some(IconName::Check),
+            "Save binding",
+            can_save,
+            reason,
+            click(view, |this, _, cx| this.save_task_source(cx)),
+        ));
+    match src.error.as_ref() {
+        Some(error) => div()
+            .w(relative(1.))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(status_line(
+                StatusKind::Error,
+                &crate::ui::kit::plain_error(error),
+            ))
+            .child(buttons)
+            .into_any_element(),
+        None => buttons.into_any_element(),
+    }
 }
 
 // ── The import dialog ───────────────────────────────────────────────
@@ -1154,6 +1183,7 @@ pub fn import_dialog(
         .flex_col()
         .gap_1()
         .child(crate::ui::kit::modal_note(
+            // settings-lint: allow
             "Everything the binding's filter offers right now. Nothing below becomes a task until \
              it is ticked \u{2014} the filter governs what is offered, not what is created.",
         ))
@@ -1207,6 +1237,7 @@ pub fn import_dialog(
         .into_any_element();
 
     crate::ui::kit::modal(
+        // settings-lint: allow
         "tasksrc-import",
         theme::accent(),
         "Import from the board",
@@ -1250,13 +1281,13 @@ pub fn pull_only(app: &AppState, task: TaskId) -> bool {
         .is_some_and(|link| link.binding == binding.id && link.state != LinkState::Unlinked)
 }
 
-/// The line the task panel puts over a task it may not write to, in [`greyed`]'s own shape — the
+/// The line the task panel puts over a task it may not write to, in the muted [`note`] shape — the
 /// idiom `direction_row` already uses for "this is settled elsewhere and not yours to change".
 ///
 /// One notice for the whole panel rather than a mark on each locked field: the reason is the same
 /// for all of them, and said once it is read once.
 pub fn pull_only_notice(app: &AppState, task: TaskId) -> Option<AnyElement> {
-    pull_only(app, task).then(|| greyed(PULL_ONLY_NOTE))
+    pull_only(app, task).then(|| note(PULL_ONLY_NOTE))
 }
 
 // ── The card badge ──────────────────────────────────────────────────
@@ -1408,7 +1439,13 @@ fn picker(
     if let Some(ix) = selected {
         control = control.selected(ix);
     }
-    control.into_any_element()
+    // A field picker fills the width it is given. In a setting row it sits at the right in a
+    // fixed column, like every other row's control, instead of wrapping under the label.
+    div()
+        .w(px(theme::SETTINGS_CONTROL_WIDTH))
+        .flex_none()
+        .child(control)
+        .into_any_element()
 }
 
 /// A row of the lane map: the remote's own word, a dot in the colour it maps to, and the picker.
@@ -1443,30 +1480,6 @@ fn map_row(name: String, dot: Option<gpui::Rgba>, control: AnyElement) -> AnyEle
         .into_any_element()
 }
 
-fn sub_heading(title: &str, note: &str) -> AnyElement {
-    div()
-        .w(relative(1.))
-        .pt_4()
-        .pb_1()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .text_size(theme::font(Family::Chrome, Role::Body))
-                .text_color(theme::text_strong())
-                .child(SharedString::from(title.to_string())),
-        )
-        .child(
-            div()
-                .max_w(px(560.))
-                .text_size(theme::font(Family::Chrome, Role::Meta))
-                .text_color(theme::text_muted())
-                .child(SharedString::from(note.to_string())),
-        )
-        .into_any_element()
-}
-
 fn note(text: &str) -> AnyElement {
     div()
         .w(relative(1.))
@@ -1475,20 +1488,6 @@ fn note(text: &str) -> AnyElement {
         .text_size(theme::font(Family::Chrome, Role::Meta))
         .text_color(theme::text_faint())
         .child(SharedString::from(text.to_string()))
-        .into_any_element()
-}
-
-/// A control that is drawn and does nothing, with the reason in its place.
-///
-/// The section never *removes* a control a provider cannot drive: two providers' pages are the
-/// same shape, and the difference between them is a legible sentence rather than a missing row.
-fn greyed(reason: &str) -> AnyElement {
-    div()
-        .px_2()
-        .py_1()
-        .border_1()
-        .border_color(theme::border())
-        .child(mono(reason.to_string(), theme::text_faint()))
         .into_any_element()
 }
 

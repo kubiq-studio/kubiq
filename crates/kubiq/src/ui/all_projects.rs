@@ -103,7 +103,13 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 .children(projects.iter().map(|entry| {
                     let selected = cursor == Some(entry.record.id);
                     let confirming = confirm == Some(entry.record.id);
-                    row(entry, here.contains(&entry.record.id), selected, confirming, cx)
+                    row(
+                        entry,
+                        here.contains(&entry.record.id),
+                        selected,
+                        confirming,
+                        cx,
+                    )
                 }))
                 .children((projects.is_empty()).then(|| {
                     div()

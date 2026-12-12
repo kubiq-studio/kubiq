@@ -167,7 +167,7 @@ pub fn overlay(window: &mut Window, cx: &mut Context<AppState>) -> Option<AnyEle
         .child(body)
         .into_any_element();
     let actions = copy_text.map(|text| {
-        kit::icon_button_tip(
+        kit::icon_button_if(
             "cells-zoom-copy",
             IconName::Copy,
             "Copy all",

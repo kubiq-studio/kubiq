@@ -404,23 +404,19 @@ fn toolbar(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> impl 
         .child(icon_button(
             "board-popup-toggle",
             IconName::Maximize,
+            "Open in a popup",
             board.popup,
             cx.listener(|this, _, _, cx| this.toggle_board_popup(cx)),
         ))
         // Files every `Done`/`Abandoned` task away at once (`T-190`); the host decides which
         // tasks qualify and the panel stops drawing them the moment its answer arrives.
-        .child(
-            icon_button(
-                "board-archive-done",
-                IconName::Inbox,
-                false,
-                cx.listener(|this, _, _, cx| this.archive_done_tasks(cx)),
-            )
-            .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("Archive done and abandoned tasks")
-                    .build(window, cx)
-            }),
-        )
+        .child(icon_button(
+            "board-archive-done",
+            IconName::Inbox,
+            "Archive done and abandoned tasks",
+            false,
+            cx.listener(|this, _, _, cx| this.archive_done_tasks(cx)),
+        ))
         // Straight to the form, the way Teams' own `+ Add agent` goes — the `+` menu's second row
         // offers conversations to attach to a surface, and this board draws no agent to attach one
         // to. The aim is `NewAgentSurface::Chat` (`T-109`): what it starts opens as a chat tab in
@@ -969,7 +965,7 @@ fn task_card(
                 .children(mission_chip(app, work, task, cx))
                 // Not ready, ahead of the labels: what a person reads first is what nobody can
                 // start on yet.
-                .children((!waiting.is_empty()).then(|| waits_on_chip(id, &waiting, &work)))
+                .children((!waiting.is_empty()).then(|| waits_on_chip(id, &waiting, work)))
                 // The mission marks: waits for Confirm, a person's task, a worker that died.
                 .children(mission_marks(app, task, cx))
                 // What the task is called elsewhere, what kind of work it is and what it is

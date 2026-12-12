@@ -210,6 +210,7 @@ pub(super) fn refresh(
 }
 
 /// Every hit, in row order: a prose section's in its order, a cell's command before its runs.
+#[allow(clippy::type_complexity)]
 fn search(
     tab: Option<&Tab>,
     parsed: &Parsed,
@@ -426,21 +427,21 @@ pub(super) fn find_bar(key: &Key, cx: &mut Context<AppState>) -> Option<AnyEleme
                 options.whole_word,
                 act(key, toggle_word),
             ))
-            .child(kit::icon_button_tip(
+            .child(kit::icon_button_if(
                 "rb-find-prev",
                 IconName::ChevronUp,
                 "Previous match",
                 true,
                 act(key, |k, _w, cx| find_step(k, false, cx)),
             ))
-            .child(kit::icon_button_tip(
+            .child(kit::icon_button_if(
                 "rb-find-next",
                 IconName::ChevronDown,
                 "Next match",
                 true,
                 act(key, |k, _w, cx| find_step(k, true, cx)),
             ))
-            .child(kit::icon_button_tip(
+            .child(kit::icon_button_if(
                 "rb-find-close",
                 Icon::new(IconName::Close).with_size(Size::XSmall),
                 "Close",

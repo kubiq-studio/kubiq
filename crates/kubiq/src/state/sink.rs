@@ -31,6 +31,7 @@ use crate::state::editor::{FileLanguage, ViewLayout, ViewerKind};
 use crate::state::file_picker::{
     Commit, PickKind, PickerCount, PickerNode, PickerOwner, PickerRequest, PickerView,
 };
+use crate::state::settings::{Notice, Status};
 
 /// One page of the sink. The first four are one document each, drawn by the viewer its name
 /// implies; the rest are drawn rather than parsed — the style reference, the file picker raised
@@ -252,7 +253,7 @@ pub const MENU_ITEMS: [&str; 4] = ["Claude Code", "Codex", "Gemini CLI", "openco
 // ── Application settings ────────────────────────────────────────────
 
 /// The left nav of the application settings page, in the order the mock draws it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum SettingsNav {
     Appearance,
     Harnesses,
@@ -398,6 +399,70 @@ pub struct SettingsDemo {
     pub env: Vec<String>,
     /// Which of the page's pickers `MenuId::SinkSettings` is holding open.
     pub menu: Option<SettingsMenu>,
+    /// Each section's banner, by section (`ui::kit::banner`).
+    pub notices: HashMap<SettingsNav, Notice>,
+    /// The Idle timeout row's last commit (`ui::kit::setting_row_status`).
+    pub idle_status: Option<Notice>,
+    /// The Sessions section's open page: an Edit drill-in or the Add form. `None` shows the list.
+    pub worktree_page: Option<WorktreePage>,
+    /// Whether the open page holds changes (`ui::kit::detail_footer`, `draft_footer`).
+    pub worktree_dirty: bool,
+    /// Whether the open page asks "Discard unsaved changes?" (`ui::kit::discard_confirm`).
+    pub worktree_confirm: bool,
+}
+
+/// Which page of the Sessions section is open over its record list.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WorktreePage {
+    /// The drill-in of one worktree row: a detail page with its pinned footer.
+    Edit(usize),
+    /// The Add form: a draft form with its pinned footer.
+    Add,
+}
+
+/// The worktrees the sink's Sessions section lists (`ui::kit::record_list`): a name, a path, a
+/// state chip and a status line, where one is.
+pub type WorktreeFixture = (
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<(Status, &'static str)>,
+);
+
+pub const WORKTREE_FIXTURES: [WorktreeFixture; 3] = [
+    ("main", "~/dev/agent-manager", "clean", None),
+    (
+        "feature/settings-kit-with-a-very-long-branch-name",
+        "~/dev/agent-manager/.worktrees/feature-settings-kit-with-a-very-long-branch-name",
+        "dirty",
+        Some((Status::Pending, "Syncing with the remote…")),
+    ),
+    (
+        "fix/escape",
+        "~/dev/agent-manager/.worktrees/fix-escape",
+        "error",
+        Some((
+            Status::Error,
+            "Worktree prune failed: the folder is locked by another process.",
+        )),
+    ),
+];
+
+/// What the style reference's settings-kit specimens hold between frames.
+pub struct KitDemo {
+    /// The selected row of the 25-row nav specimen.
+    pub nav: usize,
+    /// Whether each of the two dismissible banner specimens is still up.
+    pub banners: [bool; 2],
+}
+
+impl Default for KitDemo {
+    fn default() -> Self {
+        Self {
+            nav: 24,
+            banners: [true, true],
+        }
+    }
 }
 
 impl Default for SettingsDemo {
@@ -422,6 +487,24 @@ impl Default for SettingsDemo {
             mode: 0,
             env: vec!["NODE_ENV=development".into()],
             menu: None,
+            notices: HashMap::from([
+                (
+                    SettingsNav::Harnesses,
+                    Notice::new(
+                        Status::Warning,
+                        "Secrets live in the OS keychain. Kubiq stores only a reference in \
+                         settings.json, so this file is safe to sync.",
+                    ),
+                ),
+                (
+                    SettingsNav::Privacy,
+                    Notice::error("Crash report upload failed: the endpoint refused the request."),
+                ),
+            ]),
+            idle_status: None,
+            worktree_page: None,
+            worktree_dirty: false,
+            worktree_confirm: false,
         }
     }
 }
@@ -458,8 +541,15 @@ impl SettingsDemo {
         self.context_warn = (self.context_warn as i32 + delta).clamp(50, 100) as u8;
     }
 
+    /// The Idle timeout row commits on each step and reports it: "Saved", or an error at a bound.
     pub fn nudge_idle(&mut self, delta: i32) {
-        self.idle = (self.idle as i32 + delta).clamp(5, 120) as u8;
+        let wanted = self.idle as i32 + delta;
+        self.idle = wanted.clamp(5, 120) as u8;
+        self.idle_status = Some(if (5..=120).contains(&wanted) {
+            Notice::new(Status::Ok, "Saved")
+        } else {
+            Notice::error("Idle timeout not saved: it must be between 5 and 120 minutes.")
+        });
     }
 
     pub fn add_env(&mut self, pair: String) {
@@ -515,8 +605,6 @@ pub const PROJECT_NAME: &str = "agent-manager";
 pub const PROJECT_PATH: &str = "~/dev/agent-manager";
 pub const PROJECT_BRANCH: &str = "main";
 pub const PROJECT_MARK: &str = "am";
-pub const PROJECT_ABOUT: &str = "Tauri + React desktop app that multiplexes coding agents. Rust backend in src-tauri, panels in src/panels.";
-pub const PROJECT_ABOUT_LIMIT: usize = 280;
 pub const PROJECT_COLOUR: usize = 0;
 
 /// The colour half of a project form: which swatch is picked, the free colour that took over from
@@ -1316,6 +1404,10 @@ pub struct SinkState {
     pub facets: [bool; FACETS.len()],
     /// The choice row: exactly one of [`CHOICES`].
     pub choice: usize,
+    /// The `choice_group` specimens' selections: two options, three, five.
+    pub groups: [usize; 3],
+    /// Whether the "enabled" button specimens are switched on.
+    pub gated: bool,
     /// What the stepper holds, and what the meter and the ring report — one value driving three
     /// controls, so a nudge is visible in all of them at once.
     pub level: u8,
@@ -1334,6 +1426,8 @@ pub struct SinkState {
     pub settings: SettingsDemo,
     /// Project settings: the dialog's nav and the colour swatch.
     pub project: ProjectDemo,
+    /// The style reference's settings-kit specimens.
+    pub kit: KitDemo,
     /// The messages page: which conversation is on the left, and what the tape on the right is
     /// showing.
     pub messages: MessagesDemo,
@@ -1361,6 +1455,8 @@ impl Default for SinkState {
             modal: None,
             facets: [true, true, false, true],
             choice: 1,
+            groups: [0, 1, 2],
+            gated: false,
             level: 60,
             disclosed: true,
             picked: 0,
@@ -1369,6 +1465,7 @@ impl Default for SinkState {
             picker: PickerDemo::default(),
             settings: SettingsDemo::default(),
             project: ProjectDemo::default(),
+            kit: KitDemo::default(),
             messages: MessagesDemo::default(),
             a2ui: A2uiDemo::default(),
             script: ScriptDemo::default(),

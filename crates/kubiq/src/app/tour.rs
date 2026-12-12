@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use super::*;
+use crate::ext::SlotId;
 use crate::state::about::AboutTab;
 use crate::state::new_agent::NewAgentOpen;
 use crate::state::settings::SettingsSection;
@@ -114,7 +115,7 @@ pub(super) fn start(view: WeakEntity<AppState>, window: &mut Window, cx: &mut Ap
                     break;
                 }
             }
-            if view.update(cx, |s, cx| prepare(s, cx)).is_err() {
+            if view.update(cx, prepare).is_err() {
                 return;
             }
             let steps = steps();
@@ -157,7 +158,7 @@ pub(super) fn start(view: WeakEntity<AppState>, window: &mut Window, cx: &mut Ap
                 }
                 tracing::info!("tour: {}/{total} {name}", n + 1);
             }
-            let _ = view.update_in(cx, |s, window, cx| reset(s, window, cx));
+            let _ = view.update_in(cx, reset);
             tracing::info!("tour: {total} screens in {}", dir.display());
             if std::env::var_os("KUBIQ_TOUR_QUIT").is_some() {
                 let _ = cx.update(|_, cx| cx.quit());
@@ -236,6 +237,192 @@ fn slug(id: &str) -> String {
         .collect()
 }
 
+/// Run `f` after a short wait, for a step whose state needs a frame or a host answer first:
+/// `fill_project_form` overwrites the project fields on the next frame, and the host sends a
+/// project's sources and connections after the dialog opens. `SETTLE` covers the wait.
+fn later(
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+    f: impl FnOnce(&mut AppState, &mut Window, &mut Context<AppState>) + 'static,
+) {
+    cx.spawn_in(window, async move |this, cx| {
+        cx.background_executor()
+            .timer(Duration::from_millis(500))
+            .await;
+        let _ = this.update_in(cx, |s, window, cx| {
+            f(s, window, cx);
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// Open the app settings on a section.
+fn app_section(s: &mut AppState, id: SlotId, cx: &mut Context<AppState>) {
+    s.toggle_settings(cx);
+    s.set_settings_nav(SettingsSection(id), cx);
+}
+
+/// Open the project settings on a section.
+fn project_section(s: &mut AppState, id: SlotId, cx: &mut Context<AppState>) {
+    s.open_edit_project(cx);
+    s.set_sink_project_nav(ProjectNav(id), cx);
+}
+
+/// The steps that open a drill-in, a tab or a prompt, not just a section's first scroll. A step
+/// whose record is not in the config root opens the list and draws no page.
+fn drill_ins() -> Vec<Step> {
+    use crate::ext::ids;
+    use crate::state::settings::{ConnectorTab, HarnessTab, ToolEditScope};
+    vec![
+        step("settings-tools-edit", |s, window, cx| {
+            app_section(s, ids::TOOLS, cx);
+            later(window, cx, |s, window, cx| {
+                let scope = ToolEditScope::System;
+                if let Some(tool) = s.tool_list(&scope, cx).first().map(|t| t.id) {
+                    s.begin_edit_tool(scope, tool, window, cx);
+                }
+            });
+        }),
+        step("project-tools-edit", |s, window, cx| {
+            project_section(s, ids::PROJECT_TOOLS, cx);
+            later(window, cx, |s, window, cx| {
+                let Some(project) = s.project(cx) else { return };
+                let scope = ToolEditScope::Project(project);
+                if let Some(tool) = s.tool_list(&scope, cx).first().map(|t| t.id) {
+                    s.begin_edit_tool(scope, tool, window, cx);
+                }
+            });
+        }),
+        step("settings-agent-definitions-edit", |s, window, cx| {
+            app_section(s, ids::AGENT_DEFINITIONS, cx);
+            later(window, cx, |s, window, cx| {
+                let first = s.workbench.settings.definitions.first().cloned();
+                s.open_definition_form(first, None, window, cx);
+            });
+        }),
+        step("settings-mcp-servers-edit", |s, window, cx| {
+            app_section(s, ids::MCP_SERVERS, cx);
+            later(window, cx, |s, window, cx| {
+                let first = s.workbench.settings.catalog.global.mcps.first().cloned();
+                s.open_mcp_form(None, first, window, cx);
+            });
+        }),
+        step("settings-skills-add", |s, _, cx| {
+            app_section(s, ids::SKILLS, cx);
+            s.open_skill_browse(None, cx);
+        }),
+        step("settings-policies-edit", |s, _, cx| {
+            app_section(s, ids::POLICIES, cx);
+            let first = s.workbench.policy.policies.first().map(|p| p.name.clone());
+            if let Some(name) = first {
+                s.open_policy_editor(name, cx);
+            }
+        }),
+        step("settings-policies-import", |s, window, cx| {
+            app_section(s, ids::POLICIES, cx);
+            s.open_policy_import(window, cx);
+        }),
+        step("settings-connectors-certificates", |s, _, cx| {
+            app_section(s, ids::CONNECTORS, cx);
+            s.set_connector_tab(ConnectorTab::Certificates, cx);
+        }),
+        // The list of registrations. The page for a new one is `settings-connectors-apps-new`.
+        step("settings-connectors-apps", |s, _, cx| {
+            app_section(s, ids::CONNECTORS, cx);
+            s.set_connector_tab(ConnectorTab::AppRegistrations, cx);
+        }),
+        step("settings-connectors-apps-new", |s, window, cx| {
+            app_section(s, ids::CONNECTORS, cx);
+            s.set_connector_tab(ConnectorTab::AppRegistrations, cx);
+            s.open_app_registration(None, window, cx);
+        }),
+        step("settings-harnesses-registry", |s, _, cx| {
+            app_section(s, ids::HARNESSES, cx);
+            s.set_harness_tab(HarnessTab::Registry, cx);
+        }),
+        // After "Check registry": the rows the host classified. Empty where the host has no network.
+        step("settings-harnesses-registry-checked", |s, _, cx| {
+            app_section(s, ids::HARNESSES, cx);
+            s.set_harness_tab(HarnessTab::Registry, cx);
+            s.check_acp_registry(cx);
+        }),
+        step("settings-harnesses-identities", |s, _, cx| {
+            app_section(s, ids::HARNESSES, cx);
+            s.set_harness_tab(HarnessTab::Identities, cx);
+        }),
+        step("settings-assist-provider", |s, window, cx| {
+            app_section(s, ids::ASSIST, cx);
+            let first = s
+                .workbench
+                .settings
+                .ai_providers
+                .first()
+                .map(|p| p.provider.id);
+            s.open_ai_provider(first, window, cx);
+        }),
+        step("settings-remote-ssh-edit", |s, window, cx| {
+            app_section(s, ids::REMOTE, cx);
+            let first = s.workbench.settings.host.ssh_profiles.first().map(|p| p.id);
+            s.open_ssh_form(first, window, cx);
+        }),
+        step("settings-nav-bottom", |s, _, cx| {
+            if let Some(spec) = crate::ext::settings::app_sections().last() {
+                app_section(s, spec.id, cx);
+            }
+        }),
+        step("settings-delete-confirm", |s, _, cx| {
+            app_section(s, ids::ISOLATION, cx);
+            let first = s.workbench.settings.host.extra_grants.first();
+            if let Some(path) = first.map(|grant| grant.path.clone()) {
+                s.ask_row_delete(format!("app-settings-grant-drop:{path}"), cx);
+            }
+        }),
+        step("project-general-dirty", |s, window, cx| {
+            project_section(s, ids::PROJECT_GENERAL, cx);
+            later(window, cx, |s, window, cx| {
+                s.rename_input.update(cx, |input, cx| {
+                    input.set_value("Renamed project", window, cx)
+                });
+                s.leave_project_settings(ProjectLeave::Close, window, cx);
+            });
+        }),
+        step("project-kb-edit", |s, window, cx| {
+            project_section(s, ids::PROJECT_KB, cx);
+            later(window, cx, |s, window, cx| {
+                let first = s
+                    .kb(cx)
+                    .and_then(|kb| kb.sources.first())
+                    .map(|view| view.status.source.id);
+                if let Some(source) = first {
+                    s.open_kb_source_edit(source, window, cx);
+                }
+            });
+        }),
+        step("project-db-edit", |s, window, cx| {
+            project_section(s, ids::PROJECT_DB, cx);
+            later(window, cx, |s, window, cx| {
+                let first = s
+                    .db(cx)
+                    .and_then(|db| db.connections.first())
+                    .map(|conn| conn.id);
+                s.open_db_conn_form(first, window, cx);
+            });
+        }),
+        step("project-task-sync-bound", |s, _, cx| {
+            project_section(s, ids::PROJECT_TASK_SYNC, cx);
+            if let Some(project) = s.project(cx) {
+                s.ask_task_source(project, cx);
+            }
+        }),
+        step("project-create-tools", |s, _, cx| {
+            let path = std::env::temp_dir().to_string_lossy().into_owned();
+            s.open_create_project(path, cx);
+            s.set_sink_project_nav(ProjectNav(ids::PROJECT_TOOLS), cx);
+        }),
+    ]
+}
+
 /// The tour, in order.
 fn steps() -> Vec<Step> {
     let mut steps = vec![
@@ -283,6 +470,8 @@ fn steps() -> Vec<Step> {
             s.set_sink_project_nav(ProjectNav(id), cx);
         }));
     }
+
+    steps.extend(drill_ins());
 
     steps.extend([
         step("about", |s, _, cx| s.open_about(cx)),

@@ -53,10 +53,9 @@ use crate::state::nav::{
 use crate::state::navigator::NavigatorState;
 use crate::state::notifications::{BLINK, FLASH, MutePick, NotificationsState};
 use crate::state::settings::{
-    self as ui_settings, AccountDialog, AiProviderForm, AiTest, AppForm, AssistInfo, CertPrompt,
-    CliShortcut, ConnectApp, ConnectState, ConnectStep, ConnectorDialog, LoginState, LoginStep,
-    MAX_LOGIN_LINKS, MarkdownOpen, PendingSecret, SettingsSection, SshMethod, SshProfileForm,
-    TabClose, ToolEditScope, ToolEditor,
+    self as ui_settings, AiProviderForm, AiTest, AppForm, AssistInfo, CertPrompt, CliShortcut,
+    ConnectApp, ConnectState, ConnectStep, LoginState, LoginStep, MAX_LOGIN_LINKS, MarkdownOpen,
+    PendingSecret, SettingsSection, SshMethod, SshProfileForm, TabClose, ToolEditScope, ToolEditor,
 };
 use crate::state::sink::{
     ColourField, DroneField, ProjectNav, SettingsMenu, SettingsNav, SinkDoc, SinkModal,
@@ -74,9 +73,9 @@ use crate::state::{
     ActiveSearch, AttachmentPreview, ChatHost, ChatId, ChatTab, EditorPaneState, ExplorerAction,
     ExplorerKey, ExplorerPressed, ExplorerState, ExplorerView, FileBody, FileDialog, FileLanguage,
     Follow, KbDocKey, KbPressed, KbState, LogState, MenuId, NewAgentMenu, NewAgentStage,
-    NewAgentSurface, OpenFile, PanelKind, ProjectSettings, ProjectSettingsMode, RailMode, Region,
-    SearchState, TeamsCreateMenu, TeamsCreateStage, Toggle, UrlTarget, WindowRegistry,
-    WorkbenchState, kb_parent_path, prefs,
+    NewAgentSurface, OpenFile, PanelKind, ProjectLeave, ProjectSettings, ProjectSettingsMode,
+    RailMode, Region, SearchState, TeamsCreateMenu, TeamsCreateStage, Toggle, UrlTarget,
+    WindowRegistry, WorkbenchState, kb_parent_path, prefs,
 };
 use crate::theme::{self, Mode, ThemeId};
 use crate::ui;
@@ -1176,9 +1175,8 @@ pub struct AppState {
     /// The project settings dialog's name field. Also what a picker row used to become while
     /// renaming; that editor now lives in the dialog.
     pub rename_input: Entity<InputState>,
-    /// The project settings dialog's description and custom-colour hex. Separate from the sink's
+    /// The project settings dialog's custom-colour hex. Separate from the sink's
     /// fixtures, because the dialog can be up over the sink's own project page.
-    pub project_form_about: Entity<TextareaState>,
     pub project_form_hex: Entity<InputState>,
     /// The project settings dialog's search-excludes field: one pattern typed at a time, added on
     /// Enter. Folders picked with "Add folder…" never touch it — they go straight to the record.
@@ -1206,12 +1204,8 @@ pub struct AppState {
     pub kb_name_input: Entity<InputState>,
     pub kb_url_input: Entity<InputState>,
     /// One filter field per configured KB source, kept in step with the sources by
-    /// `AppState::ensure_kb_inputs` — a source with no field yet has nothing typed for the
-    /// settings row to show.
+    /// `AppState::ensure_kb_inputs`. The source's edit page saves it with its footer's Save.
     pub kb_filter_inputs: HashMap<KbSourceId, Entity<InputState>>,
-    /// The subscription that commits each of `kb_filter_inputs` on Enter or blur, held beside the
-    /// field it answers for so the two go and come back together.
-    kb_filter_subs: HashMap<KbSourceId, Subscription>,
     /// The database explorer's filter field. Window-owned for the reason `kb_name_input` is; what
     /// is typed lands in `DbTreeState::filter` as it changes (`AppState::retype_db_filter`). The
     /// tabs' and the connection form's widgets need a `Window` to build and are queued on their
@@ -1221,8 +1215,7 @@ pub struct AppState {
     /// provider list, the draft binding, the facets, the Test's answer and the per-task link
     /// rows. See `crate::state::tasksrc`.
     pub tasksrc: crate::state::tasksrc::TaskSrcState,
-    /// The commit-on-blur subscriptions for the task-sync section's text fields, on
-    /// `kb_filter_subs`' terms and for its reason.
+    /// The commit-on-blur subscriptions for the task-sync section's text fields.
     tasksrc_subs: crate::app::tasksrc::TaskSrcSubs,
     /// One buffer per kitchen-sink fixture, by the document's key. The sink's documents are the
     /// window's own rather than a project's files — nothing reads them from disk and nothing writes
@@ -1421,7 +1414,6 @@ pub struct AppState {
     pub sink_harness_prompt: Entity<TextareaState>,
     pub sink_harness_env: Entity<InputState>,
     pub sink_project_name: Entity<InputState>,
-    pub sink_project_about: Entity<TextareaState>,
     pub sink_project_hex: Entity<InputState>,
     /// The file picker's rows. It is what a keyboard cursor moved past the last drawn row is
     /// brought back into view with.

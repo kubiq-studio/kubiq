@@ -545,17 +545,25 @@ impl AppState {
         let Some(project) = self.editing_project() else {
             return;
         };
-        let is_override = WindowRegistry::read(cx)
+        let held = WindowRegistry::read(cx)
             .project(project)
-            .is_some_and(|s| s.record.mission_term.is_some());
-        if !is_override {
+            .and_then(|s| s.record.mission_term.clone());
+        let Some(held) = held else {
             return;
-        }
+        };
         let change = match term.trim() {
             "" => kubiq_proto::projects::MissionTermChange::Inherit,
             trimmed => kubiq_proto::projects::MissionTermChange::Set(trimmed.to_string()),
         };
+        let unchanged =
+            matches!(&change, kubiq_proto::projects::MissionTermChange::Set(word) if *word == held);
         self.set_project_mission_term(project, change, cx);
+        if unchanged {
+            return;
+        }
+        // "Saved" under the Mission term row: a field notice, so a board refusal in the Tasks
+        // banner is never overwritten.
+        self.field_saved(crate::state::settings::FIELD_PROJECT_MISSION_TERM, cx);
     }
 
     /// Where this project's folder lives: on a drone, or here.
@@ -851,7 +859,12 @@ impl AppState {
         let Some(project) = self.editing_project() else {
             return;
         };
-        let pattern = self.project_hidden_input.read(cx).value().trim().to_string();
+        let pattern = self
+            .project_hidden_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
         if pattern.is_empty() {
             return;
         }
@@ -1194,6 +1207,7 @@ impl AppState {
         self.adding_modes = None;
         self.workbench.open_menu = None;
         self.workbench.settings.open = false;
+        self.workbench.settings.row_confirm = None;
         self.workbench.project_settings = Some(ProjectSettings {
             mode: ProjectSettingsMode::Create { path },
             colour: ColourField {
@@ -1211,6 +1225,8 @@ impl AppState {
             storage_pending: None,
             storage_dir: None,
             storage_error: None,
+            snapshot: None,
+            confirm_discard: None,
         });
         self.fill_project_form = true;
         cx.notify();
@@ -1238,6 +1254,7 @@ impl AppState {
         };
         self.workbench.open_menu = None;
         self.workbench.settings.open = false;
+        self.workbench.settings.row_confirm = None;
         self.workbench.project_settings = Some(ProjectSettings {
             mode: ProjectSettingsMode::Edit { project },
             colour: ColourField {
@@ -1254,6 +1271,8 @@ impl AppState {
             storage_pending: None,
             storage_dir: None,
             storage_error: None,
+            snapshot: None,
+            confirm_discard: None,
         });
         // The KB nav's sources and the explorer's are the same configuration, so whichever asks
         // first is the one that lands: a dialog opened before the mode was ever visited must not
@@ -1271,25 +1290,176 @@ impl AppState {
 
     pub fn close_project_settings(&mut self, cx: &mut Context<Self>) {
         self.workbench.project_settings = None;
+        // An in-place question belongs to the page it was asked on: it goes with the dialog.
+        self.workbench.settings.row_confirm = None;
+        // The knowledge base section's pages are drill-ins of the dialog: they go with it.
+        if self.workbench.kb_source.take().is_some() {
+            self.close_host_browse();
+        }
+        if self.workbench.kb_edit.is_some() {
+            self.close_kb_edit(cx);
+        }
         cx.notify();
     }
 
-    /// Create the project, or write the name and colour back. An empty name is ignored rather than
-    /// applied: a project with no name is not something the picker can draw.
+    /// The values the dialog's drafts hold right now, in a fixed order: General's name, initials
+    /// and colour, then Remote's folder and drone. Every other setting applies on change, so it is
+    /// never part of a draft.
+    fn project_draft(&self, cx: &Context<Self>) -> Option<Vec<String>> {
+        let settings = self.workbench.project_settings.as_ref()?;
+        Some(vec![
+            self.rename_input.read(cx).value().to_string(),
+            self.project_initials_input.read(cx).value().to_string(),
+            format!("{:?}", (settings.colour.swatch, settings.colour.custom)),
+            self.project_remote_root_input.read(cx).value().to_string(),
+            format!("{:?}", settings.drone),
+        ])
+    }
+
+    /// Whether a draft holds changes the dialog has not saved.
+    fn project_draft_dirty(&self, cx: &Context<Self>) -> bool {
+        let draft = self.project_draft(cx);
+        self.workbench
+            .project_settings
+            .as_ref()
+            .is_some_and(|settings| settings.snapshot.is_some() && settings.snapshot != draft)
+    }
+
+    /// The leave guard: Escape, close, a click outside and a nav row all come through here. A
+    /// drill-in page on screen answers first (its own Back, `AppState::settings_detail_may_go`),
+    /// then the dialog's drafts: a changed one asks "Discard unsaved changes?" in the page's
+    /// footer, and Discard then does what `leave` asked for. With the question already up, the
+    /// same gesture is "keep editing".
+    pub fn leave_project_settings(
+        &mut self,
+        leave: ProjectLeave,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_detail_may_go(window, cx, move |this, _, cx| {
+            this.leave_project_page(leave, cx)
+        });
+    }
+
+    /// The rest of `leave_project_settings`, once no drill-in page holds changes.
+    fn leave_project_page(&mut self, leave: ProjectLeave, cx: &mut Context<Self>) {
+        let dirty = self.project_draft_dirty(cx);
+        let Some(settings) = self.workbench.project_settings.as_mut() else {
+            return;
+        };
+        if settings.confirm_discard.is_some() {
+            settings.confirm_discard = None;
+            cx.notify();
+            return;
+        }
+        if dirty {
+            settings.confirm_discard = Some(leave);
+            cx.notify();
+            return;
+        }
+        match leave {
+            ProjectLeave::Close => self.close_project_settings(cx),
+            ProjectLeave::Nav(nav) => self.set_sink_project_nav(nav, cx),
+        }
+    }
+
+    /// Answer the discard question with Discard: put every draft back and do what the gesture
+    /// that raised the question asked for.
+    pub fn discard_project_drafts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(leave) = self
+            .workbench
+            .project_settings
+            .as_mut()
+            .and_then(|settings| settings.confirm_discard.take())
+        else {
+            return;
+        };
+        match leave {
+            ProjectLeave::Close => self.close_project_settings(cx),
+            ProjectLeave::Nav(nav) => {
+                self.revert_project_drafts(window, cx);
+                self.set_sink_project_nav(nav, cx);
+            }
+        }
+    }
+
+    /// Answer the discard question with "keep editing".
+    pub fn keep_editing_project(&mut self, cx: &mut Context<Self>) {
+        if let Some(settings) = self.workbench.project_settings.as_mut() {
+            settings.confirm_discard = None;
+        }
+        cx.notify();
+    }
+
+    /// A draft footer's Cancel. Creating, it closes the dialog: there is nothing to go back to.
+    /// Editing, it puts the drafts back to what the record says and keeps the dialog open.
+    pub fn cancel_project_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.workbench.project_settings.as_ref().map(|s| &s.mode) {
+            Some(ProjectSettingsMode::Create { .. }) => self.close_project_settings(cx),
+            Some(ProjectSettingsMode::Edit { .. }) => self.revert_project_drafts(window, cx),
+            None => {}
+        }
+    }
+
+    /// Put General's and Remote's drafts back to what they were seeded from.
+    fn revert_project_drafts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let fresh = self.next_colour(cx);
+        let seed = match self.workbench.project_settings.as_ref().map(|s| &s.mode) {
+            Some(ProjectSettingsMode::Create { .. }) => Some((fresh, None, DroneField::default())),
+            // On `open_edit_project`'s rule: a temporary project's grey is not a colour, so it
+            // seeds a fresh one and no custom colour.
+            Some(ProjectSettingsMode::Edit { project }) => {
+                WindowRegistry::read(cx).project(*project).map(|snapshot| {
+                    let record = &snapshot.record;
+                    let (colour, custom) = if record.temporary {
+                        (fresh, None)
+                    } else {
+                        (record.colour, record.custom_colour)
+                    };
+                    (
+                        colour,
+                        custom,
+                        DroneField::from_origin(record.runs_on.as_ref()),
+                    )
+                })
+            }
+            None => None,
+        };
+        if let Some((swatch, custom, drone)) = seed
+            && let Some(settings) = self.workbench.project_settings.as_mut()
+        {
+            settings.colour = ColourField {
+                swatch,
+                custom,
+                ..ColourField::default()
+            };
+            settings.drone = drone;
+            settings.confirm_discard = None;
+        }
+        self.fill_project_form = true;
+        self.refill_project_form(false, window, cx);
+        cx.notify();
+    }
+
+    /// Create the project, or write General's draft — the name, the colour and the initials — back
+    /// to the record. An empty name is ignored rather than applied: a project with no name is not
+    /// something the picker can draw. Creating closes the dialog; editing keeps it open on the
+    /// saved values.
     pub fn commit_project_settings(&mut self, cx: &mut Context<Self>) {
-        let Some(settings) = self.workbench.project_settings.take() else {
+        let Some(settings) = self.workbench.project_settings.as_ref() else {
             return;
         };
         let name = self.rename_input.read(cx).value().trim().to_string();
         if name.is_empty() {
-            self.workbench.project_settings = Some(settings);
             return;
         }
         let colour = settings.colour.swatch;
         let custom = settings.colour.custom;
         let initials = self.project_initials_input.read(cx).value().to_string();
-        match settings.mode {
+        match settings.mode.clone() {
             ProjectSettingsMode::Create { path } => {
+                self.workbench.project_settings = None;
+                self.workbench.settings.row_confirm = None;
                 // The record does not exist until `AddProject` answers, so an override typed
                 // during creation has nowhere to be sent yet — the same reason `fill_project_form`
                 // never seeds this field for Create.
@@ -1305,11 +1475,53 @@ impl AppState {
                     project_id: project,
                     initials,
                 });
+                self.resnapshot_project_draft(cx);
             }
         }
     }
 
+    /// Remote's Save: send the drone draft, if it says anything the record does not.
+    pub fn save_project_remote(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.editing_project() else {
+            return;
+        };
+        // Save is off while the draft says nothing to send (`project_remote_blocker`). A click
+        // that still finds nothing to send claims no save.
+        if !self.save_project_drone(project, cx) {
+            return;
+        }
+        self.resnapshot_project_draft(cx);
+        self.field_saved(crate::state::settings::FIELD_PROJECT_REMOTE, cx);
+    }
+
+    /// Open the application settings on its Remote section: where the SSH profiles are made.
+    pub fn open_remote_settings(&mut self, cx: &mut Context<Self>) {
+        if !self.workbench.settings.open {
+            self.toggle_settings(cx);
+        }
+        self.set_settings_nav(
+            crate::state::settings::SettingsSection(crate::ext::ids::REMOTE),
+            cx,
+        );
+    }
+
+    /// The drafts were just saved: what they hold now is the clean state.
+    fn resnapshot_project_draft(&mut self, cx: &mut Context<Self>) {
+        let draft = self.project_draft(cx);
+        if let Some(settings) = self.workbench.project_settings.as_mut() {
+            settings.snapshot = draft;
+            settings.confirm_discard = None;
+        }
+        cx.notify();
+    }
+
     pub(super) fn fill_project_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.refill_project_form(true, window, cx);
+    }
+
+    /// Fill the dialog's fields from the record (or the folder, creating) when the flag asks for
+    /// it, and take the drafts' snapshot. `focus` puts the keyboard in the name field.
+    fn refill_project_form(&mut self, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !self.fill_project_form {
             return;
         }
@@ -1363,10 +1575,10 @@ impl AppState {
         let name_input = self.rename_input.clone();
         name_input.update(cx, |input, cx| {
             input.set_value(&name, window, cx);
-            input.focus(window, cx);
+            if focus {
+                input.focus(window, cx);
+            }
         });
-        let about = self.project_form_about.clone();
-        about.update(cx, |input, cx| input.set_value("", window, cx));
         let initials_input = self.project_initials_input.clone();
         initials_input.update(cx, |input, cx| input.set_value(&initials, window, cx));
         let mission_term_input = self.project_mission_term_input.clone();
@@ -1382,6 +1594,10 @@ impl AppState {
         let remote_root_input = self.project_remote_root_input.clone();
         remote_root_input.update(cx, |input, cx| input.set_value(&remote_root, window, cx));
         self.sync_project_form_hex(window, cx);
+        let snapshot = self.project_draft(cx);
+        if let Some(settings) = self.workbench.project_settings.as_mut() {
+            settings.snapshot = snapshot;
+        }
     }
 
     pub fn dismiss_project_error(&mut self, cx: &mut Context<Self>) {

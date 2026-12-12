@@ -1,10 +1,11 @@
-//! The policy manager: the Settings → Policies section, and the editor, import question, clone
-//! prompt and removal question it raises.
+//! The policy manager: the Settings → Policies section, and the editor, import and clone pages it
+//! drills into.
 //!
-//! The list is grouped by origin — the origin decides what may be done with a row, so the group
-//! says it once instead of every row saying it. The editor follows isol8's layer structure in the
-//! order isol8 documents it, with the rarely used sections (home, rewrite, rules, macOS, Windows)
-//! collapsed until asked for.
+//! The section is a list grouped by origin — the origin decides what may be done with a row, so
+//! the group says it once instead of every row saying it. A row's Edit, Clone and the bar's New
+//! policy and Import draw a page in place of the list. The editor follows isol8's layer structure
+//! in the order isol8 documents it, with the rarely used sections (home, rewrite, rules, macOS,
+//! Windows) collapsed until asked for.
 //!
 //! The editor draws from [`crate::state::policy::PolicyEditor`] and nothing else; a policy that is
 //! not local is shown as the TOML the host read, with Clone as the way to change it.
@@ -15,21 +16,23 @@ use gpui::{
     StatefulInteractiveElement as _, Styled, Window, div, px,
 };
 use gpui_component::IconName;
-use gpui_component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_component::input::{InputState, TextareaState};
 use kubiq_proto::policy::{PolicyInfo, PolicyOrigin};
 
 use crate::app::AppState;
-use crate::state::Layer;
 use crate::state::policy::{
-    ARCHES, FilterRows, MACOS_CAPABILITIES, OSES, PathRow, PolicyEditor, Section, Tick,
-    WINDOWS_CAPABILITIES,
+    ACCESS, ARCHES, FilterRows, MACOS_CAPABILITIES, MATCHING, OSES, PathRow, PolicyEditor, Section,
+    Tick, WINDOWS_CAPABILITIES,
 };
+use crate::state::settings::SettingsSection;
 use crate::theme;
 use crate::theme::{Family, Role};
-use crate::ui::handler;
 use crate::ui::kit::{
-    RowAction, badge, check_box, choice_pill, confirm_modal, elided, field, ghost_button, heading,
-    label_block, modal, modal_note, primary_button, prompt_modal, row_action, section_label,
+    ListHeader, MultiPicker, PickerStyle, RowAction, Status, Width, banner, check_box,
+    choice_group, choice_pill, delete_control, detail_footer, detail_page, form_group,
+    ghost_button, inline_confirm, label_block, list_row, primary_button, primary_button_if,
+    record_list, row_action, row_verb, section_bar, section_label, section_page, settings_search,
+    status_line, text_area, text_field, type_tag,
 };
 
 // ── Shared furniture ────────────────────────────────────────────────
@@ -46,72 +49,101 @@ fn id(text: String) -> ElementId {
     ElementId::Name(text.into())
 }
 
-/// The host's last refusal, dismissible. The catalog's banner shape.
-fn error_banner(error: &str, cx: &mut Context<AppState>) -> AnyElement {
-    div()
-        .px_3()
-        .py_2()
-        .flex()
-        .items_center()
-        .gap_2()
-        .bg(theme::warning_soft())
-        .border_l(px(theme::accent_edge()))
-        .border_color(theme::warning())
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .text_size(theme::font(Family::Chrome, Role::Label))
-                .text_color(theme::text())
-                .child(SharedString::from(error.to_string())),
-        )
-        .child(ghost_button(
-            "policy-error-dismiss",
-            None,
-            "Dismiss",
+/// The host's last refusal as the section's banner, dismissible. `None` when nothing was refused.
+fn notice_banner(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyElement> {
+    let notice = app
+        .workbench
+        .settings
+        .notice(SettingsSection(crate::ext::ids::POLICIES))?;
+    Some(banner(
+        "policy-error",
+        notice.kind,
+        &notice.text,
+        Some(Box::new(
             cx.listener(|this, _, _, cx| this.dismiss_policy_error(cx)),
-        ))
+        )),
+    ))
+}
+
+/// A label and its note over one control.
+fn labelled(label: &str, note: &str, control: AnyElement) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(label_block(label, note))
+        .child(control)
         .into_any_element()
 }
 
 /// One labelled single-line box.
-fn line_box(label: &str, note: &str, input: &gpui::Entity<InputState>) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(label_block(label, note))
-        .child(
-            field(theme::border(), false)
-                .h(px(30.))
-                .px_2()
-                .child(Input::new(input).appearance(false)),
-        )
-        .into_any_element()
+fn line_box(
+    key: &str,
+    label: &str,
+    note: &str,
+    input: &gpui::Entity<InputState>,
+    window: &Window,
+    cx: &gpui::App,
+) -> AnyElement {
+    labelled(
+        label,
+        note,
+        text_field(key.to_string(), input, Width::Fill, window, cx).into_any_element(),
+    )
 }
 
 /// One labelled multi-line box.
-fn area_box(label: &str, note: &str, input: &gpui::Entity<TextareaState>) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(label_block(label, note))
-        .child(area(input))
-        .into_any_element()
+fn area_box(
+    key: &str,
+    label: &str,
+    note: &str,
+    input: &gpui::Entity<TextareaState>,
+    window: &Window,
+    cx: &gpui::App,
+) -> AnyElement {
+    labelled(
+        label,
+        note,
+        text_area(key.to_string(), input, window, cx).into_any_element(),
+    )
 }
 
-fn area(input: &gpui::Entity<TextareaState>) -> AnyElement {
-    field(theme::border(), false)
-        .p_2()
-        .w_full()
-        .child(
-            Textarea::new(input)
-                .appearance(false)
-                .bordered(false)
-                .w_full()
-                .text_size(theme::font(Family::Chrome, Role::Body)),
-        )
+/// The footer of a page with no draft to save: Cancel (or Close) at the left of the primary.
+fn page_footer(
+    key: &str,
+    cancel: &str,
+    primary: &str,
+    ready: bool,
+    reason: &str,
+    on_cancel: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    on_primary: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(div().flex_1())
+        .children((!ready && !reason.is_empty()).then(|| {
+            div()
+                .flex_none()
+                .text_size(theme::font(Family::Chrome, Role::Meta))
+                .text_color(theme::text_faint())
+                .child(gpui::SharedString::from(reason.to_string()))
+        }))
+        .child(ghost_button(
+            id(format!("{key}-cancel")),
+            None,
+            cancel.to_string(),
+            on_cancel,
+        ))
+        .child(primary_button_if(
+            id(format!("{key}-primary")),
+            None,
+            primary.to_string(),
+            ready,
+            reason.to_string(),
+            on_primary,
+        ))
         .into_any_element()
 }
 
@@ -141,58 +173,76 @@ fn tick_pills(
         .into_any_element()
 }
 
-fn origin_label(origin: &PolicyOrigin) -> (&'static str, gpui::Rgba) {
+fn origin_label(origin: &PolicyOrigin) -> &'static str {
     match origin {
-        PolicyOrigin::Builtin => ("Built-in", theme::text_faint()),
-        PolicyOrigin::Local => ("Local", theme::accent()),
-        PolicyOrigin::Imported { .. } => ("Imported", theme::info()),
-        PolicyOrigin::User => ("isol8 user", theme::text_muted()),
+        PolicyOrigin::Builtin => "Built-in",
+        PolicyOrigin::Local => "Local",
+        PolicyOrigin::Imported { .. } => "Imported",
+        PolicyOrigin::User => "isol8 user",
     }
+}
+
+// ── The section ─────────────────────────────────────────────────────
+
+/// Settings → Policies: the list, or the page a gesture on it drilled into.
+pub fn section(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    let state = &app.workbench.policy;
+    if state.clone_as.is_some() {
+        return clone_page(app, window, cx);
+    }
+    if state.import.is_some() {
+        return import_page(app, window, cx);
+    }
+    if state.editor.is_some() {
+        return editor_page(app, window, cx);
+    }
+    list_page(app, window, cx)
 }
 
 /// Which origins a list group holds.
 type OriginTest = fn(&PolicyOrigin) -> bool;
 
-// ── The section ─────────────────────────────────────────────────────
-
-/// Settings → Policies.
-pub fn section(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+fn list_page(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
     let state = &app.workbench.policy;
-    let mut rows: Vec<AnyElement> = vec![heading(
+    let query = state
+        .list_filter
+        .as_ref()
+        .map(|input| input.read(cx).value().trim().to_lowercase())
+        .unwrap_or_default();
+    let filter = state
+        .list_filter
+        .as_ref()
+        .filter(|_| state.policies.len() > crate::ui::kit::RECORD_LIST_FILTER_ABOVE)
+        .map(|input| settings_search(input, window, cx));
+
+    // The secondary action (Import…) stands in the bar beside the primary one.
+    let bar = section_bar(
+        "policy",
         "Policies",
-        "The sandbox rules an isolated agent runs under. Defaults apply to every isolated run; \
-         the rest are picked per agent definition or per start.",
-    )];
-    if let Some(error) = state.error.as_deref()
-        && state.editor.is_none()
-        && state.import.is_none()
-    {
-        rows.push(error_banner(error, cx));
-    }
-    rows.push(
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_1()
-            .child(ghost_button(
-                "policy-new",
-                Some(IconName::Plus),
-                "New policy",
-                cx.listener(|this, _, window, cx| this.open_policy_editor_new(window, cx)),
-            ))
-            .child(ghost_button(
-                "policy-import",
-                Some(IconName::ArrowDown),
-                "Import\u{2026}",
-                cx.listener(|this, _, window, cx| this.open_policy_import(window, cx)),
-            ))
-            .into_any_element(),
+        Some(state.policies.len()),
+        None,
+        filter,
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(ghost_button(
+                    "policy-import",
+                    Some(IconName::ArrowDown),
+                    "Import\u{2026}",
+                    cx.listener(|this, _, window, cx| this.open_policy_import(window, cx)),
+                ))
+                .child(primary_button(
+                    "policy-new",
+                    Some(IconName::Plus),
+                    "Add policy",
+                    cx.listener(|this, _, window, cx| this.open_policy_editor_new(window, cx)),
+                ))
+                .into_any_element(),
+        ),
     );
 
-    if state.policies.is_empty() {
-        rows.push(meta("No policies yet.", theme::text_faint()));
-    }
     let groups: [(&str, OriginTest); 4] = [
         ("Local", |origin| matches!(origin, PolicyOrigin::Local)),
         ("Imported", |origin| {
@@ -201,11 +251,17 @@ pub fn section(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         ("isol8 user", |origin| matches!(origin, PolicyOrigin::User)),
         ("Built-in", |origin| matches!(origin, PolicyOrigin::Builtin)),
     ];
+    let mut rows: Vec<AnyElement> = Vec::new();
     for (label, wanted) in groups {
         let members: Vec<&PolicyInfo> = state
             .policies
             .iter()
             .filter(|policy| wanted(&policy.origin))
+            .filter(|policy| {
+                query.is_empty()
+                    || policy.name.to_lowercase().contains(&query)
+                    || policy.description.to_lowercase().contains(&query)
+            })
             .collect();
         if members.is_empty() {
             continue;
@@ -216,69 +272,45 @@ pub fn section(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
                 .child(section_label(&format!("{label} \u{b7} {}", members.len())))
                 .into_any_element(),
         );
-        rows.push(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .children(members.into_iter().map(|policy| policy_row(policy, cx)))
-                .into_any_element(),
-        );
+        rows.extend(members.into_iter().map(|policy| policy_row(policy, cx)));
     }
 
-    div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .w_full()
-        .children(rows)
-        .into_any_element()
+    let mut body = Vec::new();
+    body.extend(notice_banner(app, cx));
+    body.push(meta(
+        "The sandbox rules an isolated agent runs under. Defaults apply to every isolated run; \
+         the rest are picked per agent definition or per start.",
+        theme::text_muted(),
+    ));
+    body.push(record_list(
+        "policy-list",
+        ListHeader::untitled(state.policies.len(), None),
+        rows,
+        meta(
+            if state.policies.is_empty() {
+                "No policies yet."
+            } else {
+                "No policy matches the filter."
+            },
+            theme::text_faint(),
+        ),
+    ));
+    section_page("policy", bar, body)
 }
 
 fn policy_row(policy: &PolicyInfo, cx: &mut Context<AppState>) -> AnyElement {
     let name = policy.name.clone();
-    let (label, colour) = origin_label(&policy.origin);
     let editable = policy.origin.editable();
     let default = policy.default;
 
-    let mut actions = div().flex().flex_none().items_center().gap_1();
-    actions = actions.child({
-        let name = name.clone();
-        let action = row_action(
-            id(format!("policy-{name}-edit")),
-            RowAction::Edit,
-            cx.listener(move |this, _, _, cx| this.open_policy_editor(name.clone(), cx)),
-        );
-        match editable {
-            true => action,
-            false => action.tip("View"),
-        }
-    });
-    actions = actions.child({
-        let name = name.clone();
-        row_action(
-            id(format!("policy-{name}-clone")),
-            RowAction::Clone,
-            cx.listener(move |this, _, window, cx| {
-                this.open_policy_clone(name.clone(), window, cx)
-            }),
-        )
-    });
-    if policy.origin.deletable() {
-        let name = name.clone();
-        actions = actions.child(row_action(
-            id(format!("policy-{name}-delete")),
-            RowAction::Delete,
-            cx.listener(move |this, _, _, cx| this.ask_delete_policy(name.clone(), cx)),
-        ));
-    }
-
+    // The Default column: a fixed width, so the boxes line up down the list.
     let default_toggle = {
         let (name, toggled) = (name.clone(), name.clone());
         div()
             .id(id(format!("policy-{name}-default-row")))
             .flex()
             .flex_none()
+            .w(px(84.))
             .items_center()
             .gap_1p5()
             .cursor_pointer()
@@ -291,296 +323,322 @@ fn policy_row(policy: &PolicyInfo, cx: &mut Context<AppState>) -> AnyElement {
                 |_, _, _| {},
             ))
             .child(meta("Default", theme::text_muted()))
+            .into_any_element()
     };
 
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .py_1()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .gap_0p5()
-                .min_w(px(0.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .min_w(px(0.))
-                        .child(
-                            div()
-                                .text_size(theme::font(Family::Chrome, Role::Body))
-                                .text_color(theme::text())
-                                .child(SharedString::from(name.clone())),
-                        )
-                        .child(badge(label, colour)),
-                )
-                .when(!policy.description.is_empty(), |this| {
-                    this.child(elided(
-                        id(format!("policy-{name}-note")),
-                        policy.description.clone(),
-                        theme::text_muted(),
-                        theme::font(Family::Chrome, Role::Meta),
-                    ))
-                }),
-        )
-        .child(default_toggle)
-        .child(actions)
+    let edit = {
+        let name = name.clone();
+        let action = row_action(
+            id(format!("policy-{name}-edit")),
+            RowAction::Edit,
+            cx.listener(move |this, _, _, cx| this.open_policy_editor(name.clone(), cx)),
+        );
+        match editable {
+            true => action,
+            false => action.tip("View"),
+        }
         .into_any_element()
-}
-
-// ── The removal and clone questions ─────────────────────────────────
-
-/// "Delete this policy?" over the page.
-pub fn delete_confirm(
-    app: &AppState,
-    window: &mut Window,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
-    let Some(name) = app.workbench.policy.confirm_delete.clone() else {
-        return div().into_any_element();
     };
-    let view = cx.entity();
-    confirm_modal(
-        "policy-delete",
-        "Delete policy",
-        &format!("Delete \u{201c}{name}\u{201d}? Agent definitions that name it stop applying it."),
-        "Delete",
-        true,
-        handler(&view, |this, _, cx| this.confirm_delete_policy(cx)),
-        crate::ui::dismiss(&view, Layer::PolicyDelete, |this, _, cx| {
-            this.cancel_delete_policy(cx)
-        }),
-        window,
+    let clone = {
+        let name = name.clone();
+        row_verb(
+            id(format!("policy-{name}-clone")),
+            "Clone",
+            true,
+            "",
+            cx.listener(move |this, _, window, cx| {
+                this.open_policy_clone(name.clone(), window, cx)
+            }),
+        )
+    };
+
+    // The one quick verb (Clone), then Edit.
+    list_row(
+        id(format!("policy-row-{name}")),
+        &name,
+        &policy.description,
+        vec![default_toggle],
+        vec![clone, edit],
     )
 }
 
+// ── Clone ───────────────────────────────────────────────────────────
+
 /// "What should the copy be called?"
-pub fn clone_prompt(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+fn clone_page(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
     let Some(ask) = app.workbench.policy.clone_as.as_ref() else {
         return div().into_any_element();
     };
-    let view = cx.entity();
     let named = !ask.name.read(cx).value().trim().is_empty();
-    prompt_modal(
+    let body = vec![form_group(
+        "Clone",
+        vec![
+            meta(
+                format!(
+                    "A local copy of \u{201c}{}\u{201d} you can edit.",
+                    ask.source
+                ),
+                theme::text_muted(),
+            ),
+            line_box(
+                "policy-clone-name",
+                "Name",
+                "A name with a slash files it in a folder.",
+                &ask.name,
+                window,
+                cx,
+            ),
+        ],
+    )];
+    let footer = page_footer(
         "policy-clone",
-        "Clone policy",
-        Some(&format!(
-            "A local copy of \u{201c}{}\u{201d} you can edit. A name with a slash files it in a folder.",
-            ask.source
-        )),
-        "Name",
-        &ask.name,
+        "Cancel",
         "Clone",
         named,
-        handler(&view, |this, _, cx| this.run_policy_clone(cx)),
-        crate::ui::dismiss(&view, Layer::PolicyClone, |this, _, cx| {
-            this.close_policy_clone(cx)
-        }),
-        window,
-        cx,
+        "Name the copy first",
+        cx.listener(|this, _, _, cx| this.close_policy_clone(cx)),
+        cx.listener(|this, _, _, cx| this.run_policy_clone(cx)),
+    );
+    let view = cx.entity();
+    detail_page(
+        "policy-clone",
+        &["Policies", &format!("Clone {}", ask.source)],
+        move |_, _, cx| view.update(cx, |this, cx| this.close_policy_clone(cx)),
+        notice_banner(app, cx),
+        body,
+        footer,
     )
 }
 
 // ── Import ──────────────────────────────────────────────────────────
 
-/// The import question: a repository, an optional ref, and what came of it.
-pub fn import_modal(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
-    let state = &app.workbench.policy;
-    let Some(import) = state.import.as_ref() else {
+/// The import page: a repository, an optional ref, and what came of it.
+fn import_page(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    let Some(import) = app.workbench.policy.import.as_ref() else {
         return div().into_any_element();
     };
-    let view = cx.entity();
     let ready = !import.busy && !import.url.read(cx).value().trim().is_empty();
 
-    let mut body = div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .pt_3()
-        .child(modal_note(
+    let mut rows = vec![
+        meta(
             "Copies every policy layer in a git repository into Kubiq, read-only, under \
              imported/. Importing it again replaces them.",
-        ))
-        .child(line_box("Repository", "A git clone URL.", &import.url))
-        .child(line_box(
+            theme::text_muted(),
+        ),
+        line_box(
+            "policy-import-url",
+            "Repository",
+            "A git clone URL.",
+            &import.url,
+            window,
+            cx,
+        ),
+        line_box(
+            "policy-import-ref",
             "Branch or tag",
-            "Optional \u{2014} the remote\u{2019}s default when empty.",
+            "Optional. Empty uses the default branch.",
             &import.git_ref,
-        ));
+            window,
+            cx,
+        ),
+    ];
     if import.busy {
-        body = body.child(meta("Importing\u{2026}", theme::text_faint()));
-    }
-    if let Some(error) = state.error.as_deref() {
-        body = body.child(meta(error.to_string(), theme::danger()));
+        rows.push(status_line(Status::Pending, "Importing\u{2026}"));
     }
     if let Some(names) = import.result.as_ref() {
-        body = body.child(meta(
-            match names.len() {
+        rows.push(status_line(
+            Status::Ok,
+            &match names.len() {
                 0 => "No policies found in that repository.".to_string(),
                 n => format!("Imported {n} policies: {}", names.join(", ")),
             },
-            theme::success(),
         ));
     }
-
-    let footer = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(ghost_button(
-            "policy-import-close",
-            None,
-            if import.result.is_some() {
-                "Done"
-            } else {
-                "Cancel"
-            },
-            cx.listener(|this, _, _, cx| this.close_policy_import(cx)),
-        ))
-        .child(
-            primary_button(
-                "policy-import-run",
-                None,
-                "Import",
-                cx.listener(|this, _, _, cx| this.run_policy_import(cx)),
-            )
-            .when(!ready, |button| button.opacity(0.5)),
-        )
-        .into_any_element();
-
-    modal(
-        "policy-import-modal",
-        theme::accent(),
-        "Import policies",
-        body.into_any_element(),
+    let footer = page_footer(
+        "policy-import",
+        if import.result.is_some() {
+            "Done"
+        } else {
+            "Cancel"
+        },
+        "Import",
+        ready,
+        if import.busy {
+            "Importing."
+        } else {
+            "Enter the repository."
+        },
+        cx.listener(|this, _, _, cx| this.close_policy_import(cx)),
+        cx.listener(|this, _, _, cx| this.run_policy_import(cx)),
+    );
+    let view = cx.entity();
+    detail_page(
+        "policy-import",
+        &["Policies", "Import"],
+        move |_, _, cx| view.update(cx, |this, cx| this.close_policy_import(cx)),
+        notice_banner(app, cx),
+        vec![form_group("Import", rows)],
         footer,
-        crate::ui::dismiss(&view, Layer::PolicyImport, |this, _, cx| {
-            this.close_policy_import(cx)
-        }),
-        window,
     )
 }
 
 // ── The editor ──────────────────────────────────────────────────────
 
-/// The editor modal: a form for a local policy, the TOML for any other.
-pub fn editor_modal(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
-    let state = &app.workbench.policy;
-    let Some(editor) = state.editor.as_ref() else {
+/// The editor page: a form for a local policy, the TOML for any other.
+fn editor_page(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    let Some(editor) = app.workbench.policy.editor.as_ref() else {
         return div().into_any_element();
     };
+    let name = editor.name_text(cx);
+    let crumb = if name.is_empty() {
+        "New policy".to_string()
+    } else {
+        name.clone()
+    };
+    let detail = &app.workbench.settings.detail;
     let view = cx.entity();
-    let dismiss = crate::ui::dismiss(&view, Layer::PolicyEditor, |this, _, cx| {
-        this.close_policy_editor(cx)
-    });
+    let on_back = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+        view.update(cx, |this, cx| {
+            let values = this
+                .workbench
+                .policy
+                .editor
+                .as_ref()
+                .map(|editor| editor.values(cx))
+                .unwrap_or_default();
+            if this.detail_may_leave(values, cx) {
+                this.close_policy_editor(cx);
+            }
+        })
+    };
+
+    let mut banners = div().flex().flex_col().gap_2();
+    if detail.confirm_back {
+        banners = banners.child(inline_confirm(
+            "policy-discard",
+            "Discard unsaved changes?",
+            "Discard",
+            "Keep editing",
+            false,
+            cx.listener(|this, _, _, cx| this.close_policy_editor(cx)),
+            cx.listener(|this, _, _, cx| this.detail_keep(cx)),
+        ));
+    }
+    banners = banners.children(notice_banner(app, cx));
+    let banner = (detail.confirm_back
+        || app
+            .workbench
+            .settings
+            .notice(SettingsSection(crate::ext::ids::POLICIES))
+            .is_some())
+    .then(|| banners.into_any_element());
 
     if editor.readonly() {
-        return readonly_modal(editor, cx, dismiss, window);
+        return readonly_page(editor, &crumb, on_back, banner, cx);
     }
 
-    let mut body = div().flex().flex_col().gap_3().pt_3();
-    if let Some(error) = state.error.as_deref() {
-        body = body.child(meta(error.to_string(), theme::danger()));
-    }
-    body = body
-        .child(line_box(
-            "Name",
-            "Its path in the policy folder; a slash files it in a subfolder.",
-            &editor.name,
-        ))
-        .child(line_box(
-            "Description",
-            "What it is for, shown beside it in the lists.",
-            &editor.description,
-        ))
-        .child(requires_block(app, editor, cx))
-        .child(filter_block(
-            "policy-filter",
-            None,
+    let body = vec![
+        form_group(
+            "Policy",
+            vec![
+                line_box(
+                    "policy-name",
+                    "Name",
+                    "Its path in the policy folder. A slash files it in a subfolder.",
+                    &editor.name,
+                    window,
+                    cx,
+                ),
+                line_box(
+                    "policy-description",
+                    "Description",
+                    "What it is for, shown beside it in the lists.",
+                    &editor.description,
+                    window,
+                    cx,
+                ),
+                requires_block(app, editor, cx),
+            ],
+        ),
+        form_group(
             "Filter",
-            &editor.filter,
-            cx,
-        ))
-        .child(paths_block(
-            "policy-paths",
-            None,
-            "Paths",
-            "Filesystem grants. A path is absolute, ~-prefixed or contains #HOME.",
-            &editor.paths,
-            cx,
-        ))
-        .child(env_block(editor, cx))
-        .child(advanced(editor, cx));
-
-    let ready = editor.ready(cx);
-    let footer = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(ghost_button(
-            "policy-editor-cancel",
-            None,
-            "Cancel",
-            cx.listener(|this, _, _, cx| this.close_policy_editor(cx)),
-        ))
-        .child(
-            primary_button(
-                "policy-editor-save",
+            vec![filter_block(
+                "policy-filter",
                 None,
-                if editor.saving {
-                    "Saving\u{2026}"
-                } else {
-                    "Save"
-                },
-                cx.listener(|this, _, _, cx| this.save_policy_editor(cx)),
-            )
-            .when(!ready, |button| button.opacity(0.5)),
-        )
-        .into_any_element();
+                &editor.filter,
+                window,
+                cx,
+            )],
+        ),
+        form_group(
+            "Access",
+            vec![
+                paths_block(
+                    "policy-paths",
+                    None,
+                    "Paths",
+                    "Filesystem grants. A path is absolute, ~-prefixed or contains #HOME.",
+                    &editor.paths,
+                    window,
+                    cx,
+                ),
+                env_block(editor, window, cx),
+            ],
+        ),
+        form_group("More", vec![advanced(editor, window, cx)]),
+    ];
 
-    modal(
-        "policy-editor",
-        theme::accent(),
-        if editor.replaces.is_some() {
-            "Edit policy"
-        } else {
-            "New policy"
-        },
-        body.into_any_element(),
+    let delete = (editor.replaces.is_some() && editor.origin.deletable()).then(|| {
+        delete_control(
+            "policy",
+            "this policy",
+            detail.confirm_delete,
+            cx.listener(|this, _, _, cx| this.detail_ask_delete(cx)),
+            cx.listener(|this, _, _, cx| this.delete_policy_editor(cx)),
+            cx.listener(|this, _, _, cx| this.detail_keep(cx)),
+        )
+    });
+    let footer = detail_footer(
+        "policy",
+        editor.ready(cx),
+        "Name the policy first, and wait for a save in progress to finish.",
+        delete,
+        cx.listener(|this, _, _, cx| this.close_policy_editor(cx)),
+        cx.listener(|this, _, _, cx| this.save_policy_editor(cx)),
+    );
+    detail_page(
+        "policy",
+        &["Policies", &crumb],
+        on_back,
+        banner,
+        body,
         footer,
-        dismiss,
-        window,
     )
 }
 
 /// A policy that is not the user's own: its facts, the TOML, and Clone.
-fn readonly_modal(
+fn readonly_page(
     editor: &PolicyEditor,
+    crumb: &str,
+    on_back: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    banner: Option<AnyElement>,
     cx: &mut Context<AppState>,
-    dismiss: impl Fn(&mut Window, &mut gpui::App) + 'static,
-    window: &Window,
 ) -> AnyElement {
     let name = editor.name_text(cx);
     let description = editor.description.read(cx).value().to_string();
-    let (label, colour) = origin_label(&editor.origin);
+    let label = origin_label(&editor.origin);
     let source = match &editor.origin {
         PolicyOrigin::Imported { source } => Some(source.clone()),
         _ => None,
     };
 
-    let body = div()
+    let facts = div()
         .flex()
         .flex_col()
-        .gap_3()
-        .pt_3()
-        .child(modal_note(
+        .gap_2()
+        .child(meta(
             "Read-only. Clone it to make a local copy you can change.",
+            theme::text_muted(),
         ))
         .child(
             div()
@@ -593,7 +651,7 @@ fn readonly_modal(
                         .text_color(theme::text())
                         .child(SharedString::from(name.clone())),
                 )
-                .child(badge(label, colour)),
+                .child(type_tag(label)),
         )
         .when(!description.is_empty(), |this| {
             this.child(meta(description.clone(), theme::text_muted()))
@@ -601,56 +659,41 @@ fn readonly_modal(
         .when_some(source, |this, source| {
             this.child(meta(format!("From {source}"), theme::text_faint()))
         })
+        .into_any_element();
+    let toml = div()
+        .id("policy-toml")
+        .p_2()
+        .bg(theme::surface())
         .child(
             div()
-                .id("policy-toml")
-                .p_2()
-                .max_h(px(360.))
-                .overflow_y_scroll()
-                .bg(theme::surface())
-                .child(
-                    div()
-                        .font_family(theme::MONO_FONT)
-                        .text_size(theme::font(Family::Chrome, Role::Meta))
-                        .text_color(theme::text_muted())
-                        .whitespace_normal()
-                        .child(SharedString::from(editor.toml.clone())),
-                ),
+                .font_family(theme::MONO_FONT)
+                .text_size(theme::font(Family::Chrome, Role::Meta))
+                .text_color(theme::text_muted())
+                .whitespace_normal()
+                .child(SharedString::from(editor.toml.clone())),
         )
         .into_any_element();
 
-    let footer = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(ghost_button(
-            "policy-editor-close",
-            None,
-            "Close",
-            cx.listener(|this, _, _, cx| this.close_policy_editor(cx)),
-        ))
-        .child(primary_button(
-            "policy-editor-clone",
-            None,
-            "Clone",
-            cx.listener(move |this, _, window, cx| {
-                this.open_policy_clone(name.clone(), window, cx)
-            }),
-        ))
-        .into_any_element();
-
-    modal(
-        "policy-editor",
-        theme::accent(),
-        "Policy",
-        body,
+    let footer = page_footer(
+        "policy-view",
+        "Close",
+        "Clone",
+        true,
+        "",
+        cx.listener(|this, _, _, cx| this.close_policy_editor(cx)),
+        cx.listener(move |this, _, window, cx| this.open_policy_clone(name.clone(), window, cx)),
+    );
+    detail_page(
+        "policy",
+        &["Policies", crumb],
+        on_back,
+        banner,
+        vec![form_group("Policy", vec![facts, toml])],
         footer,
-        dismiss,
-        window,
     )
 }
 
-/// `requires`: the policies this one builds on, ticked from the known names.
+/// `requires`: the policies this one builds on, picked from the known names.
 fn requires_block(app: &AppState, editor: &PolicyEditor, cx: &mut Context<AppState>) -> AnyElement {
     let own = editor.name_text(cx);
     let names: Vec<String> = app
@@ -661,34 +704,53 @@ fn requires_block(app: &AppState, editor: &PolicyEditor, cx: &mut Context<AppSta
         .map(|policy| policy.name.clone())
         .filter(|name| *name != own)
         .collect();
-    let options: Vec<&str> = names.iter().map(String::as_str).collect();
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(label_block("Requires", "Policies applied before this one."))
-        .child(
-            div()
-                .id("policy-requires-scroll")
-                .max_h(px(120.))
-                .overflow_y_scroll()
-                .child(tick_pills(
-                    "policy-requires",
-                    &options,
-                    &editor.requires,
-                    Tick::Requires,
-                    cx,
-                )),
-        )
-        .into_any_element()
+    let selected: Vec<usize> = names
+        .iter()
+        .enumerate()
+        .filter(|(_, name)| editor.requires.contains(name))
+        .map(|(ix, _)| ix)
+        .collect();
+    let view = cx.entity();
+    let picker = MultiPicker::new("policy-requires", "None")
+        .style(PickerStyle::Field)
+        .items(names.iter())
+        .selected(selected)
+        .open(editor.requires_open)
+        .on_toggle(crate::ui::handler(&view, |this, _, cx| {
+            this.toggle_policy_requires_menu(cx)
+        }))
+        .on_dismiss(crate::ui::handler(&view, |this, _, cx| {
+            if this
+                .workbench
+                .policy
+                .editor
+                .as_ref()
+                .is_some_and(|editor| editor.requires_open)
+            {
+                this.toggle_policy_requires_menu(cx);
+            }
+        }))
+        .on_pick(crate::ui::indexed(&view, move |this, index, _, cx| {
+            if let Some(name) = names.get(index) {
+                this.policy_tick(Tick::Requires, name.clone(), cx);
+            }
+        }));
+    labelled(
+        "Requires",
+        "Policies applied before this one.",
+        div()
+            .max_w(px(crate::ui::kit::TEXT_FIELD_MAX))
+            .child(picker)
+            .into_any_element(),
+    )
 }
 
 /// An `os`/`arch`/`executables` gate, for the layer (`rule: None`) or one conditional rule.
 fn filter_block(
     prefix: &str,
     rule: Option<usize>,
-    title: &str,
     filter: &FilterRows,
+    window: &Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     div()
@@ -696,8 +758,8 @@ fn filter_block(
         .flex_col()
         .gap_2()
         .child(label_block(
-            title,
-            "Applies only where all of these hold. Nothing ticked is no constraint.",
+            "Applies when",
+            "Only where all of these hold. Nothing ticked is no constraint.",
         ))
         .child(tick_pills(
             &format!("{prefix}-os"),
@@ -714,74 +776,105 @@ fn filter_block(
             cx,
         ))
         .child(area_box(
+            &format!("{prefix}-executables"),
             "Executables",
-            "One command name per line; makes the policy selectable by the command it wraps.",
+            "One command name per line. This makes the policy selectable by the command it wraps.",
             &filter.executables,
+            window,
+            cx,
         ))
         .into_any_element()
 }
 
-/// Grant rows: path, access, match, remove — and Add.
+/// Grant rows: the path and its remove verb, then the access and match choices — and Add.
 fn paths_block(
     prefix: &str,
     rule: Option<usize>,
     title: &str,
     note: &str,
     paths: &[PathRow],
+    window: &Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
+    let view = cx.entity();
     let rows = paths.iter().enumerate().map(|(index, row)| {
+        let access = choice_group(
+            id(format!("{prefix}-{index}-access")),
+            &[
+                ("ro", Some("Read only")),
+                ("rw", Some("Read and write")),
+                ("none", Some("No access")),
+                ("metadata", Some("File metadata only")),
+            ],
+            ACCESS.iter().position(|it| *it == row.access).unwrap_or(0),
+            true,
+            {
+                let view = view.clone();
+                move |choice, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.policy_set_path_choice(rule, index, false, choice, cx)
+                    })
+                }
+            },
+        );
+        let matching = choice_group(
+            id(format!("{prefix}-{index}-match")),
+            &[
+                ("subpath", Some("The path and everything under it")),
+                ("literal", Some("Exactly this path")),
+                ("prefix", Some("Any path that starts with this")),
+                ("regex", Some("Paths matching this expression")),
+            ],
+            MATCHING
+                .iter()
+                .position(|it| *it == row.matching)
+                .unwrap_or(0),
+            true,
+            {
+                let view = view.clone();
+                move |choice, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.policy_set_path_choice(rule, index, true, choice, cx)
+                    })
+                }
+            },
+        );
         div()
             .flex()
-            .items_center()
+            .flex_col()
             .gap_1()
+            .pb_2()
             .child(
-                field(theme::border(), false)
-                    .h(px(30.))
-                    .flex_1()
-                    .min_w(px(0.))
-                    .px_2()
-                    .child(Input::new(&row.path).appearance(false)),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(text_field(
+                        id(format!("{prefix}-{index}-path")),
+                        &row.path,
+                        Width::Grow,
+                        window,
+                        cx,
+                    ))
+                    .child(
+                        row_action(
+                            id(format!("{prefix}-{index}-remove")),
+                            RowAction::Delete,
+                            cx.listener(move |this, _, _, cx| {
+                                this.policy_remove_path(rule, index, cx)
+                            }),
+                        )
+                        .tip("Remove"),
+                    ),
             )
             .child(
-                ghost_button(
-                    id(format!("{prefix}-{index}-access")),
-                    None,
-                    row.access.clone(),
-                    cx.listener(move |this, _, _, cx| {
-                        this.policy_cycle_path(rule, index, false, cx)
-                    }),
-                )
-                .w(px(76.))
-                .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new("Access: ro, rw, none or metadata")
-                        .build(window, cx)
-                }),
-            )
-            .child(
-                ghost_button(
-                    id(format!("{prefix}-{index}-match")),
-                    None,
-                    row.matching.clone(),
-                    cx.listener(move |this, _, _, cx| {
-                        this.policy_cycle_path(rule, index, true, cx)
-                    }),
-                )
-                .w(px(76.))
-                .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new(
-                        "Match: subpath, literal, prefix or regex",
-                    )
-                    .build(window, cx)
-                }),
-            )
-            .child(
-                row_action(
-                    id(format!("{prefix}-{index}-remove")),
-                    RowAction::Delete,
-                    cx.listener(move |this, _, _, cx| this.policy_remove_path(rule, index, cx)),
-                )
-                .tip("Remove"),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_3()
+                    .child(access)
+                    .child(matching),
             )
             .into_any_element()
     });
@@ -801,27 +894,26 @@ fn paths_block(
 }
 
 /// Environment defaults: name and value rows.
-fn env_block(editor: &PolicyEditor, cx: &mut Context<AppState>) -> AnyElement {
+fn env_block(editor: &PolicyEditor, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
     let rows = editor.env.iter().enumerate().map(|(index, row)| {
         div()
             .flex()
             .items_center()
             .gap_1()
-            .child(
-                field(theme::border(), false)
-                    .h(px(30.))
-                    .w(px(160.))
-                    .px_2()
-                    .child(Input::new(&row.key).appearance(false)),
-            )
-            .child(
-                field(theme::border(), false)
-                    .h(px(30.))
-                    .flex_1()
-                    .min_w(px(0.))
-                    .px_2()
-                    .child(Input::new(&row.value).appearance(false)),
-            )
+            .child(text_field(
+                id(format!("policy-env-{index}-key")),
+                &row.key,
+                Width::Fixed(px(160.)),
+                window,
+                cx,
+            ))
+            .child(text_field(
+                id(format!("policy-env-{index}-value")),
+                &row.value,
+                Width::Grow,
+                window,
+                cx,
+            ))
             .child(
                 row_action(
                     id(format!("policy-env-{index}-remove")),
@@ -851,7 +943,7 @@ fn env_block(editor: &PolicyEditor, cx: &mut Context<AppState>) -> AnyElement {
 }
 
 /// The collapsed sections: home, rewrite, rules, macOS, Windows.
-fn advanced(editor: &PolicyEditor, cx: &mut Context<AppState>) -> AnyElement {
+fn advanced(editor: &PolicyEditor, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
     let head = |section: Section, title: &str, cx: &mut Context<AppState>| -> AnyElement {
         let open = editor.is_open(section);
         div()
@@ -887,23 +979,32 @@ fn advanced(editor: &PolicyEditor, cx: &mut Context<AppState>) -> AnyElement {
                 cx.listener(|this, _, _, cx| this.policy_toggle_home(true, cx)),
             ))
             .child(line_box(
+                "policy-home-path",
                 "Home path",
                 "Optional \u{2014} a fixed replacement home.",
                 &editor.home_path,
+                window,
+                cx,
             ))
             .child(area_box(
+                "policy-home-seed",
                 "Seed",
                 "Real-home entries copied read-only into the replacement, one per line.",
                 &editor.home_seed,
+                window,
+                cx,
             ));
     }
 
     out = out.child(head(Section::Rewrite, "Rewrite", cx));
     if editor.is_open(Section::Rewrite) {
         out = out.child(area_box(
+            "policy-ensure-args",
             "Ensure arguments",
             "Inserted after the command when absent, one per line.",
             &editor.ensure_args,
+            window,
+            cx,
         ));
     }
 
@@ -943,8 +1044,8 @@ fn advanced(editor: &PolicyEditor, cx: &mut Context<AppState>) -> AnyElement {
                     .child(filter_block(
                         &format!("policy-rule-{index}-filter"),
                         Some(index),
-                        "When",
                         &rule.filter,
+                        window,
                         cx,
                     ))
                     .child(paths_block(
@@ -953,6 +1054,7 @@ fn advanced(editor: &PolicyEditor, cx: &mut Context<AppState>) -> AnyElement {
                         "Grants",
                         "Added when the filter holds.",
                         &rule.paths,
+                        window,
                         cx,
                     )),
             );
@@ -980,9 +1082,12 @@ fn advanced(editor: &PolicyEditor, cx: &mut Context<AppState>) -> AnyElement {
                 cx,
             ))
             .child(area_box(
+                "policy-macos-raw",
                 "Raw SBPL",
                 "Appended verbatim to the sandbox profile.",
                 &editor.macos_raw,
+                window,
+                cx,
             ));
     }
 
@@ -991,7 +1096,7 @@ fn advanced(editor: &PolicyEditor, cx: &mut Context<AppState>) -> AnyElement {
         out = out
             .child(label_block(
                 "Capabilities",
-                "Reserved; parsed but not applied at spawn yet.",
+                "Reserved. Kubiq parses it and does not apply it at spawn yet.",
             ))
             .child(tick_pills(
                 "policy-windows",

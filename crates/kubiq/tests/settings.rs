@@ -421,6 +421,8 @@ fn the_hosts_answer_is_what_the_checkbox_shows(cx: &mut TestAppContext) {
 
 /// The two search lists are text fields holding a comma-separated line. They commit on Enter —
 /// and on blur — rather than on a keystroke, because every commit makes the host write a file.
+/// The excludes field adds what is typed to the list, each glob once. The fallbacks field
+/// replaces its list.
 #[gpui::test]
 fn committing_the_search_lists_writes_the_parsed_lists(cx: &mut TestAppContext) {
     let fixture = Fixture::open(cx);
@@ -450,7 +452,13 @@ fn committing_the_search_lists_writes_the_parsed_lists(cx: &mut TestAppContext) 
         .next_back()
         .expect("both commits wrote the host layer");
 
-    assert_eq!(sent.search_excludes, vec!["vendor", "dist"]);
+    for glob in ["vendor", "dist"] {
+        assert_eq!(
+            sent.search_excludes.iter().filter(|it| *it == glob).count(),
+            1,
+            "{glob} is in the list once"
+        );
+    }
     assert_eq!(sent.search_fallbacks, vec!["grep", "ag"]);
     assert_eq!(sent.schema, HOST_SETTINGS_SCHEMA);
 
@@ -459,7 +467,7 @@ fn committing_the_search_lists_writes_the_parsed_lists(cx: &mut TestAppContext) 
             .state
             .read_with(cx, |state, _| state.workbench.settings.host.clone())
             .search_excludes,
-        vec!["vendor", "dist"],
+        sent.search_excludes,
         "the window holds what it sent"
     );
 }
@@ -1701,8 +1709,7 @@ fn signing_out_shortens_logged_in(cx: &mut TestAppContext) {
     let _ = fixture.said();
 
     fixture.with(cx, |state, _, cx| {
-        state.open_sign_out("codex".to_string(), "work".to_string(), cx);
-        state.confirm_sign_out(cx);
+        state.sign_out("codex".to_string(), "work".to_string(), cx);
     });
 
     let signed_out = fixture
@@ -2358,10 +2365,8 @@ fn add_agent_is_unavailable_where_the_only_harness_cannot_converse(cx: &mut Test
             "so the form would open on an empty picker"
         );
         assert!(
-            state
-                .no_harness_reason()
-                .contains("cannot hold a conversation"),
-            "and the sentence says the true thing, not \u{201c}install one\u{201d}: {}",
+            state.no_harness_reason().contains("need a chat harness"),
+            "and the sentence says a chat harness is missing, not just any harness: {}",
             state.no_harness_reason()
         );
     });
@@ -2454,4 +2459,197 @@ fn a_cloned_ssh_profile_gets_a_new_id_and_no_secret() {
     assert!(copy.terminal_enabled);
     assert!(!copy.auth.has_secret());
     assert!(original.auth.has_secret());
+}
+
+// ── The leave guard ─────────────────────────────────────────────────
+
+fn section(id: kubiq::ext::SlotId) -> settings::SettingsSection {
+    settings::SettingsSection(id)
+}
+
+/// Put `text` in `input`, the way typing would.
+fn type_into(
+    fixture: &Fixture,
+    cx: &mut TestAppContext,
+    input: impl FnOnce(&AppState) -> Entity<gpui_component::input::InputState>,
+    text: &'static str,
+) {
+    fixture.with(cx, |state, window, cx| {
+        input(state).update(cx, |field, cx| field.set_value(text, window, cx));
+    });
+}
+
+/// Draw a frame, so a drill-in page registers its Back for this window.
+fn draw(fixture: &Fixture, cx: &mut TestAppContext) {
+    fixture
+        .window
+        .update(cx, |_, window, _| window.refresh())
+        .expect("the window is open");
+    cx.run_until_parked();
+}
+
+/// A nav switch over a drill-in that holds changes waits: the page's own Back raises the discard
+/// question, and the switch happens only once the page is gone. Keep editing leaves the page.
+#[gpui::test]
+fn a_nav_switch_over_a_dirty_drill_in_asks_first(cx: &mut TestAppContext) {
+    use kubiq::ext::ids;
+    let fixture = Fixture::open(cx);
+    fixture.with(cx, |state, window, cx| {
+        state.toggle_settings(cx);
+        state.set_settings_nav(section(ids::AGENT_DEFINITIONS), cx);
+        state.open_definition_form(None, None, window, cx);
+    });
+    type_into(&fixture, cx, |s| s.definition_id_input.clone(), "reviewer");
+    draw(&fixture, cx);
+    assert!(
+        fixture.with(cx, |_, window, _| kubiq::ui::kit::detail_back(window)
+            .is_some()),
+        "the editor registered its Back for this window"
+    );
+
+    let switch =
+        |state: &mut AppState, window: &mut gpui::Window, cx: &mut gpui::Context<AppState>| {
+            state.settings_detail_may_go(window, cx, |state, _, cx| {
+                state.set_settings_nav(section(ids::SEARCH), cx)
+            });
+        };
+    fixture.with(cx, switch);
+    fixture.state.read_with(cx, |state, _| {
+        let settings = &state.workbench.settings;
+        assert_eq!(
+            settings.nav,
+            section(ids::AGENT_DEFINITIONS),
+            "the switch waits"
+        );
+        assert!(settings.detail.confirm_back, "the question is up");
+        assert!(settings.definition_form.is_some(), "the editor stays");
+    });
+
+    // Keep editing: the question goes, the page stays.
+    fixture.with(cx, |state, _, cx| state.detail_keep(cx));
+    fixture.state.read_with(cx, |state, _| {
+        assert!(!state.workbench.settings.detail.confirm_back);
+        assert!(state.workbench.settings.definition_form.is_some());
+    });
+
+    // Discard: the page goes, and the next switch is not held.
+    fixture.with(cx, |state, _, cx| state.close_definition_form(cx));
+    draw(&fixture, cx);
+    fixture.with(cx, switch);
+    fixture.state.read_with(cx, |state, _| {
+        assert_eq!(state.workbench.settings.nav, section(ids::SEARCH));
+    });
+}
+
+/// A typed key in a secret's edit holds a nav switch the same way. Discarding it lets the switch
+/// through.
+#[gpui::test]
+fn a_typed_secret_holds_a_nav_switch_until_discarded(cx: &mut TestAppContext) {
+    use kubiq::ext::ids;
+    let fixture = Fixture::open(cx);
+    fixture.with(cx, |state, window, cx| {
+        state.toggle_settings(cx);
+        state.set_settings_nav(section(ids::FEEDBACK), cx);
+        state.set_secret_edit(Some(settings::FIELD_FEEDBACK_KEY), window, cx);
+    });
+    type_into(&fixture, cx, |s| s.feedback_key_input.clone(), "secret");
+    let switch =
+        |state: &mut AppState, window: &mut gpui::Window, cx: &mut gpui::Context<AppState>| {
+            state.settings_detail_may_go(window, cx, |state, _, cx| {
+                state.set_settings_nav(section(ids::SEARCH), cx)
+            });
+        };
+    fixture.with(cx, switch);
+    fixture.state.read_with(cx, |state, _| {
+        let settings = &state.workbench.settings;
+        assert_eq!(settings.nav, section(ids::FEEDBACK), "the switch waits");
+        assert!(settings.detail.confirm_back, "the question is up");
+        assert!(settings.secret_edit.is_some(), "the edit stays");
+    });
+
+    // Discard: the edit closes and empties its field.
+    fixture.with(cx, |state, window, cx| {
+        state.set_secret_edit(None, window, cx)
+    });
+    fixture.with(cx, switch);
+    fixture.state.read_with(cx, |state, cx| {
+        assert_eq!(state.workbench.settings.nav, section(ids::SEARCH));
+        assert!(state.feedback_key_input.read(cx).value().is_empty());
+    });
+}
+
+/// The project dialog's close over a changed General draft asks first, and Discard closes it.
+#[gpui::test]
+fn closing_the_project_dialog_over_a_changed_draft_asks_first(cx: &mut TestAppContext) {
+    use kubiq::state::workbench::ProjectLeave;
+    let fixture = Fixture::open(cx);
+    fixture.with(cx, |state, _, cx| state.open_edit_project(cx));
+    // The first frame fills the form and takes the drafts' snapshot.
+    draw(&fixture, cx);
+    type_into(&fixture, cx, |s| s.rename_input.clone(), "Renamed");
+
+    fixture.with(cx, |state, window, cx| {
+        state.leave_project_settings(ProjectLeave::Close, window, cx)
+    });
+    fixture.state.read_with(cx, |state, _| {
+        let dialog = state
+            .workbench
+            .project_settings
+            .as_ref()
+            .expect("the dialog stays up");
+        assert_eq!(dialog.confirm_discard, Some(ProjectLeave::Close));
+    });
+
+    fixture.with(cx, |state, window, cx| {
+        state.discard_project_drafts(window, cx)
+    });
+    fixture.state.read_with(cx, |state, _| {
+        assert!(state.workbench.project_settings.is_none(), "Discard closes");
+    });
+}
+
+/// An in-place question asked in the project dialog goes with the dialog, so it never comes back
+/// on the next project the dialog opens on.
+#[gpui::test]
+fn a_row_question_goes_with_the_project_dialog(cx: &mut TestAppContext) {
+    use kubiq::state::workbench::ProjectLeave;
+    let fixture = Fixture::open(cx);
+    fixture.with(cx, |state, _, cx| state.open_edit_project(cx));
+    draw(&fixture, cx);
+    fixture.with(cx, |state, _, cx| {
+        state.ask_row_delete("project-board-sprint".to_string(), cx)
+    });
+    fixture.with(cx, |state, window, cx| {
+        state.leave_project_settings(ProjectLeave::Close, window, cx)
+    });
+    fixture.state.read_with(cx, |state, _| {
+        assert!(state.workbench.project_settings.is_none());
+        assert_eq!(state.workbench.settings.row_confirm, None);
+    });
+}
+
+/// A nav that stands on a section whose tier is switched off draws the first section still
+/// offered, so the body is never blank.
+#[gpui::test]
+fn a_hidden_experimental_section_falls_back_to_the_first_offered(cx: &mut TestAppContext) {
+    use kubiq::ext::ids;
+    let fixture = Fixture::open(cx);
+    fixture.with(cx, |state, _, cx| {
+        if !state.workbench.settings.ui.experimental {
+            state.toggle_experimental(cx);
+        }
+        state.set_settings_nav(section(ids::CONNECTORS), cx);
+    });
+    fixture.state.read_with(cx, |state, _| {
+        let shown = kubiq::ui::settings::shown_section(state).expect("a section is drawn");
+        assert_eq!(shown.id, ids::CONNECTORS);
+    });
+
+    fixture.with(cx, |state, _, cx| state.toggle_experimental(cx));
+    fixture.state.read_with(cx, |state, _| {
+        assert_eq!(state.workbench.settings.nav, section(ids::CONNECTORS));
+        let shown = kubiq::ui::settings::shown_section(state).expect("a section is drawn");
+        assert_ne!(shown.id, ids::CONNECTORS, "the hidden section is not drawn");
+        assert!(state.workbench.settings.ui.offers(shown.tier));
+    });
 }

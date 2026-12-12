@@ -283,7 +283,7 @@ pub fn focus_modal(
                         .text_color(theme::text_faint())
                         .child(SharedString::from(title.to_uppercase())),
                 )
-                .child(crate::ui::kit::icon_button_tip(
+                .child(crate::ui::kit::icon_button_if(
                     ElementId::Name("chat-focus-exit".into()),
                     IconName::Minimize,
                     "Leave focus mode (Esc)",

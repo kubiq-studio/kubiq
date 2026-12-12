@@ -79,6 +79,7 @@ pub fn panel(
     let close = icon_button(
         "archify-diagnostics-close",
         IconName::Close,
+        "Close",
         false,
         move |_, _window, cx| {
             ui(cx).toggle_panel(&close_key);

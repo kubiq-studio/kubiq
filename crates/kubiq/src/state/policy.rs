@@ -62,16 +62,13 @@ pub const WINDOWS_CAPABILITIES: [&str; 12] = [
 pub struct PolicyState {
     /// Every policy the host resolves, from `Message::Policies`; empty until it answers.
     pub policies: Vec<PolicyInfo>,
-    /// The host's last refusal (`Message::PolicyError`), shown where the user is working: in the
-    /// editor or the import question while one is up, on the section otherwise.
-    pub error: Option<String>,
     pub editor: Option<PolicyEditor>,
     /// A `PolicyBody` the next frame builds an editor from.
     pub fill: Option<PolicyFill>,
     pub import: Option<PolicyImport>,
     pub clone_as: Option<PolicyCloneAs>,
-    /// The policy a delete is awaiting a yes on.
-    pub confirm_delete: Option<String>,
+    /// The list's filter box, made on the first frame that has a window.
+    pub list_filter: Option<Entity<InputState>>,
 }
 
 impl PolicyState {
@@ -112,8 +109,7 @@ impl PolicyImport {
             url: cx.new(|cx| {
                 InputState::new(window, cx).placeholder("https://github.com/org/policies.git")
             }),
-            git_ref: cx
-                .new(|cx| InputState::new(window, cx).placeholder("Branch or tag (optional)")),
+            git_ref: cx.new(|cx| InputState::new(window, cx).placeholder("Default branch")),
             busy: false,
             result: None,
         }
@@ -239,6 +235,8 @@ pub struct PolicyEditor {
     pub toml: String,
     /// A save is in flight.
     pub saving: bool,
+    /// The Requires picker is open.
+    pub requires_open: bool,
 }
 
 impl PolicyEditor {
@@ -346,6 +344,7 @@ impl PolicyEditor {
             open: Vec::new(),
             toml,
             saving: false,
+            requires_open: false,
         }
     }
 
@@ -420,18 +419,25 @@ impl PolicyEditor {
         }
     }
 
-    /// Step a grant's access to the next of [`ACCESS`] (`matching: false`) or its match to the
-    /// next of [`MATCHING`].
-    pub fn cycle_path(&mut self, rule: Option<usize>, index: usize, matching: bool) {
+    /// Set a grant's access (`matching: false`) to the `choice`th of [`ACCESS`], or its match to
+    /// the `choice`th of [`MATCHING`].
+    pub fn set_path_choice(
+        &mut self,
+        rule: Option<usize>,
+        index: usize,
+        matching: bool,
+        choice: usize,
+    ) {
         let Some(row) = self.paths_mut(rule).and_then(|paths| paths.get_mut(index)) else {
             return;
         };
         let (value, all) = match matching {
-            true => (&mut row.matching, &MATCHING),
-            false => (&mut row.access, &ACCESS),
+            true => (&mut row.matching, &MATCHING[..]),
+            false => (&mut row.access, &ACCESS[..]),
         };
-        let at = all.iter().position(|it| *it == value).unwrap_or(0);
-        *value = all[(at + 1) % all.len()].to_string();
+        if let Some(picked) = all.get(choice) {
+            *value = picked.to_string();
+        }
     }
 
     pub fn add_env(&mut self, window: &mut Window, cx: &mut App) {
@@ -463,6 +469,16 @@ impl PolicyEditor {
     /// The layer name the name box holds.
     pub fn name_text(&self, cx: &App) -> String {
         self.name.read(cx).value().trim().to_string()
+    }
+
+    /// What the form says, for the "unsaved changes" check: the name, the description and the
+    /// structured layer.
+    pub fn values(&self, cx: &App) -> Vec<String> {
+        vec![
+            self.name_text(cx),
+            self.description.read(cx).value().trim().to_string(),
+            format!("{:?}", self.to_doc(cx)),
+        ]
     }
 
     /// Whether Save has what it needs: a name, and nothing in flight.

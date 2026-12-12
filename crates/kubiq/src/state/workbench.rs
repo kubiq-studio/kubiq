@@ -207,7 +207,7 @@ pub enum ProjectSettingsMode {
 
 /// The project settings dialog, when it is up over the workbench.
 ///
-/// Name, description and hex live in the window's input entities and are filled on the next
+/// Name and hex live in the window's input entities and are filled on the next
 /// frame — `set_value` needs a window, and the folder chooser does not come with one.
 pub struct ProjectSettings {
     pub mode: ProjectSettingsMode,
@@ -239,6 +239,22 @@ pub struct ProjectSettings {
     pub storage_dir: Option<String>,
     /// Why the last move was refused or failed. Cleared by the next ask.
     pub storage_error: Option<String>,
+    /// The draft's values as the form was filled, for the discard guard. `None` until the form
+    /// is filled, so a dialog that has not drawn its first frame is never dirty.
+    pub snapshot: Option<Vec<String>>,
+    /// The "Discard unsaved changes?" question is up in the page's footer, and what Discard then
+    /// does: close the dialog, or go to another section.
+    pub confirm_discard: Option<ProjectLeave>,
+}
+
+/// What a gesture that leaves the page asks for — the leave guard's pending action
+/// (`AppState::leave_project_settings`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectLeave {
+    /// Close, Escape or a click outside the dialog.
+    Close,
+    /// A nav row.
+    Nav(ProjectNav),
 }
 
 /// The "All projects" modal, while it is up.
@@ -340,6 +356,9 @@ pub enum MenuId {
     /// One agents-screen column's `+`: which benched agent to group into it. It carries the
     /// column, because a row of columns each has one and only one may be open.
     AgentBench(usize),
+    /// The project settings Remote section's "Reached through" picker: the SSH profiles and the
+    /// carriers' targets that can reach the drone.
+    ProjectDrone,
     /// The clone modal's two dropdowns: whose repositories are listed, and which branch the
     /// clone checks out. Two ids rather than one carrying a discriminant, because they are two
     /// controls and only one menu in the window is open at a time anyway.
@@ -449,6 +468,8 @@ pub enum MenuId {
     /// trigger, and the two can never be open together anyway, but conflating a live pick with a
     /// stored default is the kind of thing worth a name of its own.
     TeamsDefaultAlgo,
+    /// The Appearance section's Theme picker: the palettes and the themes the user made.
+    ThemePicker,
     /// The Git strip's `Branch` popover: the name field a new branch is created from.
     GitNewBranch,
     /// The history's branch picker: which ref the commit list is walking.
@@ -599,8 +620,7 @@ pub enum UrlTarget {
     System,
 }
 
-/// The question a file gesture is asking, while one is up. One at a time, the rule
-/// `AccountDialog` already follows.
+/// The question a file gesture is asking, while one is up. One at a time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FileDialog {
     /// Naming something new inside `parent`. Empty `parent` is the project's root. `ext` is the
@@ -877,10 +897,13 @@ pub struct WorkbenchState {
     /// The new-mission dialog, while it is up. Beside `new_agent` for the same reason: a question
     /// raised over the window, answered once, that ends in a start of its own.
     pub new_mission: Option<crate::state::new_mission::NewMissionForm>,
-    /// The "Add source" modal the knowledge base settings raise, while it is up. Beside
-    /// `project_settings` rather than inside it for `new_agent`'s reason: it is a question raised
-    /// over that page, painted after it, and it carries its own pickers' open state.
+    /// The knowledge base section's "New source" page, while it is open: a drill-in of the
+    /// project settings page, drawn in place of the source list. It carries its own pickers' open
+    /// state, so it is held here beside `project_settings` and not inside it.
     pub kb_source: Option<crate::state::kb::KbSourceForm>,
+    /// The source whose edit page the knowledge base section is showing: its filter, its
+    /// password, and the Remove.
+    pub kb_edit: Option<kubiq_proto::ids::KbSourceId>,
     /// What a start still has to say to a harness, by the conversation it was started for.
     ///
     /// A start composes a preamble — the subagent ceiling as a directive, and the opening prompt
@@ -942,6 +965,8 @@ pub struct WorkbenchState {
     /// The "Configure drone mode" dialog, and the last status of each of this process's drone
     /// modes (`D232`).
     pub drone_modes: DroneDialog,
+    /// Fire-and-forget results waiting to be drawn at the bottom of the window.
+    pub toasts: crate::state::overlay::Toasts,
     /// Application settings, raised from the titlebar's gear. Interface-wide, so it opens with
     /// no project.
     pub settings: SettingsState,
@@ -1192,6 +1217,7 @@ impl Default for WorkbenchState {
             new_agent: None,
             new_mission: None,
             kb_source: None,
+            kb_edit: None,
             agent_preambles: Default::default(),
             agent_initial_prompts: Default::default(),
             agent_assignments: Default::default(),
@@ -1204,6 +1230,7 @@ impl Default for WorkbenchState {
             remote_connect: None,
             remote_manager: RemoteManagerState::default(),
             drone_modes: DroneDialog::default(),
+            toasts: Default::default(),
             settings: SettingsState::default(),
             project_error: None,
             work_error: None,

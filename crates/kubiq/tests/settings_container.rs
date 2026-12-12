@@ -30,9 +30,11 @@ fn the_overlay_draws_the_same_rows_in_the_same_order() {
         "Skills",
         "MCP servers",
         "Isolation",
+        "Policies",
         "Assistance",
         "Connectors",
         "Remote",
+        "HTTP publish",
         "Tools",
         "Command line",
         "Feedback",
@@ -44,6 +46,7 @@ fn the_overlay_draws_the_same_rows_in_the_same_order() {
     expected.push("Experimental");
     expected.push("Extensions demo");
     expected.push("Diagrams");
+    expected.push("Cells");
     assert_eq!(rows, expected);
 }
 
@@ -132,33 +135,36 @@ fn the_live_dialog_offers_general_always_and_the_record_backed_only_with_a_recor
 
     // The fixture page is a fixture: every row is reachable on it.
     for spec in project_sections() {
-        assert!(spec.gate.enabled(Form::Sink, false), "{}", spec.id);
+        assert!(spec.gate.enabled(Form::Sink), "{}", spec.id);
     }
-    // Creating a folder that is not in the catalogue yet: General only.
+    // The live dialog: everything but the two fixture-only pages, with a record or without.
     for spec in project_sections() {
         assert_eq!(
-            spec.gate.enabled(Form::Live, false),
-            spec.id == ids::PROJECT_GENERAL,
-            "{}",
-            spec.id
-        );
-    }
-    // Editing an existing project: everything but the two fixture-only pages.
-    for spec in project_sections() {
-        assert_eq!(
-            spec.gate.enabled(Form::Live, true),
+            spec.gate.enabled(Form::Live),
             !sink_only.contains(&spec.id),
             "{}",
             spec.id
         );
     }
+    // Creating a folder that is not in the catalogue yet: every section but General draws
+    // `requires_record`. Editing, none does.
+    for spec in project_sections() {
+        assert_eq!(
+            spec.gate.wants_record(Form::Live, false),
+            spec.gate == SectionGate::WithRecord,
+            "{}",
+            spec.id
+        );
+        assert!(!spec.gate.wants_record(Form::Live, true), "{}", spec.id);
+        assert!(!spec.gate.wants_record(Form::Sink, false), "{}", spec.id);
+    }
 }
 
-/// The sections that ask the host something on arrival, and only those — eight, and nine on
+/// The sections that ask the host something on arrival, and only those — eleven, and twelve on
 /// Windows, where Shell integration asks the same way Command line does. The chain of
 /// `if nav == …` this replaced is what a contributed section could not have joined.
 #[test]
-fn eight_overlay_sections_ask_something_on_arrival() {
+fn eleven_overlay_sections_ask_something_on_arrival() {
     let asking: Vec<&str> = app_sections()
         .iter()
         .filter(|spec| spec.on_show.is_some())
@@ -168,8 +174,11 @@ fn eight_overlay_sections_ask_something_on_arrival() {
         ids::HARNESSES.0,
         ids::SKILLS.0,
         ids::MCP_SERVERS.0,
+        ids::POLICIES.0,
         ids::ASSIST.0,
         ids::CONNECTORS.0,
+        ids::REMOTE.0,
+        ids::PUBLISHES.0,
         ids::TOOLS.0,
         ids::COMMAND_LINE.0,
         ids::FEEDBACK.0,
@@ -178,29 +187,6 @@ fn eight_overlay_sections_ask_something_on_arrival() {
         expected.push(ids::SHELL_INTEGRATION.0);
     }
     assert_eq!(asking, expected);
-}
-
-/// The nav prints a count beside exactly four rows, all in the project dialog.
-///
-/// Task sync's is how many tasks on this board are linked — a live fact about the project, the
-/// same kind as the knowledge base's source count and unlike the two fixture counts below it.
-#[test]
-fn only_the_project_dialogs_last_three_rows_carry_a_count() {
-    let counted: Vec<&str> = project_sections()
-        .iter()
-        .filter(|spec| spec.count.is_some())
-        .map(|spec| spec.id.0)
-        .collect();
-    assert_eq!(
-        counted,
-        [
-            ids::PROJECT_TASK_SYNC.0,
-            ids::PROJECT_KB.0,
-            ids::PROJECT_DOCUMENTATION.0,
-            ids::PROJECT_INTEGRATIONS.0,
-        ]
-    );
-    assert!(app_sections().iter().all(|spec| spec.count.is_none()));
 }
 
 /// Every section declares search keywords, and the search box finds a section by its label or by
