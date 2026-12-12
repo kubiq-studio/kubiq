@@ -480,6 +480,13 @@ change what Kubiq does (here), or where a document lives (there)?
 | G534 | The Token usage page draws no cost. Kubiq has no price table, and the meter has no agent dimension, so Top agents is a table of harness, model and subagent rows. | [`features/stats.md`](./features/stats.md) |
 | G535 | The New Mission dialog has no Lead agent field (spec §8.2). A mission starts its planner as before. | [`features/workbench-tasks.md`](./features/workbench-tasks.md) |
 | G536 | `Conversation::started_at` is the time of the latest `Started`, on the interface clock. A resume or a restore resets it, and a restore at boot writes "started" feed entries. | [`features/stats.md`](./features/stats.md) |
+| G537 | The Stop confirm does not close when its agent ends, is unloaded or is deleted while the confirm is up. | [`features/stats.md`](./features/stats.md) |
+| G538 | The Control feed logs "Mission … created" when the New Mission dialog sends `CreateMission`. A host refusal does not remove the entry. | [`features/stats.md`](./features/stats.md) |
+| G539 | ⌘Enter in the New Mission dialog starts the mission while one of its pickers is open. If the chosen project closes while the dialog is up, its task and role picks carry over to the project the dialog falls back to. | [`features/workbench-tasks.md`](./features/workbench-tasks.md) |
+| G540 | `secondary-shift-n` (`GoToCell`) shadows ⇧⌘N (`StartNewAgent`) while a notebook cell has focus in command mode. | [`features/stats.md`](./features/stats.md) |
+| G541 | The Control feed wraps an agent or tool name in backticks. A tool title that holds backticks itself renders the wrong spans as code. | [`features/stats.md`](./features/stats.md) |
+| G542 | A Claude Code turn with merged prompts ends with one `TurnEnded` for each prompt, so the Control feed logs one "finished" entry for each. | [`features/stats.md`](./features/stats.md) |
+| G543 | The Token usage legend shows the top six projects, and the chart draws a segment for every project. A project removed from the catalogue reads "No project", like spend with no project. The stack order is not fixed (spec §7.2). | [`features/stats.md`](./features/stats.md) |
 
 
 ## Related docs
