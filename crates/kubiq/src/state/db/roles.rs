@@ -1,0 +1,1101 @@
+//! The Roles panel of an advanced PostgreSQL connection: every role the host read (`DbRoles`), the
+//! list's filter and selection, and the pending batch of role changes.
+//!
+//! **One panel per connection**, keyed `dbroles:<conn>`. Every edit is a [`PgChange`] in the
+//! panel's [`ChangeBatch`], keyed by its [`Slot`], exactly as in a table tab's property views: an
+//! edit back to the original value removes the change. Attributes go into one `AlterRole` with only
+//! the changed attributes set. A password is an `AlterRole` of its own. A new role is a pending
+//! `CreateRole`: it shows in the list as "not created yet", and its General edits change the
+//! `CreateRole` itself.
+//!
+//! **A password is never shown, kept or written down.** It is in the batch only, as a
+//! [`RolePassword`], whose `Debug` and preview are masked. The batch goes on Apply and on Discard.
+
+use std::any::Any;
+
+use kubiq_db::pg::change::{PgChange, Render, RoleAttrs, RolePassword, render};
+use kubiq_db::pg::{PgRole, RoleMembership};
+use kubiq_proto::ids::{DbConnId, DbQueryId};
+
+use super::changes::{ChangeBatch, Slot, slot};
+use super::table::describe_failure;
+
+/// What every Roles panel key starts with.
+const ROLES_PREFIX: &str = "dbroles:";
+
+/// The panel key of one connection's Roles panel: `dbroles:<conn>`.
+pub fn db_roles_key(conn: DbConnId) -> String {
+    format!("{ROLES_PREFIX}{conn}")
+}
+
+/// The connection a Roles panel key names.
+pub fn db_roles_from_key(key: &str) -> Option<DbConnId> {
+    key.strip_prefix(ROLES_PREFIX)?.parse::<DbConnId>().ok()
+}
+
+/// The sections of a role's detail.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RoleSection {
+    #[default]
+    General,
+    Membership,
+    Parameters,
+    Sql,
+}
+
+impl RoleSection {
+    pub const ALL: [RoleSection; 4] = [
+        RoleSection::General,
+        RoleSection::Membership,
+        RoleSection::Parameters,
+        RoleSection::Sql,
+    ];
+}
+
+/// One attribute of the General section, in the order it is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoleAttr {
+    Login,
+    Inherit,
+    CreateDb,
+    CreateRole,
+    Replication,
+    BypassRls,
+    Superuser,
+}
+
+impl RoleAttr {
+    pub const ALL: [RoleAttr; 7] = [
+        RoleAttr::Login,
+        RoleAttr::Inherit,
+        RoleAttr::CreateDb,
+        RoleAttr::CreateRole,
+        RoleAttr::Replication,
+        RoleAttr::BypassRls,
+        RoleAttr::Superuser,
+    ];
+
+    pub fn keyword(self) -> &'static str {
+        match self {
+            RoleAttr::Login => "LOGIN",
+            RoleAttr::Inherit => "INHERIT",
+            RoleAttr::CreateDb => "CREATEDB",
+            RoleAttr::CreateRole => "CREATEROLE",
+            RoleAttr::Replication => "REPLICATION",
+            RoleAttr::BypassRls => "BYPASSRLS",
+            RoleAttr::Superuser => "SUPERUSER",
+        }
+    }
+
+    pub fn help(self) -> &'static str {
+        match self {
+            RoleAttr::Login => "Can connect. Without it the role is a group.",
+            RoleAttr::Inherit => "Uses the privileges of the roles it belongs to.",
+            RoleAttr::CreateDb => "Can create databases.",
+            RoleAttr::CreateRole => "Can create, alter and drop other roles.",
+            RoleAttr::Replication => "Can stream WAL and take base backups.",
+            RoleAttr::BypassRls => "Ignores row-level security policies.",
+            RoleAttr::Superuser => "Skips every permission check.",
+        }
+    }
+}
+
+/// What the General section edits, apart from the name, the password and the comment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoleForm {
+    pub login: bool,
+    pub superuser: bool,
+    pub createdb: bool,
+    pub createrole: bool,
+    pub inherit: bool,
+    pub replication: bool,
+    pub bypassrls: bool,
+    pub connection_limit: i32,
+    pub valid_until: Option<String>,
+}
+
+impl Default for RoleForm {
+    /// What `CREATE ROLE` gives with no attribute named.
+    fn default() -> Self {
+        Self {
+            login: false,
+            superuser: false,
+            createdb: false,
+            createrole: false,
+            inherit: true,
+            replication: false,
+            bypassrls: false,
+            connection_limit: -1,
+            valid_until: None,
+        }
+    }
+}
+
+impl RoleForm {
+    pub fn of(role: &PgRole) -> Self {
+        Self {
+            login: role.login,
+            superuser: role.superuser,
+            createdb: role.createdb,
+            createrole: role.createrole,
+            inherit: role.inherit,
+            replication: role.replication,
+            bypassrls: role.bypassrls,
+            connection_limit: role.connection_limit,
+            valid_until: role.valid_until.clone(),
+        }
+    }
+
+    pub fn get(&self, attr: RoleAttr) -> bool {
+        match attr {
+            RoleAttr::Login => self.login,
+            RoleAttr::Inherit => self.inherit,
+            RoleAttr::CreateDb => self.createdb,
+            RoleAttr::CreateRole => self.createrole,
+            RoleAttr::Replication => self.replication,
+            RoleAttr::BypassRls => self.bypassrls,
+            RoleAttr::Superuser => self.superuser,
+        }
+    }
+
+    pub fn set(&mut self, attr: RoleAttr, on: bool) {
+        let field = match attr {
+            RoleAttr::Login => &mut self.login,
+            RoleAttr::Inherit => &mut self.inherit,
+            RoleAttr::CreateDb => &mut self.createdb,
+            RoleAttr::CreateRole => &mut self.createrole,
+            RoleAttr::Replication => &mut self.replication,
+            RoleAttr::BypassRls => &mut self.bypassrls,
+            RoleAttr::Superuser => &mut self.superuser,
+        };
+        *field = on;
+    }
+
+    /// The attributes that take `from` to `self`, the others `None`. No password.
+    fn diff(&self, from: &RoleForm) -> RoleAttrs {
+        let flag = |to: bool, was: bool| (to != was).then_some(to);
+        RoleAttrs {
+            login: flag(self.login, from.login),
+            superuser: flag(self.superuser, from.superuser),
+            createdb: flag(self.createdb, from.createdb),
+            createrole: flag(self.createrole, from.createrole),
+            inherit: flag(self.inherit, from.inherit),
+            replication: flag(self.replication, from.replication),
+            bypassrls: flag(self.bypassrls, from.bypassrls),
+            connection_limit: (self.connection_limit != from.connection_limit)
+                .then_some(self.connection_limit),
+            valid_until: (self.valid_until != from.valid_until).then(|| self.valid_until.clone()),
+            password: None,
+        }
+    }
+
+    /// `form` with the attributes `attrs` names laid on it.
+    fn with(mut self, attrs: &RoleAttrs) -> Self {
+        let pairs = [
+            (attrs.login, RoleAttr::Login),
+            (attrs.superuser, RoleAttr::Superuser),
+            (attrs.createdb, RoleAttr::CreateDb),
+            (attrs.createrole, RoleAttr::CreateRole),
+            (attrs.inherit, RoleAttr::Inherit),
+            (attrs.replication, RoleAttr::Replication),
+            (attrs.bypassrls, RoleAttr::BypassRls),
+        ];
+        for (value, attr) in pairs {
+            if let Some(on) = value {
+                self.set(attr, on);
+            }
+        }
+        if let Some(limit) = attrs.connection_limit {
+            self.connection_limit = limit;
+        }
+        if let Some(until) = &attrs.valid_until {
+            self.valid_until = until.clone();
+        }
+        self
+    }
+}
+
+fn is_empty(attrs: &RoleAttrs) -> bool {
+    *attrs == RoleAttrs::default()
+}
+
+/// A role as the list and the detail show it: from the host, or a pending `CreateRole`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoleEntry {
+    pub role: PgRole,
+    /// A pending `CreateRole`, not on the server yet.
+    pub new: bool,
+}
+
+/// What an add dialog of the panel makes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoleDialogKind {
+    /// A new role: its name, and whether it can log in.
+    NewRole,
+    /// A parameter of the selected role: its name and value.
+    AddParameter,
+}
+
+impl RoleDialogKind {
+    pub fn title(self) -> &'static str {
+        match self {
+            RoleDialogKind::NewRole => "New role",
+            RoleDialogKind::AddParameter => "Add parameter",
+        }
+    }
+}
+
+/// The open dialog's own values. Its text fields are widgets, in the interface's box.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoleDialog {
+    pub kind: RoleDialogKind,
+    /// New role: LOGIN.
+    pub flag: bool,
+    pub error: Option<String>,
+}
+
+/// What a wanted `DbAdminApplied` did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RolesReply {
+    /// It ran: the count of changes it held, now cleared.
+    Applied(usize),
+    Failed,
+}
+
+/// One connection's Roles panel.
+pub struct DbRolesTab {
+    pub key: String,
+    pub conn: DbConnId,
+    /// The `DbRoles` whose reply is still wanted.
+    pub request: Option<DbQueryId>,
+    /// Whether the roles were asked for at all. A restored panel asks once the list arrives.
+    pub requested: bool,
+    /// The roles, or why they could not be read.
+    pub roles: Option<Result<Vec<PgRole>, String>>,
+    /// The list's filter, lowercase-matched against the name and the comment.
+    pub filter: String,
+    /// Built-in `pg_*` roles are listed.
+    pub show_builtin: bool,
+    /// The selected role, by its original name (a new role by its pending name).
+    pub selected: Option<String>,
+    pub section: RoleSection,
+    pub batch: ChangeBatch,
+    /// The `DbAdminApply` whose reply is still wanted; `Some` while the batch runs.
+    pub admin_request: Option<DbQueryId>,
+    pub batch_error: Option<String>,
+    /// The destructive-batch question is up.
+    pub confirm_apply: bool,
+    /// The detail's text fields are built again from the role as it will be.
+    pub refill: bool,
+    /// Why the Connection limit text is not a number.
+    pub limit_error: Option<String>,
+    /// The Membership section's "Add to" choice list is open.
+    pub member_menu: bool,
+    /// New memberships carry the admin option.
+    pub member_admin: bool,
+    pub dialog: Option<RoleDialog>,
+    /// The widgets this panel owns, built in `render`. Opaque here.
+    pub widgets: Option<Box<dyn Any>>,
+}
+
+impl DbRolesTab {
+    pub fn new(conn: DbConnId) -> Self {
+        Self {
+            key: db_roles_key(conn),
+            conn,
+            request: None,
+            requested: false,
+            roles: None,
+            filter: String::new(),
+            show_builtin: false,
+            selected: None,
+            section: RoleSection::General,
+            batch: ChangeBatch::default(),
+            admin_request: None,
+            batch_error: None,
+            confirm_apply: false,
+            refill: true,
+            limit_error: None,
+            member_menu: false,
+            member_admin: false,
+            dialog: None,
+            widgets: None,
+        }
+    }
+
+    pub fn loading(&self) -> bool {
+        self.request.is_some()
+    }
+
+    pub fn applying(&self) -> bool {
+        self.admin_request.is_some()
+    }
+
+    /// Closing the panel loses the pending batch.
+    pub fn close_blocked(&self) -> bool {
+        !self.batch.is_empty()
+    }
+
+    /// Take a `DbRolesResult`. A reply naming any other request is stale.
+    pub fn accept_roles(
+        &mut self,
+        request: DbQueryId,
+        result: Result<Vec<PgRole>, kubiq_proto::db::DbFailure>,
+    ) -> bool {
+        if self.request != Some(request) {
+            return false;
+        }
+        self.request = None;
+        self.roles = Some(result.map_err(|failure| describe_failure(&failure)));
+        if let Some(selected) = &self.selected
+            && self.entry(selected).is_none()
+        {
+            self.selected = None;
+        }
+        if self.selected.is_none() {
+            self.selected = self.listed().first().map(|e| e.role.name.clone());
+        }
+        self.refill = true;
+        true
+    }
+
+    /// Take a `DbAdminApplied`. Success clears the batch (and with it any password). Failure keeps
+    /// the batch and names the failing statement, as the preview shows it: the host's own text of
+    /// a password statement is never shown.
+    pub fn accept_admin(
+        &mut self,
+        request: DbQueryId,
+        result: Result<u32, kubiq_proto::db::DbEditFailure>,
+    ) -> Option<RolesReply> {
+        if self.admin_request != Some(request) {
+            return None;
+        }
+        self.admin_request = None;
+        match result {
+            Ok(_) => {
+                let n = self.batch.len();
+                // The selection follows a renamed role.
+                let renamed = self.batch.changes().iter().find_map(|c| match c {
+                    PgChange::RenameRole { from, to } if self.selected.as_ref() == Some(from) => {
+                        Some(to.clone())
+                    }
+                    _ => None,
+                });
+                if renamed.is_some() {
+                    self.selected = renamed;
+                }
+                self.batch.clear();
+                self.batch_error = None;
+                self.refill = true;
+                Some(RolesReply::Applied(n))
+            }
+            Err(failure) => {
+                // The host names the change by its place in the batch as sent.
+                let preview = self.batch.preview_at(failure.index as usize);
+                let tail = if self.batch.transactional() {
+                    "rolled back"
+                } else {
+                    "the statements before it ran"
+                };
+                self.batch_error = Some(format!(
+                    "Change {} failed, {tail}: {}\n{preview}",
+                    failure.index + 1,
+                    describe_failure(&failure.failure),
+                ));
+                Some(RolesReply::Failed)
+            }
+        }
+    }
+
+    /// Every role the host read, then the pending new ones.
+    pub fn entries(&self) -> Vec<RoleEntry> {
+        let mut out: Vec<RoleEntry> = match &self.roles {
+            Some(Ok(roles)) => roles
+                .iter()
+                .map(|role| RoleEntry {
+                    role: role.clone(),
+                    new: false,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        out.extend(self.batch.changes().iter().filter_map(|c| match c {
+            PgChange::CreateRole { name, attrs } => Some(RoleEntry {
+                role: new_role(name, attrs),
+                new: true,
+            }),
+            _ => None,
+        }));
+        out
+    }
+
+    pub fn entry(&self, name: &str) -> Option<RoleEntry> {
+        self.entries().into_iter().find(|e| e.role.name == name)
+    }
+
+    /// The list as drawn: built-in roles only when asked, then the filter.
+    pub fn listed(&self) -> Vec<RoleEntry> {
+        let needle = self.filter.trim().to_lowercase();
+        self.entries()
+            .into_iter()
+            .filter(|e| self.show_builtin || !e.role.builtin)
+            .filter(|e| {
+                needle.is_empty()
+                    || e.role.name.to_lowercase().contains(&needle)
+                    || e.role
+                        .comment
+                        .as_deref()
+                        .is_some_and(|c| c.to_lowercase().contains(&needle))
+            })
+            .collect()
+    }
+
+    pub fn selected_entry(&self) -> Option<RoleEntry> {
+        self.entry(self.selected.as_deref()?)
+    }
+
+    /// Every role name, read and pending.
+    pub fn names(&self) -> Vec<String> {
+        self.entries().into_iter().map(|e| e.role.name).collect()
+    }
+}
+
+/// A pending new role as the panel shows it.
+fn new_role(name: &str, attrs: &RoleAttrs) -> PgRole {
+    let form = RoleForm::default().with(attrs);
+    PgRole {
+        name: name.to_string(),
+        login: form.login,
+        superuser: form.superuser,
+        createdb: form.createdb,
+        createrole: form.createrole,
+        inherit: form.inherit,
+        replication: form.replication,
+        bypassrls: form.bypassrls,
+        connection_limit: form.connection_limit,
+        valid_until: form.valid_until,
+        ..PgRole::default()
+    }
+}
+
+// ── The edits, on a panel's batch ───────────────────────────────────
+
+/// The attributes `entry` will have.
+pub fn form_view(batch: &ChangeBatch, entry: &RoleEntry) -> RoleForm {
+    let form = RoleForm::of(&entry.role);
+    match batch.get(&Slot::RoleAttrs(entry.role.name.clone())) {
+        Some(PgChange::AlterRole { attrs, .. }) if !entry.new => form.with(attrs),
+        _ => form,
+    }
+}
+
+/// Make `entry`'s attributes read as `wanted`. A new role's `CreateRole` is changed in place.
+pub fn set_form(batch: &mut ChangeBatch, entry: &RoleEntry, wanted: &RoleForm) {
+    let name = entry.role.name.clone();
+    if entry.new {
+        let password = match batch.get(&Slot::CreateRole(name.clone())) {
+            Some(PgChange::CreateRole { attrs, .. }) => attrs.password.clone(),
+            _ => return,
+        };
+        let mut attrs = wanted.diff(&RoleForm::default());
+        attrs.password = password;
+        batch.set(PgChange::CreateRole { name, attrs });
+        return;
+    }
+    let attrs = wanted.diff(&RoleForm::of(&entry.role));
+    batch.put(
+        Slot::RoleAttrs(name.clone()),
+        (!is_empty(&attrs)).then_some(PgChange::AlterRole { name, attrs }),
+    );
+}
+
+/// Set (non-empty) or forget (empty) the new password of `entry`.
+pub fn set_password(batch: &mut ChangeBatch, entry: &RoleEntry, password: String) {
+    let name = entry.role.name.clone();
+    let password = (!password.is_empty()).then_some(RolePassword(password));
+    if entry.new {
+        if let Some(PgChange::CreateRole { attrs, .. }) =
+            batch.get(&Slot::CreateRole(name.clone())).cloned()
+        {
+            let attrs = RoleAttrs { password, ..attrs };
+            batch.set(PgChange::CreateRole { name, attrs });
+        }
+        return;
+    }
+    batch.put(
+        Slot::RolePassword(name.clone()),
+        password.map(|password| PgChange::AlterRole {
+            name,
+            attrs: RoleAttrs {
+                password: Some(password),
+                ..RoleAttrs::default()
+            },
+        }),
+    );
+}
+
+/// Whether a new password is pending for `entry`.
+pub fn password_pending(batch: &ChangeBatch, entry: &RoleEntry) -> bool {
+    let name = entry.role.name.clone();
+    match batch.get(&Slot::CreateRole(name.clone())) {
+        Some(PgChange::CreateRole { attrs, .. }) => attrs.password.is_some(),
+        _ => batch.has(&Slot::RolePassword(name)),
+    }
+}
+
+/// The comment `entry` will have.
+pub fn comment_view(batch: &ChangeBatch, entry: &RoleEntry) -> Option<String> {
+    match batch.get(&Slot::RoleComment(entry.role.name.clone())) {
+        Some(PgChange::SetRoleComment { comment, .. }) => comment.clone(),
+        _ => entry.role.comment.clone(),
+    }
+}
+
+pub fn set_comment(batch: &mut ChangeBatch, entry: &RoleEntry, comment: Option<String>) {
+    let name = entry.role.name.clone();
+    batch.put(
+        Slot::RoleComment(name.clone()),
+        (comment != entry.role.comment).then_some(PgChange::SetRoleComment { name, comment }),
+    );
+}
+
+/// The name `entry` will have.
+pub fn name_view(batch: &ChangeBatch, entry: &RoleEntry) -> String {
+    match batch.get(&Slot::RoleName(entry.role.name.clone())) {
+        Some(PgChange::RenameRole { to, .. }) => to.clone(),
+        _ => entry.role.name.clone(),
+    }
+}
+
+/// Rename an existing role. A new role keeps the name it was created with.
+pub fn set_name(batch: &mut ChangeBatch, entry: &RoleEntry, to: String) {
+    if entry.new {
+        return;
+    }
+    let from = entry.role.name.clone();
+    batch.put(
+        Slot::RoleName(from.clone()),
+        (!to.is_empty() && to != from).then_some(PgChange::RenameRole { from, to }),
+    );
+}
+
+/// Whether a change names the role `name` anywhere: as itself, as a group or as a member.
+fn names_role(change: &PgChange, name: &str) -> bool {
+    match change {
+        PgChange::CreateRole { name: n, .. }
+        | PgChange::AlterRole { name: n, .. }
+        | PgChange::DropRole { name: n }
+        | PgChange::SetRoleComment { name: n, .. } => n == name,
+        PgChange::RenameRole { from, .. } => from == name,
+        PgChange::GrantMembership { role, member, .. }
+        | PgChange::RevokeMembership { role, member } => role == name || member == name,
+        PgChange::SetRoleParameter { role, .. } => role == name,
+        _ => false,
+    }
+}
+
+/// Drop `entry`, or take a pending drop back. A drop takes the role's other pending changes with
+/// it. A new role's drop is the removal of its `CreateRole` and everything that names it.
+pub fn toggle_drop(batch: &mut ChangeBatch, entry: &RoleEntry) {
+    let name = entry.role.name.clone();
+    let slot = Slot::DropRole(name.clone());
+    if batch.has(&slot) {
+        batch.unset(&slot);
+        return;
+    }
+    let keep: Vec<PgChange> = batch
+        .changes()
+        .iter()
+        .filter(|c| !names_role(c, &name))
+        .cloned()
+        .collect();
+    batch.clear();
+    for change in keep {
+        batch.set(change);
+    }
+    if !entry.new {
+        batch.set(PgChange::DropRole { name });
+    }
+}
+
+pub fn drop_pending(batch: &ChangeBatch, entry: &RoleEntry) -> bool {
+    batch.has(&Slot::DropRole(entry.role.name.clone()))
+}
+
+/// One membership row of the Membership section.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberRow {
+    pub group: String,
+    pub admin: bool,
+    /// A membership the batch adds.
+    pub added: bool,
+    /// A membership the batch revokes.
+    pub revoked: bool,
+    /// The admin option is turned on by the batch.
+    pub admin_added: bool,
+}
+
+/// The groups `entry` will be a member of, the pending grants and revokes marked.
+pub fn membership_view(batch: &ChangeBatch, entry: &RoleEntry) -> Vec<MemberRow> {
+    let member = entry.role.name.as_str();
+    let pending = |group: &str| batch.get(&Slot::Membership(group.to_string(), member.to_string()));
+    let mut rows: Vec<MemberRow> = entry
+        .role
+        .member_of
+        .iter()
+        .map(|RoleMembership { role, admin }| {
+            let (revoked, admin_added) = match pending(role) {
+                Some(PgChange::RevokeMembership { .. }) => (true, false),
+                Some(PgChange::GrantMembership { admin: true, .. }) => (false, !admin),
+                _ => (false, false),
+            };
+            MemberRow {
+                group: role.clone(),
+                admin: *admin || admin_added,
+                added: false,
+                revoked,
+                admin_added,
+            }
+        })
+        .collect();
+    for change in batch.changes() {
+        if let PgChange::GrantMembership {
+            role,
+            member: m,
+            admin,
+        } = change
+            && m == member
+            && !entry.role.member_of.iter().any(|x| x.role == *role)
+        {
+            rows.push(MemberRow {
+                group: role.clone(),
+                admin: *admin,
+                added: true,
+                revoked: false,
+                admin_added: false,
+            });
+        }
+    }
+    rows
+}
+
+/// Add `entry` to `group`. A pending revoke of the same membership is taken back instead.
+pub fn add_membership(batch: &mut ChangeBatch, entry: &RoleEntry, group: &str, admin: bool) {
+    let member = entry.role.name.clone();
+    let slot = Slot::Membership(group.to_string(), member.clone());
+    if entry.role.member_of.iter().any(|x| x.role == group) {
+        batch.unset(&slot);
+        return;
+    }
+    batch.set(PgChange::GrantMembership {
+        role: group.to_string(),
+        member,
+        admin,
+    });
+}
+
+/// The row's ×: revoke a membership, take a pending revoke back, or drop a pending grant.
+pub fn toggle_membership(batch: &mut ChangeBatch, entry: &RoleEntry, group: &str) {
+    let member = entry.role.name.clone();
+    let slot = Slot::Membership(group.to_string(), member.clone());
+    let held = entry.role.member_of.iter().any(|x| x.role == group);
+    match batch.get(&slot) {
+        Some(PgChange::RevokeMembership { .. }) => batch.unset(&slot),
+        Some(PgChange::GrantMembership { .. }) if !held => batch.unset(&slot),
+        _ => batch.set(PgChange::RevokeMembership {
+            role: group.to_string(),
+            member,
+        }),
+    }
+}
+
+/// The row's admin box. A held membership can gain the option here, not lose it.
+pub fn toggle_admin(batch: &mut ChangeBatch, entry: &RoleEntry, group: &str) {
+    let member = entry.role.name.clone();
+    let slot = Slot::Membership(group.to_string(), member.clone());
+    let held = entry.role.member_of.iter().find(|x| x.role == group);
+    match (held, batch.get(&slot).cloned()) {
+        (Some(x), _) if x.admin => {}
+        (Some(_), Some(PgChange::GrantMembership { .. })) => batch.unset(&slot),
+        (Some(_), Some(_)) => {}
+        (Some(_), None) => batch.set(PgChange::GrantMembership {
+            role: group.to_string(),
+            member,
+            admin: true,
+        }),
+        (None, Some(PgChange::GrantMembership { admin, .. })) => {
+            batch.set(PgChange::GrantMembership {
+                role: group.to_string(),
+                member,
+                admin: !admin,
+            })
+        }
+        (None, _) => {}
+    }
+}
+
+/// One parameter row of the Parameters section.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParamRow {
+    pub name: String,
+    pub value: String,
+    /// Set or changed by the batch.
+    pub set: bool,
+    /// Reset by the batch.
+    pub reset: bool,
+}
+
+/// `name=value` split at the first `=`.
+fn split_param(text: &str) -> (String, String) {
+    match text.split_once('=') {
+        Some((name, value)) => (name.to_string(), value.to_string()),
+        None => (text.to_string(), String::new()),
+    }
+}
+
+/// The parameters `entry` will have, the pending sets and resets marked.
+pub fn parameters_view(batch: &ChangeBatch, entry: &RoleEntry) -> Vec<ParamRow> {
+    let role = entry.role.name.clone();
+    let mut rows: Vec<ParamRow> = entry
+        .role
+        .parameters
+        .iter()
+        .map(|text| {
+            let (name, value) = split_param(text);
+            match batch.get(&Slot::RoleParameter(role.clone(), name.clone())) {
+                Some(PgChange::SetRoleParameter { value: Some(v), .. }) => ParamRow {
+                    name,
+                    value: v.clone(),
+                    set: true,
+                    reset: false,
+                },
+                Some(PgChange::SetRoleParameter { value: None, .. }) => ParamRow {
+                    name,
+                    value,
+                    set: false,
+                    reset: true,
+                },
+                _ => ParamRow {
+                    name,
+                    value,
+                    set: false,
+                    reset: false,
+                },
+            }
+        })
+        .collect();
+    for change in batch.changes() {
+        if let PgChange::SetRoleParameter {
+            role: r,
+            name,
+            value: Some(value),
+        } = change
+            && *r == role
+            && !rows.iter().any(|row| row.name == *name)
+        {
+            rows.push(ParamRow {
+                name: name.clone(),
+                value: value.clone(),
+                set: true,
+                reset: false,
+            });
+        }
+    }
+    rows
+}
+
+/// Set a parameter of `entry`. A value equal to the one it has leaves nothing pending.
+pub fn set_parameter(batch: &mut ChangeBatch, entry: &RoleEntry, name: &str, value: String) {
+    let role = entry.role.name.clone();
+    let held = entry
+        .role
+        .parameters
+        .iter()
+        .map(|t| split_param(t))
+        .find(|(n, _)| n == name)
+        .map(|(_, v)| v);
+    batch.put(
+        Slot::RoleParameter(role.clone(), name.to_string()),
+        (held.as_deref() != Some(value.as_str())).then(|| PgChange::SetRoleParameter {
+            role,
+            name: name.to_string(),
+            value: Some(value),
+        }),
+    );
+}
+
+/// The row's ×: reset a held parameter, take a pending reset back, or drop a pending set.
+pub fn toggle_parameter(batch: &mut ChangeBatch, entry: &RoleEntry, name: &str) {
+    let role = entry.role.name.clone();
+    let slot = Slot::RoleParameter(role.clone(), name.to_string());
+    let held = entry
+        .role
+        .parameters
+        .iter()
+        .any(|t| split_param(t).0 == name);
+    match batch.get(&slot) {
+        Some(PgChange::SetRoleParameter { value: None, .. }) => batch.unset(&slot),
+        Some(_) if !held => batch.unset(&slot),
+        _ if held => batch.set(PgChange::SetRoleParameter {
+            role,
+            name: name.to_string(),
+            value: None,
+        }),
+        _ => {}
+    }
+}
+
+/// Whether any pending change edits `entry` (the list's dirty mark).
+pub fn role_dirty(batch: &ChangeBatch, entry: &RoleEntry) -> bool {
+    let name = entry.role.name.as_str();
+    batch.changes().iter().any(|c| match slot(c) {
+        Slot::Membership(_, member) => member == name,
+        _ => names_role(c, name),
+    })
+}
+
+/// The role's reverse-engineered DDL: `CREATE ROLE` with every attribute, its memberships, its
+/// parameters and its comment, rendered as the preview renders. No password is ever in it.
+pub fn role_ddl(role: &PgRole) -> String {
+    let f = RoleForm::of(role);
+    let attrs = RoleAttrs {
+        login: Some(f.login),
+        superuser: Some(f.superuser),
+        createdb: Some(f.createdb),
+        createrole: Some(f.createrole),
+        inherit: Some(f.inherit),
+        replication: Some(f.replication),
+        bypassrls: Some(f.bypassrls),
+        connection_limit: (f.connection_limit != -1).then_some(f.connection_limit),
+        valid_until: f.valid_until.clone().map(Some),
+        password: None,
+    };
+    let mut changes = vec![PgChange::CreateRole {
+        name: role.name.clone(),
+        attrs,
+    }];
+    for m in &role.member_of {
+        changes.push(PgChange::GrantMembership {
+            role: m.role.clone(),
+            member: role.name.clone(),
+            admin: m.admin,
+        });
+    }
+    for text in &role.parameters {
+        let (name, value) = split_param(text);
+        changes.push(PgChange::SetRoleParameter {
+            role: role.name.clone(),
+            name,
+            value: Some(value),
+        });
+    }
+    if role.comment.is_some() {
+        changes.push(PgChange::SetRoleComment {
+            name: role.name.clone(),
+            comment: role.comment.clone(),
+        });
+    }
+    changes
+        .iter()
+        .flat_map(|c| match render(c, Render::Preview) {
+            Ok(stmts) => stmts.into_iter().map(|s| format!("{s};")).collect(),
+            Err(error) => vec![format!("-- {error}")],
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn role(name: &str) -> PgRole {
+        PgRole {
+            name: name.into(),
+            login: true,
+            inherit: true,
+            connection_limit: -1,
+            member_of: vec![RoleMembership {
+                role: "readers".into(),
+                admin: false,
+            }],
+            parameters: vec!["statement_timeout=5s".into()],
+            ..PgRole::default()
+        }
+    }
+
+    fn held(name: &str) -> RoleEntry {
+        RoleEntry {
+            role: role(name),
+            new: false,
+        }
+    }
+
+    #[test]
+    fn a_key_reads_back_to_its_connection() {
+        let conn = DbConnId::generate();
+        assert_eq!(db_roles_from_key(&db_roles_key(conn)), Some(conn));
+        assert_eq!(db_roles_from_key("db:x"), None);
+    }
+
+    #[test]
+    fn a_failed_apply_names_the_statement_as_the_preview_shows_it() {
+        let mut tab = DbRolesTab::new(DbConnId::generate());
+        let entry = held("app");
+        set_password(&mut tab.batch, &entry, "s3cret".into());
+        let request = DbQueryId::generate();
+        tab.admin_request = Some(request);
+        let failure = kubiq_proto::db::DbEditFailure {
+            index: 0,
+            statement: "ALTER ROLE app WITH PASSWORD 's3cret'".into(),
+            failure: kubiq_proto::db::DbFailure::new(
+                kubiq_proto::db::DbFailureKind::Query,
+                "permission denied",
+            ),
+        };
+        assert_eq!(
+            tab.accept_admin(request, Err(failure)),
+            Some(RolesReply::Failed)
+        );
+        let error = tab.batch_error.clone().unwrap();
+        assert!(!error.contains("s3cret"));
+        assert!(error.contains("PASSWORD 'xxxxxx'"));
+        tab.admin_request = Some(request);
+        assert_eq!(
+            tab.accept_admin(request, Ok(1)),
+            Some(RolesReply::Applied(1))
+        );
+        assert!(tab.batch.is_empty() && !tab.close_blocked());
+    }
+
+    #[test]
+    fn an_attribute_edit_alters_only_what_changed_and_an_edit_back_leaves_nothing() {
+        let mut batch = ChangeBatch::default();
+        let entry = held("app");
+        let mut wanted = form_view(&batch, &entry);
+        wanted.createdb = true;
+        wanted.connection_limit = 5;
+        set_form(&mut batch, &entry, &wanted);
+        assert_eq!(
+            batch.changes(),
+            &[PgChange::AlterRole {
+                name: "app".into(),
+                attrs: RoleAttrs {
+                    createdb: Some(true),
+                    connection_limit: Some(5),
+                    ..RoleAttrs::default()
+                },
+            }]
+        );
+        assert_eq!(form_view(&batch, &entry), wanted);
+        set_form(&mut batch, &entry, &RoleForm::of(&entry.role));
+        assert!(batch.is_empty());
+    }
+
+    #[test]
+    fn the_password_is_its_own_change_and_never_shows() {
+        let mut batch = ChangeBatch::default();
+        let entry = held("app");
+        set_password(&mut batch, &entry, "s3cret".into());
+        assert!(password_pending(&batch, &entry));
+        assert!(!batch.preview_sql().contains("s3cret"));
+        assert!(!format!("{batch:?}").contains("s3cret"));
+        set_password(&mut batch, &entry, String::new());
+        assert!(batch.is_empty());
+    }
+
+    #[test]
+    fn a_new_role_is_edited_in_its_create() {
+        let mut batch = ChangeBatch::default();
+        batch.set(PgChange::CreateRole {
+            name: "etl".into(),
+            attrs: RoleAttrs::default(),
+        });
+        let entry = RoleEntry {
+            role: new_role("etl", &RoleAttrs::default()),
+            new: true,
+        };
+        let mut wanted = form_view(&batch, &entry);
+        wanted.login = true;
+        set_form(&mut batch, &entry, &wanted);
+        set_password(&mut batch, &entry, "pw".into());
+        assert_eq!(batch.len(), 1);
+        assert_eq!(
+            batch.preview_sql(),
+            "CREATE ROLE etl WITH LOGIN PASSWORD 'xxxxxx';"
+        );
+        batch.set(PgChange::GrantMembership {
+            role: "readers".into(),
+            member: "etl".into(),
+            admin: false,
+        });
+        toggle_drop(&mut batch, &entry);
+        assert!(batch.is_empty(), "dropping a new role takes what names it");
+    }
+
+    #[test]
+    fn memberships_grant_revoke_and_take_back() {
+        let mut batch = ChangeBatch::default();
+        let entry = held("app");
+        toggle_membership(&mut batch, &entry, "readers");
+        assert_eq!(
+            batch.destructive_targets(),
+            vec!["app from readers".to_string()]
+        );
+        assert!(membership_view(&batch, &entry)[0].revoked);
+        toggle_membership(&mut batch, &entry, "readers");
+        assert!(batch.is_empty());
+        add_membership(&mut batch, &entry, "writers", true);
+        let rows = membership_view(&batch, &entry);
+        assert_eq!(rows.len(), 2);
+        assert!(rows[1].added && rows[1].admin);
+        toggle_admin(&mut batch, &entry, "readers");
+        assert!(membership_view(&batch, &entry)[0].admin_added);
+        toggle_admin(&mut batch, &entry, "readers");
+        assert_eq!(batch.len(), 1);
+    }
+
+    #[test]
+    fn parameters_set_and_reset() {
+        let mut batch = ChangeBatch::default();
+        let entry = held("app");
+        set_parameter(&mut batch, &entry, "statement_timeout", "5s".into());
+        assert!(batch.is_empty(), "the value it has");
+        set_parameter(&mut batch, &entry, "work_mem", "64MB".into());
+        toggle_parameter(&mut batch, &entry, "statement_timeout");
+        let rows = parameters_view(&batch, &entry);
+        assert!(rows[0].reset);
+        assert!(rows[1].set);
+        toggle_parameter(&mut batch, &entry, "work_mem");
+        toggle_parameter(&mut batch, &entry, "statement_timeout");
+        assert!(batch.is_empty());
+    }
+
+    #[test]
+    fn a_rename_runs_last_and_a_drop_takes_the_rest() {
+        let mut batch = ChangeBatch::default();
+        let entry = held("app");
+        set_name(&mut batch, &entry, "api".into());
+        set_comment(&mut batch, &entry, Some("the API".into()));
+        let kinds: Vec<Slot> = batch.batch().iter().map(slot).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                Slot::RoleComment("app".into()),
+                Slot::RoleName("app".into())
+            ]
+        );
+        assert_eq!(name_view(&batch, &entry), "api");
+        toggle_drop(&mut batch, &entry);
+        assert_eq!(batch.len(), 1);
+        assert_eq!(batch.destructive_targets(), vec!["role app".to_string()]);
+    }
+
+    #[test]
+    fn the_ddl_names_every_attribute_and_no_password() {
+        let ddl = role_ddl(&role("app"));
+        assert!(ddl.starts_with("CREATE ROLE app WITH LOGIN NOSUPERUSER"));
+        assert!(ddl.contains("GRANT readers TO app;"));
+        assert!(ddl.contains("ALTER ROLE app SET statement_timeout = '5s';"));
+    }
+}

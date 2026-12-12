@@ -27,6 +27,13 @@ serde_json = "1"
 thiserror = "2"
 tracing = "0.1"
 sqlparser = { version = "=0.63.0", default-features = false, features = ["std", "visitor"] }
+# The SCRAM-SHA-256 verifier of a role password (`pg::scram`). The versions sqlx-postgres already
+# pulls: no new crate in the graph.
+sha2 = { version = "0.11", default-features = false }
+hmac = { version = "0.13", default-features = false }
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+rand = { version = "0.10", default-features = false, features = ["thread_rng"] }
+stringprep = "0.1"
 
 # ---- `drivers` ----
 rusqlite = { version = "0.40", optional = true, features = ["bundled", "column_decltype"] }

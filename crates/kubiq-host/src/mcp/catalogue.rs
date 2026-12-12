@@ -419,7 +419,7 @@ const SQL_QUERY: ToolSpec = ToolSpec {
 };
 const SQL_EXECUTE: ToolSpec = ToolSpec {
     name: "execute",
-    description: "Run up to 20 statements that may change data or schema, one after another, each committed on its own. Stops at the first failure and reports what ran. Only on connections with read-write access. Rows a statement returns (`returning`) obey `max_rows` and `max_field_size` as in query. Pass `panel` to also show the statements to the user in a named query panel.",
+    description: "Ask to run up to 20 statements that may change data or schema. Nothing runs at once: the user is asked to Apply or Reject them when your turn ends, so end your turn after this call. Once applied they run one after another, each committed on its own, stopping at the first failure, and the result arrives as your next message. Only on connections with read-write access. Rows a statement returns (`returning`) obey `max_rows` and `max_field_size` as in query. Pass `panel` to also show the statements to the user in a named query panel when they run.",
     schema: r#"{
         "type": "object",
         "properties": {
@@ -485,7 +485,7 @@ const SQL_EDIT_EDITOR: ToolSpec = ToolSpec {
 };
 const SQL_RUN_EDITOR: ToolSpec = ToolSpec {
     name: "run_editor",
-    description: "Run the text of a named editor (every statement in it, at most 20) on its connection and show the result in that editor's panel. Read-only on the read server; the write server runs it with write access. Output and limits as in query.",
+    description: "Run the text of a named editor (every statement in it, at most 20) on its connection and show the result in that editor's panel. Read-only on the read server. On the write server, text that only reads runs at once; text that may write waits for the user to Apply it when your turn ends, exactly as execute does, and the result arrives as your next message. Output and limits as in query.",
     schema: r#"{
         "type": "object",
         "properties": {
@@ -495,6 +495,86 @@ const SQL_RUN_EDITOR: ToolSpec = ToolSpec {
             "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
         },
         "required": ["name", "max_rows", "max_field_size"]
+    }"#,
+};
+
+const SQL_TABLE_PROPERTIES: ToolSpec = ToolSpec {
+    name: "table_properties",
+    description: "Everything about one PostgreSQL table, as the user's Properties tabs show it: general (owner, tablespace, comment, size), columns, constraints, indexes, privileges, statistics and the DDL. Needs a connection with the PostgreSQL advanced mode on (list_connections says `advanced`).",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Omit for the connection's own."},
+            "schema": {"type": "string", "default": "public"},
+            "table": {"type": "string"},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        },
+        "required": ["table"]
+    }"#,
+};
+const SQL_LIST_ROLES: ToolSpec = ToolSpec {
+    name: "list_roles",
+    description: "Every role of a PostgreSQL server: its attributes (login, superuser, createdb, createrole, inherit, replication, bypassrls, connection limit, expiry), memberships, parameters and comment. Needs a connection with the PostgreSQL advanced mode on.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        }
+    }"#,
+};
+/// The `PgChange` JSON shape, shared by the two change tools' descriptions.
+macro_rules! pg_change_shape {
+    () => {
+        " `changes` is a list (1 to 50) of PgChange objects. Each object has exactly one key, the change kind, whose value holds its fields. `table` is always {\"schema\": \"public\", \"name\": \"orders\"}. Optional fields may be left out or null; boolean fields are required. Kinds and fields: RenameTable{table,to}; SetOwner{table,owner}; SetTablespace{table,tablespace|null}; SetTableComment{table,comment|null}; AddColumn{table,column:{name,data_type,not_null,default?,comment?}}; DropColumn{table,name,cascade}; RenameColumn{table,from,to}; SetColumnType{table,name,data_type,using?}; SetNotNull{table,name,not_null}; SetColumnDefault{table,name,default|null}; SetColumnComment{table,name,comment|null}; AddConstraint{table,name?,definition} (definition like \"CHECK (qty > 0)\" or \"FOREIGN KEY (c) REFERENCES t (id)\"); DropConstraint{table,name,cascade}; CreateIndex{table,index:{name?,unique,method?,columns:[...],predicate?,concurrently}}; DropIndex{schema,name,concurrently}; Grant{table,grantee,privileges:[\"SELECT\",...],with_grant}; Revoke{table,grantee,privileges}; CreateRole{name,attrs}; AlterRole{name,attrs}; RenameRole{from,to}; DropRole{name}; SetRoleComment{name,comment|null}; GrantMembership{role,member,admin}; RevokeMembership{role,member}; SetRoleParameter{role,name,value|null}. attrs holds optional login, superuser, createdb, createrole, inherit, replication, bypassrls (booleans), connection_limit (-1 is no limit), valid_until, password. A CreateIndex or DropIndex with concurrently true must be the only change of its batch. SQL fragments (data_type, default, definition, predicate, using) may not hold a `;`, a comment, a `$` outside quotes, an E'...' string or a backslash in a string literal. Example: [{\"AddColumn\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"column\": {\"name\": \"note\", \"data_type\": \"text\", \"not_null\": false}}}, {\"CreateIndex\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"index\": {\"unique\": false, \"columns\": [\"customer_id\"], \"concurrently\": false}}}, {\"Grant\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"grantee\": \"reporting\", \"privileges\": [\"SELECT\"], \"with_grant\": false}}]"
+    };
+}
+const SQL_PREVIEW_CHANGES: ToolSpec = ToolSpec {
+    name: "preview_changes",
+    description: concat!(
+        "Render PostgreSQL advanced-mode changes to the SQL they would run, without running anything. Secrets (role passwords) are masked. Use it to check a batch before apply_changes. `transactional` says whether the batch can run in one transaction (a CONCURRENTLY index change cannot, and must be alone in its batch).",
+        pg_change_shape!()
+    ),
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "changes": {"type": "array", "items": {"type": "object"}, "minItems": 1, "maxItems": 50}
+        },
+        "required": ["changes"]
+    }"#,
+};
+const SQL_APPLY_CHANGES: ToolSpec = ToolSpec {
+    name: "apply_changes",
+    description: concat!(
+        "Ask to apply PostgreSQL advanced-mode changes (tables, columns, constraints, indexes, privileges, roles) on a connection with the advanced mode on. Nothing runs at once: the user is shown the SQL and asked to Apply or Reject it when your turn ends, so end your turn after this call. Once applied the host renders the changes again and runs them as one transaction where it can, and the result (statements run, or the failing statement) arrives as your next message.",
+        pg_change_shape!()
+    ),
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Omit for the connection's own."},
+            "changes": {"type": "array", "items": {"type": "object"}, "minItems": 1, "maxItems": 50},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        },
+        "required": ["changes"]
+    }"#,
+};
+const SQL_EDIT_ROWS: ToolSpec = ToolSpec {
+    name: "edit_rows",
+    description: "Ask to insert, update or delete rows of one table, as the user's table grid does. Nothing runs at once: the user is shown the SQL and asked to Apply or Reject it when your turn ends, so end your turn after this call. Once applied every edit runs in one transaction, and the result (rows changed, or the failing statement) arrives as your next message. Each edit is {\"op\": \"insert\", \"values\": {column: value}}, {\"op\": \"update\", \"key\": {column: value}, \"set\": {column: value}} or {\"op\": \"delete\", \"key\": {column: value}}. Values are JSON: null is NULL, strings are read as the column's type (dates as \"2024-05-01\", bytes as \"0x…\"). A key must name every primary key column; without a primary key it matches on the columns given and touches one row. Example: [{\"op\": \"update\", \"key\": {\"id\": 7}, \"set\": {\"status\": \"shipped\"}}, {\"op\": \"delete\", \"key\": {\"id\": 9}}]",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Omit for the connection's own."},
+            "schema": {"type": "string"},
+            "table": {"type": "string"},
+            "edits": {"type": "array", "items": {"type": "object"}, "minItems": 1, "maxItems": 200},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        },
+        "required": ["table", "edits"]
     }"#,
 };
 
@@ -1989,6 +2069,9 @@ pub const SERVERS: &[ServerSpec] = &[
             SQL_LIST_CONNECTIONS,
             SQL_LIST_OBJECTS,
             SQL_DESCRIBE_TABLE,
+            SQL_TABLE_PROPERTIES,
+            SQL_LIST_ROLES,
+            SQL_PREVIEW_CHANGES,
             SQL_EXPORT_DBML,
             SQL_QUERY,
             SQL_GET_BLOB,
@@ -2001,14 +2084,19 @@ pub const SERVERS: &[ServerSpec] = &[
     ServerSpec {
         name: KUBIQ_SQL_WRITE,
         title: "SQL (read and write)",
-        description: "Read and change the project's databases, on the connections the user marked read-write. Everything the read server does, plus execute. Look before you write (list_objects, describe_table), keep statements narrow, and use a named editor when the user should see a change before it runs.",
+        description: "Read and change the project's databases, on the connections the user marked read-write. Everything the read server does, plus execute, apply_changes and edit_rows. Every write waits for the user: they are asked to Apply or Reject it when your turn ends, and the outcome arrives as your next message. Look before you write (list_objects, describe_table), keep statements narrow, and end your turn after asking for a write.",
         tools: &[
             SQL_LIST_CONNECTIONS,
             SQL_LIST_OBJECTS,
             SQL_DESCRIBE_TABLE,
+            SQL_TABLE_PROPERTIES,
+            SQL_LIST_ROLES,
+            SQL_PREVIEW_CHANGES,
             SQL_EXPORT_DBML,
             SQL_QUERY,
             SQL_EXECUTE,
+            SQL_APPLY_CHANGES,
+            SQL_EDIT_ROWS,
             SQL_GET_BLOB,
             SQL_OPEN_EDITOR,
             SQL_READ_EDITOR,
@@ -2145,8 +2233,17 @@ mod tests {
     fn only_the_write_sql_server_has_execute_and_both_require_their_sizes() {
         let tools =
             |name: &str| -> Vec<&'static ToolSpec> { server(name).unwrap().tools.iter().collect() };
-        assert!(!tools(KUBIQ_SQL_READ).iter().any(|t| t.name == "execute"));
-        assert!(tools(KUBIQ_SQL_WRITE).iter().any(|t| t.name == "execute"));
+        // Every write tool is the write server's alone, and the read server answers none of them.
+        for write in ["execute", "apply_changes", "edit_rows"] {
+            #[cfg(feature = "db")]
+            assert!(crate::mcp::sql::write_only(write), "{write}");
+            assert!(!tools(KUBIQ_SQL_READ).iter().any(|t| t.name == write), "{write}");
+            assert!(tools(KUBIQ_SQL_WRITE).iter().any(|t| t.name == write), "{write}");
+        }
+        #[cfg(feature = "db")]
+        for read in tools(KUBIQ_SQL_READ) {
+            assert!(!crate::mcp::sql::write_only(read.name), "{}", read.name);
+        }
         for name in [KUBIQ_SQL_READ, KUBIQ_SQL_WRITE] {
             for tool in tools(name) {
                 if matches!(tool.name, "query" | "execute" | "run_editor") {

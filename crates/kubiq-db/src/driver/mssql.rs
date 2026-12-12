@@ -38,7 +38,7 @@ use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 use super::{
     CancelHandle, ColumnMeta, Connection, DbError, DbObject, ExecOptions, ExecOutcome, ObjectKind,
     Plan, PlanFormat, Result, ResultSet, Structure, StructureScope, TableRef, database_or_current,
-    log_statement, plan, structure,
+    log_statement, loggable, plan, structure,
 };
 use crate::conn::{ConnectionConfig, DbKind, ParseError, SslMode};
 use crate::value::Value;
@@ -633,7 +633,7 @@ impl MsSql {
             }
             r
         })();
-        log_statement(DbKind::MsSql, what, sql, ro, started, result)
+        log_statement(DbKind::MsSql, what, loggable(sql, opts), ro, started, result)
     }
 }
 

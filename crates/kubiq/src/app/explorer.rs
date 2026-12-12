@@ -1182,11 +1182,16 @@ impl AppState {
             FileDialog::DiscardChanges { key } => {
                 self.close_file_dialog(cx);
                 // A table tab's pending edits ask the same question (`close_active_db_tab`).
-                match crate::state::db::db_table_from_key(&key) {
-                    Some(_) => self
-                        .pending_panels
-                        .push(PanelEdit::Close(PanelKind::DbTable(key))),
-                    None => self.force_close_tab(&key, cx),
+                // So does a Roles panel's pending batch. Their state goes before the close, so
+                // the close does not ask again.
+                if crate::state::db::db_table_from_key(&key).is_some()
+                    || crate::state::db::db_roles_from_key(&key).is_some()
+                {
+                    if let Some(project) = self.project(cx) {
+                        self.discard_db_tab(project, &key, cx);
+                    }
+                } else {
+                    self.force_close_tab(&key, cx);
                 }
                 return;
             }

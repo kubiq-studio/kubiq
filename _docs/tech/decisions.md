@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-12-10
+updated: 2026-12-12
 verified: 2026-10-08
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -6465,6 +6465,29 @@ send a file that is not in the project, or to send the token or the key somewher
 Nothing survives a restart: a share the host could not delete stays on the server until its expiry
 or its download limit. The options are fixed lists that fit the default server's limits (20
 downloads, 72 hours). A link carries its key, so anyone who has it can download.
+
+### D262 — Every agent write to a database is confirmed by the user through an armed dialog
+
+A write tool of `kubiq-sql-write` (`execute`, `apply_changes`, `edit_rows`, and `run_editor` on
+text that fails the read-only gate) runs nothing when it is called. It checks its arguments,
+renders the SQL, files the write in `mcp/sql/confirm.rs` and arms a confirm dialog against the
+calling conversation (`D210`). The dialog rises when the turn ends and shows the connection, the
+database and every statement, with the options *Apply* and *Reject*. The coordinator records each
+answer before the armed table settles the row. When the batch is complete (`G362`), a thread of its
+own runs the applied writes in the order the dialogs were raised and prompts the agent once with
+the answers and each outcome. A rejected, dismissed or forgotten write runs nothing. A terminal
+pane cannot write, because it has no conversation to ask in.
+
+**Why:** a connection marked `rw` lets an agent change real data and schema, and a model's
+`DELETE` or `DROP` is not undone by a later turn. The user sees the exact SQL before it runs, in
+the dialog every other agent question uses, and the agent learns the outcome in the same
+place it learns every other answer. The write runs after the turn ended, so no tool call waits on a
+person and no harness tool timeout is in play (`D175`).
+
+**Cost:** a write takes two turns: one to ask, one to read the result. An agent cannot chain a
+write and a read of its effect in one turn. A user who types instead of answering cancels every
+write of that turn. The result reaches the agent as an ask answer does (`answer_as_turn`), so a
+turn the user started while the write ran holds it until that turn ends (`D234`).
 
 ## Related docs
 

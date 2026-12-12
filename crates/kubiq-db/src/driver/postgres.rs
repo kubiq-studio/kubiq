@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::TryStreamExt;
 use sqlx_core::column::Column;
-use sqlx_core::connection::Connection as _;
+use sqlx_core::connection::{ConnectOptions as _, Connection as _};
 use sqlx_core::executor::Executor;
 use sqlx_core::raw_sql::raw_sql;
 use sqlx_core::row::Row;
@@ -43,12 +43,14 @@ use tokio::runtime::Runtime;
 use super::{
     CancelHandle, ColumnMeta, Connection, DbError, DbObject, ExecOptions, ExecOutcome, ObjectKind,
     Plan, PlanFormat, Result, ResultSet, Structure, StructureScope, TableProps, TableRef, canonical,
-    database_or_current, log_statement, plan, strip_terminator, structure,
+    database_or_current, log_statement, loggable, plan, strip_terminator, structure,
 };
 use crate::conn::{ConnectionConfig, DbKind, SslMode};
 use crate::value::{DataType, Value};
 
 mod props;
+mod roles;
+use crate::pg::PgRole;
 
 /// Sessions kept besides the current one.
 const EXTRA_SESSIONS: usize = 3;
@@ -164,7 +166,9 @@ fn options(cfg: &ConnectionConfig, db: &str) -> PgConnectOptions {
     if cfg.read_only {
         o = o.options([("default_transaction_read_only", "on")]);
     }
-    o
+    // `guarded` logs every statement itself, and withholds one that carries a secret. sqlx's own
+    // statement log (slow statements at `warn`) would write the clear text.
+    o.disable_statement_logging()
 }
 
 async fn open_one(cfg: &ConnectionConfig, db: &str) -> Result<PgConnection> {
@@ -358,7 +362,7 @@ impl Postgres {
             }
             r
         })();
-        log_statement(DbKind::Postgres, what, sql, ro, started, result)
+        log_statement(DbKind::Postgres, what, loggable(sql, opts), ro, started, result)
     }
 }
 
@@ -619,6 +623,17 @@ impl Connection for Postgres {
         props::read(schema, &table.name, |sql| {
             Ok(self
                 .rows(db.as_deref(), sql)?
+                .iter()
+                .map(|r| (0..r.len()).map(|i| text(r, i)).collect())
+                .collect())
+        })
+        .map(Some)
+    }
+
+    fn roles(&mut self) -> Result<Option<Vec<PgRole>>> {
+        roles::read(|sql| {
+            Ok(self
+                .rows(None, sql)?
                 .iter()
                 .map(|r| (0..r.len()).map(|i| text(r, i)).collect())
                 .collect())

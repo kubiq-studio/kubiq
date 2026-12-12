@@ -104,6 +104,10 @@ pub struct Settled {
     /// The rows that had something to say, in the order they were raised. A row the user
     /// dismissed is not here, and a batch every row of which was dismissed leaves this empty.
     pub asks: Vec<(Vec<AskQuestion>, Vec<AskAnswer>)>,
+    /// Every row of the batch, answered or dismissed, in the order it was raised. A caller that
+    /// filed something of its own against a row (a confirmed database write, `D261`) finds it by
+    /// these ids.
+    pub rows: Vec<AskId>,
 }
 
 /// What settling one row did to its batch.
@@ -315,19 +319,21 @@ impl Armed {
         // The last of them. The whole batch leaves the table together, in the order it was raised,
         // which is the order `rows` already holds it in.
         let mut asks = Vec::new();
+        let mut rows = Vec::new();
         let mut keeping = Vec::with_capacity(table.rows.len());
         for row in std::mem::take(&mut table.rows) {
             if row.batch != batch {
                 keeping.push(row);
                 continue;
             }
+            rows.push(row.ask_id);
             match row.said {
                 Some(said) if !said.is_empty() => asks.push((row.questions, said)),
                 _ => {}
             }
         }
         table.rows = keeping;
-        Answering::Settled(Settled { arming, asks })
+        Answering::Settled(Settled { arming, asks, rows })
     }
 
     /// Forget everything one conversation registered, and say which of them the window has on
@@ -361,6 +367,19 @@ impl Armed {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Whether a row with this id is still in the table, raised or not, settled or not. A
+    /// confirmed write (`D261`) whose row has gone without a decision is forgotten on this test.
+    pub fn holds(&self, ask_id: AskId) -> bool {
+        self.lock().rows.iter().any(|row| row.ask_id == ask_id)
+    }
+
+    /// The conversation that armed the row `ask_id`. `None` when no row has this id. The
+    /// coordinator checks it against the conversation an answer names, so a client cannot settle
+    /// another conversation's row.
+    pub fn owner(&self, ask_id: AskId) -> Option<AgentId> {
+        self.lock().rows.iter().find(|row| row.ask_id == ask_id).map(|row| row.agent)
     }
 
     /// Poisoned means a thread panicked holding it, and the table is a list of questions rather
@@ -721,12 +740,14 @@ mod tests {
         let registered = prose(&Settled {
             arming: Arming::Registered,
             asks: asks.clone(),
+            rows: Vec::new(),
         })
         .expect("something was said");
         assert!(registered.contains("you registered"), "{registered}");
         let handed = prose(&Settled {
             arming: Arming::HandedOver,
             asks,
+            rows: Vec::new(),
         })
         .expect("something was said");
         assert!(handed.contains("without an answer"), "{handed}");
@@ -739,6 +760,7 @@ mod tests {
         let text = prose(&Settled {
             arming: Arming::Registered,
             asks: vec![one("First", "Left"), one("Second", "Right")],
+            rows: Vec::new(),
         })
         .expect("something was said");
         assert!(text.contains("every question you registered"), "{text}");
@@ -761,6 +783,7 @@ mod tests {
         let text = prose(&Settled {
             arming: Arming::Registered,
             asks,
+            rows: Vec::new(),
         })
         .expect("something was said");
         assert!(text.contains("Direction — Which way?"), "{text}");

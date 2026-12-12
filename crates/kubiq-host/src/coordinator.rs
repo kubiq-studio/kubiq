@@ -485,6 +485,13 @@ struct Coordinator {
     /// one (`D234`), by agent, with the window that answered — sent as one turn by the run loop
     /// once that turn ends, dropped if the conversation goes first.
     held_answers: HashMap<AgentId, (ClientId, Vec<String>)>,
+    /// The outcome reports of confirmed database writes (`D262`), by agent: the settling thread
+    /// sends each one here and wakes the run loop. [`Self::collect_settled_writes`] delivers it as
+    /// an ask answer is delivered ([`Self::answer_as_turn`]), so a turn in flight holds it.
+    settled_writes: (
+        flume::Sender<(AgentId, String)>,
+        flume::Receiver<(AgentId, String)>,
+    ),
     /// Every question an agent has put to the user and not yet had an answer to. `Arc` because
     /// the MCP listener parks its tool calls on the same table this thread answers into — the two
     /// halves of an ask never meet anywhere else (`D138`, [`crate::ask`]).
@@ -494,6 +501,9 @@ struct Coordinator {
     /// a row, the conversation's pump raises it at the turn boundary, and this thread turns the
     /// answer into the next turn's prompt (`D175`, [`crate::armed`]).
     armed: Arc<crate::armed::Armed>,
+    /// The SQL servers' reach, kept for the database writes an agent filed for the user's
+    /// confirmation (`D262`): an answer decides one, and a settled batch runs the applied ones.
+    sql: crate::mcp::SqlReach,
     /// Armed dialogs that are a cell document's run gate: the answer is also that document's
     /// decision (`Message::ArmCellGate`).
     cell_gates: HashMap<kubiq_proto::ids::AskId, (ProjectId, AgentId, String, String, String)>,
@@ -1205,6 +1215,12 @@ impl Coordinator {
         let workspace_asks = flume::unbounded();
         // The agents' code navigation tools reach the run loop through this one.
         let code_asks = flume::unbounded();
+        // The SQL servers' reach, kept here as well: a database write an agent asks for is armed
+        // as its confirm dialog, and this thread decides it and runs it once applied (`D262`).
+        let sql = crate::mcp::SqlReach::new(
+            db.agent_handle(host.mailbox(To::Everyone)),
+            armed.clone(),
+        );
         let mcp = crate::mcp::start(
             mcp_agents.clone(),
             host.voice(),
@@ -1233,9 +1249,7 @@ impl Coordinator {
                 asks: asks.clone(),
                 armed: armed.clone(),
             }),
-            Some(crate::mcp::SqlReach::new(
-                db.agent_handle(host.mailbox(To::Everyone)),
-            )),
+            Some(sql.clone()),
             Some(crate::mcp::ArchifyReach {
                 everyone: host.mailbox(To::Everyone),
             }),
@@ -1529,8 +1543,10 @@ impl Coordinator {
             doc_queue: Default::default(),
             doc_backoff: HashMap::new(),
             held_answers: HashMap::new(),
+            settled_writes: flume::unbounded(),
             asks,
             armed,
+            sql,
             cell_gates: HashMap::new(),
             browser_commands,
             remote_calls,
@@ -1641,6 +1657,7 @@ impl Coordinator {
             self.adopt_harness_titles();
             self.reap_conversations();
             self.flush_doc_queue();
+            self.collect_settled_writes();
             self.flush_held_answers();
             self.flush_mission_feedback();
             self.register_clones();
@@ -4547,7 +4564,7 @@ impl Coordinator {
                 // table is holding this ask. An answer naming an ask nobody is holding — one that
                 // timed out while the dialog was still open, or a second answer — is dropped
                 // quietly by both.
-                if !self.drives(client, agent_id) {
+                if !self.drives(client, agent_id) || !self.ask_belongs(ask_id, agent_id) {
                     return;
                 }
                 // The two modes differ only here. A parked call is released with the outcome and
@@ -4568,11 +4585,12 @@ impl Coordinator {
                 if let Some(gate) = self.cell_gates.remove(&ask_id) {
                     self.decide_cell_gate(gate, &outcome);
                 }
+                // A database write's confirm dialog is decided before the armed table settles the
+                // row, so the write is never left without its decision (`D262`).
+                self.sql.writes.decide(ask_id, &outcome);
                 match self.armed.answer(ask_id, &outcome) {
                     crate::armed::Answering::Settled(settled) => {
-                        if let Some(text) = crate::armed::prose(&settled) {
-                            self.answer_as_turn(client, agent_id, text);
-                        }
+                        self.settle_batch(client, agent_id, settled);
                     }
                     crate::armed::Answering::Waiting { .. } => {}
                     crate::armed::Answering::NotOurs => {
@@ -4591,6 +4609,7 @@ impl Coordinator {
                 ask_id,
                 why,
             } => match self.conversation_owners.get(&agent_id).copied() {
+                Some((owner, _)) if owner == client && !self.ask_belongs(ask_id, agent_id) => {}
                 Some((owner, _)) if owner == client => {
                     // An id the host is no longer holding — one that timed out first — is
                     // dropped quietly by the table. Both tables: a window that cannot draw a
@@ -4601,10 +4620,9 @@ impl Coordinator {
                     // contributes nothing, and if it was the last one still open the rest is
                     // submitted here (`G362`).
                     self.asks.end(ask_id, why);
-                    if let crate::armed::Answering::Settled(settled) = self.armed.close(ask_id)
-                        && let Some(text) = crate::armed::prose(&settled)
-                    {
-                        self.answer_as_turn(client, agent_id, text);
+                    self.sql.writes.dismiss(ask_id);
+                    if let crate::armed::Answering::Settled(settled) = self.armed.close(ask_id) {
+                        self.settle_batch(client, agent_id, settled);
                     }
                 }
                 Some((owner, _)) => self.host.send(
@@ -5275,6 +5293,8 @@ impl Coordinator {
             | Message::DbTree { .. }
             | Message::DbExportDbml { .. }
             | Message::DbTableProps { .. }
+            | Message::DbRoles { .. }
+            | Message::DbAdminApply { .. }
             | Message::DbTablePage { .. }
             | Message::DbQuery { .. }
             | Message::DbApplyEdits { .. }
@@ -6694,6 +6714,8 @@ impl Coordinator {
     /// alone. What a prompt from the window does: the user answered by typing.
     fn close_armed_dialogs(&mut self, agent_id: AgentId) {
         let closed = self.armed.close_for_agent(agent_id);
+        // A write waiting on one of those dialogs runs nothing now (`D262`).
+        self.sql.writes.forget_agent(agent_id);
         self.tell_asks_closed(agent_id, closed, AskClosed::Gone);
     }
 
@@ -6703,6 +6725,7 @@ impl Coordinator {
         // screen must stop offering an answer that would open a turn on a conversation that has
         // gone. A row still armed is simply forgotten — nothing was ever drawn for it.
         closed.extend(self.armed.close_for_agent(agent_id));
+        self.sql.writes.forget_agent(agent_id);
         self.tell_asks_closed(agent_id, closed, why);
     }
 
@@ -6739,6 +6762,29 @@ impl Coordinator {
             }
             // The agent has already gone; its last messages are in flight behind it.
             None => false,
+        }
+    }
+
+    /// Whether `ask_id` is not held for a conversation other than `agent_id`. Every table that can
+    /// hold it is asked: the armed rows, the parked calls and the database writes. An id none of
+    /// them holds passes, and each table then drops it quietly. A window drives only its own
+    /// conversations ([`Self::drives`]), so without this check it could approve another
+    /// conversation's database write by naming its id.
+    fn ask_belongs(&self, ask_id: AskId, agent_id: AgentId) -> bool {
+        let owner = self
+            .armed
+            .owner(ask_id)
+            .or_else(|| self.asks.owner(ask_id))
+            .or_else(|| self.sql.writes.owner(ask_id));
+        match owner {
+            Some(owner) if owner != agent_id => {
+                tracing::warn!(
+                    ask = %ask_id,
+                    "an answer for agent {agent_id} named an ask that agent {owner} holds"
+                );
+                false
+            }
+            _ => true,
         }
     }
 
@@ -7716,6 +7762,59 @@ impl Coordinator {
         };
         let effects = change(&mut self.missions.lock(), &ctx);
         self.apply_effects(Some(client), effects);
+    }
+
+    /// A batch of armed dialogs is complete (`G362`): prompt the agent with what was said.
+    ///
+    /// **A batch with a database write in it is settled off this thread** (`D262`). The writes the
+    /// user applied run on a thread of their own, in the order their dialogs were raised, because
+    /// a write waits on a server. That thread then prompts the agent once, through the host's own
+    /// voice, with the answers and every write's outcome. A batch with no write is the plain
+    /// answer, as before.
+    fn settle_batch(&mut self, client: ClientId, agent_id: AgentId, settled: crate::armed::Settled) {
+        let said = crate::armed::prose(&settled);
+        let writes = self.sql.writes.take(&settled.rows);
+        if writes.is_empty() {
+            if let Some(text) = said {
+                self.answer_as_turn(client, agent_id, text);
+            }
+            return;
+        }
+        let reach = self.sql.clone();
+        let voice = self.host.voice();
+        let done = self.settled_writes.0.clone();
+        let spawned = std::thread::Builder::new()
+            .name("kubiq-sql-confirm".to_string())
+            .spawn(move || {
+                let report = crate::mcp::sql::confirm::settle(writes, |write| {
+                    crate::mcp::sql::run_confirmed(&reach, write)
+                });
+                let text = match said {
+                    Some(said) => format!("{said}\n{report}"),
+                    None => report,
+                };
+                // Back to the run loop, which delivers it as an answer (held while a turn runs,
+                // `D234`). The ping only wakes the loop.
+                if done.send((agent_id, text)).is_ok() {
+                    voice.say(Message::Ping { nonce: 0 });
+                }
+            });
+        if let Err(error) = spawned {
+            tracing::error!("confirmed database writes could not be run on a thread of their own: {error}");
+        }
+    }
+
+    /// Deliver the outcome reports of confirmed database writes, each to the window that owns its
+    /// conversation now, as [`Self::answer_as_turn`] delivers an answer. A conversation that has
+    /// gone drops its report.
+    fn collect_settled_writes(&mut self) {
+        while let Ok((agent_id, text)) = self.settled_writes.1.try_recv() {
+            let Some((client, _)) = self.conversation_owners.get(&agent_id).copied() else {
+                tracing::info!("a database write's outcome found its conversation gone");
+                continue;
+            };
+            self.answer_as_turn(client, agent_id, text);
+        }
     }
 
     /// An answered ask's prose, as the turn it opens (`D175`) — now where the conversation can take
@@ -12789,6 +12888,50 @@ mod tests {
             .remove(&agent_id)
             .unwrap()
             .stop(true);
+    }
+
+    /// A window answers only the asks of the conversation it names. Naming its own conversation
+    /// with another conversation's ask id settles nothing: not the row, not a database write.
+    #[test]
+    fn an_answer_cannot_settle_another_conversations_ask() {
+        let (mut coordinator, client) = test_coordinator();
+        let (mine, _project, written) =
+            seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let (theirs, _other, their_written) =
+            seed_live_conversation_writing(&mut coordinator, &client, 0);
+
+        let ask_id = coordinator.armed.arm(theirs, vec![armed_question()]);
+        coordinator.armed.fire(theirs);
+
+        coordinator.dispatch(
+            client.id(),
+            Message::AnswerAsk {
+                agent_id: mine,
+                ask_id,
+                outcome: AskOutcome::Answered(vec![kubiq_proto::ask::AskAnswer {
+                    question: 0,
+                    chosen: vec!["Left".to_string()],
+                    other: None,
+                    notes: None,
+                }]),
+            },
+        );
+        coordinator.dispatch(
+            client.id(),
+            Message::AskEnded {
+                agent_id: mine,
+                ask_id,
+                why: AskClosed::Gone,
+            },
+        );
+
+        assert!(coordinator.armed.holds(ask_id), "the row is untouched");
+        assert!(prompts(&written).is_empty());
+        assert!(prompts(&their_written).is_empty());
+
+        for agent in [mine, theirs] {
+            coordinator.conversations.remove(&agent).unwrap().stop(true);
+        }
     }
 
     /// `G362`: two dialogs registered in one turn are raised together and answered one at a time,

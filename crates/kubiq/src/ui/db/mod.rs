@@ -5,7 +5,8 @@
 //! panel, [`table`] a centre tab, [`sql`] a bottom tab, [`settings`] the section's body. Each
 //! package declares the modules under its own file (`table.rs` its grid and cell editors, `sql.rs`
 //! its plan view, `explorer.rs` the connection form), so this file does not grow with them.
-//! [`keys`] holds the actions and bindings of both tab kinds.
+//! [`roles`] is the Roles panel of an advanced connection, a centre tab. [`keys`] holds the actions
+//! and bindings of both tab kinds.
 
 use gpui::{AnyElement, Context, IntoElement, Styled, Window, div, px};
 
@@ -16,6 +17,7 @@ use crate::ui::{empty, mark};
 
 pub mod explorer;
 pub mod keys;
+pub mod roles;
 pub mod settings;
 pub mod sql;
 pub mod table;

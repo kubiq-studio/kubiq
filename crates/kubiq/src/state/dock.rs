@@ -195,6 +195,9 @@ pub enum PanelKind {
     /// One SQL editor tab, named by its session — `dbsql:<session id>`. A bottom-dock tab, several
     /// at once.
     DbSql(String),
+    /// One connection's Roles panel (PostgreSQL advanced mode), named by its key —
+    /// `state/db`'s `db_roles_key`, `dbroles:<conn>`. A centre tab, one per connection.
+    DbRoles(String),
     /// One internal-browser tab, named by its key — `state/browser`'s `browser:<n>`. A centre tab,
     /// several at once, in every rail mode. Never saved into a layout: a page is not something a
     /// saved arrangement can put back.
@@ -234,6 +237,9 @@ impl PanelKind {
     /// The name every SQL tab answers, on [`Self::DB_TABLE`]'s terms.
     pub const DB_SQL: &'static str = "kubiq.db.sql";
 
+    /// The name every Roles panel answers, on [`Self::DB_TABLE`]'s terms.
+    pub const DB_ROLES: &'static str = "kubiq.db.roles";
+
     /// The name every named-board tab answers, on [`Self::DB_TABLE`]'s terms: the slug travels in
     /// the payload.
     pub const BOARD: &'static str = "kubiq.board";
@@ -263,6 +269,7 @@ impl PanelKind {
             | PanelKind::Kb(_)
             | PanelKind::DbTable(_)
             | PanelKind::DbSql(_)
+            | PanelKind::DbRoles(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
             | PanelKind::MissionView(_) => PanelClass::Centre,
@@ -290,6 +297,7 @@ impl PanelKind {
             | PanelKind::Kb(_)
             | PanelKind::DbTable(_)
             | PanelKind::DbSql(_)
+            | PanelKind::DbRoles(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
             | PanelKind::MissionView(_) => Region::Centre,
@@ -352,6 +360,7 @@ impl PanelKind {
             PanelKind::DbExplorer => "kubiq.db.explorer",
             PanelKind::DbTable(_) => Self::DB_TABLE,
             PanelKind::DbSql(_) => Self::DB_SQL,
+            PanelKind::DbRoles(_) => Self::DB_ROLES,
             PanelKind::Browser(_) => "kubiq.browser",
             PanelKind::Board(_) => Self::BOARD,
             PanelKind::Task => "kubiq.task",
@@ -426,7 +435,9 @@ impl PanelKind {
     /// list a database tab is not in.
     pub fn db_key(&self) -> Option<&str> {
         match self {
-            PanelKind::DbTable(key) | PanelKind::DbSql(key) => Some(key.as_str()),
+            PanelKind::DbTable(key) | PanelKind::DbSql(key) | PanelKind::DbRoles(key) => {
+                Some(key.as_str())
+            }
             _ => None,
         }
     }
@@ -532,7 +543,7 @@ impl PanelKind {
             // The database explorer is DB's furniture; the two tab kinds are drawn while their tab
             // is open (`file_open` carries that, as it does for a document) and only in DB mode.
             PanelKind::DbExplorer => at.has_project && matches!(at.rail_mode, Some(RailMode::DB)),
-            PanelKind::DbTable(_) | PanelKind::DbSql(_) => {
+            PanelKind::DbTable(_) | PanelKind::DbSql(_) | PanelKind::DbRoles(_) => {
                 at.has_project && matches!(at.rail_mode, Some(RailMode::DB)) && at.file_open
             }
             // A browser tab is drawn in every mode, while the project still holds it
@@ -595,6 +606,7 @@ impl PanelKind {
                     | PanelKind::DbExplorer
                     | PanelKind::DbTable(_)
                     | PanelKind::DbSql(_)
+                    | PanelKind::DbRoles(_)
                     | PanelKind::Board(_)
                     | PanelKind::Task
                     | PanelKind::AgentsExplorer
@@ -613,6 +625,7 @@ impl PanelKind {
                 | PanelKind::Kb(_)
                 | PanelKind::DbTable(_)
                 | PanelKind::DbSql(_)
+                | PanelKind::DbRoles(_)
                 | PanelKind::Browser(_)
                 | PanelKind::Logs
                 | PanelKind::Search

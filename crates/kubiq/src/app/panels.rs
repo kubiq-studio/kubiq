@@ -455,6 +455,17 @@ impl AppState {
                 self.pending_panels.push(PanelEdit::Open(kind));
             }
         }
+        let roles: Vec<String> = self
+            .projects
+            .get(&project)
+            .map(|open| open.db.roles.iter().map(|tab| tab.key.clone()).collect())
+            .unwrap_or_default();
+        for key in roles {
+            let kind = PanelKind::DbRoles(key);
+            if !self.panels.contains_key(&kind) {
+                self.pending_panels.push(PanelEdit::Open(kind));
+            }
+        }
     }
 
     /// Make the dock's named-board tabs the enabled boards of one project (`T-360`), the same

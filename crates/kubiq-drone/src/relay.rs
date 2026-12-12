@@ -1379,6 +1379,31 @@ fn refusal(message: &Message) -> Option<Message> {
             request: *request,
             result: Err(unavailable(NOT_HERE)),
         },
+        DbRoles {
+            project_id,
+            conn,
+            request,
+        } => DbRolesResult {
+            project_id: *project_id,
+            conn: *conn,
+            request: *request,
+            result: Err(unavailable(NOT_HERE)),
+        },
+        DbAdminApply {
+            project_id,
+            conn,
+            request,
+            ..
+        } => DbAdminApplied {
+            project_id: *project_id,
+            conn: *conn,
+            request: *request,
+            result: Err(kubiq_proto::db::DbEditFailure {
+                index: 0,
+                statement: String::new(),
+                failure: unavailable(NOT_HERE),
+            }),
+        },
         CreateDbFile { project_id, path } => DbFileError {
             project_id: *project_id,
             path: path.clone(),

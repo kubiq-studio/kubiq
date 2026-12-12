@@ -267,7 +267,13 @@ pub struct ExecOptions {
     pub timeout: Option<Duration>,
     /// Read at most this many rows; `truncated` says there were more. `execute_with` ignores it.
     pub row_limit: Option<usize>,
+    /// The statement carries a secret (a role password). The driver's statement log writes
+    /// [`SECRET_STATEMENT`] in place of its text.
+    pub secret: bool,
 }
+
+/// What the statement log writes for a statement run with [`ExecOptions::secret`].
+pub const SECRET_STATEMENT: &str = "<statement withheld: it carries a secret>";
 
 impl ExecOptions {
     /// Read-only, no timeout, every row.
@@ -290,7 +296,8 @@ mod tests {
             ExecOptions {
                 read_only: false,
                 timeout: None,
-                row_limit: None
+                row_limit: None,
+                secret: false
             }
         );
         assert!(ExecOptions::read_only().read_only);

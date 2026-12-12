@@ -68,12 +68,12 @@ impl AppState {
 
     // ── Lookups ─────────────────────────────────────────────────────
 
-    fn db_tab_mut(&mut self, key: &str, cx: &App) -> Option<&mut DbTableTab> {
+    pub(super) fn db_tab_mut(&mut self, key: &str, cx: &App) -> Option<&mut DbTableTab> {
         let project = self.project(cx)?;
         self.projects.get_mut(&project)?.db.table_tab_mut(key)
     }
 
-    fn db_tab_with_db(&self, key: &str, cx: &App) -> Option<(&DbState, &DbTableTab)> {
+    pub(super) fn db_tab_with_db(&self, key: &str, cx: &App) -> Option<(&DbState, &DbTableTab)> {
         let db = &self.projects.get(&self.project(cx)?)?.db;
         Some((db, db.table_tab(key)?))
     }
@@ -85,7 +85,7 @@ impl AppState {
     }
 
     /// Whether the tab cannot write: its connection, the tab's kind and its lock.
-    fn db_tab_read_only(&self, key: &str, cx: &App) -> bool {
+    pub(super) fn db_tab_read_only(&self, key: &str, cx: &App) -> bool {
         self.db_tab_with_db(key, cx)
             .is_none_or(|(db, tab)| tab.read_only(db.is_read_only(tab.conn)))
     }
@@ -154,17 +154,33 @@ impl AppState {
 
     /// Ask for the tab's properties again; a reply still on its way becomes stale.
     pub(crate) fn db_table_props_reload(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(project) = self.project(cx) else {
-            return;
-        };
+        if let Some(project) = self.project(cx) {
+            self.db_table_props_reload_in(project, key, cx);
+        }
+    }
+
+    /// [`Self::db_table_props_reload`] for a tab of `project`, which need not be the one on
+    /// screen: a reply to an Apply names the project it was sent for.
+    pub(super) fn db_table_props_reload_in(
+        &mut self,
+        project: ProjectId,
+        key: &str,
+        cx: &mut Context<Self>,
+    ) {
         let Some((conn, table)) = self
-            .db_tab_with_db(key, cx)
-            .map(|(_, tab)| (tab.conn, tab.table.clone()))
+            .projects
+            .get(&project)
+            .and_then(|open| open.db.table_tab(key))
+            .map(|tab| (tab.conn, tab.table.clone()))
         else {
             return;
         };
         let request = self.ask_db_table_props(project, conn, table);
-        if let Some(tab) = self.db_tab_mut(key, cx) {
+        if let Some(tab) = self
+            .projects
+            .get_mut(&project)
+            .and_then(|open| open.db.table_tab_mut(key))
+        {
             tab.props_request = Some(request);
         }
         cx.notify();
@@ -258,9 +274,19 @@ impl AppState {
     /// Ask for the tab's current page (and, with `recount`, the exact count). A page asked for
     /// supersedes any still on its way.
     pub(crate) fn db_table_reload(&mut self, key: &str, recount: bool, cx: &mut Context<Self>) {
-        let Some(project) = self.project(cx) else {
-            return;
-        };
+        if let Some(project) = self.project(cx) {
+            self.db_table_reload_in(project, key, recount, cx);
+        }
+    }
+
+    /// [`Self::db_table_reload`] for a tab of `project`, which need not be the one on screen.
+    pub(super) fn db_table_reload_in(
+        &mut self,
+        project: ProjectId,
+        key: &str,
+        recount: bool,
+        cx: &mut Context<Self>,
+    ) {
         let request = {
             let Some(open) = self.projects.get(&project) else {
                 return;
@@ -282,7 +308,11 @@ impl AppState {
             }
         };
         let query = self.ask_db_table_page(project, request);
-        if let Some(tab) = self.db_tab_mut(key, cx) {
+        if let Some(tab) = self
+            .projects
+            .get_mut(&project)
+            .and_then(|open| open.db.table_tab_mut(key))
+        {
             tab.begin_load(query, recount);
         }
         cx.notify();
@@ -465,6 +495,10 @@ impl AppState {
         };
         let pending = grid.read(cx).pending_rows(cx);
         if let Some(tab) = self.db_tab_mut(key, cx) {
+            // The first pending edit opens the SQL preview, so the batch is in sight.
+            if tab.pending_rows == 0 && pending > 0 {
+                tab.show_sql = true;
+            }
             tab.pending_rows = pending;
         }
         cx.notify();
@@ -912,6 +946,21 @@ impl AppState {
         for key in stale_forms {
             self.refill_db_table_form(&key, window, cx);
         }
+        let stale_general: Vec<String> = self
+            .projects
+            .get(&project)
+            .map(|open| {
+                open.db
+                    .tables
+                    .iter()
+                    .filter(|tab| tab.props_refill && tab.widgets.is_some())
+                    .map(|tab| tab.key.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for key in stale_general {
+            self.refill_db_props_general(&key, window, cx);
+        }
     }
 
     /// A saved layout names table tabs this process has no state for: give each its state once the
@@ -981,6 +1030,8 @@ impl AppState {
             order_input,
             fields: Vec::new(),
             json: None,
+            general: None,
+            dialog: Vec::new(),
             _subscriptions: subscriptions,
         }
     }

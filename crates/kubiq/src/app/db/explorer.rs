@@ -8,7 +8,7 @@
 use super::*;
 use crate::state::MenuId;
 use crate::state::db::open_file::{SQLITE_HEADER, has_sqlite_header};
-use crate::state::db::tree::{DbAction, DbKey, DbMenu, DbTreeState, NodeKind, Toggled};
+use crate::state::db::tree::{AdminPanel, DbAction, DbKey, DbMenu, DbTreeState, NodeKind, Toggled};
 use crate::state::db::{DbmlSink, SqliteOpen, SqliteStage, SqliteStep};
 use gpui::ClipboardItem;
 use kubiq_proto::db::{DbConnState, DbKind, DbListing};
@@ -110,7 +110,13 @@ impl AppState {
             return;
         };
         let (relation, expandable) = (node.table_ref().is_some(), node.expandable());
+        let admin = node.admin_panel();
         self.focus_db_tree(window, cx);
+        if let Some(panel) = admin {
+            self.open_db_admin_panel(conn, panel, cx);
+            cx.notify();
+            return;
+        }
         match relation {
             true if clicks >= 2 => self.open_db_node_table(conn, &id, cx),
             true => {}
@@ -118,6 +124,13 @@ impl AppState {
             false => {}
         }
         cx.notify();
+    }
+
+    /// Open the panel an Admin row stands for.
+    fn open_db_admin_panel(&mut self, conn: DbConnId, panel: AdminPanel, cx: &mut Context<Self>) {
+        match panel {
+            AdminPanel::Roles => self.open_db_roles(conn, cx),
+        }
     }
 
     /// Open the table or view a tree node stands for, and tell its tab what the tree knows that
@@ -547,10 +560,17 @@ impl AppState {
                 let Some((conn, id, _)) = self.db_cursor(cx) else {
                     return false;
                 };
-                let relation = self
+                let (relation, admin) = self
                     .db(cx)
                     .and_then(|db| db.tree.node(conn, &id))
-                    .is_some_and(|node| node.table_ref().is_some());
+                    .map_or((false, None), |node| {
+                        (node.table_ref().is_some(), node.admin_panel())
+                    });
+                if let Some(panel) = admin {
+                    self.open_db_admin_panel(conn, panel, cx);
+                    self.reveal_db_cursor(cx);
+                    return true;
+                }
                 match relation {
                     true => self.open_db_node_table(conn, &id, cx),
                     false => self.toggle_db_node(conn, id, cx),

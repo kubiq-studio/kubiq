@@ -271,6 +271,8 @@ fn mark(node: &Node, state: &DbConnState) -> (Icon, Rgba) {
         NodeKind::Column { pk: true } => (Icon::new(IconName::Asterisk), theme::warning()),
         NodeKind::Column { pk: false } => (Icon::new(IconName::Dash), theme::text_faint()),
         NodeKind::Note => (Icon::new(IconName::Dash), theme::text_faint()),
+        NodeKind::Admin => (Icon::new(IconName::Settings), theme::text_faint()),
+        NodeKind::AdminPanel(_) => (Icon::new(IconName::User), theme::accent()),
     }
 }
 
@@ -349,7 +351,7 @@ fn line(
         (NodeKind::Connection, _, DbConnState::Connected { server }) if !server.is_empty() => {
             (theme::text(), format!("{} \u{b7} {server}", node.label))
         }
-        (NodeKind::Column { .. } | NodeKind::Group(_) | NodeKind::Note, _, _) => {
+        (NodeKind::Column { .. } | NodeKind::Group(_) | NodeKind::Note | NodeKind::Admin, _, _) => {
             (theme::text_muted(), node.label.clone())
         }
         _ => (theme::text(), node.label.clone()),

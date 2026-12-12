@@ -5,14 +5,15 @@
 //! reach `self.bus` for the family themselves. `receive_db` is the one place the replies arrive
 //! ([`AppState::receive_db`], called from `app/wire.rs`): the list, the connection states and the
 //! Test answers are filed on [`DbState`] here, and each of the others is handed to the handler its
-//! package owns — `explorer.rs` the tree, `table.rs` the pages and edits, `sql.rs` the statements,
+//! package owns — `explorer.rs` the tree, `table.rs` the pages and edits, `table_props.rs` the
+//! property views' batch, `roles.rs` the Roles panel, `sql.rs` the statements,
 //! `settings.rs` the file creation.
 //!
 //! **A reply for a tab the user has closed is discarded by id** — the handlers look the session
 //! up and do nothing when it is gone.
 
 use super::*;
-use crate::state::db::{DbState, db_sql_from_key, db_table_from_key};
+use crate::state::db::{DbState, db_roles_from_key, db_sql_from_key, db_table_from_key};
 use kubiq_proto::db::{
     ConnectionConfig, DbFailure, DbNode, DbOutcome, DbRun, DbRunOptions, RowEdit, SecretEdit,
     TableRef,
@@ -21,9 +22,11 @@ use kubiq_proto::ids::{DbConnId, DbProbeId, DbQueryId, DbSessionId};
 use kubiq_proto::messages::Secret;
 
 mod explorer;
+mod roles;
 mod settings;
 mod sql;
 mod table;
+mod table_props;
 
 /// One page of a table: the structured request, never SQL. The host renders it with the same
 /// `kubiq_db::edit` functions the preview used.
@@ -306,6 +309,26 @@ impl AppState {
         query
     }
 
+    /// Run a batch of advanced-mode changes as one unit. Answers the request's id: the tab keeps
+    /// it. Answered with `DbAdminApplied`.
+    pub fn apply_db_admin(
+        &mut self,
+        project: ProjectId,
+        conn: DbConnId,
+        database: Option<String>,
+        changes: Vec<kubiq_proto::db::PgChange>,
+    ) -> DbQueryId {
+        let request = DbQueryId::generate();
+        self.bus.send(Message::DbAdminApply {
+            project_id: project,
+            conn,
+            request,
+            database,
+            changes,
+        });
+        request
+    }
+
     /// Stop a running statement. Nothing answers: the running reply ends `Cancelled`.
     pub fn cancel_db_query(&mut self, project: ProjectId, session: DbSessionId, query: DbQueryId) {
         self.bus.send(Message::DbCancel {
@@ -342,15 +365,65 @@ impl AppState {
 
     // ── Tabs ────────────────────────────────────────────────────────
 
-    /// A tab's × (or a removal by the dock): its state goes, its panel with it, and the host is
-    /// told to drop the session. Called from the panel's `on_removed`, like `closed_kb_panel`.
+    /// A tab's × (or a removal by the dock, "close others", "close all"): its state goes, its panel
+    /// with it, and the host is told to drop the session. Called from the panel's `on_removed`,
+    /// like `closed_file_panel`.
+    ///
+    /// A table tab or a Roles panel that holds pending changes asks first, like a file tab: the
+    /// panel comes back and the Unsaved-changes question is raised. Discard answers it through
+    /// [`Self::discard_db_tab`].
     pub fn closed_db_panel(&mut self, kind: &PanelKind, cx: &mut Context<Self>) {
         let Some(project) = self.project(cx) else {
             return;
         };
-        let Some(key) = kind.db_key() else {
+        let Some(key) = kind.db_key().map(str::to_string) else {
             return;
         };
+        let blocked = self.projects.get(&project).is_some_and(|open| {
+            open.db
+                .table_tab(&key)
+                .is_some_and(|tab| tab.close_blocked())
+                || open
+                    .db
+                    .roles_tab(&key)
+                    .is_some_and(|tab| tab.close_blocked())
+        });
+        if blocked {
+            self.workbench.file_dialog = Some(FileDialog::DiscardChanges { key });
+            self.pending_panels.push(PanelEdit::Open(kind.clone()));
+            cx.notify();
+            return;
+        }
+        self.drop_db_tab_state(project, &key);
+        self.panels.remove(kind);
+        cx.notify();
+    }
+
+    /// Close a database tab and lose what it holds: the answer Discard to the Unsaved-changes
+    /// question, and the close of a table tab that is opened again under a new name. Its state
+    /// goes first, so the close that follows asks nothing.
+    pub fn discard_db_tab(&mut self, project: ProjectId, key: &str, cx: &mut Context<Self>) {
+        self.drop_db_tab_state(project, key);
+        let kind = if db_roles_from_key(key).is_some() {
+            PanelKind::DbRoles(key.to_string())
+        } else if db_table_from_key(key).is_some() {
+            PanelKind::DbTable(key.to_string())
+        } else {
+            PanelKind::DbSql(key.to_string())
+        };
+        self.pending_panels.push(PanelEdit::Close(kind));
+        cx.notify();
+    }
+
+    /// Drop a database tab's state, and tell the host to drop its session. A Roles panel holds no
+    /// session: its state goes, and with it any pending password.
+    fn drop_db_tab_state(&mut self, project: ProjectId, key: &str) {
+        if db_roles_from_key(key).is_some() {
+            if let Some(open) = self.projects.get_mut(&project) {
+                open.db.roles.retain(|tab| tab.key != key);
+            }
+            return;
+        }
         let session = self.projects.get_mut(&project).and_then(|open| {
             match (db_table_from_key(key), db_sql_from_key(key)) {
                 (Some(_), _) => open
@@ -372,17 +445,16 @@ impl AppState {
             self.close_db_session(project, session);
             self.drop_db_sql_draft(project, session);
         }
-        self.panels.remove(kind);
-        cx.notify();
     }
 
     /// ⌘W over a database tab: close the displayed SQL or table tab. Returns whether one was the
     /// displayed panel, so the caller knows the key was answered.
     ///
     /// A SQL tab holds nothing to lose (its text is kept as a draft as it is typed), so it closes
-    /// at once. A table tab with pending row edits asks first, on the file tabs' discard dialog.
+    /// at once. A table tab with pending row edits or a pending property batch asks first, on the
+    /// file tabs' discard dialog.
     pub fn close_active_db_tab(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(kind @ (PanelKind::DbTable(_) | PanelKind::DbSql(_))) =
+        let Some(kind @ (PanelKind::DbTable(_) | PanelKind::DbSql(_) | PanelKind::DbRoles(_))) =
             self.workbench.active_panel.clone()
         else {
             return false;
@@ -400,7 +472,12 @@ impl AppState {
             .db
             .tables
             .iter()
-            .any(|tab| tab.key == key && tab.leave_blocked())
+            .any(|tab| tab.key == key && tab.close_blocked())
+            || open
+                .db
+                .roles
+                .iter()
+                .any(|tab| tab.key == key && tab.close_blocked())
         {
             self.workbench.file_dialog = Some(FileDialog::DiscardChanges { key });
             cx.notify();
@@ -430,8 +507,20 @@ impl AppState {
             .filter(|tab| tab.conn == conn)
             .map(|tab| (tab.key(), tab.session))
             .collect();
+        let roles: Vec<String> = open
+            .db
+            .roles
+            .iter()
+            .filter(|tab| tab.conn == conn)
+            .map(|tab| tab.key.clone())
+            .collect();
         open.db.tables.retain(|tab| tab.conn != conn);
         open.db.sqls.retain(|tab| tab.conn != conn);
+        open.db.roles.retain(|tab| tab.conn != conn);
+        for key in roles {
+            self.pending_panels
+                .push(PanelEdit::Close(PanelKind::DbRoles(key)));
+        }
         for (key, session) in tables {
             self.pending_panels
                 .push(PanelEdit::Close(PanelKind::DbTable(key)));
@@ -449,6 +538,7 @@ impl AppState {
     pub(super) fn build_db_widgets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.build_db_table_widgets(window, cx);
         self.build_db_sql_widgets(window, cx);
+        self.build_db_roles_widgets(window, cx);
         self.build_db_form_widgets(window, cx);
     }
 
@@ -481,8 +571,30 @@ impl AppState {
                     .iter()
                     .map(|tab| tab.conn)
                     .chain(open.db.sqls.iter().map(|tab| tab.conn))
+                    .chain(open.db.roles.iter().map(|tab| tab.conn))
                     .filter(|conn| open.db.connection(*conn).is_none())
                     .collect();
+                // A connection that left the advanced mode takes its Roles panel with it. A panel
+                // with pending changes stays: it shows them and refuses Apply until the mode is
+                // back, so no edit is lost without a question.
+                let plain: Vec<String> = open
+                    .db
+                    .roles
+                    .iter()
+                    .filter(|tab| {
+                        tab.batch.is_empty()
+                            && open
+                                .db
+                                .connection(tab.conn)
+                                .is_some_and(|conn| !conn.is_advanced())
+                    })
+                    .map(|tab| tab.key.clone())
+                    .collect();
+                open.db.roles.retain(|tab| !plain.contains(&tab.key));
+                for key in plain {
+                    self.pending_panels
+                        .push(PanelEdit::Close(PanelKind::DbRoles(key)));
+                }
                 for conn in gone {
                     self.close_db_tabs_of(project_id, conn);
                 }
@@ -563,6 +675,23 @@ impl AppState {
                 query,
                 result,
             } => self.on_db_edits_applied(project_id, session, query, result, cx),
+
+            Message::DbAdminApplied {
+                project_id,
+                request,
+                result,
+                ..
+            } => match self.db_roles_owns(project_id, request) {
+                true => self.on_db_roles_applied(project_id, request, result, cx),
+                false => self.on_db_admin_applied(project_id, request, result, cx),
+            },
+
+            Message::DbRolesResult {
+                project_id,
+                conn,
+                request,
+                result,
+            } => self.on_db_roles_result(project_id, conn, request, result, cx),
 
             Message::DbQueryResult {
                 project_id,
