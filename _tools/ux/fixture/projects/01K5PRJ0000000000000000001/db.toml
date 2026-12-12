@@ -1,0 +1,43 @@
+version = 1
+
+[[connection]]
+id = "01K5DBC0000000000000000001"
+description = "Primary application database (staging)"
+name = "app-staging"
+kind = "postgres"
+host = "10.0.0.50"
+port = 5432
+database = "app"
+user = "app_ro"
+ssl = "require"
+read_only = true
+
+[connection.params]
+application_name = "kubiq"
+
+[[connection]]
+id = "01K5DBC0000000000000000002"
+name = "Reporting warehouse with a very long connection name to test overflow in the list"
+kind = "mysql"
+host = "warehouse.internal.example.com"
+port = 3306
+database = "reporting"
+user = "analyst"
+ssl = "verify-full"
+
+[[connection]]
+id = "01K5DBC0000000000000000003"
+name = "local-sqlite"
+kind = "sqlite"
+path = "@SAMPLE@/_data/sample.sqlite"
+
+[[connection]]
+id = "01K5DBC0000000000000000004"
+name = "legacy-mssql (unreachable)"
+kind = "mssql"
+host = "10.0.0.99"
+port = 1433
+instance = "SQLEXPRESS"
+database = "Legacy"
+user = "sa_readonly"
+ssl = "prefer"

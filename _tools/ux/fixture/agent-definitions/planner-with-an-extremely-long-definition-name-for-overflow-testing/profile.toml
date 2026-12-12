@@ -1,0 +1,13 @@
+id = "planner-with-an-extremely-long-definition-name-for-overflow-testing"
+extends = "reviewer"
+account = "gateway-with-a-very-long-account-identifier-for-overflow-testing"
+harness = "codex"
+isolate = false
+mission_assistant = true
+tags = ["planner", "doc", "custom-label-with-a-long-name"]
+description = "A planning assistant with a deliberately long name and description so that list rows, chips and the editor header have to truncate or wrap. It inherits its permission mode and skills from the reviewer definition and overrides only the harness."
+
+[defaults]
+model = "gpt-5-codex"
+mcps = ["a-mcp-server-id-that-does-not-exist-any-more"]
+skills = ["skill-that-was-deleted"]

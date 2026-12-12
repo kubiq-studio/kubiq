@@ -1,0 +1,4 @@
+paths = [
+  { path = "/mnt/scratch/agents", access = "rw" },
+  { path = "/opt/toolchains", access = "ro" },
+]

@@ -1,0 +1,13 @@
+id = "Coordinator"
+account = "work"
+harness = "claude-code"
+tags = ["coordinator"]
+mission_assistant = true
+may_create_workspace = true
+description = "Runs a mission: writes the plan, splits it into tasks and assigns workers."
+max_subagents = 5
+
+[defaults]
+model = "claude-opus-4-1"
+thinking = "medium"
+mcps = ["manage-kubiq-tasks", "kubiq-mission", "kubiq-doc"]

@@ -1,0 +1,3 @@
+version = 1
+updated_at = "2026-12-11T17:40:12Z"
+value = '''{"schema":6,"theme":"navy-dark","accent":"teal","text_brightness":"strong","text_brightness_light":"primary","ui_scale":1.15,"text_ratio":1.05,"content_trim":1.0,"chrome_trim":0.95,"conversation_trim":1.1,"size_presets":[{"name":"Presentation mode with an extremely long preset name for overflow","ui_scale":1.5,"text_ratio":1.1},{"name":"Tiny","ui_scale":0.8,"text_ratio":0.95}],"custom_themes":[{"id":"custom-sample-sunset","name":"Sunset fork of the contrast palette with a long theme name","base":"contrast-dark","overrides":{"surface.app_bg":1709851,"surface.pane_bg":2234146}},{"id":"custom-plain-ink","name":"Plain ink","base":"light","overrides":{}}],"onboarding_done":["welcome","tour","ide"]}'''

@@ -1,0 +1,6 @@
+id = "disabled-legacy-worker"
+account = "env-missing"
+harness = "opencode"
+disabled = true
+tags = ["worker"]
+description = "Switched off. Its account reads an environment variable that is not set."

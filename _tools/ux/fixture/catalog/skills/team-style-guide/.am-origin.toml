@@ -1,0 +1,4 @@
+url = "https://github.com/example-org/team-skills.git"
+rev = "main"
+path = "style-guide"
+commit = "0123456789abcdef0123456789abcdef01234567"

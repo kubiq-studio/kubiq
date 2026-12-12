@@ -1,0 +1,4 @@
+id = "gateway-with-a-very-long-account-identifier-for-overflow-testing"
+auth_token_env = "CORP_GATEWAY_TOKEN"
+base_url = "https://llm-gateway.corp.example.com/v1/proxy/anthropic/with/a/very/long/path"
+helper = "op read op://Private/llm-gateway/credential"

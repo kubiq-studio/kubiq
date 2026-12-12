@@ -1,0 +1,3 @@
+id = "work"
+api_key_env = "ANTHROPIC_API_KEY_WORK"
+base_url = "https://llm-gateway.example.com/anthropic"

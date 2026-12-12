@@ -1,0 +1,11 @@
+version = 1
+
+[[agent]]
+id = "01K5DBC0000000000000000001"
+access = "ro"
+default = true
+
+[[agent]]
+id = "01K5DBC0000000000000000002"
+access = "rw"
+ssh = "01K5SSH0000000000000000001"

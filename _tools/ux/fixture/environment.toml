@@ -1,0 +1,12 @@
+[env]
+CARGO_HOME = "/opt/toolchains/cargo-home-on-another-volume"
+RUSTUP_HOME = "/opt/toolchains/rustup"
+GOPATH = "/home/dev/go"
+
+[[grants]]
+path = "/opt/flutter-sdk/bin/cache"
+write = true
+
+[[grants]]
+path = "/opt/shared/vendored-toolchains-with-a-long-path/for/overflow"
+write = false

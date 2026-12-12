@@ -1,0 +1,9 @@
+id = "lint-fixer"
+harness = "claude-code"
+account = "work"
+tags = ["worker"]
+description = "Fixes clippy warnings in the library crate only."
+extra_rw = ["@SAMPLE@/crates/agent-manager/target-lint"]
+
+[defaults]
+prompt = "Run just core and fix every warning."

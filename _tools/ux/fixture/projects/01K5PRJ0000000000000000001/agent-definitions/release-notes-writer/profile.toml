@@ -1,0 +1,5 @@
+id = "release-notes-writer"
+extends = "reviewer"
+harness = "copilot"
+tags = ["doc"]
+description = "Drafts release notes from merged tasks."

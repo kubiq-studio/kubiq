@@ -1,0 +1,312 @@
+schema = 27
+isolate_agents = true
+auto_name_conversations = true
+restore_conversations = true
+agent_home = { named = "review-sandbox-home" }
+acp_agents = ["gemini", "goose", "an-acp-registry-agent-with-a-very-long-identifier"]
+retain_conversations_days = 45
+search_fallbacks = ["rg", "git-grep"]
+index_level = "light"
+mission_term = "Mission"
+projects_root = "@ROOT@/clones"
+ephemeral_root = "@ROOT@/ephemeral"
+feedback_url = "https://feedback.example.com/intake/v2/kubiq"
+drone_list_url = "https://fleet.example.com/api/drones.json"
+search_excludes = ["target", "node_modules", ".git", "dist", "build", "*.lock", "*.map", "**/__pycache__", ".venv", "vendor/bundle-with-a-rather-long-directory-name"]
+assist = { api = { provider_id = "01K5AQP0000000000000000001" } }
+
+[agent_commands]
+claude-code = "mise exec -- claude"
+codex = "/opt/bin/codex"
+opencode = "/usr/local/bin/opencode-with-a-really-long-wrapper-script-name-for-overflow --profile team"
+
+[default_agent]
+agent_type = "claude-code"
+model = "claude-sonnet-4-5"
+
+[[extra_grants]]
+path = "~/.cargo"
+write = false
+
+[[extra_grants]]
+path = "/mnt/shared-build-cache/with/a/deeply/nested/directory/structure/for/overflow"
+write = true
+
+[[extra_grants]]
+path = "/does/not/exist/yet"
+write = true
+
+[[tools]]
+id = "01K5TDS0000000000000000010"
+name = "Lint everything"
+command = "just lint"
+args = ""
+platforms = []
+wait_on_exit = true
+
+[[tools]]
+id = "01K5TDS0000000000000000011"
+name = "Docker compose up (macOS and Linux only, detached, with all optional profiles enabled)"
+command = "docker"
+args = "compose --profile all up --build"
+platforms = ["macos", "linux"]
+single_instance = true
+starting_folder = "@ROOT@"
+
+[tools.env]
+COMPOSE_PROJECT_NAME = "kubiq-dev"
+DOCKER_BUILDKIT = "1"
+
+[[tools]]
+id = "01K5TDS0000000000000000012"
+name = "Windows only helper"
+command = "powershell.exe -NoProfile"
+args = "-File scripts\\setup.ps1"
+platforms = ["windows"]
+
+[[connections]]
+id = "01K5CNX0000000000000000001"
+provider = "github"
+label = "work"
+auth = "oauth"
+scopes = ["repo", "read:org", "workflow"]
+account = "octo-dev-example"
+oauth_app = "01K5APX0000000000000000001"
+
+[[connections]]
+id = "01K5CNX0000000000000000002"
+provider = "gitlab"
+label = "Self-hosted GitLab for the platform engineering department (EMEA)"
+instance = "https://gitlab.example.com/gitlab"
+auth = "token"
+scopes = ["api", "read_repository"]
+account = "a.very.long.account.name@platform-engineering.example.com"
+
+[[connections]]
+id = "01K5CNX0000000000000000003"
+provider = "azure_devops"
+label = "ADO Server (on-premises)"
+instance = "https://tfs.example.com/tfs/DefaultCollection"
+auth = "token"
+scopes = ["vso.work_write", "vso.code"]
+account = "svc-kubiq"
+
+[[connections]]
+id = "01K5CNX0000000000000000004"
+provider = "azure_devops"
+label = "ADO Services (cloud)"
+auth = "token"
+scopes = ["vso.work_write"]
+account = "contoso-engineering"
+
+[[connections]]
+id = "01K5CNX0000000000000000005"
+provider = "gitea"
+label = "Gitea at 10.0.0.12"
+instance = "https://10.0.0.12:3000"
+auth = "token"
+account = "builder"
+
+[[connections]]
+id = "01K5CNX0000000000000000006"
+provider = "trello"
+label = "Trello board access"
+auth = "token"
+scopes = ["read", "write"]
+account = "trello-user-example"
+
+[[connections]]
+id = "01K5CNX0000000000000000007"
+provider = "atlassian"
+label = "Jira (expired probe)"
+instance = "https://jira.example.com"
+auth = "token"
+account = ""
+
+[[oauth_apps]]
+id = "01K5APX0000000000000000001"
+provider = "github"
+name = "Team CI application"
+client_id = "Iv1.0000000000example"
+has_secret = true
+
+[[oauth_apps]]
+id = "01K5APX0000000000000000002"
+provider = "gitlab"
+name = "Self-hosted GitLab application registered for the platform engineering department"
+origin = "https://gitlab.example.com/gitlab"
+client_id = "0000000000000000000000000000000000000000000000000000000000example"
+has_secret = false
+
+[[trusted_certs]]
+origin = "https://gitlab.example.com:443"
+sha256 = "9f2b0c7a4d1e5836a0b9c2d4e6f8a1b3c5d7e9f0a2b4c6d8e0f1a3b5c7d9e1f3"
+subject = "CN=gitlab.example.com"
+issuer = "CN=Example Internal Issuing CA 2, O=Example Corp"
+not_after = 1893456000
+
+[[trusted_certs]]
+origin = "https://10.0.0.12:3000"
+sha256 = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+subject = "CN=10.0.0.12"
+issuer = "CN=10.0.0.12"
+not_after = 1704067200
+
+[[ai_providers]]
+id = "01K5AQP0000000000000000001"
+kind = "anthropic"
+name = "Anthropic (team key)"
+fast_model = "claude-haiku-4-5"
+smart_model = "claude-sonnet-4-5"
+
+[[ai_providers]]
+id = "01K5AQP0000000000000000002"
+kind = "openai-compatible"
+name = "Local Ollama with a long provider name to test overflow in the list"
+base_url = "http://127.0.0.1:11434/v1"
+fast_model = "qwen2.5-coder:7b"
+
+[[ai_providers]]
+id = "01K5AQP0000000000000000003"
+kind = "gemini"
+name = "Gemini"
+fast_model = "gemini-2.0-flash"
+
+[[remote_hosts]]
+id = "01K5RMH0000000000000000001"
+name = "Build server"
+address = "10.0.0.21:7420"
+scheme = "http"
+
+[[remote_hosts]]
+id = "01K5RMH0000000000000000002"
+name = "Staging workbench behind the corporate TLS gateway (pinned)"
+address = "workbench.staging.example.com:443"
+scheme = "https"
+tls_pin = "a3f1c0de5b7a9e2d4c6b8a0f1e3d5c7b9a1f3e5d7c9b1a3f5e7d9c1b3a5f7e9d"
+tls_pin_rev = 2
+
+[[remote_hosts.tunnels]]
+id = "01K5TUN0000000000000000001"
+kind = "tcp"
+local_port = 15432
+host = "localhost"
+port = 5432
+enabled = true
+
+[[remote_hosts.tunnels]]
+id = "01K5TUN0000000000000000002"
+kind = "http"
+local_port = 18080
+host = "internal-app.example.com"
+port = 443
+upstream_tls = true
+insecure = false
+enabled = true
+rewrite_host = true
+rewrite_content = true
+content_types = ["text/*", "application/json"]
+
+[[remote_hosts.tunnels]]
+id = "01K5TUN0000000000000000003"
+kind = "proxy"
+local_port = 18888
+host = ""
+port = 0
+enabled = false
+
+[[remote_hosts]]
+id = "01K5RMH0000000000000000003"
+name = "Dev box over SSH"
+address = ""
+scheme = "http"
+trust_insecure = true
+
+[remote_hosts.carrier]
+kind = "ssh"
+profile = "01K5SSH0000000000000000001"
+root = "/srv/projects/kubiq"
+preset = "session"
+linger_secs = 1800
+
+[[remote_hosts]]
+id = "01K5RMH0000000000000000004"
+name = "Orphaned SSH host (profile deleted)"
+address = ""
+
+[remote_hosts.carrier]
+kind = "ssh"
+profile = "01K5SSH0000000000000000099"
+root = ""
+preset = "attached"
+
+[[remote_hosts]]
+id = "01K5RMH0000000000000000005"
+name = "Local drone socket"
+address = ""
+
+[remote_hosts.carrier]
+kind = "unix"
+path = "/run/user/1000/kubiq-drone.sock"
+preset = "managed"
+
+[[ssh_profiles]]
+id = "01K5SSH0000000000000000001"
+name = "dev-box"
+host = "10.0.0.31"
+port = 22
+user = "dev"
+auth = { keyfile = { path = "~/.ssh/id_ed25519_example", has_passphrase = true } }
+terminal_enabled = true
+initial_command = "cd /srv/projects && exec $SHELL -l"
+
+[ssh_profiles.features]
+drone = true
+persistent = true
+linger_secs = 1800
+
+[[ssh_profiles]]
+id = "01K5SSH0000000000000000002"
+name = "Bastion host with an unusually long profile name to check overflow"
+host = "bastion.internal.platform.example.com"
+port = 2222
+user = "a-very-long-remote-user-name"
+auth = "agent"
+
+[[ssh_profiles]]
+id = "01K5SSH0000000000000000003"
+name = "ssh-config-alias"
+host = "prod-gateway"
+auth = "configalias"
+
+[[ssh_profiles]]
+id = "01K5SSH0000000000000000004"
+name = "password-host"
+host = "10.0.0.44"
+user = "ops"
+auth = { password = { has_password = false } }
+
+[[drone_modes]]
+id = "01K5DRM0000000000000000001"
+name = "Loopback listener"
+enabled = false
+
+[drone_modes.kind]
+type = "http"
+bind = "127.0.0.1"
+port = 7420
+tunnel_allow = []
+token = ""
+
+[[drone_modes]]
+id = "01K5DRM0000000000000000002"
+name = "LAN listener with TLS (misconfigured: key path missing)"
+enabled = false
+
+[drone_modes.kind]
+type = "http"
+bind = "10.0.0.5"
+port = 7421
+tls_cert = "/etc/kubiq/tls/chain.pem"
+tunnel_allow = ["10.0.0.0/24", "localhost:5432"]
+token = ""

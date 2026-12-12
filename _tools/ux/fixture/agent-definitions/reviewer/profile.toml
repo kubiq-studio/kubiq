@@ -1,0 +1,17 @@
+id = "reviewer"
+account = "work"
+harness = "claude-code"
+mode = "plan"
+isolate = "base"
+max_subagents = 3
+tags = ["worker"]
+description = "Reviews a diff for correctness bugs and writes findings as a list. Read-only: never edits files."
+extra_rw = ["~/.cache/review-scratch"]
+policies = ["team/mine"]
+
+[defaults]
+model = "claude-sonnet-4-5"
+thinking = "high"
+mcps = ["project-info", "kubiq-doc"]
+skills = ["team-style-guide"]
+prompt = "Review the staged changes. Report each finding with a file, a line and a one-line fix."

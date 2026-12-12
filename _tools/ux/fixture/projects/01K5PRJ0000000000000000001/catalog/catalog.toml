@@ -1,0 +1,5 @@
+[[mcp]]
+id = "project-local-docs"
+transport = "http"
+url = "http://127.0.0.1:8931/mcp"
+description = "Serves this project's generated API docs."

@@ -1,0 +1,7 @@
+{
+  "transport": "stdio",
+  "command": "uvx",
+  "args": ["mcp-server-postgres", "--read-only"],
+  "env": { "PGHOST": "10.0.0.50", "PGUSER": "readonly", "PGPASSWORD_ENV": "PG_PASSWORD" },
+  "description": "Read-only SQL over the reporting replica."
+}
