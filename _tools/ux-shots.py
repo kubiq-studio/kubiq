@@ -97,7 +97,8 @@ def seed(root: Path, sources: list[Path], sample: Path) -> None:
     if root.exists():
         shutil.rmtree(root)
     root.mkdir(parents=True)
-    subs = {"@SAMPLE@": sample.as_posix(), "@ROOT@": root.as_posix()}
+    # Resolved: the host canonicalises a project's path, so a symlinked checkout must match it.
+    subs = {"@SAMPLE@": sample.resolve().as_posix(), "@ROOT@": root.resolve().as_posix()}
     for src in sources:
         for path in sorted(src.rglob("*")):
             rel = path.relative_to(src)
