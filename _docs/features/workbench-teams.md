@@ -6,7 +6,7 @@ status: draft
 summary: The rail's graph mode — `Teams`, over a project or the whole window, drawing its cards' conversations in the dock — the twelve arrangements the canvas computes for itself, the hexagonal status mark, the filters, the drag model and the tasks drawer.
 read_when: you are changing the Teams screen — its graph, how it arranges itself, a card or a delegate row, the span, the filters or the tasks drawer
 updated: 2026-10-25
-verified: 2026-10-09
+verified: 2026-12-12
 code_anchors: [crates/kubiq/src/app/teams.rs, crates/kubiq/src/app/teams_span.rs, crates/kubiq/src/state/teams.rs, crates/kubiq/src/ui/teams/mod.rs, crates/kubiq/src/ui/teams/graph.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/src/ui/teams/tasks.rs, crates/kubiq/src/ui/kit/menu.rs, crates/kubiq/tests/teams.rs, crates/kubiq/tests/teams_view.rs, crates/kubiq/src/state/layout.rs, crates/kubiq/src/state/shapes.rs, crates/kubiq/src/ui/sink/teamsim.rs, crates/kubiq/src/state/teamsim.rs]
 depends_on: [feat-workbench, tech-ui]
 review_cycle: monthly

@@ -474,6 +474,20 @@ change what Kubiq does (here), or where a document lives (there)?
 | G516 | The confirm bar's *Run anyway* sends its stored approvals without the dirty-tab and open-editor check that a first Run makes. The host's hash check still refuses a changed command. | [`features/workbench-runbooks.md`](./features/workbench-runbooks.md) |
 | G517 | A cell on a runbook connection (`target=<name>`) gets `$RUNBOOK_ENV` as `/dev/null`. A value it writes there is not carried back to later cells, as a local cell's is. | [`features/workbench-runbooks.md`](./features/workbench-runbooks.md) |
 | G518 | Stop and a timeout on a cell over ssh (`target=ssh:` or a connection) end the local `ssh` process. The remote command is not signalled and can run on after it. | [`features/workbench-runbooks.md`](./features/workbench-runbooks.md) |
+| G531 | Control lists chat and ACP conversations only. A terminal agent pane carries no state, model or spend, so it is not on the Running agents list. | [`features/stats.md`](./features/stats.md) |
+| G532 | Control has no ⌘1–⌘9 shortcuts to open the first nine live agents (spec §9). `cmd-1`..`cmd-9` switch project slots, so the binding is not decided. | [`features/stats.md`](./features/stats.md) |
+| G533 | Control keeps no focus across a re-render and moves no focus after Allow, Deny or Stop (spec §8.3, §10). Rows and feed entries have no entrance animation. | [`features/stats.md`](./features/stats.md) |
+| G534 | The Token usage page draws no cost. Kubiq has no price table, and the meter has no agent dimension, so Top agents is a table of harness, model and subagent rows. | [`features/stats.md`](./features/stats.md) |
+| G535 | The New Mission dialog has no Lead agent field (spec §8.2). A mission starts its planner as before. | [`features/workbench-tasks.md`](./features/workbench-tasks.md) |
+| G536 | `Conversation::started_at` is the time of the latest `Started`, on the interface clock. A resume or a restore resets it, and a restore at boot writes "started" feed entries. | [`features/stats.md`](./features/stats.md) |
+| G537 | The Stop confirm does not close when its agent ends, is unloaded or is deleted while the confirm is up. | [`features/stats.md`](./features/stats.md) |
+| G538 | The Control feed logs "Mission … created" when the New Mission dialog sends `CreateMission`. A host refusal does not remove the entry. | [`features/stats.md`](./features/stats.md) |
+| G539 | ⌘Enter in the New Mission dialog starts the mission while one of its pickers is open. If the chosen project closes while the dialog is up, its task and role picks carry over to the project the dialog falls back to. | [`features/workbench-tasks.md`](./features/workbench-tasks.md) |
+| G540 | `secondary-shift-n` (`GoToCell`) shadows ⇧⌘N (`StartNewAgent`) while a notebook cell has focus in command mode. | [`features/stats.md`](./features/stats.md) |
+| G541 | The Control feed wraps an agent or tool name in backticks. A tool title that holds backticks itself renders the wrong spans as code. | [`features/stats.md`](./features/stats.md) |
+| G542 | A Claude Code turn with merged prompts ends with one `TurnEnded` for each prompt, so the Control feed logs one "finished" entry for each. | [`features/stats.md`](./features/stats.md) |
+| G543 | The Token usage legend shows the top six projects, and the chart draws a segment for every project. A project removed from the catalogue reads "No project", like spend with no project. The stack order is not fixed (spec §7.2). | [`features/stats.md`](./features/stats.md) |
+| G544 | Retry on a Control row whose run ended with a failure sends `ResumeConversation`. The host keeps no pending entry for an ended conversation, so nothing restarts. A failed turn whose prompt never reached the transcript is cleared, not resent. | [`features/stats.md`](./features/stats.md) |
 
 
 ## Related docs

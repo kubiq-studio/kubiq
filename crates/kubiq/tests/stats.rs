@@ -38,9 +38,9 @@ fn control_is_an_app_destination_and_never_a_project_one() {
 /// indexed by variant, so a variant added without a row would be the one this catches.
 #[test]
 fn every_page_says_what_it_is_and_what_it_is_for() {
-    assert_eq!(StatsTab::all(), &[StatsTab::General, StatsTab::Ai]);
-    assert_eq!(StatsTab::General.label(), "General");
-    assert_eq!(StatsTab::Ai.label(), "AI");
+    assert_eq!(StatsTab::all(), &[StatsTab::Overview, StatsTab::Tokens]);
+    assert_eq!(StatsTab::Overview.label(), "Overview");
+    assert_eq!(StatsTab::Tokens.label(), "Token usage");
 
     for tab in StatsTab::all() {
         assert!(!tab.label().is_empty(), "{tab:?}");
@@ -48,12 +48,12 @@ fn every_page_says_what_it_is_and_what_it_is_for() {
     }
 }
 
-/// The screen opens on General with nothing read yet. `None` rather than a default reading: a zero
+/// The screen opens on Overview with nothing read yet. `None` rather than a default reading: a zero
 /// the host never sent would be drawn as a fact it never stated.
 #[test]
 fn nothing_is_known_until_the_host_has_answered() {
     let stats = StatsState::default();
-    assert_eq!(stats.tab, StatsTab::General);
+    assert_eq!(stats.tab, StatsTab::Overview);
     assert!(stats.host.is_none());
     assert!(!stats.polling);
 }

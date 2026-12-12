@@ -1010,6 +1010,46 @@ pub fn primary_button(
     root.child(label.into()).on_click(on_click)
 }
 
+/// The bordered button beside a [`primary_button`]: an action that is offered, but is not the
+/// screen's obvious one. Same height and padding as the primary, so the two sit on one line.
+pub fn secondary_button(
+    id: impl Into<ElementId>,
+    icon: Option<IconName>,
+    label: impl Into<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let mut root = div()
+        .id(id)
+        .h(px(26.))
+        .px_2p5()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .border_1()
+        .border_color(theme::border())
+        .bg(theme::surface())
+        .text_size(theme::font(Family::Chrome, Role::Body))
+        .text_color(theme::text())
+        .cursor_pointer()
+        .hover(|this| this.bg(theme::hover()));
+
+    if let Some(icon) = icon {
+        root = root.child(Icon::new(icon).with_size(Size::XSmall));
+    }
+
+    root.child(label.into()).on_click(on_click)
+}
+
+/// A key badge for a binding such as `cmd-shift-n`: the component library's keycap, or the
+/// binding's own text in mono when it does not parse.
+pub fn keycap(binding: &str) -> AnyElement {
+    match gpui::Keystroke::parse(binding) {
+        Ok(stroke) => gpui_component::kbd::Kbd::new(stroke).into_any_element(),
+        Err(_) => mono(binding.to_string(), theme::text_faint()).into_any_element(),
+    }
+}
+
 /// A [`primary_button`] that can be switched off. With `enabled` false it takes no listener and no
 /// hover, is drawn in the disabled tokens, and its tooltip is `reason`.
 pub fn primary_button_if(

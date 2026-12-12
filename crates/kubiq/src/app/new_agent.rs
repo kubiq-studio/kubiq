@@ -56,6 +56,13 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let mut form = NewAgentForm::new(Purpose::Start);
+        // The Control screen is about every project, and a window with no active project is about
+        // none: there the dialog asks which project, and opens on the active one.
+        form.pick_project =
+            self.workbench.rail_mode == RailMode::CONTROL || self.project(cx).is_none();
+        if form.pick_project {
+            self.new_agent_project = self.new_agent_default_project(cx);
+        }
         form.tag_filter = open.tags.unwrap_or_default();
         form.opened_mcps = open.mcps;
         form.tick_opened_mcps();
@@ -479,6 +486,7 @@ impl AppState {
         // How the form was opened is not part of any answer either.
         let tag_filter = form.tag_filter.clone();
         let opened_mcps = form.opened_mcps.clone();
+        let pick_project = form.pick_project;
         // Nor is the task it was raised for: a task assignment keeps its task, its two checkboxes
         // and the servers it starts with whichever target is picked — dropping them is a Start
         // that never links the agent to the card (T-320), the reason `set_new_agent_tab` keeps
@@ -539,6 +547,7 @@ impl AppState {
         }
         if let Some(form) = self.new_agent_form_mut() {
             form.tick_opened_mcps();
+            form.pick_project = pick_project;
             (form.workspace, form.workspace_start, form.workspace_error) = workspace;
         }
         if for_task.is_some()
@@ -829,6 +838,7 @@ impl AppState {
             workspace: form.workspace,
             workspace_start: form.workspace_start,
             workspace_error,
+            pick_project: form.pick_project,
             ..NewAgentForm::new(purpose)
         };
         form.tick_opened_mcps();
@@ -857,10 +867,60 @@ impl AppState {
 
     /// The project the New agent dialog is aimed at, the way a start resolves it: the Teams
     /// override while this window still holds it, else the window's own project.
-    fn new_agent_target_project(&self, cx: &App) -> Option<ProjectId> {
+    pub(super) fn new_agent_target_project(&self, cx: &App) -> Option<ProjectId> {
         self.new_agent_project
             .filter(|id| self.projects.contains_key(id))
             .or_else(|| self.project(cx))
+    }
+
+    /// The project the dialog's **Project** row opens on: the pick already held, else the active
+    /// project, else the window's first. Always one of [`Self::window_projects`].
+    fn new_agent_default_project(&self, cx: &App) -> Option<ProjectId> {
+        let projects = self.window_projects(cx);
+        let active = self.project(cx);
+        self.new_agent_project
+            .into_iter()
+            .chain(active)
+            .chain(active.map(|id| self.project_of(id, cx)))
+            .chain(projects.first().copied())
+            .find(|id| projects.contains(id))
+    }
+
+    /// Aim the start at another project from the dialog's **Project** row.
+    ///
+    /// The form opens again for that project, because most of its answers belong to the project:
+    /// its last start, its own definitions and its conversations on disk. The initial prompt is
+    /// the user's own words, so it stays.
+    pub fn pick_new_agent_project(
+        &mut self,
+        project: ProjectId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(form) = self.workbench.new_agent.as_ref() else {
+            return;
+        };
+        if self.new_agent_project == Some(project) {
+            self.close_new_agent_list(window, cx);
+            return;
+        }
+        let open = NewAgentOpen {
+            tags: (!form.tag_filter.is_empty()).then(|| form.tag_filter.clone()),
+            autostart: false,
+            initial_prompt: Some(self.new_agent_initial_prompt.read(cx).value().to_string()),
+            mcps: form.opened_mcps.clone(),
+        };
+        // The form is rebuilt below. A refused new-workspace start parked its first turn and its
+        // links under an id nothing will start now, as in `close_new_agent`.
+        let parked = form
+            .workspace_start
+            .filter(|_| form.workspace_error.is_some());
+        if let Some(id) = parked {
+            self.forget_parked_start(id);
+        }
+        self.new_agent_project = Some(project);
+        // `open_new_agent` asks the catalog for the form's scope, which now reads this pick.
+        self.open_new_agent(open, window, cx);
     }
 
     /// Ask the host for the harness conversations kept on disk. The old list is dropped so the
@@ -1050,10 +1110,7 @@ impl AppState {
         // up and the user confirming it, and a `StartConversation` against one this window no
         // longer holds is a conversation with nowhere to land — so a stale aim falls back to the
         // active project rather than being sent.
-        let project_id = self
-            .new_agent_project
-            .filter(|id| self.projects.contains_key(id))
-            .or_else(|| self.project(cx))?;
+        let project_id = self.new_agent_target_project(cx)?;
         if self.bus.is_pinned_unserved(project_id) {
             self.show_remote_not_attached(cx);
             return None;
@@ -1112,6 +1169,11 @@ impl AppState {
         // project. The refusals above are before this on purpose: they put the form back up, and
         // the project it is still being composed against goes back with it.
         self.new_agent_project = None;
+        // On the Control screen the new agent must be in the list: a filter that hides it gives
+        // way to All.
+        if self.workbench.rail_mode == RailMode::CONTROL {
+            self.stats.filter = crate::state::stats::AgentFilter::All;
+        }
         Some((form, project_id, definition, drone))
     }
 
@@ -1259,6 +1321,10 @@ impl AppState {
             form.workspace_error = None;
             form.open = None;
             self.workbench.new_agent = Some(form);
+            // The form stays aimed where this start went. `take_startable_new_agent` spent the
+            // pick, and without it the **Project** row, the Workspace row and a retry after a
+            // refusal would all fall back to the active project.
+            self.new_agent_project = Some(project_id);
         }
         cx.notify();
         Some(agent_id)
@@ -1408,6 +1474,8 @@ impl AppState {
             .is_some_and(|form| form.workspace_start == Some(agent_id))
         {
             self.workbench.new_agent = None;
+            // The aim `start_new_agent` put back for the waiting form is spent now.
+            self.new_agent_project = None;
         }
     }
 
@@ -1480,7 +1548,15 @@ impl AppState {
                 args: Vec::new(),
                 picks,
             }),
-            None => self.spawn_pane(Some(form.agent_type.clone()), Vec::new(), picks, cx),
+            // The project the start resolved to, which the **Project** row may have picked: not
+            // necessarily the active one.
+            None => self.spawn_pane_in(
+                project_id,
+                Some(form.agent_type.clone()),
+                Vec::new(),
+                picks,
+                cx,
+            ),
         }
         // **Release the aim.** A form raised from a chat header or the sink wrote down where the
         // conversation it was about to produce should land, and the only place that claim is spent

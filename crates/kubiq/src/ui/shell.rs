@@ -13,8 +13,8 @@ use crate::app::{
     AppState, FocusFileFilter, ImageRedo, ImageUndo, ImportRemoteTasks, OpenHelp, PointAtSomething,
     ProjectSlot1, ProjectSlot2, ProjectSlot3, ProjectSlot4, ProjectSlot5, ProjectSlot6,
     ProjectSlot7, ProjectSlot8, ProjectSlot9, RailSlot1, RailSlot2, RailSlot3, RailSlot4,
-    RailSlot5, RailSlot6, RailSlot7, RailSlot8, RailSlot9, SubmitSearch, SyncTasksNow, ZoomIn,
-    ZoomOut,
+    RailSlot5, RailSlot6, RailSlot7, RailSlot8, RailSlot9, StartNewAgent, StartNewMission,
+    SubmitSearch, SyncTasksNow, ZoomIn, ZoomOut,
 };
 use crate::state::RailMode;
 use crate::state::git::GitConfirm;
@@ -119,6 +119,17 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         .on_action(
             cx.listener(|this, _: &ZoomOut, window, cx| this.nudge_text_ratio(-1, window, cx)),
         )
+        // ⇧⌘N and ⇧⌘M start work from anywhere. Ignored while any dialog or overlay is up.
+        .on_action(cx.listener(|this, _: &StartNewAgent, window, cx| {
+            if this.top_layer().is_none() {
+                this.open_new_agent_direct(window, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &StartNewMission, window, cx| {
+            if this.top_layer().is_none() {
+                this.open_new_mission(window, cx);
+            }
+        }))
         // ⌘1..⌘9 jump to the Nth project the rail's badges show; ⌃1..⌃9 jump to the Nth rail
         // mode enabled for the current project. Both no-op past the last one.
         .on_action(cx.listener(|this, _: &ProjectSlot1, window, cx| {
@@ -440,6 +451,12 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             app.workbench
                 .confirm_end_conversation
                 .map(|_| end_conversation_confirm(app, window, cx)),
+        )
+        // The Control screen's Stop confirm, on the same footing as the conversation's Close.
+        .children(
+            app.stats
+                .confirm_stop
+                .map(|_| crate::ui::stats::stop_confirm(app, window, cx)),
         )
         // A doc ownership conflict: an agent asked for a document another owns.
         .children(
@@ -771,6 +788,7 @@ fn overlaid(app: &AppState, cx: &App) -> bool {
         || workbench.confirm_close_pane.is_some()
         || workbench.origin_confirm.is_some()
         || workbench.confirm_end_conversation.is_some()
+        || app.stats.confirm_stop.is_some()
         || workbench.doc_conflict.is_some()
         || workbench.remote_manager.open
         || workbench.remote_connect.is_some()

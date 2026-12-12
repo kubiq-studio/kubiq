@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::state::new_mission::{NewMissionForm, PlanSource};
+use crate::state::stats::{AgentFilter, FeedKind};
 use kubiq_proto::mission::{Driver, MissionWorkspace};
 
 /// The most a *Parallel* stepper offers.
@@ -14,11 +15,30 @@ const MAX_PARALLEL: usize = 12;
 
 impl AppState {
     /// Raise the dialog, titled with the project's own word for a mission.
+    ///
+    /// On the Control screen, or with no active project, the dialog asks which project: it draws a
+    /// **Project** row that opens on the active project, else the window's first.
     pub fn open_new_mission(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let offered = self
-            .project(cx)
+        let pick = self.workbench.rail_mode == RailMode::CONTROL || self.project(cx).is_none();
+        let project = match pick {
+            true => {
+                let projects = self.window_projects(cx);
+                let active = self.project(cx);
+                active
+                    .into_iter()
+                    .chain(active.map(|id| self.project_of(id, cx)))
+                    .chain(projects.first().copied())
+                    .find(|id| projects.contains(id))
+            }
+            false => None,
+        };
+        let offered = project
+            .or_else(|| self.project(cx))
             .is_some_and(|root| self.workspaces_available(root, cx));
-        self.workbench.new_mission = Some(NewMissionForm::for_project(offered));
+        self.workbench.new_mission = Some(NewMissionForm {
+            project,
+            ..NewMissionForm::for_project(offered)
+        });
         let title = self.new_mission_title_input.clone();
         title.update(cx, |state, cx| state.set_value("", window, cx));
         let description = self.new_mission_description_input.clone();
@@ -31,6 +51,54 @@ impl AppState {
         // The planner and worker pickers list definitions; asked fresh so one saved since the
         // window opened is offered without a restart.
         self.bus.send(Message::ListAgentDefinitions);
+        cx.notify();
+    }
+
+    /// The project the mission is created in: the dialog's own pick while this window still holds
+    /// it, else the active project.
+    pub fn new_mission_project(&self, cx: &App) -> Option<ProjectId> {
+        self.workbench
+            .new_mission
+            .as_ref()
+            .and_then(|form| form.project)
+            .filter(|id| self.projects.contains_key(id))
+            .or_else(|| self.project(cx))
+    }
+
+    /// The work of [`Self::new_mission_project`]: what the include picker lists.
+    pub fn new_mission_work(&self, cx: &App) -> Option<&WorkProjection> {
+        let project = self.new_mission_project(cx)?;
+        self.projects.get(&project).map(|open| &open.work)
+    }
+
+    pub fn toggle_new_mission_project_list(&mut self, cx: &mut Context<Self>) {
+        if let Some(form) = self.workbench.new_mission.as_mut() {
+            let open = !form.project_open;
+            form.shut_pickers();
+            form.project_open = open;
+        }
+        cx.notify();
+    }
+
+    /// Aim the mission at another project from the dialog's **Project** row. What named the old
+    /// project's things is dropped: see [`NewMissionForm::retarget`].
+    pub fn pick_new_mission_project(
+        &mut self,
+        project: ProjectId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let offered = self.workspaces_available(project, cx);
+        let Some(form) = self.workbench.new_mission.as_mut() else {
+            return;
+        };
+        if form.project == Some(project) {
+            form.project_open = false;
+        } else {
+            form.retarget(project, offered);
+            let query = self.new_mission_task_query.clone();
+            query.update(cx, |state, cx| state.set_value("", window, cx));
+        }
         cx.notify();
     }
 
@@ -83,7 +151,7 @@ impl AppState {
     /// definitions by id. Built here so the labels drawn and what a pick resolves to cannot
     /// disagree — a pick is read back by index off this same list.
     pub fn new_mission_definitions(&self, cx: &App) -> Vec<Option<String>> {
-        let project = self.project(cx);
+        let project = self.new_mission_project(cx);
         std::iter::once(None)
             .chain(
                 self.workbench
@@ -236,7 +304,7 @@ impl AppState {
     /// ceiling of its own. A mission is not offered itself, nor another mission's parent.
     pub fn new_mission_task_candidates(&self, cx: &App) -> Vec<TaskId> {
         const MAX: usize = 50;
-        let Some(work) = self.work(cx) else {
+        let Some(work) = self.new_mission_work(cx) else {
             return Vec::new();
         };
         let Some(form) = self.workbench.new_mission.as_ref() else {
@@ -261,9 +329,10 @@ impl AppState {
     }
 
     /// Send the dialog: one `CreateMission`. Refused unless there is something to call the mission
-    /// by.
+    /// by. The Control screen's activity feed says the mission was created, whichever screen the
+    /// dialog was opened from.
     pub fn start_new_mission(&mut self, cx: &mut Context<Self>) {
-        let Some(project_id) = self.project(cx) else {
+        let Some(project_id) = self.new_mission_project(cx) else {
             return;
         };
         let Some(form) = self.workbench.new_mission.clone() else {
@@ -276,6 +345,23 @@ impl AppState {
             project_id,
             mission: Box::new(form.to_new_mission()),
         });
+        let owner = self.project_of(project_id, cx);
+        let name = crate::ui::project_face::project_face(owner, cx)
+            .map(|face| face.name.to_string())
+            .unwrap_or_else(|| "a project".to_string());
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis() as i64);
+        self.stats.log(
+            now_ms,
+            FeedKind::MissionCreated,
+            format!("Mission `{}` created in {name}", form.effective_title()),
+            Some(owner),
+            None,
+        );
+        if self.workbench.rail_mode == RailMode::CONTROL {
+            self.stats.filter = AgentFilter::All;
+        }
         self.workbench.new_mission = None;
         cx.notify();
     }

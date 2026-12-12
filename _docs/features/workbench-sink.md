@@ -5,8 +5,8 @@ kind: feature
 status: draft
 summary: The rail's Sink mode — the application's own test bench, twelve pages of fixtures with nothing behind them — a buffer, one page per special viewer, the style reference, the file picker in each shape a screen can ask for, the two settings layouts, a live conversation beside its bus traffic, the A2UI surface, the script scratchpad and the teamsim testbed.
 read_when: you are changing the kitchen sink's pages or fixtures, the A2UI renderer, the script scratchpad, the teamsim testbed, or looking for a surface to try a primitive on
-updated: 2026-11-05
-verified: 2026-12-02
+updated: 2026-12-12
+verified: 2026-12-12
 code_anchors: [crates/kubiq/src/state/sink.rs, crates/kubiq/src/app/sink.rs, crates/kubiq/src/ui/sink/mod.rs, crates/kubiq/src/ui/sink/ext_demo.rs, crates/kubiq/src/ui/sink/docs.rs, crates/kubiq/src/ui/sink/style.rs, crates/kubiq/src/ui/sink/files.rs, crates/kubiq/src/ui/sink/settings.rs, crates/kubiq/src/ui/sink/script.rs, crates/kubiq/src/ui/sink/teamsim.rs, crates/kubiq/src/ui/sink/a2ui.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq/src/state/script.rs, crates/kubiq/src/state/teamsim.rs, crates/kubiq/src/state/a2ui.rs, crates/kubiq/src/state/a2ui/value.rs, crates/kubiq/src/state/a2ui/eval.rs, crates/kubiq/src/state/a2ui/action.rs, crates/kubiq/src/state/a2ui/live.rs, crates/kubiq/src/state/a2ui/svg.rs, crates/kubiq/src/state/a2ui/path.rs, crates/kubiq/src/state/a2ui/kubiq-catalog.json, crates/kubiq/src/ui/a2ui.rs, crates/kubiq/src/ui/a2ui/registry.rs, crates/kubiq/src/ui/a2ui/svg.rs, crates/kubiq/src/ui/a2ui/path.rs, crates/kubiq/src/ui/kit/blocks.rs, crates/kubiq/src/ui/kit/menu.rs, _tools/teamsim/FORMAT.md, crates/kubiq/tests/a2ui.rs, crates/kubiq/tests/script.rs, crates/kubiq/tests/sink.rs]
 depends_on: [feat-workbench, tech-ui]
 review_cycle: monthly
@@ -51,7 +51,7 @@ real state, because a control that cannot hold a value is not being tested — o
 stepper, the slider, the meter and the ring — and nothing they hold means anything. The typography specimen is
 the same idea one axis over: five roles down, the three surface families across, each run at what
 `theme::font` answers for it, so a base moved in the interface prefs is looked at rather than
-computed.
+computed. The page also draws `kit::secondary_button` beside the primary button, and `kit::keycap` for a key binding.
 
 **Its modals are the window's only ones, and nothing behind them happens.** Three shapes — a
 question, a form, and something irreversible — told apart by what their edge says and by the colour

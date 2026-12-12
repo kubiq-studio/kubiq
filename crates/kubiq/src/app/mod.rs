@@ -205,6 +205,10 @@ gpui::actions!(
         ImportRemoteTasks,
         // Focus mode for the chat panel holding the keyboard — see `AppState::toggle_chat_focus`.
         ToggleChatFocus,
+        // The two ways to start work, from anywhere in the window — the Control screen's header
+        // draws their keycaps. See `AppState::open_new_agent_direct` and `open_new_mission`.
+        StartNewAgent,
+        StartNewMission,
         // The Nth project the rail's badges show, `cmd-1`..`cmd-9` — see
         // `AppState::activate_project_slot`.
         ProjectSlot1,
@@ -1315,6 +1319,8 @@ pub struct AppState {
     /// name. The destination folder is not among them — it is chosen with the platform's own
     /// dialog and never typed.
     pub clone_filter_input: Entity<InputState>,
+    /// The Control screen's agent search field.
+    pub control_query_input: Entity<InputState>,
     /// The run picker's filter field. One field for the window, emptied and focused whenever the
     /// picker opens.
     pub run_tool_input: Entity<InputState>,
@@ -1609,7 +1615,7 @@ mod shell;
 mod sink;
 mod size;
 pub mod ssh_connect;
-mod stats;
+pub(crate) mod stats;
 mod tasksrc;
 mod themes;
 pub use themes::theme_name_valid;
@@ -1797,6 +1803,10 @@ pub fn install_key_bindings(cx: &mut App) {
         // when no dialog is up — `AppState::confirm_dialog` says why that matters.
         gpui::KeyBinding::new("enter", DialogConfirm, Some("Workbench")),
         gpui::KeyBinding::new("escape", DialogCancel, Some("Workbench")),
+        gpui::KeyBinding::new("cmd-shift-n", StartNewAgent, Some("Workbench")),
+        gpui::KeyBinding::new("ctrl-shift-n", StartNewAgent, Some("Workbench")),
+        gpui::KeyBinding::new("cmd-shift-m", StartNewMission, Some("Workbench")),
+        gpui::KeyBinding::new("ctrl-shift-m", StartNewMission, Some("Workbench")),
         // ⌘1..⌘9 jump to the Nth project the rail's badges show; ⌃1..⌃9 jump to the Nth rail mode
         // enabled for the current project. `AppState::activate_project_slot` and
         // `activate_rail_mode_slot` say what "Nth" means for each.

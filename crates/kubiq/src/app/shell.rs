@@ -1116,6 +1116,7 @@ impl AppState {
             (Layer::ClosePane, w.confirm_close_pane.is_some()),
             (Layer::OriginConfirm, w.origin_confirm.is_some()),
             (Layer::EndConversation, w.confirm_end_conversation.is_some()),
+            (Layer::StopAgent, self.stats.confirm_stop.is_some()),
             (Layer::DocConflict, w.doc_conflict.is_some()),
             (
                 Layer::GitConfirm,
@@ -1285,6 +1286,9 @@ impl AppState {
             self.cancel_git_confirm(cx);
         } else if self.workbench.doc_conflict.is_some() {
             self.dismiss_doc_conflict(cx);
+        } else if self.stats.confirm_stop.is_some() {
+            // Painted just above the conversation's Close, so peeled just before it.
+            self.dismiss_stop_agent(cx);
         } else if self.workbench.confirm_end_conversation.is_some() {
             // The two destructive closes, in reverse paint order: `ui::shell` draws the pane's
             // question and then the conversation's, so Escape peels the conversation's first.

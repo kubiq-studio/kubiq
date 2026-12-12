@@ -8,7 +8,7 @@
 //! **The host does everything else** — creating the parent task, writing the brief onto it, saving
 //! the initial plan as revision one and launching the planner. The dialog collects.
 
-use kubiq_proto::ids::TaskId;
+use kubiq_proto::ids::{ProjectId, TaskId};
 use kubiq_proto::mission::{Driver, InitialPlan, MissionSettings, MissionWorkspace, NewMission};
 
 /// Where the initial plan comes from: nothing, a file picked through the attachment picker, or
@@ -26,6 +26,9 @@ pub enum PlanSource {
 /// Every answer the dialog holds, while it is up.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct NewMissionForm {
+    /// The project the mission is created in, where the dialog draws its **Project** row: opened
+    /// on the Control screen, or with no active project. `None` is the active project, and no row.
+    pub project: Option<ProjectId>,
     pub title: String,
     /// The **requirements**, in markdown — the parent task's `description`.
     pub description: String,
@@ -56,6 +59,7 @@ pub struct NewMissionForm {
     pub worker_open: bool,
     pub coordinator_open: bool,
     pub tasks_open: bool,
+    pub project_open: bool,
     /// Whether the *More* group is unfolded.
     pub more_open: bool,
 }
@@ -97,7 +101,11 @@ impl NewMissionForm {
 
     /// Whether any of the dialog's pickers is down.
     pub fn picker_open(&self) -> bool {
-        self.planner_open || self.worker_open || self.coordinator_open || self.tasks_open
+        self.planner_open
+            || self.worker_open
+            || self.coordinator_open
+            || self.tasks_open
+            || self.project_open
     }
 
     /// Shut every picker.
@@ -106,6 +114,26 @@ impl NewMissionForm {
         self.worker_open = false;
         self.coordinator_open = false;
         self.tasks_open = false;
+        self.project_open = false;
+    }
+
+    /// Aim the dialog at another project. What was typed stays. What named the old project's
+    /// things goes: its tasks, its files, its definitions and its workspace setting.
+    pub fn retarget(&mut self, project: ProjectId, workspace_offered: bool) {
+        let fresh = Self::for_project(workspace_offered);
+        self.project = Some(project);
+        self.include.clear();
+        self.task_query.clear();
+        self.attachments.clear();
+        if matches!(self.plan_source, PlanSource::File(_)) {
+            self.plan_source = PlanSource::None;
+        }
+        self.planner = None;
+        self.worker = None;
+        self.coordinator = None;
+        self.workspace_offered = fresh.workspace_offered;
+        self.workspace = fresh.workspace;
+        self.shut_pickers();
     }
 
     /// Whether Start may be pressed: something to call the mission by.
@@ -187,6 +215,26 @@ mod tests {
             plain.to_new_mission().settings.workspace,
             MissionWorkspace::Main
         );
+    }
+
+    #[test]
+    fn a_new_project_drops_what_named_the_old_one() {
+        let mut form = NewMissionForm::for_project(true);
+        form.title = "Ship v2".into();
+        form.include.push(TaskId::generate());
+        form.attachments.push("wip/a.md".into());
+        form.plan_source = PlanSource::File("wip/plan.md".into());
+        form.planner = Some("planner".into());
+        form.project_open = true;
+        let project = ProjectId::generate();
+        form.retarget(project, false);
+        assert_eq!(form.project, Some(project));
+        assert_eq!(form.title, "Ship v2");
+        assert!(form.include.is_empty() && form.attachments.is_empty());
+        assert_eq!(form.plan_source, PlanSource::None);
+        assert_eq!(form.planner, None);
+        assert_eq!(form.effective_workspace(), MissionWorkspace::Main);
+        assert!(!form.picker_open());
     }
 
     #[test]

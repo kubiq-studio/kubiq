@@ -19,6 +19,7 @@ use gpui::{
     deferred, div, px,
 };
 use gpui_component::input::Textarea;
+use kubiq_proto::ids::ProjectId;
 use kubiq_proto::mcp::{McpAuthStatus, McpInfo};
 use kubiq_proto::messages::{AgentTypeInfo, STANDARD_AGENT_TAGS, TAG_DOC};
 
@@ -37,6 +38,7 @@ use crate::ui::kit::{
     loading, modal, modal_note, primary_button, prompt_modal, removable_tag, section_label, slab,
     toggle_pill,
 };
+use crate::ui::project_face::project_face;
 use crate::ui::{eid, handler, indexed};
 use kubiq_proto::workspace::WorkspaceRefusal;
 
@@ -789,6 +791,12 @@ pub fn body(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
     let engine_shown = !on_agents || form.customize;
 
     let mut rows = div().flex().flex_col().gap_1().pt_1();
+
+    // 00 ─ which project, where the dialog was not opened inside one (the Control screen, or a
+    // window with no active project). Every tab below answers for that project, so it comes first.
+    if tabbed && form.pick_project {
+        rows = rows.child(project_row(app, &view, &form, window, cx));
+    }
 
     // 0 ─ the two questions, as two tabs. *Which saved agent* and *which tool, as whom* are
     // different questions, and one list with a hairline in it made the second read as a footnote
@@ -2328,6 +2336,72 @@ fn filtered_rows<T>(rows: Vec<(String, Option<T>)>, needle: &str) -> Vec<(String
         out.extend(offers);
     }
     out
+}
+
+/// The window's projects as picker rows, in rail order: the name, and the id a pick answers. The
+/// New agent and New mission dialogs both offer this list.
+pub fn project_rows(app: &AppState, cx: &App) -> Vec<(String, Option<ProjectId>)> {
+    app.window_projects(cx)
+        .into_iter()
+        .map(|id| {
+            let name = project_face(id, cx)
+                .map(|face| face.name.to_string())
+                .unwrap_or_else(|| "Unnamed project".to_string());
+            (name, Some(id))
+        })
+        .collect()
+}
+
+/// The project colour of each row, for the picker's dots.
+pub fn project_dots(rows: &[(String, Option<ProjectId>)], cx: &App) -> Vec<Option<gpui::Rgba>> {
+    rows.iter()
+        .map(|(_, id)| id.and_then(|id| project_face(id, cx)).map(|face| face.tint))
+        .collect()
+}
+
+/// The **Project** row of the start dialog. A pick opens the form again for that project — see
+/// [`AppState::pick_new_agent_project`].
+fn project_row(
+    app: &AppState,
+    view: &Entity<AppState>,
+    form: &NewAgentForm,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    let rows = project_rows(app, cx);
+    // The dots go with the rows the picker draws, which the filter field narrows.
+    let needle = app.picker_search.read(cx).value().trim().to_lowercase();
+    let shown = match form.open == Some(OpenList::Project) && !needle.is_empty() {
+        true => filtered_rows(rows.clone(), &needle),
+        false => rows.clone(),
+    };
+    let dots = project_dots(&shown, cx);
+    let picker = picker_of(
+        app,
+        view,
+        form,
+        "new-agent-project",
+        "choose a project",
+        rows,
+        app.new_agent_project,
+        OpenList::Project,
+        true,
+        window,
+        cx,
+        |this, project, window, cx| this.pick_new_agent_project(project, window, cx),
+    )
+    .dots(dots);
+    hint_row(
+        "new-agent-project-hint",
+        "Project",
+        "The project the agent starts in. Its saved agents and its last start fill the rest of \
+         the form.",
+        div()
+            .flex_none()
+            .w(px(CONTROL_WIDTH))
+            .child(picker)
+            .into_any_element(),
+    )
 }
 
 /// How a harness-and-identity reads in a row, and on the trigger above it. One function because a

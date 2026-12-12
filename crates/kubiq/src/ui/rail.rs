@@ -89,7 +89,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             needs_project: false,
             opens_left: false,
             opens_right: false,
-            centre: Some(|app, _window, cx| crate::ui::stats::render(app, cx)),
+            centre: Some(|app, window, cx| crate::ui::stats::render(app, window, cx)),
             default_layout: None,
             destination: Some(|_app, _project, _cx| Some(View::Control)),
             furniture: None,

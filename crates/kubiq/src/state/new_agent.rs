@@ -104,6 +104,8 @@ pub enum OpenList {
     Policies,
     /// The workspace a start runs in (D252).
     Workspace,
+    /// The project a start is aimed at. Drawn only when [`NewAgentForm::pick_project`] is set.
+    Project,
 }
 
 impl OpenList {
@@ -260,6 +262,10 @@ pub struct NewAgentForm {
     pub workspace_start: Option<AgentId>,
     /// The host's refusal of that start, drawn under the Workspace row.
     pub workspace_error: Option<WorkspaceRefusal>,
+    /// Whether the start dialog draws its **Project** row. Set when the dialog opens on the Control
+    /// screen or with no active project: there the start is not about one project, so it has to
+    /// name one. The pick itself is `AppState::new_agent_project`, which the launch path reads.
+    pub pick_project: bool,
 }
 
 /// Which workspace a start runs in (D252).
@@ -516,6 +522,7 @@ impl NewAgentForm {
             workspace: None,
             workspace_start: None,
             workspace_error: None,
+            pick_project: false,
         }
     }
 
