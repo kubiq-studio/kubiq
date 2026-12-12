@@ -18,9 +18,9 @@ use crate::ext::drone::{DroneField, DroneFieldInput, DroneKindSpec};
 use crate::state::drone::{BindChoice, DroneEdit, EditBody, ExtBox};
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::{
-    RowAction, badge, check_box, delete_control, detail_footer, detail_page, elided, field,
-    ghost_button, inline_confirm, label_block, list_header, modal_note, modal_sized_pinned,
-    primary_button, row_action, toggle_pill,
+    RowAction, check_box, delete_control, detail_footer, detail_page, elided, field, ghost_button,
+    inline_confirm, label_block, list_header, modal_note, modal_sized_pinned, primary_button,
+    row_action, row_delete_confirm, state_chip, toggle_pill, type_tag,
 };
 
 pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
@@ -38,9 +38,10 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         None => ("Configure drone mode", list_body(app, cx), list_footer(cx)),
     };
     modal_sized_pinned(
+        // settings-lint: allow
         "drone-modes-modal",
         theme::accent(),
-        theme::modal_width(),
+        theme::modal_width(), // settings-lint: allow
         None,
         title,
         None,
@@ -122,6 +123,7 @@ pub fn detail(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> Op
     let footer = detail_footer(
         "drone-detail",
         !name.is_empty(),
+        "Name the mode first.",
         delete,
         cx.listener(|this, _, _, cx| this.cancel_drone_edit(cx)),
         cx.listener(|this, _, _, cx| this.save_drone_edit(cx)),
@@ -152,11 +154,12 @@ fn name(prefix: &str, id: &str, what: &str) -> ElementId {
 fn list_body(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     let modes = &app.workbench.settings.host.drone_modes;
     let mut body = div().flex().flex_col().gap_3().pt_3().child(modal_note(
+        // settings-lint: allow
         "A drone mode lets another Kubiq reach this one while it runs. Whoever holds a mode's \
          connect string has this workbench.",
     ));
     if modes.is_empty() {
-        body = body.child(modal_note("No drone modes yet. Add one below."));
+        body = body.child(modal_note("No drone modes yet. Add one below.")); // settings-lint: allow
     }
     for mode in modes {
         body = body.child(mode_row(app, mode, cx));
@@ -177,16 +180,19 @@ fn kind_label(kind: &DroneModeKind) -> String {
 fn mode_row(app: &AppState, mode: &DroneMode, cx: &mut Context<AppState>) -> AnyElement {
     let status = app.workbench.drone_modes.status.get(&mode.id);
     let (chip, colour) = match status {
-        Some(DroneModeState::Serving { .. }) => ("serving", theme::success()),
-        Some(DroneModeState::Starting) => ("starting", theme::warning()),
-        Some(DroneModeState::Failed { .. }) => ("failed", theme::danger()),
-        Some(DroneModeState::Stopped) | None => ("stopped", theme::text_faint()),
+        Some(DroneModeState::Serving { .. }) => ("Serving", theme::success()),
+        Some(DroneModeState::Starting) => ("Starting", theme::warning()),
+        Some(DroneModeState::Failed { .. }) => ("Failed", theme::danger()),
+        Some(DroneModeState::Stopped) | None => ("Stopped", theme::text_faint()),
     };
     let editable = match &mode.kind {
         DroneModeKind::Http { .. } => true,
         DroneModeKind::Ext { kind, .. } => crate::ext::drone::kind_named(kind).is_some(),
     };
     let (toggle_id, edit_id, remove_id) = (mode.id.clone(), mode.id.clone(), mode.id.clone());
+    let remove_key = format!("drone-mode-{}-remove", mode.id);
+    let ask_key = remove_key.clone();
+    let confirming = app.workbench.settings.row_confirm.as_deref() == Some(remove_key.as_str());
 
     let head = div()
         .flex()
@@ -203,8 +209,8 @@ fn mode_row(app: &AppState, mode: &DroneMode, cx: &mut Context<AppState>) -> Any
             theme::text(),
             theme::font(Family::Chrome, Role::Body),
         )))
-        .child(badge(&kind_label(&mode.kind), theme::text_muted()))
-        .child(badge(chip, colour))
+        .child(type_tag(&kind_label(&mode.kind)))
+        .child(state_chip(chip, colour, 1.0))
         .child(
             row_action(
                 name("drone-mode", &mode.id, "edit"),
@@ -215,14 +221,25 @@ fn mode_row(app: &AppState, mode: &DroneMode, cx: &mut Context<AppState>) -> Any
             )
             .enabled(editable),
         )
-        .child(
+        .child(if confirming {
+            row_delete_confirm(
+                &remove_key,
+                "this mode",
+                cx.listener(move |this, _, _, cx| {
+                    this.keep_row(cx);
+                    this.remove_drone_mode(&remove_id, cx)
+                }),
+                cx.listener(|this, _, _, cx| this.keep_row(cx)),
+            )
+        } else {
             row_action(
                 name("drone-mode", &mode.id, "remove"),
                 RowAction::Delete,
-                cx.listener(move |this, _, _, cx| this.remove_drone_mode(&remove_id, cx)),
+                cx.listener(move |this, _, _, cx| this.ask_row_delete(ask_key.clone(), cx)),
             )
-            .tip("Remove"),
-        );
+            .tip("Remove")
+            .into_any_element()
+        });
 
     let mut row = div()
         .w_full()
@@ -396,10 +413,11 @@ fn input_field(
         .gap_2()
         .child(label_block(label, note))
         .child(
-            field(theme::border(), focused)
-                .h(px(30.))
-                .px_2()
-                .child(Input::new(input).appearance(false)),
+            field(theme::border(), focused).h(px(30.)).px_2().child(
+                Input::new(input)
+                    .appearance(false)
+                    .text_size(theme::font(Family::Chrome, Role::Body)),
+            ),
         )
         .into_any_element()
 }
@@ -471,7 +489,7 @@ fn form_body(
             ))
             .child(input_field(
                 "TLS certificate",
-                "Optional. A PEM chain on this machine; with a key, the listener speaks https.",
+                "Optional. A PEM chain on this machine. With a key, the listener speaks https.",
                 tls_cert,
                 window,
                 cx,
@@ -511,6 +529,7 @@ fn form_body(
             config,
             inputs,
         } => body.child(modal_note(spec.description)).children(
+            // settings-lint: allow
             spec.fields
                 .iter()
                 .map(|field| ext_field(spec, field, config, inputs, window, cx)),

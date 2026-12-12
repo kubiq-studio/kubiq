@@ -226,6 +226,7 @@ fn zoom_of(block: &Block, src: &str, ui: BlockUi) -> Option<Zoom> {
 }
 
 /// One button of a block's toolbar.
+#[allow(clippy::type_complexity)]
 pub struct Tool {
     id: &'static str,
     icon: Icon,
@@ -289,6 +290,7 @@ pub fn toolbar(
         kit::icon_button(
             (tool.id, at),
             tool.icon,
+            tip.clone(),
             tool.active,
             move |_, window, cx| on_click(window, cx),
         )
@@ -296,9 +298,6 @@ pub fn toolbar(
         .when(!tool.active, |this| this.bg(theme::surface_raised()))
         .border_1()
         .border_color(theme::border())
-        .tooltip(move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-        })
     });
 
     let bar = div()
@@ -337,7 +336,7 @@ pub fn overlay(
         .border_color(theme::border())
         .child(body)
         .into_any_element();
-    let copy = kit::icon_button_tip(
+    let copy = kit::icon_button_if(
         "md-zoom-copy",
         IconName::Copy,
         "Copy all",

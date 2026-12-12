@@ -230,7 +230,7 @@ fn button(
 ) -> AnyElement {
     let (entity, key2) = (cx.entity(), key.clone());
     let f = Rc::new(f);
-    kit::icon_button_tip(
+    kit::icon_button_if(
         eid2("nb-btn", &key.1, name),
         icon,
         tip,

@@ -124,7 +124,8 @@ process, a path on disk or a file descriptor.
 | `db/` | DB mode — `mod.rs` (the empty centre page), `explorer.rs` (the tree panel and password prompt), `table.rs` with `grid.rs`, `cell_input.rs`, `json.rs`; `sql.rs` with `results.rs`, `plan.rs`; `conn_form.rs`, `settings.rs` (the Databases section body), `keys.rs` (actions and bindings in the `DbTable`/`DbSql` contexts) |
 | `stats.rs` | The Control screen |
 | `sink/` | The kitchen sink — `style.rs` is **the style reference: every token, surface, control and field on one page**, and where every new kit primitive gets its specimen. Also `docs.rs`, `files.rs`, `project.rs`, `settings.rs`, `messages.rs` |
-| `settings.rs` | Application settings over the window: a nav, a column of rows, a fixed-size panel. The largest UI module |
+| `settings.rs` | Application settings over the window: a nav, a column of rows, one `kit::settings::dialog` frame. The largest UI module |
+| `agent_definitions.rs` | The Agent definitions section: one renderer, a `record_list` with a drill-in editor, for the application settings and for a project's |
 
 ### Panels and content
 

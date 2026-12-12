@@ -75,13 +75,41 @@ impl AppState {
         }
         let token = theme::EDITABLE_TOKENS[0].key;
         self.workbench.theme_editor = Some(ThemeEditor { theme: id, token });
+        self.detail_begin(Vec::new());
         self.sync_theme_hex(window, cx);
         cx.notify();
     }
 
     pub fn close_theme_editor(&mut self, cx: &mut Context<Self>) {
         self.workbench.theme_editor = None;
+        if matches!(
+            self.workbench.theme_prompt,
+            Some(ThemePrompt::Rename { .. })
+        ) {
+            self.workbench.theme_prompt = None;
+        }
+        self.detail_begin(Vec::new());
         cx.notify();
+    }
+
+    /// The editor page's values, for its leave guard. Colours apply as they change, so the only
+    /// draft is a rename in progress: the typed name, against the name it started from.
+    pub fn theme_editor_values(&self, cx: &gpui::App) -> Vec<String> {
+        match self.workbench.theme_prompt {
+            Some(ThemePrompt::Rename { .. }) => {
+                vec![self.theme_name_input.read(cx).value().trim().to_string()]
+            }
+            _ => self.workbench.settings.detail.snapshot.clone(),
+        }
+    }
+
+    /// The editor's Back (and Escape, a nav switch or a close): it closes, unless a rename in
+    /// progress has a changed name. Then it asks "Discard unsaved changes?" in place first.
+    pub fn theme_editor_back(&mut self, cx: &mut Context<Self>) {
+        let values = self.theme_editor_values(cx);
+        if self.detail_may_leave(values, cx) {
+            self.close_theme_editor(cx);
+        }
     }
 
     /// Point the picker at another token. The hex field follows, because it prints whatever the
@@ -197,14 +225,23 @@ impl AppState {
         self.seed_theme_name("", window, cx);
     }
 
-    /// The same prompt over a theme that exists, seeded with what it is called now.
+    /// Rename a theme in place, on its editor page, seeded with what it is called now. The name
+    /// it starts from is the page's snapshot, so the leave guard asks once it changes.
     pub fn ask_rename_theme(&mut self, id: ThemeId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(theme) = self.custom_theme(id) else {
             return;
         };
         let name = theme.name.clone();
         self.workbench.theme_prompt = Some(ThemePrompt::Rename { theme: id });
+        self.detail_begin(vec![name.clone()]);
         self.seed_theme_name(&name, window, cx);
+    }
+
+    /// Put a rename in progress away, keeping the name the theme has.
+    pub fn cancel_theme_rename(&mut self, cx: &mut Context<Self>) {
+        self.workbench.theme_prompt = None;
+        self.detail_begin(Vec::new());
+        cx.notify();
     }
 
     fn seed_theme_name(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -256,6 +293,7 @@ impl AppState {
                 {
                     held.name = name;
                 }
+                self.detail_begin(Vec::new());
                 self.settle_custom_themes(cx);
             }
         }
@@ -279,6 +317,7 @@ impl AppState {
             .is_some_and(|e| e.theme == id)
         {
             self.workbench.theme_editor = None;
+            self.detail_begin(Vec::new());
         }
         theme::set_custom_themes(self.workbench.custom_themes.clone());
         if self.workbench.theme_id == id {

@@ -261,6 +261,7 @@ fn header(picker: &FilePickerState, cx: &mut Context<AppState>) -> AnyElement {
         .child(icon_button(
             "file-picker-close",
             IconName::Close,
+            "Close",
             false,
             cx.listener(|this, _, window, cx| this.cancel_file_picker(window, cx)),
         ))
@@ -371,6 +372,7 @@ fn field(
         .child(icon_button(
             "file-picker-hidden",
             IconName::Eye,
+            "Show hidden files",
             picker.show_hidden(),
             cx.listener(|this, _, _, cx| this.toggle_picker_hidden(cx)),
         ))

@@ -68,6 +68,8 @@ impl Fixture {
                 storage_pending: None,
                 storage_dir: None,
                 storage_error: None,
+                snapshot: None,
+                confirm_discard: None,
             });
         });
 

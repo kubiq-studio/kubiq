@@ -240,9 +240,10 @@ fn results(app: &AppState, query: &ProjectHits, cx: &mut Context<AppState>) -> A
             ];
             let (to, line, col, len) = (hit.path.clone(), hit.line, hit.col, span(hit));
             // The hit F4 stopped on: marked, and scrolled to once.
-            let current = refs.current.as_ref().is_some_and(|(path, l, c)| {
-                *path == hit.path && *l == hit.line && *c == hit.col
-            });
+            let current = refs
+                .current
+                .as_ref()
+                .is_some_and(|(path, l, c)| *path == hit.path && *l == hit.line && *c == hit.col);
             if current {
                 at_current = Some(rows.len());
             }

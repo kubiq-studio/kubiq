@@ -28,7 +28,7 @@ use crate::ext::{Registry, ids};
 use crate::state::ui_id;
 use crate::theme::{Family, Role};
 use crate::ui::empty;
-use crate::ui::kit::{KubiqIcon, check_box, column, heading, setting_row};
+use crate::ui::kit::{KubiqIcon, check_box, section_bar, section_note, section_page, setting_row};
 
 /// Registers the demo settings section into the application overlay.
 ///
@@ -42,11 +42,10 @@ pub fn settings_section(reg: &mut Registry<SettingsSectionSpec>) {
             container: SettingsContainer::App,
             group: ids::SETTINGS_APP_SYSTEM,
             label: "Extensions demo",
-            icon: || KubiqIcon::ModeSink.into(),
+            icon: || gpui_component::IconName::Frame.into(),
             gate: SectionGate::Always,
             tier: crate::ext::settings::Tier::Dev,
             keywords: &["extensions", "demo", "sink", "contribution", "example"],
-            count: None,
             on_show: None,
             render: render_section,
         },
@@ -59,28 +58,26 @@ fn render_section(
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let on = ctx.app.sink.ext_demo_on;
-    column(vec![
-        heading(
-            "Extensions demo",
-            "Invariant 9: a container with no contributor is silently dead. This section and the \
-             rail mode its switch gates are the proof — both are registered exactly the way a \
-             second edition registers its own, through `ext::settings::register` and \
-             `ext::rail::register`, with neither container's own module touched to add them.",
-        ),
-        setting_row(
-            "Demo rail mode",
-            "Switches the rail's own demo mode on the APP row. It is gated by \
-             `Availability::When` — a predicate reading this very switch, answered from interface \
-             state and needing no message to the host, the base's own ten having never exercised \
-             the conditional case.",
-            check_box(
-                "ext-demo-toggle",
-                on,
-                cx.listener(|this, _, _, cx| this.toggle_ext_demo(cx)),
-            )
-            .into_any_element(),
-        ),
-    ])
+    section_page(
+        "ext-demo",
+        section_bar("ext-demo", "Extensions demo", None, None, None, None),
+        vec![
+            section_note(
+                "This section and the rail mode its switch controls come from an extension. \
+                 They were added without a change to the settings dialog or the rail.",
+            ),
+            setting_row(
+                "Demo rail mode",
+                "Shows a demo mode on the app row of the rail. Turn it off and the mode leaves the rail.",
+                check_box(
+                    "ext-demo-toggle",
+                    on,
+                    cx.listener(|this, _, _, cx| this.toggle_ext_demo(cx)),
+                )
+                .into_any_element(),
+            ),
+        ],
+    )
 }
 
 /// Registers the demo rail mode.

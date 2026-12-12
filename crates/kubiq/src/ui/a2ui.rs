@@ -473,6 +473,7 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
                         .child(icon_button(
                             eid2("a2ui-slider-down", id, scope.key()),
                             IconName::Minus,
+                            "Decrease",
                             false,
                             nudge(-grain),
                         ))
@@ -486,6 +487,7 @@ fn draw(ctx: &Ctx, component: &Component, depth: u32, scope: Scope<'_>) -> AnyEl
                         .child(icon_button(
                             eid2("a2ui-slider-up", id, scope.key()),
                             IconName::Plus,
+                            "Increase",
                             false,
                             nudge(grain),
                         )),
@@ -852,7 +854,7 @@ fn button(
     // icon-only button. An icon child drawn as a label would read as its component id, which is
     // the payload's private name for it and means nothing to anybody looking at the screen.
     if let Some(icon) = button_icon(ctx, child, scope) {
-        let inner = icon_button(element_id, icon, false, click).into_any_element();
+        let inner = icon_button(element_id, icon, "Button", false, click).into_any_element();
         return dimmed(inner, ctx.blocked && has_action);
     }
 

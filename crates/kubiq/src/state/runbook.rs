@@ -226,7 +226,7 @@ pub fn connection_slug(name: &str) -> String {
 pub fn unique_name(base: &str, taken: &[String]) -> String {
     let mut name = base.to_string();
     let mut n = 2;
-    while taken.iter().any(|t| *t == name) {
+    while taken.contains(&name) {
         name = format!("{base}-{n}");
         n += 1;
     }
@@ -243,7 +243,11 @@ pub fn valid_var(name: &str) -> bool {
 }
 
 /// Why the settings cannot be saved, or `None`. The names are trimmed, empty rows dropped.
-pub fn settings_problem(env: &[String], secrets: &[String], connections: &[String]) -> Option<String> {
+pub fn settings_problem(
+    env: &[String],
+    secrets: &[String],
+    connections: &[String],
+) -> Option<String> {
     let mut vars: Vec<&String> = Vec::new();
     for name in env.iter().chain(secrets) {
         if !valid_var(name) {
@@ -411,7 +415,9 @@ pub fn step_selection(
 
 /// The result Shift-Down enters on cell `at`: its first one, or `None` when it has none.
 pub fn first_result(counts: &[usize], at: Option<usize>) -> Option<usize> {
-    at.and_then(|c| counts.get(c)).filter(|n| **n > 0).map(|_| 0)
+    at.and_then(|c| counts.get(c))
+        .filter(|n| **n > 0)
+        .map(|_| 0)
 }
 
 #[cfg(test)]
@@ -422,10 +428,22 @@ mod tests {
     fn cell_mode_moves_across_cells_and_stops_at_the_ends() {
         let counts = [2, 0, 1];
         assert_eq!(step_selection(&counts, None, None, true), (Some(0), None));
-        assert_eq!(step_selection(&counts, Some(0), None, true), (Some(1), None));
-        assert_eq!(step_selection(&counts, Some(2), None, true), (Some(2), None));
-        assert_eq!(step_selection(&counts, Some(0), None, false), (Some(0), None));
-        assert_eq!(step_selection(&counts, Some(2), None, false), (Some(1), None));
+        assert_eq!(
+            step_selection(&counts, Some(0), None, true),
+            (Some(1), None)
+        );
+        assert_eq!(
+            step_selection(&counts, Some(2), None, true),
+            (Some(2), None)
+        );
+        assert_eq!(
+            step_selection(&counts, Some(0), None, false),
+            (Some(0), None)
+        );
+        assert_eq!(
+            step_selection(&counts, Some(2), None, false),
+            (Some(1), None)
+        );
         assert_eq!(step_selection(&[], Some(0), None, true), (None, None));
     }
 
@@ -435,13 +453,28 @@ mod tests {
         assert_eq!(first_result(&counts, Some(0)), Some(0));
         assert_eq!(first_result(&counts, Some(1)), None);
         // Down inside the cell, then past the last result to the next cell in cell mode.
-        assert_eq!(step_selection(&counts, Some(0), Some(0), true), (Some(0), Some(1)));
-        assert_eq!(step_selection(&counts, Some(0), Some(1), true), (Some(1), None));
+        assert_eq!(
+            step_selection(&counts, Some(0), Some(0), true),
+            (Some(0), Some(1))
+        );
+        assert_eq!(
+            step_selection(&counts, Some(0), Some(1), true),
+            (Some(1), None)
+        );
         // Up inside the cell, then before the first result to the cell itself.
-        assert_eq!(step_selection(&counts, Some(0), Some(1), false), (Some(0), Some(0)));
-        assert_eq!(step_selection(&counts, Some(0), Some(0), false), (Some(0), None));
+        assert_eq!(
+            step_selection(&counts, Some(0), Some(1), false),
+            (Some(0), Some(0))
+        );
+        assert_eq!(
+            step_selection(&counts, Some(0), Some(0), false),
+            (Some(0), None)
+        );
         // Down past the last result of the last cell stays on it.
-        assert_eq!(step_selection(&counts, Some(2), Some(0), true), (Some(2), Some(0)));
+        assert_eq!(
+            step_selection(&counts, Some(2), Some(0), true),
+            (Some(2), Some(0))
+        );
     }
 
     #[test]
@@ -488,13 +521,18 @@ mod tests {
         assert_eq!(connection_slug("Prod DB (eu)"), "prod-db-eu");
         assert_eq!(connection_slug("  --  "), "host");
         assert_eq!(unique_name("db", &["db".into(), "db-2".into()]), "db-3");
-        assert!(kubiq_runbook::shell::is_connection_name(&connection_slug("Build #1")));
+        assert!(kubiq_runbook::shell::is_connection_name(&connection_slug(
+            "Build #1"
+        )));
     }
 
     #[test]
     fn settings_names_are_checked() {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        assert_eq!(settings_problem(&s(&["A", "_b1"]), &s(&["TOKEN"]), &s(&["prod-db"])), None);
+        assert_eq!(
+            settings_problem(&s(&["A", "_b1"]), &s(&["TOKEN"]), &s(&["prod-db"])),
+            None
+        );
         assert!(settings_problem(&s(&["1A"]), &[], &[]).is_some());
         assert!(settings_problem(&s(&["A"]), &s(&["A"]), &[]).is_some());
         assert!(settings_problem(&[], &s(&["RUNBOOK_ENV"]), &[]).is_some());

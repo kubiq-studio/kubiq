@@ -176,11 +176,10 @@ impl AppState {
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter definitions\u{2026}"));
 
         // Seeded from the host's answer rather than here — see `sync_settings_fields`.
-        let search_excludes_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("node_modules, target, .git\u{2026}")
-        });
+        let search_excludes_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Add a pattern"));
         let search_fallbacks_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("grep, ag\u{2026}"));
+            cx.new(|cx| InputState::new(window, cx).placeholder("Tool names, comma-separated"));
         let drone_list_url_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com/drones.json"));
 
@@ -198,20 +197,14 @@ impl AppState {
             cx.new(|cx| InputState::new(window, cx).placeholder("Build release\u{2026}"));
         let tool_command_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("cargo build\u{2026}"));
-        let tool_args_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("--release\u{2026}"));
+        let tool_args_input = cx.new(|cx| InputState::new(window, cx).placeholder("Arguments"));
         let tool_env_input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder("RUST_LOG=debug\u{2026}")
+                .placeholder("KEY=value")
                 .auto_grow(2, 5)
         });
 
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
-        let project_form_about = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder("Two lines about this codebase\u{2026}")
-                .auto_grow(3, 6)
-        });
         let project_form_hex = cx.new(|cx| InputState::new(window, cx).placeholder("#RRGGBB"));
         let project_exclude_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("*.log, **/build\u{2026}"));
@@ -471,7 +464,8 @@ impl AppState {
         let connect_secret_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Paste the token\u{2026}"));
         let connect_redirect_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("http://127.0.0.1:\u{2026}/callback?code=\u{2026}")
+            InputState::new(window, cx)
+                .placeholder("http://127.0.0.1:\u{2026}/callback?code=\u{2026}")
         });
 
         // The API-provider form's typed fields. Seeded whenever the form opens — empty for a
@@ -481,9 +475,8 @@ impl AppState {
         // and the model boxes are also written by the picker that sits beside them.
         let ai_name_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("work, local\u{2026}"));
-        let ai_base_url_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("https://api.example.com/v1 \u{2014} optional")
-        });
+        let ai_base_url_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("https://api.example.com/v1"));
         let ai_key_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Paste the key\u{2026}"));
         let ai_fast_model_input = cx
@@ -503,9 +496,7 @@ impl AppState {
             cx.new(|cx| InputState::new(window, cx).placeholder("build box, jump\u{2026}"));
         let ssh_host_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("10.0.0.4, build.example.com"));
-        let ssh_port_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("22 \u{2014} empty means the default")
-        });
+        let ssh_port_input = cx.new(|cx| InputState::new(window, cx).placeholder("Port"));
         let ssh_user_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Optional \u{2014} whatever ssh picks")
         });
@@ -570,12 +561,6 @@ impl AppState {
             InputState::new(window, cx)
                 .placeholder("Project name")
                 .default_value(crate::state::sink::PROJECT_NAME)
-        });
-        let sink_project_about = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder("Two lines about this codebase\u{2026}")
-                .auto_grow(3, 6)
-                .default_value(crate::state::sink::PROJECT_ABOUT)
         });
         let sink_project_hex = {
             let swatch = theme::project_colour(crate::state::sink::PROJECT_COLOUR);
@@ -821,6 +806,19 @@ impl AppState {
                 }
             },
         ));
+
+        // Save on the tool editor follows whether name and command are filled.
+        for input in [&tool_name_input, &tool_command_input] {
+            subscriptions.push(cx.subscribe_in(
+                input,
+                window,
+                |_this, _input, event: &InputEvent, _window, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.notify();
+                    }
+                },
+            ));
+        }
 
         subscriptions.push(cx.subscribe_in(
             &git_branch_name,
@@ -1191,10 +1189,14 @@ impl AppState {
         subscriptions.push(cx.subscribe_in(
             &search_excludes_input,
             window,
-            |this, input, event: &InputEvent, _window, cx| {
+            |this, input, event: &InputEvent, window, cx| {
+                // The field adds: what is typed joins the list under it as tags.
                 if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                     let list = comma_list(&input.read(cx).value());
-                    this.set_search_excludes(list, cx);
+                    if !list.is_empty() {
+                        this.add_search_excludes(list, cx);
+                        input.update(cx, |state, cx| state.set_value("", window, cx));
+                    }
                 }
             },
         ));
@@ -1270,6 +1272,17 @@ impl AppState {
                 if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                     let term = input.read(cx).value().to_string();
                     this.set_mission_term(term, cx);
+                }
+            },
+        ));
+
+        // The Feedback URL override commits on Enter and on blur, with "Saved" under it.
+        subscriptions.push(cx.subscribe_in(
+            &feedback_url_input,
+            window,
+            |this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.save_feedback_url(cx);
                 }
             },
         ));
@@ -1364,42 +1377,39 @@ impl AppState {
         subscriptions.push(cx.subscribe_in(
             &step_title_input,
             window,
-            |this, input, event: &InputEvent, _window, cx| match event {
-                InputEvent::Change => {
+            |this, input, event: &InputEvent, _window, cx| {
+                if let InputEvent::Change = event {
                     let text = input.read(cx).value().to_string();
                     if let Some(board) = this.board_mut(cx) {
                         board.form.step_title = text;
                     }
                 }
-                _ => {}
             },
         ));
 
         subscriptions.push(cx.subscribe_in(
             &new_step_input,
             window,
-            |this, input, event: &InputEvent, _window, cx| match event {
-                InputEvent::Change => {
+            |this, input, event: &InputEvent, _window, cx| {
+                if let InputEvent::Change = event {
                     let text = input.read(cx).value().to_string();
                     if let Some(board) = this.board_mut(cx) {
                         board.form.new_step = text;
                     }
                 }
-                _ => {}
             },
         ));
 
         subscriptions.push(cx.subscribe_in(
             &new_comment_input,
             window,
-            |this, input, event: &InputEvent, _window, cx| match event {
-                InputEvent::Change => {
+            |this, input, event: &InputEvent, _window, cx| {
+                if let InputEvent::Change = event {
                     let text = input.read(cx).value().to_string();
                     if let Some(board) = this.board_mut(cx) {
                         board.form.new_comment = text;
                     }
                 }
-                _ => {}
             },
         ));
 
@@ -1767,12 +1777,10 @@ impl AppState {
             sink_harness_prompt.read(cx).focus_handle(cx),
             sink_harness_env.read(cx).focus_handle(cx),
             sink_project_name.read(cx).focus_handle(cx),
-            sink_project_about.read(cx).focus_handle(cx),
             sink_project_hex.read(cx).focus_handle(cx),
             theme_name_input.read(cx).focus_handle(cx),
             theme_hex_input.read(cx).focus_handle(cx),
             rename_input.read(cx).focus_handle(cx),
-            project_form_about.read(cx).focus_handle(cx),
             project_form_hex.read(cx).focus_handle(cx),
             project_exclude_input.read(cx).focus_handle(cx),
             project_hidden_input.read(cx).focus_handle(cx),
@@ -2080,7 +2088,6 @@ impl AppState {
             tool_args_input,
             tool_env_input,
             rename_input,
-            project_form_about,
             project_form_hex,
             project_exclude_input,
             project_hidden_input,
@@ -2090,7 +2097,6 @@ impl AppState {
             kb_name_input,
             kb_url_input,
             kb_filter_inputs: HashMap::new(),
-            kb_filter_subs: HashMap::new(),
             db_filter,
             tasksrc: crate::state::tasksrc::TaskSrcState::default(),
             tasksrc_subs: HashMap::new(),
@@ -2164,7 +2170,6 @@ impl AppState {
             sink_harness_prompt,
             sink_harness_env,
             sink_project_name,
-            sink_project_about,
             sink_project_hex,
             picker_scroll: ScrollHandle::new(),
             explorer_scroll: ScrollHandle::new(),

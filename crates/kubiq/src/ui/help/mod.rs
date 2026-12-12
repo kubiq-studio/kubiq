@@ -24,7 +24,9 @@ use kubiq_proto::help::{HelpCatalog, HelpStatus};
 use crate::app::AppState;
 use crate::state::help::HelpState;
 use crate::theme;
-use crate::ui::kit::{self, KubiqIcon, elided, icon_button, panel, row_height, row_indent, twisty};
+use crate::ui::kit::{
+    self, KubiqIcon, elided, icon_button, icon_button_if, panel, row_height, row_indent, twisty,
+};
 use crate::ui::{self, eid, viewer};
 
 /// What the panel shows when this build has no documentation in it. Compiled in rather than
@@ -70,42 +72,36 @@ fn header(app: &AppState, cx: &mut Context<AppState>) -> impl IntoElement {
         .border_b_1()
         .border_color(theme::border())
         .child(
-            icon_button(
+            // A step nobody can take is drawn disabled rather than removed: the pair has to keep
+            // its place, or the header's controls shuffle every time a page is opened.
+            icon_button_if(
                 "help-back",
                 IconName::ArrowLeft,
-                false,
+                "Back",
+                can_back,
                 cx.listener(|this, _, _, cx| this.step_help(true, cx)),
             )
-            .h_full()
-            // A step nobody can take is dimmed rather than removed: the pair has to keep its
-            // place, or the header's controls shuffle every time a page is opened.
-            .when(!can_back, |this| this.opacity(0.4))
-            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Back").build(window, cx)),
+            .h_full(),
         )
         .child(
-            icon_button(
+            icon_button_if(
                 "help-forward",
                 IconName::ArrowRight,
-                false,
+                "Forward",
+                can_forward,
                 cx.listener(|this, _, _, cx| this.step_help(false, cx)),
             )
-            .h_full()
-            .when(!can_forward, |this| this.opacity(0.4))
-            .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("Forward").build(window, cx)
-            }),
+            .h_full(),
         )
         .child(
             icon_button(
                 "help-contents",
                 KubiqIcon::ViewTree,
+                "Contents",
                 app.help.contents_open,
                 cx.listener(|this, _, _, cx| this.toggle_help_contents(cx)),
             )
-            .h_full()
-            .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("Contents").build(window, cx)
-            }),
+            .h_full(),
         )
         .child(div().flex_1().min_w(px(0.)).pl_2().pr_3().child(elided(
             "help-title",

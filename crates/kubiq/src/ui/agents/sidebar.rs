@@ -281,25 +281,21 @@ fn missions_header(has_closed: bool, show_closed: bool, cx: &mut Context<AppStat
             icon_button(
                 "agents-missions-new-agent",
                 IconName::Bot,
+                "New agent",
                 false,
                 cx.listener(|this, _, window, cx| this.open_new_agent_direct(window, cx)),
             )
-            .size(px(22.))
-            .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("New agent").build(window, cx)
-            }),
+            .size(px(22.)),
         )
         .child(
             icon_button(
                 "agents-missions-new",
                 IconName::Plus,
+                "New mission",
                 false,
                 cx.listener(|this, _, window, cx| this.open_new_mission(window, cx)),
             )
-            .size(px(22.))
-            .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("New mission").build(window, cx)
-            }),
+            .size(px(22.)),
         )
         .into_any_element()
 }

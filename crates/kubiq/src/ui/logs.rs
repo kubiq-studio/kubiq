@@ -19,11 +19,10 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, Context, Div, Entity, Focusable, HighlightStyle, InteractiveElement,
-    IntoElement, KeyBinding, MouseButton, ParentElement, Rgba, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, StyledText, Window, div, list, point, px,
+    IntoElement, KeyBinding, MouseButton, ParentElement, Rgba, SharedString, Stateful, Styled,
+    StyledText, Window, div, list, point, px,
 };
 use gpui_component::input::Input;
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, Sizable, Size};
 
 use crate::app::AppState;
@@ -188,24 +187,20 @@ pub fn actions(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             mono(counted, theme::text_faint())
                 .text_size(theme::font(theme::Family::Content, theme::Role::Meta)),
         )
-        .child(
-            icon_button(
-                "log-wrap",
-                KubiqIcon::ViewWrap,
-                logs.wrap,
-                cx.listener(|this, _, _, cx| this.toggle_log_wrap(cx)),
-            )
-            .tooltip(|window, cx| Tooltip::new("Wrap lines").build(window, cx)),
-        )
-        .child(
-            icon_button(
-                "log-follow",
-                IconName::ArrowDown,
-                logs.follow,
-                cx.listener(|this, _, _, cx| this.toggle_log_follow(cx)),
-            )
-            .tooltip(|window, cx| Tooltip::new("Follow the tail").build(window, cx)),
-        )
+        .child(icon_button(
+            "log-wrap",
+            KubiqIcon::ViewWrap,
+            "Wrap lines",
+            logs.wrap,
+            cx.listener(|this, _, _, cx| this.toggle_log_wrap(cx)),
+        ))
+        .child(icon_button(
+            "log-follow",
+            IconName::ArrowDown,
+            "Follow the tail",
+            logs.follow,
+            cx.listener(|this, _, _, cx| this.toggle_log_follow(cx)),
+        ))
         .child(ghost_button(
             "log-clear",
             Some(IconName::Delete),

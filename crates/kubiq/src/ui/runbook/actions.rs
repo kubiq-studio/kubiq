@@ -153,9 +153,11 @@ pub(super) fn actions(
     .on_action(cx.listener(move |this, _: &keys::RunInPlace, _w, cx| r2(this, cx)))
     .on_action(cx.listener(move |_this, _: &keys::SelectNext, _w, cx| m2(cx, true)))
     .on_action(cx.listener(move |_this, _: &keys::SelectPrev, _w, cx| m3(cx, false)))
-    .on_action(cx.listener(move |this, _: &keys::CollapseSelected, _w, cx| {
-        fold(this, &k_fold, &ids_fold, &res_fold, false, cx)
-    }))
+    .on_action(
+        cx.listener(move |this, _: &keys::CollapseSelected, _w, cx| {
+            fold(this, &k_fold, &ids_fold, &res_fold, false, cx)
+        }),
+    )
     .on_action(cx.listener(move |this, _: &keys::ExpandSelected, _w, cx| {
         fold_open(this, &k_open, &ids_open, &res_open, true, cx)
     }))
@@ -207,9 +209,11 @@ pub(super) fn actions(
             cx.propagate();
         }
     }))
-    .on_action(cx.listener(move |_this, _: &keys::GoToCell, window, cx| {
-        navigator::open(&k_nav, window, cx)
-    }))
+    .on_action(
+        cx.listener(move |_this, _: &keys::GoToCell, window, cx| {
+            navigator::open(&k_nav, window, cx)
+        }),
+    )
     .on_action(cx.listener(move |this, _: &keys::InterruptChord, _w, cx| {
         let second = with_tab(cx, &k_stop, |t| {
             let second = t.chord == Some('i');
@@ -279,10 +283,11 @@ pub(super) fn actions(
     .capture_any_mouse_down({
         let k = key.clone();
         cx.listener(move |_this, _, _w, cx| {
-            let cleared = md_tab(cx, &k)
-                .selections
-                .values()
-                .fold(false, |any, s| s.clear() || any);
+            // Every selection is cleared, so no short-circuit here.
+            let mut cleared = false;
+            for selection in md_tab(cx, &k).selections.values() {
+                cleared |= selection.clear();
+            }
             if cleared {
                 cx.notify();
             }
@@ -313,7 +318,10 @@ pub(super) fn actions(
 /// Scrolls the body so `cell`'s row is on screen.
 fn reveal(key: &Key, cell: &str, cx: &mut Context<AppState>) {
     let tab = md_tab(cx, key);
-    let row = tab.layout.as_ref().and_then(|l| l.anchors.get(cell).copied());
+    let row = tab
+        .layout
+        .as_ref()
+        .and_then(|l| l.anchors.get(cell).copied());
     if let (Some(list), Some(row)) = (tab.list.clone(), row) {
         list.scroll_to_reveal_item(row);
     }

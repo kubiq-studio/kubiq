@@ -98,7 +98,7 @@ pub fn surface(app: &AppState, doc: &DocumentEditor, cx: &mut Context<AppState>)
         .child(rail(app, doc, cx))
         .child(
             div()
-                .id(eid("doc-rail-edge", &doc.surface_key()))
+                .id(eid("doc-rail-edge", doc.surface_key()))
                 .absolute()
                 .top_0()
                 .bottom_0()
@@ -406,10 +406,10 @@ fn agent_strip(app: &AppState, doc: &DocumentEditor, cx: &mut Context<AppState>)
         icon_button(
             eid("doc-auto-send", &key),
             IconName::Bot,
+            "Send automatically to agent",
             auto,
             cx.listener(|this, _, _, cx| this.toggle_doc_auto_send(cx)),
         )
-        .tooltip(|window, cx| Tooltip::new("Send automatically to agent").build(window, cx))
     });
     let waiting = doc.awaiting_agent();
     let ask = (has_agent && !auto && waiting > 0).then(|| {

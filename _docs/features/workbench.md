@@ -100,18 +100,25 @@ opens the *host's* file manager (`RevealKbPath`), and Copy path asks for the abs
 is asked for rather than volunteered. Delete confirms first, and a folder's confirmation says what is
 inside it goes too. Details in `_docs/wip/kb.md`.
 
-**The KB settings section lists the sources and raises one modal to add another.** Each row carries
-the source's name, where it comes from, its filter field, a read-only/read-write marker and a remove
-control; under them is a single **Add source** button. The modal it raises is the New agent modal's
-shape — `ui/kb/source_form.rs`, `kit::modal` with a footer, a first full-width `Picker` and every
-row below it drawn inert until that first answer lands: a name seeded from whatever the form points
-at until the user types their own, the kind (folder, git repository or wiki), and then the one thing
-that kind needs. A folder is chosen through **Kubiq's own host-backed file picker**, never the
-platform dialog, because the path has to be one on the machine the *host* runs on; a repository
-takes a URL with a **Check** button beside it that sends `ListRepoBranches` — the clone modal's own
-ask, answered in the same `receive_repo` arm — and fills the branch picker from the answer, plus a
-store picker over `KbStore`. Access is read-only by default and is fixed on read-write for a wiki.
-Confirm appends the source and commits the whole list as one `SetKbSources`; Cancel discards.
+**The KB settings section is a list of sources with two drill-in pages.** The section bar carries the
+**Add source** button. Each row carries the source's name, where it comes from, a state chip (pending,
+locked, failed) and an Edit verb. A failed source shows its error under the row. **Add source** opens
+the "New source" page, `ui/kb/source_form.rs`. It is a `detail_page` with the New agent modal's
+shape: a first full-width `Picker` and every row below it drawn inert until that first answer lands. A
+name is seeded from whatever the form points at until the user types their own. The kind is a folder,
+a git repository or a wiki. Then comes the one thing that kind needs. A folder is chosen through
+**Kubiq's own host-backed file picker**, never the platform dialog, because the path has to be one on
+the machine the *host* runs on. A repository takes a URL with a **Check** button beside it that sends
+`ListRepoBranches` — the clone modal's own ask, answered in the same `receive_repo` arm — and fills
+the branch picker from the answer, plus a store picker over `KbStore`. Access is read-only by default
+and is fixed on read-write for a wiki. Save appends the source and commits the whole list as one
+`SetKbSources`. Cancel discards, and Back asks first when the form has answers.
+
+A row's Edit opens that source's page. It shows the origin and the access read-only, the state, the
+filter field and, for a protected wiki, **Change password**. The password fields draw in the page and
+Save sends them. Delete is in the footer and asks in place: "Remove this source? A cloned repository
+is deleted from disk." for a git source. Save writes the filter as one `SetKbSources`. The explorer's
+own *Change password* and *Unlock* still raise the password modal.
 
 **The explorer belongs to IDE mode; the chat belongs to the project.** The explorer is IDE furniture
 and leaves with the mode — it is mode-owned (`PanelKind::is_mode_owned`), so it travels in the IDE's
@@ -480,6 +487,16 @@ opens over the window with only General enabled, the path filled and immutable, 
 prefilled from the folder's last component. Create sends `AddProject`. Cancel leaves the catalogue
 untouched.
 
+**The project dialog has no dialog-wide footer.** Two sections are draft forms with their own pinned
+`draft_footer` (Cancel, and Save or **Create project**): General holds the name, the colour and the
+initials, and Remote holds the folder on the other machine and the drone. Task sync is a draft form
+with its own footer. Every other project setting applies on change. The dialog keeps one leave
+guard. `AppState::project_draft()` lists the values of the two dialog drafts, and the Cancel, the
+close, an outside click and a nav switch ask "Discard unsaved changes?" in the footer when they
+differ (`leave_project_settings()`). A drill-in page on screen answers first, with its own Back. A project has no description field: the record stores
+none. In create mode General is the only section that works. Every other section draws
+`requires_record`.
+
 **Where the project keeps its data is chosen in that panel, and only there.** A "Project data" row
 offers two answers: Kubiq's config folder, which is the default and writes nothing inside the
 project, and "In the project (.kubiq/)", which writes the tasks, the project metadata and the
@@ -538,10 +555,9 @@ left under that root by a crash are swept at startup, after the catalogue has lo
 which of them no record names.
 
 **A 3-dot next to the title chip opens project settings for the project this window is showing.**
-The path stays as it is: "Project path" is a read-only field rather than a plain label, so a long
-path can be scrolled and selected instead of overflowing, and the home directory is abbreviated to
-`~` for display (`ui/sink/project.rs::home_abbreviated`; nothing stored or sent is ever the
-abbreviated form). Documentation and Integrations are not drawn at all here: they are
+The path shows in the dialog header and General has no row for it. The rail initials sit beside
+the colour. The home directory is abbreviated to `~` for display
+(`ui/sink/project.rs::home_abbreviated`; nothing stored or sent is ever the abbreviated form). Documentation and Integrations are not drawn at all here: they are
 `SectionGate::SinkOnly`, which is fixture copy, and a row the live dialog can only ever grey out is
 a row the live dialog does not have (`T-231`). Save writes the name and colour through
 `UpdateProject`.
@@ -576,8 +592,10 @@ from paste` asks the host to read it (`ParseMcpConfig`): one server fills the fo
 offered to pick one or add all. The registry modal (`SearchMcpRegistry`) lists servers with one button
 per way to run each; picking one fills the form and lists what still needs a value. A write is a
 message and the answer is the layer: the form closes when the `Catalog` for its layer arrives, and a
-`CatalogError` leaves it up with the host's sentence. The four modals have `Layer` rungs above the
-definition form.
+`CatalogError` leaves it up with the host's sentence. The message names no page, so the refusal is
+filed under the section of the page that asked (`CatalogState::refused_section`): Skills or MCP
+servers, of the application or of the project. That section's banner shows it, on the list and on
+its drill-in pages. The four modals have `Layer` rungs above the definition form.
 
 **A remote MCP server shows its sign-in** (`D248`). `AppState` keeps the latest `McpAuthState` for
 each server, keyed by the catalog layer that defines it and its id (`settings.mcp_auth`), because a
@@ -693,8 +711,7 @@ against it exactly as it would any other project. Its titlebar button is a `+` r
 3-dot, and opens the same project-settings dialog. **Naming it there is what keeps it**: Save on a
 temporary project sends `UpdateProject`, and the host's answer clears the flag and writes the
 record down — there is deliberately no separate "promote" message, so the button reads "Keep this
-project" rather than "Project settings" and the dialog's own button reads "Create" rather than "Save
-changes". Adding the same folder again through the picker's chooser promotes it the same way.
+project" rather than "Project settings" and the General footer's button reads "Create project" rather than "Save". Adding the same folder again through the picker's chooser promotes it the same way.
 Closing a temporary project sends `ForgetProject`, but only once no other window still holds it —
 the project message is a broadcast, so a second window's picker can still be pointed at it.
 
@@ -1343,14 +1360,14 @@ single click opens a preview tab, and the two folders a clone lands in — the d
 and the ephemeral folder, each with a chooser and a clear button, and each showing the host's own
 default as a placeholder rather than a path the interface invented), **Editor** (whether a new markdown file opens in preview or
 source), **Harnesses** (every harness the
-host offers, with its command, then the accounts registered here), **Agent definitions** (the saved setups, with
-`Add agent` above them), **Skills** and **MCP servers** (the catalog an agent definition ticks from), **Isolation** (whether an
+host offers, with its command, then the accounts registered here), **Agent definitions** (the saved setups, a
+record list whose bar carries `Add agent definition`; one renderer, `ui/agent_definitions.rs`, draws it for the application and for a project), **Skills** and **MCP servers** (the catalog an agent definition ticks from), **Isolation** (whether an
 agent is confined, whose home it runs in, and the directories it may reach beyond its policy),
 **Policies** (the sandbox policies an agent may be confined under, each with its origin and a Default
 checkbox, and New, Edit, Clone, Delete and Import from a git URL and ref),
 **Search** (what every project's search skips, and what a project is indexed to), **HTTP publish**
-(the live publishes grouped by project, a row for each folder with its URL and bind address, and
-the icon buttons Open — through the browser question — and Stop publish, with the network address on an open bind; a publish also stops when its project closes, the window closes or the project is forgotten; an empty list says so),
+(the live publishes grouped by project in a record list, a row for each folder with its URL and bind address, and
+the icon buttons Open — through the browser question — and Stop publish, which asks in place, with the network address on an open bind; a publish also stops when its project closes, the window closes or the project is forgotten; an empty list says so),
 **Connectors**
 (the named identities at each provider, and the registrations a flow picks from), **Remote** (one
 section, three tabs drawn with the kit's `tab_strip`, each the column of blocks the remote-block
@@ -1385,9 +1402,10 @@ every project inherits, edited at machine scope),
 **Command line** (the `kubiq`
 command on the shell's `PATH`), **Feedback** (where the feedback modal posts: the effective
 intake URL and key, each badged *compiled* or *override*, the key shown only as its first twelve
-characters; a URL field and a masked key field with a show toggle, **Save**, **Clear URL
-override** and **Clear key override**, and **Test**, whose result — connected and the key's name,
-or the error — is drawn inline; a note says so when no destination is configured at all. The URL
+characters; a URL field that commits on Enter or blur with a "Saved" status, a key edited through
+`kit::secret_row` (read state "Set" or "Not set", **Change…**, **Clear** with an inline confirm, a masked field
+with Cancel and Save), and **Test**, whose result — connected and the key's name, or the error —
+is a `status_line` under the row; a note says so when no destination is configured at all. The URL
 is kept in the host settings, the key in the system keychain, and the key never reaches the
 window — see the feedback family in the transport contract. The URL override is read once, when
 the host starts; a changed URL takes effect through the page's Save, which updates the running
@@ -1408,6 +1426,8 @@ module touched to add it, and the switch that gates the rail's own demo mode bel
 on is never hidden. The kitchen
 sink still draws the larger
 fixture nav; that page is how the furniture is looked at, not how the application is configured.
+Its `style` page draws every settings primitive and its `settings` page draws one record section
+and one draft form from list to discard prompt.
 
 **Every settings page follows one set of rules.** They apply to application settings, project
 settings and every section an edition registers. The Remote section is the reference
@@ -1451,10 +1471,15 @@ The draft footer has Delete at the left, with an inline confirm, and Cancel and 
 Save is disabled until the form is ready, and its tooltip gives the reason. Leaving a changed draft
 asks "Discard unsaved changes?" inline. Back, Escape, a nav switch, the close and an outside click
 all ask. The editor's values are snapshotted when it opens (`AppState::detail_begin`) and compared
-on leave (`detail_may_leave`). Escape on a drill-in runs the page's own Back (`kit::detail_back`). A
-second Escape keeps editing. The project dialog has no dialog-wide footer. In create mode, General
-is a draft form whose footer button is **Create project**. Every other section shows the
-`requires_record` empty state, "Create the project first.", with a button that opens General.
+on leave (`detail_may_leave`). Escape on a drill-in runs the page's own Back (`kit::detail_back`),
+which is kept per window. A second Escape keeps editing. A drill-in page draws its section's
+refusal banner under the discard question (`kit::detail_banners`), so a refusal that lands while
+the page is open is seen. A "Saved" notice is a field notice, so it never replaces a refusal in the
+section's banner. An in-place row question (`row_confirm`) goes with its page: a nav switch, a
+close or a dialog opened on another project clears it. The project dialog has no dialog-wide
+footer. In create mode, General is a draft form whose footer button is **Create project**. Every
+other section shows the `requires_record` empty state, "Create the project first.", with a button
+that opens General.
 
 **A settings page that manages records is a list page with a drill-in editor.**
 
@@ -2071,7 +2096,7 @@ everything the window remembers, and `GetSettings`/`SetSettings` behind how it b
 `LocateProject`; Add also carries the name and colour from project settings. The choosing itself is
 the platform's, and crosses nothing. A folder dropped on the window sets `AddProject.temporary`, and
 project settings reads that flag off the project it is editing to choose its own button's label,
-`Create` for a temporary project's first real save or `Save changes` otherwise. The full family is
+`Create project` for a temporary project's first real save or `Save` otherwise. The full family is
 [`../tech/transport-contract.md`](../tech/transport-contract.md).
 
 **A clone is its own family, and it ends in the project family.** `ListRepos` and `ListRepoBranches`
@@ -2150,9 +2175,9 @@ saying no file is open, because the files are panels of their own:
 | Settings | `ui/sink/settings.rs` | The kitchen sink, on its seventh page | Fills it; nav plus a scrolling body | `SinkState::settings`, and the window's settings fields |
 | Project settings | `ui/sink/project.rs` | The kitchen sink, on its eighth page | A dialog-shaped panel in the page | `SinkState::project`, and the window's project-name fields |
 | Script page | `ui/sink/script.rs` | The kitchen sink, on its last page | Fills it; the settings panel discloses under the chrome, the console scrolls under the two editors, and the right half switches between the reference and the declared panel | `script_buffer` and `script_prelude` on `AppState`, and `SinkState::script` — the last `ScriptOutcome`, the `OxcOptions`, and the `Live` a declared panel draws into |
-| New agent form | `ui/new_agent.rs` | A modal over the whole window, above the settings overlay | `MODAL_WIDTH`; its body scrolls inside it | `WorkbenchState::new_agent`, or the settings page's `definition_form` — one `NewAgentForm` either way |
-| Add KB source form | `ui/kb/source_form.rs` | A modal over the whole window, above the project settings overlay that raises it | `MODAL_WIDTH`; its body scrolls inside it | `WorkbenchState::kb_source`, one `KbSourceForm` |
-| Database connection form | `ui/db/conn_form.rs` | A modal over the whole window, above the project settings overlay that raises it, under its own `Layer::DbForm` dismissal guard | `MODAL_WIDTH`; its body scrolls inside it | `DbState::form`, one `DbConnForm` |
+| New agent form | `ui/new_agent.rs` | A modal over the whole window for starting an agent. Its `body` is also the Agent definitions editor's drill-in page (`ui/agent_definitions.rs`), and its extra-folders dialog (`folders_modal`) is the one modal over a settings page | `MODAL_WIDTH`; its body scrolls inside it | `WorkbenchState::new_agent`, or the settings page's `definition_form` — one `NewAgentForm` either way |
+| Add KB source form | `ui/kb/source_form.rs` | A drill-in `detail_page` of the project's Knowledge base section, in place of its list | The settings body height | `WorkbenchState::kb_source`, one `KbSourceForm` |
+| Database connection form | `ui/db/conn_form.rs` | A drill-in page of the Databases section, in place of its list. Escape is the page's Back | The settings body's height; its body scrolls inside it | `DbState::form`, one `DbConnForm` |
 | About modal | `ui/about.rs` | A modal over the whole window, above the feedback modal, under its own `Layer::About` dismissal rung | `ABOUT_WIDTH` by `ABOUT_HEIGHT`, fixed; the Open source list is a `uniform_list` of `PACKAGE_ROW` rows | `WorkbenchState::about`, one `AboutState` (`state/about.rs`; `app/about.rs` mutates it), over `WorkbenchState::updates` |
 | Tools dialog | `ui/devtools.rs` | A page overlay over the whole window, above About, under its own `Layer::Devtools` dismissal rung | `SETTINGS_WIDTH` by `SETTINGS_HEIGHT`, fixed; nav and body scroll (`kit::settings_split`) | `WorkbenchState::devtools`, one `DevtoolsState` (`state/devtools.rs`; `app/devtools.rs` mutates it) holding its own fields and their subscriptions; `UiSettings::devtools_clipboard` |
 | File picker | `ui/file_picker.rs` | Over the whole window, wherever it was raised | `DEFAULT_WIDTH` by `DEFAULT_HEIGHT`, resized from its corner grip and floored at `MIN_WIDTH`/`MIN_HEIGHT` | `AppState::file_picker`, and the window's `picker_filter` |
@@ -2579,20 +2604,20 @@ directories the host considered; `app/settings.rs` is the traffic, `ask_cli_shor
 `apply_cli_shortcut()` back, with `set_settings_nav()` asking a `Query` whenever the section is
 opened. `SettingsState::cli` in `state/settings.rs` holds the answer, and it is `None` until one
 arrives, which is what lets the section say it is looking rather than say there is no shortcut. Its
-Assistance section is `assist()` over `assist_provider_choice()`, and it reads the same way for the
+Assistance section is `assist()`, and it reads the same way for the
 same reason: `SettingsState::assist` is `None` until `Assist` answers, so the chip says it is
-checking rather than say there is no backend. The choice is a row of `assist_pill()`s — Off,
-On-device, then one for each provider configured below — and the On-device pill is the only one
-`AssistInfo::switchable()` gates, dimmed and inert unless the backend is available or off by the
-user's own choice. It is the only one, because a machine whose local model is not there must still
-be able to switch *away* from it: gating the row would strand a user on a backend that cannot
-answer. One `setting_row` follows it — `Name conversations`, a `check_box` on
-`AppState::toggle_auto_name_conversations`, which writes the Host layer like the provider row above
-it because the host is what does the reading. It is dimmed and inert while `assist` is `Off`, since
-a naming runs through that provider and nothing else, and the control that would make it run is
-the row directly above, so nothing is trapped by it. No second provider picker: a naming is the
-fast model's work at whichever backend is selected. The sentence under the row is the host's own, and
-the interface authors no sentence about a platform. The
+checking rather than say there is no backend. The backend choice is `assist_provider_picker()`, a
+`Picker` — Off, On-device, then one entry for each provider configured below — and the On-device
+entry is the only one `AssistInfo::switchable()` gates, drawn disabled with a reason unless the
+backend is available or off by the user's own choice. It is the only one, because a machine whose
+local model is not there must still be able to switch *away* from it: gating the row would strand a
+user on a backend that cannot answer. One `setting_row` follows it — `Name conversations`, a
+`check_box_if` on `AppState::toggle_auto_name_conversations`, which writes the Host layer like the
+provider row above it because the host is what does the reading. It is disabled, with a reason,
+while `assist` is `Off`, since a naming runs through that provider and nothing else, and the control
+that would make it run is the row directly above, so nothing is trapped by it. No second provider
+picker: a naming is the fast model's work at whichever backend is selected. The sentence under the
+row is the host's own, and the interface authors no sentence about a platform. The
 half that knows anything about a path is the host's `crates/kubiq-host/src/cli_shortcut.rs`:
 `handle()` takes the action, `candidates()` and `install_dir()` decide where, `script()` writes the
 launcher, `marked_target()` reads the marker line, and `state()` is the answer all three actions
@@ -2607,12 +2632,12 @@ and `state()` over a caller-supplied `Software\Classes` key, so its tests write 
 key rather than the user's real menu. Shared primitives are in `ui/kit/`;
 the conventions behind that split are `tech/ui-and-design.md`'s.
 
-The providers under the Assistance row are `ai_providers()`, one `ai_provider_row()` each: the name
+The providers are a `record_list` titled "API providers", one `ai_provider_row()` each: the name
 and the kind, a badge saying whether a key is filed and another saying no model is chosen, and Test,
-Edit and Remove icon actions. `ai_form()` is both the add and the edit — a `kit::modal` rather than a
-`prompt_modal`, because it asks several questions — and its boxes are `form_field()`, `app_form()`'s
-own field shape lifted into a free function because a provider's fields are built in two places and
-a closure holding the render context cannot live across both. An add asks for kind, name, endpoint and key
+Edit and Remove icon actions. The section bar carries the primary `Add provider…`. Add and Edit
+drill into `ai_provider_detail()`, one `detail_page` for both, with its boxes drawn by `text_field`.
+Remove is a `delete_control` in its footer, confirmed in place, because the record's key goes with
+it. An add asks for kind, name, endpoint and key
 alone. Writing the record is what files the key and makes the host list that provider's models, so
 an add has no model question to ask and needs none: by the time Edit opens there is a list to choose
 from. Each of the two model rows is a `model_row()` — a box, then a `model_picker()` over what the
@@ -2625,26 +2650,22 @@ the host never sends a key back and this half has none to draw; on an edit that 
 the only way to say keep the one that is filed. A provider with a key and no model is a real record
 in between, and its row is where that reads.
 
-`ai_test()` is the reason a suggestion streams at all. It sends `SuggestSubject::ProviderCheck` for
-the fast or the smart model — `test_role_pill()` picks which, the Smart pill inert where no smart
-model is configured — and appends each `SuggestChunk` to the answer it draws, so a user who has
-just typed a key watches a first token arrive instead of a spinner, which is the whole of what the
-modal is for. The `Suggestion` that ends the id replaces the accumulated text with the host's
-trimmed whole; closing the modal or pressing Rerun sends `CancelSuggest` for the id in flight, so a
-provider nobody is watching stops being read. `ai_remove()` is a `confirm_modal` on the danger edge,
-because the record's key goes with it. `ui/shell.rs` paints the three in that order — form, test,
-removal question — and `app/shell.rs::cancel_dialog` peels them the other way up, because the
-question raised last is the one on top.
+`ai_test_group()` is the reason a suggestion streams at all. It sends `SuggestSubject::ProviderCheck`
+for the fast or the smart model — a `choice_group` picks which, the Smart option disabled with a
+reason where no smart model is configured — and appends each `SuggestChunk` to the answer it draws,
+so a user who has just typed a key watches a first token arrive instead of a spinner, which is the
+whole of what the test is for. The `Suggestion` that ends the id replaces the accumulated text with
+the host's trimmed whole. A failure is a `status_line`. Leaving the page or pressing Run again sends
+`CancelSuggest` for the id in flight, so a provider nobody is watching stops being read.
 
 `app/settings.rs` carries that traffic: `set_assist_provider()`, the
-`open_ai_form()`/`save_ai_form()`/`close_ai_form()` group, `refresh_ai_models()` and `run_ai_test()`
-out, and `receive_assist()` in `app/wire.rs` back, which drops any suggestion whose id is not the
+`open_ai_provider()`/`save_ai_provider()`/`close_ai_provider()`/`remove_ai_provider()` group,
+`refresh_ai_models()` and `run_ai_test()` out, and `receive_assist()` in `app/wire.rs` back, which drops any suggestion whose id is not the
 one the interface minted before it asked. `GetAssist` goes once on attach and again whenever the
 provider changes, because availability is asked and never inferred (`D84`); `GetAiProviders` goes on
 every arrival at the section, so a provider written from another window is drawn without a restart.
-A refusal is an `AiProviderError` in the section's own banner rather than a dialog of its own, in
-the same shape the Harnesses section's refusals take, because nothing was changed on the way to
-failing.
+A refusal is an `AiProviderError` in the Assistance section's own scoped banner rather than a dialog
+of its own, because nothing was changed on the way to failing.
 
 Vim mode is split the way the rest of the window is not: a pure command set in `state/vim/`
 (`step.rs` for the dispatch, `motion.rs`, `object.rs` and `search.rs` under it) that takes a `&str`

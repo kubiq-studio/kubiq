@@ -11,8 +11,8 @@
 
 use gpui::{
     AnyElement, ClickEvent, Context, Focusable, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder as _, point, px,
+    MouseDownEvent, ParentElement, StatefulInteractiveElement, Styled, Window, div, point,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::Input;
 
@@ -127,7 +127,10 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
         .child(body);
 
     if let Some(menu) = menu
-        && matches!(menu.kind, GitMenuKind::Ref { .. } | GitMenuKind::Remote { .. })
+        && matches!(
+            menu.kind,
+            GitMenuKind::Ref { .. } | GitMenuKind::Remote { .. }
+        )
     {
         let epoch = menu.epoch;
         let items: Vec<ContextItem> = menu
@@ -372,8 +375,8 @@ fn tree_row(
         RefTreeKind::Folder { path, open, leaves } => {
             let path = path.clone();
             // A Remotes folder that is a remote's whole name: its menu fetches that remote.
-            let remote = (section == RefSection::Remotes && remotes.contains(&path))
-                .then(|| path.clone());
+            let remote =
+                (section == RefSection::Remotes && remotes.contains(&path)).then(|| path.clone());
             file_row(
                 eid("git-folder", path.clone()),
                 item.depth,

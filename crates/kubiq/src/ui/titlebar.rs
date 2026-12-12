@@ -127,17 +127,13 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
             } else {
                 (IconName::EllipsisVertical, "Project settings")
             };
-            this.child(
-                icon_button(
-                    "project-settings",
-                    icon,
-                    app.workbench.project_settings.is_some(),
-                    cx.listener(|this, _, _, cx| this.open_edit_project(cx)),
-                )
-                .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(label).build(window, cx)
-                }),
-            )
+            this.child(icon_button(
+                "project-settings",
+                icon,
+                label,
+                app.workbench.project_settings.is_some(),
+                cx.listener(|this, _, _, cx| this.open_edit_project(cx)),
+            ))
         })
         .children(repo_link(app, cx))
         // The project's runnable tools, beside its settings and its web link because that is
@@ -156,17 +152,13 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
             };
             this.child(
                 split_pair()
-                    .child(
-                        icon_button(
-                            "run-tool",
-                            IconName::Play,
-                            false,
-                            cx.listener(|this, _, _, cx| this.run_first_tool(cx)),
-                        )
-                        .tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-                        }),
-                    )
+                    .child(icon_button(
+                        "run-tool",
+                        IconName::Play,
+                        tip.clone(),
+                        false,
+                        cx.listener(|this, _, _, cx| this.run_first_tool(cx)),
+                    ))
                     .child(split_chevron(
                         "run-tool-menu",
                         None,
@@ -189,14 +181,12 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
                     icon_button(
                         "new-project",
                         IconName::Plus,
+                        "Add a project",
                         false,
                         cx.listener(|this, _, _, cx| this.choose_folder(None, cx)),
                     )
                     .h_full()
-                    .ui_id(ui_id::TITLEBAR_NEW_PROJECT)
-                    .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new("Add a project").build(window, cx)
-                    }),
+                    .ui_id(ui_id::TITLEBAR_NEW_PROJECT),
                 )
                 .child(split_chevron(
                     "new-project-menu",
@@ -229,20 +219,13 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
                                     icon_button(
                                         "remote-connect",
                                         KubiqIcon::HostRemote,
+                                        "Connect to a remote host",
                                         false,
                                         cx.listener(|this, _, window, cx| {
                                             this.open_remote_connect(window, cx)
                                         }),
                                     )
-                                    .h_full()
-                                    .tooltip(
-                                        move |window, cx| {
-                                            gpui_component::tooltip::Tooltip::new(
-                                                "Connect to a remote host",
-                                            )
-                                            .build(window, cx)
-                                        },
-                                    ),
+                                    .h_full(),
                                 )
                                 // A drone mode is serving: a slow green pulse, a hint at the
                                 // edge of vision rather than an alert.
@@ -312,6 +295,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
                     icon_button(
                         "toggle-left",
                         KubiqIcon::TitlebarPanelLeft,
+                        "Toggle left panel",
                         left,
                         cx.listener(|this, _, window, cx| {
                             this.toggle_region(crate::state::Region::Left, window, cx)
@@ -324,6 +308,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
                     icon_button(
                         "toggle-bottom",
                         KubiqIcon::TitlebarPanelBottom,
+                        "Toggle bottom panel",
                         bottom,
                         cx.listener(|this, _, window, cx| {
                             this.toggle_region(crate::state::Region::Bottom, window, cx)
@@ -336,6 +321,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
                     icon_button(
                         "toggle-right",
                         KubiqIcon::TitlebarPanelRight,
+                        "Toggle right panel",
                         right,
                         cx.listener(|this, _, window, cx| {
                             this.toggle_region(crate::state::Region::Right, window, cx)
@@ -365,17 +351,14 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
                                 icon_button(
                                     "new-agent",
                                     IconName::Bot,
+                                    "New agent",
                                     false,
                                     cx.listener(|this, _, window, cx| {
                                         this.open_new_agent_direct(window, cx)
                                     }),
                                 )
                                 .h_full()
-                                .ui_id(ui_id::TITLEBAR_NEW_AGENT)
-                                .tooltip(move |window, cx| {
-                                    gpui_component::tooltip::Tooltip::new("New agent")
-                                        .build(window, cx)
-                                }),
+                                .ui_id(ui_id::TITLEBAR_NEW_AGENT),
                             )
                             .child(split_chevron(
                                 "hidden-agents-menu",
@@ -399,17 +382,14 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
                                 icon_button(
                                     "new-terminal",
                                     IconName::SquareTerminal,
+                                    "New terminal",
                                     false,
                                     cx.listener(|this, _, window, cx| {
                                         this.new_terminal(window, cx)
                                     }),
                                 )
                                 .h_full()
-                                .ui_id(ui_id::TITLEBAR_NEW_TERMINAL)
-                                .tooltip(move |window, cx| {
-                                    gpui_component::tooltip::Tooltip::new("New terminal")
-                                        .build(window, cx)
-                                }),
+                                .ui_id(ui_id::TITLEBAR_NEW_TERMINAL),
                             )
                             .child(split_chevron(
                                 "new-terminal-menu",
@@ -430,6 +410,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
                     icon_button(
                         "search",
                         KubiqIcon::TitlebarSearch,
+                        "Search",
                         false,
                         cx.listener(|this, _, window, cx| this.reveal_search(window, cx)),
                     )
@@ -444,14 +425,12 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
                     icon_button(
                         "feedback",
                         KubiqIcon::BoardComment,
+                        "Send feedback",
                         app.workbench.feedback.is_some(),
                         cx.listener(|this, _, window, cx| this.open_feedback(window, cx)),
                     )
                     .h_full()
-                    .ui_id(ui_id::TITLEBAR_FEEDBACK)
-                    .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new("Send feedback").build(window, cx)
-                    }),
+                    .ui_id(ui_id::TITLEBAR_FEEDBACK),
                 )
                 // Help: the same panel F1 and the overflow row open, on the page for whatever the
                 // window is showing. **Never disabled and never hidden** — a build with no
@@ -460,14 +439,12 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
                     icon_button(
                         "help",
                         KubiqIcon::TitlebarHelp,
+                        "Help",
                         false,
                         cx.listener(|this, _, window, cx| this.reveal_help(window, cx)),
                     )
                     .h_full()
-                    .ui_id(ui_id::TITLEBAR_HELP)
-                    .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new("Help").build(window, cx)
-                    }),
+                    .ui_id(ui_id::TITLEBAR_HELP),
                 )
                 // Click for instant help: the same question Help asks the other way round — Help
                 // opens the page for where you are standing, this waits for you to point. Beside
@@ -478,14 +455,12 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
                     icon_button(
                         "point-at",
                         KubiqIcon::TitlebarPointAt,
+                        INSTANT_HELP_TIP,
                         app.workbench.help_target.is_some(),
                         cx.listener(|this, _, _, cx| this.toggle_help_target(cx)),
                     )
                     .h_full()
-                    .ui_id(ui_id::TITLEBAR_POINT_AT)
-                    .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(INSTANT_HELP_TIP).build(window, cx)
-                    }),
+                    .ui_id(ui_id::TITLEBAR_POINT_AT),
                 )
                 // Tools: encoders, decoders, converters and a diff, in a dialog laid out like
                 // settings. Beside settings because both open a page over the window.
@@ -493,14 +468,12 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
                     icon_button(
                         "devtools",
                         KubiqIcon::TitlebarTools,
+                        "Tools",
                         app.workbench.devtools.is_some(),
                         cx.listener(|this, _, window, cx| this.toggle_devtools(window, cx)),
                     )
                     .h_full()
-                    .ui_id(ui_id::TITLEBAR_TOOLS)
-                    .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new("Tools").build(window, cx)
-                    }),
+                    .ui_id(ui_id::TITLEBAR_TOOLS),
                 )
                 // Settings and the overflow chevron, one split button: settings is the thing in
                 // there that is reached often enough to stand on the strip, and the chevron holds
@@ -512,14 +485,12 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
                             icon_button(
                                 "settings",
                                 KubiqIcon::TitlebarSettings,
+                                "Settings",
                                 app.workbench.settings.open,
                                 cx.listener(|this, _, _, cx| this.toggle_settings(cx)),
                             )
                             .h_full()
-                            .ui_id(ui_id::TITLEBAR_SETTINGS)
-                            .tooltip(move |window, cx| {
-                                gpui_component::tooltip::Tooltip::new("Settings").build(window, cx)
-                            }),
+                            .ui_id(ui_id::TITLEBAR_SETTINGS),
                         )
                         .child(split_chevron(
                             "overflow-menu",
@@ -540,6 +511,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
                         } else {
                             KubiqIcon::TitlebarThemeDark
                         },
+                        "Switch theme",
                         false,
                         cx.listener(|this, _, _, cx| this.toggle_theme(cx)),
                     )
@@ -552,14 +524,12 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
                     icon_button(
                         "about",
                         KubiqIcon::TitlebarAbout,
+                        "About Kubiq",
                         app.workbench.about.is_some(),
                         cx.listener(|this, _, _, cx| this.open_about(cx)),
                     )
                     .h_full()
-                    .ui_id(ui_id::TITLEBAR_ABOUT)
-                    .tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new("About Kubiq").build(window, cx)
-                    }),
+                    .ui_id(ui_id::TITLEBAR_ABOUT),
                 ),
         )
 }
@@ -746,6 +716,7 @@ fn bell(app: &AppState, cx: &mut Context<AppState>) -> impl IntoElement {
             icon_button(
                 "bell",
                 KubiqIcon::TitlebarNotifications,
+                tip.clone(),
                 state.open,
                 cx.listener(|this, _, window, cx| this.toggle_notifications(window, cx)),
             )
@@ -764,9 +735,6 @@ fn bell(app: &AppState, cx: &mut Context<AppState>) -> impl IntoElement {
                                 .text_color(colour),
                         ),
                 )
-            })
-            .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
             }),
         )
         .when(unread > 0, |this| {
@@ -812,15 +780,11 @@ fn repo_link(app: &AppState, cx: &App) -> Option<impl IntoElement> {
     let remote = overview.remotes.iter().find(|remote| remote.is_default)?;
     let url = kubiq_proto::git::web_url(&remote.url)?;
     let label: gpui::SharedString = format!("Open {url}").into();
-    Some(
-        icon_button(
-            "repo-link",
-            KubiqIcon::TitlebarBrowser,
-            false,
-            move |_, _, cx| cx.open_url(&url),
-        )
-        .tooltip(move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
-        }),
-    )
+    Some(icon_button(
+        "repo-link",
+        KubiqIcon::TitlebarBrowser,
+        label.clone(),
+        false,
+        move |_, _, cx| cx.open_url(&url),
+    ))
 }

@@ -46,6 +46,7 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         icon_button(
             "kb-settings",
             IconName::Settings,
+            "Knowledge base settings",
             false,
             cx.listener(|this, _, _, cx| this.open_kb_settings(cx)),
         ),
@@ -319,6 +320,7 @@ fn retry(
         icon_button(
             eid2("kb-retry", source, "retry"),
             IconName::RotateCw,
+            "Retry",
             false,
             cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();

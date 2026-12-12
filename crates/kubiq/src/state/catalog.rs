@@ -35,19 +35,54 @@ pub struct CatalogState {
     pub global: CatalogLayer,
     /// One layer per project, for the projects the window has asked about.
     pub projects: HashMap<ProjectId, CatalogLayer>,
-    /// What the host last refused, in its words. Cleared by the user, or by the next request.
-    pub error: Option<String>,
-    /// The repository browser, while it is up.
+    /// The section of the page whose last request is still unanswered. A `CatalogError` names
+    /// no page, so the refusal goes to this section's notice in `SettingsState::errors` when no
+    /// drill-in page says which one asked (`CatalogState::refused_section`).
+    pub asked: Option<crate::state::settings::SettingsSection>,
+    /// The "Add skill" drill-in page (and its repository browser), while it is open.
     pub browse: Option<SkillBrowse>,
-    /// Whether the "Add source" question is up.
+    /// Whether the "Add source" drill-in page is open.
     pub add_source: bool,
-    /// The add-or-edit MCP server form, while it is up.
+    /// The add-or-edit MCP server drill-in page, while it is open.
     pub form: Option<McpForm>,
-    /// The MCP registry search, while it is up.
+    /// The MCP registry search drill-in page, while it is open.
     pub registry: Option<RegistryBrowse>,
 }
 
+/// The Skills section of a layer: the application's, or a project's.
+pub fn skills_section(scope: Option<ProjectId>) -> crate::state::settings::SettingsSection {
+    crate::state::settings::SettingsSection(match scope {
+        None => crate::ext::ids::SKILLS,
+        Some(_) => crate::ext::ids::PROJECT_SKILLS,
+    })
+}
+
+/// The MCP servers section of a layer: the application's, or a project's.
+pub fn mcp_section(scope: Option<ProjectId>) -> crate::state::settings::SettingsSection {
+    crate::state::settings::SettingsSection(match scope {
+        None => crate::ext::ids::MCP_SERVERS,
+        Some(_) => crate::ext::ids::PROJECT_MCP_SERVERS,
+    })
+}
+
 impl CatalogState {
+    /// Which section a refusal belongs to: the drill-in page that is waiting on the host, else
+    /// the page that sent the last request, else the application's Skills.
+    pub fn refused_section(&self) -> crate::state::settings::SettingsSection {
+        if let Some(form) = &self.form {
+            mcp_section(form.scope)
+        } else if let Some(registry) = &self.registry {
+            mcp_section(registry.scope)
+        } else if let Some(browse) = &self.browse {
+            skills_section(browse.scope)
+        } else if self.add_source {
+            // The sources are the application's.
+            skills_section(None)
+        } else {
+            self.asked.unwrap_or_else(|| skills_section(None))
+        }
+    }
+
     /// The layer a scope names, when the window has one. The application's always exists.
     pub fn layer(&self, scope: Option<ProjectId>) -> Option<&CatalogLayer> {
         match scope {
@@ -112,11 +147,14 @@ impl CatalogState {
     }
 }
 
-/// The repository browser: search the configured sources, install a result into one layer.
+/// The "Add skill" drill-in page: its three ways in, and the repository browser behind the third
+/// (search the configured sources, install a result into one layer).
 #[derive(Clone, Debug)]
 pub struct SkillBrowse {
     /// The layer an install lands in.
     pub scope: Option<ProjectId>,
+    /// The repository browser is shown, rather than the three ways in.
+    pub listing: bool,
     /// One source's id, or `None` for all of them.
     pub source: Option<String>,
     /// The query the current results answer. A result for any other query is stale and dropped.
@@ -134,6 +172,7 @@ impl SkillBrowse {
     pub fn new(scope: Option<ProjectId>) -> Self {
         Self {
             scope,
+            listing: false,
             source: None,
             asked: String::new(),
             results: Vec::new(),

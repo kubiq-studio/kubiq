@@ -45,6 +45,8 @@ use gpui::{
 use gpui_component::IconName;
 use gpui_component::input::{Input, InputState};
 
+use crate::state::overlay::Toast;
+use crate::state::settings::Status;
 use crate::theme;
 use crate::theme::{Family, Role};
 use crate::ui::kit::controls::{field, ghost_button, icon_button, primary_button};
@@ -273,6 +275,7 @@ fn modal_frame(
                     icon_button(
                         ElementId::Name(format!("{id}-close").into()),
                         IconName::Close,
+                        "Close",
                         false,
                         move |_, window, cx| close(window, cx),
                     )
@@ -464,5 +467,48 @@ pub fn prompt_modal(
         footer,
         move |window, cx| modal_dismiss(window, cx),
         window,
+    )
+}
+
+/// One toast: a short result with its status colour on the left edge.
+pub fn toast(kind: Status, text: &str) -> impl IntoElement {
+    let edge = super::status_colour(kind);
+    div()
+        .max_w(px(420.))
+        .px_3()
+        .py_2()
+        .bg(theme::surface_raised())
+        .border_l(px(theme::accent_edge()))
+        .border_color(edge)
+        .text_size(theme::font(Family::Chrome, Role::Body))
+        .text_color(theme::text())
+        .child(text.to_string())
+}
+
+/// The queued toasts, stacked at the bottom of the window. Painted above the modals and takes no
+/// mouse, so it never blocks the dialog it sits over. Empty queue, no element.
+pub fn toast_layer(toasts: &[Toast], window: &Window) -> Option<AnyElement> {
+    if toasts.is_empty() {
+        return None;
+    }
+    let viewport = window.viewport_size();
+    Some(
+        deferred(
+            anchored().position(point(px(0.), px(0.))).child(
+                div()
+                    .w(viewport.width)
+                    .h(viewport.height)
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_end()
+                    .gap_1()
+                    .pb(px(theme::status_bar_height() + 12.))
+                    .children(toasts.iter().map(|t| toast(t.kind, &t.text))),
+            ),
+        )
+        // Above the modals, which sit at 2.
+        .priority(3)
+        .into_any_element(),
     )
 }

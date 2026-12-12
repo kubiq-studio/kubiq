@@ -102,6 +102,38 @@ impl DbConnForm {
         self.config.kind
     }
 
+    /// Everything the person can change, as strings: the text fields, then the rest of the form.
+    /// The leave guard compares it with what the form opened with.
+    pub fn values(&self, cx: &gpui::App) -> Vec<String> {
+        let mut values = match &self.inputs {
+            Some(inputs) => [
+                &inputs.name,
+                &inputs.conn_string,
+                &inputs.host,
+                &inputs.port,
+                &inputs.database,
+                &inputs.user,
+                &inputs.password,
+                &inputs.description,
+            ]
+            .into_iter()
+            .map(|input| input.read(cx).value().to_string())
+            .collect(),
+            None => Vec::new(),
+        };
+        values.push(format!(
+            "{:?}",
+            (
+                &self.config,
+                &self.agent,
+                self.ssh,
+                self.forget_password,
+                self.remember
+            )
+        ));
+        values
+    }
+
     /// The text the fields start with.
     pub fn text(&self) -> FormText {
         FormText {
@@ -257,7 +289,7 @@ impl DbConnForm {
             (false, PasswordState::Saved) => "saved",
             (false, PasswordState::Session) => "kept for this session",
             (false, PasswordState::Missing) => "saved, but cannot be opened \u{2014} type it again",
-            (false, PasswordState::None) => "not saved",
+            (false, PasswordState::None) => "No password saved",
         }
     }
 }

@@ -554,7 +554,9 @@ impl ExplorerMenu {
         {
             let actions: &[ExplorerAction] = match self.published {
                 true => &[ExplorerAction::OpenPublished, ExplorerAction::StopPublish],
-                false if crate::app::publish::in_dot_folder(self.path.as_deref().unwrap_or("")) => &[],
+                false if crate::app::publish::in_dot_folder(self.path.as_deref().unwrap_or("")) => {
+                    &[]
+                }
                 false => &[ExplorerAction::HttpPublish],
             };
             items.splice(

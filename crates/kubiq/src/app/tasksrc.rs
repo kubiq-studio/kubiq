@@ -152,7 +152,7 @@ impl AppState {
             );
             let held = self.tasksrc.draft.as_ref().map(|draft| draft.connection);
             held.filter(|id| offered.iter().any(|one| one.id == *id))
-                .or_else(|| match offered.as_slice() {
+                .or(match offered.as_slice() {
                     [only] => Some(only.id),
                     _ => None,
                 })
@@ -384,6 +384,18 @@ impl AppState {
             project_id,
             binding: Some(Box::new(draft)),
         });
+        cx.notify();
+    }
+
+    /// Cancel: the draft goes back to what the host confirmed. The text buffers are dropped so
+    /// the next frame seeds them from it again.
+    pub fn cancel_task_source(&mut self, cx: &mut Context<Self>) {
+        self.tasksrc.draft = self.tasksrc.saved.clone();
+        self.tasksrc.inputs.clear();
+        self.tasksrc_subs.clear();
+        self.tasksrc.test = None;
+        self.ask_containers(cx);
+        self.ask_lanes(cx);
         cx.notify();
     }
 

@@ -878,8 +878,9 @@ impl GitMenu {
                 let attached = refs.iter().any(|row| row.current);
                 // A branch fetches from its remote: a local one through its upstream, which the
                 // host resolves and refuses when there is none.
-                let fetchable = target
-                    .is_some_and(|row| matches!(row.section, RefSection::Local | RefSection::Remotes));
+                let fetchable = target.is_some_and(|row| {
+                    matches!(row.section, RefSection::Local | RefSection::Remotes)
+                });
                 vec![
                     row(GitAction::Checkout, checkoutable),
                     row(GitAction::Merge, manageable && !current && attached),

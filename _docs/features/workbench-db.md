@@ -47,10 +47,13 @@ editor as before.
 **A connection is a name and an engine's fields.** PostgreSQL, MySQL/MariaDB and SQL Server take a
 host, port, database, user and password; SQLite takes a file. A connection may be flagged read-only,
 and carries a SSL choice. The Databases section of project settings lists them — name, engine,
-where it points, a read-only marker, and whether a password is `saved`, `not saved` or held for the
-`session` only — each with Test, Edit and Remove as icon actions with tooltips (Remove asks in the row itself), and an **Add
-connection** button. A warning row says so when this install cannot keep a password. Add and Edit
-raise one modal form: the engine, a box that takes a pasted connection string and fills the
+where it points (elided), a read-only chip, and whether a password is Saved, "No password saved"
+or held for the Session only — each with Test (its answer is a status line under the row) and Edit
+as icon actions with tooltips, and an **Add connection** button in the section bar. A warning
+banner says so when this install cannot keep a password. Before the project exists, the section
+says "Create the project first." Add and Edit drill into one page in place of the list, with
+Back, a pinned footer (**Delete** with an inline confirm, Cancel, Save) and a discard question when
+Back finds changes. The page holds: the engine, a box that takes a pasted connection string and fills the
 fields, the per-engine fields, SSL, an **SSH tunnel** choice for a server (`None` or one of the
 SSH hosts saved in Settings; a profile since deleted is named as gone), read-only, an **Agents** section (access `None` / `Read-only` /
 `Read-write` — read-write is unavailable while the connection is read-only, and flagging it

@@ -281,34 +281,22 @@ fn attachments(
                 .when(empty, |row| {
                     row.child(mono("nothing attached", theme::text_faint()))
                 })
-                .child(
-                    icon_button(
-                        "new-mission-attach",
-                        IconName::Plus,
-                        false,
-                        cx.listener(|this, _, window, cx| {
-                            this.raise_new_mission_attachment_picker(window, cx)
-                        }),
-                    )
-                    .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new("Attach files or KB documents")
-                            .build(window, cx)
+                .child(icon_button(
+                    "new-mission-attach",
+                    IconName::Plus,
+                    "Attach files or KB documents",
+                    false,
+                    cx.listener(|this, _, window, cx| {
+                        this.raise_new_mission_attachment_picker(window, cx)
                     }),
-                )
-                .child(
-                    icon_button(
-                        "new-mission-paste",
-                        IconName::Copy,
-                        false,
-                        cx.listener(|this, _, _, cx| this.paste_into_new_mission(cx)),
-                    )
-                    .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new(
-                            "Attach what is on the clipboard \u{2014} a file, or a picture",
-                        )
-                        .build(window, cx)
-                    }),
-                ),
+                ))
+                .child(icon_button(
+                    "new-mission-paste",
+                    IconName::Copy,
+                    "Attach what is on the clipboard \u{2014} a file, or a picture",
+                    false,
+                    cx.listener(|this, _, _, cx| this.paste_into_new_mission(cx)),
+                )),
         )
         .into_any_element()
 }

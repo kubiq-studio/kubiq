@@ -59,18 +59,27 @@ message in `crates/kubiq-proto/src/messages.rs`. `just ui` enforces it.
   supported: <why>`. No "this install cannot…", no "you", no consequence sentence.
 - **A row is one line.** Use `kit::elided` — it truncates and carries the whole string as a
   tooltip, which is why it takes an element id.
-- **An icon-only or otherwise unlabelled action always carries `.tooltip(...)`.** No control's
-  meaning may live in its icon alone. Known gap: `G294` (`_docs/backlog.md`).
+- **An icon-only or otherwise unlabelled action always carries a tooltip.** No control's meaning
+  may live in its icon alone. `kit::icon_button` takes the `tip` as a required argument, so the
+  compiler enforces it. `icon_button_if` adds `enabled`. Known gap: `G444` (`_docs/backlog.md`).
 - **A side panel defaults to the dock (`PanelKind`, `state/dock.rs`).** Only a panel meaningful in
   exactly one rail mode stays out of it — brought inline by that mode's own render function instead
   of given a `PanelKind`, so it can never be dragged loose or left on screen after the mode
   changes. `PanelKind::Browser` is the one editor tab that is a raw webview (`ui/browser.rs`); a webview is a native view over the window, so an overlay that must cover it goes through `ui::shell::overlaid`.
-- **A list row's verbs are `kit::row_action`, never text buttons.** `RowAction` fixes icon and
-  tooltip — `Connect`, `Disconnect`, `Show`, `Hide`, `Start`, `Stop`, `Refresh`, `Check`, `Test`,
-  `StopTest`, `Terminal`, `Copy`, `Forget`, `Edit`, `Rename`, `Clone`, `Delete`; `.tip(..)` rewords
-  one, `.enabled(false)` greys one out. Order: lifecycle (Connect/Disconnect · Show/Hide ·
-  Start/Stop · Refresh · Check) · Test/StopTest · Terminal · Copy · Forget · Edit · Rename · Clone ·
-  Delete. A list's Add is an icon+label `primary_button` at the right of its `list_header`.
+- **A settings row has at most one quick verb, then its Edit.** The row's Edit pencil
+  (`row_action(.., RowAction::Edit, ..)`) opens the drill-in. The one quick verb is a labelled
+  `kit::row_verb` ("Test", "Clone", "Disconnect", "Forget") and stands before the Edit. Delete of a
+  record with a drill-in lives only in the drill-in footer (`delete_control`). A record with no
+  drill-in (a scanned folder, a grant, a saved host, a certificate) keeps one row delete that
+  confirms in place. Anything else a row could do (Clone of a profile, Forget a secret) goes into
+  the drill-in. `RowAction` fixes the icon and tooltip of the other icon verbs: `.tip(..)` rewords
+  one, `.enabled(false)` greys one out. A list's Add is an icon+label `primary_button` in the
+  `section_bar`, or at the right of a `record_list` header. The verbs column keeps
+  `theme::SETTINGS_ROW_VERBS` on every row, so the chips line up.
+- **One tag style and one state style.** A row's type or origin (`stdio`, `Installed`,
+  `Inherited`, `Read-only`, `Pinned`) is `kit::type_tag`: a muted badge, never coloured. A state
+  (`Signed in`, `Attached`, `Off`, `No secret`) is `kit::state_chip` with a status colour. Both start
+  with a capital.
 - **When the UI waits for data, show `kit::loading(id, Some("Loading …"))`.** It is the one
   spinner: a small accent dial with an optional faint label. Never write a second spinner or a
   bare "Loading" text note. First user: the Resume tab of the new-agent dialog.
@@ -79,69 +88,97 @@ message in `crates/kubiq-proto/src/messages.rs`. `just ui` enforces it.
 
 ## Settings pages: tabs, lists, drill-in editors
 
-Furniture in `ui/kit/settings.rs`; the owning description is `_docs/features/workbench.md`
-("Every settings page follows one set of rules"); the reference implementation is the Remote
-section (`ui::settings::remote_section`, `ext::remote`). "(planned)" below means the primitive does
-not exist yet — see `_docs/wip/settings-ux.md`.
+Furniture in `ui/kit/settings.rs` and `ui/kit/controls.rs`. The owning description is
+`_docs/features/workbench.md` ("Every settings page follows one set of rules"). The reference
+implementations are the Remote section (`ui::settings::remote_section`, `ext::remote`) and the
+Agent definitions section (`ui/agent_definitions.rs`, one renderer for both dialogs). The history of
+the restructure is `_docs/wip/settings-ux.md`. `just settings-lint` checks the rules that a grep can
+check.
 
-| Use | When |
-|---|---|
-| `section_bar` (planned) | top of every section body, pinned: title, count, optional `tab_strip`, filter, the ONE primary action at the right |
-| `tab_strip` in the section bar, tab on the settings state | peers visited one at a time (Remote; Harnesses; Connectors). Hidden while a detail page is open |
-| `heading` + `setting_row`s | plain settings read together — one column, no tabs |
-| `record_list` (planned) = `list_header` + `list_row`s | records: title, count, filter above ~7 rows, Add at the right; rows one line, `SETTINGS_LIST_ROW` high, elided, verbs icon-only |
-| `detail_page` + `form_group`s + `detail_footer` | anything edited in a form (draft model): Add or Edit drills in, replacing the tab content. Never inline in a list, never a modal over settings |
-| `delete_control`, `inline_confirm` | Delete (footer, left), Back-with-changes, and every destructive row verb — answered in place |
-| `check_box` in a `setting_row` | a boolean. No switch control |
-| `choice_group` (planned) | 2–5 named options, or two states with their own names, or three states. Never a cycle button |
-| `Picker` / `MultiPicker` (search on above 8) | an open or growing set, or > ~7 options |
-| `toggle_pill`s / `check_label`s | a small closed multi-select set; `check_label` also selects list rows |
-| `status_line(kind, text)` (planned) | a row/field result ("Saved", test verdict, validation), under the row, wrapping |
-| `banner(kind, text, dismiss)` (planned) | a section error under the section bar, state per section — not the shared `settings.error` |
-| `toast` (planned) / `loading` | fire-and-forget result (Copied, Cleared history) / waiting |
-| `elided` | every name, id, path, URL, command, pattern or error in a row |
-| `requires_record` (planned) | project create mode: "Create the project first." + a button to General |
+| Use | Signature | When |
+|---|---|---|
+| Dialog frame | `dialog(spec: DialogSpec, window, split: impl FnOnce() -> AnyElement)` | the frame of both settings dialogs: header (`SETTINGS_HEADER_HEIGHT`, close "Close (Esc)"), size clamped to the window less `SETTINGS_DIALOG_MARGIN`. It publishes the body height with `theme::set_detail_height` |
+| Nav and body | `settings_split(prefix, search: Option<AnyElement>, groups: Vec<NavGroup>, body, window)` | `NavGroup::new(items).label(..).selected(ix)`. The search is pinned above the nav scroller. The selected row scrolls into view |
+| Nav row | `nav_item(id, icon, label, selected, enabled, on_click)` → `NavItem` | `.disabled_reason(&str)` gives the tooltip of a disabled row. A nav row shows no count |
+| Section top | `section_bar(id, title, count: Option<usize>, tabs: Option<AnyElement>, filter: Option<AnyElement>, primary: Option<AnyElement>)` | the pinned bar of every section: title, count, `tab_strip`, filter (`settings_search`), the ONE primary action at the right |
+| Section page | `section_page(id, bar, body: Vec<AnyElement>)` | the bar pinned, the body scrolling under it, sized to the dialog's body height |
+| Draft form page | `form_page(id, bar: Option<AnyElement>, body, footer)` with `draft_footer(id, save, ready, reason, on_cancel, on_save)` or `discard_confirm(id, on_discard, on_keep)` | a section that is one draft form (project General, project Remote, Task sync). Save is disabled with the reason while `ready` is false |
+| Records | `record_list(id, ListHeader { title, count, filter, add }, rows, empty)` | records: filter above `RECORD_LIST_FILTER_ABOVE` (7), rows in a scroller of their own. A section with one list (or one list per tab) uses `ListHeader::untitled(count, filter)` and puts the title and count on the `section_bar`. A titled header is a sub-heading, only when the section has two or more groups of the same records (own and "From the application") |
+| Row | `list_row(id, title, detail, chips, actions)`, `list_row_with(.., sub: Option<AnyElement>)` | one line, `SETTINGS_LIST_ROW` high, elided, one `row_verb` then the icon `row_action`s in a column of at least `SETTINGS_ROW_VERBS`. `sub` wraps under the row (a `status_line`) |
+| Drill-in editor | `detail_page(id, crumbs: &[&str], on_back, banner, body, footer)` with `detail_footer(id, ready, reason, delete, on_cancel, on_save)` and `form_group(label, rows)` | anything edited in a form: Add or Edit drills in, replacing the tab content. Never inline in a list, never a modal over settings. A page that uses `form_group` puts every row in a group, so every group has the same space and rule |
+| Row verb and tag | `row_verb(id, label, enabled, reason, on_click)`, `type_tag(text)`, `state_chip(label, colour, 1.0)` | the row's one labelled quick verb; a type tag; a state |
+| Confirm in place | `delete_control(id, what, confirming, on_ask, on_confirm, on_keep)`, `row_delete_confirm(id, what, on_yes, on_no)`, `inline_confirm(id, text, yes, no, danger, on_yes, on_no)` | Delete (footer, left), a row's delete, Back-with-changes. Every destructive verb answers in place |
+| Plain settings | `heading(title, note)`, `setting_row(label, note, control)`, `setting_row_status(label, note, control, status: Option<(Status, &str)>)` | settings read together in one column. `setting_row_status` shows "Saved" or an error under a text setting |
+| Result | `status_line(kind: Status, text)` | a row or field result: "Saved", a test verdict, a validation. Wraps, under the row |
+| Section note | `section_note(text)`, `plain_error(raw) -> String` | the muted note under a section bar (two sentences at most). `plain_error` maps a raw host error to a plain sentence at the UI edge. `section_banner` and the error status lines use it. `detail_footer` shows its `reason` beside the buttons while Save is off |
+| Section notice | `banner(id, kind: Status, text, on_dismiss: Option<OnClick>)` | a section error under the section bar. State is `SettingsState::errors: HashMap<SettingsSection, Notice>` |
+| Secret | `secret_row(id, label, note, state: SecretState, status, verbs: SecretVerbs)` | a key or token edited on its own. Never commits on blur |
+| Create mode | `requires_record(on_open_general)` | project create mode: "Create the project first." and a button to General |
+| Toast | `AppState::toast(kind: Status, text, cx)`, drawn by `kit::toast_layer` | fire-and-forget result (Copied, History cleared). It shows at the bottom of the window |
+| Waiting | `loading(id, label)` | where the result will appear |
+| Choice | `choice_group(id, options: &[(&str, Option<&str>)], selected: usize, enabled: bool, on_pick: Fn(usize, ..))` | 2-5 named options, or two or three states with their own names. Wraps. Never a cycle button. A disabled group puts the reason in each option tip |
+| Pill row | `pill_row(children)` | the wrapping row every choice and tag list sits in |
+| Text entry | `text_field(id, &Entity<InputState>, width: Width, window, cx)`, `text_field_with(.., build)` | `Width::Fill` (up to `TEXT_FIELD_MAX`), `Fixed(px)` or `Grow`. Focus is read from the state. `build` sets `.readonly(true)` or `.mask_toggle()`. The value is in the body size, the size of the row label. A field under its label is `Width::Fill`. A field beside its label in a setting or hint row is `Fixed(theme::SETTINGS_CONTROL_WIDTH)` |
+| Pickers | `Picker`, `MultiPicker` | an open or growing set, or more than about 7 options. Search turns on above `AUTO_SEARCH_ABOVE` (8). A `PickerStyle::Field` picker in a setting row sits at the right in a `theme::SETTINGS_CONTROL_WIDTH` column, unless the row needs the full width |
+| Booleans | `check_box(id, checked, on_click)`, `check_box_if(id, checked, enabled, reason, on_click)` | a boolean in a `setting_row`. No switch control |
+| Multi-select | `toggle_pill`, `toggle_pill_if(id, label, colour, active, enabled, reason, on_click)`, `check_label(id, label, checked, enabled, on_click)` | a small closed set. `check_label` also selects list rows |
+| Buttons | `primary_button_if(id, icon, label, enabled, reason, on_click)`, `ghost_button_if(..same..)`, `icon_button(id, icon, tip, active, on_click)`, `icon_button_if(id, icon, tip, enabled, on_click)` | a disabled button stays visible, in the disabled tokens (`theme::disabled_fill`, `disabled_text`), with the reason as its tooltip |
+| Long text | `elided` | every name, id, path, URL, command, pattern or error in a row |
 
 Save models: immediate (check box, choice group, picker apply on change; a text setting commits on
-Enter/blur with a "Saved" `status_line`) or draft (`detail_page`). Never both for one value. The
-project dialog has no dialog-wide footer. A secret edited on its own never commits on blur: the row
-shows "Set"/"Not set" with "Change…" and "Clear", and "Change…" opens a masked field with Cancel and
-Save. Nav rows show no count.
+Enter/blur with a "Saved" `status_line`) or draft (`detail_page`, `form_page`). Never both for one
+value. The project dialog has no dialog-wide footer. A secret edited on its own never commits on
+blur: the row shows "Set"/"Not set" with "Change…" and "Clear", and "Change…" opens a masked field
+with Cancel and Save. Nav rows show no count. The project has no description field.
 
-Buttons: icon-only for row verbs and small tools, always with a tooltip (`icon_button_tip`,
+Buttons: icon-only for row verbs and small tools, always with a tooltip (`icon_button`,
 `row_action`). Text buttons in bars and footers. One primary per view. A disabled button stays
-visible, drawn disabled, with the reason in its tooltip (`disabled_reason`, planned) — never
-`.opacity(0.5)` or `greyed()`.
+visible, drawn disabled, with the reason in its tooltip (`*_button_if`, `toggle_pill_if`) — never
+`.opacity(0.5)`. A line that must keep a flagged shape carries `// settings-lint: allow`.
 
 Messages: an error says what failed and on what. A note is at most two sentences, says what the
 setting does, and names no `Gnn`/`Dnn`/internal id. A pointer to another section is a button with
-its nav label.
+its nav label. A status line is a sentence: a capital first letter and a full stop ("No credential
+stored."). One fact has one phrasing everywhere.
+
+Verbs: an Add is "Add <noun>" ("Add policy", "Add connection"), never "New …" or "Connect…". An
+Add that opens the drill-in of the new record has no ellipsis. An ellipsis marks only a verb that
+opens a step outside the page before it acts: a system file dialog ("Add folder…"), an import page
+("Import…"), a secret field ("Change…"). A section's secondary actions ("Import…", "Search
+registry", "Check now") stand in the `section_bar` beside the primary, not in the body.
+`just settings-lint` checks the badge, the Add ellipsis and the quick-verb rules.
 
 Recipe for an editor: on open call `AppState::detail_begin(values)` with the form's flattened
-values; Back (and Escape, nav switch, close, outside click) calls `detail_may_leave(values)` and
-closes only on `true` (otherwise the `settings.detail.confirm_back` banner is up — draw
-`inline_confirm` with Discard → close, Keep → `detail_keep`); the footer's Delete uses
+values. Back (and Escape, nav switch, close, outside click) calls `detail_may_leave(values)` and
+closes only on `true`. Otherwise the `settings.detail.confirm_back` banner is up: draw
+`inline_confirm` with Discard → close, Keep → `detail_keep`. The footer's Delete uses
 `detail_ask_delete` / `settings.detail.confirm_delete`. Save is disabled with a reason until the
-form is ready. Delete belongs in the editor, not on the row, wherever a row has one. In the Remote
-section a block declares `detail` beside `render`; a `Some` replaces the whole tab.
+form is ready. Delete belongs in the editor, not on the row, wherever a row has one. The project
+dialog's leave guard is `AppState::leave_project_settings(ProjectLeave, window, cx)`: Escape,
+close, outside click and nav rows go through it. It asks a drill-in's Back first, then raises the
+footer question when General's or Remote's draft is dirty. In the Remote
+section a block declares `detail` beside `render`. A `Some` replaces the whole tab. A section error
+goes in `SettingsState::errors` under the section's `SettingsSection` key and draws through
+`banner`.
 
 ### Review checklist
 
-Run `just ux-shots --only <section> --size 1440x900 --size 1024x640` and check each shot:
+Run `just ux-shots --only <section> --size 1440x900 --size 1024x640` and check each shot. The codes
+are the design decisions of `_docs/wip/settings-ux.md` §8.
 
-- The section bar is pinned and holds at most one primary button.
-- Nothing scrolls horizontally, and nothing is cut by the dialog edge.
-- Every long value is elided or wraps. No chip or badge covers a verb.
-- Every icon-only button has a tooltip. Every disabled control says why.
-- Each value has one save model. A form has a pinned footer: Delete left, Cancel and Save right.
-- At 1024×640 the detail footer is still on screen.
-- No editor sits inline in a list or in a modal over the settings dialog.
-- Every destructive verb confirms in place.
-- Feedback sits at its scope: `status_line` under the row, `banner` under the bar, `toast` for
-  fire-and-forget.
-- Choice controls match the shape of the choice (no cycle buttons, search on large sets).
-- Notes are at most two sentences, with no internal ids.
-- The kitchen sink draws any new primitive.
+| D | Check |
+|---|---|
+| D1 | One header, pinned nav search, selected nav row visible, distinct icon, a disabled row has a reason. |
+| D2, D5 | `section_bar` on top. At most one primary button. Notes are at most two sentences, the rest in `label_hint`. |
+| D3 | Simple settings apply on change. Text commits on Enter or blur with "Saved" or an error. Forms are drafts with a pinned footer. A dirty draft asks before it goes. |
+| D4 | `record_list` → drill-in. No inline editor, no modal. Delete in the footer. Every destructive verb confirms in place. A row has at most one quick verb (`row_verb`) and its Edit. A count shows once: on the bar for one list, on the sub-headings for two or more groups. |
+| D5 | Icon-only buttons have a tooltip. Disabled buttons stay visible and say why. |
+| D6 | `status_line` under the row, scoped `banner`, `toast`, `kit::loading`. Nothing else. |
+| D7-D9 | Peer groups are tabs. `choice_group` for 2-5 options, `Picker` above about 7, no cycle buttons. `check_box` for booleans. |
+| D10 | Errors say what failed and on what. No ids. Pointers are buttons with the nav label. Status lines are sentences. Adds read "Add <noun>". Secondary actions are in the bar. |
+| D11b | Type tags are `type_tag`, states are `state_chip`. Drill-in fields have one width rule. Field values are in the body size. Every `form_group` has the same spacing and rule. |
+| D11, D12 | Long text is elided or wraps. The verbs column is `flex_none`. Pills wrap. At 1024×640 nothing passes the edge and the footer stays pinned. |
+| D13 | Before and after shots exist. Stored data and bus messages are unchanged. The kitchen sink draws any new primitive. |
 
 ## GPUI gotchas that bite
 

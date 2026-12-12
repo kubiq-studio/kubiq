@@ -19,8 +19,8 @@ use chrono::Utc;
 use gpui::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, px, size};
 use gpui_component::Root;
 use kubiq::app::{AppState, BusHub};
-use kubiq::state::new_agent::{NewAgentTab, OpenList, Target, WorkspacePick};
 use kubiq::state::dock::Region;
+use kubiq::state::new_agent::{NewAgentTab, OpenList, Target, WorkspacePick};
 use kubiq::state::{RailMode, WindowRegistry};
 use kubiq::theme::ThemeId;
 use kubiq_proto::bus::{self, To};
@@ -670,12 +670,26 @@ fn code_nav_scenes(fx: &mut Fx, tag: &str) {
     };
     nav(fx, true);
     let img = fx.shot(&format!("{tag}-nav-occurrences"));
-    crop(&img, &format!("{tag}-nav-occurrences-crop"), 300, 200, 1000, 560);
+    crop(
+        &img,
+        &format!("{tag}-nav-occurrences-crop"),
+        300,
+        200,
+        1000,
+        560,
+    );
     state.update(&mut fx.cx, |s, cx| s.close_code_nav(cx));
 
     nav(fx, false);
     let img = fx.shot(&format!("{tag}-nav-definitions"));
-    crop(&img, &format!("{tag}-nav-definitions-crop"), 300, 200, 1000, 560);
+    crop(
+        &img,
+        &format!("{tag}-nav-definitions-crop"),
+        300,
+        200,
+        1000,
+        560,
+    );
     state.update(&mut fx.cx, |s, cx| s.close_code_nav(cx));
     fx.cx.run_until_parked();
 
@@ -691,7 +705,14 @@ fn code_nav_scenes(fx: &mut Fx, tag: &str) {
     };
     caret(fx, NAV_SRC.find("dx * dx").unwrap() + 1);
     let img = fx.shot(&format!("{tag}-nav-highlight"));
-    crop(&img, &format!("{tag}-nav-highlight-crop"), 300, 200, 1000, 560);
+    crop(
+        &img,
+        &format!("{tag}-nav-highlight-crop"),
+        300,
+        200,
+        1000,
+        560,
+    );
 
     // The pointer resting on `other`, with the caret on no name: that word only is marked.
     caret(fx, 0);
@@ -718,13 +739,26 @@ fn code_nav_scenes(fx: &mut Fx, tag: &str) {
     fx.cx.advance_clock(std::time::Duration::from_millis(300));
     fx.cx.run_until_parked();
     let img = fx.shot(&format!("{tag}-nav-pointer"));
-    crop(&img, &format!("{tag}-nav-pointer-crop"), 300, 200, 1000, 560);
+    crop(
+        &img,
+        &format!("{tag}-nav-pointer-crop"),
+        300,
+        200,
+        1000,
+        560,
+    );
 
     project_nav_scenes(fx, &key, tag);
 }
 
 /// A definition somewhere in the project, as the host names one.
-fn target(path: &str, line: u32, name: &str, kind: SymbolKind, container: Option<&str>) -> NavTarget {
+fn target(
+    path: &str,
+    line: u32,
+    name: &str,
+    kind: SymbolKind,
+    container: Option<&str>,
+) -> NavTarget {
     NavTarget {
         path: path.to_string(),
         line,
@@ -761,7 +795,9 @@ fn project_nav_scenes(fx: &mut Fx, key: &str, tag: &str) {
 
     // Go to definition of `sqrt`, which the file does not define: two candidates.
     let at = NAV_SRC.find("sqrt").unwrap();
-    let asked = state.update(&mut fx.cx, |s, cx| s.find_definition_in_project(key, at, cx));
+    let asked = state.update(&mut fx.cx, |s, cx| {
+        s.find_definition_in_project(key, at, cx)
+    });
     assert!(asked, "`sqrt` is asked of the project");
     let nav_id = state
         .read_with(&fx.cx, |s, _| s.nav_pending.as_ref().map(|p| p.nav_id))
@@ -771,12 +807,25 @@ fn project_nav_scenes(fx: &mut Fx, key: &str, tag: &str) {
         nav_id,
         candidates: vec![
             target("src/math.rs", 12, "sqrt", SymbolKind::Function, None),
-            target("src/fixed.rs", 40, "sqrt", SymbolKind::Method, Some("Fixed")),
+            target(
+                "src/fixed.rs",
+                40,
+                "sqrt",
+                SymbolKind::Method,
+                Some("Fixed"),
+            ),
         ],
         partial: false,
     });
     let img = fx.shot(&format!("{tag}-nav-xfile-candidates"));
-    crop(&img, &format!("{tag}-nav-xfile-candidates-crop"), 300, 200, 1000, 560);
+    crop(
+        &img,
+        &format!("{tag}-nav-xfile-candidates-crop"),
+        300,
+        200,
+        1000,
+        560,
+    );
     state.update(&mut fx.cx, |s, cx| s.close_code_nav(cx));
 
     // Find occurrences of `sqrt`: the popover streams, grouped by file.
@@ -786,7 +835,9 @@ fn project_nav_scenes(fx: &mut Fx, key: &str, tag: &str) {
     assert!(opened, "the occurrences popover opens at once");
     let nav_id = state
         .read_with(&fx.cx, |s, _| {
-            s.code_nav.as_ref().and_then(|n| n.list.running().map(|h| h.nav_id))
+            s.code_nav
+                .as_ref()
+                .and_then(|n| n.list.running().map(|h| h.nav_id))
         })
         .expect("a running occurrences search");
     let math = "pub fn sqrt(x: f64) -> f64 {";
@@ -795,7 +846,13 @@ fn project_nav_scenes(fx: &mut Fx, key: &str, tag: &str) {
         nav_id,
         hits: vec![
             hit("src/math.rs", 12, math, "sqrt", NavRole::Definition),
-            hit("src/math.rs", 30, "    let r = sqrt(a * a + b * b);", "sqrt", NavRole::Reference),
+            hit(
+                "src/math.rs",
+                30,
+                "    let r = sqrt(a * a + b * b);",
+                "sqrt",
+                NavRole::Reference,
+            ),
         ],
     });
     fx.send(Message::ReferencesBatch {
@@ -810,7 +867,14 @@ fn project_nav_scenes(fx: &mut Fx, key: &str, tag: &str) {
         )],
     });
     let img = fx.shot(&format!("{tag}-nav-xfile-occurrences"));
-    crop(&img, &format!("{tag}-nav-xfile-occurrences-crop"), 300, 200, 1000, 560);
+    crop(
+        &img,
+        &format!("{tag}-nav-xfile-occurrences-crop"),
+        300,
+        200,
+        1000,
+        560,
+    );
     state.update(&mut fx.cx, |s, cx| s.close_code_nav(cx));
 
     // The References panel for `dist`, two files, every role.
@@ -837,15 +901,33 @@ fn project_nav_scenes(fx: &mut Fx, key: &str, tag: &str) {
                 "dist",
                 NavRole::Definition,
             ),
-            hit(NAV_PATH, 22, "    println!(\"{}\", p.dist(&p));", "dist", NavRole::Reference),
+            hit(
+                NAV_PATH,
+                22,
+                "    println!(\"{}\", p.dist(&p));",
+                "dist",
+                NavRole::Reference,
+            ),
         ],
     });
     fx.send(Message::ReferencesBatch {
         pane_id: pane,
         nav_id,
         hits: vec![
-            hit("src/route.rs", 8, "    let total: f64 = legs.iter().map(|l| l.a.dist(&l.b)).sum();", "dist", NavRole::Reference),
-            hit("src/route.rs", 3, "/// The summed dist of every leg.", "dist", NavRole::Text),
+            hit(
+                "src/route.rs",
+                8,
+                "    let total: f64 = legs.iter().map(|l| l.a.dist(&l.b)).sum();",
+                "dist",
+                NavRole::Reference,
+            ),
+            hit(
+                "src/route.rs",
+                3,
+                "/// The summed dist of every leg.",
+                "dist",
+                NavRole::Text,
+            ),
         ],
     });
     fx.send(Message::ReferencesFinished {
@@ -854,7 +936,14 @@ fn project_nav_scenes(fx: &mut Fx, key: &str, tag: &str) {
         truncated: false,
     });
     let img = fx.shot(&format!("{tag}-references-panel"));
-    crop(&img, &format!("{tag}-references-panel-crop"), 300, 560, 1140, 340);
+    crop(
+        &img,
+        &format!("{tag}-references-panel-crop"),
+        300,
+        560,
+        1140,
+        340,
+    );
 
     // The path filter on `geom`, text matches shown, and F4 pressed twice: the second hit of the
     // visible order is the current row.
@@ -872,7 +961,14 @@ fn project_nav_scenes(fx: &mut Fx, key: &str, tag: &str) {
         .unwrap();
     fx.cx.run_until_parked();
     let img = fx.shot(&format!("{tag}-references-filter"));
-    crop(&img, &format!("{tag}-references-filter-crop"), 300, 560, 1140, 380);
+    crop(
+        &img,
+        &format!("{tag}-references-filter-crop"),
+        300,
+        560,
+        1140,
+        380,
+    );
     fx.cx
         .update_window(window, |_, w, cx| {
             state.update(cx, |s, cx| {
@@ -1441,7 +1537,11 @@ const RUNBOOK_REL: &str = "docs/sample.runbook.md";
 /// workspace root. `None` skips the scenario. The file is private and never copied here.
 fn runbook_sample() -> Option<String> {
     let path = std::env::var("KUBIQ_RUNBOOK_SAMPLE").unwrap_or_else(|_| {
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../../_data/docs/sample.runbook.md").to_string()
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../_data/docs/sample.runbook.md"
+        )
+        .to_string()
     });
     let text = std::fs::read_to_string(&path).ok();
     if text.is_none() {
@@ -1464,13 +1564,19 @@ fn runbook_snapshot(text: &str) -> kubiq_proto::runbook::Snapshot {
     let lints = lint::lint(&book, Some(&bindings));
     let mut evidence = Evidence::default();
     for block in &book.source.blocks {
-        let BlockKind::Fence(f) = &block.kind else { continue };
-        let Some(a) = f.attrs.as_ref().filter(|_| f.lang == OUTPUT) else { continue };
+        let BlockKind::Fence(f) = &block.kind else {
+            continue;
+        };
+        let Some(a) = f.attrs.as_ref().filter(|_| f.lang == OUTPUT) else {
+            continue;
+        };
         let (Some(cell), Some(id)) = (a.get("cell"), a.get("attempt").and_then(|v| v.parse().ok()))
         else {
             continue;
         };
-        let Some(command) = commands.get(cell) else { continue };
+        let Some(command) = commands.get(cell) else {
+            continue;
+        };
         let code = a.get("exit").and_then(|v| v.parse().ok());
         evidence.records.push(Record::Started(Started {
             attempt: id,
@@ -1512,7 +1618,9 @@ fn runbook_snapshot(text: &str) -> kubiq_proto::runbook::Snapshot {
                 ordinal: i as u64 + 1,
                 cell: a.started.cell.clone(),
                 run: a.started.run,
-                status: f.map(|f| f.outcome.label()).unwrap_or_else(|| "running".into()),
+                status: f
+                    .map(|f| f.outcome.label())
+                    .unwrap_or_else(|| "running".into()),
                 passed: a.passed(),
                 lines: f.map_or(0, |f| f.lines),
                 bytes: f.map_or(0, |f| f.bytes),

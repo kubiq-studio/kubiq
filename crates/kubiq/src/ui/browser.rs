@@ -24,7 +24,7 @@ use crate::state::browser::{self, BrowserTab};
 use crate::theme;
 use crate::ui::dock::TabInfo;
 use crate::ui::kit::{
-    ContextItem, context_menu, elided, field, file_row, icon_button, icon_button_tip, row_font,
+    ContextItem, context_menu, elided, field, file_row, icon_button, icon_button_if, row_font,
 };
 use crate::ui::{eid, web_view};
 
@@ -240,7 +240,7 @@ fn bar(
         .bg(theme::pane_bg())
         .border_b_1()
         .border_color(theme::border())
-        .child(icon_button_tip(
+        .child(icon_button_if(
             eid("browser-back", &key),
             IconName::ArrowLeft,
             "Back",
@@ -249,7 +249,7 @@ fn bar(
                 this.browser_back(&back, cx);
             }),
         ))
-        .child(icon_button_tip(
+        .child(icon_button_if(
             eid("browser-forward", &key),
             IconName::ArrowRight,
             "Forward",
@@ -263,7 +263,7 @@ fn bar(
     row.child(address(app, tab, window, cx))
         // Enter's twin, for a mouse that just pasted: goes to what the field says — the page
         // itself when nothing was changed, so it doubles as reload.
-        .child(icon_button_tip(
+        .child(icon_button_if(
             eid("browser-go", &key),
             IconName::ArrowRight,
             "Go to address",
@@ -305,16 +305,14 @@ fn more(app: &AppState, tab: &BrowserTab, cx: &mut Context<AppState>) -> AnyElem
         icon_button(
             eid("browser-more", &key),
             IconName::EllipsisVertical,
+            "More: reload, zoom, width",
             menu.is_some(),
             cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                 let at = event.position();
                 this.open_browser_more(&trigger, (at.x.into(), at.y.into()), cx);
             }),
         )
-        .h_full()
-        .tooltip(|window, cx| {
-            gpui_component::tooltip::Tooltip::new("More: reload, zoom, width").build(window, cx)
-        }),
+        .h_full(),
     );
     if let Some((_, at)) = menu {
         let percent = format!("{}%", (tab.zoom * 100.0).round() as i64);
@@ -430,7 +428,7 @@ fn more(app: &AppState, tab: &BrowserTab, cx: &mut Context<AppState>) -> AnyElem
 fn load_button(key: &str, loading: bool, cx: &mut Context<AppState>) -> AnyElement {
     let target = key.to_string();
     if !loading {
-        return icon_button_tip(
+        return icon_button_if(
             eid("browser-reload", key),
             IconName::RotateCw,
             "Reload",

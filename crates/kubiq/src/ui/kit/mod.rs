@@ -53,11 +53,15 @@ pub mod slider;
 
 pub use colour::{HsvAction, colour_picker};
 pub use controls::{
-    RowAction, RowActionButton, badge, card, check_box, check_label, choice_pill, disclosure,
-    elided, elided_with, field, ghost_button, hex_mark, icon_button, icon_button_tip, loading,
-    meter, mono, pill, primary_button, progress_ring, progress_ring_in, progress_ring_pair,
-    pulse_animation, removable_tag, row_action, section_label, slab, state_chip, status_dot,
-    stepper, tag, toggle_pill,
+    RowAction, RowActionButton, badge, card, check_box, check_box_if, check_label, choice_pill,
+    disclosure, elided, elided_with, field, ghost_button, ghost_button_if, hex_mark, icon_button,
+    icon_button_if, loading, meter, mono, pill, primary_button, primary_button_if, progress_ring,
+    progress_ring_in, progress_ring_pair, pulse_animation, removable_tag, row_action, row_verb,
+    section_label, slab, state_chip, status_dot, stepper, tag, toggle_pill, toggle_pill_if,
+    type_tag,
+};
+pub use controls::{
+    TEXT_FIELD_MAX, Width, choice_group, pill_row, text_area, text_field, text_field_with,
 };
 pub use files::{
     file_row, filter_bar, kind_icon, row_font, row_height, row_indent, twisty, view_switch,
@@ -69,14 +73,20 @@ pub use menu::{
 };
 pub use overlay::{
     confirm_modal, modal, modal_locked, modal_note, modal_sized, modal_sized_pinned, prompt_modal,
+    toast, toast_layer,
 };
 pub use panel::{Tab, panel, panel_header, tab_strip};
 pub use popover::{popover, popover_at};
 pub use quota::quota_ring;
 pub use ribbon::{RIBBON_SIZE, Ribbon, RibbonCorner, ribbon};
 pub use settings::{
-    clear_detail_back, column, delete_control, detail_back, detail_footer, detail_page, form_group,
-    heading, hint_row, inline_confirm, label_block, label_hint, list_header, list_row, nav_item,
-    setting_row, settings_split,
+    DialogSpec, ListHeader, NavGroup, NavItem, Notice, OnClick, RECORD_LIST_FILTER_ABOVE,
+    SecretClear, SecretState, SecretVerbs, Status, banner, clear_detail_back, column,
+    delete_control, detail_back, detail_banners, detail_footer, detail_page, dialog,
+    discard_confirm, draft_footer, form_group, form_page, heading, hint_row, inline_confirm,
+    label_block, label_hint, list_header, list_row, list_row_with, nav_item, plain_error,
+    record_list, requires_record, row_delete_confirm, secret_row, section_bar, section_note,
+    section_page, setting_row, setting_row_status, settings_search, settings_split, status_colour,
+    status_line,
 };
 pub use slider::{Slider, slider_state};

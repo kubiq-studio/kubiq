@@ -13,11 +13,11 @@ use kubiq_proto::assist::{
 use kubiq_proto::connectors::{AuthKind, CertInfo, ConnectError, OauthApp, ProviderId};
 use kubiq_proto::conversation::RateLimitRecord;
 use kubiq_proto::feedback::{FeedbackSettings, FeedbackTestResult};
-use kubiq_proto::mcp::{McpAuthStatus, McpSignInStage};
 use kubiq_proto::ids::{
-    AiProviderId, ConnectId, ConnectionId, McpSignInId, OauthAppId, PaneId, ProjectId, SshProfileId, SuggestId,
-    ToolId,
+    AiProviderId, ConnectId, ConnectionId, McpSignInId, OauthAppId, PaneId, ProjectId,
+    SshProfileId, SuggestId, ToolId,
 };
+use kubiq_proto::mcp::{McpAuthStatus, McpSignInStage};
 use kubiq_proto::messages::{AccountInfo, AgentDefinition, CliDir, LoginStatus};
 use kubiq_proto::quota::{QuotaGauge, QuotaReading, QuotaSnapshot};
 use kubiq_proto::settings::{HostSettings, SshAuth, SshProfile};
@@ -46,6 +46,67 @@ pub const SCHEMA: u32 = 1;
 /// section is one more registration rather than a variant nothing outside the base can add.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct SettingsSection(pub SlotId);
+
+/// The kind of a result a settings page reports: a `ui::kit::status_line` under a row, or a
+/// `ui::kit::banner` under the section bar. Each kind has one colour from the status group.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Status {
+    Pending,
+    Ok,
+    Warning,
+    Error,
+}
+
+/// The [`SettingsState::field_notices`] key of the Isolation section's named-home field.
+pub const FIELD_AGENT_HOME: &str = "isolation-agent-home";
+/// The [`SettingsState::field_notices`] key of the Isolation section's grant path field.
+pub const FIELD_GRANT_PATH: &str = "isolation-grant-path";
+
+/// The [`SettingsState::field_notices`] key of the Search section's excluded paths.
+pub const FIELD_SEARCH_EXCLUDES: &str = "search-excludes";
+/// The [`SettingsState::field_notices`] key of the Search section's fallback tools.
+pub const FIELD_SEARCH_FALLBACKS: &str = "search-fallbacks";
+/// The [`SettingsState::field_notices`] key of the Editor section's mission term.
+pub const FIELD_MISSION_TERM: &str = "editor-mission-term";
+/// The [`SettingsState::field_notices`] key of the Feedback section's URL override.
+pub const FIELD_FEEDBACK_URL: &str = "feedback-url";
+/// The [`SettingsState::field_notices`] key (and secret key) of the Feedback key override.
+pub const FIELD_FEEDBACK_KEY: &str = "feedback-key";
+/// The [`SettingsState::field_notices`] key of the project dialog's mission term.
+pub const FIELD_PROJECT_MISSION_TERM: &str = "project-mission-term";
+/// The [`SettingsState::field_notices`] key of the project dialog's Remote form.
+pub const FIELD_PROJECT_REMOTE: &str = "project-remote";
+
+/// How long an `Ok` notice ("Saved") stays on screen.
+pub const OK_NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// One result to show at a scope: a section's banner, or a row's blur-commit status.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Notice {
+    pub kind: Status,
+    pub text: String,
+    pub at: std::time::Instant,
+}
+
+impl Notice {
+    pub fn new(kind: Status, text: impl Into<String>) -> Self {
+        Self {
+            kind,
+            text: text.into(),
+            at: std::time::Instant::now(),
+        }
+    }
+
+    pub fn error(text: impl Into<String>) -> Self {
+        Self::new(Status::Error, text)
+    }
+
+    /// False once an `Ok` notice is older than [`OK_NOTICE_FOR`]. Every other kind stays until it
+    /// is replaced or dismissed. The caller schedules the redraw that clears it.
+    pub fn shown(&self) -> bool {
+        self.kind != Status::Ok || self.at.elapsed() < OK_NOTICE_FOR
+    }
+}
 
 impl Default for SettingsSection {
     /// Appearance, which is the first row the nav draws.
@@ -96,6 +157,58 @@ impl RemoteTab {
             Self::Remotes => ids::REMOTE_REMOTES,
             Self::HostMode => ids::REMOTE_HOST_MODE,
             Self::Settings => ids::REMOTE_SETTINGS,
+        }
+    }
+}
+
+/// The Harnesses section's three tabs, in strip order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum HarnessTab {
+    /// The harnesses this machine has, with their commands and plans.
+    #[default]
+    Installed,
+    /// The ACP agent registry.
+    Registry,
+    /// The identities the harnesses sign in as.
+    Identities,
+}
+
+impl HarnessTab {
+    pub const ALL: &'static [Self] = &[Self::Installed, Self::Registry, Self::Identities];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Installed => "Installed",
+            Self::Registry => "Registry",
+            Self::Identities => "Identities",
+        }
+    }
+}
+
+/// The Connectors section's three tabs, in strip order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ConnectorTab {
+    /// The identities at external services.
+    #[default]
+    Connections,
+    /// The pinned server certificates.
+    Certificates,
+    /// The OAuth applications Kubiq signs in through.
+    AppRegistrations,
+}
+
+impl ConnectorTab {
+    pub const ALL: &'static [Self] = &[
+        Self::Connections,
+        Self::Certificates,
+        Self::AppRegistrations,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Connections => "Connections",
+            Self::Certificates => "Certificates",
+            Self::AppRegistrations => "App registrations",
         }
     }
 }
@@ -535,34 +648,6 @@ pub struct LoginState {
     pub command_check: Option<(bool, String)>,
 }
 
-/// A question asked about one account, over the harnesses section. Only one is up at a time —
-/// opening another replaces it, the same rule the login modal follows.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum AccountDialog {
-    /// Seeded with the current id; confirming sends `RenameAccount`.
-    Rename { account: String },
-    /// Deletes the account and every harness logged in under it. Confirming sends
-    /// `DeleteAccount`.
-    Delete { account: String },
-    /// Signs one harness out, leaving the account and its other harnesses alone. Confirming
-    /// sends `DeleteHarnessLogin`.
-    SignOut { agent_type: String, account: String },
-    /// Deletes one agent definition, a project's own or a global one (`project` absent). Rides
-    /// this enum because it is the same one-question confirm, painted from the same place.
-    /// Confirming sends `DeleteAgentDefinition`.
-    DeleteDefinition {
-        id: String,
-        project: Option<ProjectId>,
-    },
-    /// Downloads a registry agent's binary whose archive has no published checksum. Confirming
-    /// sends `InstallAcpAdapter`.
-    DownloadUnverified {
-        id: String,
-        name: String,
-        url: String,
-    },
-}
-
 /// Where a connect flow has got to. One at a time, and the user can leave any of them —
 /// leaving sends `CancelConnect`, and a flow that stored no token left nothing behind.
 ///
@@ -673,30 +758,6 @@ impl PendingSecret {
     pub fn matches(&self, app: &OauthApp) -> bool {
         app.name == self.name && app.client_id == self.client_id
     }
-}
-
-/// A question asked about one connection or one pinned certificate, over the connectors section.
-/// Only one is up at a time — opening another replaces it, the rule every dialog here follows.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ConnectorDialog {
-    /// Seeded with the current label; confirming sends `RenameConnection`.
-    Rename {
-        connection: ConnectionId,
-        label: String,
-    },
-    /// Deletes the connection and its token. Confirming sends `DeleteConnection`; the pinned
-    /// certificate is not touched, which is `ForgetCert`'s job.
-    Disconnect {
-        connection: ConnectionId,
-        label: String,
-    },
-    /// Drops a pinned certificate. `uses` is how many connections live at that origin, so the
-    /// question can say what else stops trusting it.
-    ForgetCert { origin: String, uses: usize },
-    /// Deletes a registration and the client secret filed under it. Confirming sends
-    /// `DeleteOauthApp`; the connections made under it are left alone, since each holds its own
-    /// client id.
-    DeleteApp { app: OauthAppId, name: String },
 }
 
 /// One MCP sign-in that is running (`D248`), drawn as a small panel on the MCP servers page.
@@ -833,21 +894,6 @@ pub struct SshProfileForm {
     pub terminal: bool,
 }
 
-/// The Stop-drone question, while one is up.
-///
-/// Carries the row's own facts rather than just an id, on [`AiTest`]'s footing: a refresh
-/// elsewhere could replace or drop the row this was raised from before the question is answered,
-/// and the confirm still has to read right.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DroneStopConfirm {
-    /// The saved host this drone runs on — keys back into [`SettingsState::drones`].
-    pub host_id: String,
-    /// The drone's own socket path, which is what `kubiq-drone --stop` takes.
-    pub socket: String,
-    /// The roots it serves, named in the question so "this drone" reads as a specific one.
-    pub roots: Vec<String>,
-}
-
 /// The provider test, while its modal is up: which provider is being checked, and what the host
 /// has said so far.
 ///
@@ -886,7 +932,7 @@ pub enum FeedbackTest {
 }
 
 /// The settings overlay, and the values it is showing.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct SettingsState {
     pub open: bool,
     pub nav: SettingsSection,
@@ -935,8 +981,6 @@ pub struct SettingsState {
     pub catalog: crate::state::catalog::CatalogState,
     /// The login modal, while one is up.
     pub login: Option<LoginState>,
-    /// The rename, delete or sign-out question over one account, while one is up.
-    pub dialog: Option<AccountDialog>,
     /// The providers this build ships an application for, as the host last said. Empty until it
     /// answers, which reads correctly: a flow offers a "Default" only where there is one.
     pub bundled: Vec<ProviderId>,
@@ -953,10 +997,8 @@ pub struct SettingsState {
     pub mcp_auth: HashMap<(Option<ProjectId>, String), McpAuthStatus>,
     /// The MCP sign-in that is running, if any.
     pub mcp_signin: Option<McpSignInFlow>,
-    /// The rename, disconnect or forget-certificate question, while one is up.
-    pub connector: Option<ConnectorDialog>,
-    /// The certificate a flow is waiting on. Its own field rather than a `ConnectorDialog`,
-    /// because it interrupts a running flow instead of being raised from the list.
+    /// The certificate a flow is waiting on. It interrupts a running flow instead of being raised
+    /// from the list.
     pub cert: Option<CertPrompt>,
     /// What `CheckHarnessLogin` last answered for a harness on an account, keyed
     /// `(agent_type, account)`. An absent entry means never checked, not `Missing` — those
@@ -991,15 +1033,9 @@ pub struct SettingsState {
     pub ai_form: Option<AiProviderForm>,
     /// The provider test, while its modal is up.
     pub ai_test: Option<AiTest>,
-    /// The provider a removal is being confirmed for. Its own field rather than a variant of
-    /// [`ConnectorDialog`], because that dialog belongs to the connectors section and this
-    /// question is raised from the assistance one.
-    pub ai_remove: Option<AiProviderId>,
     /// The add-or-edit SSH profile form, while one is up. The records themselves ride
     /// `host.ssh_profiles`, which this half owns and writes back whole.
     pub ssh_form: Option<SshProfileForm>,
-    /// The profile a removal is being confirmed for.
-    pub ssh_remove: Option<SshProfileId>,
     /// What the last `--list` said for each ssh-carrier saved host, keyed by
     /// [`kubiq_proto::settings::SavedRemoteHost::id`]. Absent means never asked, which the section
     /// says out loud rather than drawing an empty row list — the same rule [`Self::ai_models`]
@@ -1011,10 +1047,6 @@ pub struct SettingsState {
     /// Why the last refresh or stop for a saved host failed, in `ssh`'s or the drone's own words.
     /// Cleared the next time that host's refresh starts.
     pub drones_error: HashMap<String, String>,
-    /// The Stop confirm, while one is up. Stopping kills every pane the drone holds, so — on
-    /// `ssh_remove`'s footing — it is gated behind a danger dialog rather than firing on the
-    /// row's own click.
-    pub drone_stop: Option<DroneStopConfirm>,
     /// SSH profile ids with a Check in flight, keyed by [`SshProfile::id`] rather than by
     /// [`kubiq_proto::settings::SavedRemoteHost::id`] the way [`Self::drones_busy`] is: a Check
     /// asks a *profile*, in the connect modal's picker as much as in a saved host's own section,
@@ -1032,6 +1064,9 @@ pub struct SettingsState {
     pub remote_tab: RemoteTab,
     /// The open drill-in editor's chrome.
     pub detail: DetailState,
+    /// The list row whose inline delete question is up (`ui::kit::row_delete_confirm`), by a key
+    /// the row chooses. One at a time: asking on another row drops the first.
+    pub row_confirm: Option<String>,
     /// Addresses a reconnect started from the Hosts section most recently failed to reach —
     /// see [`crate::app::hosts::host_menu_rows`]'s `failed` parameter. An address leaves this set
     /// the moment it attaches, so the dropdown never shows a stale failure for a host that is now
@@ -1042,9 +1077,11 @@ pub struct SettingsState {
     /// manual `Reconnect` bumps the generation and dials at once, `Disconnect`/`Forget` removes
     /// the entry and every scheduled retry aborts on the missing key.
     pub reconnects: HashMap<String, ReconnectState>,
-    /// What the host last refused — a rename, a delete, a sign-out. Cleared the next time the
-    /// user acts: opens a dialog, starts a login, or dismisses it.
-    pub error: Option<String>,
+    /// What the host last refused — a rename, a delete, a sign-out — keyed by the section whose
+    /// banner says it. A section reads and dismisses only its own key. All are cleared the next
+    /// time the user acts: opens a dialog or starts a login. A refusal is an [`Status::Error`]
+    /// notice; `ui::kit::banner` draws any kind.
+    pub errors: HashMap<SettingsSection, Notice>,
     /// The ACP registry check on the Harnesses page.
     pub acp_registry: AcpRegistryView,
     /// The tool row being added or edited, in either tools panel. The four textboxes live on
@@ -1080,9 +1117,26 @@ pub struct SettingsState {
     pub feedback: Option<FeedbackSettings>,
     /// The Feedback section's connection test, from the click until the next change.
     pub feedback_test: Option<FeedbackTest>,
-    /// A Save is in flight: the two fields are emptied when the host answers without an error,
-    /// and kept when it answers with one.
-    pub feedback_save_pending: bool,
+    /// A Save is in flight, for this field ([`FIELD_FEEDBACK_URL`] or [`FIELD_FEEDBACK_KEY`]).
+    /// The host's answer without an error credits "Saved" to that field, and closes the key's
+    /// edit only when the key was the one saved.
+    pub feedback_save_pending: Option<&'static str>,
+    /// Which tab the Harnesses section shows.
+    pub harness_tab: HarnessTab,
+    /// Which tab the Connectors section shows.
+    pub connector_tab: ConnectorTab,
+    /// The identity whose drill-in page is open on the Harnesses section, by its current id.
+    pub identity: Option<String>,
+    /// The harness whose capabilities drill-in page is open on the Harnesses section.
+    pub harness_capabilities: Option<String>,
+    /// Whether the Assistance section's Suggestions picker has its list down.
+    pub assist_picker_open: bool,
+    /// The last result of one field's blur commit or add, keyed by the field: "Saved", or why the
+    /// value was refused. Drawn as a `status_line` under that field.
+    pub field_notices: HashMap<&'static str, Notice>,
+    /// The secret whose masked edit field is open (`ui::kit::secret_row`), by its
+    /// `FIELD_*` key. One at a time: a nav switch or Escape closes it.
+    pub secret_edit: Option<&'static str>,
 }
 
 /// Which tools list a tool editor writes: the machine-wide rows, or one project's.
@@ -1303,70 +1357,18 @@ pub fn drone_version_skew(remote_version: &str) -> bool {
     remote_version != env!("CARGO_PKG_VERSION")
 }
 
-impl Default for SettingsState {
-    fn default() -> Self {
-        Self {
-            open: false,
-            nav: SettingsSection::default(),
-            filter: String::new(),
-            project_filter: String::new(),
-            ui: UiSettings::default(),
-            host: HostSettings::default(),
-            accounts: Vec::new(),
-            definitions: Vec::new(),
-            project_definitions: Vec::new(),
-            definition_scopes: HashMap::new(),
-            definition_form: None,
-            catalog: Default::default(),
-            bundled: Vec::new(),
-            app_form: None,
-            pending_secret: None,
-            login: None,
-            dialog: None,
-            connect: None,
-            mcp_auth: HashMap::new(),
-            mcp_signin: None,
-            connector: None,
-            cert: None,
-            statuses: HashMap::new(),
-            connection_status: HashMap::new(),
-            cli: None,
-            shell: None,
-            assist: None,
-            ai_providers: Vec::new(),
-            ai_models: HashMap::new(),
-            ai_form: None,
-            ai_test: None,
-            ai_remove: None,
-            ssh_form: None,
-            ssh_remove: None,
-            drones: HashMap::new(),
-            drones_busy: HashSet::new(),
-            drones_error: HashMap::new(),
-            drone_stop: None,
-            ssh_check_busy: HashSet::new(),
-            ssh_checks: HashMap::new(),
-            host_picker_open: false,
-            remote_tab: RemoteTab::default(),
-            detail: DetailState::default(),
-            failed_hosts: HashSet::new(),
-            reconnects: HashMap::new(),
-            error: None,
-            acp_registry: AcpRegistryView::default(),
-            tool_editor: None,
-            quotas: HashMap::new(),
-            quota_errors: HashMap::new(),
-            acp_capabilities: HashMap::new(),
-            acp_asked: HashSet::new(),
-            feedback: None,
-            feedback_test: None,
-            feedback_save_pending: false,
-        }
-    }
-}
-
 /// What the interface knows about one login's plan, keyed the way the host answers.
 impl SettingsState {
+    /// What `section` last had refused, where anything.
+    pub fn error(&self, section: SettingsSection) -> Option<&str> {
+        self.errors.get(&section).map(|notice| notice.text.as_str())
+    }
+
+    /// The notice `section`'s banner draws, where one is up.
+    pub fn notice(&self, section: SettingsSection) -> Option<&Notice> {
+        self.errors.get(&section)
+    }
+
     /// The snapshot last heard for `agent_type` on `account`, or `None` where nothing has
     /// answered. A caller draws nothing on `None` rather than a zero — a ring for a window
     /// nobody named is a wrong ring.
@@ -1470,20 +1472,21 @@ pub fn magnitude(diff_ms: i64) -> String {
     }
 }
 
-/// How a [`LoginStatus`] reads in the accounts section, at `now_ms`.
+/// How a [`LoginStatus`] reads in the accounts section, at `now_ms`: a status line, so a
+/// sentence with a capital and a full stop.
 pub fn describe_status(status: &LoginStatus, now_ms: i64) -> String {
     match status {
         LoginStatus::Valid { expires_at_ms } => {
             format!(
-                "valid \u{b7} expires in {}",
+                "Valid \u{b7} expires in {}.",
                 magnitude(expires_at_ms - now_ms)
             )
         }
         LoginStatus::Expired { expires_at_ms } => {
-            format!("expired {} ago", magnitude(now_ms - expires_at_ms))
+            format!("Expired {} ago.", magnitude(now_ms - expires_at_ms))
         }
-        LoginStatus::Unknown => "signed in \u{b7} no expiry recorded".to_string(),
-        LoginStatus::Missing => "no credential stored".to_string(),
+        LoginStatus::Unknown => "Signed in \u{b7} no expiry recorded.".to_string(),
+        LoginStatus::Missing => "No credential stored.".to_string(),
     }
 }
 
@@ -1861,7 +1864,7 @@ mod tests {
                 },
                 0
             ),
-            "valid \u{b7} expires in 3 days"
+            "Valid \u{b7} expires in 3 days."
         );
     }
 
@@ -1874,7 +1877,7 @@ mod tests {
                 },
                 0
             ),
-            "expired 2 days ago"
+            "Expired 2 days ago."
         );
     }
 
@@ -1882,11 +1885,11 @@ mod tests {
     fn describe_status_unknown_and_missing() {
         assert_eq!(
             describe_status(&LoginStatus::Unknown, 0),
-            "signed in \u{b7} no expiry recorded"
+            "Signed in \u{b7} no expiry recorded."
         );
         assert_eq!(
             describe_status(&LoginStatus::Missing, 0),
-            "no credential stored"
+            "No credential stored."
         );
     }
 

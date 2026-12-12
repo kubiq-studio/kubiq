@@ -178,17 +178,14 @@ fn more(app: &AppState, file: &OpenFile, cx: &mut Context<AppState>) -> AnyEleme
         icon_button(
             eid("viewer-more", &key),
             IconName::EllipsisVertical,
+            "More: open with another viewer, and its actions",
             open,
             cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                 let at = event.position();
                 this.open_viewer_more(&trigger_key, (at.x.into(), at.y.into()), cx);
             }),
         )
-        .h_full()
-        .tooltip(|window, cx| {
-            gpui_component::tooltip::Tooltip::new("More: open with another viewer, and its actions")
-                .build(window, cx)
-        }),
+        .h_full(),
     );
     if let Some(menu) = menu {
         let items: Vec<ContextItem> = app

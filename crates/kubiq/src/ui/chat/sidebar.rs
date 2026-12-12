@@ -65,7 +65,7 @@ pub fn header(
                 .gap_1p5()
                 .children(chevron)
                 .child(
-                    crate::ui::kit::icon_button_tip(
+                    crate::ui::kit::icon_button_if(
                         ElementId::Name(format!("{}-focus-toggle", super::view_id(host)).into()),
                         if focused {
                             gpui_component::IconName::Minimize

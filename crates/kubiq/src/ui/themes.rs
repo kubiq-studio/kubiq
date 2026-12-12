@@ -1,4 +1,4 @@
-//! Author-made themes: the Appearance row, the editor, and the name prompt.
+//! Author-made themes: the Appearance picker, the editor page, and the name prompt.
 //!
 //! A custom theme is a fork of a built-in palette plus a sparse override map (`D152`), so what is
 //! drawn here is a list of overridable tokens and one colour picker — never a full palette. The
@@ -8,6 +8,7 @@
 //! Three things are borrowed rather than written: the picker is `kit::colour_picker`, the naming
 //! question is `kit::prompt_modal`, and the specimen strip is `ui/sink/style.rs`'s own `tokens()`.
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, ElementId, Focusable as _, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -16,115 +17,200 @@ use gpui::{
 use gpui_component::IconName;
 
 use crate::app::AppState;
-use crate::state::{ThemeEditor, ThemePrompt};
+use crate::state::{MenuId, ThemeEditor, ThemePrompt};
 use crate::theme::{self, Family, Role, TokenGroup};
+use crate::ui::kit::menu::{Picker, PickerStyle};
 use crate::ui::kit::{
-    choice_pill, colour_picker, ghost_button, icon_button, modal_sized, primary_button,
-    prompt_modal, section_label, state_chip,
+    Width, colour_picker, delete_control, detail_page, ghost_button, icon_button, inline_confirm,
+    primary_button, primary_button_if, prompt_modal, section_label, state_chip, text_field,
 };
-use crate::ui::{eid, handler, hsv};
+use crate::ui::{handler, hsv, indexed};
 
-/// The Appearance section's **Themes** row: what the user has authored, as pills beside the
-/// built-ins above, each with an edit affordance — and **New theme…**, which forks whatever the
-/// window is wearing.
-pub fn themes_row(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
+/// The Appearance section's **Theme** control: one searchable picker over the palette families
+/// and the themes the user made, an Edit for a theme that is one of theirs, and **New theme…**,
+/// which forks whatever the window is wearing.
+pub fn theme_picker(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     let current = app.workbench.theme_id;
-    let mut row = div().flex().flex_wrap().items_center().gap_1();
+    let ground = current.mode();
+    let view = cx.entity();
+    let mut ids: Vec<theme::ThemeId> = theme::ThemeId::all()
+        .filter(|id| id.mode() == ground)
+        .collect();
+    ids.extend(app.custom_themes().iter().map(|custom| custom.theme_id()));
+    let names: Vec<SharedString> = ids.iter().map(|id| id.name()).collect();
+    let selected = ids.iter().position(|id| *id == current);
 
-    for custom in app.custom_themes() {
-        let id = custom.theme_id();
-        let label: SharedString = custom.name.clone().into();
-        row = row
-            .child(choice_pill(
-                eid("app-settings-theme", &custom.id),
-                label,
-                current == id,
-                cx.listener(move |this, _, _, cx| this.set_palette(id, cx)),
-            ))
-            .child(icon_button(
-                eid("app-settings-theme-edit", &custom.id),
-                IconName::Settings,
-                false,
-                cx.listener(move |this, _, window, cx| this.edit_custom_theme(id, window, cx)),
-            ));
+    let mut picker = Picker::new("app-settings-theme", current.name())
+        .icon(IconName::Palette)
+        .style(PickerStyle::Field)
+        .items(names)
+        .open(app.workbench.open_menu == Some(MenuId::ThemePicker))
+        .on_toggle(handler(&view, |this, _, cx| {
+            this.open_menu(MenuId::ThemePicker, cx)
+        }))
+        .on_dismiss(handler(&view, |this, _, cx| this.close_menu(cx)))
+        .on_pick(indexed(&view, move |this, index, _, cx| {
+            this.close_menu(cx);
+            if let Some(id) = ids.get(index) {
+                this.set_palette(*id, cx);
+            }
+        }));
+    if let Some(selected) = selected {
+        picker = picker.selected(selected);
     }
 
-    row.child(ghost_button(
-        "app-settings-theme-new",
-        None,
-        "New theme\u{2026}",
-        cx.listener(|this, _, window, cx| this.ask_new_theme(window, cx)),
-    ))
-    .into_any_element()
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .child(div().w(px(theme::scaled(200.))).child(picker))
+        .when(current.is_known_custom(), |row| {
+            row.child(icon_button(
+                "app-settings-theme-edit",
+                IconName::Settings,
+                "Edit theme",
+                false,
+                cx.listener(move |this, _, window, cx| this.edit_custom_theme(current, window, cx)),
+            ))
+        })
+        .child(ghost_button(
+            "app-settings-theme-new",
+            None,
+            "New theme\u{2026}",
+            cx.listener(|this, _, window, cx| this.ask_new_theme(window, cx)),
+        ))
+        .into_any_element()
 }
 
-/// The editor, while it is up.
+/// The editor, while it is up: a drill-in page of the Appearance section.
 ///
-/// A `kit::modal_sized` rather than more `setting_row`s: Appearance is a fixed 820×560 panel with
-/// a 220px nav, and a token list beside a colour picker above a specimen of the whole palette does
-/// not fit in what is left of it.
-pub fn editor(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+/// It edits in place — no draft, no Save — so Back is "Done". Delete sits in the footer and asks
+/// in place. Rename edits the name at the top of the page, and a changed name asks before Back.
+pub fn detail(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
     let Some(editor) = app.workbench.theme_editor.clone() else {
         return div().into_any_element();
     };
     let id = editor.theme;
+    let name = id.name();
+    let confirming = app.workbench.settings.detail.confirm_delete;
+    let renaming = matches!(app.workbench.theme_prompt, Some(ThemePrompt::Rename { .. }));
     let view = cx.entity();
-    let title = format!("Theme \u{2014} {}", id.name());
 
-    let body = div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.))
-        .gap_3()
-        .child(
-            div()
-                .flex()
-                .flex_1()
-                .min_h(px(0.))
-                .gap_3()
-                .child(token_list(app, &editor, cx))
-                .child(picker(app, &editor, window, cx)),
-        )
-        .child(specimen())
-        .into_any_element();
+    let mut body = Vec::new();
+    if renaming {
+        body.push(rename_row(app, window, cx));
+    }
+    body.extend([
+        div()
+            .flex()
+            .flex_none()
+            .h(px(theme::scaled(300.)))
+            .gap_3()
+            .child(token_list(app, &editor, cx))
+            .child(picker(app, &editor, window, cx))
+            .into_any_element(),
+        specimen(),
+    ]);
 
     let footer = div()
         .flex()
         .items_center()
         .gap_2()
-        .child(ghost_button(
-            "theme-editor-rename",
-            None,
-            "Rename\u{2026}",
-            cx.listener(move |this, _, window, cx| this.ask_rename_theme(id, window, cx)),
-        ))
-        .child(ghost_button(
-            "theme-editor-delete",
-            Some(IconName::Delete),
-            "Delete",
+        .child(delete_control(
+            "theme-editor",
+            "this theme",
+            confirming,
+            cx.listener(|this, _, _, cx| this.detail_ask_delete(cx)),
             cx.listener(move |this, _, _, cx| this.delete_custom_theme(id, cx)),
+            cx.listener(|this, _, _, cx| this.detail_keep(cx)),
         ))
+        .when(!renaming, |footer| {
+            footer.child(ghost_button(
+                "theme-editor-rename",
+                None,
+                "Rename\u{2026}",
+                cx.listener(move |this, _, window, cx| this.ask_rename_theme(id, window, cx)),
+            ))
+        })
+        .child(div().flex_1())
         .child(primary_button(
             "theme-editor-done",
             None,
             "Done",
-            cx.listener(|this, _, _, cx| this.close_theme_editor(cx)),
+            cx.listener(|this, _, _, cx| this.theme_editor_back(cx)),
         ))
         .into_any_element();
 
-    modal_sized(
+    let banner = app.workbench.settings.detail.confirm_back.then(|| {
+        inline_confirm(
+            "theme-editor-discard",
+            "Discard unsaved changes?",
+            "Discard",
+            "Keep editing",
+            false,
+            cx.listener(|this, _, _, cx| this.close_theme_editor(cx)),
+            cx.listener(|this, _, _, cx| this.detail_keep(cx)),
+        )
+    });
+
+    detail_page(
         "theme-editor",
-        theme::accent(),
-        theme::theme_editor_width(),
-        Some(theme::theme_editor_height()),
-        &title,
-        None,
+        &["Appearance", &name],
+        move |_, _, cx| view.update(cx, |this, cx| this.theme_editor_back(cx)),
+        banner,
         body,
         footer,
-        handler(&view, |this, _, cx| this.close_theme_editor(cx)),
-        window,
     )
+}
+
+/// The rename, in place on the editor page: the name field, Cancel and Save.
+fn rename_row(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    let value = app.theme_name_input.read(cx).value().to_string();
+    let current = app
+        .workbench
+        .theme_editor
+        .as_ref()
+        .and_then(|editor| app.custom_theme(editor.theme))
+        .map(|theme| theme.name.clone());
+    let ready = app
+        .workbench
+        .theme_prompt
+        .as_ref()
+        .is_some_and(|prompt| crate::app::theme_name_valid(&value, prompt, current.as_deref()));
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .text_size(theme::font(Family::Chrome, Role::Label))
+                .text_color(theme::text())
+                .child("Name"),
+        )
+        .child(text_field(
+            "theme-editor-name",
+            &app.theme_name_input,
+            Width::Fill,
+            window,
+            cx,
+        ))
+        .child(ghost_button(
+            "theme-editor-name-cancel",
+            None,
+            "Cancel",
+            cx.listener(|this, _, _, cx| this.cancel_theme_rename(cx)),
+        ))
+        .child(primary_button_if(
+            "theme-editor-name-save",
+            None,
+            "Save",
+            ready,
+            "Type a new name first",
+            cx.listener(|this, _, window, cx| this.confirm_theme_prompt(window, cx)),
+        ))
+        .into_any_element()
 }
 
 /// The editable set down the left, grouped the way `theme.rs` groups it.
@@ -278,41 +364,27 @@ fn specimen() -> AnyElement {
         .into_any_element()
 }
 
-/// The name prompt both **New theme…** and the editor's Rename raise.
+/// The name prompt **New theme…** raises. The editor renames a theme on its own page
+/// ([`detail`]), so a rename draws nothing here.
 pub fn name_prompt(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
-    let Some(prompt) = app.workbench.theme_prompt.clone() else {
+    let Some(prompt @ ThemePrompt::New { base }) = app.workbench.theme_prompt.clone() else {
         return div().into_any_element();
     };
     let view = cx.entity();
     let value = app.theme_name_input.read(cx).value().to_string();
-    let current = match &prompt {
-        ThemePrompt::Rename { theme } => app.custom_theme(*theme).map(|t| t.name.clone()),
-        ThemePrompt::New { .. } => None,
-    };
-    let enabled = crate::app::theme_name_valid(&value, &prompt, current.as_deref());
-    let (title, note, confirm) = match &prompt {
-        ThemePrompt::New { base } => (
-            format!("New theme from {}", base.name()),
-            "A theme is a fork of this palette plus the colours you change. Everything you do \
-             not write stays the palette's \u{2014} including status, ribbon and terminal \
-             colours, which carry meaning rather than taste."
-                .to_string(),
-            "Create",
-        ),
-        ThemePrompt::Rename { .. } => (
-            "Rename theme".to_string(),
-            "The theme keeps every colour it has; only what it is called changes.".to_string(),
-            "Rename",
-        ),
-    };
+    let enabled = crate::app::theme_name_valid(&value, &prompt, None);
 
     prompt_modal(
         "theme-name",
-        &title,
-        Some(&note),
+        &format!("New theme from {}", base.name()),
+        Some(
+            "A theme is a fork of this palette plus the colours you change. Everything you do \
+             not write stays the palette's \u{2014} including status, ribbon and terminal \
+             colours, which carry meaning rather than taste.",
+        ),
         "Name",
         &app.theme_name_input,
-        confirm,
+        "Create",
         enabled,
         handler(&view, |this, window, cx| {
             this.confirm_theme_prompt(window, cx)

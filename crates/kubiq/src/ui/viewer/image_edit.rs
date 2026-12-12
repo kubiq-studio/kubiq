@@ -149,6 +149,7 @@ fn tools(
             icon_button(
                 eid2("img-tool", &key, entry.label()),
                 tool_icon(entry),
+                entry.label(),
                 tool == entry,
                 cx.listener(move |this, _, _, cx| this.set_image_tool(&key, entry, cx)),
             ),
@@ -184,6 +185,7 @@ fn tools(
         icon_button(
             eid2("img-undo", &key, "undo"),
             IconName::Undo,
+            "Undo",
             false,
             cx.listener(move |this, _, _, cx| this.undo_image(&key_undo, cx)),
         ),
@@ -194,6 +196,7 @@ fn tools(
         icon_button(
             eid2("img-redo", &key, "redo"),
             IconName::Redo,
+            "Redo",
             false,
             cx.listener(move |this, _, _, cx| this.redo_image(&key_redo, cx)),
         ),
@@ -204,6 +207,7 @@ fn tools(
         icon_button(
             eid2("img-delete", &key, "delete"),
             IconName::Delete,
+            "Delete selection",
             false,
             cx.listener(move |this, _, _, cx| this.delete_image_selection(&key_delete, cx)),
         ),

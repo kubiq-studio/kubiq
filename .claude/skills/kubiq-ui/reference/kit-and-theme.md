@@ -123,7 +123,10 @@ reads the accessor** — `theme::titlebar_height()`, `theme::explorer_width()`,
 | `ONBOARDING_CALLOUT_WIDTH` / `ONBOARDING_CALLOUT_ROOM` / `ONBOARDING_DOT` / `ONBOARDING_GLOW` | 360 / 190 / 7 / 4 | A highlight step's card, the height placement assumes for it, a progress dot, the pulsing ring around the outline |
 | `SETTINGS_WIDTH` / `SETTINGS_HEIGHT` | 820 / 560 | The settings page overlay |
 | `SETTINGS_LIST_ROW` | 44 | One settings list row (`list_row`) |
+| `SETTINGS_ROW_VERBS` / `SETTINGS_CONTROL_WIDTH` | 48 / 250 | The verbs column every list row reserves, and the right-hand control column of a setting or hint row in a drill-in |
 | `SETTINGS_HEADER_HEIGHT` / `SETTINGS_DETAIL_INSET` | 52 / 40 | What `settings_detail_height()` takes off the panel for a drill-in page |
+| `SETTINGS_SECTION_BAR` / `SETTINGS_DIALOG_MARGIN` | 40 / 24 | The pinned section bar, and the margin the dialog keeps from the window edge (`settings_dialog_size`) |
+| `SETTINGS_NAV_WIDTH_NARROW` / `SETTINGS_NARROW_BELOW` | 180 / 1280 | The nav width in a window narrower than the breakpoint (`settings_nav_width_at`) |
 
 `MdWidth` (`Readable`/`Wide`/`Full`), `MdDensity` (`Comfortable`/`Compact`) and `MdMinimapSide`
 (`Left`/`Right`) are the Markdown preview's own axes (T-116, T-118) — ratios over the body font
@@ -157,13 +160,17 @@ a harness is a small secondary tag, never where one is being *chosen*.
 | `section_label(text)` | A section heading |
 | `status_dot(color, ring)` | The one surviving circle. Returns `Div`, not an opaque element, so `ui::conversation::lifecycle_dot` can hang a pulse animation on it |
 | `pill(edge) -> Div`, `badge(text, color)`, `state_chip(label, colour, scale)` | Inline tags |
+| `type_tag(text)` | A settings row's type or origin: a muted `badge`. A state is a `state_chip` |
+| `row_verb(id, label, enabled, reason, on_click)` | A settings row's one labelled quick verb (Test, Clone, Forget) |
 | `choice_pill(...)` | One value of a set |
 | `toggle_pill(...)` | An independent facet |
 | `tag(...)` | The label does something when clicked, and nothing takes it off |
 | `removable_tag(...)` | `tag` plus a `×` that drops it. Built from `tag`, so the two never drift |
 | `check_box(...)` | A row chosen where several may be |
 | `check_label(id, label, checked, enabled, on_click)` | A labelled tick, the whole of it clickable — a feature switch on a list row; `enabled: false` is ticked-and-fixed |
-| `icon_button(...)`, `ghost_button(...)`, `primary_button(...)` | Icon-only (30px, tooltip carries the label), inline label, and the screen's single obvious action |
+| `icon_button(id, icon, tip, active, on_click)`, `icon_button_if(id, icon, tip, enabled, on_click)`, `ghost_button(...)`, `primary_button(...)`, `ghost_button_if` / `primary_button_if(id, icon, label, enabled, reason, on_click)` | Icon-only (30px, the required `tip` carries the label), inline label, and the screen's single obvious action. The `_if` forms draw the disabled tokens and give the reason as the tooltip |
+| `choice_group(id, options, selected, enabled, on_pick)`, `pill_row(children)` | A closed set of two to five options, one selected, wrapping |
+| `text_field(id, input, Width, window, cx)`, `text_field_with(.., build)` | One text entry in the kit's frame, focus read from the input. `build` adds `.readonly(true)` or `.mask_toggle()` |
 | `row_action(id, RowAction, on_click)` → `RowActionButton` (`.tip(..)`, `.enabled(..)`) | A list row's verb, icon-only, 24px: `Connect`, `Disconnect`, `Show`, `Hide`, `Start`, `Stop`, `Refresh`, `Check`, `Test`, `StopTest`, `Terminal`, `Copy`, `Forget`, `Edit`, `Rename`, `Clone`, `Delete` — fixed icon and tooltip each, in that order on a row |
 | `elided(...)`, `elided_with(...)` | Truncate with the system ellipsis, whole string as tooltip — takes an element id |
 | `meter(fraction, colour)` | The flat meter |
@@ -276,13 +283,14 @@ clears the query from either, `enter` opens what the query landed on without lea
 
 ### `settings.rs` — settings page furniture
 
-`heading(title, note)`, `setting_row(label, note, control)`, `label_block(label, note)`,
-`nav_item(...)`, `column(children)`. The list/detail pattern (SKILL.md, "Settings pages"):
-`list_header(title, count, note, add)`, `list_row(id, title, detail, chips, actions)` (one line,
-`SETTINGS_LIST_ROW` high), `form_group(label, rows)`, `detail_page(id, crumbs, on_back, banner,
-body, footer)` (sized by `settings_detail_height()`, footer pinned), `detail_footer(id, ready,
-delete, on_cancel, on_save)`, `delete_control(id, what, confirming, on_ask, on_confirm, on_keep)`,
-`inline_confirm(id, text, yes, no, danger, on_yes, on_no)`.
+The full table, with every signature, is SKILL.md "Settings pages". In short: `dialog`,
+`settings_split` and `NavGroup`, `nav_item`, `section_bar` and `section_page`, `form_page` with
+`draft_footer` and `discard_confirm`, `record_list` with `ListHeader`, `list_row` and `list_row_with`,
+`detail_page` with `detail_footer` and `form_group`, `delete_control`, `row_delete_confirm` and
+`inline_confirm`, `heading`, `setting_row` and `setting_row_status`, `status_line`, `banner`,
+`secret_row`, `requires_record`, `label_block`, `label_hint`, `hint_row` and `column`. A drill-in page
+and a `section_page` are sized by `settings_detail_height()`, the body height the dialog published.
+The toast is `kit::toast` in `ui/kit/overlay.rs`, queued through `AppState::toast`.
 
 ### `canvas.rs` — what is painted rather than laid out
 

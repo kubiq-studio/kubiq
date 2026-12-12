@@ -622,7 +622,8 @@ crates/kubiq/src/
 │   │   └── settings.rs
 │   ├── workspace.rs
 │   ├── code_nav.rs
-│   └── references.rs
+│   ├── references.rs
+│   └── agent_definitions.rs
 ├── lib.rs
 ├── theme.rs
 ├── web_export/
@@ -1506,6 +1507,7 @@ No document's `code_anchors` names these. Restricted to Kubiq's own crates.
 | `crates/kubiq/src/state/remote_hosts.rs` |
 | `crates/kubiq/src/state/search.rs` |
 | `crates/kubiq/src/state/zoom.rs` |
+| `crates/kubiq/src/ui/agent_definitions.rs` |
 | `crates/kubiq/src/ui/archify/agent.rs` |
 | `crates/kubiq/src/ui/archify/finder.rs` |
 | `crates/kubiq/src/ui/archify/lens.rs` |

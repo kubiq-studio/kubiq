@@ -1,142 +1,178 @@
-//! The connection form: Add and Edit a database connection, in one modal painted at the window root
-//! (declared from `settings.rs`, which raises it; `ui::shell` paints it, `Layer::DbForm` guards its
-//! dismissal).
+//! The connection form: Add and Edit a database connection, as a drill-in page of the Databases
+//! section (D4). It draws in place of the list, with Back, a pinned footer (Delete, Cancel, Save)
+//! and the "Discard unsaved changes?" question a changed form raises on Back.
 //!
 //! Top to bottom: the name, the engine, a box that takes a pasted connection string and fills the
 //! rest, the fields that engine has (a file and two ways to get one for SQLite; host, port,
 //! database, user and the password for a server), SSL, the SSH tunnel (none, or one of the saved SSH
-//! profiles — a server's only), read-only, the Agents section (access, default, description), and
+//! profiles — a server's only), read-only, the Agents settings (access, default, description), and
 //! the answer to the last Test.
 //!
 //! **The password field is write-only.** It is empty on open, even when one is saved; what it says
-//! beside the field is `saved` / `not saved` from the list's `PasswordState`, and the form sends
-//! `Keep` unless something is typed or *Forget password* is pressed.
+//! beside the field comes from the list's `PasswordState`, and the form sends `Keep` unless
+//! something is typed or *Forget password* is pressed. It is a field of this form and saves with the
+//! footer's Save.
 
-use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, Context, Entity, IntoElement, ParentElement, Styled, Window, div, px};
 use gpui_component::IconName;
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::InputState;
 
 use kubiq_proto::db::{DbAgentAccess, DbKeystore, DbKind, SslMode};
 use kubiq_proto::settings::SshProfile;
 
 use crate::app::AppState;
 use crate::state::db::form::{DbConnForm, DbFormInputs};
-use crate::state::overlay::Layer;
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::{
-    check_box, choice_pill, elided, ghost_button, hint_row, label_hint, primary_button, toggle_pill,
+    Status, Width, check_box, check_label, choice_group, delete_control, detail_footer,
+    detail_page, elided, form_group, ghost_button, hint_row, inline_confirm, label_hint,
+    status_line, text_field, text_field_with, toggle_pill,
 };
-use crate::ui::sink::style::{framed_active, input_on};
 
 /// How wide every control in the right-hand column is drawn. One width, so the column reads as a
-/// column rather than a ragged edge — the knowledge base form's own rule.
-const CONTROL_WIDTH: f32 = 250.;
+/// column rather than a ragged edge.
+const CONTROL_WIDTH: f32 = theme::SETTINGS_CONTROL_WIDTH;
 
-/// The modal.
-pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+/// The page.
+pub fn page(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
     let Some(db) = app.db(cx) else {
         return div().into_any_element();
     };
     let Some(form) = db.form.as_ref() else {
         return div().into_any_element();
     };
-    let view = cx.entity();
-
-    // Test's answer, looked up by the probe the form sent.
-    let tested = form.probe.map(|probe| match db.probes.get(&probe) {
-        None => ("Testing\u{2026}".to_string(), theme::text_faint()),
-        Some(Ok(version)) => (
-            match version.is_empty() {
-                true => "Connected".to_string(),
-                false => format!("Connected \u{b7} {version}"),
-            },
-            theme::success(),
-        ),
-        Some(Err(failure)) => (failure.message.clone(), theme::danger()),
-    });
-
-    let mut answer = div().flex().flex_col().flex_1().min_w(px(0.));
-    if let Some((line, colour)) = tested {
-        answer = answer.child(elided(
-            "db-form-tested",
-            line,
-            colour,
-            theme::font(Family::Chrome, Role::Meta),
-        ));
-    }
-    if let Some(error) = form.error.clone() {
-        answer = answer.child(elided(
-            "db-form-error",
-            error,
-            theme::danger(),
-            theme::font(Family::Chrome, Role::Meta),
-        ));
-    }
-
-    let footer = div()
-        .flex()
-        .flex_1()
-        .min_w(px(0.))
-        .items_center()
-        .gap_2()
-        .child(ghost_button(
-            "db-form-test",
-            None,
-            "Test",
-            cx.listener(|this, _, _, cx| this.test_db_form(cx)),
-        ))
-        .child(answer)
-        .child(ghost_button(
-            "db-form-cancel",
-            None,
-            "Cancel",
-            cx.listener(|this, _, _, cx| this.close_db_form(cx)),
-        ))
-        .child(primary_button(
-            "db-form-save",
-            None,
-            "Save",
-            cx.listener(|this, _, _, cx| this.save_db_form(cx)),
-        ))
-        .into_any_element();
-
-    crate::ui::kit::modal(
-        "db-form",
-        theme::accent(),
-        match form.id {
-            Some(_) => "Edit connection",
-            None => "Add connection",
-        },
-        body(
-            form,
-            db.keystore.as_ref(),
-            &app.workbench.settings.host.ssh_profiles,
-            window,
-            cx,
-        ),
-        footer,
-        crate::ui::dismiss(&view, Layer::DbForm, |this, _, cx| this.close_db_form(cx)),
-        window,
-    )
-}
-
-fn body(
-    form: &DbConnForm,
-    keystore: Option<&DbKeystore>,
-    profiles: &[SshProfile],
-    window: &mut Window,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
     let Some(inputs) = form.inputs.as_ref() else {
         return div().into_any_element();
     };
+    let view = cx.entity();
+    let id = "db-form";
+
+    let mut body = vec![connection_group(
+        form,
+        inputs,
+        db.keystore.as_ref(),
+        &app.workbench.settings.host.ssh_profiles,
+        window,
+        cx,
+    )];
+    body.push(form_group(
+        "Access",
+        vec![hint_row(
+            "db-form-readonly-hint",
+            "Access",
+            "A read-only connection refuses every statement that writes, whatever a tab says.",
+            div()
+                .flex_none()
+                .w(px(CONTROL_WIDTH))
+                .child(toggle_pill(
+                    "db-form-readonly",
+                    "Read-only",
+                    theme::db_read_only(),
+                    form.config.read_only,
+                    cx.listener(|this, _, _, cx| {
+                        this.edit_db_form(cx, |form| form.set_read_only(!form.config.read_only))
+                    }),
+                ))
+                .into_any_element(),
+        )],
+    ));
+    body.push(agents_group(form, inputs, window, cx));
+
+    // Test's answer, looked up by the probe the form sent, and what Parse or Save refused.
+    let mut answers = Vec::new();
+    if let Some(line) = super::probe_line(db, form.probe.as_ref()) {
+        answers.push(line);
+    }
+    if let Some(error) = form.error.as_deref() {
+        answers.push(status_line(
+            Status::Error,
+            &crate::ui::kit::plain_error(error),
+        ));
+    }
+    let mut test = vec![
+        div()
+            .flex()
+            .child(ghost_button(
+                "db-form-test",
+                None,
+                "Test",
+                cx.listener(|this, _, _, cx| this.test_db_form(cx)),
+            ))
+            .into_any_element(),
+    ];
+    test.extend(answers);
+    body.push(form_group("Test", test));
+
+    let banner = app.workbench.settings.detail.confirm_back.then(|| {
+        inline_confirm(
+            "db-form-discard",
+            "Discard unsaved changes?",
+            "Discard",
+            "Keep editing",
+            false,
+            cx.listener(|this, _, _, cx| this.close_db_form(cx)),
+            cx.listener(|this, _, _, cx| this.detail_keep(cx)),
+        )
+    });
+    let delete = form.id.map(|conn| {
+        delete_control(
+            id,
+            "this connection",
+            app.workbench.settings.detail.confirm_delete,
+            cx.listener(|this, _, _, cx| this.detail_ask_delete(cx)),
+            cx.listener(move |this, _, _, cx| this.delete_db_form_connection(conn, cx)),
+            cx.listener(|this, _, _, cx| this.detail_keep(cx)),
+        )
+    });
+    let footer = detail_footer(
+        id,
+        true,
+        "",
+        delete,
+        cx.listener(|this, _, _, cx| this.close_db_form(cx)),
+        cx.listener(|this, _, _, cx| this.save_db_form(cx)),
+    );
+    let crumb = match form.id {
+        Some(_) => form.config.name.clone(),
+        None => "Add connection".to_string(),
+    };
+    let crumb = if crumb.trim().is_empty() {
+        "Edit connection".to_string()
+    } else {
+        crumb
+    };
+    detail_page(
+        id,
+        &["Databases", &crumb],
+        move |_, _, cx| {
+            view.update(cx, |this, cx| {
+                let values = this.db_form_values(cx);
+                if this.detail_may_leave(values, cx) {
+                    this.close_db_form(cx);
+                }
+            })
+        },
+        banner,
+        body,
+        footer,
+    )
+}
+
+/// The name, the engine, the connection string and everything that says where it points.
+fn connection_group(
+    form: &DbConnForm,
+    inputs: &DbFormInputs,
+    keystore: Option<&DbKeystore>,
+    profiles: &[SshProfile],
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let kind = form.kind();
     let file = kind.is_file_based();
-    let mut rows = div().flex().flex_col().gap_1().pt_1();
+    let mut rows = Vec::new();
 
     // 1 ─ what the explorer's top-level row will say.
-    rows = rows.child(field_row(
+    rows.push(field_row(
         "db-form-name",
         "Name",
         "What the explorer calls this connection. Filled from the connection string when empty.",
@@ -146,32 +182,43 @@ fn body(
     ));
 
     // 2 ─ the engine, drawn as a question of its own: everything below is downstream of it.
-    let mut kinds = div().flex().flex_wrap().gap_1();
-    for (ix, candidate) in DbKind::ALL.into_iter().enumerate() {
-        kinds = kinds.child(choice_pill(
-            ("db-form-kind", ix),
-            candidate.display_name(),
-            kind == candidate,
-            cx.listener(move |this, _, window, cx| this.pick_db_form_kind(candidate, window, cx)),
-        ));
-    }
-    rows = rows.child(
+    let view = cx.entity();
+    let names: Vec<(&str, Option<&str>)> = DbKind::ALL
+        .into_iter()
+        .map(|candidate| (candidate.display_name(), None))
+        .collect();
+    let selected = DbKind::ALL
+        .into_iter()
+        .position(|candidate| candidate == kind)
+        .unwrap_or(0);
+    rows.push(
         div()
             .flex()
             .flex_col()
             .gap_1()
-            .pb_2()
             .child(label_hint(
                 "db-form-kind-hint",
                 "Engine",
                 "PostgreSQL, MySQL and MariaDB, SQLite or SQL Server.",
             ))
-            .child(kinds),
+            .child(choice_group(
+                "db-form-kind",
+                &names,
+                selected,
+                true,
+                move |ix, window, cx| {
+                    let Some(kind) = DbKind::ALL.get(ix).copied() else {
+                        return;
+                    };
+                    view.update(cx, |this, cx| this.pick_db_form_kind(kind, window, cx));
+                },
+            ))
+            .into_any_element(),
     );
 
     // 3 ─ a pasted connection string, parsed in the interface: it is pure, and the person sees the
     // fields fill before anything is saved.
-    rows = rows.child(hint_row(
+    rows.push(hint_row(
         "db-form-string-hint",
         "Connection string",
         "A URL, an ADO.NET, ODBC or JDBC string, a libpq key=value line, or a SQLite path. Parse \
@@ -182,14 +229,13 @@ fn body(
             .items_center()
             .gap_1()
             .w(px(CONTROL_WIDTH))
-            .child(
-                framed_active(theme::border(), input_on(&inputs.conn_string, window, cx))
-                    .h(px(26.))
-                    .flex_1()
-                    .min_w(px(0.))
-                    .items_center()
-                    .child(Input::new(&inputs.conn_string).appearance(false)),
-            )
+            .child(text_field(
+                "db-form-string",
+                &inputs.conn_string,
+                Width::Fixed(px(CONTROL_WIDTH - 64.)),
+                window,
+                cx,
+            ))
             .child(ghost_button(
                 "db-form-parse",
                 None,
@@ -206,7 +252,7 @@ fn body(
             .path
             .as_ref()
             .map(|path| path.to_string_lossy().into_owned());
-        rows = rows.child(hint_row(
+        rows.push(hint_row(
             "db-form-path-hint",
             "Database file",
             "An existing SQLite file, or a new one created empty.",
@@ -261,33 +307,32 @@ fn body(
         ));
     } else {
         // 4b ─ a server.
-        rows = rows
-            .child(field_row(
-                "db-form-host",
-                "Host",
-                "A host name or address. Empty means localhost.",
-                &inputs.host,
-                window,
-                cx,
-            ))
-            .child(field_row(
-                "db-form-port",
-                "Port",
-                "Empty means the engine's own port.",
-                &inputs.port,
-                window,
-                cx,
-            ))
-            .child(field_row(
-                "db-form-database",
-                "Database",
-                "The database to open first.",
-                &inputs.database,
-                window,
-                cx,
-            ));
+        rows.push(field_row(
+            "db-form-host",
+            "Host",
+            "A host name or address. Empty means localhost.",
+            &inputs.host,
+            window,
+            cx,
+        ));
+        rows.push(field_row(
+            "db-form-port",
+            "Port",
+            "Empty means the engine's own port.",
+            &inputs.port,
+            window,
+            cx,
+        ));
+        rows.push(field_row(
+            "db-form-database",
+            "Database",
+            "The database to open first.",
+            &inputs.database,
+            window,
+            cx,
+        ));
         if kind == DbKind::MsSql {
-            rows = rows.child(hint_row(
+            rows.push(hint_row(
                 "db-form-integrated-hint",
                 "Authentication",
                 "Windows integrated authentication sends no user or password.",
@@ -309,81 +354,64 @@ fn body(
             ));
         }
         if !form.config.integrated_auth {
-            rows = rows
-                .child(field_row(
-                    "db-form-user",
-                    "User",
-                    "",
-                    &inputs.user,
-                    window,
-                    cx,
-                ))
-                .child(password_row(
-                    form,
-                    inputs.password.clone(),
-                    keystore,
-                    window,
-                    cx,
-                ));
+            rows.push(field_row(
+                "db-form-user",
+                "User",
+                "",
+                &inputs.user,
+                window,
+                cx,
+            ));
+            rows.push(password_row(
+                form,
+                inputs.password.clone(),
+                keystore,
+                window,
+                cx,
+            ));
         }
         // SSL, as the four steps all the network engines can say.
-        let mut modes = div().flex().flex_wrap().gap_1();
-        for (ix, (label, mode)) in [
+        let modes = [
             ("Off", SslMode::Disable),
             ("Prefer", SslMode::Prefer),
             ("Require", SslMode::Require),
             ("Verify", SslMode::VerifyFull),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            modes = modes.child(choice_pill(
-                ("db-form-ssl", ix),
-                label,
-                form.config.ssl == mode,
-                cx.listener(move |this, _, _, cx| {
-                    this.edit_db_form(cx, |form| form.config.ssl = mode)
-                }),
-            ));
-        }
-        rows = rows.child(hint_row(
+        ];
+        let options: Vec<(&str, Option<&str>)> =
+            modes.iter().map(|(label, _)| (*label, None)).collect();
+        let selected = modes
+            .iter()
+            .position(|(_, mode)| *mode == form.config.ssl)
+            .unwrap_or(0);
+        let view = cx.entity();
+        rows.push(hint_row(
             "db-form-ssl-hint",
             "Encryption",
-            "Off is plain TCP; Prefer uses TLS when the server offers it; Require insists but does \
-             not check the certificate; Verify checks it.",
+            "Off is plain TCP. Prefer uses TLS when the server offers it. Require insists but does \
+             not check the certificate. Verify checks it.",
             div()
                 .flex_none()
                 .w(px(CONTROL_WIDTH))
-                .child(modes)
+                .child(choice_group(
+                    "db-form-ssl",
+                    &options,
+                    selected,
+                    true,
+                    move |ix, _, cx| {
+                        let Some((_, mode)) = modes.get(ix).copied() else {
+                            return;
+                        };
+                        view.update(cx, |this, cx| {
+                            this.edit_db_form(cx, |form| form.config.ssl = mode)
+                        });
+                    },
+                ))
                 .into_any_element(),
         ));
-        rows = rows.child(tunnel_row(form, profiles, cx));
+        rows.push(tunnel_row(form, profiles, cx));
     }
 
-    // 5 ─ read-only, for either engine: the host holds every statement on the connection to it.
-    rows = rows.child(hint_row(
-        "db-form-readonly-hint",
-        "Access",
-        "A read-only connection refuses every statement that writes, whatever a tab says.",
-        div()
-            .flex_none()
-            .w(px(CONTROL_WIDTH))
-            .child(toggle_pill(
-                "db-form-readonly",
-                "Read-only",
-                theme::db_read_only(),
-                form.config.read_only,
-                cx.listener(|this, _, _, cx| {
-                    this.edit_db_form(cx, |form| form.set_read_only(!form.config.read_only))
-                }),
-            ))
-            .into_any_element(),
-    ));
-
-    // 6 ─ what an agent may do, through the SQL MCP servers.
-    rows = rows.child(agents_section(form, inputs, window, cx));
-
-    rows.into_any_element()
+    form_group("Connection", rows)
 }
 
 /// The SSH tunnel: none, or one of the saved SSH profiles. A profile the form names that is no
@@ -393,49 +421,45 @@ fn tunnel_row(
     profiles: &[SshProfile],
     cx: &mut Context<AppState>,
 ) -> AnyElement {
-    let mut choices = div().flex().flex_wrap().gap_1().child(choice_pill(
-        ("db-form-ssh", 0usize),
-        "None",
-        form.ssh.is_none(),
-        cx.listener(|this, _, _, cx| this.edit_db_form(cx, |form| form.ssh = None)),
-    ));
-    for (ix, profile) in profiles.iter().enumerate() {
-        let id = profile.id;
-        choices = choices.child(choice_pill(
-            ("db-form-ssh", ix + 1),
-            profile.name.clone(),
-            form.ssh == Some(id),
-            cx.listener(move |this, _, _, cx| this.edit_db_form(cx, |form| form.ssh = Some(id))),
-        ));
-    }
+    let mut options: Vec<(&str, Option<&str>)> = vec![("None", None)];
+    options.extend(profiles.iter().map(|profile| (profile.name.as_str(), None)));
+    let ids: Vec<Option<kubiq_proto::ids::SshProfileId>> = std::iter::once(None)
+        .chain(profiles.iter().map(|profile| Some(profile.id)))
+        .collect();
+    let selected = ids.iter().position(|id| *id == form.ssh).unwrap_or(0);
+    let view = cx.entity();
     let mut column = div()
         .flex()
         .flex_col()
         .flex_none()
         .gap_1()
         .w(px(CONTROL_WIDTH))
-        .child(choices);
+        .child(choice_group(
+            "db-form-ssh",
+            &options,
+            selected,
+            true,
+            move |ix, _, cx| {
+                let Some(ssh) = ids.get(ix).copied() else {
+                    return;
+                };
+                view.update(cx, |this, cx| this.edit_db_form(cx, |form| form.ssh = ssh));
+            },
+        ));
     let missing = form
         .ssh
         .is_some_and(|id| !profiles.iter().any(|profile| profile.id == id));
     if missing {
-        column = column.child(
-            div()
-                .text_size(theme::font(Family::Chrome, Role::Label))
-                .text_color(theme::warning())
-                .child("The SSH profile this connection used is gone; pick another or None."),
-        );
+        column = column.child(status_line(
+            Status::Warning,
+            "The SSH profile this connection used is gone. Pick another or None.",
+        ));
     }
     if form.ssh.is_some() && form.config.ssl == SslMode::VerifyFull {
-        column = column.child(
-            div()
-                .text_size(theme::font(Family::Chrome, Role::Label))
-                .text_color(theme::warning())
-                .child(
-                    "Certificate host verification is not supported through an SSH tunnel; \
-                     use Require.",
-                ),
-        );
+        column = column.child(status_line(
+            Status::Warning,
+            "Certificate host verification does not work through an SSH tunnel. Use Require.",
+        ));
     }
     hint_row(
         "db-form-ssh-hint",
@@ -446,54 +470,61 @@ fn tunnel_row(
     )
 }
 
-/// The Agents section: access, whether it is the default, and a description.
-fn agents_section(
+/// The Agents group: access, whether it is the default, and a description.
+fn agents_group(
     form: &DbConnForm,
     inputs: &DbFormInputs,
-    window: &mut Window,
+    window: &Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
-    let label = theme::font(Family::Chrome, Role::Label);
-    let mut levels = div().flex().flex_wrap().gap_1();
-    for (ix, (name, access)) in [
+    let levels = [
         ("None", DbAgentAccess::None),
         ("Read-only", DbAgentAccess::Ro),
         ("Read-write", DbAgentAccess::Rw),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        // Read-write is not offered on a read-only connection.
-        let enabled = access != DbAgentAccess::Rw || form.can_write();
-        levels = levels.child(
-            choice_pill(
-                ("db-form-agent-access", ix),
-                name,
-                form.agent.access == access,
-                cx.listener(move |this, _, _, cx| {
-                    this.edit_db_form(cx, |form| form.set_agent_access(access))
-                }),
-            )
-            .when(!enabled, |this| this.opacity(0.4).cursor_default()),
-        );
-    }
+    ];
+    // Read-write is not offered on a read-only connection: the pick is refused and the tip says why.
+    let rw_tip = (!form.can_write()).then_some("Not available on a read-only connection.");
+    let options: Vec<(&str, Option<&str>)> = levels
+        .iter()
+        .map(|(label, access)| (*label, rw_tip.filter(|_| *access == DbAgentAccess::Rw)))
+        .collect();
+    let selected = levels
+        .iter()
+        .position(|(_, access)| *access == form.agent.access)
+        .unwrap_or(0);
+    let view = cx.entity();
     let mut access_col = div()
         .flex()
         .flex_col()
         .flex_none()
         .gap_1()
         .w(px(CONTROL_WIDTH))
-        .child(levels);
+        .child(choice_group(
+            "db-form-agent-access",
+            &options,
+            selected,
+            true,
+            move |ix, _, cx| {
+                let Some((_, access)) = levels.get(ix).copied() else {
+                    return;
+                };
+                view.update(cx, |this, cx| {
+                    this.edit_db_form(cx, |form| form.set_agent_access(access))
+                });
+            },
+        ));
     if form.read_only_is_best_effort() {
-        access_col = access_col.child(div().text_size(label).text_color(theme::warning()).child(
-            "Read-only is best-effort on SQL Server: use a login that has read-only rights.",
+        access_col = access_col.child(status_line(
+            Status::Warning,
+            "Read-only is best-effort on SQL Server. Use a login that has read-only rights.",
         ));
     }
 
-    let can_default = form.can_default();
-    let default_box = check_box(
+    let default_row = check_label(
         "db-form-agent-default",
+        "Default for agents",
         form.agent.default,
+        form.can_default(),
         cx.listener(|this, _, _, cx| {
             this.edit_db_form(cx, |form| {
                 if form.can_default() {
@@ -502,55 +533,38 @@ fn agents_section(
             })
         }),
     );
-    let default_row = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(match can_default {
-            true => default_box,
-            false => default_box.opacity(0.4).cursor_default(),
-        })
-        .child(
-            div()
-                .text_size(label)
-                .text_color(match can_default {
-                    true => theme::text(),
-                    false => theme::text_faint(),
-                })
-                .child("Default for agents"),
-        );
 
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(hint_row(
-            "db-form-agent-access-hint",
-            "Agents",
-            "What an agent may do with this connection through the SQL servers. Read-write needs a \
-             connection that is not read-only.",
-            access_col.into_any_element(),
-        ))
-        .child(hint_row(
-            "db-form-agent-default-hint",
-            "Default",
-            "The connection an agent gets when it names none. One per project; setting it here \
-             clears it elsewhere. Needs some access.",
-            div()
-                .flex_none()
-                .w(px(CONTROL_WIDTH))
-                .child(default_row)
-                .into_any_element(),
-        ))
-        .child(field_row(
-            "db-form-agent-description",
-            "Description",
-            "What the connection is for, as the agent reads it.",
-            &inputs.description,
-            window,
-            cx,
-        ))
-        .into_any_element()
+    form_group(
+        "Agents",
+        vec![
+            hint_row(
+                "db-form-agent-access-hint",
+                "Access",
+                "What an agent may do with this connection through the SQL servers. Read-write \
+                 needs a connection that is not read-only.",
+                access_col.into_any_element(),
+            ),
+            hint_row(
+                "db-form-agent-default-hint",
+                "Default",
+                "The connection an agent gets when it names none. One per project. Setting it \
+                 here clears it elsewhere. Needs some access.",
+                div()
+                    .flex_none()
+                    .w(px(CONTROL_WIDTH))
+                    .child(default_row)
+                    .into_any_element(),
+            ),
+            field_row(
+                "db-form-agent-description",
+                "Description",
+                "What the connection is for, as the agent reads it.",
+                &inputs.description,
+                window,
+                cx,
+            ),
+        ],
+    )
 }
 
 /// The write-only password: a field that is empty unless typed in, what the host holds, and the
@@ -559,24 +573,25 @@ fn password_row(
     form: &DbConnForm,
     input: Entity<InputState>,
     keystore: Option<&DbKeystore>,
-    window: &mut Window,
+    window: &Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let sealable = !matches!(keystore, Some(DbKeystore::Unavailable(_)));
     let saved = form.saved != kubiq_proto::db::PasswordState::None;
-    let label = theme::font(Family::Chrome, Role::Label);
     let mut column = div()
         .flex()
         .flex_col()
         .flex_none()
         .gap_1()
         .w(px(CONTROL_WIDTH))
-        .child(
-            framed_active(theme::border(), input_on(&input, window, cx))
-                .h(px(26.))
-                .items_center()
-                .child(Input::new(&input).appearance(false).mask_toggle()),
-        )
+        .child(text_field_with(
+            "db-conn-password",
+            &input,
+            Width::Fill,
+            window,
+            cx,
+            |input| input.mask_toggle(),
+        ))
         .child(
             div()
                 .flex()
@@ -593,16 +608,16 @@ fn password_row(
                         })
                         .child(form.saved_word()),
                 )
-                .when(saved && !form.forget_password, |this| {
-                    this.child(ghost_button(
+                .children((saved && !form.forget_password).then(|| {
+                    ghost_button(
                         "db-form-forget",
                         None,
                         "Forget password",
                         cx.listener(|this, _, _, cx| {
                             this.edit_db_form(cx, |form| form.forget_password = true)
                         }),
-                    ))
-                }),
+                    )
+                })),
         );
     column = match sealable {
         true => column.child(
@@ -619,17 +634,15 @@ fn password_row(
                 ))
                 .child(
                     div()
-                        .text_size(label)
+                        .text_size(theme::font(Family::Chrome, Role::Label))
                         .text_color(theme::text())
                         .child("Remember on this machine"),
                 ),
         ),
-        false => column.child(
-            div()
-                .text_size(label)
-                .text_color(theme::warning())
-                .child("Not kept: this install has no keychain, so it lasts until Kubiq closes."),
-        ),
+        false => column.child(status_line(
+            Status::Warning,
+            "Not kept: this install has no keychain, so it lasts until Kubiq closes.",
+        )),
     };
     hint_row(
         "db-form-password-hint",
@@ -657,12 +670,13 @@ fn field_row(
             true => label,
             false => hint,
         },
-        framed_active(theme::border(), input_on(input, window, cx))
-            .h(px(26.))
-            .flex_none()
-            .w(px(CONTROL_WIDTH))
-            .items_center()
-            .child(Input::new(input).appearance(false))
-            .into_any_element(),
+        text_field(
+            format!("{id}-field"),
+            input,
+            Width::Fixed(px(CONTROL_WIDTH)),
+            window,
+            cx,
+        )
+        .into_any_element(),
     )
 }

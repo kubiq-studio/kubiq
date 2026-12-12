@@ -811,7 +811,7 @@ belongs to [`../inbox/task-sources-proposal.md`](../inbox/task-sources-proposal.
   Kubiq's own annotations and stay editable; so do shape, level, complexity, colour, session,
   parent, references, prerequisites and attachments, which the remote has never heard of. A locked
   field is **inert rather than refused**: no click, no hover, no text cursor, and the reason in its
-  tooltip, on `direction_row`'s own `greyed` idiom — with the whole sentence said once over the
+  tooltip, as a muted note — with the whole sentence said once over the
   panel rather than beside each field. **The card cannot be dragged**, because a column is the
   remote's lane and a drag is a status write; it still takes a drop, since filing another card in
   front of it is not a write to it, and a `pull only` chip beside the link chip says why it will

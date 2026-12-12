@@ -202,29 +202,23 @@ fn header(
             theme::text(),
             theme::font(Family::Chrome, Role::Label),
         ))
-        .child(
-            icon_button(
-                eid("mission-expand", task_id),
-                IconName::Maximize,
-                false,
-                cx.listener(move |this, _, _, cx| this.open_mission_full(task_id, cx)),
-            )
-            .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("Open the full view").build(window, cx)
+        .child(icon_button(
+            eid("mission-expand", task_id),
+            IconName::Maximize,
+            "Open the full view",
+            false,
+            cx.listener(move |this, _, _, cx| this.open_mission_full(task_id, cx)),
+        ))
+        .child(icon_button(
+            eid("mission-more", task_id),
+            IconName::Ellipsis,
+            "More",
+            menu_open,
+            cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                let at = event.position();
+                this.open_mission_menu(task_id, (at.x.into(), at.y.into()), cx);
             }),
-        )
-        .child(
-            icon_button(
-                eid("mission-more", task_id),
-                IconName::Ellipsis,
-                menu_open,
-                cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                    let at = event.position();
-                    this.open_mission_menu(task_id, (at.x.into(), at.y.into()), cx);
-                }),
-            )
-            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("More").build(window, cx)),
-        )
+        ))
 }
 
 /// The mission's hexagon.
@@ -1021,7 +1015,11 @@ fn needs_you_section(
         MissionSection::NeedsYou,
         "Needs you",
         mono(
-            (total > 0).then(|| total.to_string()).unwrap_or_default(),
+            if total > 0 {
+                total.to_string()
+            } else {
+                String::new()
+            },
             theme::text_faint(),
         ),
         open,
@@ -1053,7 +1051,11 @@ fn running(
         MissionSection::Running,
         "Running",
         mono(
-            (total > 0).then(|| total.to_string()).unwrap_or_default(),
+            if total > 0 {
+                total.to_string()
+            } else {
+                String::new()
+            },
             theme::text_faint(),
         ),
         open,
@@ -1134,7 +1136,11 @@ fn next(
         MissionSection::Next,
         "Next",
         mono(
-            (total > 0).then(|| total.to_string()).unwrap_or_default(),
+            if total > 0 {
+                total.to_string()
+            } else {
+                String::new()
+            },
             theme::text_faint(),
         ),
         open,
@@ -1163,20 +1169,15 @@ fn next(
                     theme::text(),
                     theme::font(Family::Chrome, Role::Meta),
                 ))
-                .child(
-                    icon_button(
-                        eid("mission-next-start", task),
-                        IconName::Play,
-                        false,
-                        cx.listener(move |this, _, _, cx| {
-                            this.mission_task_action(project_id, task, MissionTaskAction::Start, cx)
-                        }),
-                    )
-                    .tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new("Start this task now")
-                            .build(window, cx)
+                .child(icon_button(
+                    eid("mission-next-start", task),
+                    IconName::Play,
+                    "Start this task now",
+                    false,
+                    cx.listener(move |this, _, _, cx| {
+                        this.mission_task_action(project_id, task, MissionTaskAction::Start, cx)
                     }),
-                )
+                ))
                 .into_any_element()
         })
         .collect();

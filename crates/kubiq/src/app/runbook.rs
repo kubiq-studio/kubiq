@@ -14,7 +14,7 @@ use kubiq_runbook::model::Front;
 use super::AppState;
 use crate::state::editor::ViewerKind;
 use crate::state::runbook::{
-    ConnRow, Confirm, EnvRow, Key, SecretRow, SettingsForm, runbooks, secret_field,
+    Confirm, ConnRow, EnvRow, Key, SecretRow, SettingsForm, runbooks, secret_field,
     settings_problem,
 };
 
@@ -378,7 +378,11 @@ impl AppState {
             connections.push(name);
         }
         if let Some(problem) = settings_problem(&env_names, &secrets, &connections) {
-            if let Some(form) = runbooks(cx).tabs.get_mut(key).and_then(|t| t.settings.as_mut()) {
+            if let Some(form) = runbooks(cx)
+                .tabs
+                .get_mut(key)
+                .and_then(|t| t.settings.as_mut())
+            {
                 form.error = Some(problem);
             }
             cx.notify();
@@ -432,9 +436,7 @@ impl AppState {
         let mut zoom = None;
         let mut refiled = false;
         {
-            let Some(tab) = runbooks(cx).tabs.get_mut(&key) else {
-                return None;
-            };
+            let tab = runbooks(cx).tabs.get_mut(&key)?;
             match *event {
                 RunbookEvent::State { snapshot, bound } => {
                     // A tail whose attempt is no longer running is done; the excerpt replaces it.
@@ -578,7 +580,11 @@ fn take_bindings(key: &Key, cx: &mut Context<AppState>) {
             (n, filed.connections.get(&name).copied())
         })
         .collect();
-    if let Some(form) = runbooks(cx).tabs.get_mut(key).and_then(|t| t.settings.as_mut()) {
+    if let Some(form) = runbooks(cx)
+        .tabs
+        .get_mut(key)
+        .and_then(|t| t.settings.as_mut())
+    {
         for (n, profile) in picks {
             if let Some(row) = form.connections.get_mut(n) {
                 row.profile = profile;

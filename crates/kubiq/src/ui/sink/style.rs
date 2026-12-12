@@ -58,6 +58,8 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
         .child(files(app, cx))
         .child(colour(app, window, cx))
         .child(fields(app, window, cx))
+        .child(settings_primitives(app, window, cx))
+        .child(settings_kit(app, window, cx))
         .child(modals(cx))
         .child(notifications(cx))
         .into_any_element()
@@ -352,6 +354,7 @@ fn surfaces(cx: &mut Context<AppState>) -> AnyElement {
                 .child(icon_button(
                     "sink-header-icon",
                     IconName::Settings,
+                    "Settings",
                     false,
                     |_, _, _| {},
                 ))
@@ -424,12 +427,14 @@ fn controls(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
                 .child(icon_button(
                     "sink-icon",
                     IconName::Search,
+                    "Search",
                     false,
                     |_, _, _| {},
                 ))
                 .child(icon_button(
                     "sink-icon-on",
                     IconName::PanelBottom,
+                    "Panel on",
                     true,
                     |_, _, _| {},
                 ))
@@ -760,6 +765,30 @@ fn controls(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
                 .child(state_chip("running", theme::success(), 1.0))
                 .child(state_chip("waiting", theme::warning(), 1.0))
                 .child(state_chip("error", theme::danger(), 1.0))
+                .into_any_element(),
+        ),
+        labelled(
+            "type_tag · row_verb",
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(crate::ui::kit::type_tag("stdio"))
+                .child(crate::ui::kit::type_tag("Inherited"))
+                .child(crate::ui::kit::row_verb(
+                    "sink-row-verb",
+                    "Test",
+                    true,
+                    "",
+                    |_, _, _| {},
+                ))
+                .child(crate::ui::kit::row_verb(
+                    "sink-row-verb-off",
+                    "Clone",
+                    false,
+                    "Nothing to clone",
+                    |_, _, _| {},
+                ))
                 .into_any_element(),
         ),
     ]);
@@ -1098,6 +1127,199 @@ pub fn textarea_on(state: &Entity<TextareaState>, window: &Window, cx: &App) -> 
     state.read(cx).focus_handle(cx).is_focused(window)
 }
 
+// ── Settings primitives ─────────────────────────────────────────────
+
+/// `pill_row`, `choice_group`, `text_field`, the gated buttons and `toast`.
+fn settings_primitives(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    use crate::state::settings::Status;
+    use crate::ui::kit::{
+        Width, choice_group, ghost_button_if, pill_row, primary_button_if, text_field,
+        text_field_with,
+    };
+
+    #[allow(clippy::type_complexity)]
+    let groups: [(&str, Vec<(&str, Option<&str>)>); 3] = [
+        ("2 options", vec![("On", None), ("Off", None)]),
+        (
+            "3 options",
+            vec![
+                ("Ask", Some("Prompt each time")),
+                ("Allow", None),
+                ("Deny", None),
+            ],
+        ),
+        (
+            "5 options",
+            vec![
+                ("One", None),
+                ("Two", None),
+                ("Three", None),
+                ("Four", None),
+                ("Five", None),
+            ],
+        ),
+    ];
+    let mut rows: Vec<AnyElement> = groups
+        .iter()
+        .enumerate()
+        .map(|(g, (name, options))| {
+            labelled(
+                &format!("choice_group · {name}"),
+                choice_group(
+                    ElementId::Name(format!("sink-group-{g}").into()),
+                    options,
+                    app.sink.groups[g],
+                    true,
+                    indexed(&cx.entity(), move |this, index, _, cx| {
+                        this.set_sink_group(g, index, cx)
+                    }),
+                )
+                .into_any_element(),
+            )
+        })
+        .collect();
+    rows.push(labelled(
+        "choice_group · disabled, reason on hover",
+        choice_group(
+            "sink-group-off",
+            &[
+                ("Local", Some("Switch to a remote host first")),
+                ("Remote", None),
+            ],
+            0,
+            false,
+            |_, _, _| {},
+        )
+        .into_any_element(),
+    ));
+    rows.push(labelled(
+        "pill_row · 12 pills wrap in a 220px column",
+        div()
+            .w(px(220.))
+            .child(pill_row((0..12).map(|n| {
+                choice_pill(
+                    ElementId::Name(format!("sink-pill-{n}").into()),
+                    format!("Tag {n}"),
+                    n == 3,
+                    |_, _, _| {},
+                )
+                .into_any_element()
+            })))
+            .into_any_element(),
+    ));
+    rows.push(labelled(
+        "text_field · fill (max 420)",
+        text_field("sink-text-fill", &app.sink_input, Width::Fill, window, cx).into_any_element(),
+    ));
+    rows.push(labelled(
+        "text_field · fixed 64",
+        text_field(
+            "sink-text-fixed",
+            &app.sink_input,
+            Width::Fixed(px(64.)),
+            window,
+            cx,
+        )
+        .into_any_element(),
+    ));
+    rows.push(labelled(
+        "text_field_with · built with .mask_toggle()",
+        text_field_with(
+            "sink-text-with",
+            &app.sink_input,
+            Width::Fixed(px(160.)),
+            window,
+            cx,
+            |input| input.mask_toggle(),
+        )
+        .into_any_element(),
+    ));
+    let gated = app.sink.gated;
+    rows.push(labelled(
+        "ghost_button_if / primary_button_if / icon_button_if / toggle_pill_if · off carries a reason",
+        row(vec![
+            ghost_button_if(
+                "sink-gate-ghost",
+                None,
+                "Reset",
+                gated,
+                "Nothing to reset",
+                |_, _, _| {},
+            )
+            .into_any_element(),
+            primary_button_if(
+                "sink-gate-primary",
+                Some(IconName::Check),
+                "Save",
+                gated,
+                "Fill in the required fields first",
+                |_, _, _| {},
+            )
+            .into_any_element(),
+            crate::ui::kit::check_box_if(
+                "sink-gate-check",
+                true,
+                gated,
+                "Set by another setting",
+                |_, _, _| {},
+            )
+            .into_any_element(),
+            crate::ui::kit::icon_button_if(
+                "sink-gate-icon",
+                IconName::Delete,
+                "Delete",
+                gated,
+                |_, _, _| {},
+            )
+            .into_any_element(),
+            crate::ui::kit::toggle_pill_if(
+                "sink-gate-pill",
+                "Files",
+                theme::accent(),
+                true,
+                gated,
+                "One mode stays on.",
+                |_, _, _| {},
+            )
+            .into_any_element(),
+            ghost_button(
+                "sink-gate-flip",
+                None,
+                if gated { "Switch off" } else { "Switch on" },
+                cx.listener(|this, _, _, cx| this.toggle_sink_gated(cx)),
+            )
+            .into_any_element(),
+        ]),
+    ));
+    let kinds = [
+        ("Pending", Status::Pending),
+        ("Ok", Status::Ok),
+        ("Warning", Status::Warning),
+        ("Error", Status::Error),
+    ];
+    rows.push(labelled(
+        "toast · one of each kind, gone after 3 s",
+        row(kinds
+            .into_iter()
+            .map(|(label, kind)| {
+                ghost_button(
+                    ElementId::Name(format!("sink-toast-{label}").into()),
+                    None,
+                    label,
+                    cx.listener(move |this, _, _, cx| this.toast(kind, label, cx)),
+                )
+                .into_any_element()
+            })
+            .collect()),
+    ));
+    group(
+        "Settings primitives",
+        "Choice groups wrap and own their spacing. A disabled control keeps its place and says why \
+         on hover. A toast is a fire-and-forget result at the bottom of the window.",
+        rows,
+    )
+}
+
 // ── Modals ──────────────────────────────────────────────────────────
 
 /// The three shapes a modal comes in, each raised by its own trigger.
@@ -1288,4 +1510,540 @@ fn icons() -> AnyElement {
                 .text_color(theme::text_muted())
         }))
         .into_any_element()
+}
+
+// ── Settings kit ────────────────────────────────────────────────────
+
+/// A fixed-size box a settings specimen is drawn in, so a page-sized primitive shows its edges.
+fn settings_box(width: f32, height: Option<f32>, child: AnyElement) -> AnyElement {
+    let mut frame = div().w(px(width));
+    if let Some(height) = height {
+        frame = frame.h(px(height));
+    }
+    frame
+        .flex()
+        .flex_col()
+        .bg(theme::surface_raised())
+        .border_1()
+        .border_color(theme::border())
+        .child(child)
+        .into_any_element()
+}
+
+/// `section_bar`, the nav search slot, `nav_item`'s reason, `record_list`, `list_row_with`,
+/// `status_line`, `banner`, `setting_row_status`, a clamped `detail_page` and `requires_record`.
+fn settings_kit(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    use crate::state::settings::Status;
+    use crate::ui::kit::{
+        ListHeader, NavGroup, banner, detail_footer, detail_page, form_group, list_row_with,
+        nav_item, record_list, requires_record, section_bar, setting_row_status, settings_search,
+        settings_split, status_line,
+    };
+    // The specimen's detail page registers a Back for the window it is drawn in: name this one,
+    // and the call at the end takes the Back away again.
+    crate::ui::kit::clear_detail_back(window);
+
+    let query = app.sink_search.read(cx).value().to_lowercase();
+    let add = |id: &str| {
+        primary_button(
+            ElementId::Name(id.to_string().into()),
+            Some(IconName::Plus),
+            "Add",
+            |_, _, _| {},
+        )
+        .into_any_element()
+    };
+    let verbs = |id: &str| -> Vec<AnyElement> {
+        [
+            RowAction::Refresh,
+            RowAction::Copy,
+            RowAction::Edit,
+            RowAction::Delete,
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(at, verb)| {
+            row_action(
+                ElementId::Name(format!("{id}-{at}").into()),
+                verb,
+                |_, _, _| {},
+            )
+            .into_any_element()
+        })
+        .collect()
+    };
+    let record = |id: String, name: String| {
+        list_row_with(
+            ElementId::Name(id.clone().into()),
+            &name,
+            "~/dev/agent-manager",
+            vec![],
+            verbs(&id),
+            None,
+        )
+    };
+
+    // section_bar
+    let tabs = tab_strip(
+        "sink-kit-bar-tabs",
+        vec![Tab::new("Hosts"), Tab::new("Drones"), Tab::new("Tunnels")],
+        0,
+        |_, _, _| {},
+        None,
+        None,
+    )
+    .into_any_element();
+    let bars = vec![
+        labelled(
+            "section_bar · every slot",
+            settings_box(
+                620.,
+                None,
+                section_bar(
+                    "sink-kit-bar-all",
+                    "Remote",
+                    Some(12),
+                    Some(tabs),
+                    Some(settings_search(&app.sink_search, window, cx)),
+                    Some(add("sink-kit-bar-all-add")),
+                ),
+            ),
+        ),
+        labelled(
+            "section_bar · title only",
+            settings_box(
+                620.,
+                None,
+                section_bar("sink-kit-bar-title", "Appearance", None, None, None, None),
+            ),
+        ),
+        labelled(
+            "section_bar · narrow",
+            settings_box(
+                300.,
+                None,
+                section_bar(
+                    "sink-kit-bar-narrow",
+                    "Tools",
+                    Some(3),
+                    None,
+                    Some(settings_search(&app.sink_search, window, cx)),
+                    Some(add("sink-kit-bar-narrow-add")),
+                ),
+            ),
+        ),
+    ];
+
+    // settings_split with a pinned search, group labels and the last row selected; nav_item with a
+    // reason.
+    let selected = app.sink.kit.nav;
+    let nav_rows = |range: std::ops::Range<usize>, cx: &mut Context<AppState>| -> Vec<AnyElement> {
+        range
+            .map(|ix| {
+                nav_item(
+                    ElementId::Name(format!("sink-kit-nav-{ix}").into()),
+                    IconName::Settings,
+                    &format!("Section {}", ix + 1),
+                    ix == selected,
+                    ix != 3,
+                    cx.listener(move |this, _, _, cx| this.set_sink_kit_nav(ix, cx)),
+                )
+                .disabled_reason("Turn on Experimental first.")
+                .into_any_element()
+            })
+            .collect()
+    };
+    let first = NavGroup::new(nav_rows(0..12, cx))
+        .label("Workbench")
+        .selected((selected < 12).then_some(selected));
+    let second = NavGroup::new(nav_rows(12..25, cx))
+        .label("System")
+        .selected(selected.checked_sub(12));
+    let split = labelled(
+        "settings_split · 25 rows, last selected, search pinned · row 4 disabled with a reason",
+        settings_box(
+            560.,
+            Some(300.),
+            settings_split(
+                "sink-kit-split",
+                Some(settings_search(&app.sink_search, window, cx)),
+                vec![first, second],
+                status_line(
+                    Status::Pending,
+                    &format!("Section {} is open.", selected + 1),
+                ),
+                window,
+            ),
+        ),
+    );
+
+    // record_list
+    let three: Vec<AnyElement> = (0..3)
+        .map(|ix| record(format!("sink-kit-three-{ix}"), format!("record-{ix}")))
+        .collect();
+    let forty: Vec<AnyElement> = (0..40)
+        .map(|ix| format!("record-{ix:02}"))
+        .filter(|name| query.is_empty() || name.contains(&query))
+        .map(|name| record(format!("sink-kit-forty-{name}"), name))
+        .collect();
+    let empty = || {
+        div()
+            .text_size(theme::font(theme::Family::Chrome, theme::Role::Body))
+            .text_color(theme::text_faint())
+            .child("No records yet.")
+            .into_any_element()
+    };
+    let lists = vec![
+        labelled(
+            "record_list · 3 rows (no filter)",
+            settings_box(
+                520.,
+                None,
+                record_list(
+                    "sink-kit-three",
+                    ListHeader {
+                        title: "Tools".into(),
+                        count: 3,
+                        filter: Some(settings_search(&app.sink_search, window, cx)),
+                        add: Some(add("sink-kit-three-add")),
+                    },
+                    three,
+                    empty(),
+                ),
+            ),
+        ),
+        labelled(
+            "record_list · 40 rows + filter, own scroller",
+            settings_box(
+                520.,
+                Some(320.),
+                record_list(
+                    "sink-kit-forty",
+                    ListHeader {
+                        title: "Policies".into(),
+                        count: 40,
+                        filter: Some(settings_search(&app.sink_search, window, cx)),
+                        add: Some(add("sink-kit-forty-add")),
+                    },
+                    forty,
+                    empty(),
+                ),
+            ),
+        ),
+        labelled(
+            "record_list · empty",
+            settings_box(
+                520.,
+                None,
+                record_list(
+                    "sink-kit-empty",
+                    ListHeader {
+                        title: "Databases".into(),
+                        count: 0,
+                        filter: None,
+                        add: Some(add("sink-kit-empty-add")),
+                    },
+                    vec![],
+                    empty(),
+                ),
+            ),
+        ),
+    ];
+
+    // list_row_with: a long id, a chip and four verbs in a narrow row, and a status under it.
+    let long_row = labelled(
+        "list_row_with · long id + chip + 4 verbs + status line",
+        settings_box(
+            380.,
+            None,
+            list_row_with(
+                "sink-kit-long-row",
+                "mcp-server-with-an-unreasonably-long-identifier-0123456789",
+                "npx -y @scope/an-mcp-server --config ~/.config/somewhere/very/deep/server.json",
+                vec![
+                    state_chip("signed in", theme::success(), 1.).into_any_element(),
+                    state_chip("inherited", theme::text_muted(), 1.).into_any_element(),
+                ],
+                verbs("sink-kit-long-row"),
+                Some(status_line(
+                    Status::Error,
+                    "Sign-in failed: the authorization server refused the redirect URI.",
+                )),
+            ),
+        ),
+    );
+
+    // status_line: four kinds, and an error that wraps to three lines.
+    let lines = labelled(
+        "status_line · Pending · Ok · Warning · Error · a 3-line error",
+        settings_box(
+            300.,
+            None,
+            div()
+                .p_2()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(status_line(Status::Pending, "Checking the connection…"))
+                .child(status_line(Status::Ok, "Saved"))
+                .child(status_line(Status::Warning, "No key is stored."))
+                .child(status_line(
+                    Status::Error,
+                    "Test failed: connection refused.",
+                ))
+                .child(status_line(
+                    Status::Error,
+                    "Clone failed: the repository at github.com/example/a-long-repository-name \
+                     needs credentials, and the keychain has none for this host.",
+                ))
+                .into_any_element(),
+        ),
+    );
+
+    // banner: warning and error, with and without Dismiss.
+    let dismiss = |ix: usize, cx: &mut Context<AppState>| -> crate::ui::kit::OnClick {
+        Box::new(cx.listener(move |this, _, _, cx| this.dismiss_sink_kit_banner(ix, cx)))
+    };
+    let mut banners = vec![
+        banner(
+            "sink-kit-banner-w",
+            Status::Warning,
+            "Updates are off: this build was installed by a package manager.",
+            None,
+        ),
+        banner(
+            "sink-kit-banner-e",
+            Status::Error,
+            "Sign-out failed: the keychain is locked.",
+            None,
+        ),
+    ];
+    if app.sink.kit.banners[0] {
+        banners.push(banner(
+            "sink-kit-banner-wd",
+            Status::Warning,
+            "The registry is unreachable. The list shows the last copy.",
+            Some(dismiss(0, cx)),
+        ));
+    }
+    if app.sink.kit.banners[1] {
+        banners.push(banner(
+            "sink-kit-banner-ed",
+            Status::Error,
+            "Rename failed: a project with that name exists.",
+            Some(dismiss(1, cx)),
+        ));
+    }
+    let banners = labelled(
+        "banner · warning, error · without and with Dismiss",
+        settings_box(
+            520.,
+            None,
+            div()
+                .p_2()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .children(banners)
+                .into_any_element(),
+        ),
+    );
+
+    // setting_row_status: one Saved, one Error.
+    let committed = labelled(
+        "setting_row_status · Saved · Error",
+        settings_box(
+            520.,
+            None,
+            div()
+                .px_3()
+                .flex()
+                .flex_col()
+                .child(setting_row_status(
+                    "Mission term",
+                    "What a mission is called on the board.",
+                    mono("Mission", theme::text()).into_any_element(),
+                    Some((Status::Ok, "Saved")),
+                ))
+                .child(setting_row_status(
+                    "Feedback URL",
+                    "Where a report is sent.",
+                    mono("htp:/example", theme::text()).into_any_element(),
+                    Some((Status::Error, "URL not saved: it has no scheme.")),
+                ))
+                .into_any_element(),
+        ),
+    );
+
+    // secret_row: the read state (set, with a source badge), the edit state, the Clear question.
+    let secret_verbs = |clear: bool| crate::ui::kit::SecretVerbs {
+        on_edit: Box::new(|_, _, _| {}),
+        on_save: Box::new(|_, _, _| {}),
+        on_cancel: Box::new(|_, _, _| {}),
+        clear: clear.then(|| crate::ui::kit::SecretClear {
+            on_ask: Box::new(|_, _, _| {}),
+            on_yes: Box::new(|_, _, _| {}),
+            on_no: Box::new(|_, _, _| {}),
+        }),
+    };
+    let secrets = labelled(
+        "secret_row · Set · Edit (empty) · Clear question · Not set",
+        settings_box(
+            520.,
+            None,
+            div()
+                .px_3()
+                .flex()
+                .flex_col()
+                .child(crate::ui::kit::secret_row(
+                    "sink-secret-set",
+                    "Key override",
+                    "The intake key for reports.",
+                    crate::ui::kit::SecretState::Read {
+                        set: true,
+                        source: Some(badge("override", theme::accent()).into_any_element()),
+                    },
+                    Some((Status::Ok, "Saved.")),
+                    secret_verbs(true),
+                ))
+                .child(crate::ui::kit::secret_row(
+                    "sink-secret-edit",
+                    "Key override",
+                    "The intake key for reports.",
+                    crate::ui::kit::SecretState::Edit {
+                        field: crate::ui::kit::field(theme::border(), false)
+                            .h(px(30.))
+                            .w(px(180.))
+                            .px_2()
+                            .child(mono(
+                                "\u{2022}\u{2022}\u{2022}\u{2022}",
+                                theme::text_muted(),
+                            ))
+                            .into_any_element(),
+                        ready: false,
+                    },
+                    None,
+                    secret_verbs(true),
+                ))
+                .child(crate::ui::kit::secret_row(
+                    "sink-secret-clear",
+                    "Key override",
+                    "The intake key for reports.",
+                    crate::ui::kit::SecretState::Clearing,
+                    None,
+                    secret_verbs(true),
+                ))
+                .child(crate::ui::kit::secret_row(
+                    "sink-secret-none",
+                    "Key override",
+                    "The intake key for reports.",
+                    crate::ui::kit::SecretState::Read {
+                        set: false,
+                        source: None,
+                    },
+                    None,
+                    secret_verbs(false),
+                ))
+                .into_any_element(),
+        ),
+    );
+
+    // detail_page, clamped to the body of a 640-high dialog, and requires_record.
+    let height = theme::dialog_detail_height(640., 0.);
+    theme::set_detail_height(Some(height));
+    let page = detail_page(
+        "sink-kit-detail",
+        &["Tools", "build-and-test"],
+        |_, _, _| {},
+        None,
+        (0..12)
+            .map(|ix| {
+                form_group(
+                    &format!("Group {}", ix + 1),
+                    vec![mono("A field in the group.", theme::text_muted()).into_any_element()],
+                )
+            })
+            .collect(),
+        detail_footer(
+            "sink-kit-detail",
+            true,
+            "",
+            None,
+            |_, _, _| {},
+            |_, _, _| {},
+        ),
+    );
+    // form_page: a draft form with its pinned footer, and the leave guard's question in it.
+    let draft = |id: &str, footer: AnyElement| {
+        crate::ui::kit::form_page(
+            id,
+            None,
+            vec![
+                mono(
+                    "The name, the colour and the initials.",
+                    theme::text_muted(),
+                )
+                .into_any_element(),
+            ],
+            footer,
+        )
+    };
+    let draft_page = draft(
+        "sink-kit-draft",
+        crate::ui::kit::draft_footer(
+            "sink-kit-draft",
+            "Create project",
+            false,
+            "Give the project a name first.",
+            |_, _, _| {},
+            |_, _, _| {},
+        ),
+    );
+    let discard_page = draft(
+        "sink-kit-discard",
+        crate::ui::kit::discard_confirm("sink-kit-discard", |_, _, _| {}, |_, _, _| {}),
+    );
+    // The specimen is no drill-in of a dialog: it leaves neither its height nor its Back behind.
+    theme::set_detail_height(None);
+    crate::ui::kit::clear_detail_back(window);
+    let forms = labelled(
+        "form_page + draft_footer · discard_confirm",
+        div()
+            .flex()
+            .gap_3()
+            .child(settings_box(320., Some(height), draft_page))
+            .child(settings_box(320., Some(height), discard_page))
+            .into_any_element(),
+    );
+    let detail = labelled(
+        "detail_page · in a 640-high dialog, footer pinned",
+        settings_box(520., Some(height), page),
+    );
+    let gate = labelled(
+        "requires_record",
+        settings_box(
+            320.,
+            None,
+            div()
+                .px_3()
+                .child(requires_record(|_, _, _| {}))
+                .into_any_element(),
+        ),
+    );
+
+    let mut children = bars;
+    children.push(row(vec![split, long_row, lines]));
+    children.extend(lists);
+    children.push(row(vec![banners, committed]));
+    children.push(row(vec![secrets]));
+    children.push(row(vec![detail, gate]));
+    children.push(forms);
+    group(
+        "Settings kit",
+        "The furniture every settings section is built from: a pinned section bar, a nav with a \
+         pinned search, a record list, one-line rows with a status line under them, scoped \
+         banners, a row's commit status, a drill-in page clamped to the dialog, and the pointer \
+         a project section draws before the project exists.",
+        children,
+    )
 }

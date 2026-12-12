@@ -16,6 +16,8 @@
 //! Every layer below it is protected from it without being touched, which is the whole point of
 //! one order rather than a guard per pair.
 
+use crate::state::settings::Status;
+
 /// One rung of the window's overlay stack, bottom first.
 ///
 /// The order is `ui::shell`'s paint order — the `.children(...)` list at the window root, read
@@ -26,67 +28,22 @@
 pub enum Layer {
     /// The project settings page.
     ProjectSettings,
-    /// The knowledge base's "Add source" question, over that page.
-    KbSource,
-    /// The database explorer's connection form, over the project settings page that raised it
-    /// (or over the explorer, when its + did).
-    DbForm,
     /// The password a database connection asked for.
     DbPassword,
     /// The password a protected wiki asks for (`D206`), over the explorer or the settings page.
     KbPassword,
     /// The application settings page.
     Settings,
-    /// The harness login modal, over the settings page.
-    Login,
     /// The New agent modal.
     NewAgent,
     /// Its "Save agent" name prompt, painted over it.
     NewAgentNaming,
     /// The new-mission dialog, raised from the tasks board's toolbar.
     NewMission,
-    /// The agent-definition form, beside the login modal.
-    AgentDefinitionForm,
-    /// The extra-folders dialog, painted over the New agent modal or the definition form.
+    /// The extra-folders dialog, painted over the New agent modal or the definition editor.
     NewAgentFolders,
-    /// The skills page's repository browser, over the settings page or a project's.
-    SkillBrowse,
-    /// Its "Add source" question, over the browser or the page.
-    SkillSource,
-    /// The MCP servers page's add-or-edit form.
-    McpForm,
-    /// The MCP registry search, over the form or the page that raised it.
-    McpRegistry,
-    /// The policy editor, over the settings page.
-    PolicyEditor,
-    /// Its "clone as" name prompt, over the editor or the page.
-    PolicyClone,
-    /// The policy import question.
-    PolicyImport,
-    /// The policy removal question.
-    PolicyDelete,
-    /// The accounts section's rename, delete or sign-out question.
-    AccountDialog,
-    /// The connect flow.
-    Connect,
-    /// The application-registration form.
-    AppForm,
-    /// The connectors section's rename, disconnect or forget question.
-    Connector,
-    /// The certificate question, which interrupts a running connect flow.
-    Cert,
-    /// The API-provider form.
-    AiForm,
-    /// The provider test.
-    AiTest,
-    /// The provider removal question.
-    AiRemove,
     /// The SSH-profile form.
     SshForm,
-    /// The SSH-profile removal question.
-    SshRemove,
-    /// The Stop-drone question.
-    DroneStop,
     /// The clone modal.
     Clone,
     /// The New workspace and Remove workspace dialogs (D249). One rung: only one of
@@ -144,11 +101,8 @@ pub enum Layer {
     /// A browser page's HTTP sign-in question, raised by the page itself — over the width
     /// question, which only the `⋯` menu raises.
     BrowserAuth,
-    /// The theme editor. Above the settings page because the Appearance section raises it, and
-    /// drawn at the window root for the same reason the size prompt is.
-    ThemeEditor,
-    /// The theme's name prompt — **New theme…**, and the editor's Rename. Above the editor,
-    /// because the editor is one of the two places that raises it.
+    /// The theme's **New theme…** name prompt. Above the settings page, because the Appearance
+    /// section raises it. The theme editor is a drill-in page of that dialog, not a layer.
     ThemeNaming,
     /// The terminal tab's Close confirm.
     ClosePane,
@@ -193,4 +147,56 @@ pub enum Layer {
     /// furniture. The consequences fall out of the order for free: Escape peels it before any
     /// modal under it, and no layer below can dismiss itself on a click that happened up here.
     HelpTarget,
+}
+
+/// One fire-and-forget result: "Copied", "Cleared history". It takes no click and no key, so it
+/// is not a [`Layer`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Toast {
+    pub id: u64,
+    pub kind: Status,
+    pub text: String,
+}
+
+/// How long a toast stays up, in milliseconds.
+pub const TOAST_MS: u64 = 3000;
+
+/// The window's toast queue. Oldest first; the newest few are drawn.
+#[derive(Default)]
+pub struct Toasts {
+    next: u64,
+    pub queue: Vec<Toast>,
+}
+
+impl Toasts {
+    /// Queue a toast and answer its id, which [`Toasts::dismiss`] takes when its time is up.
+    pub fn push(&mut self, kind: Status, text: impl Into<String>) -> u64 {
+        self.next += 1;
+        self.queue.push(Toast {
+            id: self.next,
+            kind,
+            text: text.into(),
+        });
+        self.next
+    }
+
+    pub fn dismiss(&mut self, id: u64) {
+        self.queue.retain(|toast| toast.id != id);
+    }
+}
+
+#[cfg(test)]
+mod toast_tests {
+    use super::*;
+
+    #[test]
+    fn push_queues_and_dismiss_removes_one() {
+        let mut toasts = Toasts::default();
+        let a = toasts.push(Status::Ok, "Copied");
+        let b = toasts.push(Status::Error, "Failed");
+        assert_ne!(a, b);
+        toasts.dismiss(a);
+        assert_eq!(toasts.queue.len(), 1);
+        assert_eq!(toasts.queue[0].id, b);
+    }
 }

@@ -272,21 +272,17 @@ fn toolbar(app: &AppState, cx: &mut Context<AppState>) -> impl IntoElement {
         .child(icon_button(
             "teams-fit",
             IconName::Maximize,
+            "Fit to window",
             false,
             cx.listener(|this, _, _, cx| this.reset_teams_zoom(cx)),
         ))
-        .child(
-            icon_button(
-                "teams-rearrange",
-                IconName::RotateCw,
-                false,
-                cx.listener(|this, _, _, cx| this.tidy_teams(cx)),
-            )
-            .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("Rearrange \u{2014} lay the graph out again")
-                    .build(window, cx)
-            }),
-        )
+        .child(icon_button(
+            "teams-rearrange",
+            IconName::RotateCw,
+            "Rearrange \u{2014} lay the graph out again",
+            false,
+            cx.listener(|this, _, _, cx| this.tidy_teams(cx)),
+        ))
         .child(div().w(px(12.)).flex_none())
         .child(
             // The right dock's own `+`: the chat panel a card's selection opens
@@ -299,15 +295,10 @@ fn toolbar(app: &AppState, cx: &mut Context<AppState>) -> impl IntoElement {
             icon_button(
                 "teams-new-agent-panel",
                 IconName::Plus,
+                "Open the agent panel \u{2014} new agent or attach existing",
                 false,
                 cx.listener(|this, _, _, cx| this.open_teams_new_agent_panel(cx)),
-            )
-            .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new(
-                    "Open the agent panel \u{2014} new agent or attach existing",
-                )
-                .build(window, cx)
-            }),
+            ),
         )
         .into_any_element()
 }
@@ -330,34 +321,26 @@ fn create_split(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         .flex()
         .flex_none()
         .items_center()
-        .child(
-            icon_button(
-                "teams-create",
-                IconName::Plus,
-                false,
-                cx.listener(|this, event: &ClickEvent, window, cx| {
-                    let at = (f32::from(event.position().x), f32::from(event.position().y));
-                    this.open_teams_add_agent(at, window, cx);
-                }),
-            )
-            .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("New agent").build(window, cx)
+        .child(icon_button(
+            "teams-create",
+            IconName::Plus,
+            "New agent",
+            false,
+            cx.listener(|this, event: &ClickEvent, window, cx| {
+                let at = (f32::from(event.position().x), f32::from(event.position().y));
+                this.open_teams_add_agent(at, window, cx);
             }),
-        )
-        .child(
-            icon_button(
-                "teams-create-menu",
-                IconName::ChevronDown,
-                app.workbench.open_menu == Some(MenuId::TeamsCreate),
-                cx.listener(|this, event: &ClickEvent, _, cx| {
-                    let at = (f32::from(event.position().x), f32::from(event.position().y));
-                    this.open_teams_create_menu(at, cx);
-                }),
-            )
-            .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("New agent or mission").build(window, cx)
+        ))
+        .child(icon_button(
+            "teams-create-menu",
+            IconName::ChevronDown,
+            "New agent or mission",
+            app.workbench.open_menu == Some(MenuId::TeamsCreate),
+            cx.listener(|this, event: &ClickEvent, _, cx| {
+                let at = (f32::from(event.position().x), f32::from(event.position().y));
+                this.open_teams_create_menu(at, cx);
             }),
-        )
+        ))
         .into_any_element()
 }
 

@@ -334,7 +334,7 @@ fn button(
     let entity = cx.entity();
     let f = Rc::new(f);
     let icon: Icon = icon.into();
-    kit::icon_button_tip(id, icon, tip, enabled, move |_, window, cx| {
+    kit::icon_button_if(id, icon, tip, enabled, move |_, window, cx| {
         // A button on a clickable header (a run's) acts alone.
         cx.stop_propagation();
         let f = f.clone();

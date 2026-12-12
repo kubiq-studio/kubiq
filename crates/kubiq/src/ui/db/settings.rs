@@ -1,37 +1,41 @@
 //! The Databases section of the project settings dialog.
 //!
-//! One row per connection — name, engine, where it points, a read-only marker, what the host holds
-//! for its password — with Test, Edit and Remove (icon-only `row_action`s with tooltips), a
-//! warning row when this install cannot keep a password, and *Add connection*, which raises
-//! [`conn_form`] (a modal painted at the window root, like the knowledge base's source form).
-//! **Remove is asked in the row**: the row turns into the question, so no second modal is stacked
-//! over the page.
+//! A `record_list` of connections under a `section_bar` with the one primary, *Add connection*. A
+//! row has the name, where it points (elided), a "read-only" chip, what the host holds for its
+//! password, and Test and Edit. The answer to Test is a `status_line` under the row. A warning
+//! banner says when this install cannot keep a password.
 //!
-//! The section hangs off a record, as the knowledge base's does: the sink's fixture page and the
-//! create form draw nothing here.
+//! *Add connection* and Edit drill into [`conn_form`], a page drawn in place of the list. Delete is
+//! in that page's footer.
+//!
+//! The section hangs off a record, as the knowledge base's does: until the project exists it draws
+//! `requires_record`.
 
-use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, Rgba, SharedString, Styled, Window, div, px,
-};
+use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, Window, div};
 use gpui_component::IconName;
 
 use kubiq_proto::db::{DbConnection, DbKeystore, DbKind, PasswordState};
+use kubiq_proto::ids::DbProbeId;
 
 use crate::app::AppState;
 use crate::state::db::DbState;
-use crate::state::workbench::ProjectSettingsMode;
-use crate::theme::{self, Family, Role};
-use crate::ui::kit::{RowAction, elided, ghost_button, heading, mono, primary_button, row_action};
+use crate::state::workbench::{ProjectLeave, ProjectSettingsMode};
+use crate::theme;
+use crate::ui::kit::{
+    ListHeader, RowAction, Status, banner, list_row_with, loading, primary_button, record_list,
+    requires_record, row_action, row_verb, section_bar, section_page, state_chip, status_line,
+    type_tag,
+};
 use crate::ui::sink::project::Form;
 
 #[path = "conn_form.rs"]
 pub mod conn_form;
 
-/// The section's body, a plain column — the container owns the scroll.
+/// The section's body.
 pub fn render(
     app: &AppState,
     form: Form,
-    _window: &Window,
+    window: &Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let live_record = form == Form::Live
@@ -43,57 +47,79 @@ pub fn render(
             Some(ProjectSettingsMode::Edit { .. })
         );
     if !live_record {
-        return div().into_any_element();
-    }
-
-    let mut column = div().flex().flex_col().gap_1p5().child(heading(
-        "Databases",
-        "The connections this project's databases are reached by \u{2014} PostgreSQL, MySQL and \
-         MariaDB, SQLite and SQL Server. They are shared with the project when it keeps its data \
-         in the project folder; passwords never are, and stay on this machine.",
-    ));
-
-    let Some(db) = app.db(cx) else {
-        return column.into_any_element();
-    };
-
-    if let Some(DbKeystore::Unavailable(why)) = &db.keystore {
-        column = column.child(
-            div()
-                .py_1p5()
-                .text_size(theme::font(Family::Chrome, Role::Label))
-                .text_color(theme::warning())
-                .child(SharedString::from(format!("Keychain not supported: {why}"))),
+        return section_page(
+            "project-db",
+            section_bar("project-db", "Databases", None, None, None, None),
+            vec![requires_record(cx.listener(|this, _, window, cx| {
+                this.leave_project_settings(
+                    ProjectLeave::Nav(crate::state::sink::ProjectNav(
+                        crate::ext::ids::PROJECT_GENERAL,
+                    )),
+                    window,
+                    cx,
+                )
+            }))],
         );
     }
-
-    let rows: Vec<AnyElement> = match db.loaded {
-        false => vec![note("Loading\u{2026}")],
-        true if db.connections.is_empty() => vec![note("No connections yet. Add one below.")],
-        true => db
-            .connections
-            .iter()
-            .map(|conn| connection_row(db, conn, cx))
-            .collect(),
+    let Some(db) = app.db(cx) else {
+        return div().into_any_element();
     };
+    if db.form.is_some() {
+        return conn_form::page(app, window, cx);
+    }
 
-    column
-        .child(div().flex().flex_col().children(rows))
-        .child(div().flex().items_center().pt_3().child(primary_button(
-            "project-db-add",
-            Some(IconName::Plus),
-            "Add connection",
-            cx.listener(|this, _, window, cx| this.open_db_conn_form(None, window, cx)),
-        )))
-        .into_any_element()
-}
+    let bar = section_bar(
+        "project-db",
+        "Databases",
+        db.loaded.then_some(db.connections.len()),
+        None,
+        None,
+        Some(
+            primary_button(
+                "project-db-add",
+                Some(IconName::Plus),
+                "Add connection",
+                cx.listener(|this, _, window, cx| this.open_db_conn_form(None, window, cx)),
+            )
+            .into_any_element(),
+        ),
+    );
 
-fn note(text: &str) -> AnyElement {
-    div()
-        .text_size(theme::font(Family::Chrome, Role::Label))
-        .text_color(theme::text_faint())
-        .child(SharedString::from(text.to_string()))
-        .into_any_element()
+    let mut body = Vec::new();
+    if let Some(DbKeystore::Unavailable(why)) = &db.keystore {
+        body.push(banner(
+            "project-db-keystore",
+            Status::Warning,
+            &format!(
+                "Passwords cannot be saved on this machine. {}",
+                crate::ui::kit::plain_error(why)
+            ),
+            None,
+        ));
+    }
+    match db.loaded {
+        false => {
+            body.push(loading("project-db-loading", Some("Loading\u{2026}")).into_any_element())
+        }
+        true => {
+            let rows = db
+                .connections
+                .iter()
+                .map(|conn| connection_row(db, conn, cx))
+                .collect();
+            body.push(record_list(
+                "project-db-list",
+                ListHeader::untitled(db.connections.len(), None),
+                rows,
+                div()
+                    .text_size(theme::font(theme::Family::Chrome, theme::Role::Label))
+                    .text_color(theme::text_faint())
+                    .child("No connections. Add one.")
+                    .into_any_element(),
+            ));
+        }
+    }
+    section_page("project-db", bar, body)
 }
 
 /// Where a connection points, in one line: the file for SQLite, `host:port/database` otherwise.
@@ -122,135 +148,72 @@ pub fn describe(conn: &DbConnection) -> String {
 
 /// What the host holds for the password, as a word and the colour it earns. A file database and
 /// integrated auth have none to hold, and say nothing.
-fn password_word(conn: &DbConnection) -> Option<(&'static str, Rgba)> {
+fn password_word(conn: &DbConnection) -> Option<(&'static str, gpui::Rgba)> {
     if conn.config.kind.is_file_based() || conn.config.integrated_auth {
         return None;
     }
     Some(match conn.password {
-        PasswordState::Saved => ("saved", theme::text_faint()),
-        PasswordState::None => ("not saved", theme::text_faint()),
-        PasswordState::Session => ("session", theme::text_faint()),
-        PasswordState::Missing => ("needs password", theme::warning()),
+        PasswordState::Saved => ("Saved", theme::text_faint()),
+        PasswordState::None => ("No password saved", theme::text_faint()),
+        PasswordState::Session => ("Session", theme::text_faint()),
+        PasswordState::Missing => ("Needs password", theme::warning()),
+    })
+}
+
+/// The answer to a Test: pending, or what came back. `None` when no Test was sent.
+pub(crate) fn probe_line(db: &DbState, probe: Option<&DbProbeId>) -> Option<AnyElement> {
+    let probe = probe?;
+    Some(match db.probes.get(probe) {
+        None => status_line(Status::Pending, "Testing\u{2026}"),
+        Some(Ok(version)) => status_line(
+            Status::Ok,
+            &match version.is_empty() {
+                true => "Connected".to_string(),
+                false => format!("Connected \u{b7} {version}"),
+            },
+        ),
+        Some(Err(failure)) => status_line(
+            Status::Error,
+            &crate::ui::kit::plain_error(&failure.message),
+        ),
     })
 }
 
 fn connection_row(db: &DbState, conn: &DbConnection, cx: &mut Context<AppState>) -> AnyElement {
     let id = conn.id;
-    let meta = theme::font(Family::Chrome, Role::Meta);
 
-    // The answer to this row's last Test: pending, or what came back, in the status group's colours.
-    let tested = db
-        .tree
-        .tests
-        .get(&id)
-        .map(|probe| match db.probes.get(probe) {
-            None => ("Testing\u{2026}".to_string(), theme::text_faint()),
-            Some(Ok(version)) => (
-                match version.is_empty() {
-                    true => "Connected".to_string(),
-                    false => format!("Connected \u{b7} {version}"),
-                },
-                theme::success(),
-            ),
-            Some(Err(failure)) => (failure.message.clone(), theme::danger()),
-        });
-
-    let removing = db.tree.removing == Some(id);
-    let actions = match removing {
-        true => div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(
-                div()
-                    .text_size(theme::font(Family::Chrome, Role::Label))
-                    .text_color(theme::danger())
-                    .child("Remove this connection?"),
-            )
-            .child(ghost_button(
-                crate::ui::eid("project-db-keep", id),
-                None,
-                "Keep",
-                cx.listener(|this, _, _, cx| this.ask_remove_db(None, cx)),
-            ))
-            .child(primary_button(
-                crate::ui::eid("project-db-remove-yes", id),
-                None,
-                "Remove",
-                cx.listener(|this, _, _, cx| this.confirm_remove_db(cx)),
-            )),
-        false => div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(row_action(
-                crate::ui::eid("project-db-test", id),
-                RowAction::Test,
-                cx.listener(move |this, _, _, cx| this.test_db_row(id, cx)),
-            ))
-            .child(row_action(
-                crate::ui::eid("project-db-edit", id),
-                RowAction::Edit,
-                cx.listener(move |this, _, window, cx| {
-                    this.open_db_conn_form(Some(id), window, cx)
-                }),
-            ))
-            .child(
-                row_action(
-                    crate::ui::eid("project-db-remove", id),
-                    RowAction::Delete,
-                    cx.listener(move |this, _, _, cx| this.ask_remove_db(Some(id), cx)),
-                )
-                .tip("Remove"),
-            ),
-    };
-
-    let mut text = div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w(px(0.))
-        .gap_1()
-        .child(elided(
-            crate::ui::eid("project-db-name", id),
-            conn.config.name.clone(),
-            theme::text(),
-            theme::font(Family::Chrome, Role::Body),
-        ))
-        .child(mono(describe(conn), theme::text_faint()).text_size(meta));
-    if let Some((line, colour)) = tested {
-        text = text.child(elided(
-            crate::ui::eid("project-db-tested", id),
-            line,
-            colour,
-            meta,
-        ));
+    let mut chips = Vec::new();
+    if conn.config.read_only {
+        chips.push(type_tag("Read-only"));
+    }
+    if let Some((word, colour)) = password_word(conn) {
+        chips.push(state_chip(word, colour, 1.0).into_any_element());
     }
 
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .py_1p5()
-        .border_b_1()
-        .border_color(theme::border())
-        .child(text)
-        .children(conn.config.read_only.then(|| {
-            div()
-                .flex_none()
-                .px_1()
-                .bg(theme::db_read_only_soft())
-                .child(crate::ui::kit::badge("read-only", theme::db_read_only()))
-        }))
-        .children(password_word(conn).map(|(word, colour)| {
-            div()
-                .flex_none()
-                .text_size(meta)
-                .text_color(colour)
-                .child(word)
-        }))
-        .child(actions)
-        .into_any_element()
+    let actions = vec![
+        row_verb(
+            crate::ui::eid("project-db-test", id),
+            "Test",
+            true,
+            "",
+            cx.listener(move |this, _, _, cx| this.test_db_row(id, cx)),
+        ),
+        row_action(
+            crate::ui::eid("project-db-edit", id),
+            RowAction::Edit,
+            cx.listener(move |this, _, window, cx| this.open_db_conn_form(Some(id), window, cx)),
+        )
+        .into_any_element(),
+    ];
+
+    list_row_with(
+        ElementId::Name(format!("project-db-row-{id}").into()),
+        &conn.config.name,
+        &describe(conn),
+        chips,
+        actions,
+        probe_line(db, db.tree.tests.get(&id)),
+    )
 }
 
 #[cfg(test)]
@@ -293,9 +256,14 @@ mod tests {
         let lost = saved(ConnectionConfig::new(DbKind::MySql), PasswordState::Missing);
         assert_eq!(
             password_word(&lost).map(|(word, _)| word),
-            Some("needs password")
+            Some("Needs password")
         );
         let kept = saved(ConnectionConfig::new(DbKind::MySql), PasswordState::Saved);
-        assert_eq!(password_word(&kept).map(|(word, _)| word), Some("saved"));
+        assert_eq!(password_word(&kept).map(|(word, _)| word), Some("Saved"));
+        let none = saved(ConnectionConfig::new(DbKind::MySql), PasswordState::None);
+        assert_eq!(
+            password_word(&none).map(|(word, _)| word),
+            Some("No password saved")
+        );
     }
 }

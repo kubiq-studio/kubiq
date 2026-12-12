@@ -1226,7 +1226,12 @@ impl AppState {
             }
             // Enter means the Publish button.
             FileDialog::Publish { .. } => {
-                match self.publishes.form.as_ref().is_some_and(|f| f.confirm.is_some()) {
+                match self
+                    .publishes
+                    .form
+                    .as_ref()
+                    .is_some_and(|f| f.confirm.is_some())
+                {
                     true => self.confirm_publish(cx),
                     false => self.submit_publish(false, cx),
                 }

@@ -10,7 +10,7 @@ pub(super) fn more_button(
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let (entity, k) = (cx.entity(), key.clone());
-    kit::icon_button_tip(
+    kit::icon_button_if(
         id,
         IconName::EllipsisVertical,
         "More",

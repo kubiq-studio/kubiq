@@ -136,6 +136,14 @@ pub enum KubiqIcon {
     RunnerMake,
     /// the tool is a mise task — mise-en-place, a bowl steaming and ready
     RunnerMise,
+    /// the built-in browser's settings — a window, told apart from the globe of a publish
+    SettingsBrowser,
+    /// the sources a knowledge base reads — a library, told apart from a skill's open book
+    SettingsKb,
+    /// the MCP servers agents take tools from — a server, told apart from the agents graph
+    SettingsMcp,
+    /// the sandbox policies agents run under — a shield, told apart from isolation's frame
+    SettingsPolicies,
     /// the UI-scale slider's high end — a roomy interface, fewer and larger regions
     SizeInterfaceLarge,
     /// the UI-scale slider's low end — a compact interface, tightly packed regions
@@ -254,6 +262,10 @@ impl IconNamed for KubiqIcon {
             Self::RunnerKubiq => "icons/runner-kubiq.svg",
             Self::RunnerMake => "icons/runner-make.svg",
             Self::RunnerMise => "icons/runner-mise.svg",
+            Self::SettingsBrowser => "icons/settings-browser.svg",
+            Self::SettingsKb => "icons/settings-kb.svg",
+            Self::SettingsMcp => "icons/settings-mcp.svg",
+            Self::SettingsPolicies => "icons/settings-policies.svg",
             Self::SizeInterfaceLarge => "icons/size-interface-large.svg",
             Self::SizeInterfaceSmall => "icons/size-interface-small.svg",
             Self::SizeTextLarge => "icons/size-text-large.svg",
@@ -347,6 +359,10 @@ pub const ALL: &[KubiqIcon] = &[
     KubiqIcon::RunnerKubiq,
     KubiqIcon::RunnerMake,
     KubiqIcon::RunnerMise,
+    KubiqIcon::SettingsBrowser,
+    KubiqIcon::SettingsKb,
+    KubiqIcon::SettingsMcp,
+    KubiqIcon::SettingsPolicies,
     KubiqIcon::SizeInterfaceLarge,
     KubiqIcon::SizeInterfaceSmall,
     KubiqIcon::SizeTextLarge,
@@ -450,6 +466,10 @@ pub fn bytes(path: &str) -> Option<&'static [u8]> {
         "icons/runner-kubiq.svg" => ours!("runner-kubiq"),
         "icons/runner-make.svg" => ours!("runner-make"),
         "icons/runner-mise.svg" => ours!("runner-mise"),
+        "icons/settings-browser.svg" => ours!("settings-browser"),
+        "icons/settings-kb.svg" => ours!("settings-kb"),
+        "icons/settings-mcp.svg" => ours!("settings-mcp"),
+        "icons/settings-policies.svg" => ours!("settings-policies"),
         "icons/size-interface-large.svg" => ours!("size-interface-large"),
         "icons/size-interface-small.svg" => ours!("size-interface-small"),
         "icons/size-text-large.svg" => ours!("size-text-large"),

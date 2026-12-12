@@ -55,7 +55,7 @@ use crate::theme;
 use crate::ui::kit::menu::MENU_ANCHOR_UP;
 use crate::ui::kit::{
     self, ContextItem, KubiqIcon, Picker, PickerStyle, context_menu, ghost_button, harness_icon,
-    icon_button, icon_button_tip, mono, pill, popover, primary_button, progress_ring,
+    icon_button, icon_button_if, mono, pill, popover, primary_button, progress_ring,
     progress_ring_in, pulse_animation, removable_tag, status_dot, tag as kit_tag,
 };
 use crate::ui::{handler, indexed};
@@ -1864,6 +1864,7 @@ fn copyable(
                     icon_button(
                         view.eid(&format!("copy-{ix}")),
                         IconName::Copy,
+                        "Copy message",
                         false,
                         move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
@@ -1895,9 +1896,15 @@ fn code_copy(markdown: TextView, view: &ConversationView, ix: usize) -> TextView
                     .text_size(theme::font(theme::Family::Conversation, theme::Role::Meta))
             }))
             .child(
-                icon_button("code-copy", IconName::Copy, false, move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
-                })
+                icon_button(
+                    "code-copy",
+                    IconName::Copy,
+                    "Copy code",
+                    false,
+                    move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
+                    },
+                )
                 .size(px(22.)),
             )
     })
@@ -2595,7 +2602,7 @@ fn permission(
                 // Only when something was cut: the way to the rest, with the same answers.
                 .when(clamped, |this| {
                     let request_id = request_id.clone();
-                    this.child(icon_button_tip(
+                    this.child(icon_button_if(
                         view.eid(&format!("permission-expand-{request_id}")),
                         IconName::Maximize,
                         "Show full request",
@@ -2997,7 +3004,7 @@ fn needs_you_strip(
                 })),
         )
         .when(cut, |this| {
-            this.child(icon_button_tip(
+            this.child(icon_button_if(
                 view.eid("needs-you-full"),
                 IconName::Maximize,
                 "Show full request",
@@ -3296,16 +3303,16 @@ fn footer(
     // drew, because which band is which is not readable off the glyph.
     // The default identity (empty account) is a key of its own in the host's cache: the user's
     // own home, probed and pushed into like a named account's.
-    if let Some(snapshot) = quota.or(pushed.as_ref()).filter(|_| delegate.is_none()) {
-        if let Some(ring) = kit::quota_ring(
+    if let Some(snapshot) = quota.or(pushed.as_ref()).filter(|_| delegate.is_none())
+        && let Some(ring) = kit::quota_ring(
             view.eid("quota-ring"),
             snapshot,
             12.,
             chrono::Utc::now().timestamp_millis(),
-        ) {
-            row = row.child(ring);
-            has_content = true;
-        }
+        )
+    {
+        row = row.child(ring);
+        has_content = true;
     }
 
     if !has_content {
@@ -3694,15 +3701,13 @@ fn composer(
             icon_button(
                 view.eid("attach"),
                 IconName::Plus,
+                "Attach files",
                 false,
                 cx.listener(move |this, _, window, cx| {
                     this.raise_composer_picker(id, slot, window, cx)
                 }),
             )
-            .size(px(26.))
-            .tooltip(|window, cx| {
-                gpui_component::tooltip::Tooltip::new("Attach files").build(window, cx)
-            }),
+            .size(px(26.)),
         )
         .child(div().flex_1().min_w(px(0.)));
 
@@ -4358,7 +4363,7 @@ fn queue_list(
                             .child("Interrupting after current step…"),
                     )
                 })
-                .child(icon_button_tip(
+                .child(icon_button_if(
                     view.eid(&format!("queued-send-now-{queued_id}")),
                     IconName::ArrowUp,
                     if interrupts {
@@ -4371,7 +4376,7 @@ fn queue_list(
                         this.send_queued_message_now(agent_id, queued_id, cx);
                     }),
                 ))
-                .child(icon_button_tip(
+                .child(icon_button_if(
                     view.eid(&format!("queued-edit-{queued_id}")),
                     IconName::Replace,
                     "Edit",
@@ -4380,7 +4385,7 @@ fn queue_list(
                         this.edit_queued_message(agent_id, slot, queued_id, window, cx);
                     }),
                 ))
-                .child(icon_button_tip(
+                .child(icon_button_if(
                     view.eid(&format!("queued-delete-{queued_id}")),
                     IconName::Delete,
                     "Delete",

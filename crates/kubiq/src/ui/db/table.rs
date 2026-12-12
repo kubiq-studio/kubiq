@@ -38,7 +38,7 @@ use crate::state::db::{DbState, db_tab_label};
 use crate::theme::{self, Family, Role};
 use crate::ui::dock::TabInfo;
 use crate::ui::kit::{
-    choice_pill, field, ghost_button, icon_button_tip, primary_button, section_label,
+    choice_pill, field, ghost_button, icon_button_if, primary_button, section_label,
 };
 use crate::ui::viewer::note;
 
@@ -389,7 +389,7 @@ fn filter_bar(view: &View, cx: &mut Context<AppState>) -> Div {
                 this.db_table_apply_fragments(key, cx)
             }),
         ))
-        .child(icon_button_tip(
+        .child(icon_button_if(
             eid("db-tbl-refresh", key),
             IconName::RotateCw,
             "Refresh the page and its count",
@@ -405,7 +405,7 @@ fn filter_bar(view: &View, cx: &mut Context<AppState>) -> Div {
                 this.db_table_next_page_size(key, cx)
             }),
         ))
-        .child(icon_button_tip(
+        .child(icon_button_if(
             eid("db-tbl-prev", key),
             IconName::ChevronLeft,
             "Previous page",
@@ -415,7 +415,7 @@ fn filter_bar(view: &View, cx: &mut Context<AppState>) -> Div {
             }),
         ))
         .child(muted(tab.count_label()))
-        .child(icon_button_tip(
+        .child(icon_button_if(
             eid("db-tbl-next", key),
             IconName::ChevronRight,
             "Next page",
@@ -477,7 +477,7 @@ fn edit_bar(view: &View, cx: &mut Context<AppState>) -> Div {
 
     if view.can_edit {
         bar = bar
-            .child(icon_button_tip(
+            .child(icon_button_if(
                 eid("db-tbl-add", key),
                 IconName::Plus,
                 "Add a row",
@@ -486,7 +486,7 @@ fn edit_bar(view: &View, cx: &mut Context<AppState>) -> Div {
                     this.db_table_add_row(key, window, cx)
                 }),
             ))
-            .child(icon_button_tip(
+            .child(icon_button_if(
                 eid("db-tbl-delete", key),
                 IconName::Delete,
                 "Mark the selected row for deletion (again to take it back)",
@@ -495,7 +495,7 @@ fn edit_bar(view: &View, cx: &mut Context<AppState>) -> Div {
                     this.db_table_delete_row(key, window, cx)
                 }),
             ))
-            .child(icon_button_tip(
+            .child(icon_button_if(
                 eid("db-tbl-discard", key),
                 IconName::Undo,
                 "Discard every pending change",

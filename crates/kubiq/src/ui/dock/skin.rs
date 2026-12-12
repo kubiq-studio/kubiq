@@ -709,6 +709,10 @@ impl TabGroupRenderer for Skin {
                         pos.x += px(120.);
                         left.set_offset(pos);
                         window.refresh();
+                    })
+                    .tooltip(|window, cx| {
+                        gpui_component::tooltip::Tooltip::new("Scroll the tabs left")
+                            .build(window, cx)
                     }),
             )
             .child(
@@ -742,6 +746,10 @@ impl TabGroupRenderer for Skin {
                         pos.x -= px(120.);
                         right.set_offset(pos);
                         window.refresh();
+                    })
+                    .tooltip(|window, cx| {
+                        gpui_component::tooltip::Tooltip::new("Scroll the tabs right")
+                            .build(window, cx)
                     }),
             )
             .when_some(new_chat, |this, chat| {
@@ -802,7 +810,11 @@ impl TabGroupRenderer for Skin {
                                             .with_size(Size::XSmall)
                                             .text_color(theme::text_faint()),
                                     )
-                                    .on_click(move |_, window, cx| run(window, cx)),
+                                    .on_click(move |_, window, cx| run(window, cx))
+                                    .tooltip(|window, cx| {
+                                        gpui_component::tooltip::Tooltip::new("New pane")
+                                            .build(window, cx)
+                                    }),
                             )
                         })
                         // The chevron is the same control's second half: the click opens the
@@ -827,11 +839,18 @@ impl TabGroupRenderer for Skin {
                                 .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                                     let at = fence(event.position);
                                     menu(at.0, at.1, window, cx);
+                                })
+                                .tooltip(|window, cx| {
+                                    gpui_component::tooltip::Tooltip::new(
+                                        "Choose what to run in the new pane",
+                                    )
+                                    .build(window, cx)
                                 }),
                         ),
                 )
             })
             .when(zoomable, |this| {
+                let zoomed = group.is_zoomed();
                 this.child(
                     div()
                         .id("kubiq-tab-zoom")
@@ -853,7 +872,15 @@ impl TabGroupRenderer for Skin {
                             .with_size(Size::XSmall)
                             .text_color(theme::text_faint()),
                         )
-                        .on_click(move |_, window, cx| zoom.toggle_zoom(window, cx)),
+                        .on_click(move |_, window, cx| zoom.toggle_zoom(window, cx))
+                        .tooltip(move |window, cx| {
+                            let tip = if zoomed {
+                                "Restore the group"
+                            } else {
+                                "Zoom the group"
+                            };
+                            gpui_component::tooltip::Tooltip::new(tip).build(window, cx)
+                        }),
                 )
             })
             .into_any_element()

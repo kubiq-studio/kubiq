@@ -13,18 +13,14 @@ use crate::state::navigator::subsequence;
 use crate::state::runbook::{
     ConnRow, EnvRow, SecretRow, SettingsMenu, connection_slug, secret_field, unique_name,
 };
+use crate::ui::kit::{Width, text_field};
 use gpui::Focusable as _;
-use crate::ui::sink::style::{framed_active, input_on};
 
 const NAME_WIDTH: f32 = 170.;
 const STATE_WIDTH: f32 = 140.;
 
 /// The header's settings button.
-pub(super) fn settings_button(
-    key: &Key,
-    book: &Runbook,
-    cx: &mut Context<AppState>,
-) -> AnyElement {
+pub(super) fn settings_button(key: &Key, book: &Runbook, cx: &mut Context<AppState>) -> AnyElement {
     let k = key.clone();
     let front = book.front.clone();
     let enabled = editable_doc(key, cx);
@@ -42,7 +38,7 @@ pub(super) fn settings_button(
 fn with_form(
     key: &Key,
     f: impl FnOnce(&mut crate::state::runbook::SettingsForm, &mut Window, &mut Context<AppState>)
-        + 'static,
+    + 'static,
 ) -> impl Fn(&mut AppState, &mut Window, &mut Context<AppState>) + 'static {
     let key = key.clone();
     let f = std::cell::Cell::new(Some(f));
@@ -50,7 +46,10 @@ fn with_form(
         let Some(f) = f.take() else {
             return;
         };
-        let Some(mut form) = runbooks(cx).tabs.get_mut(&key).and_then(|t| t.settings.take())
+        let Some(mut form) = runbooks(cx)
+            .tabs
+            .get_mut(&key)
+            .and_then(|t| t.settings.take())
         else {
             return;
         };
@@ -61,10 +60,17 @@ fn with_form(
 }
 
 /// Open a picker of the form (or close it when it is open), with an empty filter.
-fn toggle_menu(key: &Key, menu: SettingsMenu) -> impl Fn(&mut AppState, &mut Window, &mut Context<AppState>) + 'static {
+fn toggle_menu(
+    key: &Key,
+    menu: SettingsMenu,
+) -> impl Fn(&mut AppState, &mut Window, &mut Context<AppState>) + 'static {
     let key = key.clone();
     move |_this, window, cx| {
-        let Some(form) = runbooks(cx).tabs.get_mut(&key).and_then(|t| t.settings.as_mut()) else {
+        let Some(form) = runbooks(cx)
+            .tabs
+            .get_mut(&key)
+            .and_then(|t| t.settings.as_mut())
+        else {
             return;
         };
         let opening = form.open != Some(menu);
@@ -83,23 +89,29 @@ fn toggle_menu(key: &Key, menu: SettingsMenu) -> impl Fn(&mut AppState, &mut Win
 fn close_menu(key: &Key) -> impl Fn(&mut AppState, &mut Window, &mut Context<AppState>) + 'static {
     let key = key.clone();
     move |_this, _w, cx| {
-        if let Some(form) = runbooks(cx).tabs.get_mut(&key).and_then(|t| t.settings.as_mut()) {
+        if let Some(form) = runbooks(cx)
+            .tabs
+            .get_mut(&key)
+            .and_then(|t| t.settings.as_mut())
+        {
             form.open = None;
         }
         cx.notify();
     }
 }
 
-fn field(input: &Entity<InputState>, width: Option<f32>, window: &Window, cx: &gpui::App) -> AnyElement {
-    let frame = framed_active(theme::border(), input_on(input, window, cx))
-        .h(px(26.))
-        .items_center()
-        .child(Input::new(input).appearance(false));
-    match width {
-        Some(w) => frame.flex_none().w(px(w)),
-        None => frame.flex_1().min_w(px(0.)),
-    }
-    .into_any_element()
+fn field(
+    input: &Entity<InputState>,
+    width: Option<f32>,
+    window: &Window,
+    cx: &gpui::App,
+) -> AnyElement {
+    let width = match width {
+        Some(w) => Width::Fixed(px(w)),
+        None => Width::Grow,
+    };
+    let id = ("rb-field", input.entity_id().as_u64() as usize);
+    text_field(id, input, width, window, cx).into_any_element()
 }
 
 fn word(text: impl Into<SharedString>, colour: gpui::Rgba) -> AnyElement {
@@ -147,16 +159,11 @@ pub(super) fn settings_dialog(
             row()
                 .child(field(&r.key, Some(NAME_WIDTH), window, cx))
                 .child(field(&r.value, None, window, cx))
-                .child(remove(
-                    key,
-                    ("rb-set-env-rm", n),
-                    cx,
-                    move |f| {
-                        if n < f.env.len() {
-                            f.env.remove(n);
-                        }
-                    },
-                )),
+                .child(remove(key, ("rb-set-env-rm", n), cx, move |f| {
+                    if n < f.env.len() {
+                        f.env.remove(n);
+                    }
+                })),
         );
     }
     env_col = env_col.child(add(
@@ -267,31 +274,32 @@ pub(super) fn settings_dialog(
         .on_dismiss(ui::handler(&entity, close_menu(key)));
     {
         let k = key.clone();
-        hosts_picker = hosts_picker.on_pick(ui::indexed(&entity, move |this, index, window, cx| {
-            let Some((id, name)) = host_ids.get(index).cloned() else {
-                return;
-            };
-            with_form(&k, move |f, window, cx| {
-                if f.connections.iter().any(|c| c.profile == Some(id)) {
-                    f.connections.retain(|c| c.profile != Some(id));
-                    f.open = Some(SettingsMenu::Hosts);
+        hosts_picker =
+            hosts_picker.on_pick(ui::indexed(&entity, move |this, index, window, cx| {
+                let Some((id, name)) = host_ids.get(index).cloned() else {
                     return;
-                }
-                let taken: Vec<String> = f
-                    .connections
-                    .iter()
-                    .map(|c| c.name.read(cx).value().trim().to_string())
-                    .collect();
-                let name = unique_name(&connection_slug(&name), &taken);
-                let field = input(window, cx, "name");
-                field.update(cx, |s, cx| s.set_value(name, window, cx));
-                f.connections.push(ConnRow {
-                    name: field,
-                    profile: Some(id),
-                    touched: true,
-                });
-            })(this, window, cx)
-        }));
+                };
+                with_form(&k, move |f, window, cx| {
+                    if f.connections.iter().any(|c| c.profile == Some(id)) {
+                        f.connections.retain(|c| c.profile != Some(id));
+                        f.open = Some(SettingsMenu::Hosts);
+                        return;
+                    }
+                    let taken: Vec<String> = f
+                        .connections
+                        .iter()
+                        .map(|c| c.name.read(cx).value().trim().to_string())
+                        .collect();
+                    let name = unique_name(&connection_slug(&name), &taken);
+                    let field = input(window, cx, "name");
+                    field.update(cx, |s, cx| s.set_value(name, window, cx));
+                    f.connections.push(ConnRow {
+                        name: field,
+                        profile: Some(id),
+                        touched: true,
+                    });
+                })(this, window, cx)
+            }));
     }
     let mut conn_col = div()
         .flex()
@@ -322,7 +330,7 @@ pub(super) fn settings_dialog(
         };
         let ids: Vec<kubiq_proto::ids::SshProfileId> =
             rows.iter().map(|&i| profiles[i].id).collect();
-        let mut picker = kit::Picker::new(eid2("rb-set-conn-p", &key.1, &n.to_string()), label)
+        let mut picker = kit::Picker::new(eid2("rb-set-conn-p", &key.1, n.to_string()), label)
             .items(rows.iter().map(|&i| profiles[i].name.clone()))
             .open(open == Some(menu))
             .style(kit::PickerStyle::Field)
@@ -390,19 +398,14 @@ pub(super) fn settings_dialog(
         .min_w(px(0.))
         .items_center()
         .gap_2()
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .when_some(problem, |d, p| {
-                    d.child(kit::elided(
-                        "rb-set-error",
-                        p,
-                        theme::danger(),
-                        theme::font(Family::Chrome, Role::Meta),
-                    ))
-                }),
-        )
+        .child(div().flex_1().min_w(px(0.)).when_some(problem, |d, p| {
+            d.child(kit::elided(
+                "rb-set-error",
+                p,
+                theme::danger(),
+                theme::font(Family::Chrome, Role::Meta),
+            ))
+        }))
         .child(kit::ghost_button(
             "rb-set-cancel",
             None,
@@ -460,16 +463,21 @@ fn add(
     id: &'static str,
     label: &'static str,
     cx: &mut Context<AppState>,
-    f: impl Fn(&mut crate::state::runbook::SettingsForm, &mut Window, &mut Context<AppState>)
-        + 'static,
+    f: impl Fn(&mut crate::state::runbook::SettingsForm, &mut Window, &mut Context<AppState>) + 'static,
 ) -> AnyElement {
     let (entity, k, f) = (cx.entity(), key.clone(), Rc::new(f));
     div()
-        .child(kit::ghost_button(id, Some(IconName::Plus), label, move |_, window, cx| {
-            let f = f.clone();
-            ui::handler(&entity, with_form(&k, move |form, window, cx| f(form, window, cx)))(
-                window, cx,
-            )
-        }))
+        .child(kit::ghost_button(
+            id,
+            Some(IconName::Plus),
+            label,
+            move |_, window, cx| {
+                let f = f.clone();
+                ui::handler(
+                    &entity,
+                    with_form(&k, move |form, window, cx| f(form, window, cx)),
+                )(window, cx)
+            },
+        ))
         .into_any_element()
 }

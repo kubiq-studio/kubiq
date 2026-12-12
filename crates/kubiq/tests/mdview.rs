@@ -320,7 +320,10 @@ fn a_click_on_a_link_emits_it(cx: &mut TestAppContext) {
         kubiq::theme::set_mode(kubiq::app::boot_theme(), cx);
     });
     // A link long enough to cover the middle of its row.
-    let source = format!("[{}](other.md#top)\n\nSee **the** [guide](g.md) and `x` [two](t.md) here.\n", "link ".repeat(80));
+    let source = format!(
+        "[{}](other.md#top)\n\nSee **the** [guide](g.md) and `x` [two](t.md) here.\n",
+        "link ".repeat(80)
+    );
     let (view, cx) = cx.add_window_view(|window, cx| {
         let buffer = cx.new(|cx| EditorState::new(window, cx).default_value(source));
         MdView::new(buffer, MdViewConfig::default(), cx)

@@ -6,8 +6,8 @@
 //! `crate::state::workbench::WorkbenchState::image_zoom` carries which picture.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, ImageSource, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, img, px,
+    AnyElement, ClickEvent, Context, ImageSource, IntoElement, ParentElement, Styled, Window, div,
+    img, px,
 };
 use gpui_component::IconName;
 
@@ -120,17 +120,12 @@ pub(crate) fn zoom_button(id: gpui::ElementId, target: ImageZoom) -> AnyElement 
     icon_button(
         id,
         IconName::Maximize,
+        "Zoom \u{2014} opens near-fullscreen, with pan, zoom and Copy",
         false,
         move |_: &ClickEvent, window: &mut Window, cx: &mut gpui::App| {
             open(target.clone(), window, cx)
         },
     )
-    .tooltip(|window, cx| {
-        gpui_component::tooltip::Tooltip::new(
-            "Zoom \u{2014} opens near-fullscreen, with pan, zoom and Copy",
-        )
-        .build(window, cx)
-    })
     .into_any_element()
 }
 

@@ -556,9 +556,15 @@ fn notify_controls(
     let auto = snap.is_some_and(|s| s.auto_notify);
     let pending = snap.map_or(0, |s| s.pending_notify);
     let (entity, k) = (cx.entity(), key.clone());
+    let switch_tip = if auto {
+        format!("Stop notifying {name} automatically")
+    } else {
+        format!("Notify {name} automatically")
+    };
     let switch = kit::icon_button(
         eid("rb-auto-notify", &key.1),
         IconName::RefreshCw,
+        switch_tip,
         auto,
         move |_, window, cx| {
             let k = k.clone();
@@ -566,14 +572,7 @@ fn notify_controls(
                 this.runbook_set_auto_notify(&k, !auto, cx)
             })(window, cx)
         },
-    )
-    .tooltip({
-        let tip = format!(
-            "Auto-send events to {name}: {}",
-            if auto { "on" } else { "off" }
-        );
-        move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-    });
+    );
     let mut row = div().flex().items_center().child(switch);
     if !auto {
         let (entity, k) = (cx.entity(), key.clone());
@@ -582,7 +581,7 @@ fn notify_controls(
             1 => format!("Notify {name} of 1 event"),
             n => format!("Notify {name} of {n} events"),
         };
-        let button = kit::icon_button_tip(
+        let button = kit::icon_button_if(
             eid("rb-notify", &key.1),
             IconName::Bell,
             tip,

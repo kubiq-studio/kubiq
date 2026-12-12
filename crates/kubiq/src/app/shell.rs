@@ -1,9 +1,33 @@
 use super::*;
 
-use crate::state::Layer;
+use crate::state::{Layer, SizePrompt, ThemePrompt};
 use kubiq_proto::work::{TaskRecord, WorkAgent};
 
 impl AppState {
+    /// Show a fire-and-forget result at the bottom of the window. It goes away on its own after
+    /// [`crate::state::overlay::TOAST_MS`].
+    pub fn toast(
+        &mut self,
+        kind: crate::state::settings::Status,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let id = self.workbench.toasts.push(kind, text);
+        cx.spawn(async move |this: gpui::WeakEntity<Self>, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(
+                    crate::state::overlay::TOAST_MS,
+                ))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.workbench.toasts.dismiss(id);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// Reconcile what the window holds with what the registry says it holds.
     ///
     /// Idempotent, and driven by the registry rather than by each call site, because another
@@ -1010,13 +1034,6 @@ impl AppState {
 
         [
             (Layer::ProjectSettings, w.project_settings.is_some()),
-            (Layer::KbSource, w.kb_source.is_some()),
-            (
-                Layer::DbForm,
-                self.active_seen
-                    .and_then(|id| self.projects.get(&id))
-                    .is_some_and(|open| open.db.form.is_some()),
-            ),
             (
                 Layer::DbPassword,
                 self.active_seen
@@ -1027,17 +1044,20 @@ impl AppState {
                 Layer::KbPassword,
                 self.active_seen
                     .and_then(|id| self.projects.get(&id))
-                    .is_some_and(|open| open.kb.password.is_some()),
+                    .is_some_and(|open| {
+                        open.kb
+                            .password
+                            .as_ref()
+                            .is_some_and(|dialog| self.kb_password_is_modal(dialog))
+                    }),
             ),
             (Layer::Settings, s.open),
-            (Layer::Login, s.login.is_some()),
             (Layer::NewAgent, w.new_agent.is_some()),
             (
                 Layer::NewAgentNaming,
                 w.new_agent.as_ref().is_some_and(|form| form.naming),
             ),
             (Layer::NewMission, w.new_mission.is_some()),
-            (Layer::AgentDefinitionForm, s.definition_form.is_some()),
             (
                 Layer::NewAgentFolders,
                 w.new_agent
@@ -1045,25 +1065,7 @@ impl AppState {
                     .or(s.definition_form.as_ref())
                     .is_some_and(|form| form.folders_open),
             ),
-            (Layer::SkillBrowse, s.catalog.browse.is_some()),
-            (Layer::SkillSource, s.catalog.add_source),
-            (Layer::McpForm, s.catalog.form.is_some()),
-            (Layer::McpRegistry, s.catalog.registry.is_some()),
-            (Layer::PolicyEditor, w.policy.editor.is_some()),
-            (Layer::PolicyClone, w.policy.clone_as.is_some()),
-            (Layer::PolicyImport, w.policy.import.is_some()),
-            (Layer::PolicyDelete, w.policy.confirm_delete.is_some()),
-            (Layer::AccountDialog, s.dialog.is_some()),
-            (Layer::Connect, s.connect.is_some()),
-            (Layer::AppForm, s.app_form.is_some()),
-            (Layer::Connector, s.connector.is_some()),
-            (Layer::Cert, s.cert.is_some()),
-            (Layer::AiForm, s.ai_form.is_some()),
-            (Layer::AiTest, s.ai_test.is_some()),
-            (Layer::AiRemove, s.ai_remove.is_some()),
             (Layer::SshForm, s.ssh_form.is_some()),
-            (Layer::SshRemove, s.ssh_remove.is_some()),
-            (Layer::DroneStop, s.drone_stop.is_some()),
             (Layer::Clone, w.clone_project.is_some()),
             (
                 Layer::Workspace,
@@ -1098,11 +1100,19 @@ impl AppState {
             (Layer::Ask, w.ask.is_some()),
             (Layer::AllProjects, w.all_projects.is_some()),
             (Layer::FileDialog, w.file_dialog.is_some()),
-            (Layer::SizeNaming, w.size_prompt.is_some()),
+            // A rename is edited in the preset's own row, so only Save is a layer.
+            (
+                Layer::SizeNaming,
+                matches!(w.size_prompt, Some(SizePrompt::Save)),
+            ),
             (Layer::BrowserWidth, self.browser_width_prompt.is_some()),
             (Layer::BrowserAuth, self.browser_auth_prompt.is_some()),
-            (Layer::ThemeEditor, w.theme_editor.is_some()),
-            (Layer::ThemeNaming, w.theme_prompt.is_some()),
+            // The theme editor is a drill-in page of the settings dialog, not a layer. Its rename
+            // is edited in that page, so only New is a layer.
+            (
+                Layer::ThemeNaming,
+                matches!(w.theme_prompt, Some(ThemePrompt::New { .. })),
+            ),
             (Layer::ClosePane, w.confirm_close_pane.is_some()),
             (Layer::OriginConfirm, w.origin_confirm.is_some()),
             (Layer::EndConversation, w.confirm_end_conversation.is_some()),
@@ -1286,12 +1296,9 @@ impl AppState {
             self.dismiss_origin_confirm(cx);
         } else if self.workbench.confirm_close_pane.is_some() {
             self.dismiss_close_pane_confirm(cx);
-        } else if self.workbench.theme_prompt.is_some() {
-            // The theme's two surfaces, in reverse paint order: the name prompt is drawn over the
-            // editor — and is raised *by* it — so Escape takes the prompt and leaves the editor.
+        } else if matches!(self.workbench.theme_prompt, Some(ThemePrompt::New { .. })) {
+            // The New theme prompt is drawn over the Appearance section, so Escape takes it first.
             self.close_theme_prompt(cx);
-        } else if self.workbench.theme_editor.is_some() {
-            self.close_theme_editor(cx);
         } else if self.browser_auth_prompt.is_some() {
             // Painted over the width prompt, so peeled first.
             self.close_browser_auth(cx);
@@ -1363,91 +1370,54 @@ impl AppState {
             self.close_clone(cx);
         } else if self.workbench.all_projects.is_some() {
             self.close_all_projects(cx);
-        } else if settings.ssh_remove.is_some() {
-            // The two SSH layers, in reverse paint order — `ui::shell` draws them last of the
-            // settings page's modals, so Escape takes them first.
-            self.close_remove_ssh_profile(cx);
         } else if settings.ssh_form.is_some() {
             // The drill-in editor's Back: asks inline first when something was typed.
             self.ssh_detail_back(window, cx);
-        } else if settings.open && crate::ui::kit::detail_back().is_some() {
+        } else if settings.open && crate::ui::kit::detail_back(window).is_some() {
             // Any other drill-in page on screen (tunnels, drone-mode endpoint, an edition's
             // editor): its own Back, so a dirty editor asks before the page closes.
-            if let Some(back) = crate::ui::kit::detail_back() {
-                back(window, cx);
-            }
-        } else if settings.ai_remove.is_some() {
-            // The three provider layers, in reverse paint order — `ui::shell` draws the form,
-            // then the test, then the removal question, so Escape takes them the other way up.
-            self.close_remove_ai_provider(cx);
-        } else if settings.ai_test.is_some() {
-            self.close_ai_test(cx);
-        } else if settings.ai_form.is_some() {
-            self.close_ai_form(window, cx);
-        } else if settings.cert.is_some() {
-            self.cancel_certificate(cx);
-        } else if settings.connector.is_some() {
-            self.close_connector_dialog(cx);
-        } else if settings.app_form.is_some() {
-            self.close_app_form(window, cx);
-        } else if settings.connect.is_some() {
-            self.cancel_connect(window, cx);
-        } else if settings.dialog.is_some() {
-            self.close_account_dialog(cx);
-        } else if self.workbench.policy.confirm_delete.is_some() {
-            // The policy manager's four modals, in reverse paint order: the delete question and
-            // the import question sit over the page, the clone prompt over the editor.
-            self.cancel_delete_policy(cx);
-        } else if self.workbench.policy.import.is_some() {
-            self.close_policy_import(cx);
-        } else if self.workbench.policy.clone_as.is_some() {
-            self.close_policy_clone(cx);
-        } else if self.workbench.policy.editor.is_some() {
-            self.close_policy_editor(cx);
-        } else if settings.catalog.registry.is_some() {
-            // The catalog's four modals, in reverse paint order: the registry search and the
-            // source question are raised over the form and the browser, so Escape takes them
-            // first and leaves what raised them.
-            self.close_mcp_registry(cx);
-        } else if settings.catalog.add_source {
-            self.close_add_source(cx);
-        } else if settings.catalog.form.is_some() {
-            self.close_mcp_form(cx);
-        } else if settings.catalog.browse.is_some() {
-            self.close_skill_browse(cx);
+            self.run_detail_back(window, cx);
+        } else if settings.catalog.registry.is_some()
+            || settings.catalog.add_source
+            || settings.catalog.form.is_some()
+            || settings.catalog.browse.is_some()
+        {
+            // The catalog's drill-in pages, in either dialog: the page's own Back.
+            self.catalog_escape(window, cx);
         } else if self.workbench.new_agent.is_some() {
             // Painted over the settings page and everything it raises, so it is peeled first of
             // the forms.
             self.close_new_agent(cx);
         } else if self.workbench.new_mission.is_some() {
             self.close_new_mission(cx);
-        } else if settings.definition_form.is_some() {
-            self.close_definition_form(cx);
-        } else if settings.login.is_some() {
-            // Only reached while the login is *not* running: a running one draws a live terminal
-            // that takes the keyboard, and a bare Escape belongs to the harness inside it.
-            self.close_harness_login(cx);
         } else if settings.mcp_signin.is_some() {
             // The MCP sign-in panel sits inline on the settings page. Escape cancels the flow
             // first and leaves the page open.
             self.close_mcp_sign_in(window, cx);
+        } else if settings.open && settings.secret_edit.is_some() {
+            // A secret's masked edit field: Escape cancels the edit, the page stays. A typed key
+            // asks first.
+            self.secret_edit_may_go(window, cx);
         } else if settings.open {
             self.close_settings(cx);
-        } else if self.kb(cx).is_some_and(|kb| kb.password.is_some()) {
+        } else if self.kb(cx).is_some_and(|kb| {
+            kb.password
+                .as_ref()
+                .is_some_and(|dialog| self.kb_password_is_modal(dialog))
+        }) {
             self.cancel_kb_password(cx);
         } else if self.db(cx).is_some_and(|db| db.password_prompt.is_some()) {
-            // The database family's two modals, in reverse paint order: the password question is
-            // painted over the connection form, which is painted over the settings page.
+            // The password question is painted over the settings page, so it goes first.
             self.cancel_db_password(cx);
         } else if self.db(cx).is_some_and(|db| db.form.is_some()) {
-            self.close_db_form(cx);
-        } else if self.workbench.kb_source.is_some() {
-            // Painted over the project settings page that raised it, so it is peeled before that
-            // page — dropping the page and leaving the question over nothing is the one order
-            // this pair must not have.
-            self.close_kb_source_form(cx);
+            // The connection page is a drill-in of the Databases section: its own Back, so a
+            // changed form asks before the page closes.
+            if !self.run_detail_back(window, cx) {
+                self.close_db_form(cx);
+            }
         } else if self.workbench.project_settings.is_some() {
-            self.close_project_settings(cx);
+            // The leave guard: a drill-in page's Back first, then the discard question.
+            self.leave_project_settings(ProjectLeave::Close, window, cx);
         } else if self.conversation_info.is_some() {
             // Still raised from a dock panel rather than the window root — it reads the live
             // conversation — so it stays under everything above it.

@@ -61,15 +61,10 @@ pub fn control(app: &AppState, file: &OpenFile, cx: &mut Context<AppState>) -> A
     let mut trigger = icon_button(
         "md-options-control",
         KubiqIcon::TitlebarSettings,
+        "Reading options \u{2014} width, density, minimap, size, colour",
         open,
         cx.listener(|this, _, _, cx| this.open_md_options(cx)),
-    )
-    .tooltip(|window, cx| {
-        gpui_component::tooltip::Tooltip::new(
-            "Reading options \u{2014} width, density, minimap, size, colour",
-        )
-        .build(window, cx)
-    });
+    );
     if open {
         trigger = trigger.child(panel(app, file, cx));
     }
@@ -263,6 +258,7 @@ enum Spacing {
 thread_local! {
     /// The spacing sliders, per document and kind, on [`CHAR_SLIDERS`]' terms (and with its known
     /// gap).
+    #[allow(clippy::type_complexity)]
     static SPACING_SLIDERS: RefCell<HashMap<(String, u8), (Entity<SliderState>, Subscription)>> =
         RefCell::new(HashMap::new());
 }

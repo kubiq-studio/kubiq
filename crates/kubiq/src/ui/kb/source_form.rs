@@ -1,90 +1,318 @@
-//! The "Add source" modal: every question a new knowledge base source answers, in one place.
+//! The knowledge base section's two drill-in pages: "New source" — every question a new source
+//! answers, in one place — and the edit page of a source that exists.
 //!
-//! **The New agent modal's shape, deliberately.** A `kit::modal` with a title and a footer row, a
-//! first full-width [`Picker`] that everything below it is downstream of, and every row under that
-//! drawn **inert** — faint and taking no click — until the first is answered. Hidden rows would
-//! make the form's shape jump as it is filled in, which is a form the reader has to re-read after
-//! every answer; `crate::ui::new_agent` states the rule and this follows it.
+//! **Pages of the project settings dialog, drawn in place of the source list.** They are
+//! `detail_page`s: a Back with the leave guard, a body and a pinned footer. They were a modal over
+//! that dialog; a settings page that manages records drills in instead.
+//!
+//! **The New agent modal's shape, deliberately.** A first full-width [`Picker`] that everything
+//! below it is downstream of, and every row under that drawn **inert** — faint and taking no click
+//! — until the first is answered. Hidden rows would make the form's shape jump as it is filled in,
+//! which is a form the reader has to re-read after every answer; `crate::ui::new_agent` states the
+//! rule and this follows it.
 //!
 //! **The folder field is answered by Kubiq's own picker, never the platform's.** A source's folder
 //! lives on the machine the *host* runs on, which the window's own chooser cannot see past — so
 //! the icon beside the field raises the host-backed dialog `crate::app::host_browse` drives. The
 //! field itself is read-only: the path is the host's word for it, not something to be typed.
 
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, Focusable, IntoElement, ParentElement, Styled,
     Window, div, px,
 };
 use gpui_component::IconName;
-use gpui_component::input::Input;
 
-use kubiq_proto::kb::{KbAccess, KbStore};
+use kubiq_proto::ids::KbSourceId;
+use kubiq_proto::kb::{KbAccess, KbOrigin, KbSourceState, KbStore};
 
 use crate::app::AppState;
-use crate::state::kb::{KbKind, KbList, KbSourceForm, KbUrlCheck};
+use crate::state::kb::{KbKind, KbList, KbPasswordMode, KbSourceForm, KbUrlCheck};
 use crate::state::navigator::subsequence;
-use crate::state::overlay::Layer;
 use crate::theme;
 use crate::theme::{Family, Role};
 use crate::ui::kit::{
-    Picker, PickerStyle, check_box, elided, ghost_button, hint_row, label_hint, primary_button,
-    slab,
+    Picker, PickerStyle, Status, Width, check_box, check_label, detail_footer, detail_page, elided,
+    form_group, ghost_button, hint_row, inline_confirm, label_hint, setting_row, slab, status_line,
+    text_field,
 };
-use crate::ui::sink::style::{framed_active, input_on};
 use crate::ui::{handler, indexed};
 
-/// How wide every control in the right-hand column is drawn. One width for all of them, so the
-/// column reads as a column rather than as a ragged edge — `ui::new_agent`'s own constant, said
-/// again here because the kit knows nothing about either form.
-const CONTROL_WIDTH: f32 = 230.;
+/// How wide every control in the right-hand column is drawn: the settings drill-in's one control
+/// column, so the column reads as a column rather than as a ragged edge.
+const CONTROL_WIDTH: f32 = theme::SETTINGS_CONTROL_WIDTH;
 
-/// The modal. Its body is [`body`]; only the title and the footer are its own.
-pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+/// The "New source" page. Its body is [`body`]; the Back, the footer and the leave guard are the
+/// drill-in's own.
+pub fn page(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
     let Some(form) = app.workbench.kb_source.clone() else {
         return div().into_any_element();
     };
     let view = cx.entity();
     let ready = form.is_answerable();
 
-    let footer = div()
-        .flex()
-        .flex_1()
-        .min_w(px(0.))
-        .items_center()
-        .justify_end()
-        .gap_2()
-        .child(ghost_button(
-            "kb-source-cancel",
-            None,
-            "Cancel",
+    let banner = app.workbench.settings.detail.confirm_back.then(|| {
+        inline_confirm(
+            "kb-source-discard",
+            "Discard unsaved changes?",
+            "Discard",
+            "Keep editing",
+            false,
             cx.listener(|this, _, _, cx| this.close_kb_source_form(cx)),
-        ))
-        .child(
-            primary_button(
-                "kb-source-confirm",
-                None,
-                "Add source",
-                cx.listener(|this, _, _, cx| this.confirm_kb_source(cx)),
-            )
-            .when(!ready, |button| button.opacity(0.5)),
+            cx.listener(|this, _, _, cx| this.detail_keep(cx)),
         )
-        .into_any_element();
-
-    crate::ui::kit::modal(
+    });
+    let footer = detail_footer(
         "kb-source",
-        theme::accent(),
-        "Add a source",
-        body(app, &form, window, cx),
+        ready,
+        "Name the source and finish its setup first.",
+        None,
+        cx.listener(|this, _, _, cx| this.close_kb_source_form(cx)),
+        // `confirm_kb_source` refuses a form that is not answerable, so a click on a drawn-off
+        // Save does nothing either way.
+        cx.listener(|this, _, _, cx| this.confirm_kb_source(cx)),
+    );
+
+    detail_page(
+        "kb-source",
+        &["Knowledge base", "New source"],
+        move |_, _, cx| {
+            view.update(cx, |this, cx| {
+                let values = this.kb_add_values();
+                if this.detail_may_leave(values, cx) {
+                    this.close_kb_source_form(cx);
+                }
+            })
+        },
+        banner,
+        vec![body(app, &form, window, cx)],
         footer,
-        // Its own pickers' lists and the folder dialog it raises are both painted over it, so an
-        // outside click while either is up is theirs: `ui::dismiss` yields to whatever sits above
-        // this rung.
-        crate::ui::dismiss(&view, Layer::KbSource, |this, _, cx| {
-            this.close_kb_source_form(cx)
-        }),
-        window,
     )
+}
+
+/// The edit page of one source: where it comes from (read-only), its state, the filter, the
+/// wiki's password, and the Remove in the footer.
+pub fn edit_page(
+    app: &AppState,
+    source: KbSourceId,
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    // Everything the page reads off the source, owned, so the listeners below can borrow `cx`.
+    let Some((name, origin, writable, protected, locked, is_git, state)) =
+        app.kb(cx).and_then(|kb| kb.source(source)).map(|view| {
+            (
+                view.name().to_string(),
+                view.origin(),
+                view.status.source.is_writable(),
+                view.is_protected(),
+                view.locked().is_some(),
+                matches!(view.status.source.origin, KbOrigin::Git { .. }),
+                view.status.state.clone(),
+            )
+        })
+    else {
+        return div().into_any_element();
+    };
+    let view = cx.entity();
+    let detail = &app.workbench.settings.detail;
+
+    let banner = detail.confirm_back.then(|| {
+        inline_confirm(
+            "kb-edit-discard",
+            "Discard unsaved changes?",
+            "Discard",
+            "Keep editing",
+            false,
+            cx.listener(|this, _, _, cx| this.close_kb_edit(cx)),
+            cx.listener(|this, _, _, cx| this.detail_keep(cx)),
+        )
+    });
+
+    let delete = if detail.confirm_delete {
+        inline_confirm(
+            "kb-edit-delete-confirm",
+            match is_git {
+                true => "Remove this source? A cloned repository is deleted from disk.",
+                false => "Remove this source?",
+            },
+            "Remove",
+            "Keep",
+            true,
+            cx.listener(move |this, _, _, cx| this.remove_kb_source(source, cx)),
+            cx.listener(|this, _, _, cx| this.detail_keep(cx)),
+        )
+    } else {
+        ghost_button(
+            "kb-edit-delete",
+            Some(IconName::Delete),
+            "Delete",
+            cx.listener(|this, _, _, cx| this.detail_ask_delete(cx)),
+        )
+        .text_color(theme::danger())
+        .into_any_element()
+    };
+    let footer = detail_footer(
+        "kb-edit",
+        true,
+        "",
+        Some(delete),
+        cx.listener(|this, _, _, cx| this.close_kb_edit(cx)),
+        cx.listener(|this, _, window, cx| this.save_kb_edit(window, cx)),
+    );
+
+    let mut about = vec![
+        setting_row(
+            "Origin",
+            "Where this source's documents come from.",
+            div()
+                .flex()
+                .w(px(CONTROL_WIDTH))
+                .child(elided(
+                    "kb-edit-origin",
+                    origin,
+                    theme::text(),
+                    theme::font(Family::Chrome, Role::Body),
+                ))
+                .into_any_element(),
+        ),
+        setting_row(
+            "Access",
+            "Whether documents in this source may be edited through Kubiq.",
+            div()
+                .text_size(theme::font(Family::Chrome, Role::Body))
+                .text_color(theme::text())
+                .child(match writable {
+                    true => "Read and write",
+                    false => "Read only",
+                })
+                .into_any_element(),
+        ),
+    ];
+    if let Some((kind, text)) = state_status(&state) {
+        about.push(status_line(kind, &text));
+    }
+
+    let filter = app.kb_filter_inputs.get(&source).map(|input| {
+        setting_row(
+            "Filter",
+            "Which files the source shows, as space-separated globs. Matched against the file \
+             name only. Empty shows everything.",
+            text_field("kb-edit-filter", input, Width::Fill, window, cx).into_any_element(),
+        )
+    });
+
+    let mut groups = vec![form_group("Source", about)];
+    groups.extend(filter.map(|row| form_group("Documents", vec![row])));
+    if protected {
+        groups.push(form_group(
+            "Password",
+            vec![password_rows(app, source, locked, window, cx)],
+        ));
+    }
+
+    detail_page(
+        "kb-edit",
+        &["Knowledge base", &name],
+        move |_, _, cx| {
+            view.update(cx, |this, cx| {
+                let values = this.kb_edit_values(cx);
+                if this.detail_may_leave(values, cx) {
+                    this.close_kb_edit(cx);
+                }
+            })
+        },
+        banner,
+        groups,
+        footer,
+    )
+}
+
+/// What a source's state says on its edit page, in the status group's own kinds. `Ready` says
+/// nothing: every source that works would carry it.
+fn state_status(state: &KbSourceState) -> Option<(Status, String)> {
+    match state {
+        KbSourceState::Ready => None,
+        KbSourceState::Pending => Some((Status::Pending, "Waiting to be fetched.".into())),
+        KbSourceState::Syncing { detail } => Some((Status::Pending, detail.clone())),
+        KbSourceState::Failed { error } => Some((Status::Error, error.clone())),
+        KbSourceState::Locked { first_use } => Some((
+            Status::Warning,
+            match first_use {
+                true => "Locked: no password has been set yet.".into(),
+                false => "Locked: enter its password in the explorer to read it.".into(),
+            },
+        )),
+    }
+}
+
+/// The wiki's password. Read state: a "Change password" button. Edit state: the three masked
+/// fields in place, sent with the footer's Save, with the host's refusal under them.
+fn password_rows(
+    app: &AppState,
+    source: KbSourceId,
+    locked: bool,
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let dialog = app
+        .kb(cx)
+        .and_then(|kb| kb.password.clone())
+        .filter(|dialog| dialog.source == source && dialog.mode == KbPasswordMode::Change);
+    let Some(dialog) = dialog else {
+        return setting_row(
+            "Password",
+            "Every document is encrypted under it. Changing it re-encrypts them all.",
+            crate::ui::kit::ghost_button_if(
+                "kb-edit-password",
+                None,
+                "Change password",
+                !locked,
+                "Unlock the wiki first.",
+                cx.listener(move |this, _, window, cx| {
+                    this.open_kb_change_password(source, window, cx)
+                }),
+            )
+            .into_any_element(),
+        );
+    };
+    let mut rows = div().flex().flex_col().gap_2().child(label_hint(
+        "kb-edit-password-hint",
+        "Change password",
+        "Every document is re-encrypted under the new password. The current one is asked for \
+         even though the wiki is open. Save sends it.",
+    ));
+    for field in [&dialog.current, &dialog.new, &dialog.confirm] {
+        rows = rows.child(crate::ui::kb::password::field(field, window, cx));
+    }
+    rows = rows.child(
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(check_label(
+                "kb-edit-password-remember",
+                "Remember in keychain",
+                dialog.remember,
+                true,
+                cx.listener(|this, _, _, cx| this.toggle_kb_password_remember(cx)),
+            ))
+            .child(ghost_button(
+                "kb-edit-password-cancel",
+                None,
+                "Cancel",
+                cx.listener(|this, _, _, cx| this.cancel_kb_password(cx)),
+            )),
+    );
+    if dialog.busy {
+        rows = rows.child(status_line(
+            Status::Pending,
+            "Changing the password\u{2026}",
+        ));
+    }
+    if let Some(error) = dialog.error.as_ref() {
+        rows = rows.child(status_line(Status::Error, error));
+    }
+    rows.into_any_element()
 }
 
 /// The rows, top to bottom: what it is called, what kind it is, the one thing that kind needs, and
@@ -92,7 +320,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
 fn body(
     app: &AppState,
     form: &KbSourceForm,
-    window: &mut Window,
+    window: &Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     let view = cx.entity();
@@ -115,12 +343,13 @@ fn body(
                 "What the knowledge base explorer calls this source. Filled in from the folder or \
                  the repository until you type your own.",
             ))
-            .child(
-                framed_active(theme::border(), input_on(&app.kb_name_input, window, cx))
-                    .h(px(28.))
-                    .items_center()
-                    .child(Input::new(&app.kb_name_input).appearance(false)),
-            ),
+            .child(text_field(
+                "kb-source-name",
+                &app.kb_name_input,
+                Width::Fill,
+                window,
+                cx,
+            )),
     );
 
     // 2 ─ the question everything below is downstream of, drawn as a question of its own: its
@@ -203,6 +432,7 @@ fn body(
                 .child(crate::ui::kit::icon_button(
                     "kb-source-browse",
                     IconName::FolderOpen,
+                    "Choose folder",
                     false,
                     cx.listener(|this, _, window, cx| this.browse_kb_source_folder(window, cx)),
                 ))
@@ -227,12 +457,13 @@ fn body(
                 .gap_1()
                 .w(px(CONTROL_WIDTH))
                 .child(
-                    framed_active(theme::border(), input_on(&app.kb_url_input, window, cx))
-                        .h(px(26.))
-                        .flex_1()
-                        .min_w(px(0.))
-                        .items_center()
-                        .child(Input::new(&app.kb_url_input).appearance(false)),
+                    text_field(
+                        "kb-source-url",
+                        &app.kb_url_input,
+                        Width::Grow,
+                        window,
+                        cx,
+                    ),
                 )
                 .child(ghost_button(
                     "kb-source-check",
@@ -410,7 +641,7 @@ fn picker_row<T: Clone + PartialEq + 'static>(
     cx: &App,
     pick: impl Fn(&mut AppState, T, &mut Window, &mut Context<AppState>) + 'static,
 ) -> AnyElement {
-    let picker = picker_of(
+    let mut picker = picker_of(
         app,
         view,
         form,
@@ -424,8 +655,11 @@ fn picker_row<T: Clone + PartialEq + 'static>(
         cx,
         pick,
     );
+    // An inert list says why on hover: the note beside it is the reason.
+    if !enabled {
+        picker = picker.tooltip(note.to_string());
+    }
     div()
-        .when(!enabled, |this| this.opacity(0.5))
         .child(hint_row(
             ElementId::Name(format!("{id}-hint").into()),
             label,

@@ -7,7 +7,6 @@
 //!
 //! The shape is the database password prompt's (`ui::db::explorer::password_prompt`), on purpose.
 
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, Entity, Focusable as _, InteractiveElement, IntoElement,
     ParentElement, Styled, Window, div, px,
@@ -18,7 +17,7 @@ use crate::app::AppState;
 use crate::state::kb::KbPasswordMode;
 use crate::state::overlay::Layer;
 use crate::theme::{self, Family, Role};
-use crate::ui::kit::{check_box, ghost_button, modal, modal_note, primary_button};
+use crate::ui::kit::{check_box, ghost_button, modal, modal_note, primary_button_if};
 
 const CONTEXT: &str = "KbPassword";
 const FIELD_CONTEXT: &str = "KbPassword > Input";
@@ -136,15 +135,14 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             "Cancel",
             cx.listener(|this, _, _, cx| this.cancel_kb_password(cx)),
         ))
-        .child(
-            primary_button(
-                "kb-password-confirm",
-                None,
-                confirm_label,
-                cx.listener(|this, _, window, cx| this.submit_kb_password(window, cx)),
-            )
-            .when(busy, |button| button.opacity(0.5)),
-        )
+        .child(primary_button_if(
+            "kb-password-confirm",
+            None,
+            confirm_label,
+            !busy,
+            "Wait for the current step to finish.",
+            cx.listener(|this, _, window, cx| this.submit_kb_password(window, cx)),
+        ))
         .into_any_element();
 
     modal(
@@ -161,7 +159,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
 }
 
 /// One masked field, framed as the DB prompt's is. The focus ring follows the field's own handle.
-fn field(input: &Entity<InputState>, window: &Window, cx: &App) -> AnyElement {
+pub(crate) fn field(input: &Entity<InputState>, window: &Window, cx: &App) -> AnyElement {
     let focused = input.read(cx).focus_handle(cx).is_focused(window);
     crate::ui::kit::field(theme::border(), focused)
         .h(px(30.))

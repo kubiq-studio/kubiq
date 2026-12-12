@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, ClickEvent, Div, ElementId, FontWeight,
-    InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, Rgba, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, point, pulsating_between,
-    px, relative,
+    Animation, AnimationExt as _, AnyElement, App, ClickEvent, Div, ElementId, Focusable,
+    FontWeight, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, Rgba,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, point,
+    pulsating_between, px, relative,
 };
 use gpui_component::{Icon, IconName, Sizable as _, Size};
 
@@ -156,6 +156,7 @@ pub fn pill(edge: Rgba) -> Div {
 /// [`removable_tag`] is this with a dismiss beside it, built from this one rather than written
 /// twice: the two are the same object in two states of a list's life — before it is sent, and
 /// after — and a second copy of the pill is how they drift apart.
+#[allow(clippy::too_many_arguments)]
 pub fn tag(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -237,16 +238,26 @@ pub fn badge(text: &str, color: Rgba) -> impl IntoElement {
         .font_weight(FontWeight::SEMIBOLD)
 }
 
+/// The one type tag of a settings row: what kind of record it is or where it came from
+/// (`stdio`, `Installed`, `Inherited`, `read-only`, `pinned`). A [`badge`] in the muted text
+/// colour, never coloured: colour on a row is for state, which is a [`state_chip`].
+pub fn type_tag(text: &str) -> AnyElement {
+    badge(text, theme::text_muted()).into_any_element()
+}
+
 /// A square icon button. `active` is what the titlebar's panel toggles use to show a panel is open.
 ///
-/// The icon is anything that converts into one, so a `gpui-component` variant and one of Kubiq's
-/// own [`super::KubiqIcon`] rows both pass without the kit knowing which set it is drawing from.
+/// **`tip` is required**: an icon alone never carries a control's meaning. The icon is anything
+/// that converts into one, so a `gpui-component` variant and one of Kubiq's own
+/// [`super::KubiqIcon`] rows both pass without the kit knowing which set it is drawing from.
 pub fn icon_button(
     id: impl Into<ElementId>,
     icon: impl Into<Icon>,
+    tip: impl Into<SharedString>,
     active: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let tip: SharedString = tip.into();
     let fg = if active {
         theme::accent()
     } else {
@@ -269,37 +280,40 @@ pub fn icon_button(
     root.hover(|this| this.bg(theme::hover()))
         .child(Icon::new(icon).with_size(Size::Small).text_color(fg))
         .on_click(on_click)
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+        })
 }
 
-/// An [`icon_button`] that names itself in a tooltip. With `enabled` false it is drawn faint, takes
-/// no hover and no click, and keeps the tooltip so the reader still learns what it is.
-pub fn icon_button_tip(
+/// An [`icon_button`] that can be switched off. With `enabled` false it takes no hover and no
+/// click, is drawn in the disabled colour, and keeps the tooltip so the reader still learns what
+/// it is. Pass the reason in `tip` when the reason is what the reader needs.
+pub fn icon_button_if(
     id: impl Into<ElementId>,
     icon: impl Into<Icon>,
     tip: impl Into<SharedString>,
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    if enabled {
+        return icon_button(id, icon, tip, false, on_click);
+    }
     let tip: SharedString = tip.into();
-    let root = if enabled {
-        icon_button(id, icon, false, on_click)
-    } else {
-        div()
-            .id(id)
-            .size(px(30.))
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .child(
-                Icon::new(icon)
-                    .with_size(Size::Small)
-                    .text_color(theme::text_faint()),
-            )
-    };
-    root.tooltip(move |window, cx| {
-        gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-    })
+    div()
+        .id(id)
+        .size(px(30.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .child(
+            Icon::new(icon)
+                .with_size(Size::Small)
+                .text_color(theme::disabled_text()),
+        )
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+        })
 }
 
 /// A verb on one row of a settings list. Each has one icon and one tooltip, so the same action
@@ -336,6 +350,8 @@ pub enum RowAction {
     Copy,
     /// Open what the row names (a published URL).
     Open,
+    /// Sign in to what the row names (an MCP server that asks for it).
+    SignIn,
 }
 
 impl RowAction {
@@ -360,6 +376,7 @@ impl RowAction {
             RowAction::Forget => IconName::Ban.into(),
             RowAction::Copy => IconName::Copy.into(),
             RowAction::Open => IconName::ExternalLink.into(),
+            RowAction::SignIn => IconName::CircleUser.into(),
         }
     }
 
@@ -385,6 +402,7 @@ impl RowAction {
             RowAction::Forget => "Forget secret",
             RowAction::Copy => "Copy",
             RowAction::Open => "Open",
+            RowAction::SignIn => "Sign in",
         }
     }
 }
@@ -397,7 +415,7 @@ pub struct RowActionButton {
     action: RowAction,
     tip: Option<SharedString>,
     enabled: bool,
-    on_click: Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
+    on_click: crate::ui::kit::settings::OnClick,
 }
 
 /// A row's verb as an icon button: [`RowAction`] fixes the icon and the tooltip; `.tip(..)`
@@ -463,6 +481,22 @@ impl gpui::RenderOnce for RowActionButton {
     }
 }
 
+/// A settings row's one quick verb, as a labelled text button: `Test`, `Clone`, `Sign in`,
+/// `Forget`, `Disconnect`. A row has at most one. Edit (and Delete, on a record with no drill-in)
+/// stay icon-only [`row_action`]s after it. With `enabled` false it is drawn disabled and its
+/// tooltip is `reason`.
+pub fn row_verb(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    reason: impl Into<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    ghost_button_if(id, None, label, enabled, reason, on_click)
+        .h(px(24.))
+        .into_any_element()
+}
+
 /// A text button with no fill, used for `+ New chat` and the panel header actions.
 pub fn ghost_button(
     id: impl Into<ElementId>,
@@ -488,6 +522,38 @@ pub fn ghost_button(
     }
 
     root.child(label.into()).on_click(on_click)
+}
+
+/// A [`ghost_button`] that can be switched off. With `enabled` false it takes no listener and no
+/// hover, is drawn in the disabled tokens, and its tooltip is `reason`.
+pub fn ghost_button_if(
+    id: impl Into<ElementId>,
+    icon: Option<IconName>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    reason: impl Into<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    if enabled {
+        return ghost_button(id, icon, label, on_click);
+    }
+    let reason: SharedString = reason.into();
+    let mut root = div()
+        .id(id)
+        .h(px(26.))
+        .px_2()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .text_size(theme::font(Family::Chrome, Role::Body))
+        .text_color(theme::disabled_text());
+    if let Some(icon) = icon {
+        root = root.child(Icon::new(icon).with_size(Size::XSmall));
+    }
+    root.child(label.into()).tooltip(move |window, cx| {
+        gpui_component::tooltip::Tooltip::new(reason.clone()).build(window, cx)
+    })
 }
 
 /// The context-window donut in the chat's status strip.
@@ -789,6 +855,133 @@ pub fn choice_pill(
         .on_click(on_click)
 }
 
+/// A wrapping row of pills or tags. **The one row every choice and every tag list sits in**: it
+/// wraps onto a second line at a narrow width and owns the gap, so a call site never spaces pills.
+pub fn pill_row(children: impl IntoIterator<Item = AnyElement>) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_1()
+        .children(children)
+}
+
+/// A group of named options with one selected: what a closed set of two to five values is drawn as.
+/// `options` are `(label, tooltip)`; `selected` is an index into them.
+///
+/// With `enabled` false every option is inert, drawn in the disabled tokens, and its tooltip is
+/// the reason the group is off, so the reader learns why. `id` must be unique on the screen.
+pub fn choice_group(
+    id: impl Into<ElementId>,
+    options: &[(&str, Option<&str>)],
+    selected: usize,
+    enabled: bool,
+    on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Div {
+    let id: ElementId = id.into();
+    let on_pick = std::rc::Rc::new(on_pick);
+    pill_row(options.iter().enumerate().map(|(ix, (label, tip))| {
+        let pill_id = ElementId::Name(format!("{id}-{ix}").into());
+        let tip: Option<SharedString> = tip.map(|tip| tip.to_string().into());
+        let button = if enabled {
+            let on_pick = on_pick.clone();
+            choice_pill(
+                pill_id,
+                label.to_string(),
+                ix == selected,
+                move |_, window, cx| on_pick(ix, window, cx),
+            )
+        } else {
+            pill(theme::border())
+                .h(px(24.))
+                .px_2p5()
+                .id(pill_id)
+                .bg(theme::disabled_fill())
+                .child(mono(label.to_string(), theme::disabled_text()))
+        };
+        match tip {
+            Some(tip) => button
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                })
+                .into_any_element(),
+            None => button.into_any_element(),
+        }
+    }))
+}
+
+/// How wide a [`text_field`] is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Width {
+    /// The whole row, up to [`TEXT_FIELD_MAX`].
+    Fill,
+    /// A fixed width, for a short value (a port, a count).
+    Fixed(Pixels),
+    /// The room left in a row, shrinking to nothing. For a field beside other controls.
+    Grow,
+}
+
+/// The widest a filling [`text_field`] grows. A path or a name does not need a 900-pixel box.
+pub const TEXT_FIELD_MAX: f32 = 420.0;
+
+/// One text entry in the kit's frame: [`field`], with its focus read from the input's own state so
+/// the active box is underlined without the caller threading a flag.
+pub fn text_field(
+    id: impl Into<ElementId>,
+    input: &gpui::Entity<gpui_component::input::InputState>,
+    width: Width,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    text_field_with(id, input, width, window, cx, |input| input)
+}
+
+/// [`text_field`] with a say in how the input is built: `.readonly(true)` for a path the user may
+/// copy but not change, `.mask_toggle()` for a secret.
+pub fn text_field_with(
+    id: impl Into<ElementId>,
+    input: &gpui::Entity<gpui_component::input::InputState>,
+    width: Width,
+    window: &Window,
+    cx: &App,
+    build: impl FnOnce(gpui_component::input::Input) -> gpui_component::input::Input,
+) -> Stateful<Div> {
+    let focused = input.read(cx).focus_handle(cx).is_focused(window);
+    let frame = field(theme::border(), focused)
+        .id(id)
+        .h(px(30.))
+        .px_2()
+        // The value is set in the body size, the size of the row's label. The input's own
+        // default is the library's small text, which the style here overrides.
+        .child(build(
+            gpui_component::input::Input::new(input)
+                .appearance(false)
+                .text_size(theme::font(Family::Chrome, Role::Body)),
+        ));
+    match width {
+        Width::Fill => frame.w_full().max_w(px(TEXT_FIELD_MAX)),
+        Width::Fixed(width) => frame.w(width).flex_none(),
+        Width::Grow => frame.flex_1().min_w(px(0.)),
+    }
+}
+
+/// A multi-line box in the kit's frame, with its focus read from the textarea's own state.
+pub fn text_area(
+    id: impl Into<ElementId>,
+    input: &gpui::Entity<gpui_component::input::TextareaState>,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let focused = input.read(cx).focus_handle(cx).is_focused(window);
+    field(theme::border(), focused).id(id).p_2().w_full().child(
+        gpui_component::input::Textarea::new(input)
+            .appearance(false)
+            .bordered(false)
+            .w_full()
+            .text_size(theme::font(Family::Chrome, Role::Body)),
+    )
+}
+
 /// The one filled button in the window: what a screen's single obvious action is drawn as.
 pub fn primary_button(
     id: impl Into<ElementId>,
@@ -815,6 +1008,39 @@ pub fn primary_button(
     }
 
     root.child(label.into()).on_click(on_click)
+}
+
+/// A [`primary_button`] that can be switched off. With `enabled` false it takes no listener and no
+/// hover, is drawn in the disabled tokens, and its tooltip is `reason`.
+pub fn primary_button_if(
+    id: impl Into<ElementId>,
+    icon: Option<IconName>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    reason: impl Into<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    if enabled {
+        return primary_button(id, icon, label, on_click);
+    }
+    let reason: SharedString = reason.into();
+    let mut root = div()
+        .id(id)
+        .h(px(26.))
+        .px_2p5()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .bg(theme::disabled_fill())
+        .text_size(theme::font(Family::Chrome, Role::Body))
+        .text_color(theme::disabled_text());
+    if let Some(icon) = icon {
+        root = root.child(Icon::new(icon).with_size(Size::XSmall));
+    }
+    root.child(label.into()).tooltip(move |window, cx| {
+        gpui_component::tooltip::Tooltip::new(reason.clone()).build(window, cx)
+    })
 }
 
 /// A chip that is also a switch: the filter pills over the graph, and anything else that is a set
@@ -845,6 +1071,40 @@ pub fn toggle_pill(
         .child(div().size(px(7.)).flex_none().rounded_full().bg(dot))
         .child(mono(label, text))
         .on_click(on_click)
+}
+
+/// A [`toggle_pill`] that can be switched off. With `enabled` false it takes no listener and no
+/// hover, is drawn in the disabled tokens, and its tooltip is `reason`.
+pub fn toggle_pill_if(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    colour: Rgba,
+    active: bool,
+    enabled: bool,
+    reason: impl Into<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    if enabled {
+        return toggle_pill(id, label, colour, active, on_click);
+    }
+    let reason: SharedString = reason.into();
+    pill(theme::border())
+        .h(px(24.))
+        .px_2p5()
+        .gap_1p5()
+        .id(id)
+        .bg(theme::disabled_fill())
+        .child(
+            div()
+                .size(px(7.))
+                .flex_none()
+                .rounded_full()
+                .bg(theme::disabled_text()),
+        )
+        .child(mono(label, theme::disabled_text()))
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(reason.clone()).build(window, cx)
+        })
 }
 
 /// A tick box: what a row is chosen with when several may be.
@@ -880,6 +1140,41 @@ pub fn check_box(
             )
         })
         .on_click(on_click)
+}
+
+/// A [`check_box`] that can be switched off. With `enabled` false it takes no click and no hover,
+/// is drawn in the disabled tokens (ticked or not), and its tooltip is `reason`.
+pub fn check_box_if(
+    id: impl Into<ElementId>,
+    checked: bool,
+    enabled: bool,
+    reason: impl Into<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    if enabled {
+        return check_box(id, checked, on_click);
+    }
+    let reason: SharedString = reason.into();
+    div()
+        .id(id)
+        .size(px(18.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .border_1()
+        .bg(theme::disabled_fill())
+        .border_color(theme::border())
+        .when(checked, |this| {
+            this.child(
+                Icon::new(IconName::Check)
+                    .with_size(Size::XSmall)
+                    .text_color(theme::disabled_text()),
+            )
+        })
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(reason.clone()).build(window, cx)
+        })
 }
 
 /// A [`check_box`] with its label beside it, the whole of it clickable — a feature switch on a
@@ -970,7 +1265,13 @@ pub fn stepper(
         .flex()
         .flex_none()
         .items_center()
-        .child(icon_button((id, 0u32), IconName::Minus, false, on_down))
+        .child(icon_button(
+            (id, 0u32),
+            IconName::Minus,
+            "Decrease",
+            false,
+            on_down,
+        ))
         .child(
             div()
                 .w(px(46.))
@@ -978,7 +1279,13 @@ pub fn stepper(
                 .justify_center()
                 .child(mono(label, theme::text_muted())),
         )
-        .child(icon_button((id, 1u32), IconName::Plus, false, on_up))
+        .child(icon_button(
+            (id, 1u32),
+            IconName::Plus,
+            "Increase",
+            false,
+            on_up,
+        ))
 }
 
 /// A bar that opens and shuts what is under it: a chevron, a heading, and whatever summary the

@@ -200,6 +200,7 @@ fn session(record: &WorkAgent, cx: &mut Context<AppState>) -> AnyElement {
                 .child(icon_button(
                     "info-session-copy",
                     IconName::Copy,
+                    "Copy session id",
                     false,
                     cx.listener(move |_, _, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));

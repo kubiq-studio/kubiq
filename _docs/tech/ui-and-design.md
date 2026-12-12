@@ -6,7 +6,7 @@ status: current
 summary: The GPUI rendering model, the complete theme token set and the rule that no colour escapes it, how a palette is switched, the shape every surface, modal and dialog is drawn in, the page every primitive is looked at on, and the design assets screens are built against.
 read_when: you are building or restyling a screen, adding a colour or a size, switching or extending a palette, raising a modal or the file picker, looking at a primitive on the style reference, or looking for the wireframe a layout came from
 updated: 2026-12-12
-verified: 2026-12-02
+verified: 2026-12-12
 code_anchors: [crates/kubiq/src/theme.rs, crates/kubiq/src/ui/onboarding/mod.rs, assets/icons/icons.yaml, _tools/icons.py, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/mod.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/ui/work.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq/src/ui/board/mod.rs, crates/kubiq/src/state/board.rs, crates/kubiq/src/ui/kit/mod.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/ui/kit/colour.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/kit/menu.rs, crates/kubiq/src/ui/kit/canvas.rs, crates/kubiq/src/ui/kit/blocks.rs, crates/kubiq/src/ui/kit/overlay.rs, crates/kubiq/src/state/overlay.rs, crates/kubiq/src/ui/kit/ribbon.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/src/ui/kit/popover.rs, crates/kubiq/src/ui/size.rs, crates/kubiq/src/app/size.rs, crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/src/ui/sink/style.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/src/ui/navigator.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/tests/dismiss.rs, crates/kubiq/src/ui/remote_hosts.rs]
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -87,6 +87,8 @@ a palette swap changes every surface consistently.
 | Terminal | `selection_background`, `link_underline`, `link_underline_hover` | Selected cells in a pane, and the underline on an OSC 8 or detected URL — brighter when the pointer is over it |
 | Border | `border`, `border_focus` | Ordinary separation, and the focused pane's edge |
 | Status | `danger`, `success`, `warning`, `info`, each with a `_soft` variant | Agent and process states, and the fills behind them — a diff line, a status chip, a state dot's ring |
+| Disabled | `disabled_fill()`, `disabled_text()` | The fill and the text of a control that cannot be used, drawn instead of `.opacity(..)` so the control keeps its shape. Derived from `hover` and `text_faint`, so every palette has a value |
+| Agent role | `role_coordinator()`, `role_worker()`, `role_doc()`, `role_other()` | The badge ink of an agent definition's role tag, one token per role. Derived from `accent`, `info`, `agent_controlled` and `text_muted` |
 | Agent edit | `agent_edit_flash()` | The tint a markdown row takes when another writer changed it under the reader, faded out over ~1.8 s with `fade` (`D208`) — derived from `agent_controlled`, so it has a value in every palette |
 | Symbol | `symbol_highlight()`, `symbol_highlight_def()` | The fill behind each occurrence of the name at the caret in a code buffer, and behind the name under a resting pointer. The definitions take the stronger one. Derived from `text` at two alphas declared in `theme.rs`, so every palette has both, and neither reads as the selection or a search match |
 | Provenance | `edit_human`, `edit_agent`, `edit_origin(is_human)` | Who last rewrote a line of an annotated document — the underline under a changed run in a plan or mission document's tab. Two hues nothing else on that surface uses, because the annotated passages under the same text take `info_soft` and `success_soft` |
@@ -466,9 +468,9 @@ are that rule plus the one thing `icon_button` has no room for — a control wit
 keep the 30px square and the full row height, and at the history's end they draw in `text_faint()`
 and answer neither pointer nor click, which is why they have their own helper in `ui/titlebar.rs`
 and a 1px rule rather than a gap between them and the `⌘K` field. A strip whose icon buttons need
-naming uses `kit::icon_button_tip`: an `icon_button` with a tooltip, which disabled draws in
-`text_faint()`, answers neither hover nor click and keeps the tooltip so the reader still learns what
-it is. The Git strip's actions are all that (`ui/git/mod.rs`, `toolbar()`).
+naming uses `kit::icon_button_if`: an `icon_button` that, disabled, draws in the disabled colour,
+answers neither hover nor click and keeps the tooltip so the reader still learns what it is. The tip
+is a required argument of `icon_button` itself, so no icon button lacks one. The Git strip's actions are all that (`ui/git/mod.rs`, `toolbar()`).
 
 **A split button is the one control allowed not to be square.** Where an action has a second, narrower
 way in, the chevron is `SPLIT_CHEVRON_WIDTH`, half an icon button, set flush against the action with
@@ -578,8 +580,9 @@ with two answers — `danger: true` draws the `danger` edge for something irreve
 and primary button shapes every other footer in the window uses. **`prompt_modal`** is one labelled
 field and a confirm: the caller owns the field's `InputState`, so what was typed survives a redraw
 and the caller reads it back when the confirm fires, and `confirm_enabled: false` dims the confirm
-button the same `.opacity(0.5)` way a disabled action dims everywhere else — there is no second
-disabled style. Both close over `kit::modal`'s scrim, edge and dismiss rules rather than repeating
+button with `.opacity(0.5)`. A settings page does not use `prompt_modal`: its disabled buttons are
+`primary_button_if` and `ghost_button_if`, which draw the disabled tokens and give the reason in the
+tooltip. Both close over `kit::modal`'s scrim, edge and dismiss rules rather than repeating
 them; a screen that needs a bespoke body still reaches for `kit::modal` directly, as the harness
 login does.
 
@@ -594,27 +597,34 @@ different asks. The four sizes live beside the state, in `state/file_picker.rs`,
 what a resize is clamped against rather than what a screen is laid out on.
 
 **A page overlay is that same dialog, with a nav, and it does not resize.** Application settings
-and project settings are this shape: `SETTINGS_WIDTH` by `SETTINGS_HEIGHT` for both, clamped to
-the viewport, switching nav sections must not change the panel's size. They keep the modal's
-scrim, coloured left edge, outside-click dismiss and `deferred` priority, and they are painted
-from the shell over the window rather than from `kit::modal`. The furniture — `heading`,
-`setting_row`, `hint_row`, `label_hint`, `nav_item` — lives in `ui/kit/settings.rs` so the kitchen
-sink draws the same rows.
+and project settings are this shape, and `kit::settings::dialog` draws both: `SETTINGS_WIDTH` by
+`SETTINGS_HEIGHT`, clamped to the viewport less `SETTINGS_DIALOG_MARGIN` (`theme::settings_dialog_size`).
+Switching nav sections must not change the panel's size. The frame keeps the modal's scrim, coloured
+left edge, outside-click dismiss and `deferred` priority, and the shell paints it over the window
+rather than through `kit::modal`. The header is `SETTINGS_HEADER_HEIGHT` high and its close is an
+`icon_button` "Close (Esc)". The furniture lives in `ui/kit/settings.rs` so the kitchen sink draws
+the same rows: `heading`, `setting_row`, `setting_row_status`, `hint_row`, `label_hint`, `nav_item`,
+`section_bar`, `section_page`, `record_list`, `list_row`, `status_line`, `banner`, `form_group`,
+`detail_page`, `form_page`, `draft_footer`, `discard_confirm`, `inline_confirm`, `delete_control`,
+`requires_record` and `secret_row`.
 
 **The nav and the body are one component, `kit::settings_split`, and both of them scroll.** A
-container passes its id prefix, its nav rows and its body; the component gives each half an id and
+container passes its id prefix, a pinned `search` slot, its `NavGroup`s (each with an optional label)
+and its body; the component gives each half an id and
 `overflow_y_scroll`, so neither a nav longer than the panel nor a section longer than it can grow
 the dialog (`T-244`). The height a `flex_1` body resolves against has to be definite for that to
 work: a panel with only a `max_h` is a panel whose body hugs its content and overflows past the
 window instead of scrolling inside it, which is what the project dialog did.
 
-**Only the middle of a settings page scrolls, and only vertically.** That is the rule. Today the nav
-search is the first row inside the nav scroller, and `detail_page` takes the unclamped height. The
-pinned `search` slot, the pinned section bar (`kit::section_bar`) and the clamped detail height are
-backlog rows G525, G519 and G526. A long value elides or wraps, so the body has nothing to scroll
-horizontally. Values that do not are G524. The supported minimum window is 1024×640. The page rules themselves — sections, save models, records,
-controls and feedback — are the workbench document's, under "Every settings page follows one set of
-rules".
+**Only the middle of a settings page scrolls, and only vertically.** The nav search is pinned
+above the nav scroller, the section bar (`kit::section_bar`) is pinned above its body, and the
+`detail_page`, `section_page` and `form_page` take the body height the dialog measured
+(`theme::set_detail_height`). A long value elides or wraps, so the body has nothing to scroll
+horizontally. The supported minimum window is 1024×640. The page rules themselves — sections, save
+models, records, controls and feedback — are the workbench document's, under "Every settings page
+follows one set of rules". `just settings-lint` (`_tools/settings-lint.sh`) fails on a dimmed button, a
+literal `px(52.)`, a `field(..)` with a literal `false` focus, a modal in a settings file, an id in a
+user-facing string and a pointer that names no nav label.
 
 **A `setting_row` wraps rather than crushes its label.** The label column has a floor, and a
 control wider than what is left — a field-style picker, a row of four pills naming an indexing
@@ -724,7 +734,9 @@ at, such as the file the conversation menu's dump row is writing. A tooltip neve
 meaning — the label says what the row does, and a row whose label needs the hover to be understood
 is a label that wants rewriting. `kit::Picker` may carry a filter field of its own,
 through `.search(&state, focused)` — one `Entity<InputState>` drawn at the top of the panel, in the
-same `field(...)` shape `project_menu.rs`'s hand-rolled search uses. The picker never filters: the
+same `field(...)` shape `project_menu.rs`'s hand-rolled search uses. A list longer than
+`AUTO_SEARCH_ABOVE` (8) rows gets a search field of the picker's own when the caller passes none, and
+the picker then filters by label itself. Given the caller's search, the picker never filters: the
 caller narrows `items` and keeps a parallel values list in lockstep before building the picker, so
 `on_pick(index)` stays correct by construction, and an empty result after filtering draws one muted
 "No matches" row rather than a panel with nothing in it. `.disabled(indices)` marks rows drawn but
@@ -918,10 +930,10 @@ terminal pane's and a chat view's — keep their own icons for exactly that reas
 
 **No action or icon-only control is unlabelled without also being unexplained.** A button that
 draws no text — an icon-only `ghost_button`, a bare rail or dock icon, a chevron with nothing beside
-it — carries `.tooltip(...)` naming what it does; a value elided for space carries the full string
+it — carries a tooltip naming what it does; a value elided for space carries the full string
 the same way, through `kit::elided`. A control's meaning lives in a word somewhere it can be read,
-never in the icon alone. `G294` names where the tree still falls short of this — the titlebar's
-region toggles and a handful of others draw no tooltip yet.
+never in the icon alone. `kit::icon_button` takes the tip as a required argument, so every icon
+button has one.
 
 **A list row's verbs are icons, one per verb, through `kit::row_action`.** A settings list whose
 rows can be tested, edited, renamed, cloned or deleted draws each of those as `row_action(id,
@@ -936,7 +948,7 @@ verb otherwise keeps the icon and changes only the tooltip — `.tip("Remove")`,
 `Delete` — and `.enabled(false)` draws a verb that is unavailable faint and inert, tooltip kept. The
 order on a row is fixed: lifecycle · `Test`/`StopTest` · `Terminal` · `Copy` · `Forget` · `Edit` ·
 `Rename` · `Clone` · `Delete`, so `Delete` is always last. What stays a labelled button is what is
-not a row's verb: a list's Add (icon+label, at the right of its `list_header`), and a one-off action
+not a row's verb: a list's Add (icon+label, in the `section_bar`), and a one-off action
 a page offers once (`Save`, `Clear URL override`). A settings page of records is a list page with a
 drill-in editor ([`../features/workbench.md`](../features/workbench.md)).
 

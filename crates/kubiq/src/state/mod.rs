@@ -127,8 +127,8 @@ pub use windows::{ProjectGroups, WindowRegistry, WindowSlot};
 pub use work::{WorkProjection, WorkState};
 pub use workbench::{
     AllProjectsState, AttachmentPreview, FileDialog, HarnessChoice, HelpTargeting, MenuId,
-    NewAgentMenu, NewAgentStage, NewAgentSurface, ProjectSettings, ProjectSettingsMode, RailMode,
-    RowAction, SizePrompt, TeamsCreateMenu, TeamsCreateStage, ThemeEditor, ThemePrompt, UrlTarget,
-    ViewerMenu, ViewerMenuRow, WorkbenchState,
+    NewAgentMenu, NewAgentStage, NewAgentSurface, ProjectLeave, ProjectSettings,
+    ProjectSettingsMode, RailMode, RowAction, SizePrompt, TeamsCreateMenu, TeamsCreateStage,
+    ThemeEditor, ThemePrompt, UrlTarget, ViewerMenu, ViewerMenuRow, WorkbenchState,
 };
 pub use zoom::ImageZoom;

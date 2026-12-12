@@ -103,6 +103,7 @@ fn header(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             } else {
                 IconName::ChevronUp
             },
+            "Toggle the diff pane",
             false,
             cx.listener(|this, _, _, cx| this.toggle_git_diff_pane(cx)),
         ))

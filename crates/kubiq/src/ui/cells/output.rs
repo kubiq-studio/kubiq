@@ -80,7 +80,7 @@ fn fenced(text: &str) -> String {
 
 /// The zoom button, top right of a block, shown on hover.
 fn zoom_button(id: String, title: String, facts: String, text: String) -> AnyElement {
-    kit::icon_button_tip(
+    kit::icon_button_if(
         gpui::ElementId::Name(format!("{id}-zoom").into()),
         IconName::Maximize,
         "Zoom (F)",
