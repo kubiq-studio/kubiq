@@ -4,10 +4,11 @@
 //! pulse line, the tiles, the list and the project blocks cannot disagree.
 
 use gpui::{
-    AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    PathBuilder, Rgba, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div,
-    point, px,
+    AnyElement, App, Context, Focusable, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, PathBuilder, Rgba, SharedString, StatefulInteractiveElement, Styled, Window,
+    canvas, div, point, px,
 };
+use gpui_component::input::Input;
 use gpui_component::{Icon, IconName, Sizable as _, Size};
 use kubiq_proto::ids::ProjectId;
 
@@ -17,8 +18,8 @@ use crate::app::stats::ControlAgent;
 use crate::state::stats::{AgentFilter, AgentState, elapsed, matches_query, now_ms, short_tokens};
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::{
-    KubiqIcon, Width, choice_group, harness_icon, icon_button, mono, primary_button,
-    secondary_button, section_label, text_field,
+    KubiqIcon, choice_group, field, harness_icon, icon_button, mono, primary_button,
+    secondary_button, section_label,
 };
 use crate::ui::project_face::project_face;
 
@@ -524,13 +525,33 @@ fn agents_section(
                 view.update(cx, |this, cx| this.set_control_filter(filter, cx));
             },
         ))
-        .child(text_field(
-            "control-search",
-            &app.control_query_input,
-            Width::Fixed(px(200.)),
-            window,
-            cx,
-        ));
+        .child({
+            // The page background, not the section surface, so the field reads as a field.
+            let focused = app
+                .control_query_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window);
+            field(theme::border(), focused)
+                .w(px(200.))
+                .h(px(28.))
+                .px_2()
+                .flex_none()
+                .gap_2()
+                .bg(theme::app_bg())
+                .child(
+                    Icon::new(IconName::Search)
+                        .with_size(Size::XSmall)
+                        .text_color(theme::text_faint()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .text_size(theme::font(Family::Chrome, Role::Body))
+                        .child(Input::new(&app.control_query_input).appearance(false)),
+                )
+        });
 
     let body = if rows.is_empty() {
         let view = cx.entity();
