@@ -200,7 +200,9 @@ while it runs and **Stop** cancels it. **Explain** shows the plan of the stateme
 tree, the costliest node tinted and named, with the engine's raw text beside it; **Explain
 analyze** executes the statement and measures it, so it asks first. On PostgreSQL the question
 names the statement's class (writes, may write, unknown), and the statement runs in a transaction
-that is rolled back. A PostgreSQL plan adds its three worst findings and **Open in analyzer** (see
+that is rolled back. Inside a read-write transaction the session left open, every analyze asks
+(`DbFailureKind::NeedsConfirm`, then a confirmed resend), because it runs in that transaction under
+a savepoint that is rolled back to. A PostgreSQL plan adds its three worst findings and **Open in analyzer** (see
 *Advanced mode — the plan analyzer*). The toolbar is flush chrome
 (buttons full height, icon beside each label, no margin). The result grid is dense: the explorer's
 row height, the `Dense` text role, 6px cell padding. A read-only toggle sits in the toolbar as an
@@ -226,9 +228,11 @@ fill the tab's results, and Stop sends `DbCancel`. An agent tab is never saved a
 passes an AST check before anything is sent (`check_read_only`, fail closed); a refusal names the
 rule. Second, the engine is told to refuse a write itself: a read-only transaction on PostgreSQL
 and MySQL, `query_only` on SQLite, a rolled-back transaction on SQL Server. On PostgreSQL a probe
-savepoint finds a transaction the session left open first, and the statement is then refused: a
-`BEGIN READ ONLY` inside that transaction would make it read-only, and the closing `ROLLBACK` would
-end it. Third, a timeout (30
+(`now() = statement_timestamp()`, which raises no server error) finds a transaction the session
+left open first, aborted ones included, and the statement is then refused: a `BEGIN READ ONLY`
+inside that transaction would make it read-only, and the closing `ROLLBACK` would end it. On a
+read-only connection that transaction holds no write, so it is rolled back and the statement runs.
+Third, a timeout (30
 seconds for the tree and pages, 5 minutes for the SQL editor), a row cap (1 000 by default, 10 000
 at most, and 16 MiB of cells) that sets a *truncated* flag, and a log line per executed statement.
 The interface runs the same AST check for its diagnostics and badge, but only the host's answer
@@ -347,7 +351,7 @@ the engine's guard); the write server sees `rw` connections only and adds `execu
 | `list_tablespaces`, `list_settings` (advanced) | every `PgTablespace`; every `PgSetting`, `filter?` on the name |
 | `list_activity` (advanced) | the `PgActivity` of the server: sessions, locks, prepared transactions, counters; `database?` |
 | `cancel_backend`, `terminate_backend` (write only, advanced, confirmed) | `pg_cancel_backend` or `pg_terminate_backend` of one `pid` |
-| `run_maintenance` (write only, advanced, confirmed) | `VACUUM`, `ANALYZE`, `REINDEX` or `CLUSTER` on a database, schema, table or index; `options?`, `timeout_ms?` (default 15 min). The report has the statement, the time and the server's notices (at most 200 lines) |
+| `run_maintenance` (write only, advanced, confirmed) | `VACUUM`, `ANALYZE`, `REINDEX` or `CLUSTER` on a database, schema, table or index; `options?`, `timeout_ms?` (default 15 min). The report has the statement, the time and the server's notices (the first 100 and the last 100 lines). No `database` is the connection's configured one |
 | `preview_changes` | a JSON list of `PgChange`, rendered with `Render::Preview` (secrets masked); runs nothing, needs no connection |
 | `export_dbml` | the structure as DBML text (see below); `schema?`, `tables?[]`, `timeout_ms?` |
 | `query` | one read-only statement |
@@ -467,8 +471,9 @@ The read is catalog queries only and unlogged: `pg_class`, `pg_attribute`, `pg_c
 `pg_size_pretty`. A partitioned table has no `pg_stat_user_tables` row, so its counters are left
 out. `TableProps::ddl` comes from the pure `pg::ddl::render_table`, in pgAdmin's layout. A generated
 column is written `STORED` or, when `PgColumn::generated_virtual` (`attgenerated = 'v'`, PostgreSQL
-18), `VIRTUAL`. An index no constraint owns is written `CREATE INDEX IF NOT EXISTS`: the index of a
-partitioned table makes its partition's index when the partition is created. The live suite runs
+18), `VIRTUAL`. An index no constraint owns is written `CREATE INDEX`. A partition's index made
+from its parent's index (`PgIndex::inherited`, from `pg_inherits`) is written `CREATE INDEX IF NOT
+EXISTS`, because creating the partition makes it again. The live suite runs
 the DDL of every relation kind again in an empty database and reads back the same properties.
 
 ## Advanced mode — changes and roles
@@ -547,18 +552,36 @@ or why it cannot run (`FULL` with `PARALLEL`, for example). `VACUUM FULL`, `CLUS
 
 Run mints a `DbJobId`, sends `DbMaintenance`, closes the dialog and opens the **Jobs panel**
 (`PanelKind::DbJobs`, bottom). The host runs the job on the window's **admin session** of the
-connection (`Key::Admin`), autocommitted and with no timeout, so a SQL tab is never blocked. It
-reads `server_version_num`, renders the statement again for that version, and answers
-`DbJobStarted`, `DbJobOutput` batches and `DbJobFinished`. sqlx 0.9 has no notice handler: it
-writes each `NoticeResponse` as a `tracing` event on the target `sqlx::postgres::notice`.
-`driver/postgres/notice.rs` installs a scoped dispatch around the statement that catches those
-events and forwards every other event to the previous dispatch. The severity comes from the event
-level, so `INFO` and `LOG` both read `INFO`. Stop sends `DbJobCancel`, which runs
-`pg_cancel_backend` from a side session. The jobs live in the window's memory (`state/db/jobs.rs`,
-at most 5 000 lines each). The list shows the statement, the state and the elapsed time. The log
-shows the statement, the notices, then "Done in 4.2 s", the error or "Cancelled". A finished job
-raises a quiet notification. An agent reaches the same runner through `run_maintenance` and
-`AgentDb::maintenance`. A job still running when its window closes ends on the server on its own.
+connection (`Key::Admin`), autocommitted, so a SQL tab is never blocked. The admin session's dial
+sends no `DbConnectionState`: a failed dial fails the job, not the connection. Each job first
+selects its database, the one it names or else the one the connection opened on
+(`Connection::home_database`), so it never inherits the previous job's. A window's job runs under
+`SET statement_timeout = 0`, so a role or database default cannot end it. The host reads
+`server_version_num`, renders the statement again for that version, and answers `DbJobStarted`,
+`DbJobOutput` batches and `DbJobFinished`. The batch thread is joined before `DbJobFinished`, so
+no output follows it. sqlx 0.9 has no notice handler: it writes each `NoticeResponse` as a
+`tracing` event on the target `sqlx::postgres::notice`. `driver/postgres/notice.rs` installs a
+scoped dispatch around the statement that catches those events and forwards every other event,
+and a `WARNING` or `ERROR` notice too, to the previous dispatch. It rebuilds the callsite cache
+when it ends, so the global level does not stay at `TRACE`. The severity comes from the event
+level, so `INFO` and `LOG` both read `INFO`.
+
+Stop sends `DbJobCancel` (`Runs::cancel_job`). A queued job is marked and ends `Cancelled` without
+`DbJobStarted`. A running job gets `pg_cancel_backend` from a side session, sent only while that
+job still runs (`CancelHandle::cancel_if`), and sent again after 1 s if it still runs, for a Stop
+that came before the statement reached the server. A job that starts between the last check and
+the server's action can still be hit. The jobs live in the window's memory (`state/db/jobs.rs`, at
+most 5 000 lines each, the log names how many older lines it dropped). The list shows the
+statement, the state (`queued` until `DbJobStarted`) and the time since the start. The log shows
+the statement, the notices, then "Done in 4.2 s", the error or "Cancelled". One redraw loop per
+window runs while any project has a job queued or running. A finished job raises a quiet
+notification. A job still running when its window closes ends on the server on its own.
+
+An agent reaches the same runner through `run_maintenance` and `AgentDb::maintenance`. The tool
+resolves the database when it files the write, so the confirm names it. All agents share one admin
+session per connection (`Key::Admin(None, _)`), closed after `IDLE` like theirs. A job waits
+behind another agent's, and that wait counts against its timeout. The report keeps the first 100
+and the last 100 notices, with "… N lines omitted" between them.
 
 ## Advanced mode — the plan analyzer
 
@@ -575,10 +598,18 @@ brief that holds the statement, the digest and the findings.
 The capture is `EXPLAIN (FORMAT JSON, …)` with the options the server version supports
 (`pg::plan::capture::explain_options`: `SETTINGS` from 12, `WAL` and `BUFFERS` without `ANALYZE`
 from 13). The PostgreSQL driver's `explain_with` runs it. A statement that `capture::classify` finds
-read-only runs in `BEGIN READ ONLY`. Every analyze is rolled back. The model, the enrichment and the
-rules are `kubiq-db`'s `pg/plan/` (`model.rs`, `enrich.rs`, `findings.rs`). The enrichment follows
-pev2: time × loops ÷ processes, exclusive time and cost without InitPlan subtrees, and the estimate
-factor. The rules find hotspots, misestimates, rows removed by a filter, heap fetches, hash and sort
+read-only runs in `BEGIN READ ONLY`, and so does a plain plan under the read-only guard
+(`ExplainOptions::read_only`). Every analyze is rolled back. Re-explain reads the SQL tab's lock
+again each time. The model, the enrichment and the rules are `kubiq-db`'s `pg/plan/` (`model.rs`,
+`enrich.rs`, `findings.rs`). The enrichment follows pev2: time × loops ÷ processes (the Gather's
+launched workers plus one), exclusive time and cost without InitPlan subtrees, and the estimate
+factor. A CTE's time and buffers are subtracted from the `CTE Scan` nodes that read it, the first
+scan first, so the CTE counts once. A plan reads up to 1 000 JSON levels (`model::MAX_JSON_DEPTH`);
+a deep one is read on a thread with a large stack. A `CreateIndex` suggestion names only columns a
+condition compares directly, quoted by `pg::quote_ident`: a column only inside a function call
+(`lower(email)`) gives none. The tab caches the graph layout and each node's findings when the plan
+arrives, and the graph builds only the cards in sight. A saved layout keeps the tab's place
+(`PanelKind::DB_PLAN`). After a restart its plan is gone and the panel stays hidden. The rules find hotspots, misestimates, rows removed by a filter, heap fetches, hash and sort
 spills, temporary I/O, cache misses, slow I/O, nested loops, a worker shortfall, lossy bitmaps,
 Memoize misses, disabled nodes, startup cost under a Limit, JIT, planning time, triggers and time
 that no node accounts for. The tab's state is `state/db/analyzer.rs`, its handlers

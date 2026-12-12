@@ -21,7 +21,7 @@ use kubiq_db::pg::plan::{Analysis, Direction, Finding, Group, PgNode, Severity};
 
 use crate::app::AppState;
 use crate::state::db::analyzer::{
-    self as plan, CARD, DbPlanTab, PlanView, StatRow, Step,
+    self as plan, CARD, DbPlanTab, NodeMarks, PlanView, StatRow, Step,
 };
 use crate::theme::{self, Family, Role};
 use crate::ui::dock::TabInfo;
@@ -290,9 +290,12 @@ fn graph(
     window: &mut Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
-    let at = plan::layout(a);
+    let at = &tab.layout;
     let mut board = Board::new(1.0, MARGIN);
     let nodes = a.plan.nodes();
+    if at.len() < nodes.len() || tab.marks.len() < nodes.len() {
+        return div().into_any_element();
+    }
     let shift = |p: (f32, f32)| (p.0 + MARGIN, p.1 + MARGIN);
     for n in &nodes {
         let Some(parent) = n.calc.parent else {
@@ -305,10 +308,21 @@ fn graph(
             colour: theme::fade(theme::text_faint(), 0.6),
         });
     }
+    // Only the cards in sight are built. The window's size bounds the panel's, and the scroll
+    // offset is negative.
+    let view = window.viewport_size();
+    let off = tab.scroll.offset();
+    let (left, top) = (-f32::from(off.x), -f32::from(off.y));
+    let (right, bottom) = (left + f32::from(view.width), top + f32::from(view.height));
     for n in &nodes {
         let id = n.calc.id;
         let (x, y) = shift(at[id]);
-        let worst = a.worst(id);
+        if x + CARD.0 < left || x > right || y + CARD.1 < top || y > bottom {
+            board.covers((x, y, CARD.0, CARD.1));
+            continue;
+        }
+        let marks = &tab.marks[id];
+        let worst = marks.worst;
         let edge = worst.map_or_else(theme::border, severity_colour);
         let card = blocks::block(
             crate::ui::eid2("db-plan-node", tab.session, id),
@@ -345,7 +359,7 @@ fn graph(
                     worst.map_or_else(theme::accent, severity_colour),
                 ))),
         )
-        .child(badges(a, id));
+        .child(badges(marks));
         board.block((x, y, CARD.0, CARD.1), card);
     }
     blocks::scroller(crate::ui::eid("db-plan-graph", tab.session), &tab.scroll)
@@ -354,12 +368,9 @@ fn graph(
 }
 
 /// `▲ High ▲ Medium ◆ 2`: one mark per severity above Info, then how many more.
-fn badges(a: &Analysis, id: usize) -> AnyElement {
-    let mut sevs: Vec<Severity> = a.on_node(id).map(|f| f.severity).collect();
-    sevs.sort();
-    sevs.dedup();
-    sevs.reverse();
-    let total = a.on_node(id).count();
+fn badges(marks: &NodeMarks) -> AnyElement {
+    let sevs = &marks.severities;
+    let total = marks.count;
     div()
         .flex()
         .flex_row()
@@ -441,7 +452,7 @@ fn table(tab: &DbPlanTab, a: &Analysis, key: &str, cx: &mut Context<AppState>) -
     let rows = a.plan.nodes().into_iter().map(|n| {
         let id = n.calc.id;
         let selected = tab.selected == id;
-        let tint = a.worst(id).map(severity_colour);
+        let tint = tab.marks.get(id).and_then(|m| m.worst).map(severity_colour);
         let pct = n
             .calc
             .exclusive_pct

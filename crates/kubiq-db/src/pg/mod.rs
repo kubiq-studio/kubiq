@@ -120,6 +120,10 @@ pub struct PgIndex {
     pub scans: Option<i64>,
     /// Whether a constraint owns it (a primary key or unique constraint). Its DDL is the constraint's.
     pub constraint: bool,
+    /// Whether it is a partition's index made from its partitioned parent's index
+    /// (`pg_inherits`). The parent's index makes it again when the partition is created.
+    #[serde(default)]
+    pub inherited: bool,
 }
 
 /// One grantee's privileges on the table, from `aclexplode(relacl)`.

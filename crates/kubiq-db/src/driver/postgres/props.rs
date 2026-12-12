@@ -159,7 +159,8 @@ pub(super) fn read(
            i.indisunique, i.indisprimary, i.indisvalid, pg_relation_size(i.indexrelid)::text, \
            s.idx_scan::text, \
            EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid \
-                   AND k.conrelid = i.indrelid AND k.contype IN ('p', 'u', 'x')) \
+                   AND k.conrelid = i.indrelid AND k.contype IN ('p', 'u', 'x')), \
+           EXISTS (SELECT 1 FROM pg_inherits h WHERE h.inhrelid = i.indexrelid) \
          FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid \
          JOIN pg_am am ON am.oid = ic.relam \
          LEFT JOIN pg_stat_user_indexes s ON s.indexrelid = i.indexrelid \
@@ -176,6 +177,7 @@ pub(super) fn read(
         size_bytes: s(r, 6).and_then(|t| t.parse().ok()).unwrap_or(0),
         scans: s(r, 7).and_then(|t| t.parse().ok()),
         constraint: flag(r, 8),
+        inherited: flag(r, 9),
     })
     .collect();
 

@@ -181,6 +181,10 @@ pub enum DbRun {
         analyze: bool,
         #[serde(default)]
         buffers: bool,
+        /// The user confirmed that the analyze may write. An analyze inside an open read-write
+        /// transaction without it fails with [`DbFailureKind::NeedsConfirm`].
+        #[serde(default)]
+        confirmed: bool,
     },
 }
 
@@ -228,6 +232,9 @@ pub enum DbFailureKind {
     Unsupported,
     /// This host was built without the drivers.
     Unavailable,
+    /// Nothing ran: the call needs the user's confirm first (an `EXPLAIN ANALYZE` inside an open
+    /// read-write transaction). The caller asks, then sends it again confirmed.
+    NeedsConfirm,
 }
 
 /// A failure, with the sentence to print.
@@ -383,6 +390,7 @@ mod tests {
                 run: DbRun::Explain {
                     analyze: true,
                     buffers: true,
+                    confirmed: false,
                 },
                 opts: DbRunOptions {
                     read_only: true,

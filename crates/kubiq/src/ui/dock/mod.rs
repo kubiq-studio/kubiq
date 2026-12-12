@@ -1641,9 +1641,13 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
     let is_spaces = name == PanelKind::DB_TABLESPACES;
     let is_settings = name == PanelKind::DB_SETTINGS;
     let is_activity = name == PanelKind::DB_ACTIVITY;
+    // A plan tab keeps its place through a mode or project switch. After a restart its plan is
+    // gone, and the panel stays hidden like any database tab without its state.
+    let is_plan = name == PanelKind::DB_PLAN;
     if !is_file && !is_doc && !is_table && !is_sql && !is_board && !is_roles && !is_spaces
         && !is_settings
         && !is_activity
+        && !is_plan
     {
         return PanelKind::from_name(&name);
     }
@@ -1661,6 +1665,9 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
     }
     if is_activity {
         return Some(PanelKind::DbActivity(key()?));
+    }
+    if is_plan {
+        return Some(PanelKind::DbPlan(key()?));
     }
     if is_spaces {
         return Some(PanelKind::DbTablespaces(key()?));

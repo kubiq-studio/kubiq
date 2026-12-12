@@ -619,7 +619,7 @@ impl AppState {
             }
             cx.notify();
         } else {
-            self.db_sql_execute(project, session, jobs, keep_all, None, cx);
+            self.db_sql_execute(project, session, jobs, keep_all, None, false, cx);
         }
     }
 
@@ -640,7 +640,9 @@ impl AppState {
         Some((project, tab.effective_read_only(locked_conn)))
     }
 
-    /// Send the run. `explain` is `Some(analyze)` for a plan.
+    /// Send the run. `explain` is `Some(analyze)` for a plan. `confirmed`: the user said yes to
+    /// an analyze that may write.
+    #[allow(clippy::too_many_arguments)]
     fn db_sql_execute(
         &mut self,
         project: ProjectId,
@@ -648,6 +650,7 @@ impl AppState {
         jobs: Vec<Job>,
         keep_all: bool,
         explain: Option<bool>,
+        confirmed: bool,
         cx: &mut Context<Self>,
     ) {
         let Some(open) = self.projects.get_mut(&project) else {
@@ -669,6 +672,7 @@ impl AppState {
                 Some(analyze) => DbRun::Explain {
                     analyze,
                     buffers: true,
+                    confirmed,
                 },
                 None => DbRun::Query,
             },
@@ -797,7 +801,7 @@ impl AppState {
             }
             cx.notify();
         } else {
-            self.db_sql_execute(project, session, vec![job], false, Some(analyze), cx);
+            self.db_sql_execute(project, session, vec![job], false, Some(analyze), false, cx);
         }
     }
 
@@ -815,10 +819,10 @@ impl AppState {
         if yes {
             match confirm {
                 Confirm::Run { jobs, keep_all } => {
-                    self.db_sql_execute(project, session, jobs, keep_all, None, cx)
+                    self.db_sql_execute(project, session, jobs, keep_all, None, false, cx)
                 }
                 Confirm::Analyze { job, .. } => {
-                    self.db_sql_execute(project, session, vec![job], false, Some(true), cx)
+                    self.db_sql_execute(project, session, vec![job], false, Some(true), true, cx)
                 }
             }
         }
@@ -1015,6 +1019,22 @@ impl AppState {
         let Some(run) = tab.run.clone() else {
             return;
         };
+        // An analyze inside an open read-write transaction: nothing ran, the confirm asks first.
+        if let (Err(failure), Some(job)) = (&reply.result, run.jobs.first())
+            && failure.kind == kubiq_proto::db::DbFailureKind::NeedsConfirm
+        {
+            let check = kubiq_db::pg::plan::classify(&job.sql, Dialect::Postgres).in_transaction();
+            tab.confirm = Some(Confirm::Analyze {
+                job: job.clone(),
+                check,
+            });
+            tab.query = None;
+            tab.run = None;
+            tab.started = None;
+            tab.stopping = false;
+            cx.notify();
+            return;
+        }
         let index = reply.index as usize;
         let mark = reply.result.as_ref().err().and_then(|failure| {
             let job = run.jobs.get(index)?;

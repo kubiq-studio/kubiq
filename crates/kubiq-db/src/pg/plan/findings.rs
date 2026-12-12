@@ -195,24 +195,15 @@ fn table_of(n: &PgNode) -> Option<String> {
     })
 }
 
-/// An identifier as SQL: bare when it is a plain lower-case name, else double-quoted.
+/// An identifier as SQL: the shared rule of `pg::quote_ident` (key words are quoted too).
 pub fn ident(name: &str) -> String {
-    let plain = name
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '$');
-    if plain {
-        name.to_string()
-    } else {
-        format!("\"{}\"", name.replace('"', "\"\""))
-    }
+    crate::pg::quote_ident(name)
 }
 
-/// The columns of `relation` (or its `alias`) a condition names, in order, without repeats.
-/// Empty when the condition does not parse: the rule never guesses a column.
+/// The columns of `relation` (or its `alias`) a condition compares directly, in order, without
+/// repeats. A column only inside a function call (`lower(email) = $1`) is not one: a plain index
+/// on it does not serve the condition. A cast around the column (`(status)::text`) is looked
+/// through. Empty when the condition does not parse: the rule never guesses a column.
 pub fn columns_in(cond: &str, relation: &str, alias: Option<&str>) -> Vec<String> {
     let Ok(mut parser) = Parser::new(&PostgreSqlDialect {}).try_with_sql(cond) else {
         return Vec::new();
@@ -221,20 +212,47 @@ pub fn columns_in(cond: &str, relation: &str, alias: Option<&str>) -> Vec<String
         return Vec::new();
     };
     let mut out: Vec<String> = Vec::new();
-    let mut push = |c: &str| {
-        if !out.iter().any(|o| o == c) {
-            out.push(c.to_string());
+    let mut col = |e: &Expr| {
+        let mut e = e;
+        while let Expr::Nested(inner) | Expr::Cast { expr: inner, .. } = e {
+            e = inner;
         }
-    };
-    let _ = visit_expressions(&expr, |e: &Expr| {
-        match e {
-            Expr::Identifier(id) => push(&id.value),
+        let name = match e {
+            Expr::Identifier(id) => Some(&id.value),
             Expr::CompoundIdentifier(parts) if parts.len() >= 2 => {
                 let qual = &parts[parts.len() - 2].value;
-                if qual == relation || Some(qual.as_str()) == alias {
-                    push(&parts[parts.len() - 1].value);
-                }
+                (qual == relation || Some(qual.as_str()) == alias)
+                    .then(|| &parts[parts.len() - 1].value)
             }
+            _ => None,
+        };
+        if let Some(c) = name
+            && !out.contains(c)
+        {
+            out.push(c.clone());
+        }
+    };
+    // a bare boolean column is a condition too
+    col(&expr);
+    let _ = visit_expressions(&expr, |e: &Expr| {
+        use sqlparser::ast::BinaryOperator as Op;
+        match e {
+            Expr::BinaryOp { left, op, right }
+                if matches!(
+                    op,
+                    Op::Eq | Op::NotEq | Op::Lt | Op::LtEq | Op::Gt | Op::GtEq | Op::PGLikeMatch
+                ) =>
+            {
+                col(left);
+                col(right);
+            }
+            Expr::InList { expr, .. }
+            | Expr::InSubquery { expr, .. }
+            | Expr::Between { expr, .. }
+            | Expr::Like { expr, .. }
+            | Expr::IsNull(expr)
+            | Expr::IsNotNull(expr) => col(expr),
+            Expr::AnyOp { left, .. } | Expr::AllOp { left, .. } => col(left),
             _ => {}
         }
         ControlFlow::<()>::Continue(())

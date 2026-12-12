@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use kubiq_db::conn::DbKind;
 use kubiq_db::driver::{self, CancelHandle, Connection};
@@ -22,6 +22,9 @@ use super::jobs::{self, Job};
 use super::secrets::Secrets;
 use super::store;
 use super::tunnel::{self, SshLookup, Tunnel};
+
+/// How long a job's cancel waits before it goes out the second time ([`Runs::cancel_job`]).
+const REFIRE: Duration = Duration::from_secs(1);
 
 /// What a session knows about where it came from. Everything a job needs that is not the
 /// connection itself.
@@ -46,6 +49,10 @@ pub struct Origin {
     /// dial still in flight (a tunnel takes up to 20 s) then ends silently rather than announcing
     /// a `Connected` nobody asked for any more.
     pub closed: Arc<AtomicBool>,
+    /// Whether a dial says where the connection stands (`DbConnectionState`). An admin session
+    /// says nothing: its dial is not the explorer's connection, and a failed one fails the job,
+    /// not the connection.
+    pub announce: bool,
 }
 
 impl Origin {
@@ -58,6 +65,9 @@ impl Origin {
     }
 
     fn state(&self, state: DbConnState) {
+        if !self.announce {
+            return;
+        }
         self.say(Message::DbConnectionState {
             project_id: self.project,
             conn: self.conn,
@@ -183,11 +193,53 @@ impl Runs {
         query
     }
 
-    /// Stop a job the asking window started.
-    pub fn cancel_job(&self, client: ClientId, job: DbJobId) {
-        let found = self.jobs().get(&job).copied();
-        if let Some((session, query)) = found {
-            self.cancel(client, session, query);
+    /// Stop a maintenance job. `client` is the window that asks: it may stop its own job and an
+    /// agent's. `None` is an agent, which may stop only an agent's job.
+    ///
+    /// A job that is not armed yet is only marked, and [`Self::arm`] then refuses to start it. An
+    /// armed job's cancel goes out on a one-off thread, and only while the job is still in the
+    /// table ([`CancelHandle::cancel_if`]): the admin session runs its jobs one after the other on
+    /// one backend, and a Stop that lands late must not hit the next job. The cancel goes out a
+    /// second time after [`REFIRE`] if the job still runs, because a cancel that arrives between
+    /// the arm and the statement reaching the server finds the backend idle and does nothing.
+    /// A job that starts between the last check and the server acting on the request can still
+    /// be hit. That window is one round trip.
+    pub fn cancel_job(self: &Arc<Self>, client: Option<ClientId>, job: DbJobId) {
+        let Some((_, query)) = self.jobs().get(&job).copied() else {
+            return;
+        };
+        let handle = match self.table().get_mut(&query) {
+            Some(run) if run.client.is_none() || run.client == client => {
+                run.cancelled = true;
+                run.handle.take()
+            }
+            _ => None,
+        };
+        let Some(handle) = handle else {
+            return;
+        };
+        let runs = Arc::downgrade(self);
+        let spawned = std::thread::Builder::new()
+            .name("kubiq-db-cancel".into())
+            .spawn(move || {
+                let still = || {
+                    runs.upgrade()
+                        .is_some_and(|runs| runs.table().contains_key(&query))
+                };
+                for round in 0..2 {
+                    if round > 0 {
+                        std::thread::sleep(REFIRE);
+                    }
+                    if !still() {
+                        return;
+                    }
+                    if let Err(error) = handle.cancel_if(&still) {
+                        tracing::warn!("a database cancel failed: {error}");
+                    }
+                }
+            });
+        if let Err(error) = spawned {
+            tracing::warn!("a database cancel could not start a thread: {error}");
         }
     }
 

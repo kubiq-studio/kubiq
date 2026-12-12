@@ -118,6 +118,14 @@ pub trait CancelHandle: Send + Sync {
     /// `Ok` means the request was sent, not that anything was running. Postgres and MySQL open a
     /// short side connection for it, so this may block for a round trip (or a connect timeout).
     fn cancel(&self) -> Result<()>;
+
+    /// [`Self::cancel`], sent only if `still` answers `true` right before the request goes out.
+    /// A cancel that opens a side connection asks `still` after it connected, so a statement that
+    /// ended meanwhile is not hit by a request meant for it. A statement that starts between that
+    /// last check and the server acting on the request can still be hit.
+    fn cancel_if(&self, still: &dyn Fn() -> bool) -> Result<()> {
+        if still() { self.cancel() } else { Ok(()) }
+    }
 }
 
 /// A live session to one server or file. Blocking; see the module docs for threading.
@@ -155,6 +163,12 @@ pub trait Connection: Send {
     /// The database `query` and `execute` currently run against, as far as the driver knows:
     /// `None` when `connect` named none and nothing was selected since (MySQL, SQL Server).
     fn current_database(&self) -> Option<String>;
+
+    /// The database the connection opened on, before any [`Self::use_database`]. `None` for an
+    /// engine without databases to switch between.
+    fn home_database(&self) -> Option<String> {
+        None
+    }
 
     /// Run a row-returning statement. With `Some(limit)` the driver reads at most `limit` rows
     /// and sets `truncated` if there were more — it does not rewrite the SQL. A statement that

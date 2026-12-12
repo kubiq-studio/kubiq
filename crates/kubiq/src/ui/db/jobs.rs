@@ -33,6 +33,7 @@ pub fn tab(app: &AppState, cx: &gpui::App) -> TabInfo {
 
 fn state_colour(state: &JobState) -> Rgba {
     match state {
+        JobState::Queued => theme::text_muted(),
         JobState::Running => theme::accent(),
         JobState::Done => theme::success(),
         JobState::Failed(_) => theme::danger(),
@@ -54,7 +55,7 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
     let size = theme::font(Family::Chrome, Role::Body);
 
     let any_finished = jobs.list.iter().any(|j| j.state.finished());
-    let stop_target = shown.filter(|j| j.state == JobState::Running).map(|j| (j.id, j.stopping));
+    let stop_target = shown.filter(|j| !j.state.finished()).map(|j| (j.id, j.stopping));
     let toolbar = div()
         .h(px(32.))
         .px_2()
@@ -136,7 +137,13 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
             .into_any_element(),
         Some(job) => {
             let outcome = match &job.state {
-                JobState::Running if job.stopping => ("Stopping…".to_string(), theme::warning()),
+                JobState::Queued | JobState::Running if job.stopping => {
+                    ("Stopping…".to_string(), theme::warning())
+                }
+                JobState::Queued => (
+                    "Queued behind another job on this connection".to_string(),
+                    theme::text_muted(),
+                ),
                 JobState::Running => (format!("Running for {}", elapsed(job)), theme::text_muted()),
                 JobState::Done => (format!("Done in {}", elapsed(job)), theme::success()),
                 JobState::Failed(cause) => (cause.clone(), theme::danger()),
@@ -154,6 +161,12 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
                 .gap_1()
                 .overflow_y_scroll()
                 .child(mono(job.statement.clone(), theme::text_strong()))
+                .when(job.dropped > 0, |log| {
+                    log.child(mono(
+                        format!("… {} earlier lines dropped", job.dropped),
+                        theme::text_muted(),
+                    ))
+                })
                 .children(job.lines.iter().map(|line| {
                     let colour = match line.severity.as_str() {
                         "WARNING" => theme::warning(),

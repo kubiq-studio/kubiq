@@ -6,13 +6,19 @@
 //! length of one call. The statement runs on this thread (the runtime is current-thread), so
 //! every notice it causes reaches that subscriber. The subscriber hands each one to the sink, and
 //! forwards every other event and span to the subscriber that was the default before, so the
-//! host's own log loses nothing.
+//! host's own log loses nothing. A `WARNING` or an `ERROR` notice goes to both.
+//!
+//! A server `INFO` arrives at `TRACE`, so the capture must enable `TRACE` while it lives: its
+//! level hint is `TRACE`. That hint raises the process's global level filter. When the call ends,
+//! [`capture`] drops its subscriber and rebuilds the callsite cache, so the global filter falls
+//! back to what the other subscribers want.
 //!
 //! Severity from the level: `ERROR`, `WARNING`, `NOTICE` and `DEBUG` map one to one. `INFO` and
 //! `LOG` share the lowest level, and are both told as `INFO`.
 
 use tracing::dispatcher::{self, Dispatch};
 use tracing::field::{Field, Visit};
+use tracing::level_filters::LevelFilter;
 use tracing::span::{Attributes, Id, Record};
 use tracing::subscriber::{Interest, Subscriber};
 use tracing::{Event, Level, Metadata};
@@ -26,7 +32,10 @@ const TARGET: &str = "sqlx::postgres::notice";
 pub(super) fn capture<T>(sink: NoticeSink, body: impl FnOnce() -> T) -> T {
     let inner = dispatcher::get_default(Dispatch::clone);
     let capture = Dispatch::new(Capture { inner, sink });
-    dispatcher::with_default(&capture, body)
+    let out = dispatcher::with_default(&capture, body);
+    drop(capture);
+    tracing::callsite::rebuild_interest_cache();
+    out
 }
 
 struct Capture {
@@ -78,6 +87,10 @@ impl Subscriber for Capture {
         is_notice(meta) || self.inner.enabled(meta)
     }
 
+    fn max_level_hint(&self) -> Option<LevelFilter> {
+        Some(LevelFilter::TRACE)
+    }
+
     fn new_span(&self, span: &Attributes<'_>) -> Id {
         self.inner.new_span(span)
     }
@@ -97,6 +110,9 @@ impl Subscriber for Capture {
                 self.inner.event(event);
             }
             return;
+        }
+        if *meta.level() <= Level::WARN && self.inner.enabled(meta) {
+            self.inner.event(event);
         }
         let mut message = Message::default();
         event.record(&mut message);

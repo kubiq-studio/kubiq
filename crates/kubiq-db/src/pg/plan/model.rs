@@ -318,6 +318,54 @@ pub struct PgTrigger {
     pub extra: BTreeMap<String, Value>,
 }
 
+/// The deepest JSON nesting a plan may have. One plan level is two JSON levels (`Plans`, then
+/// the node), so this is about 500 plan levels. serde_json's own limit (128) refuses a plan of
+/// about 60 levels, which a real query can reach. The limit here keeps the recursive readers
+/// below (serde, the enrichment, the layout) far from a stack overflow.
+pub const MAX_JSON_DEPTH: usize = 1000;
+
+/// Read `EXPLAIN` JSON without serde_json's recursion limit, after a check of the nesting
+/// against [`MAX_JSON_DEPTH`].
+pub fn read_json(raw: &str) -> Result<Value, String> {
+    if json_depth(raw) > MAX_JSON_DEPTH {
+        return Err(format!(
+            "plan is nested deeper than {MAX_JSON_DEPTH} JSON levels"
+        ));
+    }
+    let mut de = serde_json::Deserializer::from_str(raw);
+    de.disable_recursion_limit();
+    let v = Value::deserialize(&mut de)
+        .and_then(|v| de.end().map(|()| v))
+        .map_err(|e| format!("plan is not JSON: {e}"))?;
+    Ok(v)
+}
+
+/// The deepest nesting of `[` and `{` outside strings, without recursion.
+pub(crate) fn json_depth(raw: &str) -> usize {
+    let (mut depth, mut max, mut in_str, mut esc) = (0usize, 0usize, false, false);
+    for b in raw.bytes() {
+        if in_str {
+            match b {
+                _ if esc => esc = false,
+                b'\\' => esc = true,
+                b'"' => in_str = false,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_str = true,
+            b'[' | b'{' => {
+                depth += 1;
+                max = max.max(depth);
+            }
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    max
+}
+
 /// One `EXPLAIN (FORMAT JSON)` result: the plan tree and the top-level figures.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PgPlan {
@@ -346,8 +394,7 @@ impl PgPlan {
     /// Read one `EXPLAIN (FORMAT JSON)` output: the array PostgreSQL returns, or its single
     /// object. Not enriched; [`super::analyze`] reads and enriches.
     pub fn parse(raw: &str) -> Result<PgPlan, String> {
-        let v: Value =
-            serde_json::from_str(raw.trim()).map_err(|e| format!("plan is not JSON: {e}"))?;
+        let v = read_json(raw.trim())?;
         let one = match v {
             Value::Array(mut items) if !items.is_empty() => items.swap_remove(0),
             Value::Object(_) => v,
@@ -364,9 +411,16 @@ impl PgPlan {
         self.root.walk()
     }
 
-    /// The node with this id.
+    /// The node with this id. Ids are pre-order, so a subtree's ids are one range: the walk goes
+    /// down through the last child whose id is not past `id`, without a list of every node.
+    /// Needs [`super::enrich`] to have set the ids.
     pub fn node(&self, id: usize) -> Option<&PgNode> {
-        self.nodes().into_iter().nth(id)
+        let mut n = &self.root;
+        while n.calc.id != id {
+            let at = n.plans.partition_point(|c| c.calc.id <= id);
+            n = n.plans.get(at.checked_sub(1)?)?;
+        }
+        Some(n)
     }
 
     /// The total JIT time in milliseconds, when the plan reports one.

@@ -23,7 +23,8 @@ drivers = [
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1"
+# `unbounded_depth`: a deep `EXPLAIN` plan passes serde_json's 128 levels (`pg::plan::read_json`).
+serde_json = { version = "1", features = ["unbounded_depth"] }
 thiserror = "2"
 tracing = "0.1"
 sqlparser = { version = "=0.63.0", default-features = false, features = ["std", "visitor"] }

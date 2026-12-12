@@ -21,6 +21,16 @@ pub struct Plan {
 pub struct ExplainOptions {
     pub analyze: bool,
     pub buffers: bool,
+    /// PostgreSQL: run under the read-only guard. The explain runs in a `BEGIN READ ONLY`
+    /// transaction, and an open transaction refuses it. A read-only connection is read-only
+    /// whatever this says.
+    #[serde(default)]
+    pub read_only: bool,
+    /// PostgreSQL: the user (or the agent's confirm) agreed that the analyze may write. Without
+    /// it, an analyze inside an open read-write transaction is refused with
+    /// [`DbError::NeedsConfirm`](crate::DbError::NeedsConfirm).
+    #[serde(default)]
+    pub confirmed: bool,
 }
 
 /// What [`Plan::raw`] is.

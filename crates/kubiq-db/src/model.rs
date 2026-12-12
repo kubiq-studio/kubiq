@@ -41,6 +41,10 @@ pub enum DbError {
     /// read-only transaction come back as [`DbError::Query`] with the server's message.
     #[error("read-only: {0}")]
     ReadOnly(String),
+    /// The call needs the user's confirm first, and the caller did not say it has one: an
+    /// `EXPLAIN ANALYZE` inside an open read-write transaction. Nothing ran.
+    #[error("{0}")]
+    NeedsConfirm(String),
 }
 
 pub type Result<T, E = DbError> = std::result::Result<T, E>;

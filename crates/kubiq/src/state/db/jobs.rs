@@ -1,9 +1,10 @@
 //! The Jobs panel's list: the maintenance jobs this window started, in memory only.
 //!
 //! A job is filed the moment Run is pressed, under the `DbJobId` the window minted, so it shows
-//! before the host answers. `DbJobStarted` puts the exact statement in, `DbJobOutput` appends the
-//! server's notices, and `DbJobFinished` ends it. A reply for a job the list no longer holds is
-//! dropped. Nothing here is saved: a new window starts with an empty list.
+//! before the host answers. It is queued until `DbJobStarted`, which puts the exact statement in
+//! and starts its clock. `DbJobOutput` appends the server's notices, and `DbJobFinished` ends it.
+//! A reply for a job the list no longer holds, or output for a job that ended, is dropped.
+//! Nothing here is saved: a new window starts with an empty list.
 
 use std::time::Instant;
 
@@ -11,12 +12,14 @@ use kubiq_db::pg::maintenance::PgNotice;
 use kubiq_proto::db::{DbFailure, DbFailureKind};
 use kubiq_proto::ids::{DbConnId, DbJobId};
 
-/// The most notice lines one job keeps. Older lines go first.
+/// The most notice lines one job keeps. Older lines go first, and the log says how many went.
 pub const MAX_LINES: usize = 5_000;
 
 /// Where a job stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JobState {
+    /// Filed, and waiting behind another job on the connection's admin session.
+    Queued,
     Running,
     Done,
     /// The error, as `<what failed>: <cause>` wants its cause.
@@ -27,6 +30,7 @@ pub enum JobState {
 impl JobState {
     pub fn word(&self) -> &'static str {
         match self {
+            JobState::Queued => "queued",
             JobState::Running => "running",
             JobState::Done => "done",
             JobState::Failed(_) => "failed",
@@ -35,7 +39,7 @@ impl JobState {
     }
 
     pub fn finished(&self) -> bool {
-        *self != JobState::Running
+        !matches!(self, JobState::Queued | JobState::Running)
     }
 }
 
@@ -47,9 +51,11 @@ pub struct DbJob {
     /// The statement: the window's own rendering until `DbJobStarted` gives the host's.
     pub statement: String,
     pub lines: Vec<PgNotice>,
+    /// How many of the oldest lines were dropped to keep [`MAX_LINES`].
+    pub dropped: usize,
     pub state: JobState,
-    /// When Run was pressed: the elapsed time while it runs.
-    pub started: Instant,
+    /// When `DbJobStarted` came: the elapsed time while it runs. `None` while queued.
+    pub started: Option<Instant>,
     /// The statement's run time, once the host said.
     pub elapsed_ms: Option<u64>,
     /// Stop was pressed and the answer has not come.
@@ -57,11 +63,12 @@ pub struct DbJob {
 }
 
 impl DbJob {
-    /// Seconds to show: the host's figure once finished, else the time since Run.
+    /// Seconds to show: the host's figure once finished, else the time since the start.
     pub fn seconds(&self) -> f64 {
-        match self.elapsed_ms {
-            Some(ms) => ms as f64 / 1_000.0,
-            None => self.started.elapsed().as_secs_f64(),
+        match (self.elapsed_ms, self.started) {
+            (Some(ms), _) => ms as f64 / 1_000.0,
+            (None, Some(started)) => started.elapsed().as_secs_f64(),
+            (None, None) => 0.0,
         }
     }
 }
@@ -83,8 +90,9 @@ impl DbJobs {
                 conn,
                 statement,
                 lines: Vec::new(),
-                state: JobState::Running,
-                started: Instant::now(),
+                dropped: 0,
+                state: JobState::Queued,
+                started: None,
                 elapsed_ms: None,
                 stopping: false,
             },
@@ -108,16 +116,23 @@ impl DbJobs {
     }
 
     pub fn started(&mut self, id: DbJobId, statement: String) -> bool {
-        self.get_mut(id).map(|job| job.statement = statement).is_some()
+        let Some(job) = self.get_mut(id).filter(|job| job.state == JobState::Queued) else {
+            return false;
+        };
+        job.statement = statement;
+        job.state = JobState::Running;
+        job.started = Some(Instant::now());
+        true
     }
 
     pub fn output(&mut self, id: DbJobId, lines: Vec<PgNotice>) -> bool {
-        let Some(job) = self.get_mut(id) else {
+        let Some(job) = self.get_mut(id).filter(|job| !job.state.finished()) else {
             return false;
         };
         job.lines.extend(lines);
         let over = job.lines.len().saturating_sub(MAX_LINES);
         job.lines.drain(..over);
+        job.dropped += over;
         true
     }
 
@@ -139,9 +154,10 @@ impl DbJobs {
         Some(job)
     }
 
-    /// Stop was pressed. Answers whether the job is still running, so a Stop is worth sending.
+    /// Stop was pressed. Answers whether the job is still queued or running, so a Stop is worth
+    /// sending.
     pub fn stopping(&mut self, id: DbJobId) -> Option<DbConnId> {
-        let job = self.get_mut(id).filter(|job| job.state == JobState::Running)?;
+        let job = self.get_mut(id).filter(|job| !job.state.finished())?;
         job.stopping = true;
         Some(job.conn)
     }
@@ -154,10 +170,11 @@ impl DbJobs {
         }
     }
 
+    /// The jobs queued or running.
     pub fn running(&self) -> usize {
         self.list
             .iter()
-            .filter(|job| job.state == JobState::Running)
+            .filter(|job| !job.state.finished())
             .count()
     }
 }
@@ -182,13 +199,18 @@ mod tests {
         jobs.start(b, conn, "ANALYZE t".into());
         assert_eq!(jobs.shown().map(|job| job.id), Some(b));
         assert_eq!(jobs.running(), 2);
+        assert_eq!(jobs.get(a).unwrap().state, JobState::Queued);
+        assert_eq!(jobs.get(a).unwrap().seconds(), 0.0, "a queued job has no clock");
         assert!(jobs.started(a, "VACUUM public.t".into()));
+        assert_eq!(jobs.get(a).unwrap().state, JobState::Running);
         assert!(jobs.output(a, vec![notice("vacuuming")]));
         assert!(!jobs.output(DbJobId::generate(), vec![notice("stray")]));
         let done = jobs.finished(a, Ok(()), 4200).unwrap();
         assert_eq!((done.state.word(), done.seconds()), ("done", 4.2));
+        assert!(!jobs.output(a, vec![notice("late")]), "an ended job takes no output");
+        assert_eq!(jobs.get(a).unwrap().lines.len(), 1);
         let cancelled = DbFailure::new(DbFailureKind::Cancelled, "stopped");
-        assert_eq!(jobs.stopping(b), Some(conn));
+        assert_eq!(jobs.stopping(b), Some(conn), "a queued job can be stopped");
         jobs.finished(b, Err(cancelled), 10);
         assert_eq!(jobs.get(b).unwrap().state, JobState::Cancelled);
         assert_eq!(jobs.stopping(b), None, "an ended job is not stopped");
@@ -202,10 +224,11 @@ mod tests {
         let mut jobs = DbJobs::default();
         let id = DbJobId::generate();
         jobs.start(id, DbConnId::generate(), "VACUUM".into());
+        jobs.started(id, "VACUUM".into());
         let many = (0..MAX_LINES + 3).map(|n| notice(&n.to_string())).collect();
         jobs.output(id, many);
         let job = jobs.get(id).unwrap();
-        assert_eq!(job.lines.len(), MAX_LINES);
+        assert_eq!((job.lines.len(), job.dropped), (MAX_LINES, 3));
         assert_eq!(job.lines[0].message, "3");
     }
 }

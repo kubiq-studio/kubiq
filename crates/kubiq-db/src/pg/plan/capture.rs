@@ -78,7 +78,22 @@ pub const ROLLBACK_LIMITS: &str = "The transaction is rolled back. A rollback do
     sequence values, work outside the database (dblink, foreign tables, untrusted functions) or \
     the time locks were held.";
 
+/// Why an analyze inside an open read-write transaction asks first, whatever its class.
+pub const IN_TRANSACTION: &str = "A read-write transaction is open on this connection. The \
+    analyze runs inside it, not in a read-only transaction, so a function it calls can write. It \
+    is rolled back to a savepoint, and the open transaction stays open.";
+
 impl AnalyzeCheck {
+    /// The check of an analyze that runs inside an open read-write transaction: a read-only
+    /// class becomes "may write", and the reasons say why.
+    pub fn in_transaction(mut self) -> Self {
+        if self.class == WriteClass::ReadOnly {
+            self.class = WriteClass::MayWrite;
+        }
+        self.reasons.push(IN_TRANSACTION.into());
+        self
+    }
+
     /// Every class but read-only asks before it runs.
     pub fn needs_confirm(&self) -> bool {
         self.class != WriteClass::ReadOnly

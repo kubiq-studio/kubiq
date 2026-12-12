@@ -261,6 +261,8 @@ impl PanelKind {
     pub const DB_TABLESPACES: &'static str = "kubiq.db.tablespaces";
     /// The name every Settings panel answers, on [`Self::DB_TABLE`]'s terms.
     pub const DB_SETTINGS: &'static str = "kubiq.db.settings";
+    /// The name every plan analyzer tab answers, on [`Self::DB_TABLE`]'s terms.
+    pub const DB_PLAN: &'static str = "kubiq.db.plan";
 
     /// The name every named-board tab answers, on [`Self::DB_TABLE`]'s terms: the slug travels in
     /// the payload.
@@ -396,7 +398,7 @@ impl PanelKind {
             PanelKind::DbActivity(_) => Self::DB_ACTIVITY,
             PanelKind::DbTablespaces(_) => Self::DB_TABLESPACES,
             PanelKind::DbSettings(_) => Self::DB_SETTINGS,
-            PanelKind::DbPlan(_) => "kubiq.db.plan",
+            PanelKind::DbPlan(_) => Self::DB_PLAN,
             PanelKind::DbJobs => "kubiq.db.jobs",
             PanelKind::Browser(_) => "kubiq.browser",
             PanelKind::Board(_) => Self::BOARD,

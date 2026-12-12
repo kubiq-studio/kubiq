@@ -12,12 +12,17 @@
 //!   `execute` and `ping` run on it. `schemas`, `objects` and `columns` for another database open
 //!   a second session on demand (a handful are kept). `use_database` makes another database's
 //!   session the current one; the SQL builder drops the database part for Postgres.
-//! - Read-only: the statement is prepared first (the extended protocol's Parse refuses a second
-//!   statement), then runs as `BEGIN READ ONLY` → stmt → `ROLLBACK`. A probe savepoint finds a
-//!   transaction the caller left open first: the call is then refused and that transaction is
-//!   left alone (a `BEGIN READ ONLY` inside it would make it read-only, and the `ROLLBACK` would
-//!   end it). A read-only connection also sets `default_transaction_read_only=on` on every
-//!   session it opens.
+//! - Read-only: a probe (`now() = statement_timestamp()`, no server error) first finds a
+//!   transaction the caller left open: the call is then refused and that transaction is left
+//!   alone (a `BEGIN READ ONLY` inside it would make it read-only, and the `ROLLBACK` would end
+//!   it). On a read-only connection that transaction is rolled back instead and the call goes on.
+//!   Then the statement is prepared (the extended protocol's Parse refuses a second statement),
+//!   and runs as `BEGIN READ ONLY` → stmt → `ROLLBACK`. A read-only connection also sets
+//!   `default_transaction_read_only=on` on every session it opens.
+//! - Explain: under the guard (`ExplainOptions::read_only`) a plain plan also runs in
+//!   `BEGIN READ ONLY`. An analyze outside a transaction runs in one of its own, rolled back. An
+//!   analyze inside the caller's open read-write transaction runs under a savepoint, and only with
+//!   `ExplainOptions::confirmed`: else it is [`DbError::NeedsConfirm`].
 //! - Timeout: `SET LOCAL statement_timeout` inside the read-only transaction, else
 //!   `SET statement_timeout` … `RESET statement_timeout`. Cancel: a short side session to the
 //!   home database runs `pg_cancel_backend(pid)` on the current session's backend.
@@ -118,6 +123,12 @@ struct PgCancel {
 
 impl CancelHandle for PgCancel {
     fn cancel(&self) -> Result<()> {
+        self.cancel_if(&|| true)
+    }
+
+    /// `still` is asked after the side session connected, the slow part, right before the
+    /// `pg_cancel_backend` goes out.
+    fn cancel_if(&self, still: &dyn Fn() -> bool) -> Result<()> {
         let Some(pid) = *self.pid.lock().unwrap_or_else(PoisonError::into_inner) else {
             return Ok(());
         };
@@ -127,6 +138,10 @@ impl CancelHandle for PgCancel {
             .map_err(|e| DbError::Connect(format!("cannot start the async runtime: {e}")))?;
         rt.block_on(async {
             let mut side = open_one(&self.cfg, &self.home).await?;
+            if !still() {
+                let _ = side.close().await;
+                return Ok(());
+            }
             let sent = raw_sql(AssertSqlSafe(format!("SELECT pg_cancel_backend({pid})")))
                 .execute(&mut side)
                 .await
@@ -251,6 +266,54 @@ fn flag(row: &PgRow, i: usize) -> bool {
     text(row, i).is_some_and(|t| t == "t")
 }
 
+/// The read-only guard's refusal when the caller left a transaction open.
+const OPEN_TRANSACTION: &str =
+    "a transaction is open on this connection. Commit or roll it back first";
+
+/// Whether a transaction is open on the session, so the read-only guard cannot start its own.
+///
+/// sqlx tracks the server's transaction status but does not expose it, so a probe asks the
+/// server. Outside a transaction the probe is its own transaction, and its start (`now()`) is the
+/// statement's start (`statement_timestamp()`). Inside a transaction `now()` is earlier. The probe
+/// raises no error on the server. In an aborted transaction it fails with 25P02: that is open too.
+///
+/// On a read-only connection (`conn_ro`) an open transaction holds no write to lose, so it is
+/// rolled back and the probe asks once more. A failed cleanup can then never lock the
+/// connection.
+fn open_transaction(rt: &Runtime, conn: &mut PgConnection, conn_ro: bool) -> Result<bool> {
+    let probe = |conn: &mut PgConnection| -> Result<bool> {
+        match rt.block_on(raw_sql("SELECT now() = statement_timestamp()").fetch_all(&mut *conn)) {
+            Ok(rows) => Ok(!rows.first().is_some_and(|r| flag(r, 0))),
+            // in_failed_sql_transaction
+            Err(e) if code(&e).as_deref() == Some("25P02") => Ok(true),
+            Err(e) => Err(err(e)),
+        }
+    };
+    if !probe(conn)? {
+        return Ok(false);
+    }
+    if !conn_ro {
+        return Ok(true);
+    }
+    rt.block_on(raw_sql("ROLLBACK").execute(&mut *conn)).map_err(err)?;
+    probe(conn)
+}
+
+/// `BEGIN READ ONLY`, with the timeout as `SET LOCAL`, in one round trip. Call it only when
+/// [`open_transaction`] said no. A failure rolls back what it began.
+fn begin_read_only(rt: &Runtime, conn: &mut PgConnection, ms: Option<u128>) -> Result<()> {
+    let timeout = ms.map_or(String::new(), |ms| format!("SET LOCAL statement_timeout = {ms}; "));
+    let sql = format!("BEGIN READ ONLY; {timeout}SELECT current_setting('transaction_read_only')");
+    let rows = rt.block_on(raw_sql(AssertSqlSafe(sql)).fetch_all(&mut *conn));
+    let read_only = matches!(&rows, Ok(r) if r.first().and_then(|r| text(r, 0)).as_deref() == Some("on"));
+    if read_only {
+        return Ok(());
+    }
+    let _ = rt.block_on(raw_sql("ROLLBACK").execute(&mut *conn));
+    rows.map_err(err)?;
+    Err(DbError::ReadOnly(OPEN_TRANSACTION.into()))
+}
+
 impl Postgres {
     /// The session for `db` (`None` = the current one), opened on first use.
     fn sess(&mut self, db: Option<&str>) -> Result<(&Runtime, &mut PgConnection)> {
@@ -320,61 +383,25 @@ impl Postgres {
         body: impl FnOnce(&Runtime, &mut PgConnection) -> Result<T>,
     ) -> Result<T> {
         let ro = opts.read_only || self.cfg.read_only;
+        let conn_ro = self.cfg.read_only;
         let started = Instant::now();
         let result = (|| {
             self.arm_cancel()?;
             let (rt, conn) = self.sess(None)?;
             let ms = opts.timeout.map(|t| t.as_millis().max(1));
             if ro {
+                // the transaction status first: an aborted transaction refuses even the Parse
+                if open_transaction(rt, conn, conn_ro)? {
+                    return Err(DbError::ReadOnly(OPEN_TRANSACTION.into()));
+                }
                 // Parse takes exactly one statement: `SELECT 1; DELETE …` is refused here
                 rt.block_on((&mut *conn).prepare(AssertSqlSafe(sql.to_owned()).into_sql_str())).map_err(err)?;
-                // `BEGIN READ ONLY` inside an open transaction only warns, and its mode still
-                // applies: that transaction would turn read-only, and the closing ROLLBACK would
-                // end it. A savepoint succeeds only inside a transaction, so it detects one first.
-                let open = match rt.block_on(raw_sql("SAVEPOINT kubiq_ro_probe").execute(&mut *conn)) {
-                    Ok(_) => {
-                        let _ = rt.block_on(raw_sql("RELEASE SAVEPOINT kubiq_ro_probe").execute(&mut *conn));
-                        true
-                    }
-                    // no_active_sql_transaction
-                    Err(e) if code(&e).as_deref() == Some("25P01") => false,
-                    // an aborted transaction (25P02) is open too
-                    Err(_) => true,
-                };
-                if open {
-                    return Err(DbError::ReadOnly(
-                        "a transaction is open on this connection. Commit or roll it back first"
-                            .into(),
-                    ));
-                }
-                let rows = rt
-                    .block_on(
-                        raw_sql("BEGIN READ ONLY; SELECT current_setting('transaction_read_only')")
-                            .fetch_all(&mut *conn),
-                    )
-                    .map_err(err)?;
-                if rows.first().and_then(|r| text(r, 0)).as_deref() != Some("on") {
-                    // BEGIN was a no-op inside the caller's read-write transaction
-                    return Err(DbError::ReadOnly(
-                        "a read-write transaction is open on this connection; \
-                         commit or roll it back first"
-                            .into(),
-                    ));
-                }
-            }
-            if let Some(ms) = ms {
-                let set = if ro { "SET LOCAL" } else { "SET" };
-                let r = rt
-                    .block_on(
-                        raw_sql(AssertSqlSafe(format!("{set} statement_timeout = {ms}"))).execute(&mut *conn),
-                    )
-                    .map_err(err);
-                if let Err(e) = r {
-                    if ro {
-                        let _ = rt.block_on(raw_sql("ROLLBACK").execute(&mut *conn));
-                    }
-                    return Err(e);
-                }
+                begin_read_only(rt, conn, ms)?;
+            } else if let Some(ms) = ms {
+                rt.block_on(
+                    raw_sql(AssertSqlSafe(format!("SET statement_timeout = {ms}"))).execute(&mut *conn),
+                )
+                .map_err(err)?;
             }
             let r = body(rt, conn);
             let cleanup = match (ro, ms) {
@@ -527,6 +554,10 @@ impl Connection for Postgres {
         Some(self.current.clone())
     }
 
+    fn home_database(&self) -> Option<String> {
+        Some(self.home.clone())
+    }
+
     fn query_with(&mut self, sql: &str, opts: &ExecOptions) -> Result<ResultSet> {
         let limit = opts.row_limit;
         self.guarded("query", sql, opts, |rt, conn| {
@@ -586,19 +617,24 @@ impl Connection for Postgres {
     fn explain(&mut self, sql: &str, analyze: bool) -> Result<Plan> {
         let opts = crate::plan::ExplainOptions {
             analyze,
-            buffers: false,
+            ..Default::default()
         };
         self.explain_with(sql, &opts)
     }
 
     fn explain_with(&mut self, sql: &str, opts: &crate::plan::ExplainOptions) -> Result<Plan> {
         let analyze = opts.analyze;
-        let ro = self.cfg.read_only;
+        let ro = opts.read_only || self.cfg.read_only;
+        let conn_ro = self.cfg.read_only;
         let started = Instant::now();
         let body = strip_terminator(sql);
         let result = (|| {
             self.arm_cancel()?;
             let (rt, conn) = self.sess(None)?;
+            let open = open_transaction(rt, conn, conn_ro)?;
+            if open && ro {
+                return Err(DbError::ReadOnly(OPEN_TRANSACTION.into()));
+            }
             // the options are gated by version: SETTINGS from 12, WAL from 13
             let version = rt
                 .block_on(raw_sql("SHOW server_version_num").fetch_all(&mut *conn))
@@ -609,28 +645,31 @@ impl Connection for Postgres {
             // one statement only: `EXPLAIN SELECT 1; DELETE …` would run the DELETE
             rt.block_on((&mut *conn).prepare(AssertSqlSafe(body.to_owned()).into_sql_str())).map_err(err)?;
             let mut undo = None;
-            if analyze {
-                // ANALYZE executes: inside the caller's transaction a savepoint, else our own
-                // transaction, rolled back either way
-                match rt.block_on(raw_sql("SAVEPOINT dbx_explain").execute(&mut *conn)) {
-                    Ok(_) => {
-                        undo =
-                            Some("ROLLBACK TO SAVEPOINT dbx_explain; RELEASE SAVEPOINT dbx_explain")
+            if open && analyze {
+                // ANALYZE executes inside the caller's transaction, under a savepoint that is
+                // rolled back to. It is not read-only there, so unless that transaction is, the
+                // analyze needs the confirm whatever its class.
+                if !opts.confirmed {
+                    let rows = rt
+                        .block_on(raw_sql("SHOW transaction_read_only").fetch_all(&mut *conn))
+                        .map_err(err)?;
+                    if rows.first().and_then(|r| text(r, 0)).as_deref() != Some("on") {
+                        return Err(DbError::NeedsConfirm(
+                            crate::pg::plan::capture::IN_TRANSACTION.into(),
+                        ));
                     }
-                    // no_active_sql_transaction
-                    Err(e) if code(&e).as_deref() == Some("25P01") => {
-                        // a statement classed read-only runs read-only, so a misclassification
-                        // fails instead of writing
-                        let reads = crate::pg::plan::classify(body, crate::sql::Dialect::Postgres)
-                            .class
-                            == crate::pg::plan::WriteClass::ReadOnly;
-                        let begin = if ro || reads { "BEGIN READ ONLY" } else { "BEGIN" };
-                        rt.block_on(raw_sql(begin).execute(&mut *conn))
-                            .map_err(err)?;
-                        undo = Some("ROLLBACK");
-                    }
-                    Err(e) => return Err(err(e)),
                 }
+                rt.block_on(raw_sql("SAVEPOINT dbx_explain").execute(&mut *conn)).map_err(err)?;
+                undo = Some("ROLLBACK TO SAVEPOINT dbx_explain; RELEASE SAVEPOINT dbx_explain");
+            } else if !open && (analyze || ro) {
+                // our own transaction, rolled back. A plain plan executes nothing, but planning
+                // can call a function, so under the guard it is read-only too. A statement
+                // classed read-only runs read-only, so a misclassification fails, not writes.
+                let reads = crate::pg::plan::classify(body, crate::sql::Dialect::Postgres).class
+                    == crate::pg::plan::WriteClass::ReadOnly;
+                let begin = if ro || !analyze || reads { "BEGIN READ ONLY" } else { "BEGIN" };
+                rt.block_on(raw_sql(begin).execute(&mut *conn)).map_err(err)?;
+                undo = Some("ROLLBACK");
             }
             let stmt = format!("EXPLAIN {options} {body}");
             let rows = rt.block_on(raw_sql(AssertSqlSafe(stmt.as_str())).fetch_all(&mut *conn));
@@ -1129,6 +1168,47 @@ mod tests {
             c.explain("SELECT 1; DELETE FROM dbx_test.person", false)
                 .is_err()
         );
+        // under the guard, a plain plan runs read-only too
+        let guarded = crate::plan::ExplainOptions {
+            read_only: true,
+            ..Default::default()
+        };
+        assert!(c.explain_with("SELECT 1", &guarded).is_ok());
+        // an analyze inside an open read-write transaction asks first, then runs under a
+        // savepoint and leaves that transaction open
+        let analyze = crate::plan::ExplainOptions {
+            analyze: true,
+            ..Default::default()
+        };
+        c.execute("BEGIN").unwrap();
+        let asks = c.explain_with("SELECT 1", &analyze);
+        assert!(matches!(asks, Err(DbError::NeedsConfirm(_))), "{asks:?}");
+        let confirmed = crate::plan::ExplainOptions {
+            confirmed: true,
+            ..analyze
+        };
+        c.explain_with("DELETE FROM dbx_test.person", &confirmed)
+            .unwrap();
+        assert_eq!(count(&mut c), Value::Int(2));
+        assert!(matches!(
+            c.explain_with("SELECT 1", &guarded),
+            Err(DbError::ReadOnly(_))
+        ));
+        c.execute("ROLLBACK").unwrap();
+        // inside a read-only transaction nothing can write: no confirm
+        c.execute("BEGIN READ ONLY").unwrap();
+        c.explain_with("SELECT 1", &analyze).unwrap();
+        c.execute("ROLLBACK").unwrap();
+        // an aborted transaction is the guard's refusal, not the server's 25P02
+        c.execute("BEGIN").unwrap();
+        assert!(c.query("SELECT 1/0", None).is_err());
+        let aborted = c.query_with("SELECT 1", &ro);
+        assert!(matches!(aborted, Err(DbError::ReadOnly(_))), "{aborted:?}");
+        c.execute("ROLLBACK").unwrap();
+        // a read-only connection never refuses ROLLBACK or COMMIT
+        rc.execute("ROLLBACK").unwrap();
+        rc.execute("COMMIT").unwrap();
+        assert_eq!(count(&mut rc), Value::Int(2));
 
         // approximate counts (`None` before ANALYZE on 14+, `Some(0)` on older servers)
         c.execute("ANALYZE dbx_test.person").unwrap();

@@ -876,9 +876,12 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
             timeout,
             ..
         } => {
+            // the user confirmed it: inside an open transaction it may run under a savepoint
             let opts = kubiq_db::ExplainOptions {
                 analyze: true,
                 buffers: *buffers,
+                confirmed: true,
+                ..Default::default()
             };
             let plan = reach.db.explain(
                 who.key,
@@ -978,11 +981,9 @@ fn run_maintenance(who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, St
     );
     let caller = who.caller()?;
     let conn = advanced(true, who, args, reach)?;
-    let database = args.optional("database")?;
-    let (target, action) = maintenance_of(
-        args,
-        database.as_deref().or(conn.database.as_deref()),
-    )?;
+    // Resolved now, so the confirm names the database the job runs in, and the run selects it.
+    let database = args.optional("database")?.or_else(|| conn.database.clone());
+    let (target, action) = maintenance_of(args, database.as_deref())?;
     let statement = action
         .render(&target, kubiq_db::pg::version::PgVersion::major(99))
         .map_err(|e| format!("invalid maintenance: {e}"))?;
@@ -1018,11 +1019,9 @@ fn maintenance_report(report: &crate::db::maintenance::MaintenanceReport) -> Str
     }
     if !report.lines.is_empty() {
         text.push_str("\nServer notices:");
-        for line in &report.lines {
-            text.push_str(&format!("\n{}", line.line()));
-        }
-        if report.truncated {
-            text.push_str("\n(more notices were cut)");
+        for line in report.notice_lines() {
+            text.push('\n');
+            text.push_str(&line);
         }
     }
     text
@@ -1168,7 +1167,12 @@ fn explain(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result<Valu
             },
         );
     }
-    let opts = kubiq_db::ExplainOptions { analyze, buffers };
+    // read-only (the `true` below): an open transaction refuses it, never a savepoint
+    let opts = kubiq_db::ExplainOptions {
+        analyze,
+        buffers,
+        ..Default::default()
+    };
     let plan = reach
         .db
         .explain(

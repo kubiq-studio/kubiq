@@ -2,16 +2,18 @@
 //! the view it is shown in, the selected node, and the toggles a Re-explain sends.
 //!
 //! The tab is opened from a SQL tab's plan result ("Open in analyzer") with that plan, and keeps
-//! the statement, the connection and the database, so Re-explain needs nothing from the SQL tab.
+//! the statement, the connection and the database. Re-explain needs only the SQL tab's read-only
+//! lock, read again each time.
 //! It mints a [`DbSessionId`] of its own: a Re-explain is a `DbQuery` on that session, and the reply
-//! is routed here by it. **Not saved into a layout**: a plan is not something a saved arrangement
-//! can put back, so a restored layout drops the panel (`PanelKind::from_name` has no answer).
+//! is routed here by it. A saved layout keeps the panel's key (`PanelKind::DB_PLAN`), so a mode or
+//! project switch puts it back in its place. The plan itself is not saved: after a restart the
+//! key names no tab, and the panel stays hidden like any database tab without its state.
 //!
 //! The graph layout, the key walk and the statistics are pure functions here, tested without a
 //! window.
 
 use gpui::ScrollHandle;
-use kubiq_db::pg::plan::{Analysis, AnalyzeCheck, PgNode};
+use kubiq_db::pg::plan::{Analysis, AnalyzeCheck, PgNode, Severity};
 use kubiq_proto::ids::{DbConnId, DbQueryId, DbSessionId};
 
 /// What every plan tab key starts with.
@@ -81,13 +83,49 @@ pub struct DbPlanTab {
     pub detail: bool,
     pub analyze: bool,
     pub buffers: bool,
-    /// The SQL tab's read-only lock when it opened this: a Re-explain runs under the same guard.
+    /// The SQL tab this was opened from. Each Re-explain reads its lock again.
+    pub source: Option<DbSessionId>,
+    /// The read-only lock a Re-explain runs under: the source SQL tab's (or the connection's)
+    /// lock, read again at each Re-explain. The last one read when the SQL tab is gone.
     pub read_only: bool,
     /// The Re-explain in flight.
     pub query: Option<DbQueryId>,
     /// An analyze waiting for a yes: the statement's class and why.
     pub confirm: Option<AnalyzeCheck>,
     pub scroll: ScrollHandle,
+    /// Each card's place in the graph, by node id ([`layout`]). Computed when the plan arrives,
+    /// not on each frame.
+    pub layout: Vec<(f32, f32)>,
+    /// The findings on each node, by node id. Computed when the plan arrives.
+    pub marks: Vec<NodeMarks>,
+}
+
+/// The findings on one node, as the graph and the table draw them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NodeMarks {
+    pub worst: Option<Severity>,
+    /// Every severity the node has, the worst first, without repeats.
+    pub severities: Vec<Severity>,
+    pub count: usize,
+}
+
+/// The [`NodeMarks`] of every node, in one pass over the findings.
+pub fn marks(a: &Analysis) -> Vec<NodeMarks> {
+    let mut out = vec![NodeMarks::default(); a.plan.summary.nodes];
+    for f in &a.findings {
+        let Some(m) = f.node.and_then(|id| out.get_mut(id)) else {
+            continue;
+        };
+        m.count += 1;
+        m.worst = m.worst.max(Some(f.severity));
+        if !m.severities.contains(&f.severity) {
+            m.severities.push(f.severity);
+        }
+    }
+    for m in &mut out {
+        m.severities.sort_by(|a, b| b.cmp(a));
+    }
+    out
 }
 
 impl DbPlanTab {
@@ -108,10 +146,13 @@ impl DbPlanTab {
             detail: true,
             analyze: false,
             buffers: true,
+            source: None,
             read_only: false,
             query: None,
             confirm: None,
             scroll: ScrollHandle::new(),
+            layout: Vec::new(),
+            marks: Vec::new(),
         };
         tab.set_plan(raw);
         tab
@@ -125,11 +166,15 @@ impl DbPlanTab {
                 let s = &analysis.plan.summary;
                 self.selected = s.slowest.or(s.costliest).unwrap_or(0);
                 self.analyze = s.analyzed;
+                self.layout = layout(&analysis);
+                self.marks = marks(&analysis);
                 self.analysis = Some(analysis);
                 self.error = None;
             }
             Err(e) => {
                 self.analysis = None;
+                self.layout.clear();
+                self.marks.clear();
                 self.error = Some(format!("Plan not read: {e}"));
             }
         }
@@ -385,6 +430,18 @@ mod tests {
         assert_eq!(at[2].0, at[3].0);
         assert_eq!(at[0].0, (at[1].0 + at[2].0) / 2.0);
         assert_eq!(at[0].1, 0.0);
+    }
+
+    #[test]
+    fn marks_match_the_findings() {
+        let t = tab();
+        let a = t.analysis.as_ref().unwrap();
+        assert_eq!(t.layout, layout(a));
+        assert_eq!(t.marks.len(), a.plan.summary.nodes);
+        for (id, m) in t.marks.iter().enumerate() {
+            assert_eq!(m.worst, a.worst(id));
+            assert_eq!(m.count, a.on_node(id).count());
+        }
     }
 
     #[test]

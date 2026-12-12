@@ -94,8 +94,17 @@ impl AppState {
         };
         let (tablespace, index) = (text(&dialog.tablespace), text(&dialog.index));
         let action = dialog.action(&tablespace, &index);
-        let Ok(statement) = action.render(&dialog.target, dialog.version) else {
-            return;
+        let statement = match action.render(&dialog.target, dialog.version) {
+            Ok(statement) => statement,
+            Err(cause) => {
+                self.raise_notification(NotificationRequest::new(
+                    Level::Error,
+                    Family::Host,
+                    format!("Maintenance: {cause}"),
+                ));
+                cx.notify();
+                return;
+            }
         };
         if action.locks_out() && !confirmed {
             if let Some(dialog) = self.db_mut(cx).and_then(|db| db.maintenance.as_mut()) {
@@ -160,15 +169,24 @@ impl AppState {
         }
     }
 
-    /// Redraw while a job of the project on screen runs, so its elapsed time moves.
+    /// Redraw while a job runs, so its elapsed time moves. One loop per window: it starts only if
+    /// none runs, and runs while any open project has a job queued or running, so a project that
+    /// comes back to the screen finds it still going.
     fn tick_db_jobs(&mut self, cx: &mut Context<Self>) {
+        if self.db_jobs_ticking {
+            return;
+        }
+        self.db_jobs_ticking = true;
         cx.spawn(async move |this: gpui::WeakEntity<Self>, cx| {
             loop {
                 cx.background_executor().timer(TICK).await;
                 let alive = this.update(cx, |this, cx| {
-                    let running = this.db(cx).is_some_and(|db| db.jobs.running() > 0);
-                    if running {
+                    let running = this.projects.values().any(|open| open.db.jobs.running() > 0);
+                    if this.db(cx).is_some_and(|db| db.jobs.running() > 0) {
                         cx.notify();
+                    }
+                    if !running {
+                        this.db_jobs_ticking = false;
                     }
                     running
                 });

@@ -574,8 +574,12 @@ impl AgentDb {
     }
 
     /// One maintenance statement, on the agents' admin session of an advanced PostgreSQL
-    /// connection the agent may write. Blocks until it ends. Past `timeout` the statement is
-    /// cancelled and the report says so.
+    /// connection the agent may write. Blocks until it ends. `database` `None` is the connection's
+    /// configured one. Past `timeout` the statement is cancelled and the report says so.
+    ///
+    /// All agents share one admin session per connection, so a job waits behind another agent's.
+    /// The wait counts against `timeout`: the statement itself runs under `statement_timeout`,
+    /// and the caller stops waiting at `timeout` plus a grace from the call.
     #[allow(clippy::too_many_arguments)]
     pub fn maintenance(
         &self,
@@ -587,13 +591,7 @@ impl AgentDb {
         action: kubiq_proto::db::MaintenanceAction,
         timeout: Duration,
     ) -> super::maintenance::MaintenanceReport {
-        let refused = |failure| super::maintenance::MaintenanceReport {
-            statement: None,
-            lines: Vec::new(),
-            truncated: false,
-            result: Err(failure),
-            elapsed_ms: 0,
-        };
+        let refused = super::maintenance::MaintenanceReport::refused;
         let stored = match self.eligible(project, project_path, conn) {
             Ok(stored) => stored,
             Err(failure) => return refused(failure),
@@ -604,9 +602,11 @@ impl AgentDb {
                 "read-only: agents may only read this connection",
             ));
         }
+        let database = database.or(stored.config.database);
         let job = kubiq_proto::ids::DbJobId::generate();
         let query = self.inner.runs.begin_job(None, job);
         let (reply, answer) = flume::bounded(1);
+        self.reap();
         self.inner.submit_to(
             &Mailbox::nowhere(),
             project_path,
@@ -627,7 +627,7 @@ impl AgentDb {
         if let Ok(report) = answer.recv_timeout(timeout + GRACE) {
             return report;
         }
-        self.inner.runs.cancel_agent(query);
+        self.inner.runs.cancel_job(None, job);
         answer.recv_timeout(GRACE).unwrap_or_else(|_| {
             refused(DbFailure::new(
                 DbFailureKind::Timeout,
@@ -789,6 +789,14 @@ impl AgentDb {
             })
     }
 
+    /// Close the agents' sessions, theirs and the shared admin ones, idle for [`IDLE`]. A job
+    /// still running on a closed session runs to its end; the next one dials a new session.
+    fn reap(&self) {
+        self.inner.drop_where(|key, held| {
+            matches!(key, Key::Agent(..) | Key::Admin(None, _)) && held.used.elapsed() > IDLE
+        });
+    }
+
     fn submit(
         &self,
         agent_key: &str,
@@ -798,8 +806,7 @@ impl AgentDb {
         panel: Option<DbSessionId>,
         job: Job,
     ) {
-        self.inner
-            .drop_where(|key, held| matches!(key, Key::Agent(..)) && held.used.elapsed() > IDLE);
+        self.reap();
         self.inner.submit_to(
             &Mailbox::nowhere(),
             project_path,

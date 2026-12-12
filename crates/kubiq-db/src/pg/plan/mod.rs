@@ -50,6 +50,28 @@ impl Analysis {
 
 /// Read one `EXPLAIN (FORMAT JSON)` output, enrich it and run the rules.
 pub fn analyze(raw: &str) -> Result<Analysis, String> {
+    // Reading a node recurses with large frames (serde's `flatten` buffers each node). A deep
+    // plan is read on a thread whose stack holds `model::MAX_JSON_DEPTH` levels.
+    if model::json_depth(raw) > DEEP {
+        return std::thread::scope(|s| {
+            std::thread::Builder::new()
+                .name("kubiq-plan".into())
+                .stack_size(DEEP_STACK)
+                .spawn_scoped(s, || analyze_here(raw))
+                .map_err(|e| format!("plan not read: {e}"))?
+                .join()
+                .map_err(|_| "plan not read: the reader failed".to_string())?
+        });
+    }
+    analyze_here(raw)
+}
+
+/// The JSON depth above which [`analyze`] reads on a thread of its own.
+const DEEP: usize = 64;
+/// That thread's stack: enough for `model::MAX_JSON_DEPTH` in a debug build.
+const DEEP_STACK: usize = 256 * 1024 * 1024;
+
+fn analyze_here(raw: &str) -> Result<Analysis, String> {
     let mut plan = PgPlan::parse(raw)?;
     enrich::enrich(&mut plan);
     let findings = findings::findings(&plan);

@@ -410,6 +410,7 @@ pub fn failure(error: &DbError) -> DbFailure {
         DbError::Cancelled => DbFailureKind::Cancelled,
         DbError::Timeout => DbFailureKind::Timeout,
         DbError::ReadOnly(_) => DbFailureKind::ReadOnly,
+        DbError::NeedsConfirm(_) => DbFailureKind::NeedsConfirm,
     };
     DbFailure::new(kind, error.to_string())
 }
@@ -659,6 +660,7 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
             let run = DbRun::Explain {
                 analyze: explain.analyze,
                 buffers: explain.buffers,
+                confirmed: explain.confirmed,
             };
             let result = select_database(conn, database.as_deref())
                 .and_then(|()| statement(o, conn, query, &text, run, &exec))
@@ -1302,14 +1304,23 @@ fn statement(
             );
             outcome.map(|r| DbOutcome::Affected(r.rows_affected))
         }
-        DbRun::Explain { analyze, buffers } => {
+        DbRun::Explain {
+            analyze,
+            buffers,
+            confirmed,
+        } => {
             // `analyze` executes the statement; a plain plan does not.
             if analyze && opts.read_only {
                 gate(text, conn.kind())?;
             }
             arm(o, &**conn, query)?;
             let started = Instant::now();
-            let explain = kubiq_db::ExplainOptions { analyze, buffers };
+            let explain = kubiq_db::ExplainOptions {
+                analyze,
+                buffers,
+                read_only: opts.read_only,
+                confirmed,
+            };
             let plan = conn.explain_with(text, &explain).map_err(|e| failure(&e));
             log(o, text, started, None, plan.as_ref().err());
             plan.map(DbOutcome::Plan)

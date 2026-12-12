@@ -3,14 +3,20 @@
 //!
 //! - **Time.** PostgreSQL reports `Actual Total Time` per loop, and a parallel node's loops are
 //!   spread over the leader and its workers. The node's time is `time × loops ÷ processes`, where
-//!   the processes are the `Workers Planned` of the Gather above it, plus one. The exclusive time
-//!   is that minus the exclusive time of every descendant, except an `InitPlan` (a CTE), whose
-//!   time PostgreSQL does not add to its parent. Never negative.
+//!   the processes are the `Workers Launched` of the Gather above it (else `Workers Planned`),
+//!   plus one. The exclusive time is that minus the time of every direct child, except an
+//!   `InitPlan`, whose time PostgreSQL does not add to its parent. Never negative.
+//! - **CTE.** A CTE's own plan (`Subplan Name: CTE w`) runs inside the `CTE Scan` nodes that read
+//!   it, so their times and buffers include it. Each `CTE Scan on w` subtracts what is left of
+//!   the CTE's time, buffers and I/O time, in the order the nodes are processed (children first),
+//!   up to its own figure. The first scan usually takes all of it. So the CTE counts once.
 //! - **Cost.** The exclusive cost is the node's total cost minus its non-`InitPlan` children's.
 //! - **Buffers and I/O time** are cumulative in PostgreSQL's output. The exclusive figure is the
-//!   node's minus the sum of its direct children's.
+//!   node's minus the sum of its direct children's, except a CTE's own plan (see above).
 //! - **Estimate.** Actual rows against planned rows, both per loop. The factor is the larger over
 //!   the smaller, so it is at least 1. The direction says whether the planner was over or under.
+
+use std::collections::HashMap;
 
 use super::model::{PgNode, PgPlan};
 
@@ -82,6 +88,21 @@ impl Blocks {
         }
     }
 
+    fn min(self, o: Blocks) -> Blocks {
+        Blocks {
+            shared_hit: self.shared_hit.min(o.shared_hit),
+            shared_read: self.shared_read.min(o.shared_read),
+            shared_dirtied: self.shared_dirtied.min(o.shared_dirtied),
+            shared_written: self.shared_written.min(o.shared_written),
+            local_hit: self.local_hit.min(o.local_hit),
+            local_read: self.local_read.min(o.local_read),
+            local_dirtied: self.local_dirtied.min(o.local_dirtied),
+            local_written: self.local_written.min(o.local_written),
+            temp_read: self.temp_read.min(o.temp_read),
+            temp_written: self.temp_written.min(o.temp_written),
+        }
+    }
+
     fn plus(self, o: Blocks) -> Blocks {
         Blocks {
             shared_hit: self.shared_hit + o.shared_hit,
@@ -113,7 +134,8 @@ pub struct Calc {
     pub id: usize,
     pub depth: usize,
     pub parent: Option<usize>,
-    /// The processes the node's loops are spread over: the Gather's planned workers plus one.
+    /// The processes the node's loops are spread over: the Gather's launched workers (else its
+    /// planned workers) plus one.
     pub processes: f64,
     /// Inclusive time, milliseconds, over every loop and divided among the processes.
     pub total_ms: Option<f64>,
@@ -161,7 +183,17 @@ pub struct Summary {
 /// Compute every [`Calc`] and the [`Summary`].
 pub fn enrich(plan: &mut PgPlan) {
     let mut next = 0;
-    process(&mut plan.root, None, 0, None, &mut next);
+    let mut ctes = HashMap::new();
+    for n in plan.root.walk() {
+        if let Some(name) = n.subplan_name.as_deref().and_then(|s| s.strip_prefix("CTE ")) {
+            ctes.entry(name.to_string()).or_insert_with(|| CteLeft {
+                ms: n.actual_total_ms.map_or(0.0, |t| t * n.actual_loops.unwrap_or(1.0)),
+                blocks: Blocks::of(n),
+                io_ms: n.io_ms().unwrap_or(0.0),
+            });
+        }
+    }
+    process(&mut plan.root, None, 0, None, &mut next, &mut ctes);
     let nodes = plan.root.walk();
     let analyzed = nodes.iter().any(|n| n.actual_total_ms.is_some());
     let execution_ms = plan
@@ -219,25 +251,58 @@ fn process(
     depth: usize,
     by_gather: Option<f64>,
     next: &mut usize,
+    ctes: &mut HashMap<String, CteLeft>,
 ) {
     let id = *next;
     *next += 1;
     n.calc.id = id;
     n.calc.depth = depth;
     n.calc.parent = parent;
-    let workers = n.workers_planned.or(by_gather);
+    let workers = n.workers_launched.or(n.workers_planned).or(by_gather);
     for child in &mut n.plans {
         let shares = !child.is_cte()
             && !matches!(
                 child.parent_relationship.as_deref(),
                 Some("InitPlan" | "SubPlan")
             );
-        process(child, Some(id), depth + 1, shares.then_some(workers).flatten(), next);
+        let gather = shares.then_some(workers).flatten();
+        process(child, Some(id), depth + 1, gather, next, ctes);
     }
     n.calc.processes = by_gather.unwrap_or(0.0) + 1.0;
     estimate(n);
     actuals(n);
     exclusives(n);
+    if n.node_type.as_deref() == Some("CTE Scan")
+        && let Some(left) = n.cte.as_deref().and_then(|c| ctes.get_mut(c))
+    {
+        left.take(&mut n.calc);
+    }
+}
+
+/// What is left of one CTE's figures to subtract from the `CTE Scan` nodes that read it.
+struct CteLeft {
+    ms: f64,
+    blocks: Blocks,
+    io_ms: f64,
+}
+
+impl CteLeft {
+    /// Subtract what is left from one scan's exclusive figures, up to what the scan has.
+    fn take(&mut self, c: &mut Calc) {
+        if let Some(ms) = &mut c.exclusive_ms {
+            let t = self.ms.min(*ms);
+            *ms -= t;
+            self.ms -= t;
+        }
+        if let Some(io) = &mut c.io_ms {
+            let t = self.io_ms.min(*io);
+            *io -= t;
+            self.io_ms -= t;
+        }
+        let taken = self.blocks.min(c.buffers);
+        c.buffers = c.buffers.minus(taken);
+        self.blocks = self.blocks.minus(taken);
+    }
 }
 
 fn estimate(n: &mut PgNode) {
@@ -262,12 +327,12 @@ fn estimate(n: &mut PgNode) {
     n.calc.estimate = Some(Estimate { factor, direction });
 }
 
-/// The exclusive time of every descendant, except `InitPlan` subtrees.
+/// The time of every direct child, except `InitPlan` children.
 fn children_ms(n: &PgNode) -> f64 {
     n.plans
         .iter()
         .filter(|c| c.parent_relationship.as_deref() != Some("InitPlan"))
-        .map(|c| c.calc.exclusive_ms.unwrap_or(0.0) + children_ms(c))
+        .filter_map(|c| c.calc.total_ms)
         .sum()
 }
 
@@ -300,13 +365,11 @@ fn actuals(n: &mut PgNode) {
 }
 
 fn exclusives(n: &mut PgNode) {
-    let children = n
-        .plans
-        .iter()
-        .fold(Blocks::default(), |acc, c| acc.plus(Blocks::of(c)));
+    let counted = || n.plans.iter().filter(|c| !c.is_cte());
+    let children = counted().fold(Blocks::default(), |acc, c| acc.plus(Blocks::of(c)));
     n.calc.buffers = Blocks::of(n).minus(children);
     if let Some(io) = n.io_ms() {
-        let children: f64 = n.plans.iter().filter_map(PgNode::io_ms).sum();
+        let children: f64 = counted().filter_map(PgNode::io_ms).sum();
         n.calc.io_ms = Some((io - children).max(0.0));
     }
 }

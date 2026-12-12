@@ -453,7 +453,7 @@ impl Db {
                     }),
                 );
             }
-            Message::DbJobCancel { job, .. } => self.inner.runs.cancel_job(ctx.client, job),
+            Message::DbJobCancel { job, .. } => self.inner.runs.cancel_job(Some(ctx.client), job),
             Message::DbCancel { session, query, .. } => {
                 self.inner.runs.cancel(ctx.client, session, query)
             }
@@ -641,6 +641,7 @@ impl Inner {
         session: Option<DbSessionId>,
         mut job: Job,
     ) {
+        let announce = !matches!(key, Key::Admin(..));
         let origin = |this: &Self| Origin {
             project,
             conn,
@@ -653,6 +654,7 @@ impl Inner {
             ssh: this.ssh.clone(),
             config_root: this.root.clone(),
             closed: Default::default(),
+            announce,
         };
         for _ in 0..2 {
             let sent = {

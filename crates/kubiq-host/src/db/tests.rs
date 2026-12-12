@@ -1480,3 +1480,175 @@ fn postgres_advanced_mode_end_to_end() {
         .unwrap();
     admin.execute(&format!("DROP ROLE {role}")).unwrap();
 }
+
+/// Maintenance jobs against a live PostgreSQL server: each job runs in its own database even on
+/// the shared admin session, notices stream before the end, an admin dial says nothing about the
+/// connection, and a Stop reaches a queued job and a running one. Runs only when
+/// `DBX_TEST_PG_URL` names a superuser connection; without it, it returns at once.
+#[test]
+fn postgres_maintenance_end_to_end() {
+    use kubiq_proto::db::{
+        AnalyzeOptions, MaintenanceAction, MaintenanceTarget, VacuumOptions,
+    };
+    let Some(url) = std::env::var("DBX_TEST_PG_URL").ok().filter(|u| !u.is_empty()) else {
+        return;
+    };
+    let base = kubiq_db::conn::parse_connection_string(&url).unwrap();
+    let mut admin = driver::connect(&base).unwrap();
+    let db = "kubiq_live_maint";
+    admin
+        .execute(&format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)"))
+        .unwrap();
+    admin.execute(&format!("CREATE DATABASE {db}")).unwrap();
+
+    let rig = Rig::new();
+    let mut config = base.clone();
+    config.name = "live".into();
+    config.database = Some(db.into());
+    let direct = config.clone();
+    let password = config.password.take().unwrap_or_default();
+    rig.send(Message::SaveDbConnection {
+        project_id: rig.project,
+        id: None,
+        config: Box::new(config),
+        password: SecretEdit::Set(Secret::new(password)),
+        remember: true,
+        agent: Some(agent(DbAgentAccess::Rw, false, "live")),
+        ssh: None,
+        advanced: true,
+    });
+    let conn = rig.listed()[0].id;
+    rig.run(
+        conn,
+        DbSessionId::generate(),
+        &["CREATE TABLE t (id integer PRIMARY KEY)"],
+        DbRunOptions::default(),
+    );
+    let in_postgres = MaintenanceTarget::Database {
+        name: "postgres".into(),
+    };
+    let analyze = MaintenanceAction::Analyze(AnalyzeOptions::default());
+    let table = MaintenanceTarget::Table {
+        schema: "public".into(),
+        name: "t".into(),
+    };
+    let verbose = MaintenanceAction::Vacuum(VacuumOptions {
+        verbose: true,
+        ..VacuumOptions::default()
+    });
+
+    // The agents' admin session moves to `postgres`; the next job, naming no database, runs in
+    // the connection's own again.
+    let agents = rig.agents();
+    let wait = Duration::from_secs(30);
+    let report = agents.maintenance(
+        rig.project,
+        &rig.project_path(),
+        conn,
+        Some("postgres".into()),
+        in_postgres.clone(),
+        analyze.clone(),
+        wait,
+    );
+    assert!(report.result.is_ok(), "{:?}", report.result);
+    let report = agents.maintenance(
+        rig.project,
+        &rig.project_path(),
+        conn,
+        None,
+        table.clone(),
+        verbose.clone(),
+        wait,
+    );
+    assert!(report.result.is_ok(), "{:?}", report.result);
+    assert!(!report.lines.is_empty(), "VACUUM VERBOSE says what it did");
+
+    // The same on a window's admin session, which says nothing about the connection itself.
+    let window_job = |database: Option<&str>, target: &MaintenanceTarget, action: &MaintenanceAction| {
+        let job = kubiq_proto::ids::DbJobId::generate();
+        rig.send(Message::DbMaintenance {
+            project_id: rig.project,
+            conn,
+            job,
+            database: database.map(str::to_string),
+            target: target.clone(),
+            action: action.clone(),
+        });
+        job
+    };
+    let job = window_job(Some("postgres"), &in_postgres, &analyze);
+    let result = rig.next(|m| match m {
+        Message::DbConnectionState { .. } => panic!("an admin dial announced a state"),
+        Message::DbJobFinished { job: j, result, .. } if j == job => Some(result),
+        _ => None,
+    });
+    assert!(result.is_ok(), "{result:?}");
+    let job = window_job(None, &table, &verbose);
+    let mut lines = 0;
+    let result = rig.next(|m| match m {
+        Message::DbJobOutput { job: j, lines: l, .. } if j == job => {
+            lines += l.len();
+            None
+        }
+        Message::DbJobFinished { job: j, result, .. } if j == job => Some(result),
+        _ => None,
+    });
+    assert!(result.is_ok(), "{result:?}");
+    assert!(lines > 0, "the notices arrived before the end");
+    assert!(
+        rig.client
+            .from_host()
+            .recv_timeout(Duration::from_millis(600))
+            .is_err(),
+        "nothing follows DbJobFinished"
+    );
+
+    // A held lock keeps the first job waiting. The second is queued behind it: its Stop ends it
+    // before it starts. The first one's Stop cancels it on the server.
+    let mut locker = driver::connect(&direct).unwrap();
+    locker.execute("BEGIN").unwrap();
+    locker.execute("LOCK TABLE t IN ACCESS EXCLUSIVE MODE").unwrap();
+    let first = window_job(None, &table, &verbose);
+    rig.next(|m| match m {
+        Message::DbJobStarted { job, .. } if job == first => Some(()),
+        _ => None,
+    });
+    let second = window_job(None, &table, &analyze);
+    rig.send(Message::DbJobCancel {
+        project_id: rig.project,
+        conn,
+        job: second,
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    rig.send(Message::DbJobCancel {
+        project_id: rig.project,
+        conn,
+        job: first,
+    });
+    let mut ended = Vec::new();
+    while ended.len() < 2 {
+        ended.push(rig.next(|m| match m {
+            Message::DbJobStarted { job, .. } if job == second => {
+                panic!("a stopped queued job started")
+            }
+            Message::DbJobFinished { job, result, .. } if job == first || job == second => {
+                Some((job, result.map_err(|e| e.kind)))
+            }
+            _ => None,
+        }));
+    }
+    assert_eq!(
+        ended,
+        [
+            (first, Err(DbFailureKind::Cancelled)),
+            (second, Err(DbFailureKind::Cancelled))
+        ]
+    );
+    locker.execute("ROLLBACK").unwrap();
+    drop(locker);
+
+    drop(rig);
+    admin
+        .execute(&format!("DROP DATABASE {db} WITH (FORCE)"))
+        .unwrap();
+}

@@ -1999,6 +1999,7 @@ impl AppState {
             closing: false,
             pending_layout: None,
             reset_furniture: false,
+            db_jobs_ticking: false,
             pending_regions: None,
             settled_layout: None,
             pending_pane_region: false,

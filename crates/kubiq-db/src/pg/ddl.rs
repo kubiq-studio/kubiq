@@ -148,10 +148,16 @@ pub fn render_table(props: &TableProps) -> String {
         out.push_str(&comments);
     }
 
-    // Indexes no constraint owns. `IF NOT EXISTS`: the index of a partitioned table makes the
-    // partition's index of the same name when the partition is created or attached.
+    // Indexes no constraint owns. `IF NOT EXISTS` only on a partition's index made from its
+    // parent's: creating the partition makes it again. Elsewhere it could skip an unrelated
+    // index of the same name without a word.
     for idx in props.indexes.iter().filter(|i| !i.constraint) {
-        out.push_str(&format!("\n{};\n", index_if_not_exists(&idx.definition)));
+        let line = if idx.inherited {
+            index_if_not_exists(&idx.definition)
+        } else {
+            idx.definition.trim_end_matches(';').to_string()
+        };
+        out.push_str(&format!("\n{line};\n"));
     }
 
     // Grants
@@ -384,7 +390,7 @@ ALTER TABLE IF EXISTS public.orders ENABLE ROW LEVEL SECURITY;
 COMMENT ON TABLE public.orders IS 'Orders';
 COMMENT ON COLUMN public.orders.\"Name\" IS 'who''s';
 
-CREATE INDEX IF NOT EXISTS orders_total_idx ON public.orders USING btree (total);
+CREATE INDEX orders_total_idx ON public.orders USING btree (total);
 
 GRANT INSERT ON TABLE public.orders TO \"Reader\";
 GRANT SELECT ON TABLE public.orders TO \"Reader\" WITH GRANT OPTION;
@@ -410,6 +416,15 @@ GRANT SELECT ON TABLE public.orders TO PUBLIC;
         assert!(ddl.contains(
             "CREATE TABLE IF NOT EXISTS s.t\n    PARTITION OF s.parent\n    FOR VALUES FROM (1) TO (2)\nPARTITION BY RANGE (d);\n"
         ));
+
+        // the partition's index made from the parent's is made again: IF NOT EXISTS
+        p.indexes = vec![PgIndex {
+            definition: "CREATE INDEX t_d_idx ON s.t USING btree (d)".into(),
+            inherited: true,
+            ..PgIndex::default()
+        }];
+        let ddl = render_table(&p);
+        assert!(ddl.contains("\nCREATE INDEX IF NOT EXISTS t_d_idx ON s.t USING btree (d);\n"));
     }
 
     #[test]

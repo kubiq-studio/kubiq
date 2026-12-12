@@ -817,6 +817,9 @@ pub struct AppState {
     /// last project's search results. A blob that names them puts them back, which is the whole
     /// difference between remembered and inherited.
     reset_furniture: bool,
+    /// The Jobs panel's redraw loop runs: one per window, while any project has a job queued or
+    /// running (`app/db/maintenance.rs`).
+    db_jobs_ticking: bool,
     /// A rail-mode switch whose mode had no arrangement to restore: which edge regions that mode's
     /// defaults put on screen, for the frame that has a window to force them with.
     pending_regions: Option<(bool, bool, bool)>,

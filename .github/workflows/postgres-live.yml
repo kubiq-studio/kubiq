@@ -10,12 +10,18 @@ on:
     branches: [main]
     paths:
       - crates/kubiq-db/**
+      - crates/kubiq-proto/**
       - crates/kubiq-host/src/db/**
+      - crates/kubiq-host/src/mcp/**
+      - Cargo.lock
       - .github/workflows/postgres-live.yml
   pull_request:
     paths:
       - crates/kubiq-db/**
+      - crates/kubiq-proto/**
       - crates/kubiq-host/src/db/**
+      - crates/kubiq-host/src/mcp/**
+      - Cargo.lock
       - .github/workflows/postgres-live.yml
   workflow_dispatch:
 

@@ -587,7 +587,7 @@ const SQL_TERMINATE_BACKEND: ToolSpec = ToolSpec {
 };
 const SQL_RUN_MAINTENANCE: ToolSpec = ToolSpec {
     name: "run_maintenance",
-    description: "Ask to run one PostgreSQL maintenance statement: VACUUM, ANALYZE, REINDEX or CLUSTER. It runs in autocommit on an admin session, outside any transaction. Nothing runs at once: the user is asked to Apply or Reject the exact statement when your turn ends, so end your turn after this call. The outcome arrives as your next message, with the server's notices (VERBOSE output) capped at 200 lines. VACUUM FULL, REINDEX without concurrently and CLUSTER lock the table for their whole run. Needs a connection with the PostgreSQL advanced mode on. An option the server version lacks is refused with the version it needs.",
+    description: "Ask to run one PostgreSQL maintenance statement: VACUUM, ANALYZE, REINDEX or CLUSTER. It runs in autocommit on an admin session, outside any transaction. Nothing runs at once: the user is asked to Apply or Reject the exact statement when your turn ends, so end your turn after this call. The outcome arrives as your next message, with the server's notices (VERBOSE output): the first 100 and the last 100 lines. VACUUM FULL, REINDEX without concurrently and CLUSTER lock the table for their whole run. Needs a connection with the PostgreSQL advanced mode on. An option the server version lacks is refused with the version it needs.",
     schema: r#"{
         "type": "object",
         "properties": {

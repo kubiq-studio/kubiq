@@ -57,6 +57,7 @@ impl AppState {
             state.plan.raw.clone(),
         );
         plan.read_only = tab.effective_read_only(locked);
+        plan.source = Some(session);
         let key = plan.key.clone();
         open.db.plans.push(plan);
         self.pending_panels
@@ -72,6 +73,7 @@ impl AppState {
         let Some(project) = self.project(cx) else {
             return;
         };
+        self.db_plan_read_lock(project, key);
         let Some(tab) = self.db_plan_mut(key, cx) else {
             return;
         };
@@ -98,12 +100,42 @@ impl AppState {
             return;
         };
         if tab.confirm.take().is_some() && yes {
-            self.db_plan_send(project, key, cx);
+            self.db_plan_read_lock(project, key);
+            self.db_plan_send_with(project, key, true, cx);
         }
         cx.notify();
     }
 
+    /// Read the lock a Re-explain runs under again: the source SQL tab's lock, else the
+    /// connection's. The SQL tab can have changed it since the plan tab opened.
+    fn db_plan_read_lock(&mut self, project: ProjectId, key: &str) {
+        let Some(open) = self.projects.get_mut(&project) else {
+            return;
+        };
+        let Some((conn, source)) = open.db.plan_tab(key).map(|tab| (tab.conn, tab.source)) else {
+            return;
+        };
+        let locked = open.db.is_read_only(conn);
+        let from_sql = source
+            .and_then(|s| open.db.sql_by_session(s))
+            .map(|sql| sql.effective_read_only(locked));
+        if let Some(tab) = open.db.plan_tab_mut(key) {
+            tab.read_only = from_sql.unwrap_or(locked || tab.read_only);
+        }
+    }
+
     fn db_plan_send(&mut self, project: ProjectId, key: &str, cx: &mut Context<Self>) {
+        self.db_plan_send_with(project, key, false, cx);
+    }
+
+    /// `confirmed`: the user said yes to an analyze that may write.
+    fn db_plan_send_with(
+        &mut self,
+        project: ProjectId,
+        key: &str,
+        confirmed: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(tab) = self
             .projects
             .get_mut(&project)
@@ -119,6 +151,7 @@ impl AppState {
             run: DbRun::Explain {
                 analyze: tab.analyze,
                 buffers: tab.buffers,
+                confirmed,
             },
             opts: DbRunOptions {
                 read_only: tab.read_only,
@@ -160,6 +193,11 @@ impl AppState {
         match reply.result.map(|outcome| *outcome) {
             Ok(DbOutcome::Plan(plan)) => tab.set_plan(plan.raw),
             Ok(_) => tab.error = Some("Re-explain failed: no plan in the answer".into()),
+            // an analyze inside an open read-write transaction: nothing ran, the confirm asks
+            Err(failure) if failure.kind == kubiq_proto::db::DbFailureKind::NeedsConfirm => {
+                let check = kubiq_db::pg::plan::classify(&tab.sql, Dialect::Postgres);
+                tab.confirm = Some(check.in_transaction());
+            }
             Err(failure) => tab.error = Some(format!("Re-explain failed: {}", failure.message)),
         }
         cx.notify();
