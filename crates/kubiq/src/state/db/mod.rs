@@ -23,8 +23,11 @@ use kubiq_proto::db::{DbConnState, DbConnection, DbFailure, DbKeystore, Password
 use kubiq_proto::ids::{DbConnId, DbExportId, DbProbeId, DbSessionId};
 
 pub mod activity;
+pub mod analyzer;
 pub mod changes;
 pub mod form;
+pub mod jobs;
+pub mod maintenance;
 pub mod open_file;
 pub mod pending;
 pub mod pg_settings;
@@ -125,6 +128,12 @@ pub struct DbState {
     pub tablespaces: Vec<DbTablespacesTab>,
     /// The Settings panels open, one per connection at most.
     pub settings: Vec<DbSettingsTab>,
+    /// The plan analyzer tabs open, in the order they were opened.
+    pub plans: Vec<analyzer::DbPlanTab>,
+    /// The maintenance jobs this window started, for the Jobs panel. In memory only.
+    pub jobs: jobs::DbJobs,
+    /// The Maintenance dialog, while it is up.
+    pub maintenance: Option<maintenance::MaintenanceDialog>,
     /// The `DbTableProps` asked by the explorer's *Copy DDL*: the reply goes to the clipboard.
     pub ddl_copies: Vec<kubiq_proto::ids::DbQueryId>,
     /// The prompt a connection raised by answering `NeedsPassword`, while it is up.
@@ -282,6 +291,14 @@ impl DbState {
         self.settings.iter_mut().find(|tab| tab.key == key)
     }
 
+    pub fn plan_tab(&self, key: &str) -> Option<&analyzer::DbPlanTab> {
+        self.plans.iter().find(|tab| tab.key == key)
+    }
+
+    pub fn plan_tab_mut(&mut self, key: &str) -> Option<&mut analyzer::DbPlanTab> {
+        self.plans.iter_mut().find(|tab| tab.key == key)
+    }
+
     /// Whether a panel key names a tab this project has open — the dock's `file_open` answer for
     /// the database kinds.
     pub fn holds_tab(&self, key: &str) -> bool {
@@ -291,6 +308,7 @@ impl DbState {
             || self.activity_tab(key).is_some()
             || self.tablespaces_tab(key).is_some()
             || self.settings_tab(key).is_some()
+            || self.plan_tab(key).is_some()
     }
 
     /// Every open tab's key, tables first.
@@ -308,6 +326,7 @@ impl DbState {
             || !self.roles.is_empty()
             || !self.tablespaces.is_empty()
             || !self.settings.is_empty()
+            || !self.plans.is_empty()
     }
 }
 

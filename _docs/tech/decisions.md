@@ -6489,6 +6489,21 @@ write and a read of its effect in one turn. A user who types instead of answerin
 write of that turn. The result reaches the agent as an ask answer does (`answer_as_turn`), so a
 turn the user started while the write ran holds it until that turn ends (`D234`).
 
+### D263 — The plan analyzer is the EXPLAIN view, on a session of its own
+
+A PostgreSQL plan is captured as `EXPLAIN (FORMAT JSON)` and read by one engine, `kubiq-db`'s
+`pg::plan`: the model, the enrichment and the rules. The SQL tab's plan result, the analyzer tab
+(`PanelKind::DbPlan`) and the `explain` and `analyze_plan` MCP tools all show that engine's
+output. No other plan reader exists. The analyzer tab holds its own host session, so a re-explain
+does not wait behind the SQL tab's runs. The full JSON is kept, and every field shows in the detail
+pane.
+
+**Why:** a user and an agent see the same findings with the same evidence. One parser and one rule
+set are tested once, against fixtures.
+
+**Cost:** the analyzer reads PostgreSQL only. Each open analyzer tab holds one more connection to
+the server.
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

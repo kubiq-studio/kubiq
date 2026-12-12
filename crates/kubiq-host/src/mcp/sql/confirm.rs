@@ -1,7 +1,7 @@
 //! Confirmed writes: every change an agent asks of a database waits for the user's *Apply* (`D262`).
 //!
 //! A write tool (`execute`, `apply_changes`, `edit_rows`, `cancel_backend`, `terminate_backend`,
-//! a writing `run_editor`) runs nothing. It
+//! `run_maintenance`, a writing `run_editor`) runs nothing. It
 //! checks its arguments, renders the SQL it would run, files a [`PendingWrite`] here and arms a
 //! confirm dialog against the calling conversation ([`crate::armed::Armed`], `D210`). The tool
 //! returns at once. The dialog is raised when the turn ends, with the connection, the database and
@@ -87,6 +87,22 @@ pub enum Write {
         about: String,
         timeout: Duration,
     },
+    /// `explain` with `analyze` of a statement that writes or may write: it executes, in a
+    /// transaction that is rolled back.
+    Explain {
+        sql: String,
+        buffers: bool,
+        /// The class `pg::plan::classify` gave: `write`, `may write` or `unknown`.
+        class: &'static str,
+        timeout: Duration,
+    },
+    /// `run_maintenance`: one `VACUUM`, `ANALYZE`, `REINDEX` or `CLUSTER`, in autocommit on the
+    /// agents' admin session, rendered again by the host for the server's version.
+    Maintenance {
+        target: kubiq_proto::db::MaintenanceTarget,
+        action: kubiq_proto::db::MaintenanceAction,
+        timeout: Duration,
+    },
 }
 
 /// What the user said about one write.
@@ -154,6 +170,20 @@ impl PendingWrite {
                 ..
             } => format!("end the session of pid {pid} ({about})"),
             Write::Signal { pid, about, .. } => format!("cancel the query of pid {pid} ({about})"),
+            Write::Explain { class, .. } => format!(
+                "explain analyze one statement classed \"{class}\" (it executes, then is rolled \
+                 back; sequence values and work outside the database stay)"
+            ),
+            Write::Maintenance { target, action, .. } => format!(
+                "run {} on {}{}",
+                action.verb().to_lowercase(),
+                target.label(),
+                if action.locks_out() {
+                    " (it locks the table for its whole run)"
+                } else {
+                    ""
+                }
+            ),
         }
     }
 

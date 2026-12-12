@@ -148,9 +148,10 @@ pub fn render_table(props: &TableProps) -> String {
         out.push_str(&comments);
     }
 
-    // Indexes no constraint owns
+    // Indexes no constraint owns. `IF NOT EXISTS`: the index of a partitioned table makes the
+    // partition's index of the same name when the partition is created or attached.
     for idx in props.indexes.iter().filter(|i| !i.constraint) {
-        out.push_str(&format!("\n{};\n", idx.definition.trim_end_matches(';')));
+        out.push_str(&format!("\n{};\n", index_if_not_exists(&idx.definition)));
     }
 
     // Grants
@@ -167,6 +168,18 @@ pub fn render_table(props: &TableProps) -> String {
         }
     }
     out
+}
+
+/// `pg_get_indexdef`'s `CREATE [UNIQUE] INDEX name …` as `CREATE [UNIQUE] INDEX IF NOT EXISTS
+/// name …`. Another text stays as it is.
+fn index_if_not_exists(definition: &str) -> String {
+    let definition = definition.trim_end_matches(';');
+    for head in ["CREATE UNIQUE INDEX ", "CREATE INDEX "] {
+        if let Some(rest) = definition.strip_prefix(head) {
+            return format!("{head}IF NOT EXISTS {rest}");
+        }
+    }
+    definition.to_string()
 }
 
 /// One column definition, indented for the `CREATE TABLE` body.
@@ -371,7 +384,7 @@ ALTER TABLE IF EXISTS public.orders ENABLE ROW LEVEL SECURITY;
 COMMENT ON TABLE public.orders IS 'Orders';
 COMMENT ON COLUMN public.orders.\"Name\" IS 'who''s';
 
-CREATE INDEX orders_total_idx ON public.orders USING btree (total);
+CREATE INDEX IF NOT EXISTS orders_total_idx ON public.orders USING btree (total);
 
 GRANT INSERT ON TABLE public.orders TO \"Reader\";
 GRANT SELECT ON TABLE public.orders TO \"Reader\" WITH GRANT OPTION;

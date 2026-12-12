@@ -1401,11 +1401,12 @@ configuration, a typed `Value`, a `ResultSet`, a `TableRef`, a `RowEdit`, a `Pla
 `crates/kubiq-db` and re-exported by `crates/kubiq-proto/src/db.rs`, which adds only the records
 below.
 
-Five ids, in `ids.rs`: `DbConnId` — minted by the **host** on the first save, on `AiProviderId`'s
+Six ids, in `ids.rs`: `DbConnId` — minted by the **host** on the first save, on `AiProviderId`'s
 discipline, stable across a rename; `DbSessionId` — minted by the **interface**, one per table or SQL
 tab, so a reply for a closed tab is discarded by id; `DbQueryId` — minted by the interface per run,
 `SearchId`'s discipline, and the handle `DbCancel` stops a statement by; `DbProbeId` — one Test;
-`DbExportId` — one DBML export, minted by the interface.
+`DbExportId` — one DBML export, minted by the interface; `DbJobId` — one maintenance job, minted
+by the interface, the handle `DbJobCancel` stops it by.
 
 | Message | Direction | Payload | Responds with |
 |---|---|---|---|
@@ -1422,6 +1423,8 @@ tab, so a reply for a closed tab is discarded by id; `DbQueryId` — minted by t
 | `DbSettings` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`) — as `DbRoles` | `DbSettingsResult` |
 | `DbActivity` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `database?` (`None` = all) — runs on the window's tree session, catalog reads only; PostgreSQL with the advanced mode on; the panel polls it | `DbActivityResult` |
 | `DbSignalBackend` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `pid`, `terminate` (`false` = cancel the query) — PostgreSQL with the advanced mode on, not read-only | `DbBackendSignaled` |
+| `DbMaintenance` | UI → host | `project_id`, `conn`, `job` (`DbJobId`), `database?`, `target` (`MaintenanceTarget`), `action` (`MaintenanceAction`) — runs autocommitted on the window's admin session of the connection, with no timeout; PostgreSQL with the advanced mode on, not read-only | `DbJobStarted`, `DbJobOutput`s, `DbJobFinished` |
+| `DbJobCancel` | UI → host | `project_id`, `conn`, `job` | nothing — the job ends `Cancelled` through `pg_cancel_backend` |
 | `DbAdminApply` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `database?`, `changes[]` (`PgChange`) — the changes travel as structures and the host renders them; one transaction unless a change cannot run in one, and such a change (a `CONCURRENTLY` index change, `CREATE` or `DROP TABLESPACE`) must be alone in its batch; PostgreSQL with the advanced mode on, not read-only | `DbAdminApplied` |
 | `DbTablePage` | UI → host | `project_id`, `conn`, `session`, `query`, `table` (`TableRef`), `filter`, `order_by`, `limit`, `offset`, `count`, `read_only` | `DbTablePageResult` |
 | `DbQuery` | UI → host | `project_id`, `conn`, `session`, `query`, `database?`, `statements[]`, `run` (`DbRun`), `opts` (`DbRunOptions`) | one `DbQueryResult` per statement |
@@ -1441,6 +1444,9 @@ tab, so a reply for a closed tab is discarded by id; `DbQueryId` — minted by t
 | `DbSettingsResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<Vec<PgSetting>, DbFailure>`) — the rows of `pg_settings`; failures as `DbRolesResult` | — |
 | `DbActivityResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<Box<PgActivity>, DbFailure>`) — sessions, locks, prepared transactions and counters with the server's sample time; failures as `DbRolesResult` | — |
 | `DbBackendSignaled` | host → UI | `project_id`, `conn`, `request`, `pid`, `terminate`, `result` (`Result<bool /* the server's answer */, DbFailure>`) — `ReadOnly` on a read-only connection, failures as `DbRolesResult` | — |
+| `DbJobStarted` | host → UI | `project_id`, `conn`, `job`, `statement` (the host's rendering) | — |
+| `DbJobOutput` | host → UI | `project_id`, `job`, `lines[]` (`PgNotice`) — batched, at most every 250 ms | — |
+| `DbJobFinished` | host → UI | `project_id`, `job`, `result` (`Result<(), DbFailure>`; `Cancelled` after `DbJobCancel`), `elapsed_ms` — `Unsupported` off PostgreSQL or with the mode off, `ReadOnly` on a read-only connection, `Unavailable` from a drone | — |
 | `DbAdminApplied` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<u32 /* statements run */, DbEditFailure>`) — `index` is the failing change (rendering or running), and `statement` its failing statement, with a password masked | — |
 | `DbTablePageResult` | host → UI | `project_id`, `session`, `query`, `result` (`Result<DbPage, DbFailure>`), `elapsed_ms` | — |
 | `DbQueryResult` | host → UI | `project_id`, `session`, `query`, `index`, `last`, `result` (`Result<DbOutcome, DbFailure>`), `elapsed_ms` | — |
@@ -1470,9 +1476,14 @@ goes to the asker only.
 | `DbNode` | `Databases` · `Schemas { database }` · `Objects { database, schema? }` · `Columns { table }` |
 | `DbListing` | `Names[]` · `Objects[]` (`DbObject`) · `Columns[]` (`ColumnMeta`) |
 | `StructureScope` | `schema?` (`None` = every schema bar the system ones; ignored without a schema level), `tables[]` (empty = all; each `name` or `schema.name`) — defined in `kubiq_db::dbml` |
-| `DbRun` | `Query` · `Explain { analyze }` |
+| `DbRun` | `Query` · `Explain { analyze, buffers }` (`buffers` defaults to `false`; PostgreSQL only, other engines ignore it) |
 | `DbRunOptions` | `read_only`, `timeout_ms?`, `row_limit?` |
 | `DbOutcome` | `Rows(ResultSet)` · `Affected(u64)` · `Plan(Plan)` |
+| `MaintenanceTarget` | `Database { name }` · `Schema { name }` · `Table { schema, name }` · `Index { schema, name }` — defined in `kubiq_db::pg::maintenance` |
+| `MaintenanceAction` | `Vacuum(VacuumOptions)` · `Analyze(AnalyzeOptions)` · `Reindex(ReindexOptions)` · `Cluster(ClusterOptions)` — options travel as structures, the host renders the statement for the server's version |
+| `VacuumOptions` | `full`, `freeze`, `verbose`, `analyze`, `disable_page_skipping`, `skip_locked`, `index_cleanup?` (`IndexCleanup`: `Auto` · `On` · `Off`), `process_toast?`, `truncate?`, `parallel?`, `buffer_usage_limit?` — every field serde default |
+| `AnalyzeOptions` · `ReindexOptions` · `ClusterOptions` | `verbose`, `skip_locked` · `concurrently`, `verbose`, `tablespace?` · `verbose`, `index?` |
+| `PgNotice` | `severity` (`INFO`, `NOTICE`, `WARNING`, …), `message` — one server notice |
 | `DbPage` | `columns[]` (the table's own, key and defaults filled), `rows` (`ResultSet`), `exact_count?` |
 | `DbFailure` | `kind` (`DbFailureKind`), `message`, `position?` |
 | `DbFailureKind` | `Config` · `Connect` · `Query` · `ReadOnly` · `Cancelled` · `Timeout` · `NeedsPassword` · `NotFound` · `Disconnected` · `Unsupported` · `Unavailable` |

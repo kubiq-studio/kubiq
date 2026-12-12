@@ -17,8 +17,11 @@ use crate::ui::kit::KubiqIcon;
 use crate::ui::{empty, mark};
 
 pub mod activity;
+pub mod analyzer;
 pub mod explorer;
+pub mod jobs;
 pub mod keys;
+pub mod maintenance;
 pub mod pg_settings;
 pub mod roles;
 pub mod settings;

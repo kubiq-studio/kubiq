@@ -7,7 +7,7 @@ summary: Prerequisites, the complete command reference, what a first build costs
 read_when: you are setting the project up, running or testing it, adding a command, or an agent reports that it cannot run a tool
 updated: 2026-12-12
 verified: 2026-12-12
-code_anchors: [Justfile, _tools/ux-shots.py, crates/kubiq/src/app/tour.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/src/io/structured.rs, _tools/docs.py, _tools/dump.py, _tools/icns.py, _tools/webassets.py, _tools/drone.py, _tools/helpbundle.py, _tools/licenses.py, _tools/Info.plist, _devops/scripts/bundle-version.sh, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/handoff.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-app/build.rs, crates/kubiq-app/res/kubiq-app.rc, .github/workflows/create-release.yml, .github/workflows/release-macos.yml, .github/workflows/release-windows.yml, .github/workflows/release-linux.yml, _devops/scripts/channel-manifest.py, _devops/windows/kubiq.iss]
+code_anchors: [Justfile, _tools/ux-shots.py, crates/kubiq/src/app/tour.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/src/io/structured.rs, _tools/docs.py, _tools/dump.py, _tools/icns.py, _tools/webassets.py, _tools/drone.py, _tools/helpbundle.py, _tools/licenses.py, _tools/Info.plist, _devops/scripts/bundle-version.sh, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/handoff.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-app/build.rs, crates/kubiq-app/res/kubiq-app.rc, .github/workflows/create-release.yml, .github/workflows/release-macos.yml, .github/workflows/release-windows.yml, .github/workflows/release-linux.yml, .github/workflows/postgres-live.yml, _devops/scripts/channel-manifest.py, _devops/windows/kubiq.iss]
 depends_on: [tech-structure]
 review_cycle: monthly
 ---
@@ -185,9 +185,26 @@ graphics device"), so neither the headless capture nor a real window works there
 `just test` closes stdin deliberately. The passthrough tests and the application's tests spawn real
 pseudo-terminals, and an interactive stdin makes them hang rather than fail. They need no display.
 
-`crates/kubiq-db`'s tests run in `just test` against SQLite files. The three that need a server are
-`#[ignore]`d and read `DBX_TEST_PG_URL`, `DBX_TEST_MYSQL_URL` and `DBX_TEST_MSSQL_URL`. Run them
+`crates/kubiq-db`'s tests run in `just test` against SQLite files. The MySQL and SQL Server tests
+that need a server are `#[ignore]`d and read `DBX_TEST_MYSQL_URL` and `DBX_TEST_MSSQL_URL`. Run them
 with `cargo test -p kubiq-db --features drivers -- --ignored`. Each creates and drops its own objects.
+
+**The live PostgreSQL suite** (`crates/kubiq-db/src/driver/postgres/live.rs`, the driver's
+`live_server`, the host's `postgres_advanced_mode_end_to_end`) runs only when `DBX_TEST_PG_URL`
+names a superuser. Unset, each test passes at once. Its objects are named `kubiq_live_*`, and a run
+drops what an earlier run left. The tablespace part needs `DBX_TEST_PG_TABLESPACE_DIR`, an empty
+directory the server's user owns, and the prepared-transaction part needs
+`max_prepared_transactions` above 0. Without them, those parts are skipped. The `postgres-live`
+workflow runs the suite on the `postgres:13` to `postgres:18` images. On Ubuntu:
+
+```bash
+apt-get install -y postgresql postgresql-contrib
+echo "max_prepared_transactions = 10" > /etc/postgresql/16/main/conf.d/kubiq.conf && pg_ctlcluster 16 main restart
+su postgres -c "psql -c \"ALTER USER postgres PASSWORD 'pw'\""
+mkdir -p /var/lib/postgresql/kubiq_ts && chown postgres:postgres /var/lib/postgresql/kubiq_ts
+export DBX_TEST_PG_URL='postgres://postgres:pw@127.0.0.1:5432/postgres?sslmode=disable' DBX_TEST_PG_TABLESPACE_DIR=/var/lib/postgresql/kubiq_ts
+cargo test -p kubiq-db --features drivers --lib postgres && cargo test -p kubiq-host --lib postgres_advanced_mode_end_to_end
+```
 
 `assist-apple` is off in `kubiq-app`'s `default`, so `check`, `clippy`, `test` and `verify` build the
 host's stub assist backend and never touch `foundation-models` or its Swift bridge. `just assist`

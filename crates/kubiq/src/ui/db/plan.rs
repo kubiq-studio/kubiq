@@ -232,6 +232,11 @@ pub enum PlanAction {
 /// A plan and how it is being read: which nodes are folded, tree or raw.
 pub struct PlanState {
     pub plan: Plan,
+    /// A PostgreSQL JSON plan, read and checked (`kubiq_db::pg::plan`): the top findings shown
+    /// over the tree, and what "Open in analyzer" opens.
+    pub analysis: Option<kubiq_db::pg::plan::Analysis>,
+    /// The statement explained, for the analyzer's title and its Re-explain.
+    pub sql: String,
     pub collapsed: HashSet<Vec<usize>>,
     pub hot: Option<Vec<usize>>,
     pub metric: Option<Metric>,
@@ -240,7 +245,12 @@ pub struct PlanState {
 
 impl PlanState {
     pub fn new(plan: Plan) -> Self {
+        let analysis = (plan.format == PlanFormat::Json)
+            .then(|| kubiq_db::pg::plan::analyze(&plan.raw).ok())
+            .flatten();
         Self {
+            analysis,
+            sql: String::new(),
             hot: hottest(&plan.root),
             metric: metric_of(&plan.root),
             plan,
@@ -337,7 +347,23 @@ pub fn view(
                 .text_size(theme::font(Family::Chrome, Role::Meta))
                 .text_color(theme::text_faint())
                 .child(SharedString::from(summary)),
-        );
+        )
+        .when(state.analysis.is_some(), |this| {
+            let view = cx.entity();
+            this.child(ghost_button(
+                ("db-plan-analyzer", result),
+                None,
+                "Open in analyzer",
+                move |_, _, cx| {
+                    view.update(cx, |this, cx| this.db_sql_open_analyzer(session, result, cx))
+                },
+            ))
+        });
+    let top = state
+        .analysis
+        .as_ref()
+        .map(|a| super::super::analyzer::top_findings(a, 3, result))
+        .filter(|_| !state.raw);
 
     let body = if state.raw {
         raw(session, result, &state.plan.raw)
@@ -350,6 +376,7 @@ pub fn view(
         .size_full()
         .min_h(px(0.))
         .child(header)
+        .children(top)
         .child(body)
         .into_any_element()
 }

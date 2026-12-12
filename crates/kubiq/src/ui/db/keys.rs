@@ -12,6 +12,8 @@ use gpui::KeyBinding;
 pub const TABLE_CONTEXT: &str = "DbTable";
 /// The key context of a SQL tab's root.
 pub const SQL_CONTEXT: &str = "DbSql";
+/// The key context of a plan analyzer tab's root.
+pub const PLAN_CONTEXT: &str = "DbPlan";
 
 gpui::actions!(
     kubiq_db,
@@ -24,6 +26,18 @@ gpui::actions!(
         DbStop,
         /// Edit the selected cell in place.
         DbEditCell,
+        /// Plan analyzer: select the parent node (the row above in the table).
+        DbPlanUp,
+        /// Plan analyzer: select the first child (the row below in the table).
+        DbPlanDown,
+        /// Plan analyzer: select the sibling on the left.
+        DbPlanLeft,
+        /// Plan analyzer: select the sibling on the right.
+        DbPlanRight,
+        /// Plan analyzer: open or close the node detail.
+        DbPlanDetail,
+        /// Plan analyzer: explain again with the toggles.
+        DbPlanReexplain,
     ]
 );
 
@@ -43,5 +57,12 @@ pub fn key_bindings() -> Vec<KeyBinding> {
     binds.extend(sql("cmd-.", DbStop));
     binds.extend(sql("ctrl-.", DbStop));
     binds.push(KeyBinding::new("f2", DbEditCell, Some(TABLE_CONTEXT)));
+    binds.push(KeyBinding::new("up", DbPlanUp, Some(PLAN_CONTEXT)));
+    binds.push(KeyBinding::new("down", DbPlanDown, Some(PLAN_CONTEXT)));
+    binds.push(KeyBinding::new("left", DbPlanLeft, Some(PLAN_CONTEXT)));
+    binds.push(KeyBinding::new("right", DbPlanRight, Some(PLAN_CONTEXT)));
+    binds.push(KeyBinding::new("enter", DbPlanDetail, Some(PLAN_CONTEXT)));
+    binds.push(KeyBinding::new("cmd-enter", DbPlanReexplain, Some(PLAN_CONTEXT)));
+    binds.push(KeyBinding::new("ctrl-enter", DbPlanReexplain, Some(PLAN_CONTEXT)));
     binds
 }

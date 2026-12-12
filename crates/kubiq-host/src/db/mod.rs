@@ -13,6 +13,8 @@
 //!   `(window, connection)` for the tree; the cancel registry
 //! - `tunnel` — the SSH local forward a connection naming an SSH profile is dialled through
 //! - `jobs` — each message turned into a job, and the three read-only layers
+//! - `maintenance` — a `VACUUM`, `ANALYZE`, `REINDEX` or `CLUSTER` job on the connection's admin
+//!   session (`Key::Admin`), its notices streamed as `DbJobOutput`
 //! - `agent` — [`AgentDb`], the blocking handle the SQL MCP servers reach the family through
 //! - `editors` — the shared query editors, in memory
 //!
@@ -21,6 +23,7 @@
 pub mod agent;
 pub mod editors;
 pub mod jobs;
+pub mod maintenance;
 pub mod secrets;
 pub mod session;
 pub mod store;
@@ -73,6 +76,9 @@ enum Key {
     Tab(ClientId, DbSessionId),
     Meta(ClientId, DbConnId),
     Agent(String, DbConnId),
+    /// A connection's maintenance jobs, per window (`None`: the agents'). Never a tab's or the
+    /// tree's session, so a long job does not hold up the tree or the Activity poll.
+    Admin(Option<ClientId>, DbConnId),
 }
 
 impl Key {
@@ -80,6 +86,7 @@ impl Key {
         match self {
             Key::Tab(owner, _) | Key::Meta(owner, _) => Some(*owner),
             Key::Agent(..) => None,
+            Key::Admin(owner, _) => *owner,
         }
     }
 }
@@ -420,6 +427,33 @@ impl Db {
                     },
                 );
             }
+            Message::DbMaintenance {
+                project_id,
+                conn,
+                job,
+                database,
+                target,
+                action,
+            } => {
+                let query = self.inner.runs.begin_job(Some(ctx.client), job);
+                self.inner.submit(
+                    &ctx,
+                    Key::Admin(Some(ctx.client), conn),
+                    project_id,
+                    conn,
+                    None,
+                    Job::Maintenance(maintenance::Maintenance {
+                        job,
+                        query,
+                        database,
+                        target,
+                        action,
+                        timeout: None,
+                        reply: None,
+                    }),
+                );
+            }
+            Message::DbJobCancel { job, .. } => self.inner.runs.cancel_job(ctx.client, job),
             Message::DbCancel { session, query, .. } => {
                 self.inner.runs.cancel(ctx.client, session, query)
             }

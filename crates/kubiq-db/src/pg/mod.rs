@@ -8,7 +8,10 @@ pub mod acl;
 pub mod activity;
 pub mod change;
 pub mod ddl;
+pub mod maintenance;
+pub mod plan;
 pub mod scram;
+pub mod version;
 
 use serde::{Deserialize, Serialize};
 

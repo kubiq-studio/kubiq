@@ -43,6 +43,7 @@ use kubiq_proto::db::{
     DbAgentAccess, DbFailure, DbFailureKind, DbListing, DbNode, DbOutcome, RowEdit,
 };
 use kubiq_proto::ids::{DbConnId, ProjectId};
+use kubiq_proto::db::{MaintenanceAction, MaintenanceTarget};
 use kubiq_proto::work::AgentId;
 
 use super::registry::AgentFacts;
@@ -139,8 +140,11 @@ pub fn call(
         "apply_changes" => apply_changes(&who, &args, reach),
         "edit_rows" => edit_rows(&who, &args, reach),
         "list_activity" => list_activity(write, &who, &args, reach),
+        "explain" => explain(write, &who, &args, reach),
+        "analyze_plan" => analyze_plan(&args),
         "cancel_backend" => signal_backend(&who, &args, reach, false),
         "terminate_backend" => signal_backend(&who, &args, reach, true),
+        "run_maintenance" => run_maintenance(&who, &args, reach),
         "get_blob" => get_blob(&who, &args, reach),
         "open_editor" => open_editor(write, &who, &args, reach),
         "read_editor" => read_editor(&who, &args, reach),
@@ -155,7 +159,12 @@ pub fn call(
 pub fn write_only(tool: &str) -> bool {
     matches!(
         tool,
-        "execute" | "apply_changes" | "edit_rows" | "cancel_backend" | "terminate_backend"
+        "execute"
+            | "apply_changes"
+            | "edit_rows"
+            | "cancel_backend"
+            | "terminate_backend"
+            | "run_maintenance"
     )
 }
 
@@ -258,6 +267,14 @@ impl Args<'_> {
                 }
                 Ok(Some(n))
             }
+        }
+    }
+
+    fn flag(&self, name: &str, default: bool) -> Result<bool, String> {
+        match self.0.get(name) {
+            None | Some(Value::Null) => Ok(default),
+            Some(Value::Bool(b)) => Ok(*b),
+            Some(_) => Err(format!("'{name}' must be true or false")),
         }
     }
 
@@ -853,7 +870,162 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
             Ok(false) => format!("No signal sent: pid {pid} is not a session of this server now."),
             Err(failure) => format!("The signal failed: {}", failure_text(&failure)),
         },
+        Write::Explain {
+            sql,
+            buffers,
+            timeout,
+            ..
+        } => {
+            let opts = kubiq_db::ExplainOptions {
+                analyze: true,
+                buffers: *buffers,
+            };
+            let plan = reach.db.explain(
+                who.key,
+                who.project,
+                &who.path,
+                conn.id,
+                write.database.clone(),
+                sql.clone(),
+                opts,
+                false,
+                *timeout,
+            );
+            match plan.map_err(|f| failure_text(&f)).and_then(|p| plan_answer(&p.raw, Some(&conn.name))) {
+                Ok(Value::String(text)) => format!("Done: the statement ran and was rolled back.\n{text}"),
+                Ok(other) => other.to_string(),
+                Err(text) => format!("The explain failed: {text}"),
+            }
+        }
+        Write::Maintenance {
+            target,
+            action,
+            timeout,
+        } => maintenance_report(&reach.db.maintenance(
+            who.project,
+            &who.path,
+            conn.id,
+            write.database.clone(),
+            target.clone(),
+            action.clone(),
+            *timeout,
+        )),
     }
+}
+
+// ── tools: maintenance ────────────────────────────────────────────────────────────────────────
+
+/// `action`, `target`, `schema`, `name` and `options`, read into what the host runs.
+fn maintenance_of(
+    args: &Args,
+    database: Option<&str>,
+) -> Result<(MaintenanceTarget, MaintenanceAction), String> {
+    let options = args.0.get("options").cloned().unwrap_or_else(|| json!({}));
+    if !options.is_object() {
+        return Err("'options' is an object of the action's options".to_string());
+    }
+    let read = |what: &str| format!("'options' could not be read for {what}");
+    let action = match args.required_text("action")? {
+        "vacuum" => MaintenanceAction::Vacuum(
+            serde_json::from_value(options).map_err(|e| format!("{}: {e}", read("vacuum")))?,
+        ),
+        "analyze" => MaintenanceAction::Analyze(
+            serde_json::from_value(options).map_err(|e| format!("{}: {e}", read("analyze")))?,
+        ),
+        "reindex" => MaintenanceAction::Reindex(
+            serde_json::from_value(options).map_err(|e| format!("{}: {e}", read("reindex")))?,
+        ),
+        "cluster" => MaintenanceAction::Cluster(
+            serde_json::from_value(options).map_err(|e| format!("{}: {e}", read("cluster")))?,
+        ),
+        other => return Err(format!("'action' is vacuum, analyze, reindex or cluster, not '{other}'")),
+    };
+    let schema = || -> Result<String, String> {
+        Ok(args.optional("schema")?.unwrap_or_else(|| "public".to_string()))
+    };
+    let name = || -> Result<String, String> { Ok(args.required_text("name")?.trim().to_string()) };
+    let target = match args.required_text("target")? {
+        "database" => MaintenanceTarget::Database {
+            name: database
+                .map(str::to_string)
+                .ok_or("a database target needs 'database', the database it runs in")?,
+        },
+        "schema" => MaintenanceTarget::Schema { name: schema()? },
+        "table" => MaintenanceTarget::Table {
+            schema: schema()?,
+            name: name()?,
+        },
+        "index" => MaintenanceTarget::Index {
+            schema: schema()?,
+            name: name()?,
+        },
+        other => {
+            return Err(format!(
+                "'target' is database, schema, table or index, not '{other}'"
+            ));
+        }
+    };
+    Ok((target, action))
+}
+
+/// `run_maintenance`: filed for the user's confirm, like every write. The dialog shows the
+/// statement as the newest server would take it; the run renders it again for the server's own
+/// version, and an option the server lacks fails there, naming the version it needs.
+fn run_maintenance(who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, String> {
+    let timeout = Duration::from_millis(
+        args.integer("timeout_ms", 1_000, 3_600_000)?
+            .unwrap_or(15 * 60 * 1_000),
+    );
+    let caller = who.caller()?;
+    let conn = advanced(true, who, args, reach)?;
+    let database = args.optional("database")?;
+    let (target, action) = maintenance_of(
+        args,
+        database.as_deref().or(conn.database.as_deref()),
+    )?;
+    let statement = action
+        .render(&target, kubiq_db::pg::version::PgVersion::major(99))
+        .map_err(|e| format!("invalid maintenance: {e}"))?;
+    file(
+        reach,
+        PendingWrite {
+            caller,
+            tool: "run_maintenance",
+            conn,
+            database,
+            preview: vec![statement],
+            write: Write::Maintenance {
+                target,
+                action,
+                timeout,
+            },
+            decision: None,
+        },
+    )
+}
+
+/// The outcome of a confirmed `run_maintenance`: the statement, how it ended, the notices.
+fn maintenance_report(report: &crate::db::maintenance::MaintenanceReport) -> String {
+    let mut text = match &report.result {
+        Ok(()) => format!(
+            "Done in {:.1} s.",
+            report.elapsed_ms as f64 / 1_000.0
+        ),
+        Err(failure) => format!("The maintenance failed: {}", failure_text(failure)),
+    };
+    if let Some(statement) = &report.statement {
+        text.push_str(&format!("\nStatement: {statement}"));
+    }
+    if !report.lines.is_empty() {
+        text.push_str("\nServer notices:");
+        for line in &report.lines {
+            text.push_str(&format!("\n{}", line.line()));
+        }
+        if report.truncated {
+            text.push_str("\n(more notices were cut)");
+        }
+    }
+    text
 }
 
 // ── tools: the PostgreSQL advanced mode ───────────────────────────────────────────────────────
@@ -927,6 +1099,88 @@ fn list_activity(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Resul
         .activity(who.key, who.project, &who.path, conn.id, database, timeout)
         .map_err(|failure| failure_text(&failure))?;
     toon_of(&json!({"connection": conn.name, "activity": activity}))
+}
+
+// ── tools: the plan analyzer ──────────────────────────────────────────────────────────────────
+
+/// How many of the slowest nodes the plan tools name.
+const PLAN_TOP: usize = 5;
+
+/// The plan tools' answer: the digest of `pg::plan`, with the connection when there is one.
+fn plan_answer(raw: &str, connection: Option<&str>) -> Result<Value, String> {
+    let analysis = kubiq_db::pg::plan::analyze(raw)?;
+    let mut value = kubiq_db::pg::plan::digest(&analysis, PLAN_TOP);
+    if let (Value::Object(map), Some(name)) = (&mut value, connection) {
+        map.insert("connection".into(), json!(name));
+    }
+    toon_of(&value)
+}
+
+/// `explain`: a PostgreSQL connection, one statement, `analyze` and `buffers`. An analyze of a
+/// statement that is not read-only is refused on the read server, and filed as a write on the
+/// write server (`D262`).
+fn explain(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, String> {
+    use kubiq_db::pg::plan::classify;
+    let sql = args.required_text("sql")?.trim().to_string();
+    let analyze = args.flag("analyze", false)?;
+    let buffers = args.flag("buffers", true)?;
+    let timeout = timeout_of(args)?;
+    let conn = resolve(write, who, reach, args.optional("connection")?)?;
+    if conn.kind != DbKind::Postgres {
+        return Err(format!(
+            "connection '{}' is not PostgreSQL; explain analyzes PostgreSQL plans only",
+            conn.name
+        ));
+    }
+    let database = args.optional("database")?;
+    if kubiq_db::sql::analyze(&sql, kubiq_db::sql::Dialect::Postgres)
+        .statements
+        .len()
+        > 1
+    {
+        return Err("'sql' takes one statement".into());
+    }
+    let check = classify(&sql, kubiq_db::sql::Dialect::Postgres);
+    if analyze && check.needs_confirm() {
+        if !write {
+            return Err(format!(
+                "explain with analyze executes the statement, and this one is classed \"{}\" ({}). \
+                 Use kubiq-sql-write, where the user confirms it, or explain without analyze",
+                check.class.label(),
+                check.reasons.join(" ")
+            ));
+        }
+        return file(
+            reach,
+            PendingWrite {
+                caller: who.caller()?,
+                tool: "explain",
+                conn,
+                database,
+                preview: vec![format!("EXPLAIN (ANALYZE) {sql}")],
+                write: Write::Explain {
+                    sql,
+                    buffers,
+                    class: check.class.label(),
+                    timeout,
+                },
+                decision: None,
+            },
+        );
+    }
+    let opts = kubiq_db::ExplainOptions { analyze, buffers };
+    let plan = reach
+        .db
+        .explain(
+            who.key, who.project, &who.path, conn.id, database, sql, opts, true, timeout,
+        )
+        .map_err(|failure| failure_text(&failure))?;
+    plan_answer(&plan.raw, Some(&conn.name))
+}
+
+/// `analyze_plan`: a plan the agent holds, analyzed without a server.
+fn analyze_plan(args: &Args) -> Result<Value, String> {
+    plan_answer(args.required_text("plan")?, None)
 }
 
 /// `pid`: a server backend, a positive 32-bit integer.
@@ -1532,6 +1786,24 @@ mod tests {
         assert!(statements_of(&Args(&json!({"statements": [1]}))).is_err());
         let many: Vec<String> = (0..=MAX_STATEMENTS).map(|i| format!("SELECT {i}")).collect();
         assert!(statements_of(&Args(&json!({"statements": many}))).is_err());
+    }
+
+    #[test]
+    fn analyze_plan_answers_the_digest_without_a_server() {
+        let plan = r#"[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "orders", "Alias": "o",
+            "Startup Cost": 0, "Total Cost": 100, "Plan Rows": 98000, "Plan Width": 8,
+            "Actual Startup Time": 0.1, "Actual Total Time": 50, "Actual Rows": 10, "Actual Loops": 1,
+            "Filter": "(o.customer_id = 4711)", "Rows Removed by Filter": 200000},
+            "Execution Time": 51}]"#;
+        let Value::String(text) = analyze_plan(&Args(&json!({ "plan": plan }))).unwrap() else {
+            panic!("TOON text expected");
+        };
+        assert!(text.contains("Rows removed by filter"), "{text}");
+        assert!(text.contains("CREATE INDEX ON orders (customer_id);"), "{text}");
+        assert!(analyze_plan(&Args(&json!({ "plan": "nope" }))).is_err());
+        assert!(analyze_plan(&Args(&json!({}))).is_err());
+        assert!(Args(&json!({"analyze": "yes"})).flag("analyze", false).is_err());
+        assert!(Args(&json!({})).flag("buffers", true).unwrap());
     }
 
     #[test]

@@ -300,6 +300,7 @@ impl AppState {
             DbAction::CopyName => cx.write_to_clipboard(ClipboardItem::new_string(label)),
             DbAction::CopyDbml => self.export_dbml(conn, &menu.node, DbmlSink::Copy, cx),
             DbAction::OpenDbml => self.export_dbml(conn, &menu.node, DbmlSink::Open, cx),
+            DbAction::Maintenance(kind) => self.open_db_maintenance(conn, &menu.node, kind, cx),
             DbAction::Separator => {}
         }
         cx.notify();

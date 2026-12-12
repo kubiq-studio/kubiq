@@ -105,8 +105,12 @@ pub fn pick(
 pub enum Confirm {
     /// Statements that may change data; whether the run keeps a tab per statement.
     Run { jobs: Vec<Job>, keep_all: bool },
-    /// An `EXPLAIN ANALYZE` of a statement that writes — it really executes.
-    Analyze(Job),
+    /// An `EXPLAIN ANALYZE` of a statement that is not read-only — it really executes. `check` is
+    /// its class and why (`kubiq_db::pg::plan::classify`).
+    Analyze {
+        job: Job,
+        check: kubiq_db::pg::plan::AnalyzeCheck,
+    },
 }
 
 /// The run in flight: what was asked, so a reply can be labelled.
@@ -216,7 +220,11 @@ pub fn result_of(
                     "{what} · {nodes} node{} · {time}",
                     if nodes == 1 { "" } else { "s" }
                 );
-                (false, note, ResultBody::Plan(PlanState::new(plan)))
+                {
+                    let mut state = PlanState::new(plan);
+                    state.sql = run.jobs.get(index).map(|job| job.sql.clone()).unwrap_or_default();
+                    (false, note, ResultBody::Plan(state))
+                }
             }
         },
         Err(failure) => {

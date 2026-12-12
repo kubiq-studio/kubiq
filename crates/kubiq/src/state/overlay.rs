@@ -30,6 +30,8 @@ pub enum Layer {
     ProjectSettings,
     /// The password a database connection asked for.
     DbPassword,
+    /// The Maintenance dialog of an advanced PostgreSQL connection, and its lock confirm.
+    DbMaintenance,
     /// The password a protected wiki asks for (`D206`), over the explorer or the settings page.
     KbPassword,
     /// The application settings page.

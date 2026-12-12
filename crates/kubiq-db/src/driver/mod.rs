@@ -196,6 +196,13 @@ pub trait Connection: Send {
     /// transaction that is rolled back.
     fn explain(&mut self, sql: &str, analyze: bool) -> Result<Plan>;
 
+    /// [`Self::explain`] with every option. An engine reads what it supports: PostgreSQL adds
+    /// `BUFFERS`, `VERBOSE`, `SETTINGS` and `WAL` by server version (`pg::plan::explain_options`).
+    /// The others ignore everything but `analyze`.
+    fn explain_with(&mut self, sql: &str, opts: &crate::plan::ExplainOptions) -> Result<Plan> {
+        self.explain(sql, opts.analyze)
+    }
+
     /// The structure of `database` within `scope` — tables, columns, indexes, foreign keys, enums
     /// and comments — for [`crate::dbml::to_dbml`]. Catalog queries only, unlogged; what each
     /// engine covers is the `structure` module's table. `database` empty is the current one.
@@ -250,7 +257,25 @@ pub trait Connection: Send {
     ) -> Result<Option<bool>> {
         Ok(None)
     }
+
+    /// [`Connection::execute_with`], handing each server notice (`NOTICE`, `INFO`, `WARNING`) to
+    /// `notice` while the statement runs. The statement runs in autocommit, outside any
+    /// transaction block, so `VACUUM` can run. Only PostgreSQL sends notices; every other engine
+    /// runs the statement and sends none.
+    fn execute_noticed(
+        &mut self,
+        sql: &str,
+        opts: &ExecOptions,
+        notice: NoticeSink,
+    ) -> Result<ExecOutcome> {
+        let _ = notice;
+        self.execute_with(sql, opts)
+    }
 }
+
+/// Where [`Connection::execute_noticed`] hands each notice. Called on the thread that runs the
+/// statement, as the notice arrives.
+pub type NoticeSink = Arc<dyn Fn(crate::pg::maintenance::PgNotice) + Send + Sync>;
 
 /// `database`, or the current one when it is empty.
 fn database_or_current(current: Option<String>, database: &str) -> Result<String> {

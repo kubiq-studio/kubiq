@@ -203,6 +203,45 @@ impl AgentDb {
         }
     }
 
+    /// The plan of one statement (the `explain` tool). `read_only` gates an analyze through the
+    /// read-only check, and is forced on where the agent may only read. Blocks for at most
+    /// `timeout` plus a grace, after which the run is cancelled.
+    #[allow(clippy::too_many_arguments)]
+    pub fn explain(
+        &self,
+        agent_key: &str,
+        project: ProjectId,
+        project_path: &Path,
+        conn: DbConnId,
+        database: Option<String>,
+        sql: String,
+        explain: kubiq_db::ExplainOptions,
+        read_only: bool,
+        timeout: Duration,
+    ) -> Result<kubiq_db::Plan, DbFailure> {
+        let stored = self.eligible(project, project_path, conn)?;
+        let may_write = stored.agent.access == DbAgentAccess::Rw && !stored.config.read_only;
+        let query = DbQueryId::generate();
+        self.inner.runs.begin_agent(DbSessionId::generate(), query);
+        let (reply, answer) = flume::bounded(1);
+        let job = Job::AgentExplain {
+            query,
+            database: database.or(stored.config.database),
+            sql,
+            explain,
+            read_only: read_only || !may_write,
+            reply,
+        };
+        self.submit(agent_key, project, project_path, conn, None, job);
+        answer.recv_timeout(timeout + GRACE).unwrap_or_else(|_| {
+            self.inner.runs.cancel_agent(query);
+            Err(DbFailure::new(
+                DbFailureKind::Timeout,
+                "the explain did not answer in time and was cancelled",
+            ))
+        })
+    }
+
     /// One node of a connection's structure tree. Blocks for at most `timeout`.
     pub fn tree(
         &self,
@@ -530,6 +569,69 @@ impl AgentDb {
             Err(DbFailure::new(
                 DbFailureKind::Timeout,
                 "the signal was sent to the server, but no answer came in time; it may have run",
+            ))
+        })
+    }
+
+    /// One maintenance statement, on the agents' admin session of an advanced PostgreSQL
+    /// connection the agent may write. Blocks until it ends. Past `timeout` the statement is
+    /// cancelled and the report says so.
+    #[allow(clippy::too_many_arguments)]
+    pub fn maintenance(
+        &self,
+        project: ProjectId,
+        project_path: &Path,
+        conn: DbConnId,
+        database: Option<String>,
+        target: kubiq_proto::db::MaintenanceTarget,
+        action: kubiq_proto::db::MaintenanceAction,
+        timeout: Duration,
+    ) -> super::maintenance::MaintenanceReport {
+        let refused = |failure| super::maintenance::MaintenanceReport {
+            statement: None,
+            lines: Vec::new(),
+            truncated: false,
+            result: Err(failure),
+            elapsed_ms: 0,
+        };
+        let stored = match self.eligible(project, project_path, conn) {
+            Ok(stored) => stored,
+            Err(failure) => return refused(failure),
+        };
+        if stored.agent.access != DbAgentAccess::Rw || stored.config.read_only {
+            return refused(DbFailure::new(
+                DbFailureKind::ReadOnly,
+                "read-only: agents may only read this connection",
+            ));
+        }
+        let job = kubiq_proto::ids::DbJobId::generate();
+        let query = self.inner.runs.begin_job(None, job);
+        let (reply, answer) = flume::bounded(1);
+        self.inner.submit_to(
+            &Mailbox::nowhere(),
+            project_path,
+            Key::Admin(None, conn),
+            project,
+            conn,
+            None,
+            Job::Maintenance(super::maintenance::Maintenance {
+                job,
+                query,
+                database,
+                target,
+                action,
+                timeout: Some(timeout),
+                reply: Some(reply),
+            }),
+        );
+        if let Ok(report) = answer.recv_timeout(timeout + GRACE) {
+            return report;
+        }
+        self.inner.runs.cancel_agent(query);
+        answer.recv_timeout(GRACE).unwrap_or_else(|_| {
+            refused(DbFailure::new(
+                DbFailureKind::Timeout,
+                "the job did not end in time; it was cancelled, and what it did may stay",
             ))
         })
     }

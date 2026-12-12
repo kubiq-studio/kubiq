@@ -229,6 +229,12 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 .is_some_and(|db| db.password_prompt.is_some())
                 .then(|| crate::ui::db::explorer::password_prompt(app, window, cx)),
         )
+        // The Maintenance dialog of an advanced PostgreSQL connection.
+        .children(
+            app.db(cx)
+                .is_some_and(|db| db.maintenance.is_some())
+                .then(|| crate::ui::db::maintenance::render(app, window, cx)),
+        )
         // The password a protected wiki asks for, in `Layer`'s order after the database's.
         .children(
             app.kb(cx)

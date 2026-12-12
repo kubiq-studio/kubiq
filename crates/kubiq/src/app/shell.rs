@@ -1041,6 +1041,12 @@ impl AppState {
                     .is_some_and(|open| open.db.password_prompt.is_some()),
             ),
             (
+                Layer::DbMaintenance,
+                self.active_seen
+                    .and_then(|id| self.projects.get(&id))
+                    .is_some_and(|open| open.db.maintenance.is_some()),
+            ),
+            (
                 Layer::KbPassword,
                 self.active_seen
                     .and_then(|id| self.projects.get(&id))
@@ -1410,6 +1416,16 @@ impl AppState {
                 .is_some_and(|dialog| self.kb_password_is_modal(dialog))
         }) {
             self.cancel_kb_password(cx);
+        } else if let Some(confirming) = self
+            .db(cx)
+            .and_then(|db| db.maintenance.as_ref())
+            .map(|dialog| dialog.confirming)
+        {
+            // The lock confirm goes back to the dialog; the dialog itself closes.
+            match confirming {
+                true => self.keep_db_maintenance(cx),
+                false => self.close_db_maintenance(cx),
+            }
         } else if self.db(cx).is_some_and(|db| db.password_prompt.is_some()) {
             // The password question is painted over the settings page, so it goes first.
             self.cancel_db_password(cx);

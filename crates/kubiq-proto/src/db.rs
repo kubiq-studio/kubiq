@@ -19,6 +19,10 @@ pub use kubiq_db::conn::{ConnectionConfig, DbKind, SslMode};
 pub use kubiq_db::dbml::StructureScope;
 pub use kubiq_db::pg::activity::PgActivity;
 pub use kubiq_db::pg::change::PgChange;
+pub use kubiq_db::pg::maintenance::{
+    AnalyzeOptions, ClusterOptions, IndexCleanup, MaintenanceAction, MaintenanceTarget, PgNotice,
+    ReindexOptions, VacuumOptions,
+};
 pub use kubiq_db::pg::{PgRole, TableProps};
 pub use kubiq_db::pg::{PgSetting, PgTablespace, PgTablespaces};
 pub use kubiq_db::edit::RowEdit;
@@ -170,7 +174,14 @@ pub enum DbListing {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DbRun {
     Query,
-    Explain { analyze: bool },
+    /// `analyze` executes the statement in a transaction that is rolled back. `buffers` asks
+    /// PostgreSQL for block counts. A PostgreSQL plan is always `FORMAT JSON` with the options
+    /// its version accepts (`kubiq_db::pg::plan::explain_options`).
+    Explain {
+        analyze: bool,
+        #[serde(default)]
+        buffers: bool,
+    },
 }
 
 /// How one run is limited. The host caps `row_limit` and fills the rest in when absent.
@@ -369,7 +380,10 @@ mod tests {
                 query,
                 database: Some("main".into()),
                 statements: vec!["select 1".into(), "select 2".into()],
-                run: DbRun::Explain { analyze: true },
+                run: DbRun::Explain {
+                    analyze: true,
+                    buffers: true,
+                },
                 opts: DbRunOptions {
                     read_only: true,
                     timeout_ms: Some(30_000),
@@ -769,6 +783,65 @@ mod tests {
                 session,
                 query,
                 statements: vec!["select 1".into()],
+            },
+            Message::DbMaintenance {
+                project_id,
+                conn,
+                job: crate::ids::DbJobId::generate(),
+                database: Some("app".into()),
+                target: MaintenanceTarget::Table {
+                    schema: "public".into(),
+                    name: "audit_log".into(),
+                },
+                action: MaintenanceAction::Vacuum(VacuumOptions {
+                    analyze: true,
+                    index_cleanup: Some(IndexCleanup::Auto),
+                    parallel: Some(2),
+                    ..VacuumOptions::default()
+                }),
+            },
+            Message::DbMaintenance {
+                project_id,
+                conn,
+                job: crate::ids::DbJobId::generate(),
+                database: None,
+                target: MaintenanceTarget::Database { name: "app".into() },
+                action: MaintenanceAction::Reindex(ReindexOptions {
+                    concurrently: true,
+                    verbose: true,
+                    tablespace: Some("fast".into()),
+                }),
+            },
+            Message::DbJobCancel {
+                project_id,
+                conn,
+                job: crate::ids::DbJobId::generate(),
+            },
+            Message::DbJobStarted {
+                project_id,
+                conn,
+                job: crate::ids::DbJobId::generate(),
+                statement: "VACUUM (ANALYZE) public.audit_log".into(),
+            },
+            Message::DbJobOutput {
+                project_id,
+                job: crate::ids::DbJobId::generate(),
+                lines: vec![PgNotice {
+                    severity: "INFO".into(),
+                    message: "vacuuming \"app.public.audit_log\"".into(),
+                }],
+            },
+            Message::DbJobFinished {
+                project_id,
+                job: crate::ids::DbJobId::generate(),
+                result: Ok(()),
+                elapsed_ms: 4200,
+            },
+            Message::DbJobFinished {
+                project_id,
+                job: crate::ids::DbJobId::generate(),
+                result: Err(failure()),
+                elapsed_ms: 0,
             },
         ]
     }

@@ -666,7 +666,10 @@ impl AppState {
             database: tab.database.clone(),
             statements: jobs.iter().map(|job| job.sql.clone()).collect(),
             run: match explain {
-                Some(analyze) => DbRun::Explain { analyze },
+                Some(analyze) => DbRun::Explain {
+                    analyze,
+                    buffers: true,
+                },
                 None => DbRun::Query,
             },
             opts: DbRunOptions {
@@ -780,10 +783,16 @@ impl AppState {
         let Some((project, ro)) = self.db_sql_read_only(session, cx) else {
             return;
         };
-        // A plain plan only plans; analyze really executes, so a writing statement asks first.
-        if analyze && !ro && job.class.mutates() {
+        // A plain plan only plans; analyze really executes, so a statement that is not read-only
+        // asks first, naming its class (`pg::plan::classify`).
+        let dialect = self
+            .projects
+            .get(&project)
+            .map_or(Dialect::Generic, |open| dialect_of_ref(open, session));
+        let check = kubiq_db::pg::plan::classify(&job.sql, dialect);
+        if analyze && !ro && check.needs_confirm() {
             if let Some(tab) = self.db_sql_tab_mut(session, cx) {
-                tab.confirm = Some(Confirm::Analyze(job));
+                tab.confirm = Some(Confirm::Analyze { job, check });
                 tab.notice = None;
             }
             cx.notify();
@@ -808,7 +817,7 @@ impl AppState {
                 Confirm::Run { jobs, keep_all } => {
                     self.db_sql_execute(project, session, jobs, keep_all, None, cx)
                 }
-                Confirm::Analyze(job) => {
+                Confirm::Analyze { job, .. } => {
                     self.db_sql_execute(project, session, vec![job], false, Some(true), cx)
                 }
             }
@@ -981,6 +990,14 @@ impl AppState {
         reply: DbQueryReply,
         cx: &mut Context<Self>,
     ) {
+        // A plan analyzer tab's Re-explain comes back on the tab's own session.
+        let to_plan = self.projects.get(&project).is_some_and(|open| {
+            open.db.plans.iter().any(|tab| tab.session == reply.session)
+        });
+        if to_plan {
+            self.on_db_plan_result(project, reply, cx);
+            return;
+        }
         let Some(open) = self.projects.get_mut(&project) else {
             return;
         };

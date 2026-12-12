@@ -468,6 +468,13 @@ pub enum DbMenuRow {
     Relation,
     /// A relation of an advanced PostgreSQL connection: it adds Properties and Copy DDL.
     AdvancedRelation,
+    /// A table or a materialized view of an advanced PostgreSQL connection: an
+    /// [`Self::AdvancedRelation`] that also takes the four maintenance statements.
+    AdvancedTable,
+    /// A database of an advanced PostgreSQL connection: a container plus maintenance.
+    AdvancedDatabase,
+    /// A schema of an advanced PostgreSQL connection: a container plus `REINDEX SCHEMA`.
+    AdvancedSchema,
     Column,
 }
 
@@ -493,6 +500,8 @@ pub enum DbAction {
     Properties,
     /// The reverse-engineered DDL, to the clipboard (advanced mode).
     CopyDdl,
+    /// The Maintenance dialog, on this statement (advanced mode).
+    Maintenance(super::maintenance::MaintKind),
     /// The line between two groups. An action so it holds a slot in the list the pick indexes.
     Separator,
 }
@@ -514,6 +523,12 @@ impl DbAction {
             DbAction::OpenDbml => "DBML: Open in new file",
             DbAction::Properties => "Properties",
             DbAction::CopyDdl => "Copy DDL",
+            DbAction::Maintenance(kind) => match kind {
+                super::maintenance::MaintKind::Vacuum => "Maintenance: Vacuum\u{2026}",
+                super::maintenance::MaintKind::Analyze => "Maintenance: Analyze\u{2026}",
+                super::maintenance::MaintKind::Reindex => "Maintenance: Reindex\u{2026}",
+                super::maintenance::MaintKind::Cluster => "Maintenance: Cluster\u{2026}",
+            },
             DbAction::Separator => "",
         }
     }
@@ -525,6 +540,14 @@ impl DbAction {
 
 /// The DBML pair. The kit's menu is flat, so it is two prefixed entries rather than a submenu.
 const DBML: [DbAction; 2] = [DbAction::CopyDbml, DbAction::OpenDbml];
+
+/// The four maintenance statements, flat and prefixed for the same reason.
+const MAINTENANCE: [DbAction; 4] = [
+    DbAction::Maintenance(super::maintenance::MaintKind::Vacuum),
+    DbAction::Maintenance(super::maintenance::MaintKind::Analyze),
+    DbAction::Maintenance(super::maintenance::MaintKind::Reindex),
+    DbAction::Maintenance(super::maintenance::MaintKind::Cluster),
+];
 
 /// What a right-click on this kind of row offers, in the order the menu draws it. The order is
 /// what the pick reads, so it is decided here rather than by whoever draws the list.
@@ -552,6 +575,23 @@ pub fn db_menu_entries(row: DbMenuRow) -> Vec<DbAction> {
             vec![DbAction::OpenData, DbAction::OpenInSql],
             vec![DbAction::Properties, DbAction::CopyDdl],
             vec![DbAction::CopyName, DbAction::Refresh],
+            DBML.to_vec(),
+        ],
+        DbMenuRow::AdvancedTable => vec![
+            vec![DbAction::OpenData, DbAction::OpenInSql],
+            vec![DbAction::Properties, DbAction::CopyDdl],
+            MAINTENANCE.to_vec(),
+            vec![DbAction::CopyName, DbAction::Refresh],
+            DBML.to_vec(),
+        ],
+        DbMenuRow::AdvancedDatabase => vec![
+            vec![DbAction::NewSql, DbAction::RefreshCounts],
+            MAINTENANCE.to_vec(),
+            DBML.to_vec(),
+        ],
+        DbMenuRow::AdvancedSchema => vec![
+            vec![DbAction::NewSql, DbAction::RefreshCounts],
+            vec![DbAction::Maintenance(super::maintenance::MaintKind::Reindex)],
             DBML.to_vec(),
         ],
         DbMenuRow::Column => vec![vec![DbAction::CopyName]],
@@ -849,7 +889,15 @@ impl DbTreeState {
             NodeKind::Connection => DbMenuRow::Connection {
                 connected: matches!(state, DbConnState::Connected { .. }),
             },
+            NodeKind::Database(_) if self.advanced.contains(&conn) => DbMenuRow::AdvancedDatabase,
+            NodeKind::Schema { .. } if self.advanced.contains(&conn) => DbMenuRow::AdvancedSchema,
             NodeKind::Database(_) | NodeKind::Schema { .. } => DbMenuRow::Container,
+            NodeKind::Object(obj)
+                if matches!(obj.kind, ObjectKind::Table | ObjectKind::MaterializedView)
+                    && self.advanced.contains(&conn) =>
+            {
+                DbMenuRow::AdvancedTable
+            }
             NodeKind::Object(obj) if obj.kind.is_relation() && self.advanced.contains(&conn) => {
                 DbMenuRow::AdvancedRelation
             }
@@ -1166,19 +1214,40 @@ mod tests {
         );
         let table = &group.children[0];
         assert_eq!(tree.menu_row(id, &table.id, &up), Some(DbMenuRow::Relation));
-        // an advanced connection's table adds Properties and Copy DDL, flat in their own group
+        // an advanced connection's table adds Properties and Copy DDL, then the four
+        // maintenance statements, each flat in its own group
         let table_id = table.id.clone();
         let mut tree = tree;
         tree.advanced.insert(id);
         let row = tree.menu_row(id, &table_id, &up).unwrap();
-        assert_eq!(row, DbMenuRow::AdvancedRelation);
+        assert_eq!(row, DbMenuRow::AdvancedTable);
+        use super::super::maintenance::MaintKind as M;
         use DbAction::*;
         assert_eq!(
             db_menu_entries(row),
             [
-                OpenData, OpenInSql, Separator, Properties, CopyDdl, Separator, CopyName, Refresh,
-                Separator, CopyDbml, OpenDbml
+                OpenData,
+                OpenInSql,
+                Separator,
+                Properties,
+                CopyDdl,
+                Separator,
+                Maintenance(M::Vacuum),
+                Maintenance(M::Analyze),
+                Maintenance(M::Reindex),
+                Maintenance(M::Cluster),
+                Separator,
+                CopyName,
+                Refresh,
+                Separator,
+                CopyDbml,
+                OpenDbml
             ]
+        );
+        assert_eq!(Maintenance(M::Vacuum).label(), "Maintenance: Vacuum\u{2026}");
+        assert_eq!(
+            db_menu_entries(DbMenuRow::AdvancedSchema),
+            [NewSql, RefreshCounts, Separator, Maintenance(M::Reindex), Separator, CopyDbml, OpenDbml]
         );
         assert_eq!(tree.databases(id), vec!["shop".to_string()]);
     }

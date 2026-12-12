@@ -24,7 +24,9 @@ use kubiq_proto::ids::{DbConnId, DbProbeId, DbQueryId, DbSessionId};
 use kubiq_proto::messages::Secret;
 
 mod activity;
+mod analyzer;
 mod explorer;
+mod maintenance;
 mod pg_settings;
 mod roles;
 mod settings;
@@ -429,6 +431,13 @@ impl AppState {
     /// Drop a database tab's state, and tell the host to drop its session. A Roles panel holds no
     /// session: its state goes, and with it any pending password.
     fn drop_db_tab_state(&mut self, project: ProjectId, key: &str) {
+        if let Some(session) = crate::state::db::analyzer::db_plan_from_key(key) {
+            if let Some(open) = self.projects.get_mut(&project) {
+                open.db.plans.retain(|tab| tab.key != key);
+            }
+            self.close_db_session(project, session);
+            return;
+        }
         if crate::state::db::db_activity_from_key(key).is_some() {
             if let Some(open) = self.projects.get_mut(&project) {
                 open.db.activity.retain(|tab| tab.key != key);
@@ -486,6 +495,7 @@ impl AppState {
             | PanelKind::DbRoles(_)
             | PanelKind::DbTablespaces(_)
             | PanelKind::DbSettings(_)
+            | PanelKind::DbPlan(_)
             | PanelKind::DbActivity(_)),
         ) = self.workbench.active_panel.clone()
         else {
@@ -528,6 +538,7 @@ impl AppState {
     /// Close every tab of one connection — it was removed or edited out from under them.
     fn close_db_tabs_of(&mut self, project: ProjectId, conn: DbConnId) {
         self.close_db_admin_panels_of(project, conn);
+        self.close_db_plans_of(project, conn);
         let Some(open) = self.projects.get_mut(&project) else {
             return;
         };
@@ -592,6 +603,7 @@ impl AppState {
         self.build_db_spaces_widgets(window, cx);
         self.build_db_settings_widgets(window, cx);
         self.build_db_activity_widgets(window, cx);
+        self.build_db_maintenance_widgets(window, cx);
         self.build_db_form_widgets(window, cx);
     }
 
@@ -837,6 +849,26 @@ impl AppState {
                 result,
                 ..
             } => self.on_db_dbml_ready(project_id, request, result, cx),
+
+            Message::DbJobStarted {
+                project_id,
+                job,
+                statement,
+                ..
+            } => self.on_db_job_started(project_id, job, statement, cx),
+
+            Message::DbJobOutput {
+                project_id,
+                job,
+                lines,
+            } => self.on_db_job_output(project_id, job, lines, cx),
+
+            Message::DbJobFinished {
+                project_id,
+                job,
+                result,
+                elapsed_ms,
+            } => self.on_db_job_finished(project_id, job, result, elapsed_ms, cx),
 
             other => return Some(other),
         }

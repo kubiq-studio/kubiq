@@ -88,6 +88,16 @@ pub enum Job {
         panel: Option<Panel>,
         reply: flume::Sender<Vec<StmtResult>>,
     },
+    /// An agent's plan of one statement (the `explain` tool). `read_only` gates an analyze through
+    /// layer 1, as a window's read-only run is.
+    AgentExplain {
+        query: DbQueryId,
+        database: Option<String>,
+        sql: String,
+        explain: kubiq_db::ExplainOptions,
+        read_only: bool,
+        reply: flume::Sender<Result<kubiq_db::Plan, DbFailure>>,
+    },
     /// An agent's look at the structure tree.
     AgentTree {
         node: DbNode,
@@ -181,6 +191,9 @@ pub enum Job {
         scope: StructureScope,
         reply: flume::Sender<Result<String, DbFailure>>,
     },
+    /// One maintenance statement, on the admin session, for a window or an agent. PostgreSQL
+    /// advanced mode only.
+    Maintenance(super::maintenance::Maintenance),
 }
 
 /// Who goes first on an agent's signal: the job starting it, or the caller giving up. Exactly one
@@ -333,6 +346,11 @@ impl Job {
                 let _ = reply.send(Err(failure));
                 return None;
             }
+            Job::AgentExplain { query, reply, .. } => {
+                let _ = reply.send(Err(failure));
+                o.runs.end(*query);
+                return None;
+            }
             Job::AgentSignal { reply, .. } => {
                 let _ = reply.send(Err(failure));
                 return None;
@@ -375,6 +393,7 @@ impl Job {
                 let _ = reply.send(Err(failure));
                 return None;
             }
+            Job::Maintenance(m) => return m.refuse(o, failure),
         })
     }
 }
@@ -622,6 +641,35 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
             let _ = reply.send(result);
             keep
         }
+        Job::AgentExplain {
+            query,
+            database,
+            sql: text,
+            explain,
+            read_only,
+            reply,
+        } => {
+            let _end = EndRun::new(o, query);
+            let exec = ExecOptions {
+                read_only: read_only || conn.is_read_only(),
+                timeout: None,
+                row_limit: Some(1),
+                secret: false,
+            };
+            let run = DbRun::Explain {
+                analyze: explain.analyze,
+                buffers: explain.buffers,
+            };
+            let result = select_database(conn, database.as_deref())
+                .and_then(|()| statement(o, conn, query, &text, run, &exec))
+                .and_then(|outcome| match outcome {
+                    DbOutcome::Plan(plan) => Ok(plan),
+                    _ => Err(DbFailure::new(DbFailureKind::Query, "no plan in the answer")),
+                });
+            let keep = keeps(&result);
+            let _ = reply.send(result);
+            keep
+        }
         Job::AgentSignal {
             pid,
             terminate,
@@ -705,12 +753,13 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
             let _ = reply.send(result);
             keep
         }
+        Job::Maintenance(m) => super::maintenance::run(o, conn, m),
     }
 }
 
 /// The advanced mode's gate: the switch is read from the stored record each time, so it cannot be
 /// bypassed from a window or by an agent.
-fn require_advanced(o: &Origin, conn: &dyn Connection) -> Result<(), DbFailure> {
+pub(super) fn require_advanced(o: &Origin, conn: &dyn Connection) -> Result<(), DbFailure> {
     let unsupported = |why: &str| DbFailure::new(DbFailureKind::Unsupported, why);
     let root = Some(o.project_path.as_path()).filter(|p| !p.as_os_str().is_empty());
     let on = store::load(&o.files, root)
@@ -989,7 +1038,7 @@ fn arm(o: &Origin, conn: &dyn Connection, query: DbQueryId) -> Result<(), DbFail
 
 /// Layer 3's log: one line per executed statement, project and connection and session and time and
 /// rows beside it, the SQL cut. No connection string and no password ever reaches here.
-fn log(o: &Origin, text: &str, started: Instant, rows: Option<u64>, error: Option<&DbFailure>) {
+pub(super) fn log(o: &Origin, text: &str, started: Instant, rows: Option<u64>, error: Option<&DbFailure>) {
     let cut: String = text.chars().take(LOG_CUT).collect();
     let session = o
         .session
@@ -1253,14 +1302,15 @@ fn statement(
             );
             outcome.map(|r| DbOutcome::Affected(r.rows_affected))
         }
-        DbRun::Explain { analyze } => {
+        DbRun::Explain { analyze, buffers } => {
             // `analyze` executes the statement; a plain plan does not.
             if analyze && opts.read_only {
                 gate(text, conn.kind())?;
             }
             arm(o, &**conn, query)?;
             let started = Instant::now();
-            let plan = conn.explain(text, analyze).map_err(|e| failure(&e));
+            let explain = kubiq_db::ExplainOptions { analyze, buffers };
+            let plan = conn.explain_with(text, &explain).map_err(|e| failure(&e));
             log(o, text, started, None, plan.as_ref().err());
             plan.map(DbOutcome::Plan)
         }

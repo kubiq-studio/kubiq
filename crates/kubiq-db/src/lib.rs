@@ -25,4 +25,4 @@ pub use model::{
     ColumnMeta, DbError, DbObject, ExecOptions, ExecOutcome, ObjectKind, Result, ResultSet,
     TableRef,
 };
-pub use plan::{Plan, PlanFormat, PlanNode};
+pub use plan::{ExplainOptions, Plan, PlanFormat, PlanNode};

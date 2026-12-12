@@ -1,0 +1,10 @@
+[{"Plan": {
+  "Node Type": "CTE Scan", "CTE Name": "w", "Alias": "w", "Startup Cost": 10.0, "Total Cost": 30.0, "Plan Rows": 100, "Plan Width": 4,
+  "Actual Startup Time": 45.0, "Actual Total Time": 50.0, "Actual Rows": 100, "Actual Loops": 1,
+  "Plans": [
+    {"Node Type": "Seq Scan", "Parent Relationship": "InitPlan", "Subplan Name": "CTE w", "Relation Name": "big", "Alias": "big",
+     "Startup Cost": 0.0, "Total Cost": 10.0, "Plan Rows": 100, "Plan Width": 4,
+     "Actual Startup Time": 0.1, "Actual Total Time": 45.0, "Actual Rows": 100, "Actual Loops": 1}
+  ]},
+  "Execution Time": 160.0
+}]

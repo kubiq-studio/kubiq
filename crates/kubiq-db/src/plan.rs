@@ -15,6 +15,14 @@ pub struct Plan {
     pub format: PlanFormat,
 }
 
+/// What an explain asks for. `analyze` executes the statement (in a transaction that is rolled
+/// back). `buffers` asks for block counts; an engine without them ignores it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExplainOptions {
+    pub analyze: bool,
+    pub buffers: bool,
+}
+
 /// What [`Plan::raw`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlanFormat {

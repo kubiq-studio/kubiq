@@ -40,8 +40,10 @@ fn sessions_sql(database: Option<&str>) -> String {
     )
 }
 
-/// A lock a prepared transaction holds has no pid. Its virtual transaction is `-1/<xid>`, which
-/// names the row of `pg_prepared_xacts`.
+/// A lock a prepared transaction holds has no pid. Its virtual transaction is the one of the
+/// prepared transaction's own `transactionid` lock, whose `transactionid` names the row of
+/// `pg_prepared_xacts`. (The virtual transaction is not `-1/<xid>`: the server gives each prepared
+/// transaction a dummy backend.)
 fn locks_sql(database: Option<&str>) -> String {
     let only = database
         .map(|db| {
@@ -59,8 +61,11 @@ fn locks_sql(database: Option<&str>) -> String {
                 ELSE l.relation::text END, \
            l.locktype, l.mode, l.granted, p.gid, count(*) OVER ()::text \
          FROM pg_catalog.pg_locks l LEFT JOIN pg_catalog.pg_database d ON d.oid = l.database \
-         LEFT JOIN pg_catalog.pg_prepared_xacts p \
-           ON l.pid IS NULL AND l.virtualtransaction = '-1/' || p.transaction::text \
+         LEFT JOIN (SELECT x.virtualtransaction, px.gid, px.database \
+                    FROM pg_catalog.pg_locks x JOIN pg_catalog.pg_prepared_xacts px \
+                      ON x.locktype = 'transactionid' AND x.transactionid = px.transaction \
+                    WHERE x.pid IS NULL) p \
+           ON l.pid IS NULL AND l.virtualtransaction = p.virtualtransaction \
          WHERE ((l.pid IS NOT NULL AND l.pid <> pg_catalog.pg_backend_pid()) \
                 OR p.gid IS NOT NULL){only} \
          ORDER BY l.granted, l.pid LIMIT {LOCK_CAP}"

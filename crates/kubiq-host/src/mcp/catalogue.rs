@@ -585,6 +585,51 @@ const SQL_TERMINATE_BACKEND: ToolSpec = ToolSpec {
         "required": ["pid"]
     }"#,
 };
+const SQL_RUN_MAINTENANCE: ToolSpec = ToolSpec {
+    name: "run_maintenance",
+    description: "Ask to run one PostgreSQL maintenance statement: VACUUM, ANALYZE, REINDEX or CLUSTER. It runs in autocommit on an admin session, outside any transaction. Nothing runs at once: the user is asked to Apply or Reject the exact statement when your turn ends, so end your turn after this call. The outcome arrives as your next message, with the server's notices (VERBOSE output) capped at 200 lines. VACUUM FULL, REINDEX without concurrently and CLUSTER lock the table for their whole run. Needs a connection with the PostgreSQL advanced mode on. An option the server version lacks is refused with the version it needs.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Omit for the connection's own. A database target runs in that database."},
+            "action": {"type": "string", "enum": ["vacuum", "analyze", "reindex", "cluster"]},
+            "target": {"type": "string", "enum": ["database", "schema", "table", "index"], "description": "VACUUM and ANALYZE take a table or the database; CLUSTER a table or the database; REINDEX any."},
+            "schema": {"type": "string", "description": "The schema of a table or an index, or the schema target. Default public."},
+            "name": {"type": "string", "description": "The table or index name. Omit for a database or schema target."},
+            "options": {"type": "object", "description": "vacuum: full, freeze, verbose, analyze, disable_page_skipping, skip_locked (booleans), index_cleanup (\"Auto\"|\"On\"|\"Off\"), process_toast, truncate (booleans), parallel (0-1024), buffer_usage_limit (\"256kB\"). analyze: verbose, skip_locked. reindex: concurrently, verbose, tablespace. cluster: verbose, index."},
+            "timeout_ms": {"type": "integer", "minimum": 1000, "maximum": 3600000, "default": 900000}
+        },
+        "required": ["action", "target"]
+    }"#,
+};
+const SQL_EXPLAIN: ToolSpec = ToolSpec {
+    name: "explain",
+    description: "The plan of one PostgreSQL statement, analyzed: totals, the five slowest nodes (exclusive time, percent, rows, estimate) and the findings (severity, rule, node, title, hint, a candidate fix). Never the raw plan. Without `analyze` nothing executes. With `analyze` the statement executes inside a transaction that is rolled back: a read-only statement runs at once in a read-only transaction. A statement that writes, may write (a function the read-only check does not know) or does not parse is refused on kubiq-sql-read, and on kubiq-sql-write it waits for the user's Apply like any write, so end your turn after asking. A rollback does not undo sequence values or work outside the database.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Omit for the connection's own."},
+            "sql": {"type": "string", "description": "One statement."},
+            "analyze": {"type": "boolean", "default": false, "description": "Execute and measure (EXPLAIN ANALYZE)."},
+            "buffers": {"type": "boolean", "default": true, "description": "Ask for block counts."},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        },
+        "required": ["sql"]
+    }"#,
+};
+const SQL_ANALYZE_PLAN: ToolSpec = ToolSpec {
+    name: "analyze_plan",
+    description: "Analyze a PostgreSQL plan you already hold (from a log, a ticket, a file): the output of EXPLAIN (FORMAT JSON), with or without ANALYZE and BUFFERS. Runs nothing on a server. Answers like explain: totals, the five slowest nodes and the findings.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "plan": {"type": "string", "description": "The EXPLAIN (FORMAT JSON) output: the array, or its one object."}
+        },
+        "required": ["plan"]
+    }"#,
+};
 /// The `PgChange` JSON shape, shared by the two change tools' descriptions.
 macro_rules! pg_change_shape {
     () => {
@@ -2138,6 +2183,8 @@ pub const SERVERS: &[ServerSpec] = &[
             SQL_PREVIEW_CHANGES,
             SQL_EXPORT_DBML,
             SQL_QUERY,
+            SQL_EXPLAIN,
+            SQL_ANALYZE_PLAN,
             SQL_GET_BLOB,
             SQL_OPEN_EDITOR,
             SQL_READ_EDITOR,
@@ -2148,7 +2195,7 @@ pub const SERVERS: &[ServerSpec] = &[
     ServerSpec {
         name: KUBIQ_SQL_WRITE,
         title: "SQL (read and write)",
-        description: "Read and change the project's databases, on the connections the user marked read-write. Everything the read server does, plus execute, apply_changes, edit_rows, cancel_backend and terminate_backend. Every write waits for the user: they are asked to Apply or Reject it when your turn ends, and the outcome arrives as your next message. Look before you write (list_objects, describe_table), keep statements narrow, and end your turn after asking for a write.",
+        description: "Read and change the project's databases, on the connections the user marked read-write. Everything the read server does, plus execute, apply_changes, edit_rows, cancel_backend, terminate_backend and run_maintenance. Every write waits for the user: they are asked to Apply or Reject it when your turn ends, and the outcome arrives as your next message. Look before you write (list_objects, describe_table), keep statements narrow, and end your turn after asking for a write.",
         tools: &[
             SQL_LIST_CONNECTIONS,
             SQL_LIST_OBJECTS,
@@ -2161,11 +2208,14 @@ pub const SERVERS: &[ServerSpec] = &[
             SQL_PREVIEW_CHANGES,
             SQL_EXPORT_DBML,
             SQL_QUERY,
+            SQL_EXPLAIN,
+            SQL_ANALYZE_PLAN,
             SQL_EXECUTE,
             SQL_APPLY_CHANGES,
             SQL_EDIT_ROWS,
             SQL_CANCEL_BACKEND,
             SQL_TERMINATE_BACKEND,
+            SQL_RUN_MAINTENANCE,
             SQL_GET_BLOB,
             SQL_OPEN_EDITOR,
             SQL_READ_EDITOR,

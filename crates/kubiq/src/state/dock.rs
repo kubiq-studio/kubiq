@@ -207,6 +207,13 @@ pub enum PanelKind {
     /// One connection's read-only Settings panel (PostgreSQL advanced mode), named by its key —
     /// `dbsettings:<conn>`. A centre tab, one per connection.
     DbSettings(String),
+    /// One plan analyzer tab (`state/db/analyzer.rs`), named by its key — `dbplan:<session>`.
+    /// A centre tab, several at once. Never saved into a layout, like [`Self::Browser`].
+    DbPlan(String),
+    /// The window's database jobs (PostgreSQL advanced mode): a list and the log of the one
+    /// selected. One per window. A bottom panel beside the SQL tabs, read while the work goes on.
+    /// Never rebuilt from a saved layout: the jobs live in memory only.
+    DbJobs,
     /// One internal-browser tab, named by its key — `state/browser`'s `browser:<n>`. A centre tab,
     /// several at once, in every rail mode. Never saved into a layout: a page is not something a
     /// saved arrangement can put back.
@@ -273,6 +280,7 @@ impl PanelKind {
             | PanelKind::GitChanges
             | PanelKind::GitHistory
             | PanelKind::GitDiff
+            | PanelKind::DbJobs
             | PanelKind::Help => PanelClass::Free,
             PanelKind::Explorer
             | PanelKind::KbExplorer
@@ -288,6 +296,7 @@ impl PanelKind {
             | PanelKind::DbActivity(_)
             | PanelKind::DbTablespaces(_)
             | PanelKind::DbSettings(_)
+            | PanelKind::DbPlan(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
             | PanelKind::MissionView(_) => PanelClass::Centre,
@@ -301,7 +310,8 @@ impl PanelKind {
             PanelKind::Terminal(_)
             | PanelKind::Logs
             | PanelKind::Search
-            | PanelKind::References => Region::Bottom,
+            | PanelKind::References
+            | PanelKind::DbJobs => Region::Bottom,
             PanelKind::Explorer
             | PanelKind::Outline
             | PanelKind::KbExplorer
@@ -319,6 +329,7 @@ impl PanelKind {
             | PanelKind::DbActivity(_)
             | PanelKind::DbTablespaces(_)
             | PanelKind::DbSettings(_)
+            | PanelKind::DbPlan(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
             | PanelKind::MissionView(_) => Region::Centre,
@@ -385,6 +396,8 @@ impl PanelKind {
             PanelKind::DbActivity(_) => Self::DB_ACTIVITY,
             PanelKind::DbTablespaces(_) => Self::DB_TABLESPACES,
             PanelKind::DbSettings(_) => Self::DB_SETTINGS,
+            PanelKind::DbPlan(_) => "kubiq.db.plan",
+            PanelKind::DbJobs => "kubiq.db.jobs",
             PanelKind::Browser(_) => "kubiq.browser",
             PanelKind::Board(_) => Self::BOARD,
             PanelKind::Task => "kubiq.task",
@@ -464,7 +477,8 @@ impl PanelKind {
             | PanelKind::DbRoles(key)
             | PanelKind::DbActivity(key)
             | PanelKind::DbTablespaces(key)
-            | PanelKind::DbSettings(key) => Some(key.as_str()),
+            | PanelKind::DbSettings(key)
+            | PanelKind::DbPlan(key) => Some(key.as_str()),
             _ => None,
         }
     }
@@ -570,12 +584,15 @@ impl PanelKind {
             // The database explorer is DB's furniture; the two tab kinds are drawn while their tab
             // is open (`file_open` carries that, as it does for a document) and only in DB mode.
             PanelKind::DbExplorer => at.has_project && matches!(at.rail_mode, Some(RailMode::DB)),
+            // The jobs are DB mode's too, but furniture rather than a tab: no `file_open` clause.
+            PanelKind::DbJobs => at.has_project && matches!(at.rail_mode, Some(RailMode::DB)),
             PanelKind::DbTable(_)
             | PanelKind::DbSql(_)
             | PanelKind::DbRoles(_)
             | PanelKind::DbActivity(_)
             | PanelKind::DbTablespaces(_)
-            | PanelKind::DbSettings(_) => {
+            | PanelKind::DbSettings(_)
+            | PanelKind::DbPlan(_) => {
                 at.has_project && matches!(at.rail_mode, Some(RailMode::DB)) && at.file_open
             }
             // A browser tab is drawn in every mode, while the project still holds it
@@ -642,6 +659,7 @@ impl PanelKind {
             | PanelKind::DbActivity(_)
                     | PanelKind::DbTablespaces(_)
                     | PanelKind::DbSettings(_)
+                    | PanelKind::DbPlan(_)
                     | PanelKind::Board(_)
                     | PanelKind::Task
                     | PanelKind::AgentsExplorer
@@ -664,6 +682,8 @@ impl PanelKind {
             | PanelKind::DbActivity(_)
                 | PanelKind::DbTablespaces(_)
                 | PanelKind::DbSettings(_)
+                | PanelKind::DbPlan(_)
+                | PanelKind::DbJobs
                 | PanelKind::Browser(_)
                 | PanelKind::Logs
                 | PanelKind::Search

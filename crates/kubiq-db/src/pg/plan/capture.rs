@@ -1,0 +1,163 @@
+//! What capture needs before a statement reaches the server: the `EXPLAIN` options by version
+//! (pgAdmin's `explain_plan.sql` gates), and the class of a statement an `ANALYZE` would execute.
+
+use serde::{Deserialize, Serialize};
+
+use crate::pg::version::PgVersion;
+use crate::plan::ExplainOptions;
+use crate::sql::{self, Dialect, ReadOnlyRule, ReadOnlyVerdict};
+
+/// `EXPLAIN (SETTINGS)`.
+pub const EXPLAIN_SETTINGS: PgVersion = PgVersion::major(12);
+/// `EXPLAIN (WAL)`, and `BUFFERS` without `ANALYZE`.
+pub const EXPLAIN_WAL: PgVersion = PgVersion::major(13);
+
+/// The option list of `EXPLAIN (…)` for a server of `version` (`None` when unknown, which gates
+/// like the oldest server).
+///
+/// - Always `FORMAT JSON` and `VERBOSE`.
+/// - `ANALYZE` when asked. `WAL` with it, from 13.
+/// - `BUFFERS` when asked: with `ANALYZE` on every version, without it from 13 (planning buffers).
+/// - `SETTINGS` from 12.
+pub fn explain_options(version: Option<PgVersion>, opts: ExplainOptions) -> String {
+    let v = version.unwrap_or(PgVersion::MIN);
+    let mut parts = vec!["FORMAT JSON"];
+    if opts.analyze {
+        parts.push("ANALYZE");
+    }
+    if opts.buffers && (opts.analyze || v.has(EXPLAIN_WAL)) {
+        parts.push("BUFFERS");
+    }
+    parts.push("VERBOSE");
+    if v.has(EXPLAIN_SETTINGS) {
+        parts.push("SETTINGS");
+    }
+    if opts.analyze && v.has(EXPLAIN_WAL) {
+        parts.push("WAL");
+    }
+    format!("({})", parts.join(", "))
+}
+
+/// What an `EXPLAIN ANALYZE` of a statement would do to the data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WriteClass {
+    /// The read-only check allows it. It runs in a read-only transaction.
+    ReadOnly,
+    /// It writes or changes the schema.
+    Write,
+    /// A read that calls a function the check does not know, or takes row locks.
+    MayWrite,
+    /// It does not parse. Never treated as read-only.
+    Unknown,
+}
+
+impl WriteClass {
+    pub fn label(self) -> &'static str {
+        match self {
+            WriteClass::ReadOnly => "read-only",
+            WriteClass::Write => "write",
+            WriteClass::MayWrite => "may write",
+            WriteClass::Unknown => "unknown",
+        }
+    }
+}
+
+/// The class of one statement, and why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnalyzeCheck {
+    pub class: WriteClass,
+    /// `SELECT`, `UPDATE`, … — empty when it does not parse.
+    pub kind: String,
+    /// What the read-only check refused, one line each.
+    pub reasons: Vec<String>,
+}
+
+/// What a rollback does not undo. The confirm of a writing analyze says it.
+pub const ROLLBACK_LIMITS: &str = "The transaction is rolled back. A rollback does not undo \
+    sequence values, work outside the database (dblink, foreign tables, untrusted functions) or \
+    the time locks were held.";
+
+impl AnalyzeCheck {
+    /// Every class but read-only asks before it runs.
+    pub fn needs_confirm(&self) -> bool {
+        self.class != WriteClass::ReadOnly
+    }
+
+    /// The confirm's sentence: the class, the reasons, and the rollback.
+    pub fn question(&self) -> String {
+        let what = if self.kind.is_empty() {
+            "The statement".to_string()
+        } else {
+            format!("The {}", self.kind)
+        };
+        let mut text = format!(
+            "Explain analyze executes the statement. {what} is classed \"{}\".",
+            self.class.label()
+        );
+        if !self.reasons.is_empty() {
+            text.push(' ');
+            text.push_str(&self.reasons.join(" "));
+        }
+        text.push(' ');
+        text.push_str(ROLLBACK_LIMITS);
+        text
+    }
+}
+
+/// Classify one statement for `EXPLAIN ANALYZE` with the read-only check (`sql::check_read_only`).
+pub fn classify(statement: &str, dialect: Dialect) -> AnalyzeCheck {
+    let analysis = sql::analyze(statement, dialect);
+    let first = analysis.statements.first();
+    let kind = first.map(|s| s.kind.clone()).unwrap_or_default();
+    if analysis.error.is_some() || first.is_none() {
+        return AnalyzeCheck {
+            class: WriteClass::Unknown,
+            kind,
+            reasons: vec!["The statement does not parse.".into()],
+        };
+    }
+    let violations = match sql::check_read_only(statement, dialect) {
+        ReadOnlyVerdict::Allowed => {
+            return AnalyzeCheck {
+                class: WriteClass::ReadOnly,
+                kind,
+                reasons: Vec::new(),
+            };
+        }
+        ReadOnlyVerdict::Denied(v) => v,
+    };
+    let rules: Vec<ReadOnlyRule> = violations.iter().map(|v| v.rule).collect();
+    let class = if rules.contains(&ReadOnlyRule::Unparseable) {
+        WriteClass::Unknown
+    } else if first.is_some_and(|s| s.class.mutates())
+        || rules.iter().any(|r| {
+            matches!(
+                r,
+                ReadOnlyRule::NestedDml | ReadOnlyRule::SelectInto | ReadOnlyRule::StatementKind
+            )
+        })
+    {
+        WriteClass::Write
+    } else {
+        WriteClass::MayWrite
+    };
+    let mut reasons: Vec<String> = Vec::new();
+    for v in violations {
+        let mut line = v.message.trim().to_string();
+        if let Some(first) = line.get(..1) {
+            line = first.to_uppercase() + &line[1..];
+        }
+        if !line.ends_with('.') {
+            line.push('.');
+        }
+        if !reasons.contains(&line) {
+            reasons.push(line);
+        }
+    }
+    AnalyzeCheck {
+        class,
+        kind,
+        reasons,
+    }
+}

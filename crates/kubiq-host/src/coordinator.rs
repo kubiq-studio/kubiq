@@ -5298,6 +5298,8 @@ impl Coordinator {
             | Message::DbSettings { .. }
             | Message::DbActivity { .. }
             | Message::DbSignalBackend { .. }
+            | Message::DbMaintenance { .. }
+            | Message::DbJobCancel { .. }
             | Message::DbAdminApply { .. }
             | Message::DbTablePage { .. }
             | Message::DbQuery { .. }

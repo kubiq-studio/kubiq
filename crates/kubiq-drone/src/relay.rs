@@ -748,7 +748,9 @@ impl Relay {
             ),
 
             // A stop or a close of something that never started: nothing to answer.
-            Message::DbCancel { .. } | Message::DbCloseSession { .. } => {}
+            Message::DbCancel { .. }
+            | Message::DbCloseSession { .. }
+            | Message::DbJobCancel { .. } => {}
 
             // A runbook in a project this drone serves: its cells run here (`D243`).
             Message::Runbook {
@@ -1419,6 +1421,14 @@ fn refusal(message: &Message) -> Option<Message> {
             conn: *conn,
             request: *request,
             result: Err(unavailable(NOT_HERE)),
+        },
+        DbMaintenance {
+            project_id, job, ..
+        } => DbJobFinished {
+            project_id: *project_id,
+            job: *job,
+            result: Err(unavailable(NOT_HERE)),
+            elapsed_ms: 0,
         },
         DbSignalBackend {
             project_id,

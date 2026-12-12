@@ -1,0 +1,72 @@
+name: postgres-live
+
+# The PostgreSQL driver and the advanced mode against a live server, one job per major version.
+# The suites run only when `DBX_TEST_PG_URL` is set: `kubiq_db::driver::postgres::live` (and the
+# driver's `live_server`), and the host's `postgres_advanced_mode_end_to_end`. Local runs:
+# `_docs/tech/operations.md`, "The live PostgreSQL suite".
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - crates/kubiq-db/**
+      - crates/kubiq-host/src/db/**
+      - .github/workflows/postgres-live.yml
+  pull_request:
+    paths:
+      - crates/kubiq-db/**
+      - crates/kubiq-host/src/db/**
+      - .github/workflows/postgres-live.yml
+  workflow_dispatch:
+
+jobs:
+  live:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["13", "14", "15", "16", "17", "18"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_PASSWORD: pw
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      DBX_TEST_PG_URL: postgres://postgres:pw@127.0.0.1:5432/postgres?sslmode=disable
+      # inside the service container: the server creates the tablespace there
+      DBX_TEST_PG_TABLESPACE_DIR: /var/lib/postgresql/kubiq_ts
+    steps:
+      - uses: actions/checkout@v4
+
+      # The activity suite needs prepared transactions (a restart), the tablespace suite an empty
+      # directory the server's user owns.
+      - name: Prepare the server
+        env:
+          SERVICE: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$SERVICE" sh -c 'mkdir -p /var/lib/postgresql/kubiq_ts && chown postgres:postgres /var/lib/postgresql/kubiq_ts'
+          docker exec -u postgres "$SERVICE" psql -c "ALTER SYSTEM SET max_prepared_transactions = 10"
+          docker restart "$SERVICE"
+          for _ in $(seq 60); do docker exec "$SERVICE" pg_isready -U postgres && break; sleep 1; done
+          docker exec -u postgres "$SERVICE" psql -tAc "SELECT version()"
+
+      # kubiq-host links the keyring (D-Bus) and the X11 libraries some of its crates name.
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libdbus-1-dev libx11-xcb-dev pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: kubiq-db live suite
+        run: cargo test -p kubiq-db --features drivers --lib postgres -- --test-threads 4
+
+      - name: kubiq-host live test
+        run: cargo test -p kubiq-host --lib postgres_advanced_mode_end_to_end

@@ -395,6 +395,13 @@ ulid_id! {
 }
 
 ulid_id! {
+    /// One database job — a maintenance statement on a connection's admin session — from
+    /// `DbMaintenance` to the `DbJobFinished` that ends it. Minted by the **interface**, so its
+    /// Jobs panel shows the job before the host answers. `DbJobCancel` stops it by this id.
+    DbJobId
+}
+
+ulid_id! {
     /// One DBML export, from `DbExportDbml` to the single `DbDbmlReady` that answers it. Minted by
     /// the **interface**, [`DbProbeId`]'s discipline: an answer nobody still waits for is dropped.
     DbExportId

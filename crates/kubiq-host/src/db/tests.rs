@@ -455,6 +455,55 @@ fn activity_and_signals_are_refused_off_postgres_advanced() {
 }
 
 #[test]
+fn maintenance_is_refused_off_postgres_advanced() {
+    use kubiq_proto::db::{MaintenanceAction, MaintenanceTarget, VacuumOptions};
+    let rig = Rig::new();
+    let conn = rig.people_for_agents(DbAgentAccess::Rw);
+    let job = kubiq_proto::ids::DbJobId::generate();
+    let target = MaintenanceTarget::Database { name: "main".into() };
+    let action = MaintenanceAction::Vacuum(VacuumOptions::default());
+    rig.send(Message::DbMaintenance {
+        project_id: rig.project,
+        conn,
+        job,
+        database: None,
+        target: target.clone(),
+        action: action.clone(),
+    });
+    let (done, result, elapsed) = rig.next(|m| match m {
+        Message::DbJobFinished {
+            job,
+            result,
+            elapsed_ms,
+            ..
+        } => Some((job, result, elapsed_ms)),
+        Message::DbJobStarted { .. } => panic!("a refused job started"),
+        _ => None,
+    });
+    assert_eq!(done, job);
+    assert_eq!(result.unwrap_err().kind, DbFailureKind::Unsupported);
+    assert!(elapsed < 60_000);
+    // A Stop of a job that has ended is no error and answers nothing.
+    rig.send(Message::DbJobCancel {
+        project_id: rig.project,
+        conn,
+        job,
+    });
+
+    let report = rig.agents().maintenance(
+        rig.project,
+        &rig.project_path(),
+        conn,
+        None,
+        target,
+        action,
+        std::time::Duration::from_secs(10),
+    );
+    assert_eq!(report.result.unwrap_err().kind, DbFailureKind::Unsupported);
+    assert!(report.statement.is_none());
+}
+
+#[test]
 fn tablespaces_and_settings_are_refused_off_postgres_advanced() {
     let rig = Rig::new();
     let conn = rig.people_for_agents(DbAgentAccess::Ro);
@@ -1250,4 +1299,184 @@ fn an_agents_editor_run_is_shown_to_everyone_and_any_window_may_stop_it() {
     );
     assert!(stopped_at.elapsed() < Duration::from_secs(10));
     assert_eq!(rig.db.inner.runs.in_flight(), 0);
+}
+
+/// The advanced mode end to end against a live PostgreSQL server: the batch apply with a role
+/// password, the masked statement of a failing secret change, the reads and the guarded signal.
+/// Runs only when `DBX_TEST_PG_URL` names a superuser connection; without it, it returns at once.
+/// The driver's own live suite is `kubiq_db::driver::postgres::live`.
+#[test]
+fn postgres_advanced_mode_end_to_end() {
+    use kubiq_db::pg::change::{PgChange, RoleAttrs, RolePassword, TableTarget};
+    let Some(url) = std::env::var("DBX_TEST_PG_URL").ok().filter(|u| !u.is_empty()) else {
+        return;
+    };
+    let base = kubiq_db::conn::parse_connection_string(&url).unwrap();
+    let mut admin = driver::connect(&base).unwrap();
+    let (db, role) = ("kubiq_live_host", "kubiq_live_host_role");
+    admin
+        .execute(&format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)"))
+        .unwrap();
+    admin.execute(&format!("DROP ROLE IF EXISTS {role}")).unwrap();
+    admin.execute(&format!("CREATE DATABASE {db}")).unwrap();
+
+    let rig = Rig::new();
+    let mut config = base.clone();
+    config.name = "live".into();
+    config.database = Some(db.into());
+    let password = config.password.take().unwrap_or_default();
+    rig.send(Message::SaveDbConnection {
+        project_id: rig.project,
+        id: None,
+        config: Box::new(config.clone()),
+        password: SecretEdit::Set(Secret::new(password.clone())),
+        remember: true,
+        agent: None,
+        ssh: None,
+        advanced: true,
+    });
+    let conn = rig.listed()[0].id;
+
+    let apply = |changes: Vec<PgChange>| {
+        let request = DbQueryId::generate();
+        rig.send(Message::DbAdminApply {
+            project_id: rig.project,
+            conn,
+            request,
+            database: None,
+            changes,
+        });
+        rig.next(|m| match m {
+            Message::DbAdminApplied {
+                request: r, result, ..
+            } if r == request => Some(result),
+            _ => None,
+        })
+    };
+    let secret = "pa'ss word";
+    let create = PgChange::CreateRole {
+        name: role.into(),
+        attrs: RoleAttrs {
+            login: Some(true),
+            password: Some(RolePassword(secret.into())),
+            ..RoleAttrs::default()
+        },
+    };
+    let t = TableTarget {
+        schema: "public".into(),
+        name: "t".into(),
+    };
+    rig.run(
+        conn,
+        DbSessionId::generate(),
+        &["CREATE TABLE t (id integer PRIMARY KEY)"],
+        DbRunOptions::default(),
+    );
+
+    // a failing batch rolls back, and names the failing change
+    let failed = apply(vec![
+        create.clone(),
+        PgChange::DropColumn {
+            table: t.clone(),
+            name: "ghost".into(),
+            cascade: false,
+        },
+    ])
+    .unwrap_err();
+    assert_eq!(failed.index, 1);
+    let mut as_role = config.clone();
+    as_role.user = Some(role.into());
+    as_role.password = Some(secret.into());
+    assert!(driver::connect(&as_role).is_err(), "the role was rolled back");
+
+    // a failing change that carries a password is reported masked
+    let failed = apply(vec![PgChange::AlterRole {
+        name: "kubiq_live_host_ghost".into(),
+        attrs: RoleAttrs {
+            password: Some(RolePassword(secret.into())),
+            ..RoleAttrs::default()
+        },
+    }])
+    .unwrap_err();
+    assert!(failed.statement.contains("PASSWORD 'xxxxxx'"), "{}", failed.statement);
+    assert!(!failed.statement.contains("SCRAM") && !failed.statement.contains("pa''ss"));
+
+    assert_eq!(
+        apply(vec![
+            create,
+            PgChange::Grant {
+                table: t.clone(),
+                grantee: role.into(),
+                privileges: vec!["SELECT".into()],
+                with_grant: false,
+            },
+        ]),
+        Ok(2)
+    );
+    let mut login = driver::connect(&as_role).expect("the new role logs in");
+    assert_eq!(login.query("SELECT count(*) FROM t", None).unwrap().rows.len(), 1);
+    drop(login);
+
+    // the reads
+    let request = DbQueryId::generate();
+    rig.send(Message::DbRoles {
+        project_id: rig.project,
+        conn,
+        request,
+    });
+    let roles = rig
+        .next(|m| match m {
+            Message::DbRolesResult { result, .. } => Some(result),
+            _ => None,
+        })
+        .unwrap();
+    assert!(roles.iter().any(|r| r.name == role && r.login));
+    rig.send(Message::DbTableProps {
+        project_id: rig.project,
+        conn,
+        request: DbQueryId::generate(),
+        table: TableRef::new(Some(db), Some("public"), "t"),
+    });
+    let props = rig
+        .next(|m| match m {
+            Message::DbTablePropsResult { result, .. } => Some(result),
+            _ => None,
+        })
+        .unwrap();
+    assert!(props.ddl.contains(&format!("GRANT SELECT ON TABLE public.t TO {role};")));
+    rig.send(Message::DbActivity {
+        project_id: rig.project,
+        conn,
+        request: DbQueryId::generate(),
+        database: Some(db.into()),
+    });
+    let activity = rig
+        .next(|m| match m {
+            Message::DbActivityResult { result, .. } => Some(result),
+            _ => None,
+        })
+        .unwrap();
+    assert!(activity.sessions.iter().all(|s| !s.query.contains("SCRAM-SHA-256")));
+    let own = activity.sessions.iter().find(|s| s.own).unwrap();
+    rig.send(Message::DbSignalBackend {
+        project_id: rig.project,
+        conn,
+        request: DbQueryId::generate(),
+        pid: own.pid,
+        terminate: true,
+        backend_start: own.backend_start.clone(),
+    });
+    let refused = rig
+        .next(|m| match m {
+            Message::DbBackendSignaled { result, .. } => Some(result),
+            _ => None,
+        })
+        .unwrap_err();
+    assert!(refused.message.contains("this session"), "{refused:?}");
+
+    drop(rig);
+    admin
+        .execute(&format!("DROP DATABASE {db} WITH (FORCE)"))
+        .unwrap();
+    admin.execute(&format!("DROP ROLE {role}")).unwrap();
 }

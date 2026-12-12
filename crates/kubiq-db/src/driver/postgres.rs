@@ -13,9 +13,10 @@
 //!   a second session on demand (a handful are kept). `use_database` makes another database's
 //!   session the current one; the SQL builder drops the database part for Postgres.
 //! - Read-only: the statement is prepared first (the extended protocol's Parse refuses a second
-//!   statement), then runs as `BEGIN READ ONLY` → stmt → `ROLLBACK`; if `BEGIN` landed inside a
-//!   read-write transaction the caller left open, the call is refused and that transaction is
-//!   left alone. A read-only connection also sets `default_transaction_read_only=on` on every
+//!   statement), then runs as `BEGIN READ ONLY` → stmt → `ROLLBACK`. A probe savepoint finds a
+//!   transaction the caller left open first: the call is then refused and that transaction is
+//!   left alone (a `BEGIN READ ONLY` inside it would make it read-only, and the `ROLLBACK` would
+//!   end it). A read-only connection also sets `default_transaction_read_only=on` on every
 //!   session it opens.
 //! - Timeout: `SET LOCAL statement_timeout` inside the read-only transaction, else
 //!   `SET statement_timeout` … `RESET statement_timeout`. Cancel: a short side session to the
@@ -49,6 +50,9 @@ use crate::conn::{ConnectionConfig, DbKind, SslMode};
 use crate::value::{DataType, Value};
 
 mod activity;
+mod notice;
+#[cfg(test)]
+mod live;
 mod props;
 mod roles;
 mod server;
@@ -324,6 +328,25 @@ impl Postgres {
             if ro {
                 // Parse takes exactly one statement: `SELECT 1; DELETE …` is refused here
                 rt.block_on((&mut *conn).prepare(AssertSqlSafe(sql.to_owned()).into_sql_str())).map_err(err)?;
+                // `BEGIN READ ONLY` inside an open transaction only warns, and its mode still
+                // applies: that transaction would turn read-only, and the closing ROLLBACK would
+                // end it. A savepoint succeeds only inside a transaction, so it detects one first.
+                let open = match rt.block_on(raw_sql("SAVEPOINT kubiq_ro_probe").execute(&mut *conn)) {
+                    Ok(_) => {
+                        let _ = rt.block_on(raw_sql("RELEASE SAVEPOINT kubiq_ro_probe").execute(&mut *conn));
+                        true
+                    }
+                    // no_active_sql_transaction
+                    Err(e) if code(&e).as_deref() == Some("25P01") => false,
+                    // an aborted transaction (25P02) is open too
+                    Err(_) => true,
+                };
+                if open {
+                    return Err(DbError::ReadOnly(
+                        "a transaction is open on this connection. Commit or roll it back first"
+                            .into(),
+                    ));
+                }
                 let rows = rt
                     .block_on(
                         raw_sql("BEGIN READ ONLY; SELECT current_setting('transaction_read_only')")
@@ -476,7 +499,8 @@ impl Connection for Postgres {
                 c.nullable = flag(r, 2);
                 c.is_pk = flag(r, 3);
                 c.default = text(r, 4);
-                c.computed = text(r, 6).is_some_and(|g| g == "s");
+                // `s` stored, `v` virtual (PostgreSQL 18)
+                c.computed = text(r, 6).is_some_and(|g| g == "s" || g == "v");
                 c.auto_increment = text(r, 5).is_some_and(|i| i == "a" || i == "d")
                     || c.default
                         .as_deref()
@@ -542,6 +566,15 @@ impl Connection for Postgres {
         })
     }
 
+    fn execute_noticed(
+        &mut self,
+        sql: &str,
+        opts: &ExecOptions,
+        notice: super::NoticeSink,
+    ) -> Result<ExecOutcome> {
+        notice::capture(notice, || self.execute_with(sql, opts))
+    }
+
     fn is_read_only(&self) -> bool {
         self.cfg.read_only
     }
@@ -551,12 +584,28 @@ impl Connection for Postgres {
     }
 
     fn explain(&mut self, sql: &str, analyze: bool) -> Result<Plan> {
+        let opts = crate::plan::ExplainOptions {
+            analyze,
+            buffers: false,
+        };
+        self.explain_with(sql, &opts)
+    }
+
+    fn explain_with(&mut self, sql: &str, opts: &crate::plan::ExplainOptions) -> Result<Plan> {
+        let analyze = opts.analyze;
         let ro = self.cfg.read_only;
         let started = Instant::now();
         let body = strip_terminator(sql);
         let result = (|| {
             self.arm_cancel()?;
             let (rt, conn) = self.sess(None)?;
+            // the options are gated by version: SETTINGS from 12, WAL from 13
+            let version = rt
+                .block_on(raw_sql("SHOW server_version_num").fetch_all(&mut *conn))
+                .ok()
+                .and_then(|rows| rows.first().and_then(|r| text(r, 0)))
+                .and_then(|v| crate::pg::version::PgVersion::from_num(&v));
+            let options = crate::pg::plan::explain_options(version, *opts);
             // one statement only: `EXPLAIN SELECT 1; DELETE …` would run the DELETE
             rt.block_on((&mut *conn).prepare(AssertSqlSafe(body.to_owned()).into_sql_str())).map_err(err)?;
             let mut undo = None;
@@ -570,7 +619,12 @@ impl Connection for Postgres {
                     }
                     // no_active_sql_transaction
                     Err(e) if code(&e).as_deref() == Some("25P01") => {
-                        let begin = if ro { "BEGIN READ ONLY" } else { "BEGIN" };
+                        // a statement classed read-only runs read-only, so a misclassification
+                        // fails instead of writing
+                        let reads = crate::pg::plan::classify(body, crate::sql::Dialect::Postgres)
+                            .class
+                            == crate::pg::plan::WriteClass::ReadOnly;
+                        let begin = if ro || reads { "BEGIN READ ONLY" } else { "BEGIN" };
                         rt.block_on(raw_sql(begin).execute(&mut *conn))
                             .map_err(err)?;
                         undo = Some("ROLLBACK");
@@ -578,11 +632,7 @@ impl Connection for Postgres {
                     Err(e) => return Err(err(e)),
                 }
             }
-            let stmt = if analyze {
-                format!("EXPLAIN (ANALYZE, FORMAT JSON) {body}")
-            } else {
-                format!("EXPLAIN (FORMAT JSON) {body}")
-            };
+            let stmt = format!("EXPLAIN {options} {body}");
             let rows = rt.block_on(raw_sql(AssertSqlSafe(stmt.as_str())).fetch_all(&mut *conn));
             if let Some(u) = undo {
                 let _ = rt.block_on(raw_sql(u).execute(&mut *conn));
@@ -862,12 +912,14 @@ mod tests {
         assert!(matches!(connect(&cfg), Err(DbError::Connect(_))));
     }
 
-    /// Needs a server: `DBX_TEST_PG_URL=postgres://postgres:pw@localhost/postgres`. Creates and
-    /// drops a schema named `dbx_test` in that database.
+    /// Needs a server: `DBX_TEST_PG_URL=postgres://postgres:pw@localhost/postgres`. Without it the
+    /// test returns at once. Creates and drops a schema named `dbx_test` in that database. The
+    /// rest of the live suite is in `live.rs`.
     #[test]
-    #[ignore = "needs DBX_TEST_PG_URL"]
     fn live_server() {
-        let url = std::env::var("DBX_TEST_PG_URL").expect("DBX_TEST_PG_URL");
+        let Some(url) = std::env::var("DBX_TEST_PG_URL").ok().filter(|u| !u.is_empty()) else {
+            return;
+        };
         let cfg = parse_connection_string(&url).unwrap();
         let mut c = connect(&cfg).unwrap();
         c.ping().unwrap();
@@ -1019,10 +1071,11 @@ mod tests {
         );
         assert_eq!(c.query_with("SELECT 1", &ro).unwrap().rows.len(), 1);
         c.execute("BEGIN").unwrap();
-        assert!(matches!(
-            c.query_with("SELECT 1", &ro),
-            Err(DbError::ReadOnly(_))
-        ));
+        let inside = c.query_with("SELECT 1", &ro);
+        assert!(matches!(inside, Err(DbError::ReadOnly(_))), "{inside:?}");
+        // the caller's transaction is still open and still read-write
+        c.execute("INSERT INTO dbx_test.person (name) VALUES ('kept')")
+            .unwrap();
         c.execute("ROLLBACK").unwrap();
         assert_eq!(count(&mut c), Value::Int(2));
         let mut ro_cfg = cfg.clone();

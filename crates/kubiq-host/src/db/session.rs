@@ -15,7 +15,7 @@ use kubiq_db::conn::DbKind;
 use kubiq_db::driver::{self, CancelHandle, Connection};
 use kubiq_proto::bus::{ClientId, Mailbox};
 use kubiq_proto::db::{DbConnState, DbFailure, DbFailureKind};
-use kubiq_proto::ids::{DbConnId, DbQueryId, DbSessionId, ProjectId};
+use kubiq_proto::ids::{DbConnId, DbJobId, DbQueryId, DbSessionId, ProjectId};
 use kubiq_proto::messages::Message;
 
 use super::jobs::{self, Job};
@@ -75,6 +75,9 @@ impl Origin {
 #[derive(Default)]
 pub struct Runs {
     table: Mutex<HashMap<DbQueryId, Run>>,
+    /// Each maintenance job's run: a job is cancelled by its `DbJobId`, and runs as one statement
+    /// under a run id of its own.
+    jobs: Mutex<HashMap<DbJobId, (DbSessionId, DbQueryId)>>,
 }
 
 struct Run {
@@ -169,6 +172,34 @@ impl Runs {
         for handle in handles {
             fire(Some(handle));
         }
+    }
+
+    /// Register a maintenance job, by the window that started it (`None`: an agent's). Answers
+    /// the run id the job arms its statement with.
+    pub fn begin_job(&self, client: Option<ClientId>, job: DbJobId) -> DbQueryId {
+        let (session, query) = (DbSessionId::generate(), DbQueryId::generate());
+        self.insert(client, session, query);
+        self.jobs().insert(job, (session, query));
+        query
+    }
+
+    /// Stop a job the asking window started.
+    pub fn cancel_job(&self, client: ClientId, job: DbJobId) {
+        let found = self.jobs().get(&job).copied();
+        if let Some((session, query)) = found {
+            self.cancel(client, session, query);
+        }
+    }
+
+    /// The job is over, however it ended.
+    pub fn end_job(&self, job: DbJobId) {
+        if let Some((_, query)) = self.jobs().remove(&job) {
+            self.end(query);
+        }
+    }
+
+    fn jobs(&self) -> MutexGuard<'_, HashMap<DbJobId, (DbSessionId, DbQueryId)>> {
+        self.jobs.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     #[cfg(test)]

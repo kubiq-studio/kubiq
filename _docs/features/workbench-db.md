@@ -7,7 +7,7 @@ summary: The rail's opt-in DB mode — the project's saved database connections 
 read_when: you are changing the DB mode — the explorer, a table or SQL tab, the connection form, the Databases settings section, the host's database sessions, how a password is kept, or the `kubiq-db` engine
 updated: 2026-12-12
 verified: 2026-11-10
-code_anchors: [crates/kubiq/src/state/db/open_file.rs, crates/kubiq/tests/db_open_file.rs, crates/kubiq-db/src/lib.rs, crates/kubiq-db/src/sql/readonly.rs, crates/kubiq-db/src/edit.rs, crates/kubiq-db/src/driver/mod.rs, crates/kubiq-db/src/dbml.rs, crates/kubiq-db/src/pg/mod.rs, crates/kubiq-db/src/pg/ddl.rs, crates/kubiq-db/src/pg/acl.rs, crates/kubiq-db/src/pg/change.rs, crates/kubiq-db/src/pg/scram.rs, crates/kubiq-host/src/mcp/sql/confirm.rs, crates/kubiq-db/src/driver/postgres/props.rs, crates/kubiq-db/src/driver/structure.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-host/src/db/mod.rs, crates/kubiq-host/src/db/session.rs, crates/kubiq-host/src/db/jobs.rs, crates/kubiq-host/src/db/store.rs, crates/kubiq-host/src/db/secrets.rs, crates/kubiq-host/src/db/agent.rs, crates/kubiq-host/src/db/editors.rs, crates/kubiq-host/src/db/tunnel.rs, crates/kubiq/src/state/db/mod.rs, crates/kubiq/src/state/db/tree.rs, crates/kubiq/src/state/db/table.rs, crates/kubiq/src/state/db/sql.rs, crates/kubiq/src/state/db/pending.rs, crates/kubiq/src/state/db/changes.rs, crates/kubiq/src/state/db/roles.rs, crates/kubiq/src/app/db/roles.rs, crates/kubiq/src/ui/db/roles.rs, crates/kubiq/src/app/db/table_props.rs, crates/kubiq/src/ui/db/table_edit.rs, crates/kubiq/src/app/db/mod.rs, crates/kubiq/src/app/db/table.rs, crates/kubiq/src/app/db/sql.rs, crates/kubiq/src/ui/db/mod.rs, crates/kubiq/src/ui/db/explorer.rs, crates/kubiq/src/ui/db/table.rs, crates/kubiq/src/ui/db/table_props.rs, crates/kubiq/src/ui/db/sql.rs, crates/kubiq/src/ui/db/conn_form.rs, crates/kubiq/src/ui/db/settings.rs]
+code_anchors: [crates/kubiq/src/state/db/open_file.rs, crates/kubiq/tests/db_open_file.rs, crates/kubiq-db/src/lib.rs, crates/kubiq-db/src/sql/readonly.rs, crates/kubiq-db/src/edit.rs, crates/kubiq-db/src/driver/mod.rs, crates/kubiq-db/src/dbml.rs, crates/kubiq-db/src/pg/mod.rs, crates/kubiq-db/src/pg/ddl.rs, crates/kubiq-db/src/pg/acl.rs, crates/kubiq-db/src/pg/change.rs, crates/kubiq-db/src/pg/scram.rs, crates/kubiq-host/src/mcp/sql/confirm.rs, crates/kubiq-db/src/driver/postgres/props.rs, crates/kubiq-db/src/driver/structure.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-host/src/db/mod.rs, crates/kubiq-host/src/db/session.rs, crates/kubiq-host/src/db/jobs.rs, crates/kubiq-host/src/db/store.rs, crates/kubiq-host/src/db/secrets.rs, crates/kubiq-host/src/db/agent.rs, crates/kubiq-host/src/db/editors.rs, crates/kubiq-host/src/db/tunnel.rs, crates/kubiq/src/state/db/mod.rs, crates/kubiq/src/state/db/tree.rs, crates/kubiq/src/state/db/table.rs, crates/kubiq/src/state/db/sql.rs, crates/kubiq/src/state/db/pending.rs, crates/kubiq/src/state/db/changes.rs, crates/kubiq/src/state/db/roles.rs, crates/kubiq/src/app/db/roles.rs, crates/kubiq/src/ui/db/roles.rs, crates/kubiq/src/app/db/table_props.rs, crates/kubiq/src/ui/db/table_edit.rs, crates/kubiq/src/app/db/mod.rs, crates/kubiq/src/app/db/table.rs, crates/kubiq/src/app/db/sql.rs, crates/kubiq/src/ui/db/mod.rs, crates/kubiq/src/ui/db/explorer.rs, crates/kubiq/src/ui/db/table.rs, crates/kubiq/src/ui/db/table_props.rs, crates/kubiq/src/ui/db/sql.rs, crates/kubiq/src/ui/db/conn_form.rs, crates/kubiq/src/ui/db/settings.rs, crates/kubiq-db/src/pg/plan/mod.rs, crates/kubiq/src/ui/db/analyzer.rs, crates/kubiq-db/src/pg/maintenance.rs, crates/kubiq-db/src/pg/version.rs, crates/kubiq-db/src/driver/postgres/notice.rs, crates/kubiq-host/src/db/maintenance.rs, crates/kubiq/src/state/db/maintenance.rs, crates/kubiq/src/state/db/jobs.rs, crates/kubiq/src/app/db/maintenance.rs, crates/kubiq/src/ui/db/maintenance.rs, crates/kubiq/src/ui/db/jobs.rs]
 depends_on: [feat-workbench, tech-transport, tech-ui, tech-architecture]
 review_cycle: monthly
 ---
@@ -198,7 +198,10 @@ under the cursor, which carries a highlight ground and is named in the toolbar (
 **Run all** takes every statement, one result tab each (`1 · SELECT`, `2 · UPDATE`). A timer counts
 while it runs and **Stop** cancels it. **Explain** shows the plan of the statement as an indented
 tree, the costliest node tinted and named, with the engine's raw text beside it; **Explain
-analyze** executes the statement and measures it, so it asks first. The toolbar is flush chrome
+analyze** executes the statement and measures it, so it asks first. On PostgreSQL the question
+names the statement's class (writes, may write, unknown), and the statement runs in a transaction
+that is rolled back. A PostgreSQL plan adds its three worst findings and **Open in analyzer** (see
+*Advanced mode — the plan analyzer*). The toolbar is flush chrome
 (buttons full height, icon beside each label, no margin). The result grid is dense: the explorer's
 row height, the `Dense` text role, 6px cell padding. A read-only toggle sits in the toolbar as an
 icon-only button, yellow (`warning`) while on, locked on for a read-only connection; its tab takes
@@ -222,7 +225,10 @@ fill the tab's results, and Stop sends `DbCancel`. An agent tab is never saved a
 **Three layers keep a read-only session from writing, all in the host.** First, every statement
 passes an AST check before anything is sent (`check_read_only`, fail closed); a refusal names the
 rule. Second, the engine is told to refuse a write itself: a read-only transaction on PostgreSQL
-and MySQL, `query_only` on SQLite, a rolled-back transaction on SQL Server. Third, a timeout (30
+and MySQL, `query_only` on SQLite, a rolled-back transaction on SQL Server. On PostgreSQL a probe
+savepoint finds a transaction the session left open first, and the statement is then refused: a
+`BEGIN READ ONLY` inside that transaction would make it read-only, and the closing `ROLLBACK` would
+end it. Third, a timeout (30
 seconds for the tree and pages, 5 minutes for the SQL editor), a row cap (1 000 by default, 10 000
 at most, and 16 MiB of cells) that sets a *truncated* flag, and a log line per executed statement.
 The interface runs the same AST check for its diagnostics and badge, but only the host's answer
@@ -321,7 +327,7 @@ in `render`. A table or SQL tab mints a `DbSessionId` when it opens and every re
 a reply for a closed tab is discarded by id; a run mints a `DbQueryId`, which is also what
 Stop cancels by. The mode is registered in `ui/rail.rs`'s `modes()` straight after Git, with
 `RailMode::DB` (`state/workbench.rs`), `View::Db` (`state/nav.rs`) and the `PanelKind` arms in
-`state/dock.rs` (`DbExplorer`, `DbTable`, `DbSql`, `DbRoles`, `DbTablespaces`, `DbSettings` and `DbActivity`, keyed `dbroles:<conn>`, `dbtablespaces:<conn>`, `dbsettings:<conn>` and `dbactivity:<conn>`). The Tablespaces and Settings panels are `tablespaces.rs` and `pg_settings.rs` in `app/db/` and `ui/db/`. Its colours are the `db_*` theme tokens, listed in
+`state/dock.rs` (`DbExplorer`, `DbTable`, `DbSql`, `DbRoles`, `DbTablespaces`, `DbSettings` and `DbActivity`, keyed `dbroles:<conn>`, `dbtablespaces:<conn>`, `dbsettings:<conn>` and `dbactivity:<conn>`, and `DbJobs`, one per window, not restored). The Tablespaces and Settings panels are `tablespaces.rs` and `pg_settings.rs` in `app/db/` and `ui/db/`. Its colours are the `db_*` theme tokens, listed in
 [UI and design](../tech/ui-and-design.md).
 
 ## The SQL MCP servers
@@ -341,9 +347,12 @@ the engine's guard); the write server sees `rw` connections only and adds `execu
 | `list_tablespaces`, `list_settings` (advanced) | every `PgTablespace`; every `PgSetting`, `filter?` on the name |
 | `list_activity` (advanced) | the `PgActivity` of the server: sessions, locks, prepared transactions, counters; `database?` |
 | `cancel_backend`, `terminate_backend` (write only, advanced, confirmed) | `pg_cancel_backend` or `pg_terminate_backend` of one `pid` |
+| `run_maintenance` (write only, advanced, confirmed) | `VACUUM`, `ANALYZE`, `REINDEX` or `CLUSTER` on a database, schema, table or index; `options?`, `timeout_ms?` (default 15 min). The report has the statement, the time and the server's notices (at most 200 lines) |
 | `preview_changes` | a JSON list of `PgChange`, rendered with `Render::Preview` (secrets masked); runs nothing, needs no connection |
 | `export_dbml` | the structure as DBML text (see below); `schema?`, `tables?[]`, `timeout_ms?` |
 | `query` | one read-only statement |
+| `explain` (PostgreSQL) | the plan digest of one statement: totals, the worst nodes and the top findings; `analyze?`, `buffers?`. The read server refuses an analyze of a statement that is not read-only. On the write server that analyze is confirmed |
+| `analyze_plan` | the same digest of an `EXPLAIN (FORMAT JSON)` output the agent gives; needs no connection |
 | `execute` (write only, confirmed) | up to 20 statements, each autocommitted, stopping at the first failure |
 | `apply_changes` (write only, advanced, confirmed) | up to 50 `PgChange`s, run as the window's batch is: one transaction unless a `CONCURRENTLY` index change or `CREATE`/`DROP TABLESPACE` forbids it, and such a change runs alone |
 | `edit_rows` (write only, confirmed) | up to 200 row edits of one table (`insert`, `update`, `delete`), as `RowEdit`s in one transaction; a key must name every primary key column |
@@ -458,7 +467,9 @@ The read is catalog queries only and unlogged: `pg_class`, `pg_attribute`, `pg_c
 `pg_size_pretty`. A partitioned table has no `pg_stat_user_tables` row, so its counters are left
 out. `TableProps::ddl` comes from the pure `pg::ddl::render_table`, in pgAdmin's layout. A generated
 column is written `STORED` or, when `PgColumn::generated_virtual` (`attgenerated = 'v'`, PostgreSQL
-18), `VIRTUAL`.
+18), `VIRTUAL`. An index no constraint owns is written `CREATE INDEX IF NOT EXISTS`: the index of a
+partitioned table makes its partition's index when the partition is created. The live suite runs
+the DDL of every relation kind again in an empty database and reads back the same properties.
 
 ## Advanced mode — changes and roles
 
@@ -508,8 +519,8 @@ the panel's own, `pg_prepared_xacts`, and the sums of `pg_stat_database` with th
 session that waits for a lock. A query is cut at 2 000 characters on the server, and `redact_passwords` replaces the literal
 after each `PASSWORD` with `'xxxxxx'`. `in_transaction` is an idle-in-transaction state, or an
 active one with `xact_start < query_start`. At most 2 000 locks come, and `locks_more` counts the
-rest. A lock of a prepared transaction has pid 0 and its `gid`, matched on the virtual transaction
-`-1/<xid>`. After a batch that `carries_secret`, the session runs `SELECT 1`, so the password is not
+rest. A lock of a prepared transaction has pid 0 and its `gid`. The match is on the virtual
+transaction of the prepared transaction's own `transactionid` lock. After a batch that `carries_secret`, the session runs `SELECT 1`, so the password is not
 its last statement.
 
 `DbSignalBackend` runs `guarded_signal_sql`: one statement that signals the pid only if it is a
@@ -522,6 +533,56 @@ activity when the agent files the write: the dialog names the target's user, app
 state and query, and the run carries its `backend_start`. A signal that has not started when the
 agent's wait ends never runs (`jobs::Claim`). A session closed while it dials answers each queued
 job with a failure.
+
+## Advanced mode — maintenance and jobs
+
+A database, schema or table row of an advanced connection has **Maintenance: Vacuum…**,
+**Analyze…**, **Reindex…** and **Cluster…** in its menu. A schema row has only Reindex. Each opens
+the **Maintenance dialog** (`ui/db/maintenance.rs`, `Layer::DbMaintenance`). It shows only the
+options the server version has: `kubiq_db::pg::version` holds one gate per option (`PARALLEL` 13,
+`PROCESS_TOAST` 14, `BUFFER_USAGE_LIMIT` 16, …). A server whose version is unknown gets only the
+options every version has. The footer shows the exact statement, which `pg::maintenance` renders,
+or why it cannot run (`FULL` with `PARALLEL`, for example). `VACUUM FULL`, `CLUSTER` and a
+`REINDEX` without `CONCURRENTLY` lock the table, so Run asks with the danger confirm first.
+
+Run mints a `DbJobId`, sends `DbMaintenance`, closes the dialog and opens the **Jobs panel**
+(`PanelKind::DbJobs`, bottom). The host runs the job on the window's **admin session** of the
+connection (`Key::Admin`), autocommitted and with no timeout, so a SQL tab is never blocked. It
+reads `server_version_num`, renders the statement again for that version, and answers
+`DbJobStarted`, `DbJobOutput` batches and `DbJobFinished`. sqlx 0.9 has no notice handler: it
+writes each `NoticeResponse` as a `tracing` event on the target `sqlx::postgres::notice`.
+`driver/postgres/notice.rs` installs a scoped dispatch around the statement that catches those
+events and forwards every other event to the previous dispatch. The severity comes from the event
+level, so `INFO` and `LOG` both read `INFO`. Stop sends `DbJobCancel`, which runs
+`pg_cancel_backend` from a side session. The jobs live in the window's memory (`state/db/jobs.rs`,
+at most 5 000 lines each). The list shows the statement, the state and the elapsed time. The log
+shows the statement, the notices, then "Done in 4.2 s", the error or "Cancelled". A finished job
+raises a quiet notification. An agent reaches the same runner through `run_maintenance` and
+`AgentDb::maintenance`. A job still running when its window closes ends on the server on its own.
+
+## Advanced mode — the plan analyzer
+
+**Open in analyzer** on a PostgreSQL plan opens a centre tab, `Plan · <first words>`, on its own
+session (`D263`). Its toolbar has the views **Graph**, **Table**, **Stats** and **Raw**,
+**Re-explain**, the **Analyze** and **Buffers** toggles and **Ask agent**. The graph draws one card
+for each node, with its exclusive time, a meter and its findings. The left edge of a card has the
+colour of its worst finding (`danger`, `warning`, `info`). The detail pane shows the selected
+node's figures, its findings and every field, grouped. The findings list at the bottom selects a
+node on click. The arrow keys walk the tree, Enter opens or closes the detail, and cmd/ctrl-Enter
+re-explains (key context `DbPlan`). **Ask agent** opens a new agent with `kubiq-sql-read` and a
+brief that holds the statement, the digest and the findings.
+
+The capture is `EXPLAIN (FORMAT JSON, …)` with the options the server version supports
+(`pg::plan::capture::explain_options`: `SETTINGS` from 12, `WAL` and `BUFFERS` without `ANALYZE`
+from 13). The PostgreSQL driver's `explain_with` runs it. A statement that `capture::classify` finds
+read-only runs in `BEGIN READ ONLY`. Every analyze is rolled back. The model, the enrichment and the
+rules are `kubiq-db`'s `pg/plan/` (`model.rs`, `enrich.rs`, `findings.rs`). The enrichment follows
+pev2: time × loops ÷ processes, exclusive time and cost without InitPlan subtrees, and the estimate
+factor. The rules find hotspots, misestimates, rows removed by a filter, heap fetches, hash and sort
+spills, temporary I/O, cache misses, slow I/O, nested loops, a worker shortfall, lossy bitmaps,
+Memoize misses, disabled nodes, startup cost under a Limit, JIT, planning time, triggers and time
+that no node accounts for. The tab's state is `state/db/analyzer.rs`, its handlers
+`app/db/analyzer.rs`, and its view `ui/db/analyzer.rs`.
 
 ## Failure
 
@@ -553,7 +614,7 @@ job with a failure.
 
 - [The workbench](./workbench.md) — the rail, opt-in modes, the dock and the settings dialog
 - [Transport contract](../tech/transport-contract.md) — the database family
-- [Decision register](../tech/decisions.md) — `D199`, `D200` and `D201`
+- [Decision register](../tech/decisions.md) — `D199`, `D200`, `D201` and `D263`
 - [UI and design](../tech/ui-and-design.md) — the `db_*` tokens and the kit the explorer is built from
 - [Project structure](../tech/project-structure.md) — where `db.toml` and the sealed passwords sit
 

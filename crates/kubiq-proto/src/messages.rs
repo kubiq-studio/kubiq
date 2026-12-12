@@ -2758,6 +2758,29 @@ pub enum Message {
         #[serde(default)]
         backend_start: Option<String>,
     },
+    /// Run one maintenance statement (`VACUUM`, `ANALYZE`, `REINDEX`, `CLUSTER`) as a job, on the
+    /// window's admin session of the connection: not a tab's, not the tree's, so the Activity poll
+    /// keeps answering. It runs in autocommit, outside a transaction block. The host renders the
+    /// statement for the server's version. Advanced PostgreSQL connections that are not read-only.
+    /// Answered with [`Message::DbJobStarted`], any number of [`Message::DbJobOutput`], then one
+    /// [`Message::DbJobFinished`]; a refusal is the `DbJobFinished` alone.
+    DbMaintenance {
+        project_id: ProjectId,
+        conn: DbConnId,
+        job: crate::ids::DbJobId,
+        /// The database to run in; `None` is the connection's own.
+        database: Option<String>,
+        target: crate::db::MaintenanceTarget,
+        action: crate::db::MaintenanceAction,
+    },
+    /// Stop a running job: `pg_cancel_backend` on its session's backend. A job that has ended, or
+    /// that another window started, is left alone. Answers nothing of its own: the job's
+    /// [`Message::DbJobFinished`] says `Cancelled`.
+    DbJobCancel {
+        project_id: ProjectId,
+        conn: DbConnId,
+        job: crate::ids::DbJobId,
+    },
 
     // ── Database family: host → UI ──────────────────────────────────
     /// The connections, and whether this install can seal a password. Sent to every window of the
@@ -2874,6 +2897,28 @@ pub enum Message {
         pid: i32,
         terminate: bool,
         result: Result<bool, DbFailure>,
+    },
+    /// A [`Message::DbMaintenance`] job has started, to the asker: the exact statement it runs.
+    DbJobStarted {
+        project_id: ProjectId,
+        conn: DbConnId,
+        job: crate::ids::DbJobId,
+        statement: String,
+    },
+    /// The server notices (`NOTICE`, `INFO`, `WARNING`) a running job received since the last
+    /// batch, in order, to the asker. Batched: a few times a second at most.
+    DbJobOutput {
+        project_id: ProjectId,
+        job: crate::ids::DbJobId,
+        lines: Vec<crate::db::PgNotice>,
+    },
+    /// A job has ended, to the asker: done, or why not. `Cancelled` is a Stop. `elapsed_ms` is
+    /// the statement's run time, zero for a job refused before it started.
+    DbJobFinished {
+        project_id: ProjectId,
+        job: crate::ids::DbJobId,
+        result: Result<(), DbFailure>,
+        elapsed_ms: u64,
     },
     /// Answer to [`Message::CreateDbFile`].
     DbFileCreated {
@@ -4626,6 +4671,11 @@ impl Message {
             | Message::DbActivityResult { project_id, .. }
             | Message::DbSignalBackend { project_id, .. }
             | Message::DbBackendSignaled { project_id, .. }
+            | Message::DbMaintenance { project_id, .. }
+            | Message::DbJobCancel { project_id, .. }
+            | Message::DbJobStarted { project_id, .. }
+            | Message::DbJobOutput { project_id, .. }
+            | Message::DbJobFinished { project_id, .. }
             | Message::DbTablePropsResult { project_id, .. }
             | Message::DbDbmlReady { project_id, .. }
             | Message::DbConnectionsListed { project_id, .. }
@@ -4845,6 +4895,11 @@ impl Message {
             | Message::DbActivityResult { project_id, .. }
             | Message::DbSignalBackend { project_id, .. }
             | Message::DbBackendSignaled { project_id, .. }
+            | Message::DbMaintenance { project_id, .. }
+            | Message::DbJobCancel { project_id, .. }
+            | Message::DbJobStarted { project_id, .. }
+            | Message::DbJobOutput { project_id, .. }
+            | Message::DbJobFinished { project_id, .. }
             | Message::DbTablePropsResult { project_id, .. }
             | Message::DbDbmlReady { project_id, .. }
             | Message::DbConnectionsListed { project_id, .. }
