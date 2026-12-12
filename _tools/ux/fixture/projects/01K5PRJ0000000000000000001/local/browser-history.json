@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "entries": [
+    { "url": "https://docs.example.com/kubiq/getting-started", "title": "Getting started", "visits": 12, "last_visited": "2026-12-11T16:20:00Z" },
+    { "url": "http://localhost:5173/", "title": "Dev server", "visits": 41, "last_visited": "2026-12-11T17:05:00Z" },
+    { "url": "https://example.com/a/very/long/path/that/keeps/going/and/going/for/overflow/testing/of/the/history/list?with=query&and=more", "title": "A page with an exceptionally long title that cannot possibly fit on one line of the history list", "visits": 2, "last_visited": "2026-12-01T09:00:00Z" }
+  ]
+}

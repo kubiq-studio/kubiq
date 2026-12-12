@@ -1,0 +1,36 @@
+version = 2
+
+[[sources]]
+id = "01K5KBS0000000000000000001"
+name = "Project documentation"
+filter = "*.md !_docs/inbox/**"
+access = "read_write"
+protected = false
+
+[sources.origin.folder]
+path = "@SAMPLE@/_docs"
+
+[[sources]]
+id = "01K5KBS0000000000000000002"
+name = "Platform handbook (git, cached clone) with a long source name for overflow testing"
+access = "read_only"
+
+[sources.origin.git]
+url = "https://git.example.com/platform/handbook.git"
+branch = "main"
+store = "cache"
+
+[[sources]]
+id = "01K5KBS0000000000000000003"
+name = "Team wiki"
+origin = "internal"
+access = "read_write"
+protected = true
+
+[[sources]]
+id = "01K5KBS0000000000000000004"
+name = "Missing folder"
+access = "read_only"
+
+[sources.origin.folder]
+path = "/nonexistent/docs/folder"

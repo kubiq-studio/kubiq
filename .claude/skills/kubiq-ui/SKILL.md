@@ -80,24 +80,68 @@ message in `crates/kubiq-proto/src/messages.rs`. `just ui` enforces it.
 ## Settings pages: tabs, lists, drill-in editors
 
 Furniture in `ui/kit/settings.rs`; the owning description is `_docs/features/workbench.md`
-("A settings page that manages records…"); the reference implementation is the Remote section
-(`ui::settings::remote_section`, `ext::remote`).
+("Every settings page follows one set of rules"); the reference implementation is the Remote
+section (`ui::settings::remote_section`, `ext::remote`). "(planned)" below means the primitive does
+not exist yet — see `_docs/wip/settings-ux.md`.
 
 | Use | When |
 |---|---|
-| `tab_strip` under the section, tab on the settings state | the section splits into peers visited one at a time (Remote: Remotes / Host mode / Settings) |
+| `section_bar` (planned) | top of every section body, pinned: title, count, optional `tab_strip`, filter, the ONE primary action at the right |
+| `tab_strip` in the section bar, tab on the settings state | peers visited one at a time (Remote; Harnesses; Connectors). Hidden while a detail page is open |
 | `heading` + `setting_row`s | plain settings read together — one column, no tabs |
-| `list_header` + `list_row`s | records: title, count, Add at the right; rows one line, `SETTINGS_LIST_ROW` high, verbs icon-only |
-| `check_label` on/under a row | a one-click switch needing no other input (a feature flag) |
-| `detail_page` + `form_group`s + `detail_footer` | anything that needs typing: Add or Edit drills in, replacing the tab content (strip hidden) |
-| `delete_control`, `inline_confirm` | Delete (footer, left) and Back-with-changes — answered in place, never a modal |
+| `record_list` (planned) = `list_header` + `list_row`s | records: title, count, filter above ~7 rows, Add at the right; rows one line, `SETTINGS_LIST_ROW` high, elided, verbs icon-only |
+| `detail_page` + `form_group`s + `detail_footer` | anything edited in a form (draft model): Add or Edit drills in, replacing the tab content. Never inline in a list, never a modal over settings |
+| `delete_control`, `inline_confirm` | Delete (footer, left), Back-with-changes, and every destructive row verb — answered in place |
+| `check_box` in a `setting_row` | a boolean. No switch control |
+| `choice_group` (planned) | 2–5 named options, or two states with their own names, or three states. Never a cycle button |
+| `Picker` / `MultiPicker` (search on above 8) | an open or growing set, or > ~7 options |
+| `toggle_pill`s / `check_label`s | a small closed multi-select set; `check_label` also selects list rows |
+| `status_line(kind, text)` (planned) | a row/field result ("Saved", test verdict, validation), under the row, wrapping |
+| `banner(kind, text, dismiss)` (planned) | a section error under the section bar, state per section — not the shared `settings.error` |
+| `toast` (planned) / `loading` | fire-and-forget result (Copied, Cleared history) / waiting |
+| `elided` | every name, id, path, URL, command, pattern or error in a row |
+| `requires_record` (planned) | project create mode: "Create the project first." + a button to General |
+
+Save models: immediate (check box, choice group, picker apply on change; a text setting commits on
+Enter/blur with a "Saved" `status_line`) or draft (`detail_page`). Never both for one value. The
+project dialog has no dialog-wide footer. A secret edited on its own never commits on blur: the row
+shows "Set"/"Not set" with "Change…" and "Clear", and "Change…" opens a masked field with Cancel and
+Save. Nav rows show no count.
+
+Buttons: icon-only for row verbs and small tools, always with a tooltip (`icon_button_tip`,
+`row_action`). Text buttons in bars and footers. One primary per view. A disabled button stays
+visible, drawn disabled, with the reason in its tooltip (`disabled_reason`, planned) — never
+`.opacity(0.5)` or `greyed()`.
+
+Messages: an error says what failed and on what. A note is at most two sentences, says what the
+setting does, and names no `Gnn`/`Dnn`/internal id. A pointer to another section is a button with
+its nav label.
 
 Recipe for an editor: on open call `AppState::detail_begin(values)` with the form's flattened
-values; Back (and Escape) calls `detail_may_leave(values)` and closes only on `true` (otherwise the
-`settings.detail.confirm_back` banner is up — draw `inline_confirm` with Discard → close, Keep →
-`detail_keep`); the footer's Delete uses `detail_ask_delete` / `settings.detail.confirm_delete`.
-Delete belongs in the editor, not on the row, wherever a row has one. In the Remote section a block
-declares `detail` beside `render`; a `Some` replaces the whole tab.
+values; Back (and Escape, nav switch, close, outside click) calls `detail_may_leave(values)` and
+closes only on `true` (otherwise the `settings.detail.confirm_back` banner is up — draw
+`inline_confirm` with Discard → close, Keep → `detail_keep`); the footer's Delete uses
+`detail_ask_delete` / `settings.detail.confirm_delete`. Save is disabled with a reason until the
+form is ready. Delete belongs in the editor, not on the row, wherever a row has one. In the Remote
+section a block declares `detail` beside `render`; a `Some` replaces the whole tab.
+
+### Review checklist
+
+Run `just ux-shots --only <section> --size 1440x900 --size 1024x640` and check each shot:
+
+- The section bar is pinned and holds at most one primary button.
+- Nothing scrolls horizontally, and nothing is cut by the dialog edge.
+- Every long value is elided or wraps. No chip or badge covers a verb.
+- Every icon-only button has a tooltip. Every disabled control says why.
+- Each value has one save model. A form has a pinned footer: Delete left, Cancel and Save right.
+- At 1024×640 the detail footer is still on screen.
+- No editor sits inline in a list or in a modal over the settings dialog.
+- Every destructive verb confirms in place.
+- Feedback sits at its scope: `status_line` under the row, `banner` under the bar, `toast` for
+  fire-and-forget.
+- Choice controls match the shape of the choice (no cycle buttons, search on large sets).
+- Notes are at most two sentences, with no internal ids.
+- The kitchen sink draws any new primitive.
 
 ## GPUI gotchas that bite
 

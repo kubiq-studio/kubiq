@@ -1,0 +1,3 @@
+channel = "beta"
+auto_check = true
+auto_download = false

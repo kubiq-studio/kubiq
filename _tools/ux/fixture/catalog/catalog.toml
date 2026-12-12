@@ -1,0 +1,54 @@
+# Skills scanned from a folder: every `<sub>/SKILL.md` under it.
+[[skill_dir]]
+path = "@SAMPLE@/.claude/skills"
+
+# A skill folder referenced in place.
+[[skill]]
+id = "linked-sample"
+path = "@ROOT@/linked-skills/linked-sample"
+
+# A dangling link: the folder is gone, so the skill is skipped.
+[[skill]]
+id = "dangling-link"
+path = "/nonexistent/skills/dangling-link"
+
+[[skill_source]]
+id = "anthropic-skills"
+label = "Anthropic skills"
+kind = "git"
+url = "https://github.com/anthropics/skills.git"
+subpath = "skills"
+
+[[skill_source]]
+id = "internal-skill-index-with-a-long-identifier"
+label = "Platform engineering skill index (internal, long label to test overflow)"
+kind = "index"
+url = "https://skills.example.com/index.json"
+
+[[mcp]]
+id = "filesystem"
+transport = "stdio"
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-filesystem", "@SAMPLE@"]
+description = "Read and write files under the sample project."
+
+[[mcp]]
+id = "internal-wiki-search-with-a-very-long-server-identifier-for-overflow"
+transport = "http"
+url = "https://wiki.example.com/mcp"
+expose = "skill"
+summary = "Search the internal wiki."
+description = "Searches the company wiki and returns page excerpts. Long description so that the list row has to truncate it and the editor has to wrap it onto more than one line."
+
+[mcp.headers]
+Authorization = "Bearer ${WIKI_TOKEN}"
+
+[[mcp]]
+id = "sentry"
+transport = "sse"
+url = "https://mcp.sentry.example.com/sse"
+description = "Needs a sign-in."
+
+[mcp.oauth]
+scopes = ["org:read", "project:read"]
+callback_port = 47822

@@ -5,9 +5,9 @@ kind: tech
 status: current
 summary: Prerequisites, the complete command reference, what a first build costs, the checks a change has to pass before it lands, and the runbook for a tool an agent cannot run.
 read_when: you are setting the project up, running or testing it, adding a command, or an agent reports that it cannot run a tool
-updated: 2026-12-08
-verified: 2026-12-08
-code_anchors: [Justfile, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/src/io/structured.rs, _tools/docs.py, _tools/dump.py, _tools/icns.py, _tools/webassets.py, _tools/drone.py, _tools/helpbundle.py, _tools/licenses.py, _tools/Info.plist, _devops/scripts/bundle-version.sh, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/handoff.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-app/build.rs, crates/kubiq-app/res/kubiq-app.rc, .github/workflows/create-release.yml, .github/workflows/release-macos.yml, .github/workflows/release-windows.yml, .github/workflows/release-linux.yml, _devops/scripts/channel-manifest.py, _devops/windows/kubiq.iss]
+updated: 2026-12-12
+verified: 2026-12-12
+code_anchors: [Justfile, _tools/ux-shots.py, crates/kubiq/src/app/tour.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/src/io/structured.rs, _tools/docs.py, _tools/dump.py, _tools/icns.py, _tools/webassets.py, _tools/drone.py, _tools/helpbundle.py, _tools/licenses.py, _tools/Info.plist, _devops/scripts/bundle-version.sh, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/handoff.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-app/build.rs, crates/kubiq-app/res/kubiq-app.rc, .github/workflows/create-release.yml, .github/workflows/release-macos.yml, .github/workflows/release-windows.yml, .github/workflows/release-linux.yml, _devops/scripts/channel-manifest.py, _devops/windows/kubiq.iss]
 depends_on: [tech-structure]
 review_cycle: monthly
 ---
@@ -155,6 +155,7 @@ naming `just drone-build`.
 | `just slots-check` | Every extension container or item id in the base is a `const SlotId` in `crates/kubiq/src/ext/ids.rs` (`D178`) — a string literal anywhere else in `crates/kubiq/src` fails the check |
 | `just verify` | `check`, `clippy`, `test`, `host`, `relay`, `ui`, `apple`, `docs-lint`, `help-check`, `slots-check` — what a change has to pass |
 | `just shots [args]` | Photograph the real window on a machine with no display. Runs the `#[ignore]`d `crates/kubiq/tests/capture.rs` and writes PNGs to `target/shots/` (or `$KUBIQ_SHOTS`), dark and light, at scale 2 |
+| `just ux-shots [args]` | UX review: the tour (`app/tour.rs`) on the real binary and host, against `target/ux-root` seeded from `_tools/ux/fixture/`, once per `--size`, narrowed by `--only`. Writes `target/ux-shots/<w>x<h>/*.png` and `index.html`. Headless on Linux (`xvfb-run`, lavapipe), a window on macOS and Windows. `_tools/ux/README.md` is the how-to |
 
 **`just shots` is the screenshot loop for a headless Linux machine** — a cloud container, a CI runner,
 a Linux agent sandbox. The test draws the app's own `Root` over an `AppState` with GPUI's
@@ -395,7 +396,7 @@ project catalogue, per-project view state, and the caches. The order is `--confi
 repository commits one pointing at `_data/config`, which is ignored by git, so running from a
 checkout never touches the catalogue a user works with all day. A malformed one is an error, not a fallback. The status bar says when the root is not the default.
 
-Six variables affect a run:
+These variables affect a run:
 
 | Variable | Effect |
 |---|---|
@@ -404,7 +405,7 @@ Six variables affect a run:
 | `KUBIQ_CONFIG_DIR` | The config root, below `--config-root` and above a `kubiq.toml` |
 | `KUBIQ_VERSION` | The bundle version baked into the binary. Set it to pin a build to a known string; left unset, the Justfile computes one |
 | `KUBIQ_TOUR` | A directory. The first window walks every screen and writes `<nn>-<name>.png` there (`app/tour.rs`). It needs a GPU device |
-| `KUBIQ_TOUR_QUIT` | Set to `1` to quit when the tour ends |
+| `KUBIQ_TOUR_QUIT`, `KUBIQ_TOUR_ONLY`, `KUBIQ_TOUR_SIZE` | Shape a tour: `1` quits when it ends, comma-separated substrings a step's name must contain (files keep their full-tour number), and a `<w>x<h>` window size in logical pixels |
 
 The Justfile exports `KUBIQ_VERSION` from `_devops/scripts/bundle-version.sh`, so every cargo
 invocation carries it into `option_env!("KUBIQ_VERSION")` (the `version` module in

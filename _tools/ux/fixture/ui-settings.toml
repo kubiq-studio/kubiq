@@ -1,0 +1,3 @@
+version = 1
+updated_at = "2026-12-11T17:40:12Z"
+value = '''{"schema":1,"search_engine":"Brave","browser_persist":true,"explorer_preview":true,"explorer_hidden":true,"capture_enabled":true,"rail_projects":true,"markdown_open":"Source","terminal_close":"Hide","agent_terminal_close":"Close","agent_chat_close":"Hide","vim_mode":true,"show_cache_ring":true,"teams_algo":"spider","md_minimap":true,"md_minimap_side":"Left","md_width":"Wide","md_density":"Comfortable","md_char_scale_default":1.1,"md_text_shade_default":"strong","md_line_spacing_default":1.15,"md_paragraph_spacing_default":1.2,"acp_enabled":["claude-code","codex"],"excalidraw_theme":"Auto","drawio_theme":"Auto","devtools_clipboard":true,"experimental":true,"dev_settings":true}'''

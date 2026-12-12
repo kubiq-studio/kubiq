@@ -1,0 +1,28 @@
+version = 1
+
+[[bindings]]
+id = "01K5BND0000000000000000001"
+provider = "trello"
+connection = "01K5CNX0000000000000000006"
+container = "64f0c0ffee0000000000b0a1"
+direction = "two_way"
+authority = "kubiq_wins"
+poll = 600
+auto_import = false
+
+[bindings.lanes]
+"64f0c0ffee0000000000a001" = "Backlog"
+"64f0c0ffee0000000000a002" = "InProgress"
+"64f0c0ffee0000000000a003" = "Done"
+
+[bindings.kinds]
+Bug = "Bug"
+Feature = "Feature"
+
+[bindings.priorities]
+Urgent = "High"
+
+[bindings.filter]
+board = ["64f0c0ffee0000000000b0a1"]
+lists = ["64f0c0ffee0000000000a001", "64f0c0ffee0000000000a002"]
+labels = []

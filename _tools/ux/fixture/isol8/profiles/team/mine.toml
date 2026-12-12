@@ -1,0 +1,4 @@
+paths = [
+  { path = "~/.cargo/registry", access = "ro" },
+  { path = "~/.npm", access = "ro" },
+]

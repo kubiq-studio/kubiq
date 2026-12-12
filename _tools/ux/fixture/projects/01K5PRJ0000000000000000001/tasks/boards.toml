@@ -1,0 +1,11 @@
+version = 1
+
+[[board]]
+id = "release-checklist"
+name = "Release checklist"
+enabled = true
+
+[[board]]
+id = "ideas-parking-lot-with-a-very-long-board-name-to-test-overflow"
+name = "Ideas parking lot with a very long board name to test overflow"
+enabled = false

@@ -209,6 +209,11 @@ docs-graph:
 shots *ARGS:
     _tools/headless-shots.sh {{ARGS}}
 
+# UX screenshots of the real window, seeded config root (Linux headless, macOS/Windows headed):
+# `just ux-shots --only settings-,project- --size 1440x900 --size 1024x640` → target/ux-shots/
+ux-shots *ARGS:
+    python3 _tools/ux-shots.py {{ARGS}}
+
 # Render a diagram: `just diagram _docs/design/wireframe-opus/02-session.excalidraw.yaml`
 diagram SOURCE:
     uv run _tools/excalidraw.py to-image -i {{SOURCE}} -o {{without_extension(SOURCE)}}.png --scale 2

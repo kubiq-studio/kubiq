@@ -1,0 +1,9 @@
+defaults = ["team/mine"]
+
+[descriptions]
+"team/mine" = "Read-only access to the shared toolchain caches the whole team uses."
+"team/writable-scratch-with-a-very-long-policy-name-for-overflow-testing" = "Read and write access to a scratch directory on another volume. Used by the nightly build agents and by anyone running a long migration, which is why this description is long enough to wrap."
+"imported/example-policies/lang/zig" = "Zig toolchain."
+
+[imports]
+example-policies = "https://git.example.com/platform/isol8-policies.git"

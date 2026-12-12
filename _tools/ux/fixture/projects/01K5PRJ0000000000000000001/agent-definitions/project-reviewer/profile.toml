@@ -1,0 +1,9 @@
+id = "project-reviewer"
+harness = "claude-code"
+account = "personal"
+tags = ["worker"]
+description = "Project-local reviewer that knows this repository's conventions."
+
+[defaults]
+model = "claude-sonnet-4-5"
+skills = ["project-conventions"]

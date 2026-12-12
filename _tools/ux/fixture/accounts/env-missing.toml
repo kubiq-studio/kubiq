@@ -1,0 +1,2 @@
+id = "env-missing"
+api_key_env = "SOME_UNSET_VARIABLE_NAME"
