@@ -611,8 +611,8 @@ window instead of scrolling inside it, which is what the project dialog did.
 **Only the middle of a settings page scrolls, and only vertically.** That is the rule. Today the nav
 search is the first row inside the nav scroller, and `detail_page` takes the unclamped height. The
 pinned `search` slot, the pinned section bar (`kit::section_bar`) and the clamped detail height are
-backlog rows G514, G508 and G515. A long value elides or wraps, so the body has nothing to scroll
-horizontally. Values that do not are G513. The supported minimum window is 1024×640. The page rules themselves — sections, save models, records,
+backlog rows G525, G519 and G526. A long value elides or wraps, so the body has nothing to scroll
+horizontally. Values that do not are G524. The supported minimum window is 1024×640. The page rules themselves — sections, save models, records,
 controls and feedback — are the workbench document's, under "Every settings page follows one set of
 rules".
 

@@ -405,8 +405,7 @@ These variables affect a run:
 | `KUBIQ_CONFIG_DIR` | The config root, below `--config-root` and above a `kubiq.toml` |
 | `KUBIQ_VERSION` | The bundle version baked into the binary. Set it to pin a build to a known string; left unset, the Justfile computes one |
 | `KUBIQ_TOUR` | A directory. The first window walks every screen and writes `<nn>-<name>.png` there (`app/tour.rs`). It needs a GPU device |
-| `KUBIQ_TOUR_QUIT` | Set to `1` to quit when the tour ends |
-| `KUBIQ_TOUR_ONLY`, `KUBIQ_TOUR_SIZE` | Narrow a tour: comma-separated substrings a step's name must contain (files keep their full-tour number), and a `<w>x<h>` window size in logical pixels |
+| `KUBIQ_TOUR_QUIT`, `KUBIQ_TOUR_ONLY`, `KUBIQ_TOUR_SIZE` | Shape a tour: `1` quits when it ends, comma-separated substrings a step's name must contain (files keep their full-tour number), and a `<w>x<h>` window size in logical pixels |
 
 The Justfile exports `KUBIQ_VERSION` from `_devops/scripts/bundle-version.sh`, so every cargo
 invocation carries it into `option_env!("KUBIQ_VERSION")` (the `version` module in
