@@ -453,6 +453,7 @@ impl AppState {
                 false,
                 Default::default(),
                 None,
+                false,
             ),
             SqliteStep::Reveal(conn) => {
                 if self.project(cx) == Some(project) {

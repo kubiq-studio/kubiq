@@ -229,6 +229,7 @@ mod tests {
             password,
             agent: Default::default(),
             ssh: None,
+            advanced: false,
         }
     }
 

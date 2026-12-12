@@ -115,6 +115,7 @@ impl Rig {
             remember: true,
             agent,
             ssh: None,
+            advanced: false,
         });
         self.listed()
     }
@@ -351,6 +352,27 @@ fn the_tree_lists_databases_objects_and_columns() {
         ["id", "name"]
     );
     assert!(columns[0].is_pk);
+}
+
+#[test]
+fn table_props_are_refused_off_postgres_advanced() {
+    let rig = Rig::new();
+    let conn = rig.people_for_agents(DbAgentAccess::Ro);
+    let request = DbQueryId::generate();
+    rig.send(Message::DbTableProps {
+        project_id: rig.project,
+        conn,
+        request,
+        table: TableRef::new(Some("main"), None, "person"),
+    });
+    let (asked, result) = rig.next(|m| match m {
+        Message::DbTablePropsResult {
+            request, result, ..
+        } => Some((request, result)),
+        _ => None,
+    });
+    assert_eq!(asked, request);
+    assert_eq!(result.unwrap_err().kind, DbFailureKind::Unsupported);
 }
 
 const PERSON_DBML: &str =

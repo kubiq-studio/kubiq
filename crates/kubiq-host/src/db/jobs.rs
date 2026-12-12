@@ -16,13 +16,14 @@ use kubiq_db::value::Value;
 use kubiq_db::{DbError, ExecOptions, ResultSet, TableRef, edit};
 use kubiq_proto::db::{
     DbEditFailure, DbFailure, DbFailureKind, DbListing, DbNode, DbOutcome, DbPage, DbRun,
-    DbRunOptions, RowEdit,
+    DbRunOptions, RowEdit, TableProps,
 };
 use kubiq_proto::ids::{DbExportId, DbQueryId, DbSessionId};
 use kubiq_proto::messages::Message;
 
 use super::agent::{Panel, StmtResult};
 use super::session::Origin;
+use super::store;
 
 /// A page and a tree listing give up after this.
 const META_TIMEOUT: Duration = Duration::from_secs(30);
@@ -90,6 +91,11 @@ pub enum Job {
         request: DbExportId,
         database: Option<String>,
         scope: StructureScope,
+    },
+    /// A table's property tabs, for a window. PostgreSQL advanced mode only; catalog reads.
+    TableProps {
+        request: DbQueryId,
+        table: TableRef,
     },
     /// The same, for an agent.
     AgentDbml {
@@ -162,6 +168,12 @@ impl Job {
                 return None;
             }
             Job::Dbml { request, .. } => Message::DbDbmlReady {
+                project_id,
+                conn: o.conn,
+                request: *request,
+                result: Err(failure),
+            },
+            Job::TableProps { request, .. } => Message::DbTablePropsResult {
                 project_id,
                 conn: o.conn,
                 request: *request,
@@ -320,6 +332,17 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
             });
             keep
         }
+        Job::TableProps { request, table } => {
+            let result = table_props(o, conn, &table);
+            let keep = keeps(&result);
+            o.say(Message::DbTablePropsResult {
+                project_id: o.project,
+                conn: o.conn,
+                request,
+                result,
+            });
+            keep
+        }
         Job::AgentDbml {
             database,
             scope,
@@ -330,6 +353,27 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
             let _ = reply.send(result);
             keep
         }
+    }
+}
+
+/// The property read of `table`. Only a PostgreSQL connection with the advanced mode on has it:
+/// the switch is read from the stored record each time, so it cannot be bypassed from a window.
+fn table_props(
+    o: &Origin,
+    conn: &mut Box<dyn Connection>,
+    table: &TableRef,
+) -> Result<Box<TableProps>, DbFailure> {
+    let unsupported = |why: &str| DbFailure::new(DbFailureKind::Unsupported, why);
+    let root = Some(o.project_path.as_path()).filter(|p| !p.as_os_str().is_empty());
+    let on = store::load(&o.files, root)
+        .is_ok_and(|list| list.iter().any(|c| c.id == o.conn && c.advanced));
+    if !on {
+        return Err(unsupported("The advanced mode is not on for this connection."));
+    }
+    match conn.table_props(table) {
+        Ok(Some(props)) => Ok(Box::new(props)),
+        Ok(None) => Err(unsupported("This engine has no advanced mode.")),
+        Err(e) => Err(failure(&e)),
     }
 }
 

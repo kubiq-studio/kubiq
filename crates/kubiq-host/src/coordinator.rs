@@ -5239,6 +5239,7 @@ impl Coordinator {
             | Message::DbPassword { .. }
             | Message::DbTree { .. }
             | Message::DbExportDbml { .. }
+            | Message::DbTableProps { .. }
             | Message::DbTablePage { .. }
             | Message::DbQuery { .. }
             | Message::DbApplyEdits { .. }

@@ -1,0 +1,176 @@
+//! PostgreSQL advanced mode — the engine-specific model and the pure builders.
+//!
+//! This half has no driver dependency: the catalog reads that fill these types live on the
+//! `Postgres` driver (`driver/postgres/props.rs`). The builders here are pure and are tested
+//! without a server, like [`crate::edit::render_batch`].
+
+pub mod acl;
+pub mod ddl;
+
+use serde::{Deserialize, Serialize};
+
+/// Everything the table editor's property tabs show for one table, read in one round.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TableProps {
+    pub general: TableGeneral,
+    pub columns: Vec<PgColumn>,
+    pub constraints: Vec<PgConstraint>,
+    pub indexes: Vec<PgIndex>,
+    pub privileges: Vec<PgPrivilege>,
+    pub statistics: Vec<PgStat>,
+    /// The reverse-engineered DDL ([`ddl::render_table`]).
+    pub ddl: String,
+}
+
+/// The General tab.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TableGeneral {
+    pub schema: String,
+    pub name: String,
+    pub owner: String,
+    /// `None` is the database default (`pg_default`).
+    pub tablespace: Option<String>,
+    pub comment: Option<String>,
+    /// `r` table, `p` partitioned table, `v` view, `m` materialized view, `f` foreign table.
+    pub relkind: char,
+    /// `p` permanent, `u` unlogged, `t` temporary.
+    pub persistence: char,
+    pub row_security: bool,
+    pub force_row_security: bool,
+    /// `reloptions`, as `key=value`.
+    pub options: Vec<String>,
+    /// The parents of an inheritance child or a partition, qualified.
+    pub inherits: Vec<String>,
+    /// `pg_get_partkeydef` of a partitioned table.
+    pub partition_key: Option<String>,
+    /// `pg_get_expr(relpartbound)` of a partition.
+    pub partition_bound: Option<String>,
+    /// Every role name, for the Owner choice.
+    pub roles: Vec<String>,
+    /// Every tablespace name, for the Tablespace choice.
+    pub tablespaces: Vec<String>,
+}
+
+/// One column, in `attnum` order.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PgColumn {
+    pub name: String,
+    /// `format_type(atttypid, atttypmod)`.
+    pub data_type: String,
+    pub not_null: bool,
+    /// `pg_get_expr(adbin)`; for a generated column, the generation expression.
+    pub default: Option<String>,
+    /// `a` always, `d` by default, `None` not an identity column.
+    pub identity: Option<char>,
+    pub generated: bool,
+    /// A collation that differs from the type's own, as quoted SQL (`pg_catalog."C"`).
+    pub collation: Option<String>,
+    pub comment: Option<String>,
+    pub primary_key: bool,
+}
+
+/// One constraint (`pg_constraint`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PgConstraint {
+    pub name: String,
+    /// `p` primary key, `u` unique, `f` foreign key, `c` check, `x` exclusion, `n` not null.
+    pub kind: char,
+    /// `pg_get_constraintdef`.
+    pub definition: String,
+    pub validated: bool,
+    pub comment: Option<String>,
+}
+
+/// One index (`pg_index`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PgIndex {
+    pub name: String,
+    /// `pg_get_indexdef`.
+    pub definition: String,
+    /// The access method (`btree`, `gin`, …).
+    pub method: String,
+    pub unique: bool,
+    pub primary: bool,
+    pub valid: bool,
+    /// The index's relation size in bytes.
+    pub size_bytes: i64,
+    /// `pg_stat_user_indexes.idx_scan`.
+    pub scans: Option<i64>,
+    /// Whether a constraint owns it (a primary key or unique constraint). Its DDL is the constraint's.
+    pub constraint: bool,
+}
+
+/// One grantee's privileges on the table, from `aclexplode(relacl)`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PgPrivilege {
+    /// The role, or `PUBLIC`.
+    pub grantee: String,
+    pub grantor: String,
+    /// The granted privilege keywords (`SELECT`, `INSERT`, …), in [`acl::TABLE_PRIVILEGES`] order.
+    pub privileges: Vec<String>,
+    /// The subset of `privileges` granted `WITH GRANT OPTION`.
+    pub grantable: Vec<String>,
+}
+
+/// One label/value row of the Statistics tab (`pg_stat_user_tables`, sizes).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PgStat {
+    pub label: String,
+    pub value: String,
+}
+
+/// Quote an identifier the way `quote_ident` does: bare when it is a lower-case word that is not
+/// reserved, double-quoted otherwise.
+pub fn quote_ident(name: &str) -> String {
+    let bare = !name.is_empty()
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '$')
+        && !RESERVED.contains(&name);
+    if bare {
+        name.to_string()
+    } else {
+        format!("\"{}\"", name.replace('"', "\"\""))
+    }
+}
+
+/// Quote a string literal.
+pub fn quote_literal(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+/// `schema.name`, each part quoted.
+pub fn qualified(schema: &str, name: &str) -> String {
+    format!("{}.{}", quote_ident(schema), quote_ident(name))
+}
+
+/// The reserved key words that force quoting (PostgreSQL's `RESERVED_KEYWORD` list).
+const RESERVED: &[&str] = &[
+    "all", "analyse", "analyze", "and", "any", "array", "as", "asc", "asymmetric", "both",
+    "case", "cast", "check", "collate", "column", "constraint", "create", "current_catalog",
+    "current_date", "current_role", "current_time", "current_timestamp", "current_user",
+    "default", "deferrable", "desc", "distinct", "do", "else", "end", "except", "false", "fetch",
+    "for", "foreign", "from", "grant", "group", "having", "in", "initially", "intersect", "into",
+    "lateral", "leading", "limit", "localtime", "localtimestamp", "not", "null", "offset", "on",
+    "only", "or", "order", "placing", "primary", "references", "returning", "select",
+    "session_user", "some", "symmetric", "system_user", "table", "then", "to", "trailing", "true",
+    "union", "unique", "user", "using", "variadic", "when", "where", "window", "with",
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quotes_only_what_needs_it() {
+        assert_eq!(quote_ident("orders"), "orders");
+        assert_eq!(quote_ident("Orders"), "\"Orders\"");
+        assert_eq!(quote_ident("user"), "\"user\"");
+        assert_eq!(quote_ident("a\"b"), "\"a\"\"b\"");
+        assert_eq!(quote_literal("it's"), "'it''s'");
+    }
+}

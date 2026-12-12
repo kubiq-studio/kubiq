@@ -139,6 +139,7 @@ impl AppState {
 
     /// Create (`id` absent) or edit a connection. The password rides `password`; `config.password`
     /// is cleared here so nothing else can put one on the wire by accident. Answered with the list.
+    #[allow(clippy::too_many_arguments)]
     pub fn save_db_connection(
         &mut self,
         project: ProjectId,
@@ -148,6 +149,7 @@ impl AppState {
         remember: bool,
         agent: kubiq_proto::db::DbAgentSettings,
         ssh: Option<kubiq_proto::ids::SshProfileId>,
+        advanced: bool,
     ) {
         config.password = None;
         self.bus.send(Message::SaveDbConnection {
@@ -158,6 +160,7 @@ impl AppState {
             remember,
             agent: Some(agent),
             ssh,
+            advanced,
         });
     }
 
@@ -244,6 +247,24 @@ impl AppState {
             read_only: request.read_only,
         });
         query
+    }
+
+    /// A table's properties for the advanced mode's property views. Answers the request's id: the
+    /// tab keeps it, and a reply naming any other is stale. Answered with `DbTablePropsResult`.
+    pub fn ask_db_table_props(
+        &mut self,
+        project: ProjectId,
+        conn: DbConnId,
+        table: TableRef,
+    ) -> DbQueryId {
+        let request = DbQueryId::generate();
+        self.bus.send(Message::DbTableProps {
+            project_id: project,
+            conn,
+            request,
+            table,
+        });
+        request
     }
 
     /// Run SQL. Answers the run's id, which `cancel_db_query` stops it by. Answered with one
@@ -528,6 +549,13 @@ impl AppState {
                 result,
                 elapsed_ms,
             } => self.on_db_table_page(project_id, session, query, result, elapsed_ms, cx),
+
+            Message::DbTablePropsResult {
+                project_id,
+                request,
+                result,
+                ..
+            } => self.on_db_table_props(project_id, request, result, cx),
 
             Message::DbEditsApplied {
                 project_id,

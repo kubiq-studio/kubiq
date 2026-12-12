@@ -1410,12 +1410,13 @@ tab, so a reply for a closed tab is discarded by id; `DbQueryId` — minted by t
 | Message | Direction | Payload | Responds with |
 |---|---|---|---|
 | `DbConnections` | UI → host | `project_id` | `DbConnectionsListed` |
-| `SaveDbConnection` | UI → host | `project_id`, `id?`, `config` (password `None`), `password` (`SecretEdit`), `remember`, `agent?` (`DbAgentSettings`; `None` keeps what is saved), `ssh?` (`SshProfileId` to tunnel through; `None` is direct, always the whole choice) | `DbConnectionsListed` |
+| `SaveDbConnection` | UI → host | `project_id`, `id?`, `config` (password `None`), `password` (`SecretEdit`), `remember`, `agent?` (`DbAgentSettings`; `None` keeps what is saved), `ssh?` (`SshProfileId` to tunnel through; `None` is direct, always the whole choice), `advanced` (the PostgreSQL advanced mode; the host stores it only for a writable PostgreSQL connection) | `DbConnectionsListed` |
 | `DeleteDbConnection` | UI → host | `project_id`, `id` | `DbConnectionsListed`; its sessions close and its sealed password goes |
 | `TestDbConnection` | UI → host | `project_id`, `probe`, `id?`, `config`, `password` (`Keep` = the saved one), `ssh?` (the profile the Test tunnels through) | `DbTested` |
 | `DbPassword` | UI → host | `project_id`, `conn`, `password` (`Secret`), `remember` | `DbConnectionState` |
 | `DbTree` | UI → host | `project_id`, `conn`, `node` (`DbNode`) | `DbTreeListing` |
 | `DbExportDbml` | UI → host | `project_id`, `conn`, `request` (`DbExportId`), `database?` (`None` = the session's current one), `scope` (`StructureScope`) — runs on the window's tree session, catalog reads only | `DbDbmlReady` |
+| `DbTableProps` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `table` (`TableRef`) — runs on the window's tree session, catalog reads only; PostgreSQL with the advanced mode on | `DbTablePropsResult` |
 | `DbTablePage` | UI → host | `project_id`, `conn`, `session`, `query`, `table` (`TableRef`), `filter`, `order_by`, `limit`, `offset`, `count`, `read_only` | `DbTablePageResult` |
 | `DbQuery` | UI → host | `project_id`, `conn`, `session`, `query`, `database?`, `statements[]`, `run` (`DbRun`), `opts` (`DbRunOptions`) | one `DbQueryResult` per statement |
 | `DbApplyEdits` | UI → host | `project_id`, `conn`, `session`, `query`, `table`, `edits[]` (`RowEdit`) | `DbEditsApplied` |
@@ -1428,6 +1429,7 @@ tab, so a reply for a closed tab is discarded by id; `DbQueryId` — minted by t
 | `DbConnectionState` | host → UI | `project_id`, `conn`, `state` (`DbConnState`) | — |
 | `DbTreeListing` | host → UI | `project_id`, `conn`, `node`, `result` (`Result<DbListing, DbFailure>`) | — |
 | `DbDbmlReady` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<String /* DBML */, DbFailure>`) | — |
+| `DbTablePropsResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<Box<TableProps>, DbFailure>`) — `Unsupported` off PostgreSQL or with the mode off, `Unavailable` from a drone | — |
 | `DbTablePageResult` | host → UI | `project_id`, `session`, `query`, `result` (`Result<DbPage, DbFailure>`), `elapsed_ms` | — |
 | `DbQueryResult` | host → UI | `project_id`, `session`, `query`, `index`, `last`, `result` (`Result<DbOutcome, DbFailure>`), `elapsed_ms` | — |
 | `DbEditsApplied` | host → UI | `project_id`, `session`, `query`, `result` (`Result<u64, DbEditFailure>`) | — |
