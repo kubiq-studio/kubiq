@@ -80,6 +80,11 @@ pub enum Write {
     Signal {
         pid: i32,
         terminate: bool,
+        /// The target's start, read when the write was filed: the signal runs only while the pid
+        /// still names that session.
+        backend_start: Option<String>,
+        /// The target as the dialog names it: user, application, database, state and query.
+        about: String,
         timeout: Duration,
     },
 }
@@ -145,9 +150,10 @@ impl PendingWrite {
             Write::Signal {
                 pid,
                 terminate: true,
+                about,
                 ..
-            } => format!("end the session of pid {pid}"),
-            Write::Signal { pid, .. } => format!("cancel the query of pid {pid}"),
+            } => format!("end the session of pid {pid} ({about})"),
+            Write::Signal { pid, about, .. } => format!("cancel the query of pid {pid} ({about})"),
         }
     }
 
@@ -463,6 +469,10 @@ mod tests {
         write.write = Write::Signal {
             pid: 4133,
             terminate: true,
+            backend_start: Some("1700000000.25".into()),
+            about: "user app, application api, database shop, idle in transaction, query: \
+                    SELECT 1"
+                .into(),
             timeout: Duration::from_secs(1),
         };
         let ask_id = writes.file(&armed, write).unwrap();
@@ -470,6 +480,11 @@ mod tests {
         let raised = armed.fire(agent);
         let question = &raised[0].questions[0];
         assert!(question.question.contains("pid 4133"), "{}", question.question);
+        assert!(
+            question.question.contains("application api") && question.question.contains("SELECT 1"),
+            "{}",
+            question.question
+        );
         assert_eq!(
             question.options[0].preview.as_deref(),
             Some("SELECT pg_catalog.pg_terminate_backend(4133);")

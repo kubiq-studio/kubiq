@@ -1426,6 +1426,7 @@ fn refusal(message: &Message) -> Option<Message> {
             request,
             pid,
             terminate,
+            ..
         } => DbBackendSignaled {
             project_id: *project_id,
             conn: *conn,

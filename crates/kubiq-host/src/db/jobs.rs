@@ -6,6 +6,8 @@
 //! engine refuse a write itself. (3) A timeout, a row cap and a statement log. A session is
 //! read-only when its connection is or when the message says so.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use kubiq_db::conn::DbKind;
@@ -124,16 +126,21 @@ pub enum Job {
         request: DbQueryId,
         pid: i32,
         terminate: bool,
+        /// The target's start as the panel read it: a pid used again is refused.
+        backend_start: Option<String>,
     },
     /// One round of the Activity panel, for an agent.
     AgentActivity {
         database: Option<String>,
         reply: flume::Sender<Result<Box<PgActivity>, DbFailure>>,
     },
-    /// Cancel a backend's query or end its session, for an agent the user confirmed.
+    /// Cancel a backend's query or end its session, for an agent the user confirmed. Runs only
+    /// if it wins `claim` before the caller gives up.
     AgentSignal {
         pid: i32,
         terminate: bool,
+        backend_start: Option<String>,
+        claim: Claim,
         reply: flume::Sender<Result<bool, DbFailure>>,
     },
     /// A batch of advanced-mode changes, for an agent. `timeout` limits each statement.
@@ -174,6 +181,31 @@ pub enum Job {
         scope: StructureScope,
         reply: flume::Sender<Result<String, DbFailure>>,
     },
+}
+
+/// Who goes first on an agent's signal: the job starting it, or the caller giving up. Exactly one
+/// of [`Claim::start`] and [`Claim::abandon`] answers `true`.
+#[derive(Clone, Default)]
+pub struct Claim(Arc<AtomicU8>);
+
+const WAITING: u8 = 0;
+const STARTED: u8 = 1;
+const ABANDONED: u8 = 2;
+
+impl Claim {
+    /// The job may run: the caller still waits.
+    pub fn start(&self) -> bool {
+        self.0
+            .compare_exchange(WAITING, STARTED, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+
+    /// The caller gives up. `false`: the job has started already.
+    pub fn abandon(&self) -> bool {
+        self.0
+            .compare_exchange(WAITING, ABANDONED, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
 }
 
 impl Job {
@@ -288,6 +320,7 @@ impl Job {
                 request,
                 pid,
                 terminate,
+                ..
             } => Message::DbBackendSignaled {
                 project_id,
                 conn: o.conn,
@@ -569,8 +602,9 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
             request,
             pid,
             terminate,
+            backend_start,
         } => {
-            let result = signal(o, conn, pid, terminate);
+            let result = signal(o, conn, pid, terminate, backend_start.as_deref());
             let keep = keeps(&result);
             o.say(Message::DbBackendSignaled {
                 project_id: o.project,
@@ -591,9 +625,19 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
         Job::AgentSignal {
             pid,
             terminate,
+            backend_start,
+            claim,
             reply,
         } => {
-            let result = signal(o, conn, pid, terminate);
+            if !claim.start() {
+                // The agent was told it timed out; nothing runs late.
+                let _ = reply.send(Err(DbFailure::new(
+                    DbFailureKind::Cancelled,
+                    "the agent stopped waiting; nothing was signalled",
+                )));
+                return true;
+            }
+            let result = signal(o, conn, pid, terminate, backend_start.as_deref());
             let keep = keeps(&result);
             let _ = reply.send(result);
             keep
@@ -754,12 +798,14 @@ fn activity(
 }
 
 /// Cancel the query of `pid`, or end its session. Same gate as [`table_props`], plus the
-/// read-only refusal: a read-only connection signals nothing.
+/// read-only refusal: a read-only connection signals nothing. The driver signals only a client
+/// backend that is not this session, started at `backend_start` when given.
 fn signal(
     o: &Origin,
     conn: &mut Box<dyn Connection>,
     pid: i32,
     terminate: bool,
+    backend_start: Option<&str>,
 ) -> Result<bool, DbFailure> {
     require_advanced(o, &**conn)?;
     if conn.is_read_only() {
@@ -768,7 +814,7 @@ fn signal(
             "read-only: this connection is read-only",
         ));
     }
-    match conn.signal_backend(pid, terminate) {
+    match conn.signal_backend(pid, terminate, backend_start) {
         Ok(Some(sent)) => Ok(sent),
         Ok(None) => Err(DbFailure::new(
             DbFailureKind::Unsupported,
@@ -828,7 +874,7 @@ fn apply_changes(
     if steps.is_empty() {
         return Ok(0);
     }
-    run_statements(
+    let ran = run_statements(
         o,
         conn,
         query,
@@ -836,7 +882,13 @@ fn apply_changes(
         &steps,
         change::batch_is_transactional(changes),
         timeout,
-    )?;
+    );
+    // `pg_stat_activity` shows a session's last statement to its peers: a harmless one replaces
+    // the statement that carried the password.
+    if steps.iter().any(|s| s.secret) {
+        let _ = conn.query("SELECT 1", Some(1));
+    }
+    ran?;
     Ok(u32::try_from(steps.len()).unwrap_or(u32::MAX))
 }
 

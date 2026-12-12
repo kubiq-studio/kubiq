@@ -18,6 +18,7 @@ use crate::ui::db::activity::ActivityWidgets;
 use gpui::{App, Window};
 use gpui_component::input::{InputEvent, InputState};
 use kubiq_db::pg::activity::PgActivity;
+use kubiq_proto::db::DbConnState;
 
 /// How often the poll loop looks at its panel.
 const TICK: Duration = Duration::from_millis(500);
@@ -56,6 +57,11 @@ impl AppState {
         let Some((project, tab)) = self.db_activity_anywhere(key) else {
             return false;
         };
+        let held = (tab.request, tab.signal_request);
+        tab.expire(now);
+        if held != (tab.request, tab.signal_request) {
+            cx.notify();
+        }
         if !tab.due(now) {
             return true;
         }
@@ -108,6 +114,23 @@ impl AppState {
             open.db.tree.set_admin_count(conn, AdminPanel::Activity, count);
         }
         cx.notify();
+    }
+
+    /// A `DbConnectionState`: a connection that went down answers nothing still in flight, so
+    /// its Activity panel stops waiting.
+    pub(super) fn on_db_activity_conn_state(&mut self, project: ProjectId, conn: DbConnId) {
+        let Some(open) = self.projects.get_mut(&project) else {
+            return;
+        };
+        let why = match open.db.state_of(conn) {
+            DbConnState::Idle => None,
+            DbConnState::NeedsPassword => Some("The connection needs its password.".to_string()),
+            DbConnState::Failed(failure) => Some(crate::state::db::table::describe_failure(failure)),
+            DbConnState::Connecting | DbConnState::Connected { .. } => return,
+        };
+        if let Some(tab) = open.db.activity_tab_mut(&db_activity_key(conn)) {
+            tab.connection_lost(why);
+        }
     }
 
     /// A `DbBackendSignaled`: say how it went, and read the activity again.
@@ -253,7 +276,8 @@ impl AppState {
         }
     }
 
-    /// Select a session. A pid not in the list after the filters clears them, so it shows.
+    /// Select a session. A pid the filters hide clears them, so it shows. A pid the round does not
+    /// list (a prepared transaction, a session of another database) changes nothing.
     pub(crate) fn db_activity_select(
         &mut self,
         key: &str,
@@ -264,6 +288,14 @@ impl AppState {
         let Some(tab) = self.db_activity_mut(key, cx) else {
             return;
         };
+        if tab.session(pid).is_none() {
+            let text = match pid {
+                0 => "A prepared transaction holds this lock. It has no session.".to_string(),
+                _ => format!("pid {pid} is not a listed session."),
+            };
+            self.toast(Status::Warning, &text, cx);
+            return;
+        }
         tab.selected = Some(pid);
         tab.view = ActivityView::Sessions;
         let mut clear = None;
@@ -304,9 +336,19 @@ impl AppState {
         let Some(ask) = tab.confirm.take() else {
             return;
         };
-        if yes {
+        if yes && !tab.still_listed(&ask) {
+            // A round arrived while the question was open, and the session is gone.
+            self.toast(
+                Status::Warning,
+                &format!(
+                    "pid {} has ended or now names another session. Nothing was signalled.",
+                    ask.pid
+                ),
+                cx,
+            );
+        } else if yes {
             let request = DbQueryId::generate();
-            tab.signal_request = Some(request);
+            tab.signalled(request, Instant::now());
             let conn = tab.conn;
             self.bus.send(Message::DbSignalBackend {
                 project_id: project,
@@ -314,6 +356,7 @@ impl AppState {
                 request,
                 pid: ask.pid,
                 terminate: ask.terminate,
+                backend_start: ask.backend_start,
             });
         }
         cx.notify();

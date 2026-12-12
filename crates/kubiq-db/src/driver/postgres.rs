@@ -679,12 +679,20 @@ impl Connection for Postgres {
         .map(Some)
     }
 
-    fn signal_backend(&mut self, pid: i32, terminate: bool) -> Result<Option<bool>> {
-        let sql = crate::pg::activity::signal_sql(pid, terminate);
+    fn signal_backend(
+        &mut self,
+        pid: i32,
+        terminate: bool,
+        backend_start: Option<&str>,
+    ) -> Result<Option<bool>> {
+        use crate::pg::activity::{guarded_signal_sql, signal_outcome};
+        let sql = guarded_signal_sql(pid, terminate, backend_start);
         let started = Instant::now();
-        let result = self
-            .rows(None, &sql)
-            .map(|rows| rows.first().is_some_and(|r| flag(r, 0)));
+        let result = self.rows(None, &sql).and_then(|rows| {
+            let row: Option<Vec<Option<String>>> =
+                rows.first().map(|r| (0..r.len()).map(|i| text(r, i)).collect());
+            signal_outcome(pid, row.as_deref()).map_err(DbError::Query)
+        });
         log_statement(DbKind::Postgres, "signal", &sql, false, started, result).map(Some)
     }
 }

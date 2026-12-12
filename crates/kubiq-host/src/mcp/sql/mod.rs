@@ -836,7 +836,9 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
         Write::Signal {
             pid,
             terminate,
+            backend_start,
             timeout,
+            ..
         } => match reach.db.signal_backend(
             who.key,
             who.project,
@@ -844,6 +846,7 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
             conn.id,
             *pid,
             *terminate,
+            backend_start.clone(),
             *timeout,
         ) {
             Ok(true) => format!("Done: the server signalled pid {pid}."),
@@ -932,8 +935,32 @@ fn pid_of(args: &Args) -> Result<i32, String> {
     i32::try_from(pid).map_err(|_| "'pid' is out of range".to_string())
 }
 
+/// The target of a signal as the confirm dialog names it.
+fn signal_target(s: &kubiq_db::pg::activity::PgSession) -> String {
+    const SHOWN: usize = 200;
+    let or_unknown = |v: Option<&str>| match v {
+        Some(v) if !v.is_empty() => v.to_string(),
+        _ => "?".to_string(),
+    };
+    let line = s.query.split_whitespace().collect::<Vec<_>>().join(" ");
+    let query = if line.chars().count() > SHOWN || s.query_truncated {
+        format!("{}\u{2026}", line.chars().take(SHOWN).collect::<String>())
+    } else {
+        line
+    };
+    format!(
+        "user {}, application {}, database {}, {}, query: {}",
+        or_unknown(s.user.as_deref()),
+        or_unknown(Some(&s.application)),
+        or_unknown(s.database.as_deref()),
+        or_unknown(s.state.as_deref()),
+        if query.is_empty() { "?".to_string() } else { query }
+    )
+}
+
 /// `cancel_backend` (`terminate` false) and `terminate_backend`: filed for the user's confirm,
-/// like every write.
+/// like every write. The target is read now: the dialog names it, and the signal runs only while
+/// the pid still names the same session.
 fn signal_backend(
     who: &Who,
     args: &Args,
@@ -944,6 +971,23 @@ fn signal_backend(
     let timeout = timeout_of(args)?;
     let caller = who.caller()?;
     let conn = advanced(true, who, args, reach)?;
+    let activity = reach
+        .db
+        .activity(who.key, who.project, &who.path, conn.id, None, timeout)
+        .map_err(|failure| failure_text(&failure))?;
+    let target = activity
+        .sessions
+        .iter()
+        .find(|s| s.pid == pid)
+        .ok_or_else(|| {
+            format!("pid {pid} is not a client session of this server now; read list_activity")
+        })?;
+    if target.own {
+        return Err(format!(
+            "pid {pid} is the session Kubiq reads the activity on; it cannot be signalled"
+        ));
+    }
+    let (backend_start, about) = (target.backend_start.clone(), signal_target(target));
     file(
         reach,
         PendingWrite {
@@ -959,6 +1003,8 @@ fn signal_backend(
             write: Write::Signal {
                 pid,
                 terminate,
+                backend_start,
+                about,
                 timeout,
             },
             decision: None,
@@ -1444,6 +1490,24 @@ mod tests {
         ] {
             assert!(!write_only(tool), "{tool}");
         }
+    }
+
+    #[test]
+    fn a_signal_target_names_the_session() {
+        let s = kubiq_db::pg::activity::PgSession {
+            pid: 4133,
+            user: Some("app".into()),
+            application: String::new(),
+            database: Some("shop".into()),
+            state: Some("idle in transaction".into()),
+            query: format!("SELECT\n  {}", "x".repeat(300)),
+            ..Default::default()
+        };
+        let text = signal_target(&s);
+        assert!(text.starts_with(
+            "user app, application ?, database shop, idle in transaction, query: SELECT xxx"
+        ));
+        assert!(text.ends_with('\u{2026}') && text.chars().count() < 300, "{text}");
     }
 
     #[test]

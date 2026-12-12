@@ -549,6 +549,7 @@ mod tests {
                 request: query,
                 pid: 4121,
                 terminate: true,
+                backend_start: Some("1700000000.25".into()),
             },
             Message::DbBackendSignaled {
                 project_id,
@@ -572,6 +573,7 @@ mod tests {
                     PgChange::RevokeAdminOption {
                         role: "g".into(),
                         member: "m".into(),
+                        grantors: vec!["admin".into()],
                     },
                     PgChange::SetRoleParameter {
                         role: "m".into(),

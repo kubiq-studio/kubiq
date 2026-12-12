@@ -1,27 +1,55 @@
 //! Reverse-engineered DDL, rendered from [`super::TableProps`].
 //!
-//! The layout follows pgAdmin's SQL tab: header comment, `CREATE TABLE`, owner, row security,
+//! The layout follows pgAdmin's SQL tab: header comment, the `CREATE` of the relkind, owner, row security,
 //! comments, the indexes no constraint owns, then the grants.
 
 use super::acl::TABLE_PRIVILEGES;
 use super::{PgColumn, PgPrivilege, TableProps, qualified, quote_ident, quote_literal};
 
-/// The `CREATE TABLE` script of a table, with its comments, indexes and grants.
+/// The `CREATE` script of a relation, with its comments, indexes and grants. It follows the
+/// relkind: a table, a view (`CREATE OR REPLACE VIEW … AS`), a materialized view (`CREATE
+/// MATERIALIZED VIEW … AS … WITH NO DATA`) or a foreign table (`CREATE FOREIGN TABLE … SERVER`).
 pub fn render_table(props: &TableProps) -> String {
     let g = &props.general;
     let full = qualified(&g.schema, &g.name);
-    let mut out = format!("-- Table: {}.{}\n\n-- DROP TABLE IF EXISTS {full};\n\n", g.schema, g.name);
+    let (kind, title) = match g.relkind {
+        'v' => ("VIEW", "View"),
+        'm' => ("MATERIALIZED VIEW", "Materialized View"),
+        'f' => ("FOREIGN TABLE", "Foreign Table"),
+        _ => ("TABLE", "Table"),
+    };
+    let mut out = format!(
+        "-- {title}: {}.{}\n\n-- DROP {kind} IF EXISTS {full};\n\n",
+        g.schema, g.name
+    );
 
-    // CREATE TABLE
+    // CREATE
     let unlogged = if g.persistence == 'u' { "UNLOGGED " } else { "" };
+    let definition = g.view_definition.as_deref().unwrap_or("").trim().trim_end_matches(';');
     let mut clauses: Vec<String> = Vec::new();
-    if let (Some(bound), Some(parent)) = (&g.partition_bound, g.inherits.first()) {
+    if g.relkind == 'v' {
+        out.push_str(&format!("CREATE OR REPLACE VIEW {full}"));
+        if !g.options.is_empty() {
+            clauses.push(format!("WITH ({})", g.options.join(", ")));
+        }
+        clauses.push(format!("AS\n{definition}"));
+    } else if g.relkind == 'm' {
+        out.push_str(&format!("CREATE MATERIALIZED VIEW IF NOT EXISTS {full}"));
+        if !g.options.is_empty() {
+            clauses.push(format!("WITH ({})", g.options.join(", ")));
+        }
+        if let Some(ts) = &g.tablespace {
+            clauses.push(format!("TABLESPACE {}", quote_ident(ts)));
+        }
+        clauses.push(format!("AS\n{definition}"));
+        clauses.push("WITH NO DATA".to_string());
+    } else if let (Some(bound), Some(parent)) = (&g.partition_bound, g.inherits.first()) {
         out.push_str(&format!(
-            "CREATE {unlogged}TABLE IF NOT EXISTS {full}\n    PARTITION OF {parent}"
+            "CREATE {unlogged}{kind} IF NOT EXISTS {full}\n    PARTITION OF {parent}"
         ));
         clauses.push(format!("    {bound}"));
     } else {
-        out.push_str(&format!("CREATE {unlogged}TABLE IF NOT EXISTS {full}\n(\n"));
+        out.push_str(&format!("CREATE {unlogged}{kind} IF NOT EXISTS {full}\n(\n"));
         let mut items: Vec<String> = props.columns.iter().map(column_line).collect();
         items.extend(
             props
@@ -36,14 +64,25 @@ pub fn render_table(props: &TableProps) -> String {
             clauses.push(format!("INHERITS ({})", g.inherits.join(", ")));
         }
     }
-    if let Some(key) = &g.partition_key {
-        clauses.push(format!("PARTITION BY {key}"));
-    }
-    if !g.options.is_empty() {
-        clauses.push(format!("WITH ({})", g.options.join(", ")));
-    }
-    if let Some(ts) = &g.tablespace {
-        clauses.push(format!("TABLESPACE {}", quote_ident(ts)));
+    if !matches!(g.relkind, 'v' | 'm') {
+        if let Some(key) = &g.partition_key {
+            clauses.push(format!("PARTITION BY {key}"));
+        }
+        if g.relkind == 'f' {
+            clauses.push(format!(
+                "SERVER {}",
+                quote_ident(g.foreign_server.as_deref().unwrap_or(""))
+            ));
+            if !g.foreign_options.is_empty() {
+                clauses.push(options_clause(&g.foreign_options));
+            }
+        }
+        if !g.options.is_empty() {
+            clauses.push(format!("WITH ({})", g.options.join(", ")));
+        }
+        if let Some(ts) = &g.tablespace {
+            clauses.push(format!("TABLESPACE {}", quote_ident(ts)));
+        }
     }
     for c in &clauses {
         out.push('\n');
@@ -53,7 +92,7 @@ pub fn render_table(props: &TableProps) -> String {
 
     // Owner and row security
     out.push_str(&format!(
-        "\nALTER TABLE IF EXISTS {full}\n    OWNER TO {};\n",
+        "\nALTER {kind} IF EXISTS {full}\n    OWNER TO {};\n",
         quote_ident(&g.owner)
     ));
     if g.row_security {
@@ -70,7 +109,7 @@ pub fn render_table(props: &TableProps) -> String {
     // Comments
     let mut comments = String::new();
     if let Some(c) = &g.comment {
-        comments.push_str(&format!("COMMENT ON TABLE {full} IS {};\n", quote_literal(c)));
+        comments.push_str(&format!("COMMENT ON {kind} {full} IS {};\n", quote_literal(c)));
     }
     for col in &props.columns {
         if let Some(c) = &col.comment {
@@ -119,6 +158,10 @@ pub fn render_table(props: &TableProps) -> String {
 /// One column definition, indented for the `CREATE TABLE` body.
 fn column_line(c: &PgColumn) -> String {
     let mut line = format!("    {} {}", quote_ident(&c.name), c.data_type);
+    if !c.fdw_options.is_empty() {
+        line.push(' ');
+        line.push_str(&options_clause(&c.fdw_options));
+    }
     if let Some(coll) = &c.collation {
         line.push_str(&format!(" COLLATE {coll}"));
     }
@@ -136,6 +179,18 @@ fn column_line(c: &PgColumn) -> String {
         line.push_str(" NOT NULL");
     }
     line
+}
+
+/// `OPTIONS (key 'value', …)` of a foreign table or its column, from `key=value` items.
+fn options_clause(options: &[String]) -> String {
+    let items: Vec<String> = options
+        .iter()
+        .map(|o| {
+            let (k, v) = o.split_once('=').unwrap_or((o, ""));
+            format!("{} {}", quote_ident(k), quote_literal(v))
+        })
+        .collect();
+    format!("OPTIONS ({})", items.join(", "))
 }
 
 /// The `GRANT` statements of one grantee: one plain, one `WITH GRANT OPTION`. The owner's own
@@ -326,6 +381,55 @@ GRANT SELECT ON TABLE public.orders TO PUBLIC;
         v.generated = true;
         v.generated_virtual = true;
         assert_eq!(column_line(&v), "    v integer GENERATED ALWAYS AS ((a + 1)) VIRTUAL");
+    }
+
+    fn relation(relkind: char) -> TableProps {
+        let mut p = TableProps::default();
+        p.general.schema = "s".into();
+        p.general.name = "v".into();
+        p.general.owner = "o".into();
+        p.general.relkind = relkind;
+        p.general.comment = Some("c".into());
+        p.general.view_definition = Some(" SELECT 1 AS one;".into());
+        p.columns = vec![col("one", "integer")];
+        p
+    }
+
+    #[test]
+    fn a_view_renders_its_definition() {
+        let ddl = render_table(&relation('v'));
+        assert!(ddl.starts_with("-- View: s.v\n\n-- DROP VIEW IF EXISTS s.v;\n\n"));
+        assert!(ddl.contains("CREATE OR REPLACE VIEW s.v\nAS\nSELECT 1 AS one;\n"));
+        assert!(ddl.contains("ALTER VIEW IF EXISTS s.v\n    OWNER TO o;"));
+        assert!(ddl.contains("COMMENT ON VIEW s.v IS 'c';"));
+        assert!(!ddl.contains("CREATE TABLE"));
+    }
+
+    #[test]
+    fn a_materialized_view_renders_with_no_data() {
+        let mut p = relation('m');
+        p.general.tablespace = Some("fast".into());
+        let ddl = render_table(&p);
+        assert!(ddl.contains(
+            "CREATE MATERIALIZED VIEW IF NOT EXISTS s.v\nTABLESPACE fast\nAS\nSELECT 1 AS one\nWITH NO DATA;\n"
+        ));
+        assert!(ddl.contains("ALTER MATERIALIZED VIEW IF EXISTS s.v\n    OWNER TO o;"));
+        assert!(ddl.contains("COMMENT ON MATERIALIZED VIEW s.v IS 'c';"));
+    }
+
+    #[test]
+    fn a_foreign_table_names_its_server_and_options() {
+        let mut p = relation('f');
+        p.general.view_definition = None;
+        p.general.foreign_server = Some("remote".into());
+        p.general.foreign_options = vec!["schema_name=public".into(), "table_name=it's".into()];
+        p.columns[0].fdw_options = vec!["column_name=One".into()];
+        let ddl = render_table(&p);
+        assert!(ddl.contains(
+            "CREATE FOREIGN TABLE IF NOT EXISTS s.v\n(\n    one integer OPTIONS (column_name 'One')\n)\nSERVER remote\nOPTIONS (schema_name 'public', table_name 'it''s');\n"
+        ));
+        assert!(ddl.contains("ALTER FOREIGN TABLE IF EXISTS s.v\n    OWNER TO o;"));
+        assert!(ddl.contains("COMMENT ON FOREIGN TABLE s.v IS 'c';"));
     }
 
     #[test]

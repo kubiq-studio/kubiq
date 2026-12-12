@@ -124,8 +124,12 @@ impl AppState {
         if !tab.accept_roles(request, result) {
             return;
         }
+        let note = tab.revoke_note.take();
         if let Some(count) = count {
             open.db.tree.set_admin_count(conn, AdminPanel::Roles, count);
+        }
+        if let Some(note) = note {
+            self.toast(Status::Warning, &note, cx);
         }
         cx.notify();
     }

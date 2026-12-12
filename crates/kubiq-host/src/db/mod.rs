@@ -300,6 +300,7 @@ impl Db {
                 request,
                 pid,
                 terminate,
+                backend_start,
             } => self.inner.submit(
                 &ctx,
                 Key::Meta(ctx.client, conn),
@@ -310,6 +311,7 @@ impl Db {
                     request,
                     pid,
                     terminate,
+                    backend_start,
                 },
             ),
             Message::DbAdminApply {

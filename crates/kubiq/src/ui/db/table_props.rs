@@ -11,7 +11,8 @@
 //! Privileges view is a grid of boxes. Every edit is a pending change of the tab's batch, drawn
 //! bold on the edited tint like a pending cell of the data grid; [`super::table_edit`] draws the
 //! batch. Every gesture is a method of [`AppState`] in `app/db/table.rs` and
-//! `app/db/table_props.rs`.
+//! `app/db/table_props.rs`. On a view, a materialized view or a foreign table, only the
+//! Privileges view edits: the other views are read-only.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -128,10 +129,15 @@ pub(super) fn render(
                 .into_any_element();
         }
     };
+    // The batch's statements are `ALTER TABLE` and `COMMENT ON TABLE`: on a view, a materialized
+    // view or a foreign table only the grants edit.
+    let table = matches!(props.general.relkind, 'r' | 'p');
     let edit = Edit {
         tab,
         key,
-        can_edit: can_edit && !tab.batch_applying(),
+        can_edit: can_edit
+            && !tab.batch_applying()
+            && (table || view == TableView::Privileges),
     };
     match view {
         TableView::Data | TableView::General => scroller(key, general(props, &edit, widgets, cx)),

@@ -118,12 +118,73 @@ impl DbSettingsTab {
     }
 }
 
-/// A setting's value as the list writes it: the value and its unit (`4096 kB`).
+/// A setting's value as the list writes it: the value and its unit, and the size or time it
+/// makes when a larger unit reads better (`16384 × 8kB = 128 MB`, `4096 kB = 4 MB`,
+/// `60000 ms = 1 min`). A value that is not a positive number (`-1` is often "off") is not scaled.
 pub fn value_text(setting: &PgSetting) -> String {
-    match &setting.unit {
-        Some(unit) if !unit.is_empty() => format!("{} {unit}", setting.setting),
-        _ => setting.setting.clone(),
+    let Some(unit) = setting.unit.as_deref().filter(|u| !u.is_empty()) else {
+        return setting.setting.clone();
+    };
+    let plain = format!("{} {unit}", setting.setting);
+    let Some(human) = setting
+        .setting
+        .parse::<f64>()
+        .ok()
+        .filter(|v| *v > 0.0)
+        .and_then(|v| scaled(v, unit))
+    else {
+        return plain;
+    };
+    let digits = unit.find(|c: char| !c.is_ascii_digit()).unwrap_or(0);
+    if digits > 0 {
+        format!("{} × {unit} = {human}", setting.setting)
+    } else if human == plain {
+        plain
+    } else {
+        format!("{plain} = {human}")
     }
+}
+
+/// `value` in `unit` (`8kB`, `kB`, `MB`, `B`, `us`, `ms`, `s`, `min`, `h`, `d`), written in the
+/// largest unit it reaches. `None`: a unit the panel does not know.
+fn scaled(value: f64, unit: &str) -> Option<String> {
+    const SIZES: [(&str, f64); 5] = [
+        ("B", 1.0),
+        ("kB", 1024.0),
+        ("MB", 1048576.0),
+        ("GB", 1073741824.0),
+        ("TB", 1099511627776.0),
+    ];
+    const TIMES: [(&str, f64); 6] = [
+        ("us", 0.001),
+        ("ms", 1.0),
+        ("s", 1000.0),
+        ("min", 60000.0),
+        ("h", 3600000.0),
+        ("d", 86400000.0),
+    ];
+    let at = unit.find(|c: char| !c.is_ascii_digit()).unwrap_or(0);
+    let times: f64 = if at == 0 { 1.0 } else { unit[..at].parse().ok()? };
+    let base = &unit[at..];
+    let scale = SIZES
+        .iter()
+        .find(|(u, _)| *u == base)
+        .map(|_| &SIZES[..])
+        .or_else(|| TIMES.iter().find(|(u, _)| *u == base).map(|_| &TIMES[..]))?;
+    let factor = scale.iter().find(|(u, _)| *u == base)?.1;
+    let total = value * times * factor;
+    let (name, size) = scale
+        .iter()
+        .rev()
+        .find(|(_, size)| total >= *size)
+        .unwrap_or(&scale[0]);
+    let n = total / size;
+    let text = if (n - n.round()).abs() < 0.05 {
+        format!("{}", n.round())
+    } else {
+        format!("{n:.1}")
+    };
+    Some(format!("{text} {name}"))
 }
 
 #[cfg(test)]
@@ -204,5 +265,29 @@ mod tests {
         let mut s = setting("work_mem", "x");
         s.unit = Some("kB".into());
         assert_eq!(value_text(&s), "1 kB");
+    }
+
+    #[test]
+    fn a_value_is_scaled_to_a_human_size_or_time() {
+        let text = |value: &str, unit: Option<&str>| {
+            let mut s = setting("x", "c");
+            s.setting = value.into();
+            s.unit = unit.map(String::from);
+            value_text(&s)
+        };
+        assert_eq!(text("16384", Some("8kB")), "16384 × 8kB = 128 MB");
+        assert_eq!(text("4096", Some("kB")), "4096 kB = 4 MB");
+        assert_eq!(text("1536", Some("kB")), "1536 kB = 1.5 MB");
+        assert_eq!(text("64", Some("MB")), "64 MB");
+        assert_eq!(text("512", Some("B")), "512 B");
+        assert_eq!(text("60000", Some("ms")), "60000 ms = 1 min");
+        assert_eq!(text("200", Some("ms")), "200 ms");
+        assert_eq!(text("3600", Some("s")), "3600 s = 1 h");
+        assert_eq!(text("1", Some("min")), "1 min");
+        // not a positive number, an unknown unit, or no unit: as read
+        assert_eq!(text("-1", Some("kB")), "-1 kB");
+        assert_eq!(text("0", Some("ms")), "0 ms");
+        assert_eq!(text("5", Some("parsecs")), "5 parsecs");
+        assert_eq!(text("on", None), "on");
     }
 }

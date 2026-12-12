@@ -531,8 +531,8 @@ impl AppState {
             Some("Cannot save: the advanced mode is off for this connection.".to_string())
         } else if name.is_empty() || location.is_empty() {
             Some("A tablespace needs a name and a location.".to_string())
-        } else if tab.names().contains(&name) {
-            Some(format!("A tablespace named {name} exists."))
+        } else if let Some(error) = tab.new_name_error(&name) {
+            Some(error)
         } else if let Some(bad) = options.iter().find(|o| !o.contains('=')) {
             Some(format!("Option {bad}: not key=value."))
         } else {

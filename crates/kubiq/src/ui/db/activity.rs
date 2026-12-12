@@ -322,7 +322,10 @@ fn tiles(tab: &DbActivityTab) -> AnyElement {
 fn views(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyElement {
     let labels = [
         format!("Sessions ({})", tab.visible_sessions().len()),
-        format!("Locks ({})", tab.locks().len()),
+        format!(
+            "Locks ({})",
+            tab.locks().len() + tab.activity.as_ref().map_or(0, |a| a.locks_more)
+        ),
         format!("Prepared ({})", tab.prepared().len()),
     ];
     let active = ActivityView::ALL
@@ -391,11 +394,32 @@ fn row_frame(id: ElementId, edge: Rgba, selected: bool) -> gpui::Stateful<Div> {
         .when(!selected, |this| this.hover(|s| s.bg(theme::hover())))
 }
 
-fn scroller(id: &str, key: &str, rows: Vec<AnyElement>, header: Div, empty: &str) -> AnyElement {
+/// A list body: the rows, at most [`act::MAX_DRAWN`] of them (the caller stops there), and a
+/// line counting the `more` rows not drawn.
+fn scroller(
+    id: &str,
+    key: &str,
+    rows: Vec<AnyElement>,
+    more: usize,
+    header: Div,
+    empty: &str,
+) -> AnyElement {
     let body = if rows.is_empty() {
         note(empty.to_string(), theme::text_faint())
     } else {
-        div().flex().flex_col().children(rows).into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .children(rows)
+            .when(more > 0, |this| {
+                this.child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .child(muted(format!("{more} more not shown. Narrow the list with the filter or the database."))),
+                )
+            })
+            .into_any_element()
     };
     div()
         .flex()
@@ -434,8 +458,14 @@ fn state_badge(state: Option<&str>) -> AnyElement {
     badge(label, colour).into_any_element()
 }
 
-/// A pid that selects its session.
+/// A pid that selects its session. Pid 0 is a prepared transaction, which has no session.
 fn pid_link(id: ElementId, pid: i32, key: &str, cx: &mut Context<AppState>) -> AnyElement {
+    if pid == 0 {
+        return muted("\u{2190} prepared")
+            .text_size(theme::font(Family::Chrome, Role::Meta))
+            .px_1()
+            .into_any_element();
+    }
     let key = key.to_string();
     div()
         .id(id)
@@ -471,10 +501,12 @@ const SESSION_COLUMNS: [(&str, Option<f32>); 9] = [
 ];
 
 fn sessions(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyElement {
-    let rows: Vec<AnyElement> = tab
-        .visible_sessions()
+    let visible = tab.visible();
+    let more = visible.len().saturating_sub(act::MAX_DRAWN);
+    let rows: Vec<AnyElement> = visible
         .into_iter()
-        .map(|s| {
+        .take(act::MAX_DRAWN)
+        .map(|(s, text)| {
             let pid = s.pid;
             let id = |tag: &str| ElementId::Name(format!("db-act-{tag}:{key}:{pid}").into());
             let selected = tab.selected == Some(pid);
@@ -562,7 +594,7 @@ fn sessions(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyEl
                     theme::text_muted(),
                 ))
                 .child(
-                    text_cell(id("query"), None, s.query.replace('\n', " "), theme::text())
+                    text_cell(id("query"), None, text.line.clone(), theme::text())
                         .font_family(theme::MONO_FONT),
                 )
                 .child(cell(Some(76.), actions))
@@ -573,6 +605,7 @@ fn sessions(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyEl
         "db-activity-sessions",
         key,
         rows,
+        more,
         header(&SESSION_COLUMNS),
         "No session matches. Clear the filter or show idle sessions.",
     )
@@ -588,13 +621,20 @@ const LOCK_COLUMNS: [(&str, Option<f32>); 6] = [
 ];
 
 fn locks(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyElement {
-    let rows: Vec<AnyElement> = tab
-        .locks()
+    let locks = tab.locks();
+    let more = locks.len().saturating_sub(act::MAX_DRAWN)
+        + tab.activity.as_ref().map_or(0, |a| a.locks_more);
+    let rows: Vec<AnyElement> = locks
         .iter()
+        .take(act::MAX_DRAWN)
         .enumerate()
         .map(|(i, l)| {
             let id = |tag: &str| ElementId::Name(format!("db-lock-{tag}:{key}:{i}").into());
             let pid = l.pid;
+            let holder = match &l.prepared {
+                Some(gid) => format!("prepared {gid}"),
+                None => pid.to_string(),
+            };
             let select = key.to_string();
             row_frame(
                 id("row"),
@@ -610,7 +650,7 @@ fn locks(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyEleme
                 this.db_activity_select(&select, pid, window, cx)
             }))
             .child(
-                text_cell(id("pid"), Some(80.), pid.to_string(), theme::text())
+                text_cell(id("pid"), Some(80.), holder, theme::text())
                     .font_family(theme::MONO_FONT),
             )
             .child(text_cell(id("type"), Some(120.), l.lock_type.clone(), theme::text_muted()))
@@ -642,6 +682,7 @@ fn locks(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyEleme
         "db-activity-locks",
         key,
         rows,
+        more,
         header(&LOCK_COLUMNS),
         "No lock is held by another session.",
     )
@@ -675,6 +716,7 @@ fn prepared(tab: &DbActivityTab, key: &str) -> AnyElement {
         "db-activity-prepared",
         key,
         rows,
+        0,
         header(&PREPARED_COLUMNS),
         "No prepared transaction waits for COMMIT PREPARED.",
     )
@@ -741,7 +783,11 @@ fn detail(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> Option<
                     .bg(theme::pane_bg())
                     .font_family(theme::MONO_FONT)
                     .text_color(theme::text())
-                    .child(s.query.clone()),
+                    .child(if s.query_truncated {
+                        format!("{}\u{2026}", s.query)
+                    } else {
+                        s.query.clone()
+                    }),
             )
             .into_any_element(),
     )

@@ -52,6 +52,15 @@ pub struct TableGeneral {
     pub roles: Vec<String>,
     /// Every tablespace name, for the Tablespace choice.
     pub tablespaces: Vec<String>,
+    /// `pg_get_viewdef` of a view or a materialized view.
+    #[serde(default)]
+    pub view_definition: Option<String>,
+    /// The foreign server of a foreign table.
+    #[serde(default)]
+    pub foreign_server: Option<String>,
+    /// `ftoptions` of a foreign table, as `key=value`.
+    #[serde(default)]
+    pub foreign_options: Vec<String>,
 }
 
 /// One column, in `attnum` order.
@@ -74,6 +83,9 @@ pub struct PgColumn {
     pub collation: Option<String>,
     pub comment: Option<String>,
     pub primary_key: bool,
+    /// `attfdwoptions` of a foreign table's column, as `key=value`.
+    #[serde(default)]
+    pub fdw_options: Vec<String>,
 }
 
 /// One constraint (`pg_constraint`).
@@ -260,7 +272,15 @@ pub struct PgRole {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoleMembership {
     pub role: String,
+    /// Whether any grant of the membership has the admin option.
     pub admin: bool,
+    /// From PostgreSQL 16: every grantor of a grant of the membership (`pg_auth_members.grantor`).
+    /// Empty before 16, where a revoke removes the one grant whoever made it.
+    #[serde(default)]
+    pub grantors: Vec<String>,
+    /// From PostgreSQL 16: the grantors whose grant has the admin option.
+    #[serde(default)]
+    pub admin_grantors: Vec<String>,
 }
 
 /// One per-database role setting (`pg_db_role_setting` with a database).

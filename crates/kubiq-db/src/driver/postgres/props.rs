@@ -56,9 +56,13 @@ pub(super) fn read(
             JOIN pg_namespace pn ON pn.oid = pc.relnamespace WHERE i.inhrelid = c.oid), \
            CASE WHEN c.relkind = 'p' THEN pg_get_partkeydef(c.oid) END, \
            CASE WHEN c.relispartition THEN pg_get_expr(c.relpartbound, c.oid) END, \
-           c.oid::text \
+           c.oid::text, \
+           CASE WHEN c.relkind IN ('v', 'm') THEN pg_get_viewdef(c.oid, true) END, \
+           fs.srvname::text, array_to_string(ft.ftoptions, chr(31)) \
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
          LEFT JOIN pg_tablespace ts ON ts.oid = c.reltablespace \
+         LEFT JOIN pg_foreign_table ft ON ft.ftrelid = c.oid \
+         LEFT JOIN pg_foreign_server fs ON fs.oid = ft.ftserver \
          WHERE n.nspname = {} AND c.relname = {}",
         lit(schema),
         lit(name)
@@ -87,6 +91,9 @@ pub(super) fn read(
             partition_bound: s(g, 12),
             roles: Vec::new(),
             tablespaces: Vec::new(),
+            view_definition: s(g, 14),
+            foreign_server: s(g, 15),
+            foreign_options: list(g, 16),
         },
         ..TableProps::default()
     };
@@ -108,7 +115,7 @@ pub(super) fn read(
            col_description(a.attrelid, a.attnum), \
            EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = a.attrelid \
                    AND i.indisprimary AND a.attnum = ANY (i.indkey)), \
-           a.attgenerated::text = 'v' \
+           a.attgenerated::text = 'v', array_to_string(a.attfdwoptions, chr(31)) \
          FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid \
          LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
          LEFT JOIN pg_collation co ON co.oid = a.attcollation AND a.attcollation <> t.typcollation \
@@ -127,6 +134,7 @@ pub(super) fn read(
         comment: s(r, 7),
         primary_key: flag(r, 8),
         generated_virtual: flag(r, 9),
+        fdw_options: list(r, 10),
     })
     .collect();
 

@@ -26,7 +26,7 @@ use kubiq_proto::ids::{DbConnId, DbQueryId, DbSessionId, ProjectId};
 use kubiq_proto::messages::Message;
 
 use super::editors::{EditMode, EditorReport};
-use super::jobs::Job;
+use super::jobs::{Claim, Job};
 use super::session::Origin;
 use super::store::StoredConnection;
 use super::{Inner, Key};
@@ -478,8 +478,10 @@ impl AgentDb {
     }
 
     /// Cancel the query of backend `pid`, or end its session when `terminate`. Needs agent access
-    /// `rw` on a connection that is not read-only, and the advanced mode. Answers whether the
-    /// server sent the signal. Blocks for at most `timeout`.
+    /// `rw` on a connection that is not read-only, and the advanced mode. `backend_start`, when
+    /// given, must still be the target's start. Answers whether the server sent the signal.
+    /// Blocks for at most `timeout`. A signal that has not started by then never runs. One that
+    /// has started is waited for once more.
     #[allow(clippy::too_many_arguments)]
     pub fn signal_backend(
         &self,
@@ -489,6 +491,7 @@ impl AgentDb {
         conn: DbConnId,
         pid: i32,
         terminate: bool,
+        backend_start: Option<String>,
         timeout: Duration,
     ) -> Result<bool, DbFailure> {
         let stored = self.eligible(project, project_path, conn)?;
@@ -499,6 +502,7 @@ impl AgentDb {
             ));
         }
         let (reply, answer) = flume::bounded(1);
+        let claim = Claim::default();
         self.submit(
             agent_key,
             project,
@@ -508,13 +512,24 @@ impl AgentDb {
             Job::AgentSignal {
                 pid,
                 terminate,
+                backend_start,
+                claim: claim.clone(),
                 reply,
             },
         );
+        if let Ok(result) = answer.recv_timeout(timeout) {
+            return result;
+        }
+        if claim.abandon() {
+            return Err(DbFailure::new(
+                DbFailureKind::Timeout,
+                "the connection did not answer in time; nothing was signalled",
+            ));
+        }
         answer.recv_timeout(timeout).unwrap_or_else(|_| {
             Err(DbFailure::new(
                 DbFailureKind::Timeout,
-                "the connection did not answer in time",
+                "the signal was sent to the server, but no answer came in time; it may have run",
             ))
         })
     }

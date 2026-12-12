@@ -256,8 +256,8 @@ impl Worker {
                 Some(conn) => (conn, false),
                 None => match self.connect() {
                     Ok(conn) => (conn, true),
-                    // Closed while dialling: whatever is still queued comes to nothing.
-                    Err(_) if self.origin.closed() => break,
+                    // Closed while dialling, too: each job still queued is answered with the
+                    // failure, so no asker waits for good. A closed session dials no more.
                     Err(failure) => {
                         if let Some(message) = job.refuse(&self.origin, failure) {
                             self.origin.say(message);

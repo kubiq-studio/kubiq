@@ -705,6 +705,7 @@ impl AppState {
             } => {
                 let open = self.projects.get_mut(&project_id)?;
                 open.db.set_state(conn, state);
+                self.on_db_activity_conn_state(project_id, conn);
                 self.on_db_connection_state(project_id, conn, cx);
                 cx.notify();
             }

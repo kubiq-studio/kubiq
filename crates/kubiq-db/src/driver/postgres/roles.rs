@@ -2,7 +2,8 @@
 //! directions, per-role and per-database settings, comment and open sessions, in one query
 //! (PostgreSQL 13 to 18).
 //! From PostgreSQL 16, `pg_auth_members` keeps one row per grantor: the query folds them into one
-//! membership per role, with the admin option when any grant has it.
+//! membership per role, with the admin option when any grant has it, and keeps the grantor names
+//! so a revoke can name each grant (`GRANTED BY`). Before 16 the grantor lists stay empty.
 //! The `rows` closure runs the query and returns its rows as text, so the shaping is tested
 //! without a server.
 
@@ -15,13 +16,22 @@ type Row = Vec<Option<String>>;
 const SEP: char = '\u{1f}';
 /// Separator inside one list entry (the ASCII record separator).
 const PART: char = '\u{1e}';
+/// Separator of the grantor names inside one membership (the ASCII group separator).
+const GROUP: char = '\u{1d}';
 
 const QUERY: &str = "SELECT r.rolname, r.rolcanlogin, r.rolsuper, r.rolcreatedb, r.rolcreaterole, \
        r.rolinherit, r.rolreplication, r.rolbypassrls, r.rolconnlimit, r.rolvaliduntil::text, \
        COALESCE(r.rolvaliduntil < now(), false), \
-       (SELECT string_agg(x.rolname || chr(30) || x.admin::text, chr(31) ORDER BY x.rolname) \
-        FROM (SELECT g.rolname, bool_or(am.admin_option) AS admin \
+       (SELECT string_agg(x.rolname || chr(30) || x.admin::text || chr(30) || COALESCE(x.grantors, '') \
+                          || chr(30) || COALESCE(x.admin_grantors, ''), chr(31) ORDER BY x.rolname) \
+        FROM (SELECT g.rolname, bool_or(am.admin_option) AS admin, \
+                     string_agg(gr.rolname, chr(29) ORDER BY gr.rolname) \
+                       FILTER (WHERE current_setting('server_version_num')::int >= 160000) AS grantors, \
+                     string_agg(gr.rolname, chr(29) ORDER BY gr.rolname) \
+                       FILTER (WHERE am.admin_option \
+                               AND current_setting('server_version_num')::int >= 160000) AS admin_grantors \
               FROM pg_auth_members am JOIN pg_roles g ON g.oid = am.roleid \
+              LEFT JOIN pg_roles gr ON gr.oid = am.grantor \
               WHERE am.member = r.oid GROUP BY g.rolname) x), \
        (SELECT string_agg(DISTINCT m.rolname, chr(31) ORDER BY m.rolname) \
         FROM pg_auth_members am JOIN pg_roles m ON m.oid = am.member WHERE am.roleid = r.oid), \
@@ -63,10 +73,19 @@ fn role(r: &Row) -> PgRole {
     let member_of = list(r, 11)
         .iter()
         .map(|entry| {
-            let (role, admin) = entry.split_once(PART).unwrap_or((entry, "f"));
+            let mut parts = entry.split(PART);
+            let role = parts.next().unwrap_or_default();
+            let admin = parts.next().unwrap_or("f");
+            let names = |part: Option<&str>| -> Vec<String> {
+                part.filter(|p| !p.is_empty())
+                    .map(|p| p.split(GROUP).map(String::from).collect())
+                    .unwrap_or_default()
+            };
             RoleMembership {
                 role: role.to_string(),
                 admin: admin == "true" || admin == "t",
+                grantors: names(parts.next()),
+                admin_grantors: names(parts.next()),
             }
         })
         .collect();
@@ -113,7 +132,9 @@ mod tests {
     fn a_row_maps_to_a_role() {
         let app = row(&[
             "app", "t", "f", "t", "f", "t", "f", "f", "10", "2030-01-01 00:00:00+00", "f",
-            &format!("staff{PART}true{SEP}ro{PART}false"), "", &format!("search_path=a{SEP}work_mem=4MB"),
+            &format!("staff{PART}true{PART}admin{GROUP}boss{PART}boss{SEP}ro{PART}false"),
+            "",
+            &format!("search_path=a{SEP}work_mem=4MB"),
             "the app", "3", &format!("shop{PART}work_mem=64MB{SEP}stats{PART}search_path=a, b"),
         ]);
         let roles = read(|_| Ok(vec![app.clone()])).unwrap();
@@ -125,8 +146,13 @@ mod tests {
         assert_eq!(
             r.member_of,
             vec![
-                RoleMembership { role: "staff".into(), admin: true },
-                RoleMembership { role: "ro".into(), admin: false }
+                RoleMembership {
+                    role: "staff".into(),
+                    admin: true,
+                    grantors: vec!["admin".into(), "boss".into()],
+                    admin_grantors: vec!["boss".into()],
+                },
+                RoleMembership { role: "ro".into(), admin: false, ..Default::default() }
             ]
         );
         assert!(r.members.is_empty());

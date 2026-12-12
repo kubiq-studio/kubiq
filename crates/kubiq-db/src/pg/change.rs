@@ -115,11 +115,24 @@ pub enum PgChange {
     DropRole { name: String },
     SetRoleComment { name: String, comment: Option<String> },
     GrantMembership { role: String, member: String, admin: bool },
-    RevokeMembership { role: String, member: String },
-    /// `REVOKE ADMIN OPTION FOR role FROM member`: the membership stays.
-    RevokeAdminOption { role: String, member: String },
+    /// `grantors` (PostgreSQL 16 and later): one `REVOKE … GRANTED BY` for each grantor, so every
+    /// grant goes. Empty: one plain `REVOKE`, which removes only the current user's grant on 16.
+    RevokeMembership {
+        role: String,
+        member: String,
+        #[serde(default)]
+        grantors: Vec<String>,
+    },
+    /// `REVOKE ADMIN OPTION FOR role FROM member`: the membership stays. `grantors` as in
+    /// [`PgChange::RevokeMembership`].
+    RevokeAdminOption {
+        role: String,
+        member: String,
+        #[serde(default)]
+        grantors: Vec<String>,
+    },
     /// `ALTER ROLE … [IN DATABASE d] SET name = value`; `None` resets it. A list parameter
-    /// ([`LIST_PARAMETERS`]) whose value holds a comma is written item by item.
+    /// ([`LIST_PARAMETERS`]) is written item by item, each item a string literal.
     SetRoleParameter {
         role: String,
         name: String,
@@ -139,7 +152,7 @@ pub enum PgChange {
 }
 
 /// The parameters whose value is a list of names (`GUC_LIST_QUOTE`). `SET` takes each item as its
-/// own identifier: `search_path = app, "$user"`.
+/// own string literal: `search_path = 'app', '$user'`.
 pub const LIST_PARAMETERS: &[&str] = &[
     "search_path",
     "temp_tablespaces",
@@ -347,16 +360,18 @@ pub fn render(change: &PgChange, mode: Render) -> Result<Vec<String>, String> {
             ident("member name", member)?,
             if *admin { " WITH ADMIN OPTION" } else { "" }
         )),
-        RevokeMembership { role, member } => one(format!(
-            "REVOKE {} FROM {}",
-            ident("role name", role)?,
-            ident("member name", member)?
-        )),
-        RevokeAdminOption { role, member } => one(format!(
-            "REVOKE ADMIN OPTION FOR {} FROM {}",
-            ident("role name", role)?,
-            ident("member name", member)?
-        )),
+        RevokeMembership { role, member, grantors } => revoke_role(
+            format!("REVOKE {} FROM {}", ident("role name", role)?, ident("member name", member)?),
+            grantors,
+        ),
+        RevokeAdminOption { role, member, grantors } => revoke_role(
+            format!(
+                "REVOKE ADMIN OPTION FOR {} FROM {}",
+                ident("role name", role)?,
+                ident("member name", member)?
+            ),
+            grantors,
+        ),
         SetRoleParameter { role, name, value, database } => {
             let role = ident("role name", role)?;
             let param = plain_name("parameter name", name)?;
@@ -415,20 +430,38 @@ fn plain_name(field: &str, name: &str) -> Result<String, String> {
     Ok(name.to_string())
 }
 
-/// A parameter's value as `SET` takes it: a string literal, or for a list parameter with a comma,
-/// each item as its own identifier. An item already in double quotes (as the catalog stores it) is
-/// read as that identifier.
+/// A role revoke: one statement, or one `… GRANTED BY g` for each grantor.
+fn revoke_role(sql: String, grantors: &[String]) -> Result<Vec<String>, String> {
+    if grantors.is_empty() {
+        return Ok(vec![sql]);
+    }
+    grantors
+        .iter()
+        .map(|g| Ok(format!("{sql} GRANTED BY {}", ident("grantor", g)?)))
+        .collect()
+}
+
+/// A parameter's value as `SET` takes it: a string literal. A list parameter
+/// ([`LIST_PARAMETERS`]) is split at the commas outside quotes, and each item is its own string
+/// literal. The server quotes each literal item as an identifier itself, so the case stays as
+/// typed, a path is not cut to an identifier's length, and `$user` stays `$user`. An item in
+/// double quotes (as the catalog stores it: `"$user", public`) or in single quotes (as SQL writes
+/// it: `'$user', public`) loses its quotes first. An empty value, `""` or `''` is the empty list.
 fn parameter_value(param: &str, value: &str) -> Result<String, String> {
-    if !LIST_PARAMETERS.contains(&param.to_ascii_lowercase().as_str()) || !value.contains(',') {
+    if !LIST_PARAMETERS.contains(&param.to_ascii_lowercase().as_str()) {
         return Ok(quote_literal(value));
     }
-    // split at the commas outside double quotes
+    if value.trim().is_empty() {
+        return Ok(quote_literal(""));
+    }
+    // split at the commas outside quotes
     let mut parts = vec![String::new()];
-    let mut quoted = false;
+    let mut quote: Option<char> = None;
     for c in value.chars() {
-        match c {
-            '"' => quoted = !quoted,
-            ',' if !quoted => {
+        match (c, quote) {
+            ('"' | '\'', None) => quote = Some(c),
+            (q, Some(open)) if q == open => quote = None,
+            (',', None) => {
                 parts.push(String::new());
                 continue;
             }
@@ -436,18 +469,23 @@ fn parameter_value(param: &str, value: &str) -> Result<String, String> {
         }
         parts.last_mut().expect("one part").push(c);
     }
+    let several = parts.len() > 1;
     let items = parts
         .iter()
         .map(|item| {
             let item = item.trim();
-            let bare = match item.strip_prefix('"').and_then(|i| i.strip_suffix('"')) {
-                Some(inner) if item.len() >= 2 => inner.replace("\"\"", "\""),
-                _ => item.to_string(),
+            let unquote = |q: char| {
+                let inner = item.strip_prefix(q)?.strip_suffix(q)?;
+                (item.len() >= 2).then(|| inner.replace(&format!("{q}{q}"), &q.to_string()))
             };
-            if bare.is_empty() {
+            let (bare, quoted) = match unquote('"').or_else(|| unquote('\'')) {
+                Some(inner) => (inner, true),
+                None => (item.to_string(), false),
+            };
+            if bare.is_empty() && !quoted && several {
                 return Err(format!("{param}: an empty item in the list"));
             }
-            Ok(quote_ident(&bare))
+            Ok(quote_literal(&bare))
         })
         .collect::<Result<Vec<_>, String>>()?;
     Ok(items.join(", "))
@@ -811,7 +849,16 @@ mod tests {
         assert_eq!(sql(&SetRoleComment { name: "a".into(), comment: Some("x".into()) }), "COMMENT ON ROLE a IS 'x'");
         assert_eq!(sql(&GrantMembership { role: "g".into(), member: "m".into(), admin: true }), "GRANT g TO m WITH ADMIN OPTION");
         assert_eq!(sql(&GrantMembership { role: "g".into(), member: "m".into(), admin: false }), "GRANT g TO m");
-        assert_eq!(sql(&RevokeMembership { role: "g".into(), member: "m".into() }), "REVOKE g FROM m");
+        assert_eq!(sql(&RevokeMembership { role: "g".into(), member: "m".into(), grantors: vec![] }), "REVOKE g FROM m");
+        // PostgreSQL 16: one revoke for each grantor's grant
+        assert_eq!(
+            run(&RevokeMembership { role: "g".into(), member: "m".into(), grantors: vec!["admin".into(), "Boss".into()] }),
+            vec!["REVOKE g FROM m GRANTED BY admin", "REVOKE g FROM m GRANTED BY \"Boss\""]
+        );
+        assert_eq!(
+            run(&RevokeAdminOption { role: "g".into(), member: "m".into(), grantors: vec!["boss".into()] }),
+            vec!["REVOKE ADMIN OPTION FOR g FROM m GRANTED BY boss"]
+        );
         assert_eq!(
             sql(&SetRoleParameter { role: "a".into(), name: "statement_timeout".into(), value: Some("5s".into()), database: None }),
             "ALTER ROLE a SET statement_timeout = '5s'"
@@ -825,7 +872,7 @@ mod tests {
             sql(&SetRoleParameter { role: "a".into(), name: "work_mem".into(), value: None, database: Some("shop".into()) }),
             "ALTER ROLE a IN DATABASE shop RESET work_mem"
         );
-        assert_eq!(sql(&RevokeAdminOption { role: "g".into(), member: "m".into() }), "REVOKE ADMIN OPTION FOR g FROM m");
+        assert_eq!(sql(&RevokeAdminOption { role: "g".into(), member: "m".into(), grantors: vec![] }), "REVOKE ADMIN OPTION FOR g FROM m");
     }
 
     #[test]
@@ -833,13 +880,28 @@ mod tests {
         let set = |name: &str, value: &str| {
             sql(&SetRoleParameter { role: "a".into(), name: name.into(), value: Some(value.into()), database: None })
         };
-        assert_eq!(set("search_path", "app, B"), "ALTER ROLE a SET search_path = app, \"B\"");
-        // the catalog's own text: quoted items stay one identifier each, a comma inside quotes too
-        assert_eq!(set("search_path", "\"$user\", public"), "ALTER ROLE a SET search_path = \"$user\", public");
-        assert_eq!(set("search_path", "\"a,b\",c"), "ALTER ROLE a SET search_path = \"a,b\", c");
-        assert_eq!(set("temp_tablespaces", "fast,slow"), "ALTER ROLE a SET temp_tablespaces = fast, slow");
+        // each item a literal: the case stays as typed
+        assert_eq!(set("search_path", "app, B"), "ALTER ROLE a SET search_path = 'app', 'B'");
+        // `$user` as typed, and the catalog's own text, round-trip to the same setting
+        assert_eq!(set("search_path", "'$user', public"), "ALTER ROLE a SET search_path = '$user', 'public'");
+        assert_eq!(set("search_path", "'a,b', \"it's\""), "ALTER ROLE a SET search_path = 'a,b', 'it''s'");
+        assert_eq!(set("search_path", "$user, public"), "ALTER ROLE a SET search_path = '$user', 'public'");
+        assert_eq!(set("search_path", "\"$user\", public"), "ALTER ROLE a SET search_path = '$user', 'public'");
+        // a comma inside quotes stays in its item
+        assert_eq!(set("search_path", "\"a,b\",c"), "ALTER ROLE a SET search_path = 'a,b', 'c'");
+        assert_eq!(set("temp_tablespaces", "fast,slow"), "ALTER ROLE a SET temp_tablespaces = 'fast', 'slow'");
+        // a library path is not cut to an identifier's 63 bytes
+        let path = format!("/usr/lib/postgresql/{}/auto_explain.so", "x".repeat(60));
+        assert_eq!(
+            set("session_preload_libraries", &format!("{path}, pg_stat_statements")),
+            format!("ALTER ROLE a SET session_preload_libraries = '{path}', 'pg_stat_statements'")
+        );
+        // the empty list, as typed or as the catalog stores it
+        assert_eq!(set("search_path", ""), "ALTER ROLE a SET search_path = ''");
+        assert_eq!(set("search_path", "\"\""), "ALTER ROLE a SET search_path = ''");
         // one item, or a parameter that is not a list: a literal
         assert_eq!(set("search_path", "app"), "ALTER ROLE a SET search_path = 'app'");
+        assert_eq!(set("search_path", "\"My Schema\""), "ALTER ROLE a SET search_path = 'My Schema'");
         assert_eq!(set("application_name", "a,b"), "ALTER ROLE a SET application_name = 'a,b'");
         assert!(err(&SetRoleParameter { role: "a".into(), name: "search_path".into(), value: Some("a,,b".into()), database: None }).contains("empty item"));
     }

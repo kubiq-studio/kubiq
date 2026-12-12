@@ -7,8 +7,11 @@
 //! request clears the mark. The window's poll loop asks again only for a panel drawn since its
 //! last request, so a hidden panel stops after one more round.
 //!
+//! **A request that gets no reply is given up** after [`DbActivityTab::stall`], or at once when
+//! the connection goes down, so the poll and the row actions never stop for good.
+//!
 //! The counters are cumulative: a rate is the difference of two rounds of the same scope. A
-//! change of database starts the history again.
+//! change of database starts the history again and drops the request in flight.
 
 use std::any::Any;
 use std::cell::Cell;
@@ -30,6 +33,11 @@ pub const INTERVALS: [u64; 5] = [1, 2, 5, 10, 30];
 pub const HISTORY: usize = 30;
 /// A running query or an open transaction older than this gets the warning edge.
 pub const LONG_SECS: f64 = 60.0;
+/// A request with no reply after this long (or three intervals, if longer) is given up, so the
+/// poll and the row actions come back.
+pub const STALL: Duration = Duration::from_secs(30);
+/// The most rows a list draws. A line under them counts the rest.
+pub const MAX_DRAWN: usize = 500;
 
 /// The panel key of one connection's Activity panel: `dbactivity:<conn>`.
 pub fn db_activity_key(conn: DbConnId) -> String {
@@ -81,11 +89,37 @@ pub struct Sample {
 pub struct SignalAsk {
     pub pid: i32,
     pub terminate: bool,
+    /// The target's start, so a pid used again by another session is refused.
+    pub backend_start: Option<String>,
     pub user: String,
     pub application: String,
     pub database: String,
     pub query: String,
     pub in_transaction: bool,
+}
+
+/// The text of one session, made once per round: the list's one line and the filter's lowercase
+/// haystack.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SessionText {
+    pub line: String,
+    search: String,
+}
+
+impl SessionText {
+    fn of(s: &PgSession) -> Self {
+        let line = s.query.split_whitespace().collect::<Vec<_>>().join(" ");
+        let search = [
+            s.pid.to_string(),
+            s.user.clone().unwrap_or_default(),
+            s.application.clone(),
+            s.database.clone().unwrap_or_default(),
+            s.query.clone(),
+        ]
+        .join("\n")
+        .to_lowercase();
+        Self { line, search }
+    }
 }
 
 /// One connection's Activity panel.
@@ -98,10 +132,12 @@ pub struct DbActivityTab {
     pub asked_at: Option<Instant>,
     /// The last round that arrived.
     pub activity: Option<PgActivity>,
+    /// The text of each session of `activity`, in its order.
+    pub texts: Vec<SessionText>,
     /// Why the last round failed. The last good round stays on screen under it.
     pub error: Option<String>,
-    /// The counters of the round before, for the rate.
-    pub previous: Option<PgActivityStats>,
+    /// The counters of the round before, for the rate, with the database they were read for.
+    pub previous: Option<(Option<String>, PgActivityStats)>,
     pub history: VecDeque<Sample>,
     /// `None`: every database.
     pub database: Option<String>,
@@ -118,6 +154,8 @@ pub struct DbActivityTab {
     pub confirm: Option<SignalAsk>,
     /// The `DbSignalBackend` whose reply is still wanted.
     pub signal_request: Option<DbQueryId>,
+    /// When the `DbSignalBackend` went.
+    pub signal_at: Option<Instant>,
     /// Set by the render, cleared by a request: the panel was drawn since it last asked.
     pub drawn: Cell<bool>,
     /// The widgets this panel owns, built in `render`. Opaque here.
@@ -132,6 +170,7 @@ impl DbActivityTab {
             request: None,
             asked_at: None,
             activity: None,
+            texts: Vec::new(),
             error: None,
             previous: None,
             history: VecDeque::new(),
@@ -145,6 +184,7 @@ impl DbActivityTab {
             menu: None,
             confirm: None,
             signal_request: None,
+            signal_at: None,
             drawn: Cell::new(true),
             widgets: None,
         }
@@ -173,6 +213,42 @@ impl DbActivityTab {
         self.drawn.set(false);
     }
 
+    /// How long a request may go without a reply: three intervals, at least [`STALL`].
+    pub fn stall(&self) -> Duration {
+        (Duration::from_secs(self.interval) * 3).max(STALL)
+    }
+
+    /// Give up a request that had no reply in [`Self::stall`]: its reply, if it ever comes, is
+    /// not taken. The poll calls this on each tick.
+    pub fn expire(&mut self, now: Instant) {
+        let stall = self.stall();
+        let late = |at: Option<Instant>| at.is_some_and(|at| now.duration_since(at) >= stall);
+        if self.request.is_some() && late(self.asked_at) {
+            self.request = None;
+            self.drawn.set(true);
+        }
+        if self.signal_request.is_some() && late(self.signal_at) {
+            self.signal_request = None;
+        }
+    }
+
+    /// The connection went down (disconnected, failed, needs a password): nothing in flight will
+    /// be answered. `why` shows over the last round.
+    pub fn connection_lost(&mut self, why: Option<String>) {
+        self.request = None;
+        self.signal_request = None;
+        self.drawn.set(true);
+        if why.is_some() {
+            self.error = why;
+        }
+    }
+
+    /// A `DbSignalBackend` went.
+    pub fn signalled(&mut self, request: DbQueryId, now: Instant) {
+        self.signal_request = Some(request);
+        self.signal_at = Some(now);
+    }
+
     /// Take a `DbActivityResult`. Answers whether it was the wanted one.
     pub fn accept(
         &mut self,
@@ -185,10 +261,12 @@ impl DbActivityTab {
         self.request = None;
         match result {
             Ok(round) => {
+                // A rate needs two rounds of the same database.
                 let tps = self
                     .previous
                     .as_ref()
-                    .and_then(|before| activity::tps(before, &round.stats));
+                    .filter(|(scope, _)| *scope == self.database)
+                    .and_then(|(_, before)| activity::tps(before, &round.stats));
                 self.history.push_back(Sample {
                     sessions: round.sessions.len(),
                     active: round.sessions.iter().filter(|s| s.is_active()).count(),
@@ -199,8 +277,9 @@ impl DbActivityTab {
                 while self.history.len() > HISTORY {
                     self.history.pop_front();
                 }
-                self.previous = Some(round.stats.clone());
+                self.previous = Some((self.database.clone(), round.stats.clone()));
                 self.error = None;
+                self.texts = round.sessions.iter().map(SessionText::of).collect();
                 self.activity = Some(*round);
             }
             Err(failure) => self.error = Some(describe_failure(&failure)),
@@ -208,7 +287,8 @@ impl DbActivityTab {
         true
     }
 
-    /// Narrow to one database, or every one. The history starts again.
+    /// Narrow to one database, or every one. The history starts again, and the reply to a
+    /// request of the old database is not taken.
     pub fn set_database(&mut self, database: Option<String>) {
         if self.database == database {
             return;
@@ -216,18 +296,25 @@ impl DbActivityTab {
         self.database = database;
         self.history.clear();
         self.previous = None;
+        self.request = None;
         self.asked_at = None;
         self.drawn.set(true);
     }
 
-    /// The sessions the list shows, after Hide idle and the filter. Kubiq's own session stays.
-    pub fn visible_sessions(&self) -> Vec<&PgSession> {
+    /// The sessions the list shows, with their text, after Hide idle and the filter. Kubiq's own
+    /// session stays.
+    pub fn visible(&self) -> Vec<(&PgSession, &SessionText)> {
         let needle = self.filter.trim().to_lowercase();
         self.sessions()
             .iter()
-            .filter(|s| !self.hide_idle || s.own || s.state.as_deref() != Some("idle"))
-            .filter(|s| needle.is_empty() || session_matches(s, &needle))
+            .zip(&self.texts)
+            .filter(|(s, _)| !self.hide_idle || s.own || s.state.as_deref() != Some("idle"))
+            .filter(|(_, t)| needle.is_empty() || t.search.contains(&needle))
             .collect()
+    }
+
+    pub fn visible_sessions(&self) -> Vec<&PgSession> {
+        self.visible().into_iter().map(|(s, _)| s).collect()
     }
 
     pub fn sessions(&self) -> &[PgSession] {
@@ -260,21 +347,28 @@ impl DbActivityTab {
         self.history.iter().rev().find_map(|s| s.tps)
     }
 
-    /// Ask before signalling `pid`. `None` when the session is not listed.
+    /// Ask before signalling `pid`. `false` when the session is not listed or is Kubiq's own.
     pub fn ask_signal(&mut self, pid: i32, terminate: bool) -> bool {
-        let Some(s) = self.session(pid) else {
+        let Some(s) = self.session(pid).filter(|s| !s.own) else {
             return false;
         };
         self.confirm = Some(SignalAsk {
             pid,
             terminate,
+            backend_start: s.backend_start.clone(),
             user: s.user.clone().unwrap_or_default(),
             application: s.application.clone(),
             database: s.database.clone().unwrap_or_default(),
             query: s.query.clone(),
-            in_transaction: s.xact_secs.is_some(),
+            in_transaction: s.in_transaction,
         });
         true
+    }
+
+    /// The session `ask` names is still in the latest round: same pid, same start, not Kubiq's.
+    pub fn still_listed(&self, ask: &SignalAsk) -> bool {
+        self.session(ask.pid)
+            .is_some_and(|s| !s.own && s.backend_start == ask.backend_start)
     }
 
     /// The relation the blocker of `waiting` holds a lock on: one `waiting` also locks, else the
@@ -320,7 +414,9 @@ impl DbActivityTab {
             Some(secs) => format!("{state} for {}", duration(secs)),
             None => state.to_string(),
         });
-        if let Some(&blocker) = s.blocked_by.first() {
+        if s.blocked_by.first() == Some(&0) {
+            parts.push("blocked by a prepared transaction".to_string());
+        } else if let Some(&blocker) = s.blocked_by.first() {
             let mut why = Vec::new();
             if let Some(state) = self.session(blocker).and_then(|b| b.state.as_deref()) {
                 why.push(state.to_string());
@@ -364,18 +460,6 @@ impl DbActivityTab {
         );
         Some(text)
     }
-}
-
-fn session_matches(s: &PgSession, needle: &str) -> bool {
-    s.pid.to_string().contains(needle)
-        || s.user
-            .as_deref()
-            .is_some_and(|u| u.to_lowercase().contains(needle))
-        || s.application.to_lowercase().contains(needle)
-        || s.database
-            .as_deref()
-            .is_some_and(|d| d.to_lowercase().contains(needle))
-        || s.query.to_lowercase().contains(needle)
 }
 
 /// A duration as the list writes it: `0.3s`, `41s`, `2m24s`, `1h05m`.
@@ -436,6 +520,8 @@ mod tests {
         blocked.blocked_by = vec![4133];
         let mut holder = session(4133, "idle in transaction", "app", "SELECT * FROM orders FOR UPDATE");
         holder.xact_secs = Some(400.0);
+        holder.in_transaction = true;
+        holder.backend_start = Some("1700000000.25".into());
         let mut own = session(4160, "active", "postgres", "SELECT … pg_stat_activity");
         own.own = true;
         Box::new(PgActivity {
@@ -577,6 +663,56 @@ mod tests {
         let ask = t.confirm.clone().unwrap();
         assert!(ask.terminate && ask.in_transaction && ask.user == "app");
         assert!(!t.ask_signal(1, false));
+        assert!(!t.ask_signal(4160, false), "Kubiq's own session");
+        // the pid was used again by another session
+        assert!(t.still_listed(&ask));
+        let mut reused = round(2, 2.0);
+        reused.sessions[1].backend_start = Some("1700000999.5".into());
+        take(&mut t, Ok(reused));
+        assert!(!t.still_listed(&ask));
+    }
+
+    #[test]
+    fn a_prepared_transaction_blocker_is_named() {
+        let mut t = tab();
+        let mut r = round(1, 1.0);
+        r.sessions[0].blocked_by = vec![0];
+        take(&mut t, Ok(r));
+        let s = t.session(4121).unwrap().clone();
+        assert!(t.summary(&s).contains("blocked by a prepared transaction"));
+    }
+
+    #[test]
+    fn a_lost_reply_does_not_stop_the_poll() {
+        let mut t = tab();
+        let now = Instant::now();
+        t.asked(DbQueryId::generate(), now);
+        t.signalled(DbQueryId::generate(), now);
+        t.expire(now + Duration::from_secs(10));
+        assert!(t.request.is_some() && t.signal_request.is_some());
+        t.expire(now + STALL);
+        assert!(t.request.is_none() && t.signal_request.is_none());
+        assert!(t.due(now + STALL));
+        t.interval = 30;
+        assert_eq!(t.stall(), Duration::from_secs(90));
+        // a connection that goes down clears what is in flight
+        t.asked(DbQueryId::generate(), now);
+        t.connection_lost(Some("gone".into()));
+        assert!(t.request.is_none() && t.error.as_deref() == Some("gone"));
+    }
+
+    #[test]
+    fn a_database_change_drops_the_old_request() {
+        let mut t = tab();
+        let request = DbQueryId::generate();
+        t.asked(request, Instant::now());
+        t.set_database(Some("shop".into()));
+        assert!(!t.accept(request, Ok(round(5, 5.0))));
+        take(&mut t, Ok(round(1, 1.0)));
+        // a previous round of another database gives no rate
+        t.previous = Some((None, t.previous.take().unwrap().1));
+        take(&mut t, Ok(round(500, 3.0)));
+        assert_eq!(t.last_tps(), None);
     }
 
     #[test]

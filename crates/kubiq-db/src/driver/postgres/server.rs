@@ -10,16 +10,21 @@ type Row = Vec<Option<String>>;
 const SEP: char = '\u{1f}';
 
 /// `pg_tablespace_size` needs CREATE on the tablespace or the rights of `pg_read_all_stats`,
-/// except for the current database's own tablespace. The size is asked only where it is allowed,
-/// so one tablespace the user may not read does not fail the whole list.
+/// except for the current database's own tablespace. It also fails when the tablespace's
+/// directory is missing. So the list query only says where the size is allowed, and each size is
+/// its own query ([`size_query`]): a size that fails is `None`, and the list still reads.
 const TABLESPACES: &str = "SELECT t.spcname, pg_get_userbyid(t.spcowner), pg_tablespace_location(t.oid), \
-       CASE WHEN t.oid = (SELECT d.dattablespace FROM pg_database d \
-                          WHERE d.datname = current_database()) \
-              OR has_tablespace_privilege(t.oid, 'CREATE') \
-              OR pg_has_role('pg_read_all_stats', 'USAGE') \
-            THEN pg_tablespace_size(t.oid)::text END, \
-       array_to_string(t.spcoptions, chr(31)), shobj_description(t.oid, 'pg_tablespace') \
+       t.oid = (SELECT d.dattablespace FROM pg_database d WHERE d.datname = current_database()) \
+         OR has_tablespace_privilege(t.oid, 'CREATE') \
+         OR pg_has_role('pg_read_all_stats', 'USAGE'), \
+       array_to_string(t.spcoptions, chr(31)), shobj_description(t.oid, 'pg_tablespace'), \
+       t.oid::text \
      FROM pg_tablespace t ORDER BY t.spcname";
+
+/// The size of one tablespace, by oid.
+fn size_query(oid: &str) -> String {
+    format!("SELECT pg_tablespace_size({oid}::oid)::text")
+}
 
 const ROLE_NAMES: &str = "SELECT rolname FROM pg_roles ORDER BY rolname";
 
@@ -40,11 +45,23 @@ pub fn tablespaces(mut rows: impl FnMut(&str) -> Result<Vec<Row>>) -> Result<PgT
         .iter()
         .map(|r| {
             let name = st(r, 0);
+            let oid = st(r, 6);
+            let size_bytes = if s(r, 3).is_some_and(|t| t == "t")
+                && !oid.is_empty()
+                && oid.bytes().all(|b| b.is_ascii_digit())
+            {
+                rows(&size_query(&oid))
+                    .ok()
+                    .and_then(|v| v.first().and_then(|row| s(row, 0)))
+                    .and_then(|t| t.parse().ok())
+            } else {
+                None
+            };
             PgTablespace {
                 builtin: name.starts_with("pg_"),
                 owner: st(r, 1),
                 location: st(r, 2),
-                size_bytes: s(r, 3).and_then(|t| t.parse().ok()),
+                size_bytes,
                 options: s(r, 4)
                     .filter(|t| !t.is_empty())
                     .map(|t| t.split(SEP).map(String::from).collect())
@@ -94,7 +111,14 @@ mod tests {
 
     #[test]
     fn rows_map_to_tablespaces_and_roles() {
-        let read = tablespaces(|sql| {
+        let mut read = tablespaces(|sql| {
+            if sql == size_query("7") {
+                return Ok(vec![row(&["8192"])]);
+            }
+            if sql == size_query("9") {
+                // the tablespace's directory is missing
+                return Err(crate::model::DbError::Query("could not open directory".into()));
+            }
             Ok(if sql == ROLE_NAMES {
                 vec![row(&["app"]), row(&["postgres"])]
             } else {
@@ -103,15 +127,19 @@ mod tests {
                         "fast",
                         "app",
                         "/mnt/fast",
-                        "8192",
+                        "t",
                         &format!("seq_page_cost=1.1{SEP}random_page_cost=1.5"),
                         "SSD",
+                        "7",
                     ]),
-                    row(&["pg_global", "postgres", "", "", "", ""]),
+                    row(&["gone", "app", "/mnt/gone", "t", "", "", "9"]),
+                    row(&["pg_global", "postgres", "", "f", "", "", "1664"]),
                 ]
             })
         })
         .unwrap();
+        assert_eq!(read.tablespaces[1].size_bytes, None);
+        read.tablespaces.remove(1);
         let fast = &read.tablespaces[0];
         assert_eq!(fast.name, "fast");
         assert_eq!(fast.owner, "app");

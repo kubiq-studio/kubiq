@@ -51,9 +51,11 @@ pub enum Slot {
     RoleName(String),
     RoleComment(String),
     DropRole(String),
-    /// A grant or a revoke of one membership, or a revoke of its admin option: the group, then
-    /// the member.
+    /// A grant or a revoke of one membership: the group, then the member.
     Membership(String, String),
+    /// A revoke of one membership's admin option: the group, then the member. Its own slot, so
+    /// a revoke of the whole membership and its undo leave it as it was.
+    AdminOption(String, String),
     /// One `ALTER ROLE … [IN DATABASE …] SET`: the role, the parameter, the database.
     RoleParameter(String, String, Option<String>),
     // ── Tablespaces (the Tablespaces panel), each by the original name ──
@@ -117,9 +119,11 @@ pub fn slot(change: &PgChange) -> Slot {
         PgChange::SetRoleComment { name, .. } => Slot::RoleComment(name.clone()),
         PgChange::DropRole { name } => Slot::DropRole(name.clone()),
         PgChange::GrantMembership { role, member, .. }
-        | PgChange::RevokeMembership { role, member }
-        | PgChange::RevokeAdminOption { role, member } => {
+        | PgChange::RevokeMembership { role, member, .. } => {
             Slot::Membership(role.clone(), member.clone())
+        }
+        PgChange::RevokeAdminOption { role, member, .. } => {
+            Slot::AdminOption(role.clone(), member.clone())
         }
         PgChange::SetRoleParameter {
             role,
@@ -155,8 +159,8 @@ fn target(change: &PgChange) -> Option<String> {
             ..
         } => format!("{} from {grantee}", privileges.join(", ")),
         PgChange::DropRole { name } => format!("role {name}"),
-        PgChange::RevokeMembership { role, member } => format!("{member} from {role}"),
-        PgChange::RevokeAdminOption { role, member } => {
+        PgChange::RevokeMembership { role, member, .. } => format!("{member} from {role}"),
+        PgChange::RevokeAdminOption { role, member, .. } => {
             format!("the admin option of {member} in {role}")
         }
         PgChange::DropTablespace { name } => format!("tablespace {name}"),
@@ -337,10 +341,25 @@ impl ChangeBatch {
         &self.changes
     }
 
+    /// Whether a pending change has no effect of its own: a revoke of the admin option while the
+    /// whole membership is revoked too. It stays pending, so the membership revoke's undo gives
+    /// it back, but it does not run.
+    fn shadowed(&self, change: &PgChange) -> bool {
+        match change {
+            PgChange::RevokeAdminOption { role, member, .. } => matches!(
+                self.get(&Slot::Membership(role.clone(), member.clone())),
+                Some(PgChange::RevokeMembership { .. })
+            ),
+            _ => false,
+        }
+    }
+
     /// The order the batch runs in, as indices into [`Self::changes`]: by [`phase`], and inside a
-    /// phase in the order the changes were made.
+    /// phase in the order the changes were made. A [`Self::shadowed`] change does not run.
     pub fn order(&self) -> Vec<usize> {
-        let mut order: Vec<usize> = (0..self.changes.len()).collect();
+        let mut order: Vec<usize> = (0..self.changes.len())
+            .filter(|&i| !self.shadowed(&self.changes[i]))
+            .collect();
         order.sort_by_key(|&i| phase(&self.changes[i]));
         order
     }
@@ -450,7 +469,11 @@ impl ChangeBatch {
 
     /// What the destructive changes act on, for the confirm. Empty: nothing to ask.
     pub fn destructive_targets(&self) -> Vec<String> {
-        self.changes.iter().filter_map(target).collect()
+        self.changes
+            .iter()
+            .filter(|c| !self.shadowed(c))
+            .filter_map(target)
+            .collect()
     }
 
     /// Whether the batch changes the table's columns, so the data page must be read again.

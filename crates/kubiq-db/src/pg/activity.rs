@@ -6,13 +6,22 @@
 
 use serde::{Deserialize, Serialize};
 
+/// A session's query text is cut at this many characters, on the server.
+pub const QUERY_CUT: usize = 2_000;
+/// A round carries at most this many locks. [`PgActivity::locks_more`] counts the rest.
+pub const LOCK_CAP: usize = 2_000;
+
 /// One round of the Activity panel. `database` `None` in the request reads every database.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PgActivity {
     /// The client backends (`pg_stat_activity`, `backend_type = 'client backend'`), by pid.
     pub sessions: Vec<PgSession>,
-    /// The locks held or awaited by other sessions (`pg_locks`), waiting ones first.
+    /// The locks held or awaited by other sessions and by prepared transactions (`pg_locks`),
+    /// waiting ones first. At most [`LOCK_CAP`].
     pub locks: Vec<PgLock>,
+    /// The locks the round left out past [`LOCK_CAP`].
+    #[serde(default)]
+    pub locks_more: usize,
     /// The prepared transactions (`pg_prepared_xacts`), oldest first.
     pub prepared: Vec<PgPrepared>,
     pub stats: PgActivityStats,
@@ -41,12 +50,25 @@ pub struct PgSession {
     pub query_secs: Option<f64>,
     /// Seconds since `state` last changed.
     pub state_secs: Option<f64>,
-    /// The current or last query. Empty when the reader may not see it.
+    /// The current or last query, cut at [`QUERY_CUT`] characters, its password literals
+    /// replaced ([`redact_passwords`]). Empty when the reader may not see it.
     pub query: String,
-    /// `pg_blocking_pids(pid)`: the sessions this one waits for.
+    /// The server cut `query`.
+    #[serde(default)]
+    pub query_truncated: bool,
+    /// `pg_blocking_pids(pid)`: the sessions this one waits for. Read only for a session that
+    /// waits for a lock. Pid 0 is a prepared transaction.
     pub blocked_by: Vec<i32>,
     /// The session that read this round: Kubiq's own.
     pub own: bool,
+    /// When the backend started, as epoch seconds in the server's text. A pid and this name one
+    /// session: a pid is used again once its session ends. `None` when the reader may not see it.
+    #[serde(default)]
+    pub backend_start: Option<String>,
+    /// The session is in an explicit transaction: idle in one, or active after its first
+    /// statement (`xact_start < query_start`).
+    #[serde(default)]
+    pub in_transaction: bool,
 }
 
 impl PgSession {
@@ -55,7 +77,7 @@ impl PgSession {
         self.state.as_deref() == Some("active")
     }
 
-    /// The session is idle with an open transaction.
+    /// The session is idle in an open transaction.
     pub fn idle_in_transaction(&self) -> bool {
         self.state
             .as_deref()
@@ -85,7 +107,11 @@ impl PgSession {
 /// One lock.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PgLock {
+    /// 0 for a lock a prepared transaction holds.
     pub pid: i32,
+    /// The gid of the prepared transaction that holds the lock.
+    #[serde(default)]
+    pub prepared: Option<String>,
     pub database: Option<String>,
     /// The relation name in the reading database, else its oid. `None` for a lock on no relation.
     pub relation: Option<String>,
@@ -146,6 +172,116 @@ pub fn signal_sql(pid: i32, terminate: bool) -> String {
     format!("SELECT pg_catalog.{function}({pid})")
 }
 
+/// The statement that signals `pid` only if it is still the session the caller saw: a client
+/// backend, not the session that runs the statement, and started at `backend_start` when given.
+/// One statement, so nothing comes between the check and the signal. Its one row (none when
+/// `pid` is gone) is read by [`signal_outcome`].
+pub fn guarded_signal_sql(pid: i32, terminate: bool, backend_start: Option<&str>) -> String {
+    let function = if terminate {
+        "pg_terminate_backend"
+    } else {
+        "pg_cancel_backend"
+    };
+    let start = backend_start
+        .map(|s| {
+            format!(
+                " AND extract(epoch FROM a.backend_start)::text = {}",
+                super::quote_literal(s)
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        "SELECT a.backend_type, a.pid = pg_catalog.pg_backend_pid(), \
+           CASE WHEN a.backend_type = 'client backend' \
+                 AND a.pid <> pg_catalog.pg_backend_pid(){start} \
+                THEN pg_catalog.{function}(a.pid) END \
+         FROM pg_catalog.pg_stat_activity a WHERE a.pid = {pid}"
+    )
+}
+
+/// The answer of [`guarded_signal_sql`], its row as text: whether the server sent the signal
+/// (`false`: no such backend), or why nothing was sent.
+pub fn signal_outcome(pid: i32, row: Option<&[Option<String>]>) -> Result<bool, String> {
+    let Some(row) = row else {
+        return Ok(false);
+    };
+    let cell = |i: usize| row.get(i).cloned().flatten();
+    let yes = |i: usize| cell(i).is_some_and(|t| t == "t" || t == "true");
+    if yes(1) {
+        return Err(format!(
+            "pid {pid} is this session: Kubiq reads the activity on it. Nothing was signalled."
+        ));
+    }
+    match cell(0).as_deref() {
+        Some("client backend") => {}
+        Some(other) => {
+            return Err(format!(
+                "pid {pid} is a {other}, not a client session. Nothing was signalled."
+            ));
+        }
+        None => {
+            return Err(format!("pid {pid} is not a client session. Nothing was signalled."));
+        }
+    }
+    match cell(2) {
+        Some(_) => Ok(yes(2)),
+        None => Err(format!(
+            "pid {pid} now belongs to another session: it started after the activity was read. \
+             Nothing was signalled. Read the activity again."
+        )),
+    }
+}
+
+/// `sql` with the literal after each `PASSWORD` keyword (and so `ENCRYPTED PASSWORD`) replaced
+/// by `'xxxxxx'`. Knows doubled quotes and `E''` strings with backslash escapes. A literal the
+/// text cuts off is replaced to the end. The keyword is matched in any case, as a whole word.
+pub fn redact_passwords(sql: &str) -> String {
+    const KEY: &[u8] = b"password";
+    let b = sql.as_bytes();
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut out = String::with_capacity(sql.len());
+    let (mut copied, mut i) = (0, 0);
+    while i + KEY.len() <= b.len() {
+        let hit = b[i..i + KEY.len()].eq_ignore_ascii_case(KEY)
+            && (i == 0 || !word(b[i - 1]))
+            && b.get(i + KEY.len()).is_none_or(|c| !word(*c));
+        if !hit {
+            i += 1;
+            continue;
+        }
+        let mut j = i + KEY.len();
+        while b.get(j).is_some_and(|c| c.is_ascii_whitespace()) {
+            j += 1;
+        }
+        let literal = j;
+        let escaped = matches!(b.get(j), Some(b'E' | b'e')) && b.get(j + 1) == Some(&b'\'');
+        if escaped {
+            j += 1;
+        }
+        if b.get(j) != Some(&b'\'') {
+            i += KEY.len();
+            continue;
+        }
+        let mut k = j + 1;
+        let end = loop {
+            match b.get(k) {
+                None => break b.len(),
+                Some(b'\\') if escaped => k += 2,
+                Some(b'\'') if b.get(k + 1) == Some(&b'\'') => k += 2,
+                Some(b'\'') => break k + 1,
+                Some(_) => k += 1,
+            }
+        }
+        .min(b.len());
+        out.push_str(&sql[copied..literal]);
+        out.push_str("'xxxxxx'");
+        copied = end;
+        i = end;
+    }
+    out.push_str(&sql[copied..]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,6 +312,48 @@ mod tests {
         assert_eq!(PgActivityStats::default().hit_percent(), None);
         assert_eq!(signal_sql(42, false), "SELECT pg_catalog.pg_cancel_backend(42)");
         assert_eq!(signal_sql(42, true), "SELECT pg_catalog.pg_terminate_backend(42)");
+    }
+
+    #[test]
+    fn password_literals_are_redacted() {
+        let r = redact_passwords;
+        assert_eq!(
+            r("ALTER ROLE app PASSWORD 's3cret'"),
+            "ALTER ROLE app PASSWORD 'xxxxxx'"
+        );
+        assert_eq!(
+            r("create role a with login encrypted password 'it''s' valid until 'x'"),
+            "create role a with login encrypted password 'xxxxxx' valid until 'x'"
+        );
+        assert_eq!(r("ALTER ROLE a PASSWORD E'a\\'b''c'"), "ALTER ROLE a PASSWORD 'xxxxxx'");
+        assert_eq!(r("ALTER ROLE a PASSWORD\n  'x' ; SELECT 'é'"), "ALTER ROLE a PASSWORD\n  'xxxxxx' ; SELECT 'é'");
+        // a literal the cut ends
+        assert_eq!(r("ALTER ROLE a PASSWORD 'abc"), "ALTER ROLE a PASSWORD 'xxxxxx'");
+        // not a keyword, or no literal
+        assert_eq!(r("SELECT password_hash FROM t"), "SELECT password_hash FROM t");
+        assert_eq!(r("ALTER ROLE a PASSWORD NULL"), "ALTER ROLE a PASSWORD NULL");
+        assert_eq!(r("WHERE password = 'x'"), "WHERE password = 'x'");
+        assert_eq!(r("password"), "password");
+    }
+
+    #[test]
+    fn a_guarded_signal_checks_the_target() {
+        let sql = guarded_signal_sql(42, true, Some("1700000000.123456"));
+        assert!(sql.contains("pg_terminate_backend(a.pid)"));
+        assert!(sql.contains("= '1700000000.123456'") && sql.contains("a.pid = 42"));
+        assert!(!guarded_signal_sql(42, false, None).contains("backend_start"));
+        let row = |cells: &[Option<&str>]| -> Vec<Option<String>> {
+            cells.iter().map(|c| c.map(String::from)).collect()
+        };
+        assert_eq!(signal_outcome(42, None), Ok(false));
+        let sent = row(&[Some("client backend"), Some("f"), Some("t")]);
+        assert_eq!(signal_outcome(42, Some(&sent)), Ok(true));
+        let own = row(&[Some("client backend"), Some("t"), None]);
+        assert!(signal_outcome(42, Some(&own)).unwrap_err().contains("this session"));
+        let worker = row(&[Some("autovacuum worker"), Some("f"), None]);
+        assert!(signal_outcome(42, Some(&worker)).unwrap_err().contains("not a client"));
+        let reused = row(&[Some("client backend"), Some("f"), None]);
+        assert!(signal_outcome(42, Some(&reused)).unwrap_err().contains("another session"));
     }
 
     #[test]

@@ -6,7 +6,10 @@
 //! without a server.
 
 use crate::model::Result;
-use crate::pg::activity::{PgActivity, PgActivityStats, PgLock, PgPrepared, PgSession};
+use crate::pg::activity::{
+    LOCK_CAP, PgActivity, PgActivityStats, PgLock, PgPrepared, PgSession, QUERY_CUT,
+    redact_passwords,
+};
 use crate::pg::quote_literal;
 
 type Row = Vec<Option<String>>;
@@ -24,31 +27,43 @@ fn sessions_sql(database: Option<&str>) -> String {
            extract(epoch FROM clock_timestamp() - a.xact_start)::text, \
            extract(epoch FROM clock_timestamp() - a.query_start)::text, \
            extract(epoch FROM clock_timestamp() - a.state_change)::text, \
-           a.query, array_to_string(pg_catalog.pg_blocking_pids(a.pid), ','), \
-           a.pid = pg_catalog.pg_backend_pid() \
+           left(a.query, {QUERY_CUT}), \
+           CASE WHEN a.wait_event_type = 'Lock' \
+                THEN array_to_string(pg_catalog.pg_blocking_pids(a.pid), ',') END, \
+           a.pid = pg_catalog.pg_backend_pid(), \
+           extract(epoch FROM a.backend_start)::text, \
+           (a.state LIKE 'idle in transaction%' \
+            OR (a.state = 'active' AND a.xact_start < a.query_start)), \
+           length(a.query) > {QUERY_CUT} \
          FROM pg_catalog.pg_stat_activity a \
          WHERE a.backend_type = 'client backend'{only} ORDER BY a.pid"
     )
 }
 
+/// A lock a prepared transaction holds has no pid. Its virtual transaction is `-1/<xid>`, which
+/// names the row of `pg_prepared_xacts`.
 fn locks_sql(database: Option<&str>) -> String {
     let only = database
         .map(|db| {
+            let db = quote_literal(db);
             format!(
-                " AND l.pid IN (SELECT pid FROM pg_catalog.pg_stat_activity WHERE datname = {})",
-                quote_literal(db)
+                " AND (l.pid IN (SELECT pid FROM pg_catalog.pg_stat_activity WHERE datname = {db}) \
+                  OR p.database = {db})"
             )
         })
         .unwrap_or_default();
     format!(
-        "SELECT l.pid::text, d.datname, \
+        "SELECT COALESCE(l.pid, 0)::text, d.datname, \
            CASE WHEN l.relation IS NULL THEN NULL \
                 WHEN d.datname = current_database() THEN l.relation::regclass::text \
                 ELSE l.relation::text END, \
-           l.locktype, l.mode, l.granted \
+           l.locktype, l.mode, l.granted, p.gid, count(*) OVER ()::text \
          FROM pg_catalog.pg_locks l LEFT JOIN pg_catalog.pg_database d ON d.oid = l.database \
-         WHERE l.pid IS NOT NULL AND l.pid <> pg_catalog.pg_backend_pid(){only} \
-         ORDER BY l.granted, l.pid"
+         LEFT JOIN pg_catalog.pg_prepared_xacts p \
+           ON l.pid IS NULL AND l.virtualtransaction = '-1/' || p.transaction::text \
+         WHERE ((l.pid IS NOT NULL AND l.pid <> pg_catalog.pg_backend_pid()) \
+                OR p.gid IS NOT NULL){only} \
+         ORDER BY l.granted, l.pid LIMIT {LOCK_CAP}"
     )
 }
 
@@ -83,13 +98,17 @@ pub fn read(
     mut rows: impl FnMut(&str) -> Result<Vec<Row>>,
 ) -> Result<PgActivity> {
     let sessions = rows(&sessions_sql(database))?.iter().map(session).collect();
-    let locks = rows(&locks_sql(database))?.iter().map(lock).collect();
+    let lock_rows = rows(&locks_sql(database))?;
+    let total = lock_rows.first().map_or(0, |r| int(r, 7).max(0) as usize);
+    let locks: Vec<PgLock> = lock_rows.iter().map(lock).collect();
+    let locks_more = total.saturating_sub(locks.len());
     let prepared = rows(&prepared_sql(database))?.iter().map(prepared).collect();
     let stats_rows = rows(&stats_sql(database))?;
     let (stats, databases) = stats_rows.first().map(stats).unwrap_or_default();
     Ok(PgActivity {
         sessions,
         locks,
+        locks_more,
         prepared,
         stats,
         databases,
@@ -129,18 +148,22 @@ fn session(r: &Row) -> PgSession {
         xact_secs: secs(r, 8),
         query_secs: secs(r, 9),
         state_secs: secs(r, 10),
-        query: st(r, 11),
+        query: redact_passwords(&st(r, 11)),
+        query_truncated: flag(r, 16),
         blocked_by: st(r, 12)
             .split(',')
             .filter_map(|p| p.trim().parse().ok())
             .collect(),
         own: flag(r, 13),
+        backend_start: s(r, 14),
+        in_transaction: flag(r, 15),
     }
 }
 
 fn lock(r: &Row) -> PgLock {
     PgLock {
         pid: int(r, 0) as i32,
+        prepared: s(r, 6),
         database: s(r, 1),
         relation: s(r, 2),
         lock_type: st(r, 3),
@@ -195,15 +218,18 @@ mod tests {
                 row(&[
                     "4121", "app", "swingo-api", "swingo", "10.0.0.5", "active", "Lock",
                     "transactionid", "134.5", "134.2", "134.2", "UPDATE orders SET x = 1", "4133",
-                    "f",
+                    "f", "1700000000.25", "t", "f",
                 ]),
                 row(&[
                     "4160", "postgres", "kubiq", "swingo", "", "active", "", "", "0.01", "0.01",
-                    "0.01", "SELECT 1", "", "t",
+                    "0.01", "ALTER ROLE a PASSWORD 'pw'", "", "t", "", "f", "t",
                 ]),
             ]
         } else if sql.contains("pg_locks") {
-            vec![row(&["4121", "swingo", "", "transactionid", "ShareLock", "f"])]
+            vec![
+                row(&["4121", "swingo", "", "transactionid", "ShareLock", "f", "", "2003"]),
+                row(&["0", "swingo", "orders", "relation", "RowExclusiveLock", "t", "tx1", "2003"]),
+            ]
         } else if sql.contains("pg_prepared_xacts") {
             vec![row(&["tx1", "app", "swingo", "2026-01-01 00:00:00+00", "777"])]
         } else {
@@ -227,9 +253,16 @@ mod tests {
         assert_eq!(s.query_secs, Some(134.2));
         assert!(!s.own && a.sessions[1].own && a.sessions[1].blocked_by.is_empty());
         assert_eq!(a.sessions[1].client, None);
+        assert_eq!(s.backend_start.as_deref(), Some("1700000000.25"));
+        assert!(s.in_transaction && !s.query_truncated);
+        let own = &a.sessions[1];
+        assert!(!own.in_transaction && own.query_truncated && own.backend_start.is_none());
+        assert_eq!(own.query, "ALTER ROLE a PASSWORD 'xxxxxx'");
         let l = &a.locks[0];
         assert_eq!((l.pid, l.relation.as_deref(), l.granted), (4121, None, false));
         assert_eq!(l.mode, "ShareLock");
+        assert_eq!((a.locks[1].pid, a.locks[1].prepared.as_deref()), (0, Some("tx1")));
+        assert_eq!(a.locks_more, 2001);
         assert_eq!(a.prepared[0].gid, "tx1");
         assert_eq!(a.stats.transactions, 1500);
         assert_eq!(a.stats.hit_percent(), Some(99.0));

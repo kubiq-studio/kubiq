@@ -439,6 +439,7 @@ fn activity_and_signals_are_refused_off_postgres_advanced() {
         request,
         pid: 4121,
         terminate: true,
+        backend_start: None,
     });
     let (asked, pid, result) = rig.next(|m| match m {
         Message::DbBackendSignaled {

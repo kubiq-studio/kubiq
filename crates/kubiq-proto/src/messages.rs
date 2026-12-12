@@ -2745,7 +2745,9 @@ pub enum Message {
         database: Option<String>,
     },
     /// Cancel the running query of backend `pid` (`terminate` false), or end its session
-    /// (`pg_terminate_backend`). Advanced PostgreSQL connections that are not read-only. Answered
+    /// (`pg_terminate_backend`). Advanced PostgreSQL connections that are not read-only. Only a
+    /// client backend other than the asking session is signalled, and, when `backend_start` is
+    /// given (`PgSession::backend_start`), only while the pid still names that session. Answered
     /// with [`Message::DbBackendSignaled`].
     DbSignalBackend {
         project_id: ProjectId,
@@ -2753,6 +2755,8 @@ pub enum Message {
         request: DbQueryId,
         pid: i32,
         terminate: bool,
+        #[serde(default)]
+        backend_start: Option<String>,
     },
 
     // ── Database family: host → UI ──────────────────────────────────

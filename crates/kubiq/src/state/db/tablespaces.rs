@@ -249,6 +249,19 @@ impl DbTablespacesTab {
     pub fn names(&self) -> Vec<String> {
         self.entries().into_iter().map(|e| e.space.name).collect()
     }
+
+    /// Why a new tablespace cannot take `name`: the `pg_` prefix is the server's own, or a
+    /// tablespace has the name, now or after a pending rename. `None`: the name is free.
+    pub fn new_name_error(&self, name: &str) -> Option<String> {
+        if name.starts_with("pg_") {
+            return Some("A tablespace name cannot start with pg_.".to_string());
+        }
+        let taken = self
+            .entries()
+            .iter()
+            .any(|e| e.space.name == name || name_view(&self.batch, e) == name);
+        taken.then(|| format!("A tablespace named {name} exists."))
+    }
 }
 
 // ── The edits, on a panel's batch ───────────────────────────────────
@@ -500,6 +513,21 @@ mod tests {
         );
         toggle_drop(&mut tab.batch, &entry);
         assert_eq!(tab.batch.len(), 1, "dropping a new one removes its create");
+    }
+
+    #[test]
+    fn a_new_name_is_free_of_pg_and_of_every_name_now_or_after_a_rename() {
+        let mut tab = DbTablespacesTab::new(DbConnId::generate());
+        tab.list = Some(Ok(PgTablespaces {
+            tablespaces: vec![held("fast").space],
+            roles: vec![],
+        }));
+        assert!(tab.new_name_error("pg_mine").unwrap().contains("pg_"));
+        assert!(tab.new_name_error("fast").is_some());
+        assert!(tab.new_name_error("quick").is_none());
+        set_name(&mut tab.batch, &held("fast"), "quick".into());
+        assert!(tab.new_name_error("quick").is_some());
+        assert!(tab.new_name_error("cold").is_none());
     }
 
     #[test]
