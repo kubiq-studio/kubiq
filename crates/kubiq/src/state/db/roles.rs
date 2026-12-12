@@ -1022,7 +1022,7 @@ mod tests {
         assert_eq!(batch.len(), 1);
         assert_eq!(
             batch.preview_sql(),
-            "CREATE ROLE etl WITH LOGIN PASSWORD 'xxxxxx';"
+            "-- CREATE ROLE etl with a password: runs only through Apply in the Roles panel."
         );
         batch.set(PgChange::GrantMembership {
             role: "readers".into(),
