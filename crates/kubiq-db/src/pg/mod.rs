@@ -5,7 +5,9 @@
 //! without a server, like [`crate::edit::render_batch`].
 
 pub mod acl;
+pub mod change;
 pub mod ddl;
+pub mod scram;
 
 use serde::{Deserialize, Serialize};
 
@@ -62,7 +64,11 @@ pub struct PgColumn {
     pub default: Option<String>,
     /// `a` always, `d` by default, `None` not an identity column.
     pub identity: Option<char>,
+    /// A generated column, stored or virtual.
     pub generated: bool,
+    /// A virtual generated column (`attgenerated = 'v'`, PostgreSQL 18). Implies `generated`.
+    #[serde(default)]
+    pub generated_virtual: bool,
     /// A collation that differs from the type's own, as quoted SQL (`pg_catalog."C"`).
     pub collation: Option<String>,
     pub comment: Option<String>,
@@ -119,8 +125,8 @@ pub struct PgStat {
     pub value: String,
 }
 
-/// Quote an identifier the way `quote_ident` does: bare when it is a lower-case word that is not
-/// reserved, double-quoted otherwise.
+/// Quote an identifier the way `quote_ident` does: bare when it is a lower-case word that is not a
+/// key word (unreserved key words excepted), double-quoted otherwise.
 pub fn quote_ident(name: &str) -> String {
     let bare = !name.is_empty()
         && name
@@ -129,8 +135,10 @@ pub fn quote_ident(name: &str) -> String {
             .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
         && name
             .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '$')
-        && !RESERVED.contains(&name);
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        && !RESERVED.contains(&name)
+        && !COL_NAME.contains(&name)
+        && !TYPE_FUNC_NAME.contains(&name);
     if bare {
         name.to_string()
     } else {
@@ -138,9 +146,14 @@ pub fn quote_ident(name: &str) -> String {
     }
 }
 
-/// Quote a string literal.
+/// Quote a string literal. A text with a backslash becomes an escape string (`E'…'`, backslashes
+/// doubled), so it reads the same whatever `standard_conforming_strings` says.
 pub fn quote_literal(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "''"))
+    if text.contains('\\') {
+        format!("E'{}'", text.replace('\\', "\\\\").replace('\'', "''"))
+    } else {
+        format!("'{}'", text.replace('\'', "''"))
+    }
 }
 
 /// `schema.name`, each part quoted.
@@ -161,6 +174,27 @@ const RESERVED: &[&str] = &[
     "union", "unique", "user", "using", "variadic", "when", "where", "window", "with",
 ];
 
+/// The key words that cannot be a function or type name (`COL_NAME_KEYWORD`).
+const COL_NAME: &[&str] = &[
+    "between", "bigint", "bit", "boolean", "char", "character", "coalesce", "dec", "decimal",
+    "exists", "extract", "float", "greatest", "grouping", "inout", "int", "integer", "interval",
+    "json", "json_array", "json_arrayagg", "json_exists", "json_object", "json_objectagg",
+    "json_query", "json_scalar", "json_serialize", "json_table", "json_value", "least",
+    "merge_action", "national", "nchar", "none", "normalize", "nullif", "numeric", "out",
+    "overlay", "position", "precision", "real", "row", "setof", "smallint", "substring", "time",
+    "timestamp", "treat", "trim", "values", "varchar", "xmlattributes", "xmlconcat", "xmlelement",
+    "xmlexists", "xmlforest", "xmlnamespaces", "xmlparse", "xmlpi", "xmlroot", "xmlserialize",
+    "xmltable",
+];
+
+/// The key words that can be a function or type name but not a column name
+/// (`TYPE_FUNC_NAME_KEYWORD`).
+const TYPE_FUNC_NAME: &[&str] = &[
+    "authorization", "binary", "collation", "concurrently", "cross", "current_schema", "freeze",
+    "full", "ilike", "inner", "is", "isnull", "join", "left", "like", "natural", "notnull",
+    "outer", "overlaps", "right", "similar", "tablesample", "verbose",
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,5 +206,55 @@ mod tests {
         assert_eq!(quote_ident("user"), "\"user\"");
         assert_eq!(quote_ident("a\"b"), "\"a\"\"b\"");
         assert_eq!(quote_literal("it's"), "'it''s'");
+        for word in ["left", "join", "is", "verbose", "int", "values", "xmltable", "user"] {
+            assert_eq!(quote_ident(word), format!("\"{word}\""));
+        }
+        assert_eq!(quote_ident("name"), "name"); // unreserved
+        assert_eq!(quote_ident("a$b"), "\"a$b\"");
     }
+
+    #[test]
+    fn a_backslash_makes_an_escape_string() {
+        assert_eq!(quote_literal("a\\b"), "E'a\\\\b'");
+        assert_eq!(quote_literal("it's\\"), "E'it''s\\\\'");
+        assert_eq!(quote_literal("plain"), "'plain'");
+    }
+}
+
+/// The Roles panel: every role, as `pg_roles` and `pg_auth_members` give it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PgRole {
+    pub name: String,
+    pub login: bool,
+    pub superuser: bool,
+    pub createdb: bool,
+    pub createrole: bool,
+    pub inherit: bool,
+    pub replication: bool,
+    pub bypassrls: bool,
+    /// `-1` is no limit.
+    pub connection_limit: i32,
+    /// `rolvaliduntil` as text; `None` never expires.
+    pub valid_until: Option<String>,
+    /// Whether `valid_until` is in the past.
+    pub expired: bool,
+    /// The roles this role is a member of.
+    pub member_of: Vec<RoleMembership>,
+    /// The roles that are members of this role.
+    pub members: Vec<String>,
+    /// `ALTER ROLE … SET` values (`pg_db_role_setting`) that apply here: the role's own and the
+    /// role's in the current database, as `name=value`.
+    pub parameters: Vec<String>,
+    pub comment: Option<String>,
+    /// Sessions open now (`pg_stat_activity`).
+    pub sessions: i64,
+    /// Whether the role is a built-in `pg_*` role.
+    pub builtin: bool,
+}
+
+/// One membership edge.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoleMembership {
+    pub role: String,
+    pub admin: bool,
 }

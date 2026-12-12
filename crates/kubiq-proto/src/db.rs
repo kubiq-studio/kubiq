@@ -17,7 +17,8 @@ use crate::messages::Secret;
 
 pub use kubiq_db::conn::{ConnectionConfig, DbKind, SslMode};
 pub use kubiq_db::dbml::StructureScope;
-pub use kubiq_db::pg::TableProps;
+pub use kubiq_db::pg::change::PgChange;
+pub use kubiq_db::pg::{PgRole, TableProps};
 pub use kubiq_db::edit::RowEdit;
 pub use kubiq_db::value::{DataType, Value};
 pub use kubiq_db::{
@@ -236,12 +237,15 @@ impl DbFailure {
     }
 }
 
-/// A batch of edits that was rolled back: which statement failed, and why.
+/// A batch of edits or changes that failed: which item failed, at which statement, and why.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DbEditFailure {
-    /// The failing statement's place in the batch.
+    /// The failing item's place in the batch: the change of a `DbAdminApply`, the row edit of a
+    /// `DbApplyEdits`. A change can render to several statements, so this is never a statement
+    /// index.
     pub index: u32,
-    /// The statement as it was sent.
+    /// The failing statement as the host logged it: a statement that carries a secret is its
+    /// masked preview. Empty when the batch failed before a statement ran.
     pub statement: String,
     pub failure: DbFailure,
 }
@@ -434,6 +438,57 @@ mod tests {
                 conn,
                 request: query,
                 result: Err(failure()),
+            },
+            Message::DbRoles {
+                project_id,
+                conn,
+                request: query,
+            },
+            Message::DbRolesResult {
+                project_id,
+                conn,
+                request: query,
+                result: Ok(vec![PgRole {
+                    name: "app".into(),
+                    login: true,
+                    connection_limit: -1,
+                    ..PgRole::default()
+                }]),
+            },
+            Message::DbRolesResult {
+                project_id,
+                conn,
+                request: query,
+                result: Err(failure()),
+            },
+            Message::DbAdminApply {
+                project_id,
+                conn,
+                request: query,
+                database: Some("app".into()),
+                changes: vec![
+                    PgChange::DropRole { name: "old".into() },
+                    PgChange::CreateRole {
+                        name: "new".into(),
+                        attrs: Default::default(),
+                    },
+                ],
+            },
+            Message::DbAdminApplied {
+                project_id,
+                conn,
+                request: query,
+                result: Ok(2),
+            },
+            Message::DbAdminApplied {
+                project_id,
+                conn,
+                request: query,
+                result: Err(DbEditFailure {
+                    index: 1,
+                    statement: "DROP ROLE old".into(),
+                    failure: failure(),
+                }),
             },
             Message::DbDbmlReady {
                 project_id,

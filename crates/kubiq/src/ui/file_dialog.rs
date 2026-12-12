@@ -429,9 +429,11 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 || crate::state::db::db_tab_label(&key),
                 |file| file.name.clone(),
             );
-            let what = match crate::state::db::db_table_from_key(&key) {
-                Some(_) => "pending row edits that were never applied",
-                None => "changes that were never written",
+            let pending = crate::state::db::db_table_from_key(&key).is_some()
+                || crate::state::db::db_roles_from_key(&key).is_some();
+            let what = match pending {
+                true => "pending changes that were never applied",
+                false => "changes that were never written",
             };
             confirm_modal(
                 "app-file-discard",

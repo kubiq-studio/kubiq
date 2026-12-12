@@ -157,6 +157,11 @@ impl Asks {
         true
     }
 
+    /// The conversation that parked the call `ask_id`. `None` when it is not being held.
+    pub fn owner(&self, ask_id: AskId) -> Option<AgentId> {
+        self.lock().get(&ask_id).map(|parked| parked.agent)
+    }
+
     /// Release a parked call without an answer. `false` when it is not being held.
     pub fn end(&self, ask_id: AskId, why: AskClosed) -> bool {
         let Some(parked) = self.lock().remove(&ask_id) else {

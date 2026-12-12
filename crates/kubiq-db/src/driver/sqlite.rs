@@ -21,7 +21,7 @@ use rusqlite::{Connection as Db, InterruptHandle, OpenFlags, Statement, types::V
 use super::{
     CancelHandle, ColumnMeta, Connection, DbError, DbObject, ExecOptions, ExecOutcome, ObjectKind,
     Plan, PlanFormat, Result, ResultSet, Structure, StructureScope, TableRef, Watchdog, canonical,
-    database_or_current, log_statement, plan, strip_terminator, structure,
+    database_or_current, log_statement, loggable, plan, strip_terminator, structure,
 };
 use crate::conn::{ConnectionConfig, DbKind, ParseError};
 use crate::value::{DataType, Value};
@@ -221,7 +221,7 @@ impl Sqlite {
         if toggle {
             let _ = self.db.pragma_update(None, "query_only", false);
         }
-        log_statement(DbKind::Sqlite, what, sql, ro, started, result)
+        log_statement(DbKind::Sqlite, what, loggable(sql, opts), ro, started, result)
     }
 }
 

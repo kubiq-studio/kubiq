@@ -1,0 +1,531 @@
+//! Confirmed writes: every change an agent asks of a database waits for the user's *Apply* (`D262`).
+//!
+//! A write tool (`execute`, `apply_changes`, `edit_rows`, a writing `run_editor`) runs nothing. It
+//! checks its arguments, renders the SQL it would run, files a [`PendingWrite`] here and arms a
+//! confirm dialog against the calling conversation ([`crate::armed::Armed`], `D210`). The tool
+//! returns at once. The dialog is raised when the turn ends, with the connection, the database and
+//! the whole SQL in the *Apply* option's preview.
+//!
+//! The coordinator settles each row: [`Writes::decide`] on an answer, [`Writes::dismiss`] on a
+//! closed dialog, both **before** [`crate::armed::Armed`] sees the same answer. When the batch is
+//! complete (`G362`) it takes the batch's writes with [`Writes::take`] and hands them to
+//! [`settle`] on a thread of its own. That thread runs each write the user applied, in the order
+//! the dialogs were raised, and prompts the agent once with every outcome. A write that was
+//! rejected, dismissed or never answered runs nothing.
+//!
+//! A row that leaves the armed table with no decision (a failed turn drops what it armed, a typed
+//! prompt closes what is on screen) leaves its write here. [`Writes::file`] forgets such writes,
+//! and the coordinator forgets a conversation's writes when it closes that conversation's dialogs.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use kubiq_db::pg::change::{PgChange, batch_is_transactional};
+use kubiq_proto::ask::{AskOption, AskOutcome, AskQuestion};
+use kubiq_proto::db::{DbEditFailure, DbFailureKind, RowEdit, TableRef};
+use kubiq_proto::ids::{AskId, ProjectId};
+use kubiq_proto::work::AgentId;
+
+use crate::armed::Armed;
+use crate::db::agent::AgentConn;
+
+/// The confirm dialog's two options. The coordinator reads the answer by these labels.
+pub const APPLY: &str = "Apply";
+pub const REJECT: &str = "Reject";
+/// The dialog's tab label, at most `kubiq_proto::ask::HEADER_MAX` characters.
+const HEADER: &str = "DB write";
+/// The most writes one conversation can have waiting for the user.
+pub const MAX_PENDING: usize = 10;
+
+/// The agent that asked for a write, owned so the write can run after the call returned.
+#[derive(Clone, Debug)]
+pub struct Caller {
+    pub agent: AgentId,
+    pub key: String,
+    pub title: String,
+    pub project: ProjectId,
+    pub path: PathBuf,
+}
+
+/// What a write runs once applied.
+#[derive(Clone, Debug)]
+pub enum Write {
+    /// `execute`, or a writing `run_editor`: statements run one after another, each committed on
+    /// its own, stopping at the first failure.
+    Statements {
+        statements: Vec<String>,
+        max_rows: usize,
+        max_field_size: usize,
+        timeout: Duration,
+        /// `execute`'s query panel, by name: opened when the write runs.
+        panel: Option<String>,
+        /// A `run_editor`'s own editor session, where the results are shown.
+        editor: Option<kubiq_proto::ids::DbSessionId>,
+    },
+    /// `apply_changes`: advanced-mode changes, rendered again by the host and run as one unit.
+    Changes {
+        changes: Vec<PgChange>,
+        timeout: Duration,
+    },
+    /// `edit_rows`: row edits of one table, in one transaction.
+    Rows {
+        table: TableRef,
+        edits: Vec<RowEdit>,
+        timeout: Duration,
+    },
+}
+
+/// What the user said about one write.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Decision {
+    /// Run it. `notes` is what the user wrote beside the answer.
+    Apply { notes: Option<String> },
+    /// Do not run it. `said` is what the user wrote, if anything.
+    Reject { said: Option<String> },
+    /// The dialog was closed without an answer.
+    Dismissed,
+}
+
+/// One write waiting for the user.
+#[derive(Clone, Debug)]
+pub struct PendingWrite {
+    pub caller: Caller,
+    /// Which tool filed it, for the report.
+    pub tool: &'static str,
+    pub conn: AgentConn,
+    /// `None` is the connection's configured database.
+    pub database: Option<String>,
+    /// The statements as the user is shown them: secrets masked.
+    pub preview: Vec<String>,
+    pub write: Write,
+    pub decision: Option<Decision>,
+}
+
+impl PendingWrite {
+    /// The database as the dialog and the report name it.
+    pub fn database_label(&self) -> String {
+        self.database
+            .clone()
+            .or_else(|| self.conn.database.clone())
+            .unwrap_or_else(|| "(the connection's default)".to_string())
+    }
+
+    /// What the write does, in a few words.
+    fn summary(&self) -> String {
+        let n = self.preview.len();
+        let plural = |n: usize, one: &str, many: &str| {
+            format!("{n} {}", if n == 1 { one } else { many })
+        };
+        match &self.write {
+            Write::Statements { .. } => format!("run {}", plural(n, "statement", "statements")),
+            Write::Changes { changes, .. } => format!(
+                "apply {} ({})",
+                plural(changes.len(), "schema or role change", "schema or role changes"),
+                plural(n, "statement", "statements")
+            ),
+            Write::Rows { table, edits, .. } => format!(
+                "edit rows of {}{} ({})",
+                table
+                    .schema
+                    .as_deref()
+                    .map(|s| format!("{s}."))
+                    .unwrap_or_default(),
+                table.name,
+                plural(edits.len(), "row edit", "row edits")
+            ),
+        }
+    }
+
+    /// The confirm dialog: one single-select question, the SQL in the *Apply* preview.
+    pub fn question(&self) -> AskQuestion {
+        let sql = self
+            .preview
+            .iter()
+            .map(|s| format!("{s};"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        AskQuestion {
+            question: format!(
+                "The agent wants to {} on connection '{}', database '{}'. Apply it?",
+                self.summary(),
+                self.conn.name,
+                self.database_label()
+            ),
+            header: HEADER.to_string(),
+            options: vec![
+                AskOption {
+                    label: APPLY.to_string(),
+                    description: "Run this SQL now.".to_string(),
+                    preview: Some(sql),
+                },
+                AskOption {
+                    label: REJECT.to_string(),
+                    description: "Run nothing. The agent is told.".to_string(),
+                    preview: None,
+                },
+            ],
+            multi_select: false,
+        }
+    }
+}
+
+/// Every write filed and not yet taken. Shared behind an `Arc` by the SQL tools (which file) and
+/// the coordinator (which decides and takes).
+#[derive(Default)]
+pub struct Writes {
+    rows: Mutex<HashMap<AskId, PendingWrite>>,
+}
+
+impl Writes {
+    /// Arm the confirm dialog for `write` and keep the write under its id. Writes whose rows left
+    /// the armed table without a decision are forgotten first. A conversation that already has
+    /// [`MAX_PENDING`] writes waiting is refused, and nothing is armed.
+    pub fn file(&self, armed: &Armed, write: PendingWrite) -> Result<AskId, String> {
+        let mut rows = self.lock();
+        rows.retain(|id, row| row.decision.is_some() || armed.holds(*id));
+        let agent = write.caller.agent;
+        if rows.values().filter(|row| row.caller.agent == agent).count() >= MAX_PENDING {
+            return Err(format!(
+                "this conversation already has {MAX_PENDING} database writes waiting for the \
+                 user. End your turn so the user can answer them, then ask again"
+            ));
+        }
+        let ask_id = armed.arm(agent, vec![write.question()]);
+        rows.insert(ask_id, write);
+        Ok(ask_id)
+    }
+
+    /// The conversation that filed the write `ask_id`. `None` when no write has this id.
+    pub fn owner(&self, ask_id: AskId) -> Option<AgentId> {
+        self.lock().get(&ask_id).map(|row| row.caller.agent)
+    }
+
+    /// Record the user's answer to a write's dialog. `false` when no write has this id.
+    pub fn decide(&self, ask_id: AskId, outcome: &AskOutcome) -> bool {
+        match self.lock().get_mut(&ask_id) {
+            Some(row) => {
+                row.decision = Some(decision(outcome));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The dialog was closed without an answer.
+    pub fn dismiss(&self, ask_id: AskId) {
+        if let Some(row) = self.lock().get_mut(&ask_id) {
+            row.decision = Some(Decision::Dismissed);
+        }
+    }
+
+    /// The writes of a settled batch, in the order its rows were raised. Rows that are not writes
+    /// are skipped.
+    pub fn take(&self, rows: &[AskId]) -> Vec<PendingWrite> {
+        let mut table = self.lock();
+        rows.iter().filter_map(|id| table.remove(id)).collect()
+    }
+
+    /// Forget every write of a conversation: its dialogs are closed and nothing will answer them.
+    pub fn forget_agent(&self, agent: AgentId) {
+        self.lock().retain(|_, row| row.caller.agent != agent);
+    }
+
+    pub fn len(&self) -> usize {
+        self.lock().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<AskId, PendingWrite>> {
+        self.rows
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// An answer as a decision. Only an *Apply* pick with no "Other" text applies. Anything else, a
+/// chat included, rejects.
+fn decision(outcome: &AskOutcome) -> Decision {
+    let AskOutcome::Answered(answers) = outcome else {
+        return Decision::Reject { said: None };
+    };
+    let Some(answer) = answers.iter().find(|a| a.question == 0) else {
+        return Decision::Reject { said: None };
+    };
+    let notes = answer.notes.clone().filter(|n| !n.trim().is_empty());
+    let other = answer.other.clone().filter(|o| !o.trim().is_empty());
+    if answer.chosen.iter().any(|c| c == APPLY) && other.is_none() {
+        return Decision::Apply { notes };
+    }
+    let said = match (other, notes) {
+        (Some(other), Some(notes)) => Some(format!("{other} ({notes})")),
+        (one, two) => one.or(two),
+    };
+    Decision::Reject { said }
+}
+
+/// Run every applied write of a batch through `run`, in order, and write the prompt that tells the
+/// agent what happened. `run` returns the outcome as text. It is called only for an applied write.
+pub fn settle(writes: Vec<PendingWrite>, mut run: impl FnMut(&PendingWrite) -> String) -> String {
+    let mut out = String::from(match writes.len() {
+        1 => "The user decided on the database write you asked for.\n",
+        _ => "The user decided on the database writes you asked for, in the order you asked.\n",
+    });
+    for (at, write) in writes.iter().enumerate() {
+        out.push_str(&format!(
+            "\n{}. {} on connection '{}', database '{}': ",
+            at + 1,
+            write.tool,
+            write.conn.name,
+            write.database_label()
+        ));
+        match &write.decision {
+            Some(Decision::Apply { notes }) => {
+                out.push_str("the user applied it.\n");
+                if let Some(notes) = notes {
+                    out.push_str(&format!("- Notes: {notes}\n"));
+                }
+                out.push_str(&run(write));
+                out.push('\n');
+            }
+            Some(Decision::Reject { said }) => {
+                out.push_str("the user rejected it. Nothing was run.\n");
+                if let Some(said) = said {
+                    out.push_str(&format!("- The user said: {said}\n"));
+                }
+            }
+            Some(Decision::Dismissed) | None => {
+                out.push_str("the user closed the dialog without an answer. Nothing was run.\n");
+            }
+        }
+    }
+    out
+}
+
+/// A failed batch (`apply_changes`, `edit_rows`) as the agent reads it. `unit` names what
+/// `failure.index` counts (`change`, `edit`). A `Timeout` with no statement is the wait running
+/// out ([`crate::db::agent::AgentDb::apply_changes`]): the batch may have run, so the report says
+/// the outcome is unknown.
+pub fn failed_batch(failure: &DbEditFailure, transactional: bool, unit: &str, text: &str) -> String {
+    if failure.statement.is_empty() && failure.failure.kind == DbFailureKind::Timeout {
+        return format!(
+            "The outcome is unknown: the batch did not answer in time, and some or all of it may \
+             have run.\nError: {text}\nRead the database again before you retry."
+        );
+    }
+    let what = if failure.statement.is_empty() {
+        format!("at {unit} {} before any statement ran", failure.index + 1)
+    } else {
+        format!("at {unit} {}: {}", failure.index + 1, failure.statement)
+    };
+    let after = if transactional {
+        "The whole batch was rolled back."
+    } else {
+        "The batch could not run in a transaction: the statements before it stay applied."
+    };
+    format!("Failed {what}\nError: {text}\n{after}")
+}
+
+/// Whether a batch of changes runs as one transaction.
+pub fn transactional(changes: &[PgChange]) -> bool {
+    batch_is_transactional(changes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kubiq_db::conn::DbKind;
+    use kubiq_proto::ask::AskAnswer;
+    use kubiq_proto::db::DbAgentSettings;
+
+    fn conn() -> AgentConn {
+        AgentConn {
+            id: kubiq_proto::ids::DbConnId::generate(),
+            name: "main".to_string(),
+            kind: DbKind::Postgres,
+            database: Some("shop".to_string()),
+            agent: DbAgentSettings::default(),
+            read_only: false,
+            advanced: true,
+        }
+    }
+
+    fn pending(agent: AgentId) -> PendingWrite {
+        PendingWrite {
+            caller: Caller {
+                agent,
+                key: agent.to_string(),
+                title: "agent".to_string(),
+                project: ProjectId::generate(),
+                path: PathBuf::from("/tmp/p"),
+            },
+            tool: "execute",
+            conn: conn(),
+            database: None,
+            preview: vec!["DELETE FROM orders WHERE id = 1".to_string()],
+            write: Write::Statements {
+                statements: vec!["DELETE FROM orders WHERE id = 1".to_string()],
+                max_rows: 10,
+                max_field_size: 100,
+                timeout: Duration::from_secs(1),
+                panel: None,
+                editor: None,
+            },
+            decision: None,
+        }
+    }
+
+    fn picked(label: &str) -> AskOutcome {
+        AskOutcome::Answered(vec![AskAnswer {
+            question: 0,
+            chosen: vec![label.to_string()],
+            other: None,
+            notes: None,
+        }])
+    }
+
+    /// The whole path a write takes in the coordinator: filed, raised, answered, settled.
+    fn through(outcome: Option<AskOutcome>) -> (String, usize) {
+        let armed = Armed::new();
+        let writes = Writes::default();
+        let agent = AgentId::generate();
+        let ask_id = writes.file(&armed, pending(agent)).unwrap();
+        assert_eq!(armed.fire(agent).len(), 1, "the dialog is raised at the turn end");
+        let answering = match &outcome {
+            Some(outcome) => {
+                assert!(writes.decide(ask_id, outcome));
+                armed.answer(ask_id, outcome)
+            }
+            None => {
+                writes.dismiss(ask_id);
+                armed.close(ask_id)
+            }
+        };
+        let crate::armed::Answering::Settled(settled) = answering else {
+            panic!("a batch of one settles at once");
+        };
+        let taken = writes.take(&settled.rows);
+        assert!(writes.is_empty());
+        let mut runs = 0;
+        let text = settle(taken, |_| {
+            runs += 1;
+            "ran".to_string()
+        });
+        (text, runs)
+    }
+
+    #[test]
+    fn filing_a_write_arms_a_confirm_dialog_and_runs_nothing() {
+        let armed = Armed::new();
+        let writes = Writes::default();
+        let agent = AgentId::generate();
+        let ask_id = writes.file(&armed, pending(agent)).unwrap();
+        assert!(armed.holds(ask_id));
+        assert_eq!(writes.len(), 1);
+        let raised = armed.fire(agent);
+        let question = &raised[0].questions[0];
+        kubiq_proto::ask::check(std::slice::from_ref(question)).expect("drawable");
+        assert!(question.question.contains("'main'"), "{}", question.question);
+        assert!(question.question.contains("'shop'"), "{}", question.question);
+        assert_eq!(question.options[0].label, APPLY);
+        assert_eq!(question.options[1].label, REJECT);
+        assert_eq!(
+            question.options[0].preview.as_deref(),
+            Some("DELETE FROM orders WHERE id = 1;")
+        );
+    }
+
+    #[test]
+    fn a_write_runs_only_after_apply() {
+        let (text, runs) = through(Some(picked(APPLY)));
+        assert_eq!(runs, 1);
+        assert!(text.contains("the user applied it"), "{text}");
+        assert!(text.contains("ran"), "{text}");
+    }
+
+    #[test]
+    fn a_rejected_write_runs_nothing_and_says_so() {
+        let (text, runs) = through(Some(picked(REJECT)));
+        assert_eq!(runs, 0);
+        assert!(text.contains("the user rejected it"), "{text}");
+    }
+
+    #[test]
+    fn a_dismissed_or_chatted_write_runs_nothing() {
+        let (text, runs) = through(None);
+        assert_eq!(runs, 0);
+        assert!(text.contains("without an answer"), "{text}");
+        let (text, runs) = through(Some(AskOutcome::Chat));
+        assert_eq!(runs, 0);
+        assert!(text.contains("rejected"), "{text}");
+    }
+
+    #[test]
+    fn other_text_rejects_even_beside_apply() {
+        let outcome = AskOutcome::Answered(vec![AskAnswer {
+            question: 0,
+            chosen: vec![APPLY.to_string()],
+            other: Some("only the first one".to_string()),
+            notes: None,
+        }]);
+        assert_eq!(
+            decision(&outcome),
+            Decision::Reject {
+                said: Some("only the first one".to_string())
+            }
+        );
+    }
+
+    /// A write whose dialog left the armed table undecided (a failed turn) is forgotten by the next
+    /// filing, and a conversation's writes go with its dialogs.
+    #[test]
+    fn undecided_writes_whose_dialog_is_gone_are_forgotten() {
+        let armed = Armed::new();
+        let writes = Writes::default();
+        let agent = AgentId::generate();
+        writes.file(&armed, pending(agent)).unwrap();
+        armed.disarm(agent);
+        writes.file(&armed, pending(agent)).unwrap();
+        assert_eq!(writes.len(), 1);
+        writes.forget_agent(agent);
+        assert!(writes.is_empty());
+    }
+
+    #[test]
+    fn a_conversation_can_have_only_so_many_writes_waiting() {
+        let armed = Armed::new();
+        let writes = Writes::default();
+        let agent = AgentId::generate();
+        for _ in 0..MAX_PENDING {
+            writes.file(&armed, pending(agent)).unwrap();
+        }
+        let refused = writes.file(&armed, pending(agent)).unwrap_err();
+        assert!(refused.contains("waiting"), "{refused}");
+        assert_eq!(writes.len(), MAX_PENDING);
+        // another conversation is not held back
+        let other = AgentId::generate();
+        let id = writes.file(&armed, pending(other)).unwrap();
+        assert_eq!(writes.owner(id), Some(other));
+    }
+
+    #[test]
+    fn a_failed_batch_names_the_change_and_a_lost_wait_is_unknown() {
+        use kubiq_proto::db::DbFailure;
+        let at = |index, statement: &str, kind| DbEditFailure {
+            index,
+            statement: statement.to_string(),
+            failure: DbFailure::new(kind, "x"),
+        };
+        let text = failed_batch(&at(1, "DROP ROLE a", DbFailureKind::Query), true, "change", "boom");
+        assert!(text.contains("at change 2: DROP ROLE a"), "{text}");
+        assert!(text.contains("rolled back"), "{text}");
+        let text = failed_batch(&at(0, "", DbFailureKind::Timeout), true, "change", "late");
+        assert!(text.contains("outcome is unknown"), "{text}");
+        assert!(!text.contains("before any statement"), "{text}");
+        assert!(text.contains("Read the database again"), "{text}");
+    }
+}

@@ -33,6 +33,26 @@ pub enum NodeKind {
     },
     /// A line of text under a node: "(no objects)".
     Note,
+    /// The Admin group under an advanced PostgreSQL connection, after its databases.
+    Admin,
+    /// A row of the Admin group: it opens a panel.
+    AdminPanel(AdminPanel),
+}
+
+/// What a row of the Admin group opens. Only the rows whose panel exists are listed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdminPanel {
+    Roles,
+}
+
+impl AdminPanel {
+    pub const ALL: [AdminPanel; 1] = [AdminPanel::Roles];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AdminPanel::Roles => "Roles",
+        }
+    }
 }
 
 /// Where a node's children stand.
@@ -63,7 +83,11 @@ pub struct Node {
 impl Node {
     fn new(parent: &str, tag: &str, conn: DbConnId, kind: NodeKind, label: &str) -> Node {
         let load = match kind {
-            NodeKind::Group(_) | NodeKind::Column { .. } | NodeKind::Note => Load::Done,
+            NodeKind::Group(_)
+            | NodeKind::Column { .. }
+            | NodeKind::Note
+            | NodeKind::Admin
+            | NodeKind::AdminPanel(_) => Load::Done,
             _ => Load::Idle,
         };
         Node {
@@ -94,7 +118,18 @@ impl Node {
 
     /// Whether the row has a disclosure arrow.
     pub fn expandable(&self) -> bool {
-        !matches!(self.kind, NodeKind::Column { .. } | NodeKind::Note)
+        !matches!(
+            self.kind,
+            NodeKind::Column { .. } | NodeKind::Note | NodeKind::AdminPanel(_)
+        )
+    }
+
+    /// The panel a press on this row opens, for a row of the Admin group.
+    pub fn admin_panel(&self) -> Option<AdminPanel> {
+        match self.kind {
+            NodeKind::AdminPanel(panel) => Some(panel),
+            _ => None,
+        }
     }
 
     /// The table a double-click opens: relations only.
@@ -152,7 +187,11 @@ impl Node {
             NodeKind::Object(obj) => Some(DbNode::Columns {
                 table: obj.table_ref(),
             }),
-            NodeKind::Group(_) | NodeKind::Column { .. } | NodeKind::Note => None,
+            NodeKind::Group(_)
+            | NodeKind::Column { .. }
+            | NodeKind::Note
+            | NodeKind::Admin
+            | NodeKind::AdminPanel(_) => None,
         }
     }
 
@@ -199,14 +238,39 @@ impl Node {
     }
 }
 
-/// Shape a listing as the children of `parent`.
-fn fill(parent: &Node, kind: DbKind, listing: DbListing) -> Vec<Node> {
+/// The Admin group of an advanced connection, with one row per panel.
+fn admin_group(pid: &str, conn: DbConnId) -> Node {
+    let mut group = Node::new(pid, "a", conn, NodeKind::Admin, "Admin");
+    group.children = AdminPanel::ALL
+        .iter()
+        .map(|panel| {
+            Node::new(
+                &group.id,
+                "p",
+                conn,
+                NodeKind::AdminPanel(*panel),
+                panel.label(),
+            )
+        })
+        .collect();
+    group
+}
+
+/// Shape a listing as the children of `parent`. An `advanced` connection's databases are followed
+/// by the Admin group.
+fn fill(parent: &Node, kind: DbKind, listing: DbListing, advanced: bool) -> Vec<Node> {
     let (pid, conn) = (parent.id.as_str(), parent.conn);
     match (&parent.kind, listing) {
-        (NodeKind::Connection, DbListing::Names(names)) => names
-            .iter()
-            .map(|name| Node::new(pid, "d", conn, NodeKind::Database(name.clone()), name))
-            .collect(),
+        (NodeKind::Connection, DbListing::Names(names)) => {
+            let mut nodes: Vec<Node> = names
+                .iter()
+                .map(|name| Node::new(pid, "d", conn, NodeKind::Database(name.clone()), name))
+                .collect();
+            if advanced {
+                nodes.push(admin_group(pid, conn));
+            }
+            nodes
+        }
         (NodeKind::Database(database), DbListing::Names(names)) => names
             .iter()
             .map(|schema| {
@@ -525,6 +589,8 @@ pub struct DbTreeState {
     /// The tree as a focus of its own, separate from the filter above it. Made in `render`, where
     /// there is a `Context`.
     pub focus: Option<FocusHandle>,
+    /// The connections in advanced mode: their root lists the Admin group.
+    pub advanced: std::collections::HashSet<DbConnId>,
     /// The Test each settings row last sent, looked up in `DbState::probes`.
     pub tests: HashMap<DbConnId, DbProbeId>,
     /// The password prompt's field, made when the prompt first needs one.
@@ -535,6 +601,11 @@ impl DbTreeState {
     /// Follow the connection list: a root stays with its tree, a new connection gets a fresh
     /// root, a removed one takes its tree with it, and a rename relabels.
     pub fn sync(&mut self, connections: &[DbConnection]) {
+        self.advanced = connections
+            .iter()
+            .filter(|conn| conn.is_advanced())
+            .map(|conn| conn.id)
+            .collect();
         let mut held = std::mem::take(&mut self.roots);
         self.roots = connections
             .iter()
@@ -627,6 +698,21 @@ impl DbTreeState {
         Toggled::Ask(request)
     }
 
+    /// Show a count beside an Admin row, once its panel has read it.
+    pub fn set_admin_count(&mut self, conn: DbConnId, panel: AdminPanel, count: usize) {
+        fn walk(node: &mut Node, panel: AdminPanel, count: usize) {
+            if node.admin_panel() == Some(panel) {
+                node.detail = count.to_string();
+            }
+            for child in &mut node.children {
+                walk(child, panel, count);
+            }
+        }
+        if let Some(root) = self.root_mut(conn) {
+            walk(root, panel, count);
+        }
+    }
+
     /// A connection went away (disconnect, edit): its tree is closed and forgotten.
     pub fn reset(&mut self, conn: DbConnId) {
         if let Some(root) = self.root_mut(conn) {
@@ -656,6 +742,7 @@ impl DbTreeState {
         asked: &DbNode,
         result: Result<DbListing, kubiq_proto::db::DbFailure>,
     ) {
+        let advanced = self.advanced.contains(&conn);
         let Some(root) = self.root_mut(conn) else {
             return;
         };
@@ -664,7 +751,7 @@ impl DbTreeState {
         };
         match result {
             Ok(listing) => {
-                let children = fill(node, kind, listing);
+                let children = fill(node, kind, listing, advanced);
                 node.children = children;
                 node.load = Load::Done;
             }
@@ -725,7 +812,11 @@ impl DbTreeState {
             NodeKind::Database(_) | NodeKind::Schema { .. } => DbMenuRow::Container,
             NodeKind::Object(obj) if obj.kind.is_relation() => DbMenuRow::Relation,
             NodeKind::Column { .. } => DbMenuRow::Column,
-            NodeKind::Object(_) | NodeKind::Group(_) | NodeKind::Note => return None,
+            NodeKind::Object(_)
+            | NodeKind::Group(_)
+            | NodeKind::Note
+            | NodeKind::Admin
+            | NodeKind::AdminPanel(_) => return None,
         })
     }
 }
@@ -817,6 +908,33 @@ mod tests {
             .iter()
             .map(|row| row.node.label.clone())
             .collect()
+    }
+
+    #[test]
+    fn an_advanced_connection_lists_the_admin_group_after_its_databases() {
+        let mut conn = connection("prod");
+        conn.advanced = true;
+        let id = conn.id;
+        let mut tree = DbTreeState::default();
+        tree.sync(&[conn]);
+        let kind = DbKind::Postgres;
+        tree.connect(id, kind);
+        tree.apply(
+            id,
+            kind,
+            &DbNode::Databases,
+            Ok(DbListing::Names(vec!["shop".into()])),
+        );
+        let root = tree.root(id).unwrap();
+        assert_eq!(root.children.len(), 2);
+        let admin = &root.children[1];
+        assert!(matches!(admin.kind, NodeKind::Admin));
+        let roles = &admin.children[0];
+        assert_eq!(roles.admin_panel(), Some(AdminPanel::Roles));
+        assert!(!roles.expandable());
+        let roles_id = roles.id.clone();
+        tree.set_admin_count(id, AdminPanel::Roles, 7);
+        assert_eq!(tree.node(id, &roles_id).unwrap().detail, "7");
     }
 
     #[test]

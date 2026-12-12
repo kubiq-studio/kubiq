@@ -31,7 +31,7 @@ use mysql::{Column, Conn, Opts, OptsBuilder, SslOpts, Value as My};
 use super::{
     CancelHandle, ColumnMeta, Connection, DbError, DbObject, ExecOptions, ExecOutcome, ObjectKind,
     Plan, PlanFormat, Result, ResultSet, Structure, StructureScope, TableRef, Watchdog, canonical,
-    database_or_current, log_statement, plan, strip_terminator, structure,
+    database_or_current, log_statement, loggable, plan, strip_terminator, structure,
 };
 use crate::conn::{ConnectionConfig, DbKind, SslMode};
 use crate::edit::quote_ident;
@@ -413,7 +413,7 @@ impl MySql {
             }
             r
         })();
-        log_statement(DbKind::MySql, what, sql, ro, started, result)
+        log_statement(DbKind::MySql, what, loggable(sql, opts), ro, started, result)
     }
 
     fn explain_rows(&mut self, sql: &str) -> Result<ExplainRows> {

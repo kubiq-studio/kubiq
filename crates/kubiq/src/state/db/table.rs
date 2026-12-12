@@ -19,6 +19,8 @@ use kubiq_proto::db::{
 };
 use kubiq_proto::ids::{DbConnId, DbQueryId, DbSessionId};
 
+use super::changes::ChangeBatch;
+
 /// The page sizes the toolbar steps through; the first request uses [`DEFAULT_PAGE_SIZE`].
 pub const PAGE_SIZES: [u32; 5] = [50, 100, 200, 500, 1000];
 /// Rows per page when a tab opens.
@@ -161,6 +163,85 @@ pub struct DbTableTab {
     /// The table's properties, or why they could not be read. Asked for once, on the first
     /// property view, and again on Refresh.
     pub props: Option<Result<Box<TableProps>, String>>,
+    /// New properties arrived: the General fields are filled again from them.
+    pub props_refill: bool,
+    /// The property views' pending changes ([`ChangeBatch`]). Not run until Apply.
+    pub batch: ChangeBatch,
+    /// The `DbAdminApply` whose reply is still wanted; `Some` while the batch runs.
+    pub admin_request: Option<DbQueryId>,
+    /// Why the last Apply of the batch failed, with the failing statement.
+    pub batch_error: Option<String>,
+    /// The destructive-batch question is up.
+    pub confirm_apply: bool,
+    /// The General view's open choice list.
+    pub props_menu: Option<PropsMenu>,
+    /// The open add or edit dialog of a property view.
+    pub props_dialog: Option<PropsDialog>,
+}
+
+/// What a wanted `DbAdminApplied` did to the batch.
+#[derive(Debug)]
+pub enum AdminReply {
+    /// It ran: the changes it held, now cleared from the tab.
+    Applied(ChangeBatch),
+    /// It failed: the batch stays, and `batch_error` says why.
+    Failed,
+}
+
+/// A choice list of the General view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PropsMenu {
+    Owner,
+    Tablespace,
+}
+
+/// What an add or edit dialog of a property view makes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DialogKind {
+    AddColumn,
+    /// An existing column, by its original name.
+    EditColumn(String),
+    /// A pending new column, by its name in the batch.
+    EditNewColumn(String),
+    AddConstraint,
+    AddIndex,
+    Grant,
+}
+
+impl DialogKind {
+    pub fn title(&self) -> &'static str {
+        match self {
+            DialogKind::AddColumn => "Add column",
+            DialogKind::EditColumn(_) | DialogKind::EditNewColumn(_) => "Edit column",
+            DialogKind::AddConstraint => "Add constraint",
+            DialogKind::AddIndex => "Add index",
+            DialogKind::Grant => "Grant privileges",
+        }
+    }
+}
+
+/// The open dialog's own values. Its text fields are widgets, in the interface's box.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PropsDialog {
+    pub kind: DialogKind,
+    /// The dialog's check boxes. Column: not null. Index: unique, concurrently. Grant: with grant
+    /// option.
+    pub flags: [bool; 2],
+    /// Grant: which of [`kubiq_db::pg::acl::TABLE_PRIVILEGES`] are ticked.
+    pub privileges: [bool; 7],
+    /// Why the dialog cannot be saved yet.
+    pub error: Option<String>,
+}
+
+impl PropsDialog {
+    pub fn new(kind: DialogKind) -> Self {
+        Self {
+            kind,
+            flags: [false; 2],
+            privileges: [false; 7],
+            error: None,
+        }
+    }
 }
 
 impl DbTableTab {
@@ -201,6 +282,13 @@ impl DbTableTab {
             view: TableView::Data,
             props_request: None,
             props: None,
+            props_refill: false,
+            batch: ChangeBatch::default(),
+            admin_request: None,
+            batch_error: None,
+            confirm_apply: false,
+            props_menu: None,
+            props_dialog: None,
         }
     }
 
@@ -311,8 +399,61 @@ impl DbTableTab {
             return false;
         }
         self.props_request = None;
+        self.props_refill = result.is_ok();
         self.props = Some(result.map_err(|failure| describe_failure(&failure)));
         true
+    }
+
+    /// Whether the property views hold changes not yet applied.
+    pub fn batch_dirty(&self) -> bool {
+        !self.batch.is_empty()
+    }
+
+    /// Closing the tab loses something: pending row edits or a pending property batch.
+    pub fn close_blocked(&self) -> bool {
+        self.leave_blocked() || self.batch_dirty()
+    }
+
+    pub fn batch_applying(&self) -> bool {
+        self.admin_request.is_some()
+    }
+
+    /// Take a `DbAdminApplied`. `None`: the reply is not the wanted one. On success the batch is
+    /// cleared and the answer is the changes it held; on failure the batch stays and the error
+    /// names the failing statement.
+    pub fn accept_admin(
+        &mut self,
+        request: DbQueryId,
+        result: Result<u32, kubiq_proto::db::DbEditFailure>,
+    ) -> Option<AdminReply> {
+        if self.admin_request != Some(request) {
+            return None;
+        }
+        self.admin_request = None;
+        match result {
+            Ok(_) => {
+                self.batch_error = None;
+                Some(AdminReply::Applied(std::mem::take(&mut self.batch)))
+            }
+            Err(failure) => {
+                let transactional =
+                    kubiq_db::pg::change::batch_is_transactional(&self.batch.batch());
+                let tail = if transactional {
+                    "rolled back"
+                } else {
+                    "the statements before it ran"
+                };
+                // The host names the change by its place in the batch as sent. Its own preview
+                // text is shown, not the host's statement.
+                self.batch_error = Some(format!(
+                    "Change {} failed, {tail}: {}\n{}",
+                    failure.index + 1,
+                    describe_failure(&failure.failure),
+                    self.batch.preview_at(failure.index as usize)
+                ));
+                Some(AdminReply::Failed)
+            }
+        }
     }
 
     // ── Loading ─────────────────────────────────────────────────────
@@ -554,6 +695,58 @@ mod tests {
             tab.note.unwrap().text,
             "Applied 3 statements (5 rows affected) · 1 rows · 2 ms"
         );
+    }
+
+    #[test]
+    fn a_pending_batch_blocks_the_close_and_an_applied_one_is_cleared() {
+        use kubiq_db::pg::change::{PgChange, TableTarget};
+        use kubiq_proto::db::DbEditFailure;
+        let mut tab = tab();
+        assert!(!tab.close_blocked());
+        tab.batch.set(PgChange::DropIndex {
+            schema: "public".into(),
+            name: "orders_idx".into(),
+            concurrently: false,
+        });
+        tab.batch.set(PgChange::SetOwner {
+            table: TableTarget {
+                schema: "public".into(),
+                name: "orders".into(),
+            },
+            owner: "app".into(),
+        });
+        assert!(tab.close_blocked() && !tab.leave_blocked());
+        let request = DbQueryId::generate();
+        tab.admin_request = Some(request);
+        assert!(
+            tab.accept_admin(DbQueryId::generate(), Ok(2)).is_none(),
+            "a stale reply"
+        );
+        let failure = DbEditFailure {
+            index: 1,
+            statement: "ALTER TABLE public.orders OWNER TO app".into(),
+            failure: DbFailure::new(DbFailureKind::Query, "role \"app\" does not exist"),
+        };
+        assert!(matches!(
+            tab.accept_admin(request, Err(failure)),
+            Some(AdminReply::Failed)
+        ));
+        assert_eq!(tab.batch.len(), 2, "a failed batch stays");
+        let error = tab.batch_error.clone().unwrap();
+        assert!(
+            error.starts_with("Change 2 failed, rolled back:"),
+            "{error}"
+        );
+        assert!(
+            error.ends_with("OWNER TO app;"),
+            "the change's own preview: {error}"
+        );
+        tab.admin_request = Some(request);
+        let Some(AdminReply::Applied(applied)) = tab.accept_admin(request, Ok(2)) else {
+            panic!("applied");
+        };
+        assert_eq!(applied.len(), 2);
+        assert!(!tab.close_blocked() && tab.batch_error.is_none());
     }
 
     #[test]

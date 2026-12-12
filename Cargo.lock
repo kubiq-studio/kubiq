@@ -5526,15 +5526,20 @@ dependencies = [
 name = "kubiq-db"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "futures-util",
+ "hmac 0.13.0",
  "mysql",
+ "rand 0.10.3",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "sqlparser",
  "sqlx-core",
  "sqlx-postgres",
+ "stringprep",
  "thiserror 2.0.21",
  "tiberius",
  "tokio",

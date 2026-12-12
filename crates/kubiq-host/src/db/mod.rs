@@ -245,6 +245,41 @@ impl Db {
                 None,
                 Job::TableProps { request, table },
             ),
+            Message::DbRoles {
+                project_id,
+                conn,
+                request,
+            } => self.inner.submit(
+                &ctx,
+                Key::Meta(ctx.client, conn),
+                project_id,
+                conn,
+                None,
+                Job::Roles { request },
+            ),
+            Message::DbAdminApply {
+                project_id,
+                conn,
+                request,
+                database,
+                changes,
+            } => {
+                self.inner
+                    .runs
+                    .begin(ctx.client, DbSessionId::generate(), request);
+                self.inner.submit(
+                    &ctx,
+                    Key::Meta(ctx.client, conn),
+                    project_id,
+                    conn,
+                    None,
+                    Job::AdminApply {
+                        request,
+                        database,
+                        changes,
+                    },
+                );
+            }
             Message::DbTablePage {
                 project_id,
                 conn,

@@ -34,7 +34,7 @@ use crate::git::{
 };
 use crate::db::{
     ConnectionConfig, DbAgentSettings, DbConnState, DbConnection, DbEditFailure, DbEditor, DbFailure, DbKeystore, DbListing,
-    DbNode, DbOutcome, DbPage, DbRun, DbRunOptions, RowEdit, SecretEdit, StructureScope, TableProps, TableRef,
+    DbNode, DbOutcome, DbPage, DbRun, DbRunOptions, RowEdit, SecretEdit, StructureScope, PgChange, PgRole, TableProps, TableRef,
 };
 use crate::help::HelpCatalog;
 use crate::ids::{
@@ -2699,6 +2699,28 @@ pub enum Message {
         table: TableRef,
     },
 
+    /// Run a batch of advanced-mode changes on the window's admin session, as one unit: one
+    /// transaction when [`kubiq_db::pg::change::batch_is_transactional`] allows it, statement by
+    /// statement otherwise. A `CONCURRENTLY` index change must be alone in its batch
+    /// ([`kubiq_db::pg::change::validate_batch`]). The changes travel as structures and the host
+    /// renders them. PostgreSQL advanced connections only. Answered with
+    /// [`Message::DbAdminApplied`].
+    DbAdminApply {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+        /// The database to run in; `None` is the connection's own.
+        database: Option<String>,
+        changes: Vec<PgChange>,
+    },
+    /// Every role of an advanced PostgreSQL connection, for the Roles panel. Answered with
+    /// [`Message::DbRolesResult`].
+    DbRoles {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+    },
+
     // ── Database family: host → UI ──────────────────────────────────
     /// The connections, and whether this install can seal a password. Sent to every window of the
     /// project, as [`Message::KbSourcesListed`] is, so a settings form and an explorer agree.
@@ -2767,6 +2789,22 @@ pub enum Message {
         conn: DbConnId,
         request: DbQueryId,
         result: Result<Box<TableProps>, DbFailure>,
+    },
+    /// Answer to [`Message::DbAdminApply`], to the asker: the count of statements run, or the
+    /// failure. Its `index` is the failing change, never a statement index. A failed
+    /// transactional batch changed nothing.
+    DbAdminApplied {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+        result: Result<u32, DbEditFailure>,
+    },
+    /// Answer to [`Message::DbRoles`], to the asker.
+    DbRolesResult {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+        result: Result<Vec<PgRole>, DbFailure>,
     },
     /// Answer to [`Message::CreateDbFile`].
     DbFileCreated {
@@ -4507,6 +4545,10 @@ impl Message {
             | Message::CreateDbFile { project_id, .. }
             | Message::DbExportDbml { project_id, .. }
             | Message::DbTableProps { project_id, .. }
+            | Message::DbAdminApply { project_id, .. }
+            | Message::DbAdminApplied { project_id, .. }
+            | Message::DbRoles { project_id, .. }
+            | Message::DbRolesResult { project_id, .. }
             | Message::DbTablePropsResult { project_id, .. }
             | Message::DbDbmlReady { project_id, .. }
             | Message::DbConnectionsListed { project_id, .. }
@@ -4714,6 +4756,10 @@ impl Message {
             | Message::CreateDbFile { project_id, .. }
             | Message::DbExportDbml { project_id, .. }
             | Message::DbTableProps { project_id, .. }
+            | Message::DbAdminApply { project_id, .. }
+            | Message::DbAdminApplied { project_id, .. }
+            | Message::DbRoles { project_id, .. }
+            | Message::DbRolesResult { project_id, .. }
             | Message::DbTablePropsResult { project_id, .. }
             | Message::DbDbmlReady { project_id, .. }
             | Message::DbConnectionsListed { project_id, .. }

@@ -107,7 +107,7 @@ use crate::model::{
     ColumnMeta, DbError, DbObject, ExecOptions, ExecOutcome, ObjectKind, Result, ResultSet,
     TableRef,
 };
-use crate::pg::TableProps;
+use crate::pg::{PgRole, TableProps};
 use crate::plan::{Plan, PlanFormat};
 use crate::value::{DataType, Value, parse_cell};
 
@@ -208,6 +208,12 @@ pub trait Connection: Send {
     fn table_props(&mut self, _table: &TableRef) -> Result<Option<TableProps>> {
         Ok(None)
     }
+
+    /// Every role of the server ([`PgRole`]), for the Roles panel. Catalog queries only,
+    /// unlogged. Only PostgreSQL has it; every other engine answers `Ok(None)`.
+    fn roles(&mut self) -> Result<Option<Vec<PgRole>>> {
+        Ok(None)
+    }
 }
 
 /// `database`, or the current one when it is empty.
@@ -222,6 +228,12 @@ fn database_or_current(current: Option<String>, database: &str) -> Result<String
 /// `sql` without trailing whitespace and `;`, for wrapping in `EXPLAIN …`.
 fn strip_terminator(sql: &str) -> &str {
     sql.trim_end_matches(|c: char| c.is_whitespace() || c == ';')
+}
+
+/// The text the statement log writes for `sql`: [`crate::model::SECRET_STATEMENT`] when
+/// `opts.secret`, else `sql`.
+fn loggable<'a>(sql: &'a str, opts: &ExecOptions) -> &'a str {
+    if opts.secret { crate::model::SECRET_STATEMENT } else { sql }
 }
 
 /// Log one statement on target `kubiq_db::sql` and pass its result through.

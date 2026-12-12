@@ -399,6 +399,7 @@ impl WorkbenchPanel {
             // dirty dot and their running pulse are the panel packages' to say.
             PanelKind::DbTable(key) => db::table::tab(app, key, cx),
             PanelKind::DbSql(key) => db::sql::tab(app, key),
+            PanelKind::DbRoles(key) => db::roles::tab(app, key, cx),
             PanelKind::Browser(key) => browser::tab(app, key, cx),
             // One slot, two things in it: the tab says which, the way a file's tab says what it is
             // looking at.
@@ -697,7 +698,9 @@ impl BasePanel for WorkbenchPanel {
                 }
                 PanelKind::File(key) => app.closed_file_panel(key, cx),
                 PanelKind::Kb(key) => app.closed_kb_panel(key, cx),
-                PanelKind::DbTable(_) | PanelKind::DbSql(_) => app.closed_db_panel(&kind, cx),
+                PanelKind::DbTable(_) | PanelKind::DbSql(_) | PanelKind::DbRoles(_) => {
+                    app.closed_db_panel(&kind, cx)
+                }
                 PanelKind::Browser(_) => app.closed_browser_panel(&kind, cx),
                 PanelKind::Chat(id) => {
                     // The agent has to be read before the tab goes: `closed_chat_tab` takes the
@@ -833,8 +836,9 @@ fn body(
         PanelKind::KbExplorer => kb::render(app, cx),
         PanelKind::Kb(key) => drop_target(kb::render_doc(app, key, window, cx), cx),
         PanelKind::DbExplorer => db::explorer::render(app, cx),
-        PanelKind::DbTable(key) => db::table::render(app, key, cx),
+        PanelKind::DbTable(key) => db::table::render(app, key, window, cx),
         PanelKind::DbSql(key) => db::sql::render(app, key, cx),
+        PanelKind::DbRoles(key) => db::roles::render(app, key, window, cx),
         PanelKind::Browser(key) => browser::render(app, key, window, cx),
         PanelKind::Task => board::panel(app, window, cx),
         PanelKind::Board(_) => drop_target(centre(app, window, cx), cx),
@@ -1617,7 +1621,8 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
     let is_table = name == PanelKind::DB_TABLE;
     let is_sql = name == PanelKind::DB_SQL;
     let is_board = name == PanelKind::BOARD;
-    if !is_file && !is_doc && !is_table && !is_sql && !is_board {
+    let is_roles = name == PanelKind::DB_ROLES;
+    if !is_file && !is_doc && !is_table && !is_sql && !is_board && !is_roles {
         return PanelKind::from_name(&name);
     }
     let PanelInfo::Panel(payload) = &state.info else {
@@ -1629,6 +1634,9 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
     // A knowledge-base document writes the same payload under its own panel name, so what the
     // key rebuilds into is the name's answer rather than the payload's.
     let key = || kind.tab_key().map(str::to_string);
+    if is_roles {
+        return Some(PanelKind::DbRoles(key()?));
+    }
     match (is_doc, is_table, is_sql, is_board) {
         (true, ..) => Some(PanelKind::Kb(key()?)),
         (_, true, ..) => Some(PanelKind::DbTable(key()?)),

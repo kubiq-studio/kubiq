@@ -102,12 +102,13 @@ pub(super) fn read(
     props.columns = rows(&format!(
         "SELECT a.attname::text, format_type(a.atttypid, a.atttypmod), a.attnotnull, \
            pg_get_expr(d.adbin, d.adrelid), NULLIF(a.attidentity::text, ''), \
-           a.attgenerated::text = 's', \
+           a.attgenerated::text IN ('s', 'v'), \
            CASE WHEN a.attcollation <> t.typcollation \
                 THEN quote_ident(cn.nspname) || '.' || quote_ident(co.collname) END, \
            col_description(a.attrelid, a.attnum), \
            EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = a.attrelid \
-                   AND i.indisprimary AND a.attnum = ANY (i.indkey)) \
+                   AND i.indisprimary AND a.attnum = ANY (i.indkey)), \
+           a.attgenerated::text = 'v' \
          FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid \
          LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
          LEFT JOIN pg_collation co ON co.oid = a.attcollation AND a.attcollation <> t.typcollation \
@@ -125,6 +126,7 @@ pub(super) fn read(
         collation: s(r, 6),
         comment: s(r, 7),
         primary_key: flag(r, 8),
+        generated_virtual: flag(r, 9),
     })
     .collect();
 

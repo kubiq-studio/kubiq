@@ -7,7 +7,7 @@ summary: The rail's opt-in DB mode — the project's saved database connections 
 read_when: you are changing the DB mode — the explorer, a table or SQL tab, the connection form, the Databases settings section, the host's database sessions, how a password is kept, or the `kubiq-db` engine
 updated: 2026-12-12
 verified: 2026-11-10
-code_anchors: [crates/kubiq/src/state/db/open_file.rs, crates/kubiq/tests/db_open_file.rs, crates/kubiq-db/src/lib.rs, crates/kubiq-db/src/sql/readonly.rs, crates/kubiq-db/src/edit.rs, crates/kubiq-db/src/driver/mod.rs, crates/kubiq-db/src/dbml.rs, crates/kubiq-db/src/pg/mod.rs, crates/kubiq-db/src/pg/ddl.rs, crates/kubiq-db/src/pg/acl.rs, crates/kubiq-db/src/driver/postgres/props.rs, crates/kubiq-db/src/driver/structure.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-host/src/db/mod.rs, crates/kubiq-host/src/db/session.rs, crates/kubiq-host/src/db/jobs.rs, crates/kubiq-host/src/db/store.rs, crates/kubiq-host/src/db/secrets.rs, crates/kubiq-host/src/db/agent.rs, crates/kubiq-host/src/db/editors.rs, crates/kubiq-host/src/db/tunnel.rs, crates/kubiq/src/state/db/mod.rs, crates/kubiq/src/state/db/tree.rs, crates/kubiq/src/state/db/table.rs, crates/kubiq/src/state/db/sql.rs, crates/kubiq/src/state/db/pending.rs, crates/kubiq/src/app/db/mod.rs, crates/kubiq/src/app/db/table.rs, crates/kubiq/src/app/db/sql.rs, crates/kubiq/src/ui/db/mod.rs, crates/kubiq/src/ui/db/explorer.rs, crates/kubiq/src/ui/db/table.rs, crates/kubiq/src/ui/db/table_props.rs, crates/kubiq/src/ui/db/sql.rs, crates/kubiq/src/ui/db/conn_form.rs, crates/kubiq/src/ui/db/settings.rs]
+code_anchors: [crates/kubiq/src/state/db/open_file.rs, crates/kubiq/tests/db_open_file.rs, crates/kubiq-db/src/lib.rs, crates/kubiq-db/src/sql/readonly.rs, crates/kubiq-db/src/edit.rs, crates/kubiq-db/src/driver/mod.rs, crates/kubiq-db/src/dbml.rs, crates/kubiq-db/src/pg/mod.rs, crates/kubiq-db/src/pg/ddl.rs, crates/kubiq-db/src/pg/acl.rs, crates/kubiq-db/src/pg/change.rs, crates/kubiq-db/src/pg/scram.rs, crates/kubiq-host/src/mcp/sql/confirm.rs, crates/kubiq-db/src/driver/postgres/props.rs, crates/kubiq-db/src/driver/structure.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-host/src/db/mod.rs, crates/kubiq-host/src/db/session.rs, crates/kubiq-host/src/db/jobs.rs, crates/kubiq-host/src/db/store.rs, crates/kubiq-host/src/db/secrets.rs, crates/kubiq-host/src/db/agent.rs, crates/kubiq-host/src/db/editors.rs, crates/kubiq-host/src/db/tunnel.rs, crates/kubiq/src/state/db/mod.rs, crates/kubiq/src/state/db/tree.rs, crates/kubiq/src/state/db/table.rs, crates/kubiq/src/state/db/sql.rs, crates/kubiq/src/state/db/pending.rs, crates/kubiq/src/state/db/changes.rs, crates/kubiq/src/state/db/roles.rs, crates/kubiq/src/app/db/roles.rs, crates/kubiq/src/ui/db/roles.rs, crates/kubiq/src/app/db/table_props.rs, crates/kubiq/src/ui/db/table_edit.rs, crates/kubiq/src/app/db/mod.rs, crates/kubiq/src/app/db/table.rs, crates/kubiq/src/app/db/sql.rs, crates/kubiq/src/ui/db/mod.rs, crates/kubiq/src/ui/db/explorer.rs, crates/kubiq/src/ui/db/table.rs, crates/kubiq/src/ui/db/table_props.rs, crates/kubiq/src/ui/db/sql.rs, crates/kubiq/src/ui/db/conn_form.rs, crates/kubiq/src/ui/db/settings.rs]
 depends_on: [feat-workbench, tech-transport, tech-ui, tech-architecture]
 review_cycle: monthly
 ---
@@ -101,11 +101,14 @@ makes it `''`, a boolean is a dropdown, a date a calendar picker, and a JSON col
 cell holding an object or array, or one forced with the `{ }` button) opens a JSON dialog with
 Format, Minify and Set NULL. Edits are pending, never sent as typed: an edited cell is bold and its
 row tinted by its mark (edited, inserted, deleted), the **SQL preview** shows the statements Apply
-will run, and Apply sends them as one batch. A table with no primary key says so with a badge ("edits match on all columns"). Paging, refresh and filtering refuse while edits are pending.
+will run, and Apply sends them as one batch. The first pending edit opens the preview, and the
+toolbar's SQL preview toggle hides or shows it. It always shows the whole batch. Its **Copy SQL**
+copies that text, and **Open in SQL editor** opens it in a new SQL tab, to run there on its own.
+The edits stay pending in the table tab. A table with no primary key says so with a badge ("edits match on all columns"). Paging, refresh and filtering refuse while edits are pending.
 
-**`⌘W` closes the displayed SQL or table tab.** A SQL tab closes at once (its text is kept as a
-draft); a table tab with pending edits first asks on the file tabs' "Unsaved changes" confirm, and
-Discard closes it.
+**A close never drops pending changes silently.** `⌘W`, ×, *Close others*, *Close all* and a dock
+removal bring back a table tab with pending edits or a Roles panel with a batch, and ask on the
+"Unsaved changes" confirm. Discard closes it. A SQL tab closes at once (its text is a draft).
 
 **Read-only is visible, and enforced elsewhere.** A table tab is read-only when its connection is,
 when it shows a view or synonym, or when its lock is on; the lock toggles on a read-write
@@ -114,15 +117,48 @@ row without editing it.
 
 **An advanced PostgreSQL connection adds property views to its table tabs.** A connection is
 advanced when its Advanced mode is on, it is PostgreSQL and it is not read-only. Its explorer row
-carries an `ADVANCED` badge in the accent colour. Its table tab gets a view strip: **Data**, General,
-Columns, Constraints, Indexes, Privileges, Statistics and SQL. Data is the grid view above, with no
-change. The first other view asks the host for the table's properties once (`DbTableProps`), and
-the strip's Refresh asks again. The views are read-only. General shows the name, schema, owner,
-tablespace (`pg_default` when none), comment and kind, and the persistence, row security, options,
-parents and partition facts when they apply. Columns, Constraints, Indexes and Privileges are
-compact lists. Statistics is label and value rows. SQL is the reverse-engineered DDL, selectable,
-with Copy and **Open in SQL editor**, which opens a new SQL tab with the DDL in it. Any other
-connection's table tab has no strip.
+carries an `ADVANCED` badge in the accent colour. Its table tab gets a view strip: **Data** (the
+grid above), General, Columns, Constraints, Indexes, Privileges, Statistics and SQL (the
+reverse-engineered DDL, with Copy and **Open in SQL editor**). The first other view reads
+`DbTableProps` once, and Refresh reads it again. General shows the owner, tablespace, comment, kind,
+persistence and partition facts.
+
+**The property views edit, as a pending batch.** On a tab that can edit, General's Name, Comment,
+Owner and Tablespace edit in place. Columns, Constraints and Indexes have Add, and each row has Drop
+(with Cascade for a column or a constraint) and, for a column, Edit. A column name that an existing
+or a pending column holds is refused. Privileges is one row per grantee, the union of the grants of
+all its grantors, with a box per privilege and one for the grant option. With several grantors, a
+note says that a revoke removes only the grants of the role that runs it. The grant option is per
+privilege. A new grant carries it only when the user sets it, and it is not taken off here. The
+Grant dialog reads `public` as `PUBLIC`. No edit runs. Each is a `PgChange` in the tab's
+`ChangeBatch` (`state/db/changes.rs`), keyed by a `Slot`. A later edit of the slot replaces it, and
+an edit back to the original removes it. A pending value is bold on the grid's edit tint.
+
+**The Pending strip shows the batch**: each change as its `Render::Preview` SQL in run order, each
+with a remove. A change that does not render shows its reason in the danger colour, and Apply is
+off. The actions are Discard, **Copy SQL**, **Open in SQL editor** and Apply. The copied SQL holds a
+change with a password only as a `--` comment: a password is set only through Apply. **The run order
+is by phase** (`changes::phase`): drops, column renames, column adds and alters, constraint and
+index adds, privileges and comments, the table rename, then owner and tablespace. A change that runs
+after a rename is sent with the new name. A constraint or an index names columns by their new names.
+A drop, a revoke, a column type change or a role that loses SUPERUSER or LOGIN asks first, on a
+danger confirm. Apply sends one `DbAdminApply`. Success clears the batch and reads the properties
+again. A renamed table's tab opens again under the new name, unless it holds row edits. A failure
+keeps the batch, and the strip says "Change n failed" with that change's preview. A dialog Save
+during Apply keeps the dialog open. A tab or Roles panel whose connection leaves the advanced mode
+keeps its batch on screen, with Apply off.
+
+**An advanced connection has an Admin group in the explorer** with one row, **Roles**, which opens
+the **Roles panel** (`Roles · <connection>`, one per connection). It reads `DbRoles` on open and on
+Refresh. The list has a filter, **Add role** (`+`) and **Show built-in roles**. A row says `login ·
+N sessions` or `group · N members`, with `superuser` and `expired` badges. The detail's sections are
+General (name, the seven attributes, a masked **New password**, valid until, connection limit,
+comment), Membership, Parameters (`ALTER ROLE … SET`) and SQL (`role_ddl`). A built-in role is
+read-only. Every edit is a pending change, with the table tab's Pending strip and confirm. The
+attributes are one `AlterRole`, the password another. **Add role** makes a pending `CreateRole`,
+edited in place, whose name is read-only. **Drop role** takes the role's other changes with it. A
+held admin option is not taken off here. The password lives only in the batch: every rendering shows
+`'xxxxxx'`, and Apply, Discard and closing the panel drop it.
 
 **A SQL tab runs what the cursor is on.** Several tabs can be open at once in the centre, each
 with its own connection, database picker and text. **Run** takes the selection, else the statement
@@ -236,23 +272,24 @@ the asker alone is told the editor as it stands; an accepted one is broadcast.
 **The interface.** `state/db/` holds the state on the open project: `mod.rs` (`DbState`, the list,
 keystore, connection states, the open tabs and the password prompt), `tree.rs` (nodes, `visible`,
 the filter and `db_menu_entries`, all pure), `table.rs`, `sql.rs` (including `pick`, the pure Run
-rule), `pending.rs` (the edit buffer), `form.rs` and `open_file.rs` (a project file opened as
+rule), `pending.rs` (the edit buffer), `changes.rs` (the pending batch of the property views and the Roles panel), `roles.rs` (the Roles panel: `DbRolesTab`, the role edits and `role_ddl`), `form.rs` and `open_file.rs` (a project file opened as
 SQLite: `is_sqlite_name`, the header, and `DbState::sqlite_step`, which answers wait, reveal,
 create or missing as the header and the list arrive; `app/db/explorer.rs` drives it from the
 `ProjectFileContents` and `DbConnectionsListed` arms, and a header read is not queued for an
 editor tab). `app/db/` holds the handlers: `mod.rs` is
 the only place a `Db*` message is built and `receive_db` the only place its replies arrive, called
 from `app/wire.rs`; `close_active_db_tab()` answers `⌘W` (`close_active_editor()` asks it first) and
-raises `FileDialog::DiscardChanges` for a tab with pending edits; `explorer.rs`, `table.rs`, `sql.rs` and `settings.rs` own their gestures.
+raises `FileDialog::DiscardChanges` for a tab with pending edits, as `closed_db_panel` does for a × or a dock close, and `discard_db_tab` is the answer Discard; `explorer.rs`, `table.rs`, `sql.rs` and `settings.rs` own their gestures, `table_props.rs` the property views' batch, and `roles.rs` the Roles panel (`receive_db` routes a `DbAdminApplied` to the panel that sent it, by request).
 `ui/db/` draws: `explorer.rs`, `table.rs` with `grid.rs`, `cell_input.rs`, `json.rs` and
-`table_props.rs` (the view strip and the property views of an advanced connection), `sql.rs`
+`table_props.rs` (the view strip and the property views of an advanced connection) and
+`table_edit.rs` (the Pending strip, the property dialogs and the apply confirm), `roles.rs` (the Roles panel), `sql.rs`
 with `results.rs` and `plan.rs`, `conn_form.rs`, `settings.rs`, and `keys.rs` for the actions and
 bindings in the `DbTable` and `DbSql` key contexts. Widgets that need a `Window` are queued and built
 in `render`. A table or SQL tab mints a `DbSessionId` when it opens and every request carries it, so
 a reply for a closed tab is discarded by id; a run mints a `DbQueryId`, which is also what
 Stop cancels by. The mode is registered in `ui/rail.rs`'s `modes()` straight after Git, with
-`RailMode::DB` (`state/workbench.rs`), `View::Db` (`state/nav.rs`) and the three `PanelKind` arms in
-`state/dock.rs`. Its colours are seven `db_*` theme tokens, listed in
+`RailMode::DB` (`state/workbench.rs`), `View::Db` (`state/nav.rs`) and the four `PanelKind` arms in
+`state/dock.rs` (`DbExplorer`, `DbTable`, `DbSql` and `DbRoles`, keyed `dbroles:<conn>`). Its colours are seven `db_*` theme tokens, listed in
 [UI and design](../tech/ui-and-design.md).
 
 ## The SQL MCP servers
@@ -260,17 +297,49 @@ Stop cancels by. The mode is registered in `ui/rail.rs`'s `modes()` straight aft
 Two servers, `kubiq-sql-read` and `kubiq-sql-write` (`mcp/sql/`, `D202`), let an agent use the
 connections a user opened to agents. Neither is in a default set: an agent definition names them.
 The read server sees every `ro` and `rw` connection and always runs read-only (the parser gate and
-the engine's guard); the write server sees `rw` connections only and adds `execute`.
+the engine's guard); the write server sees `rw` connections only and adds `execute`,
+`apply_changes` and `edit_rows`. The read server refuses these three by name (`write_only`).
 
 | Tool | What it does |
 |---|---|
-| `list_connections` | name, engine, database, access, default, description |
+| `list_connections` | name, engine, database, access, default, `advanced`, description |
 | `list_objects`, `describe_table` | databases, schemas, tables and a table's columns |
+| `table_properties` (advanced) | one table's `TableProps` as TOON: general, columns, constraints, indexes, privileges, statistics, DDL |
+| `list_roles` (advanced) | every `PgRole` of the server |
+| `preview_changes` | a JSON list of `PgChange`, rendered with `Render::Preview` (secrets masked); runs nothing, needs no connection |
 | `export_dbml` | the structure as DBML text (see below); `schema?`, `tables?[]`, `timeout_ms?` |
 | `query` | one read-only statement |
-| `execute` (write only) | up to 20 statements, each autocommitted, stopping at the first failure |
+| `execute` (write only, confirmed) | up to 20 statements, each autocommitted, stopping at the first failure |
+| `apply_changes` (write only, advanced, confirmed) | up to 50 `PgChange`s, run as the window's batch is: one transaction unless a `CONCURRENTLY` index change forbids it |
+| `edit_rows` (write only, confirmed) | up to 200 row edits of one table (`insert`, `update`, `delete`), as `RowEdit`s in one transaction; a key must name every primary key column |
 | `get_blob` | the rest of a cut or binary cell, by id |
-| `open_editor`, `read_editor`, `edit_editor`, `run_editor` | the named query editors shared with the user |
+| `open_editor`, `read_editor`, `edit_editor`, `run_editor` | the named query editors shared with the user; a writing `run_editor` is confirmed |
+
+An *advanced* tool needs a connection whose PostgreSQL advanced mode is on (`AgentConn::advanced`,
+from `StoredConnection::advanced`). `PgChange` travels as its serde JSON: an object with one key,
+the change kind, whose value holds the fields (`{"AddColumn": {"table": {"schema": "public",
+"name": "t"}, "column": {...}}}`). The tool description lists every kind and its fields.
+`edit_rows` reads each value as JSON against the column's type with `kubiq_db::value::parse_input`
+and runs the batch through `AgentDb::apply_edits` (`Job::AgentEdits`, the window's `apply_edits`).
+
+**Every write is confirmed by the user** (`D262`, `mcp/sql/confirm.rs`). A write tool runs nothing.
+It checks its arguments, renders the SQL, files a `PendingWrite` in `confirm::Writes` and arms a
+confirm dialog against the calling conversation in `armed::Armed` (`D210`). The tool returns at
+once and tells the agent to end its turn. A terminal pane has no conversation to ask in, so its
+write is refused. The dialog rises when the turn ends: the question names the connection and the
+database, and the *Apply* option's preview holds every statement. *Reject* runs nothing. An
+*Apply* pick with "Other" text, a chat and a closed dialog run nothing either. The coordinator
+records the decision (`Writes::decide`, `Writes::dismiss`) before the armed table settles the row.
+An answer whose ask id another conversation holds is dropped (`Coordinator::ask_belongs`). A
+conversation has at most 10 writes waiting (`confirm::MAX_PENDING`), and the next is refused.
+When the batch is complete (`G362`), `Coordinator::settle_batch` runs the applied writes on a
+thread of its own (`kubiq-sql-confirm`), in the order the dialogs were raised. Its one report (the
+answers, then each write's TOON result, statements run, rows changed, or failing change) goes back
+to the run loop, which delivers it as an answer (`answer_as_turn`, held during a turn, `D234`). A
+wait past `timeout_ms` plus the grace reports the outcome as unknown. A typed prompt and a gone
+conversation forget the conversation's writes. `run_editor` confirms only text that fails the
+read-only gate, as it stood when called, and runs it on that editor's own session, as `execute`
+with a `panel` does. Text that only reads runs at once, under the guard.
 
 `query` and `execute` require `max_rows` (1 to 10 000) and `max_field_size` (0 to 100 000), take
 `timeout_ms` (100 to 300 000, default 30 000) and an optional `panel` of at most 64 characters,
@@ -294,7 +363,7 @@ base64. The cache is keyed `(agent, id)`, so no agent reads another's, and holds
 blobs, 64 MiB in all and 16 MiB each; a blob expires 10 minutes after it was last read.
 
 Each SQL `tools/call` runs on a thread of its own (`kubiq-sql-call`), at most 8 at once; a ninth is
-refused as busy. The host waits `timeout_ms` plus 10 seconds, then cancels. The editors'
+refused as busy. A confirmed write runs later, on `kubiq-sql-confirm`, outside that cap. The host waits `timeout_ms` plus 10 seconds, then cancels. The editors'
 `agent_title` is the calling agent's name in the MCP registry.
 
 ## DBML export
@@ -348,13 +417,47 @@ A window asks `DbTableProps` on the connection's tree session. The host runs `Jo
 re-reads the stored record and answers `Unsupported` unless the connection is advanced (the switch
 cannot be bypassed from a window), then calls `Connection::table_props`. Only the PostgreSQL driver
 overrides it (`driver/postgres/props.rs`, PostgreSQL 13 to 18); every other engine answers
-`Ok(None)`, which is also `Unsupported`. The table's `database` picks the session, as for
-`columns`. The read is catalog queries only and unlogged: `pg_class`, `pg_attribute`,
-`pg_constraint`, `pg_index`, `aclexplode(relacl)` (an empty `relacl` is `acldefault`),
-`pg_stat_user_tables` and `pg_size_pretty`. A partitioned table has no `pg_stat_user_tables` row,
-so its counters are left out. `TableProps::ddl` comes from the pure `pg::ddl::render_table`, in
-pgAdmin's layout. A generated column is written only for `STORED` (PostgreSQL 18 `VIRTUAL`
-columns read as a plain default).
+`Ok(None)`, which is also `Unsupported`. The table's `database` picks the session, as for `columns`.
+The read is catalog queries only and unlogged: `pg_class`, `pg_attribute`, `pg_constraint`,
+`pg_index`, `aclexplode(relacl)` (an empty `relacl` is `acldefault`), `pg_stat_user_tables` and
+`pg_size_pretty`. A partitioned table has no `pg_stat_user_tables` row, so its counters are left
+out. `TableProps::ddl` comes from the pure `pg::ddl::render_table`, in pgAdmin's layout. A generated
+column is written `STORED` or, when `PgColumn::generated_virtual` (`attgenerated = 'v'`, PostgreSQL
+18), `VIRTUAL`.
+
+## Advanced mode — changes and roles
+
+**A change is a structure, never SQL.** A window sends `DbAdminApply` with a `Vec<PgChange>`
+(`kubiq-db/src/pg/change.rs`): table, column, constraint, index, privilege and role changes. The
+interface renders the changes for its preview with `render(.., Render::Preview)`. The host renders
+them again with `Render::Run` and runs the result, so the host stays the authority. SQL fragments (a
+type, a default, a constraint body, an index predicate, a `USING`) must not be empty and must not
+hold a `;`, a comment marker, a `$`, an `E'…'` string or an open quote outside quotes, nor a
+backslash inside a string literal: the simple protocol runs every statement it is given. A privilege
+must be in `acl::TABLE_PRIVILEGES` or be `ALL`. The grantee `PUBLIC` is never quoted. `quote_ident`
+quotes every key word that is not unreserved. `quote_literal` writes a text with a backslash as
+`E'…'`, backslashes doubled.
+
+**The transaction rule.** A batch runs between `BEGIN` and `COMMIT`, and the first failure rolls all
+of it back. A `CONCURRENTLY` index change cannot run in a transaction, so it must be alone in its
+batch (`validate_batch`, inside `render_batch`) and runs in autocommit. A statement may run for 15
+minutes from a window (`ADMIN_TIMEOUT`) and for `timeout_ms` from an agent. `DbEditFailure.index` is
+the failing **change**, for a rendering and a run error alike.
+
+**Masking.** A role password is `RolePassword`. Its `Debug` prints no text. `Render::Preview` writes
+`PASSWORD 'xxxxxx'`. `Render::Run` writes its SCRAM-SHA-256 verifier (`pg::scram`, a fresh salt), as
+psql's `\password` does. For a change that `carries_secret`, the host logs and reports the preview
+text, and `ExecOptions::secret` makes the driver log a placeholder. sqlx's own statement log is off.
+`valid_until: Some(None)` renders `VALID UNTIL 'infinity'`.
+
+**Roles.** `DbRoles` runs `Connection::roles` (`driver/postgres/roles.rs`): `pg_roles`,
+`pg_auth_members` in both directions, one membership per role (PostgreSQL 16 keeps one row per
+grantor) with the admin option of any grant, the `pg_db_role_setting` rows of the role and of the
+current database, the role comment and the open sessions from `pg_stat_activity`. A role is built-in
+when its name starts with `pg_`. `DbRoles` and `DbAdminApply` run on the window's tree session and
+have the same gate as `DbTableProps`. `DbAdminApply` also refuses a read-only connection. An agent
+reaches the same code through `AgentDb::apply_changes`, `AgentDb::roles` and `AgentDb::table_props`
+(`kubiq-host/src/db/agent.rs`). `apply_changes` needs agent access `rw`.
 
 ## Failure
 
@@ -370,7 +473,7 @@ columns read as a plain default).
 | A write reaches a read-only session | The AST check refuses it with `ReadOnly` naming the rule; failing that, the engine refuses it |
 | A statement runs past its timeout | The reply is `Timeout` |
 | Stop is pressed | The running statement ends `Cancelled` |
-| A batch of edits fails at one statement | The whole batch rolls back and the failing statement's index and text are reported |
+| A batch of edits fails at one statement | The whole batch rolls back. The failing edit's or change's index is reported: a table tab and the Roles panel show that change's preview, a password masked |
 | A result is past the row or size cap | The rows are cut and the result is marked truncated |
 | A connection is removed or edited | Its sessions close and its open tabs are closed |
 | A window closes | Its sessions are dropped |
