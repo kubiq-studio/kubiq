@@ -464,6 +464,9 @@ pub struct Conversation {
     /// this window accounts for: an ACP `session/load` replaying, which closes with no
     /// `TurnEnded`. `Started` sets the run back to idle when it did.
     replayed: bool,
+    /// When this launch's `Started` arrived, in Unix milliseconds on the interface's clock. `None`
+    /// until then. The Control screen reads it as the agent's elapsed time.
+    pub started_at: Option<i64>,
 
     /// The highest sequence number applied. An update that does not follow it
     /// is a gap, and a gap is worth saying rather than silently drawing.
@@ -550,6 +553,7 @@ impl Conversation {
             turn_echoed: false,
             echo_owed: false,
             replayed: false,
+            started_at: None,
             seq: 0,
             tools: HashMap::new(),
             open: None,
@@ -926,6 +930,7 @@ impl Conversation {
                 }
                 self.replayed = false;
                 self.launched = true;
+                self.started_at = Some(crate::state::stats::now_ms());
                 // Whatever was replayed is closed: a live reply starts a new, dated block rather
                 // than appending to the last undated one.
                 self.end_open_thought();

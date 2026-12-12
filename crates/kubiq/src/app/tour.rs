@@ -446,9 +446,9 @@ fn steps() -> Vec<Step> {
             s.set_rail_mode(mode, cx);
         }));
     }
-    steps.push(step("rail-control-ai", |s, _, cx| {
+    steps.push(step("rail-control-tokens", |s, _, cx| {
         s.set_rail_mode(RailMode::CONTROL, cx);
-        s.set_stats_tab(StatsTab::Ai, cx);
+        s.set_stats_tab(StatsTab::Tokens, cx);
     }));
 
     for spec in crate::ext::settings::app_sections() {

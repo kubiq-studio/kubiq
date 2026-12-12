@@ -313,3 +313,52 @@ fn a_plain_folder_saves_the_main_workspace(cx: &mut TestAppContext) {
         );
     });
 }
+
+#[gpui::test]
+fn a_project_mode_draws_no_project_row(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    fixture.with(cx, |state, window, cx| {
+        state.workbench.rail_mode = kubiq::state::RailMode::AGENTS;
+        state.open_new_mission(window, cx)
+    });
+    fixture.state.read_with(cx, |state, _| {
+        let form = state.workbench.new_mission.as_ref().expect("open");
+        assert_eq!(form.project, None, "the active project, and no row");
+    });
+}
+
+#[gpui::test]
+fn control_asks_which_project_and_logs_the_mission(cx: &mut TestAppContext) {
+    use kubiq::state::stats::{AgentFilter, FeedKind};
+    let fixture = Fixture::open(cx);
+    fixture.with(cx, |state, window, cx| {
+        state.workbench.rail_mode = kubiq::state::RailMode::CONTROL;
+        state.stats.filter = AgentFilter::Idle;
+        state.open_new_mission(window, cx)
+    });
+    fixture.state.read_with(cx, |state, _| {
+        let form = state.workbench.new_mission.as_ref().expect("open");
+        assert_eq!(
+            form.project,
+            Some(fixture.project),
+            "opens on the active one"
+        );
+    });
+    fixture.said();
+
+    fixture.with(cx, |state, _, cx| {
+        state.workbench.new_mission.as_mut().expect("open").title = "Ship v2".to_string();
+        state.start_new_mission(cx);
+    });
+    let said = fixture.said();
+    assert!(matches!(
+        said.as_slice(),
+        [Message::CreateMission { project_id, .. }] if *project_id == fixture.project
+    ));
+    fixture.state.read_with(cx, |state, _| {
+        let item = state.stats.feed.front().expect("logged");
+        assert_eq!(item.kind, FeedKind::MissionCreated);
+        assert_eq!(item.text, "Mission `Ship v2` created in kubiq");
+        assert_eq!(state.stats.filter, AgentFilter::All);
+    });
+}

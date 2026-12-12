@@ -111,6 +111,8 @@ pub enum Layer {
     OriginConfirm,
     /// The chat tab's Close confirm.
     EndConversation,
+    /// The Control screen's Stop confirm.
+    StopAgent,
     /// The document-ownership question: reassign a bound document to the agent that asked?
     DocConflict,
     /// The Git screen's destructive-write confirm — a forced checkout, a discard, a reset or

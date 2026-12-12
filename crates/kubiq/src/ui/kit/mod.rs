@@ -55,9 +55,9 @@ pub use colour::{HsvAction, colour_picker};
 pub use controls::{
     RowAction, RowActionButton, badge, card, check_box, check_box_if, check_label, choice_pill,
     disclosure, elided, elided_with, field, ghost_button, ghost_button_if, hex_mark, icon_button,
-    icon_button_if, loading, meter, mono, pill, primary_button, primary_button_if, progress_ring,
+    icon_button_if, keycap, loading, meter, mono, pill, primary_button, primary_button_if, progress_ring,
     progress_ring_in, progress_ring_pair, pulse_animation, removable_tag, row_action, row_verb,
-    section_label, slab, state_chip, status_dot, stepper, tag, toggle_pill, toggle_pill_if,
+    secondary_button, section_label, slab, state_chip, status_dot, stepper, tag, toggle_pill, toggle_pill_if,
     type_tag,
 };
 pub use controls::{

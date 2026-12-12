@@ -20,7 +20,6 @@ use gpui::{
     relative,
 };
 use gpui_component::input::{Input, InputState, Textarea, TextareaState};
-use gpui_component::kbd::Kbd;
 use gpui_component::{Icon, IconName, Sizable as _, Size};
 
 use crate::app::AppState;
@@ -33,7 +32,7 @@ use crate::ui::kit::{
     ContextItem, MultiPicker, Picker, PickerStyle, RIBBON_SIZE, RibbonCorner, RowAction, Tab,
     badge, card, check_box, check_label, choice_pill, colour_picker, context_panel, disclosure,
     file_row, filter_bar, ghost_button, hint_row, icon_button, kind_icon, label_hint, meter, mono,
-    panel_header, pill, primary_button, progress_ring, progress_ring_pair, quota_ring,
+    keycap, panel_header, pill, primary_button, secondary_button, progress_ring, progress_ring_pair, quota_ring,
     removable_tag, ribbon, row_action, row_font, section_label, slab, state_chip, status_dot,
     stepper, tab_strip, tag, toggle_pill, view_switch,
 };
@@ -254,7 +253,7 @@ fn typography() -> AnyElement {
                         .child(badge("!", theme::text_faint()))
                         .into_any_element(),
                 ),
-                labelled("Kbd", keystroke("cmd-s")),
+                labelled("keycap", keycap("cmd-s")),
                 labelled("Icon", icons()),
             ]),
         ],
@@ -267,14 +266,6 @@ fn tinted(text: &str, colour: Rgba) -> AnyElement {
         .text_color(colour)
         .child(SharedString::from(text.to_string()))
         .into_any_element()
-}
-
-/// The component library's key badge. Nothing else in the window draws one yet.
-fn keystroke(binding: &str) -> AnyElement {
-    match gpui::Keystroke::parse(binding) {
-        Ok(stroke) => Kbd::new(stroke).into_any_element(),
-        Err(_) => mono(binding.to_string(), theme::text_faint()).into_any_element(),
-    }
 }
 
 // ── Surfaces ────────────────────────────────────────────────────────
@@ -412,6 +403,11 @@ fn controls(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         labelled(
             "primary_button",
             primary_button("sink-primary", Some(IconName::Play), "Run", |_, _, _| {})
+                .into_any_element(),
+        ),
+        labelled(
+            "secondary_button",
+            secondary_button("sink-secondary", Some(IconName::Plus), "New mission", |_, _, _| {})
                 .into_any_element(),
         ),
         labelled(

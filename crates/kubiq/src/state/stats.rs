@@ -1,30 +1,38 @@
-//! What the Control screen is looking at: which of its two tabs is up, and the last reading the
-//! host answered with.
+//! What the Control screen is looking at: which of its two tabs is up, how the agent list is
+//! filtered, the token range, the activity feed, and the last reading the host answered with.
 //!
-//! **Nothing here belongs to a project.** The figures are the host's own — its memory, how long it
-//! has been running, how many projects it holds open across every window — so this sits on the
-//! window beside the sink's state rather than inside an open project, for the same reason: a
-//! window with an empty catalogue can open Control and it still has something true to say.
+//! **Nothing here belongs to a project.** Control is the window's dashboard across every project
+//! it holds open, so this sits on the window beside the sink's state rather than inside an open
+//! project. A window with an empty catalogue can open Control and it still has something true to
+//! say.
 //!
 //! The reading is an [`Option`] and the distinction matters. `None` is "nothing has been asked
 //! yet, or nothing has come back", which is not a host using no memory and running no agents. The
 //! screen draws the two differently, because a zero that means "we have not asked" is a lie.
 
-use kubiq_proto::stats::HostStats;
+use std::collections::VecDeque;
 
-/// One page of the Control screen. Two, and the split is what they are made of: the first is the
-/// host reporting on itself, the second is what its agents have spent.
+use kubiq_proto::conversation::StopReason;
+use kubiq_proto::ids::ProjectId;
+use kubiq_proto::stats::HostStats;
+use kubiq_proto::work::AgentId;
+
+use crate::state::conversation::{ConvBlock, Conversation, Run};
+
+/// One page of the Control screen.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum StatsTab {
+    /// What runs now and what needs the user: tiles, the live agents, projects, activity.
     #[default]
-    General,
-    Ai,
+    Overview,
+    /// What the agents have spent, day by day, by project and by model.
+    Tokens,
 }
 
 impl StatsTab {
     /// The two, in the order the strip draws them.
     pub fn all() -> &'static [StatsTab] {
-        &[StatsTab::General, StatsTab::Ai]
+        &[StatsTab::Overview, StatsTab::Tokens]
     }
 
     /// What the strip's tab says.
@@ -40,9 +48,107 @@ impl StatsTab {
 
 /// The tab and the line beside it, one row per [`StatsTab`], in variant order.
 const TAB_COPY: [(&str, &str); 2] = [
-    ("General", "What the host is doing right now."),
-    ("AI", "What the agents have spent, by the hour."),
+    ("Overview", "What runs now, and what needs you."),
+    ("Token usage", "What the agents have spent, by day."),
 ];
+
+/// The segmented filter over the running agents list.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum AgentFilter {
+    #[default]
+    All,
+    /// Agents that wait for a permission answer, and agents that failed.
+    NeedsYou,
+    /// Agents in a turn, and agents that are starting.
+    Working,
+    Idle,
+}
+
+impl AgentFilter {
+    pub fn all() -> &'static [AgentFilter] {
+        &[
+            AgentFilter::All,
+            AgentFilter::NeedsYou,
+            AgentFilter::Working,
+            AgentFilter::Idle,
+        ]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AgentFilter::All => "All",
+            AgentFilter::NeedsYou => "Needs you",
+            AgentFilter::Working => "Working",
+            AgentFilter::Idle => "Idle",
+        }
+    }
+}
+
+/// The span the Token usage tab sums over. The delta compares it with the span of the same length
+/// before it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum TokenRange {
+    Week,
+    #[default]
+    Fortnight,
+    Month,
+}
+
+impl TokenRange {
+    pub fn all() -> &'static [TokenRange] {
+        &[TokenRange::Week, TokenRange::Fortnight, TokenRange::Month]
+    }
+
+    pub fn days(self) -> usize {
+        match self {
+            TokenRange::Week => 7,
+            TokenRange::Fortnight => 14,
+            TokenRange::Month => 30,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TokenRange::Week => "7d",
+            TokenRange::Fortnight => "14d",
+            TokenRange::Month => "30d",
+        }
+    }
+}
+
+/// What an activity entry reports. The kind picks the icon and the tone.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FeedKind {
+    Started,
+    Ready,
+    Permission,
+    Finished,
+    Failed,
+    Stopped,
+    Allowed,
+    Denied,
+    Retry,
+    MissionCreated,
+}
+
+/// One entry of the activity feed. `text` is a finished sentence; a span between backticks is
+/// drawn as code.
+#[derive(Clone, Debug)]
+pub struct FeedItem {
+    /// Unix milliseconds.
+    pub at: i64,
+    pub kind: FeedKind,
+    pub text: String,
+    pub project: Option<ProjectId>,
+    pub agent: Option<AgentId>,
+}
+
+/// How many feed entries the window keeps. The screen draws the newest [`FEED_SHOWN`].
+pub const FEED_KEPT: usize = 20;
+/// How many feed entries the screen draws.
+pub const FEED_SHOWN: usize = 7;
+/// How many samples of the working count the sparkline keeps.
+pub const SAMPLES_KEPT: usize = 20;
 
 /// What the Control screen holds between frames.
 #[derive(Default)]
@@ -54,4 +160,197 @@ pub struct StatsState {
     /// Whether a refresh loop is already running for this window. One flag, because opening the
     /// screen twice must not leave two timers asking.
     pub polling: bool,
+    pub filter: AgentFilter,
+    /// The search text over the agent list, mirrored from its input.
+    pub query: String,
+    pub range: TokenRange,
+    /// Newest first, at most [`FEED_KEPT`].
+    pub feed: VecDeque<FeedItem>,
+    /// The working count at each poll, oldest first, at most [`SAMPLES_KEPT`].
+    pub working: VecDeque<usize>,
+    /// The agent the Stop confirm asks about, while it is up.
+    pub confirm_stop: Option<(ProjectId, AgentId)>,
+}
+
+impl StatsState {
+    /// Add an entry to the top of the activity feed, and drop the oldest past [`FEED_KEPT`].
+    pub fn log(
+        &mut self,
+        at: i64,
+        kind: FeedKind,
+        text: impl Into<String>,
+        project: Option<ProjectId>,
+        agent: Option<AgentId>,
+    ) {
+        self.feed.push_front(FeedItem {
+            at,
+            kind,
+            text: text.into(),
+            project,
+            agent,
+        });
+        self.feed.truncate(FEED_KEPT);
+    }
+
+    /// Record one sample of the working count for the sparkline.
+    pub fn sample(&mut self, working: usize) {
+        self.working.push_back(working);
+        while self.working.len() > SAMPLES_KEPT {
+            self.working.pop_front();
+        }
+    }
+}
+
+/// The clock the screen dates things by: Unix milliseconds, read on the interface's own machine.
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// What one running agent is doing, as the Control screen reads it. The variant order is the
+/// order rows take inside a project group: what needs the user first, what rests last.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum AgentState {
+    /// It waits for a permission answer.
+    Waiting,
+    /// Its last turn or its start failed.
+    Error,
+    /// Its harness has not reported `Started` yet.
+    Starting,
+    /// It is in a turn.
+    Running,
+    /// It waits for a prompt.
+    Idle,
+}
+
+impl AgentState {
+    /// Read a conversation. `None` is a conversation with no harness behind it: it ended cleanly,
+    /// it was stopped, or it was unloaded. Control does not list those.
+    pub fn of(conversation: &Conversation) -> Option<AgentState> {
+        let failed = conversation.stop_reason == Some(StopReason::Failed);
+        if conversation.run == Run::Ended {
+            return failed.then_some(AgentState::Error);
+        }
+        if !conversation.pending.is_empty() {
+            return Some(AgentState::Waiting);
+        }
+        if conversation.run == Run::Working {
+            return Some(AgentState::Running);
+        }
+        if conversation.error.is_some() || failed {
+            return Some(AgentState::Error);
+        }
+        if !conversation.launched {
+            // An unloaded conversation has started before. A new one has not.
+            return conversation
+                .started_at
+                .is_none()
+                .then_some(AgentState::Starting);
+        }
+        Some(AgentState::Idle)
+    }
+
+    /// The text beside the state mark. Always drawn, so colour is never the only cue.
+    pub fn label(self) -> &'static str {
+        match self {
+            AgentState::Waiting => "Needs you",
+            AgentState::Error => "Failed",
+            AgentState::Starting => "Starting\u{2026}",
+            AgentState::Running => "Working",
+            AgentState::Idle => "Idle",
+        }
+    }
+
+    /// Whether the agent counts as working: in a turn, or starting one.
+    pub fn working(self) -> bool {
+        matches!(self, AgentState::Running | AgentState::Starting)
+    }
+
+    /// Whether the agent needs the user: a permission to answer, or a failure to look at.
+    pub fn needs(self) -> bool {
+        matches!(self, AgentState::Waiting | AgentState::Error)
+    }
+
+    /// Whether the filter shows an agent in this state.
+    pub fn passes(self, filter: AgentFilter) -> bool {
+        match filter {
+            AgentFilter::All => true,
+            AgentFilter::NeedsYou => self.needs(),
+            AgentFilter::Working => self.working(),
+            AgentFilter::Idle => self == AgentState::Idle,
+        }
+    }
+}
+
+/// What the agent is doing now: the title of the last tool call in its transcript.
+pub fn current_task(conversation: &Conversation) -> Option<String> {
+    conversation
+        .blocks
+        .iter()
+        .rev()
+        .find_map(|block| match block {
+            ConvBlock::Tool { call, .. } if !call.title.trim().is_empty() => {
+                Some(call.title.clone())
+            }
+            _ => None,
+        })
+}
+
+/// Whether the search text matches an agent's name or task. Case is ignored. Empty matches all.
+pub fn matches_query(query: &str, name: &str, task: Option<&str>) -> bool {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return true;
+    }
+    name.to_lowercase().contains(&query)
+        || task.is_some_and(|task| task.to_lowercase().contains(&query))
+}
+
+/// How long ago something happened, for the activity feed: `now`, `9m`, `1h 5m`.
+pub fn relative_time(now: i64, at: i64) -> String {
+    let minutes = (now - at).max(0) / 60_000;
+    match minutes {
+        0 => "now".to_string(),
+        1..=59 => format!("{minutes}m"),
+        _ => format!("{}h {}m", minutes / 60, minutes % 60),
+    }
+}
+
+/// How long an agent has run, from a span in milliseconds: `45s`, `18m`, `2h 5m`.
+pub fn elapsed(span_ms: i64) -> String {
+    let seconds = span_ms.max(0) / 1000;
+    match seconds {
+        0..=59 => format!("{seconds}s"),
+        60..=3599 => format!("{}m", seconds / 60),
+        _ => format!("{}h {}m", seconds / 3600, (seconds % 3600) / 60),
+    }
+}
+
+/// A token count in the short form: `950`, `58.1k`, `1.2M`.
+pub fn short_tokens(tokens: u64) -> String {
+    match tokens {
+        0..=999 => tokens.to_string(),
+        1_000..=999_999 => format!("{:.1}k", tokens as f64 / 1_000.0),
+        _ => format!("{:.1}M", tokens as f64 / 1_000_000.0),
+    }
+}
+
+/// What the newest permission request is about: its tool's title, from the request itself or from
+/// the call already in the transcript.
+pub fn pending_title(conversation: &Conversation) -> Option<String> {
+    let pending = conversation.pending.last()?;
+    pending
+        .tool_call
+        .title
+        .clone()
+        .or_else(|| {
+            let index = conversation.tool_block_index(&pending.tool_call.id)?;
+            match conversation.blocks.get(index)? {
+                ConvBlock::Tool { call, .. } => Some(call.title.clone()),
+                _ => None,
+            }
+        })
+        .filter(|title| !title.trim().is_empty())
 }

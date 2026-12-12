@@ -100,6 +100,14 @@ impl AppState {
             self.reveal_agent(agent, cx);
             return;
         }
+        // A start aimed at another project (the Control screen's Project row) is not the active
+        // project's to show: a chat tab here would point at an agent this project does not hold.
+        if !self
+            .open_project(cx)
+            .is_some_and(|open| open.conversations.contains_key(&agent))
+        {
+            return;
+        }
         let attached = self
             .open_project(cx)
             .and_then(|open| open.chats.iter().find(|tab| tab.attached == Some(agent)))
