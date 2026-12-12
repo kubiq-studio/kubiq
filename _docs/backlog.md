@@ -249,7 +249,7 @@ change what Kubiq does (here), or where a document lives (there)?
 | G513 | Long values overflow in settings. Skill and MCP ids, policy and definition names, account names and tool commands are not elided, so chips cover row verbs. The Appearance pill row and the Assistance suggestions run past the dialog edge | [`wip/settings-ux.md`](./wip/settings-ux.md), [`features/workbench.md`](./features/workbench.md) |
 | G514 | The settings nav search is the first item inside the nav scroller, so it scrolls away when the nav is taller than the body | [`wip/settings-ux.md`](./wip/settings-ux.md), [`features/workbench.md`](./features/workbench.md) |
 | G515 | `detail_page` takes its height from the unclamped `settings_detail_height`. In a window shorter than the dialog, the pinned footer scrolls below the fold | [`wip/settings-ux.md`](./wip/settings-ux.md), [`features/workbench.md`](./features/workbench.md) |
-| G516 | The project's Description field is never saved (bug). `commit_project_settings` does not read `project_form_about`, `fill_project_form` clears it on every open, and the project record has no field for it | [`wip/settings-ux.md`](./wip/settings-ux.md), [`features/workbench.md`](./features/workbench.md) |
+| G516 | The project's Description field is never saved (bug). `commit_project_settings` does not read `project_form_about`, `fill_project_form` clears it on every open, and the project record has no field for it. To close it, remove the field: no project description is stored | [`wip/settings-ux.md`](./wip/settings-ux.md), [`features/workbench.md`](./features/workbench.md) |
 
 ## Open questions — a decision nobody has made
 

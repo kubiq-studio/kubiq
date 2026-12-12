@@ -106,7 +106,7 @@ Each fix keeps the stored data and the bus traffic unchanged. Each one lands bef
 
 | # | Defect | Where | Fix |
 |---|---|---|---|
-| P0-1 | Description is never saved. The form clears it on open. No `about` field exists on the record. | `ui/sink/project.rs:1489-1523`, `app/projects.rs:1167-1192`, `:1256-1257` | Remove the field, `project_form_about` and the `label_line` "Description" special case (`ui/sink/project.rs:2664`). Storing it is a feature, see §9. |
+| P0-1 | Description is never saved. The form clears it on open. No `about` field exists on the record. | `ui/sink/project.rs:1489-1523`, `app/projects.rs:1167-1192`, `:1256-1257` | Remove the field, `project_form_about` and the `label_line` "Description" special case (`ui/sink/project.rs:2664`). Decided: the field goes, see §9. |
 | P0-2 | Project Remote: the footer "Save changes" drops the drone draft. Two Saves show at once. | `ui/sink/project.rs:1865-1870`, `app/projects.rs:1167` | Until Phase 2 removes the footer, `commit_project_settings` calls `save_project_drone` when the Remote draft is dirty. Hide the in-page Save. |
 | P0-3 | MCP auth chip draws over Sign in / Edit / Delete on a long-id row. | `ui/catalog.rs:838-928` | Elide the id (`kit::elided`), `min_w(0)` + `flex_1` on the text column, `flex_none` on the verbs column. |
 | P0-4 | KB `Failed { error }` text sits in a `flex_none` cell on the name line and runs out of the dialog. | `ui/sink/project.rs:1278-1284` | Move the error to a wrapping line under the row. |
@@ -165,7 +165,8 @@ One function, `kit::settings::dialog(spec)`, draws both dialogs. Effort M.
 2. **Header (D1).** `SETTINGS_HEADER_HEIGHT` for both. Project: colour mark, the project's name, the
    elided path on the second line. Close = `icon_button` "Close (Esc)".
 3. **Nav (D1).** Pinned search, group labels from the registry groups, the selected row scrolled into
-   view, disabled rows with a reason. New glyphs for Policies, Remote, Task sync, Browser, Knowledge
+   view, disabled rows with a reason. No counts on nav rows: remove the Knowledge base and Task sync
+   counts (`nav_item`'s count argument goes). New glyphs for Policies, Remote, Task sync, Browser, Knowledge
    base and MCP servers (`kubiq-icons` skill).
 4. **Body.** Every section starts with `section_bar`. No section draws its own page title.
 5. **No project footer (D3).** Delete `ui/sink/project.rs:2544-2644`. Name, colour and initials move
@@ -275,7 +276,7 @@ section's message rewrites are its rows in §7.
 |---|---|---|
 | Policies (`ui/policy.rs`) | L | One `record_list` with group labels (Local, Imported, isol8 user, Built-in) and a filter (74 built-ins). Editor, viewer, import and clone become drill-ins. Footer: Delete (local only), Cancel, Save. "Requires" pills (`:654-685`) → `MultiPicker` with search. Access and Match cycle buttons (`:746-777`) → `choice_group`s. "Default" → an aligned check box column. Bar: primary "New policy", ghost "Import…". |
 | Connectors (`ui/settings.rs:4713-6050`) | L | Tabs Connections · Certificates · App registrations (D7), each a `record_list`. Connect, app and certificate forms become drill-ins. One primary per tab. Label, account, issuer and client id elided (`:5913-5931`, `:5999`). "pinned" chip in a neutral token. Test result as `status_line`. Forget certificate confirms in place. |
-| Harnesses (`ui/settings.rs:2300-2815`, `:3148-3960`) | L | Tabs Installed · Registry · Identities. `list_row` rows. Command, login, capabilities and account dialogs become drill-ins (`:3964+`, `:4183+`). Text verbs → tipped `icon_button`s or into the drill-in. Disabled harnesses carry the reason. ACP switches move to their tool's Installed row (`:2359-2371`). Identities: primary "Add identity…" (was "Add harness"). `kit::loading` for `:2391`. |
+| Harnesses (`ui/settings.rs:2300-2815`, `:3148-3960`) | L | Tabs Installed · Registry · Identities. `list_row` rows. Command, login, capabilities and account dialogs become drill-ins (`:3964+`, `:4183+`). Text verbs → tipped `icon_button`s or into the drill-in. Disabled harnesses carry the reason. ACP switches move to their tool's Installed row (`:2359-2371`). Registry Add and Remove are actions: a text verb on the row ("Add", "Remove"), never a check box or a selection, with the result as a `status_line` (`:2524-2525`). Identities: primary "Add identity…" (was "Add harness"). `kit::loading` for `:2391`. |
 | Assist (`ui/settings.rs:1741-2020`) | M | `record_list` "API providers" in place of `setting_row`s. Provider form, test and remove become a drill-in (`:6255`, `:6887`, `:6589`). "Suggestions" pills → `Picker`. "On-device" and "Name conversations" (`:1790-1802`) drawn disabled with a reason. "no key is stored" → warning `status_line` under the row. `kit::loading` for `:1746`. |
 | Remote (app) and **Studio** RDP (`rdp/section.rs:305-560`) | S | Keep the structure. Tabs move into the `section_bar`, title "Remote". Forget host and Delete drone mode confirm in place (P0-11). "Active host" → `setting_row`. Drop the "saved" word on rows. RDP: section bar, one status chip + tooltip. |
 | Isolation (`ui/settings.rs:2063-2291`) | M | Home cards → `choice_group` (tips carry the notes). Named home → `text_field` + status. Grant chips → rows (path elided, access `choice_group` Read · Read-write, Delete confirms in place). Duplicate → "Already granted: <path>." Unsupported → check box disabled with a reason. `label_block` stacks → `setting_row`s. |
@@ -290,12 +291,28 @@ section's message rewrites are its rows in §7.
 | Editor | "Closing a tab", "Board" → `form_group`s. Mission term → `text_field` + blur status. |
 | Search | Globs → tag list (as excludes, 6.4). Index → `choice_group`. Notes → `label_hint`. |
 | Command line / Shell | Install/Update primary at the row's right edge. Remove → ghost + `inline_confirm`. Candidates → `list_row`s, paths elided. `kit::loading` for `:2892`, `:2979`. No literal backticks in UI text. |
-| Feedback | URL and key overrides → `text_field(Fill)` + blur commit + status (D3a). Clear override → tipped `icon_button` per field. Test → ghost, result `status_line`. Warnings → `status_line` (warning). `kit::loading` for `:1046`. Key read-out "none · not set" → "No key". |
+| Feedback | URL override → `text_field(Fill)` + blur commit + status (D3a). Key override → the secret flow (§6.12). Clear override → tipped `icon_button` per field. Test → ghost, result `status_line`. Warnings → `status_line` (warning). `kit::loading` for `:1046`. Key read-out "none · not set" → "No key". |
 | Updates | Disabled reason → `banner` under the section bar. Download / Restart → primary beside "Version". |
 | Experimental | No change. |
 | Browser (app, project) | Clear history, Reset profile → `inline_confirm` + `toast` "History cleared." / "Profile reset.". Reset disabled with reason when not private. |
 | Tasks (project) | Boards → `record_list` (name elided, Delete with confirm, disabled with the existing reason). Mission term → `text_field` + status. Board refusal → scoped `banner`. |
 | Diagrams, Cells | Local `pills()` → `choice_group`. |
+
+### 6.12 Secrets — one edit/update flow · S
+
+A secret (the Feedback key override, a KB wiki password, a DB password, a connector token) never
+commits on blur and is never shown. One flow everywhere:
+
+1. **Read state.** The row shows the state only: "Set" or "Not set", with the source badge where one
+   exists. Verbs: "Change…" (or "Set…" when empty) and, when set, "Clear" with `inline_confirm`.
+2. **Edit state.** "Change…" swaps the row for a masked `text_field(Fill)` with Cancel and Save.
+   Save is disabled with a reason while the field is empty. Escape cancels.
+3. **Result.** Save writes the secret and returns to the read state with a `status_line` "Saved." or
+   the error. Leaving the section with an open edit asks "Discard unsaved changes?" (D3b).
+
+Inside a drill-in editor (a DB connection, a KB source) the password is a field of that form and
+saves with the footer's Save. The flow above is for a secret edited on its own. Replaces the KB
+"Change password" modal and the blur commit of the Feedback key.
 
 ## 7. Phase 4 — messages sweep
 
@@ -422,15 +439,20 @@ label · `(A7)`-style, `Gnn` or `Dnn` ids in settings string literals · `framed
 
 Update the `kubiq-ui` skill §"Settings pages" with the new primitives and this checklist.
 
-## 9. Open questions
+## 9. Decisions and open questions
 
-1. **Description.** P0-1 removes the field. Does the product want a project description? Storing it
-   adds a field to the project record and a message change. That is a feature, outside this plan.
-2. **Nav counts.** Show a count on every record section, or on none?
-3. **Pointer to a hidden section.** When Connectors or Remote is Experimental tier and off, does the
+Decided (2026-12-12):
+
+1. **Description.** Removed (P0-1). No project description is stored.
+2. **Nav counts.** None. No nav row shows a count (§5, step 3). A record list keeps its count in
+   its own header.
+3. **Secrets.** A secret uses the edit/update flow of §6.12, never a blur commit.
+4. **The kitchen sink.** Out of scope. Integrations and Documentation (`SectionGate::SinkOnly`) stay
+   as they are. The sink still draws the new kit primitives (§8).
+5. **Harness registry Add/Remove.** An action: a text verb on the row (§6.10, Harnesses).
+
+Open:
+
+1. **Pointer to a hidden section.** When Connectors or Remote is Experimental tier and off, does the
    pointer button turn Experimental on, or only say so?
-4. **Feedback key field.** D3a commits on blur. Is a blur commit right for a secret, or should the
-   key override keep an explicit Save (as a two-field draft)?
-5. **Size "Save preset".** Add the Save action to the Size page, or keep it on the status bar only?
-6. **Integrations and Documentation** (`SectionGate::SinkOnly`). Remove them from the registry, or keep them as sink fixtures?
-7. **Harness registry "Add/Remove".** Is it a selection (check box column) or an install action (verb)?
+2. **Size "Save preset".** Add the Save action to the Size page, or keep it on the status bar only?

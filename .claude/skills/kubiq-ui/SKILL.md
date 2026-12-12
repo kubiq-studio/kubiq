@@ -104,7 +104,9 @@ not exist yet — see `_docs/wip/settings-ux.md`.
 
 Save models: immediate (check box, choice group, picker apply on change; a text setting commits on
 Enter/blur with a "Saved" `status_line`) or draft (`detail_page`). Never both for one value. The
-project dialog has no dialog-wide footer.
+project dialog has no dialog-wide footer. A secret edited on its own never commits on blur: the row
+shows "Set"/"Not set" with "Change…" and "Clear", and "Change…" opens a masked field with Cancel and
+Save. Nav rows show no count.
 
 Buttons: icon-only for row verbs and small tools, always with a tooltip (`icon_button_tip`,
 `row_action`). Text buttons in bars and footers. One primary per view. A disabled button stays

@@ -1418,8 +1418,8 @@ implementation, and its furniture is in `ui/kit/settings.rs`. The rollout plan i
   names the dialog. The project dialog also names the project and its elided path. The close is an
   icon with the tooltip "Close (Esc)". The nav search is pinned above the nav scroller, in the
   `search` slot of `settings_split`. The nav may show group labels. Every nav icon is distinct. A
-  disabled nav row has a tooltip that gives the reason. When a section opens, its nav row scrolls
-  into view.
+  disabled nav row has a tooltip that gives the reason. A nav row shows no count. When a section
+  opens, its nav row scrolls into view.
 - **Size.** The supported minimum window is 1024×640. The dialog is min(820×scale, viewport −
   margin) wide and min(560×scale, viewport − margin) high. The `detail_page` and every pinned bar
   follow the clamped height. Below a breakpoint the nav narrows from 210 to 180. The body never
@@ -1442,6 +1442,10 @@ implementation, and its furniture is in `ui/kit/settings.rs`. The rollout plan i
 | Immediate | A check box, a choice group, a picker | On change |
 | Immediate, committed | A plain text setting | On Enter or blur, with a transient "Saved" status under the row, or an error status when the value is not valid |
 | Draft | Anything edited in a form: a record editor, the project's General identity, the Task sync binding, the project's Remote | On Save, in a `detail_page` with a pinned `detail_footer` |
+| Secret | A key, a token or a password edited on its own | On Save. The row shows only "Set" or "Not set", with "Change…" and "Clear". "Change…" opens a masked field with Cancel and Save. Clear confirms inline |
+
+A secret never commits on blur and is never shown. A password that belongs to a record (a database
+connection) is a field of that record's editor and saves with its footer.
 
 The draft footer has Delete at the left, with an inline confirm, and Cancel and Save at the right.
 Save is disabled until the form is ready, and its tooltip gives the reason. Leaving a changed draft
