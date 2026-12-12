@@ -750,6 +750,11 @@ fn a_long_query_is_stopped_by_its_cancel() {
     // The session survives it.
     let again = rig.run(conn, session, &["SELECT 1"], DbRunOptions::default());
     assert!(again[0].is_ok());
+    // The worker sends the reply before it drops its in-flight entry, so give it a moment.
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while rig.db.inner.runs.in_flight() != 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert_eq!(rig.db.inner.runs.in_flight(), 0);
 }
 
