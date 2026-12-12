@@ -5,9 +5,9 @@ kind: feature
 status: draft
 summary: The rail's opt-in DB mode — the project's saved database connections (PostgreSQL, MySQL/MariaDB, SQLite, SQL Server) and the Databases section that edits them, the explorer tree, table tabs that page, filter and edit rows, SQL tabs with a timer, Stop, Explain and a read-only guard enforced in three layers by the host, the DBML export, where `db.toml` and the sealed passwords live, and the `kubiq-db` engine and host sessions behind it.
 read_when: you are changing the DB mode — the explorer, a table or SQL tab, the connection form, the Databases settings section, the host's database sessions, how a password is kept, or the `kubiq-db` engine
-updated: 2026-11-05
+updated: 2026-12-12
 verified: 2026-11-10
-code_anchors: [crates/kubiq/src/state/db/open_file.rs, crates/kubiq/tests/db_open_file.rs, crates/kubiq-db/src/lib.rs, crates/kubiq-db/src/sql/readonly.rs, crates/kubiq-db/src/edit.rs, crates/kubiq-db/src/driver/mod.rs, crates/kubiq-db/src/dbml.rs, crates/kubiq-db/src/driver/structure.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-host/src/db/mod.rs, crates/kubiq-host/src/db/session.rs, crates/kubiq-host/src/db/jobs.rs, crates/kubiq-host/src/db/store.rs, crates/kubiq-host/src/db/secrets.rs, crates/kubiq-host/src/db/agent.rs, crates/kubiq-host/src/db/editors.rs, crates/kubiq-host/src/db/tunnel.rs, crates/kubiq/src/state/db/mod.rs, crates/kubiq/src/state/db/tree.rs, crates/kubiq/src/state/db/table.rs, crates/kubiq/src/state/db/sql.rs, crates/kubiq/src/state/db/pending.rs, crates/kubiq/src/app/db/mod.rs, crates/kubiq/src/app/db/table.rs, crates/kubiq/src/app/db/sql.rs, crates/kubiq/src/ui/db/mod.rs, crates/kubiq/src/ui/db/explorer.rs, crates/kubiq/src/ui/db/table.rs, crates/kubiq/src/ui/db/sql.rs, crates/kubiq/src/ui/db/conn_form.rs, crates/kubiq/src/ui/db/settings.rs]
+code_anchors: [crates/kubiq/src/state/db/open_file.rs, crates/kubiq/tests/db_open_file.rs, crates/kubiq-db/src/lib.rs, crates/kubiq-db/src/sql/readonly.rs, crates/kubiq-db/src/edit.rs, crates/kubiq-db/src/driver/mod.rs, crates/kubiq-db/src/dbml.rs, crates/kubiq-db/src/pg/mod.rs, crates/kubiq-db/src/pg/ddl.rs, crates/kubiq-db/src/pg/acl.rs, crates/kubiq-db/src/driver/postgres/props.rs, crates/kubiq-db/src/driver/structure.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-host/src/db/mod.rs, crates/kubiq-host/src/db/session.rs, crates/kubiq-host/src/db/jobs.rs, crates/kubiq-host/src/db/store.rs, crates/kubiq-host/src/db/secrets.rs, crates/kubiq-host/src/db/agent.rs, crates/kubiq-host/src/db/editors.rs, crates/kubiq-host/src/db/tunnel.rs, crates/kubiq/src/state/db/mod.rs, crates/kubiq/src/state/db/tree.rs, crates/kubiq/src/state/db/table.rs, crates/kubiq/src/state/db/sql.rs, crates/kubiq/src/state/db/pending.rs, crates/kubiq/src/app/db/mod.rs, crates/kubiq/src/app/db/table.rs, crates/kubiq/src/app/db/sql.rs, crates/kubiq/src/ui/db/mod.rs, crates/kubiq/src/ui/db/explorer.rs, crates/kubiq/src/ui/db/table.rs, crates/kubiq/src/ui/db/table_props.rs, crates/kubiq/src/ui/db/sql.rs, crates/kubiq/src/ui/db/conn_form.rs, crates/kubiq/src/ui/db/settings.rs]
 depends_on: [feat-workbench, tech-transport, tech-ui, tech-architecture]
 review_cycle: monthly
 ---
@@ -59,7 +59,8 @@ SSH hosts saved in Settings; a profile since deleted is named as gone), read-onl
 `Read-write` — read-write is unavailable while the connection is read-only, and flagging it
 read-only drops an `rw` choice to `ro` — a **Default for agents** checkbox, disabled at `None`, a
 one-line description, and on SQL Server a warning that read-only is best-effort so the login should
-hold read-only rights; Save always sends these), and Test with its answer inline. A SQLite file is
+hold read-only rights; Save always sends these), on PostgreSQL an **Advanced mode** checkbox
+(disabled while the connection is read-only), and Test with its answer inline. A SQLite file is
 chosen through the host browse picker, or created with **New database…**, which picks a folder and
 asks for a file name. The explorer's header carries the same two entry points, **+** and a gear
 that opens the settings dialog on the Databases section.
@@ -111,6 +112,18 @@ when it shows a view or synonym, or when its lock is on; the lock toggles on a r
 connection's table. A read-only tab hides `+ Row`, Delete and Apply, and its side form inspects a
 row without editing it.
 
+**An advanced PostgreSQL connection adds property views to its table tabs.** A connection is
+advanced when its Advanced mode is on, it is PostgreSQL and it is not read-only. Its explorer row
+carries an `ADVANCED` badge in the accent colour. Its table tab gets a view strip: **Data**, General,
+Columns, Constraints, Indexes, Privileges, Statistics and SQL. Data is the grid view above, with no
+change. The first other view asks the host for the table's properties once (`DbTableProps`), and
+the strip's Refresh asks again. The views are read-only. General shows the name, schema, owner,
+tablespace (`pg_default` when none), comment and kind, and the persistence, row security, options,
+parents and partition facts when they apply. Columns, Constraints, Indexes and Privileges are
+compact lists. Statistics is label and value rows. SQL is the reverse-engineered DDL, selectable,
+with Copy and **Open in SQL editor**, which opens a new SQL tab with the DDL in it. Any other
+connection's table tab has no strip.
+
 **A SQL tab runs what the cursor is on.** Several tabs can be open at once in the centre, each
 with its own connection, database picker and text. **Run** takes the selection, else the statement
 under the cursor, which carries a highlight ground and is named in the toolbar (`▸ 2/5 UPDATE`);
@@ -161,6 +174,7 @@ The messages, ids and failure kinds are the database family of
 | Connection list | `<data dir>/db.toml`, tracked, no secret — follows the project's storage mode (`D173`) |
 | Sealed passwords | `<config root>/projects/<ulid>/local/db-secrets.toml`, per machine, never tracked |
 | Agent settings | `description` in `db.toml` (omitted when empty); `access` (`none`, `ro`, `rw`) and `default` in `<config root>/projects/<ulid>/local/db-agents.toml`, `[[agent]] id, access, default`, per machine, never tracked — a connection it does not name has no agent access |
+| Advanced mode | `advanced = true` in `db.toml`, omitted when off. `SaveDbConnection` carries it as `advanced`. It is in effect only when `DbConnection::is_advanced` (PostgreSQL, not read-only) |
 | SSH tunnel | `ssh = "<SSH profile id>"` on the same `[[agent]]` row of `db-agents.toml` — a profile is this machine's app setting — absent is a direct connection; the record and `SaveDbConnection` / `TestDbConnection` carry it as `ssh` |
 | Agent invariants | on every save and load: a read-only connection's `rw` reads `ro`; `none` is never the default; saving a default clears every other; several defaults on disk — the first in `db.toml`'s order wins |
 | Shared editors | host memory only, keyed `(agent, name)` per project; `rev` bumped per change of text, identical text no change |
@@ -230,7 +244,8 @@ editor tab). `app/db/` holds the handlers: `mod.rs` is
 the only place a `Db*` message is built and `receive_db` the only place its replies arrive, called
 from `app/wire.rs`; `close_active_db_tab()` answers `⌘W` (`close_active_editor()` asks it first) and
 raises `FileDialog::DiscardChanges` for a tab with pending edits; `explorer.rs`, `table.rs`, `sql.rs` and `settings.rs` own their gestures.
-`ui/db/` draws: `explorer.rs`, `table.rs` with `grid.rs`, `cell_input.rs` and `json.rs`, `sql.rs`
+`ui/db/` draws: `explorer.rs`, `table.rs` with `grid.rs`, `cell_input.rs`, `json.rs` and
+`table_props.rs` (the view strip and the property views of an advanced connection), `sql.rs`
 with `results.rs` and `plan.rs`, `conn_form.rs`, `settings.rs`, and `keys.rs` for the actions and
 bindings in the `DbTable` and `DbSql` key contexts. Widgets that need a `Window` are queued and built
 in `render`. A table or SQL tab mints a `DbSessionId` when it opens and every request carries it, so
@@ -326,6 +341,20 @@ Views, sequences, triggers and check constraints are never written. The DBML's r
   left out, and a Ref is written only when both tables are in the export.
 - Identifiers that are not plain words, or that are DBML keywords, are double-quoted; notes are
   single-quoted, triple-quoted when they span lines, with quotes and backslashes escaped.
+
+## Advanced mode — the property read
+
+A window asks `DbTableProps` on the connection's tree session. The host runs `Job::TableProps`: it
+re-reads the stored record and answers `Unsupported` unless the connection is advanced (the switch
+cannot be bypassed from a window), then calls `Connection::table_props`. Only the PostgreSQL driver
+overrides it (`driver/postgres/props.rs`, PostgreSQL 13 to 18); every other engine answers
+`Ok(None)`, which is also `Unsupported`. The table's `database` picks the session, as for
+`columns`. The read is catalog queries only and unlogged: `pg_class`, `pg_attribute`,
+`pg_constraint`, `pg_index`, `aclexplode(relacl)` (an empty `relacl` is `acldefault`),
+`pg_stat_user_tables` and `pg_size_pretty`. A partitioned table has no `pg_stat_user_tables` row,
+so its counters are left out. `TableProps::ddl` comes from the pure `pg::ddl::render_table`, in
+pgAdmin's layout. A generated column is written only for `STORED` (PostgreSQL 18 `VIRTUAL`
+columns read as a plain default).
 
 ## Failure
 

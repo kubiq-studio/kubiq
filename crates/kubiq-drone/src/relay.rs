@@ -1368,6 +1368,17 @@ fn refusal(message: &Message) -> Option<Message> {
             request: *request,
             result: Err(unavailable(NOT_HERE)),
         },
+        DbTableProps {
+            project_id,
+            conn,
+            request,
+            ..
+        } => DbTablePropsResult {
+            project_id: *project_id,
+            conn: *conn,
+            request: *request,
+            result: Err(unavailable(NOT_HERE)),
+        },
         CreateDbFile { project_id, path } => DbFileError {
             project_id: *project_id,
             path: path.clone(),

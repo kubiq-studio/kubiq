@@ -55,6 +55,9 @@ pub struct DbConnForm {
     pub agent: DbAgentSettings,
     /// The SSH profile the host tunnels through; `None` dials direct. A server's only.
     pub ssh: Option<SshProfileId>,
+    /// The PostgreSQL advanced mode switch, as the person set it. [`Self::collect_advanced`] is
+    /// what is sent.
+    pub advanced: bool,
     /// *Forget password* was pressed: send `Clear` unless a new one is typed.
     pub forget_password: bool,
     /// What the host reported for the connection being edited.
@@ -75,6 +78,7 @@ impl DbConnForm {
             config: ConnectionConfig::new(kind),
             agent: DbAgentSettings::default(),
             ssh: None,
+            advanced: false,
             forget_password: false,
             saved: PasswordState::None,
             remember: true,
@@ -93,6 +97,7 @@ impl DbConnForm {
             config,
             agent: conn.agent.clone(),
             ssh: conn.ssh,
+            advanced: conn.advanced,
             saved: conn.password,
             ..Self::new(conn.config.kind)
         }
@@ -127,6 +132,7 @@ impl DbConnForm {
                 &self.config,
                 &self.agent,
                 self.ssh,
+                self.advanced,
                 self.forget_password,
                 self.remember
             )
@@ -218,6 +224,16 @@ impl DbConnForm {
     /// The SSH profile to send: none for a file database, which has nothing to tunnel to.
     pub fn collect_ssh(&self) -> Option<SshProfileId> {
         self.ssh.filter(|_| !self.kind().is_file_based())
+    }
+
+    /// The advanced mode is offered for a PostgreSQL connection that is not read-only.
+    pub fn can_advance(&self) -> bool {
+        self.kind() == DbKind::Postgres && !self.config.read_only
+    }
+
+    /// The advanced mode switch to send: off wherever it is not offered.
+    pub fn collect_advanced(&self) -> bool {
+        self.advanced && self.can_advance()
     }
 
     /// Read-write is not offered on a read-only connection.
@@ -415,9 +431,12 @@ mod tests {
                 description: "the erp".into(),
             },
             ssh: Some(SshProfileId::generate()),
+            advanced: true,
         };
         let form = DbConnForm::editing(&conn);
         assert_eq!(form.id, Some(conn.id));
+        // Advanced mode is PostgreSQL's only: kept as set, never sent for SQL Server.
+        assert!(form.advanced && !form.collect_advanced());
         assert_eq!(form.text().port, "1444");
         assert_eq!(form.secret_edit(""), SecretEdit::Keep);
         assert_eq!(form.collect(&form.text()).unwrap(), conn.config);

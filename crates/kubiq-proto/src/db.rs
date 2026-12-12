@@ -17,6 +17,7 @@ use crate::messages::Secret;
 
 pub use kubiq_db::conn::{ConnectionConfig, DbKind, SslMode};
 pub use kubiq_db::dbml::StructureScope;
+pub use kubiq_db::pg::TableProps;
 pub use kubiq_db::edit::RowEdit;
 pub use kubiq_db::value::{DataType, Value};
 pub use kubiq_db::{
@@ -54,6 +55,17 @@ pub struct DbConnection {
     /// never credential material. Absent in an older record: a direct connection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh: Option<SshProfileId>,
+    /// The PostgreSQL advanced mode (`advanced = true` in `db.toml`). Off by default, PostgreSQL
+    /// only, and never on a read-only connection: [`DbConnection::is_advanced`] is the test.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub advanced: bool,
+}
+
+impl DbConnection {
+    /// Whether the advanced mode is in effect: switched on, PostgreSQL, and not read-only.
+    pub fn is_advanced(&self) -> bool {
+        self.advanced && self.config.kind == DbKind::Postgres && !self.config.read_only
+    }
 }
 
 /// What an agent may do with a connection, through the SQL MCP servers.
@@ -303,6 +315,7 @@ mod tests {
                     description: "the cache".into(),
                 }),
                 ssh: None,
+                advanced: true,
             },
             Message::DeleteDbConnection {
                 project_id,
@@ -394,6 +407,34 @@ mod tests {
                     tables: vec!["users".into()],
                 },
             },
+            Message::DbTableProps {
+                project_id,
+                conn,
+                request: query,
+                table: TableRef::new(Some("app"), Some("public"), "orders"),
+            },
+            Message::DbTablePropsResult {
+                project_id,
+                conn,
+                request: query,
+                result: Ok(Box::new(TableProps {
+                    general: kubiq_db::pg::TableGeneral {
+                        schema: "public".into(),
+                        name: "orders".into(),
+                        relkind: 'r',
+                        persistence: 'p',
+                        ..Default::default()
+                    },
+                    ddl: "CREATE TABLE public.orders ();".into(),
+                    ..TableProps::default()
+                })),
+            },
+            Message::DbTablePropsResult {
+                project_id,
+                conn,
+                request: query,
+                result: Err(failure()),
+            },
             Message::DbDbmlReady {
                 project_id,
                 conn,
@@ -408,6 +449,7 @@ mod tests {
                     password: PasswordState::Saved,
                     agent: DbAgentSettings::default(),
                     ssh: Some(SshProfileId::generate()),
+                    advanced: true,
                 }],
                 keystore: DbKeystore::Unavailable("no secret service".into()),
             },
@@ -609,6 +651,7 @@ mod tests {
             password: PasswordState::None,
             agent: DbAgentSettings::default(),
             ssh: Some(SshProfileId::generate()),
+            advanced: false,
         })
         .unwrap();
         value.as_object_mut().unwrap().remove("agent");

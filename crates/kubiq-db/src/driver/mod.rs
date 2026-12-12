@@ -107,6 +107,7 @@ use crate::model::{
     ColumnMeta, DbError, DbObject, ExecOptions, ExecOutcome, ObjectKind, Result, ResultSet,
     TableRef,
 };
+use crate::pg::TableProps;
 use crate::plan::{Plan, PlanFormat};
 use crate::value::{DataType, Value, parse_cell};
 
@@ -199,6 +200,14 @@ pub trait Connection: Send {
     /// and comments — for [`crate::dbml::to_dbml`]. Catalog queries only, unlogged; what each
     /// engine covers is the `structure` module's table. `database` empty is the current one.
     fn structure(&mut self, database: &str, scope: &StructureScope) -> Result<Structure>;
+
+    /// The advanced-mode property read of one table ([`TableProps`]): general facts, columns,
+    /// constraints, indexes, privileges, statistics and the reverse-engineered DDL. Catalog
+    /// queries only, unlogged. Only PostgreSQL has it; every other engine answers `Ok(None)`.
+    /// The table's `database` selects the session, as for [`Connection::columns`].
+    fn table_props(&mut self, _table: &TableRef) -> Result<Option<TableProps>> {
+        Ok(None)
+    }
 }
 
 /// `database`, or the current one when it is empty.

@@ -158,6 +158,7 @@ impl Db {
                 remember,
                 agent,
                 ssh,
+                advanced,
             } => self.on_admin(move |db| {
                 let edit = Edit {
                     id,
@@ -166,6 +167,7 @@ impl Db {
                     remember,
                     agent,
                     ssh,
+                    advanced,
                 };
                 db.save(project_id, &ctx.project_path, edit);
                 ctx.everyone.send(db.listed(project_id, &ctx.project_path));
@@ -229,6 +231,19 @@ impl Db {
                     database,
                     scope,
                 },
+            ),
+            Message::DbTableProps {
+                project_id,
+                conn,
+                request,
+                table,
+            } => self.inner.submit(
+                &ctx,
+                Key::Meta(ctx.client, conn),
+                project_id,
+                conn,
+                None,
+                Job::TableProps { request, table },
             ),
             Message::DbTablePage {
                 project_id,
@@ -581,6 +596,7 @@ impl Inner {
                     password,
                     agent: stored.agent,
                     ssh: stored.ssh,
+                    advanced: stored.advanced,
                 })
                 .collect(),
             keystore: self.secrets.keystore(),
@@ -618,6 +634,7 @@ impl Inner {
             remember,
             agent,
             ssh,
+            advanced,
         } = edit;
         let existing = id.is_some();
         let id = id.unwrap_or_else(DbConnId::generate);
@@ -639,6 +656,7 @@ impl Inner {
             list[index].agent = agent;
         }
         list[index].ssh = ssh;
+        list[index].advanced = advanced;
         // The saved one's invariants first, so a default it cannot hold clears nobody else's.
         store::normalise(std::slice::from_mut(&mut list[index]));
         if list[index].agent.default {
@@ -690,6 +708,7 @@ struct Edit {
     remember: bool,
     agent: Option<DbAgentSettings>,
     ssh: Option<SshProfileId>,
+    advanced: bool,
 }
 
 fn root_of(project_path: &Path) -> Option<&Path> {

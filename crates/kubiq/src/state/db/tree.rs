@@ -756,6 +756,7 @@ mod tests {
             password: Default::default(),
             agent: Default::default(),
             ssh: None,
+            advanced: false,
         }
     }
 

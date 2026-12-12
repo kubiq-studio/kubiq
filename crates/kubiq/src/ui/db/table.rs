@@ -17,6 +17,9 @@
 //! lock is on. Then the grid does not edit, the form is a row inspector, and `+ Row` / Delete /
 //! Apply are hidden. The host enforces it as well (`DbTablePage.read_only`).
 //!
+//! **Property views.** On an advanced PostgreSQL connection a view strip sits on top: `Data` is
+//! everything above, and the other views are drawn by [`table_props`].
+//!
 //! This file draws; every gesture is a method of [`AppState`] in `app/db/table.rs`, and every
 //! widget this tab needs a `Window` for is built there too, into [`TableWidgets`].
 
@@ -33,7 +36,7 @@ use kubiq_proto::db::DbKind;
 
 use crate::app::AppState;
 use crate::state::db::pending::RowMark;
-use crate::state::db::table::{DbTableTab, EditMode};
+use crate::state::db::table::{DbTableTab, EditMode, TableView};
 use crate::state::db::{DbState, db_tab_label};
 use crate::theme::{self, Family, Role};
 use crate::ui::dock::TabInfo;
@@ -48,6 +51,8 @@ pub mod cell_input;
 pub mod grid;
 #[path = "json.rs"]
 pub mod json;
+#[path = "table_props.rs"]
+mod table_props;
 
 use cell_input::CellInput;
 use grid::ResultGrid;
@@ -177,6 +182,32 @@ pub fn render(app: &AppState, key: &str, cx: &mut Context<AppState>) -> AnyEleme
     let Some(widgets) = TableWidgets::of(tab) else {
         return note(format!("Opening {}…", tab.table.name), theme::text_faint());
     };
+    let advanced = db
+        .connection(tab.conn)
+        .is_some_and(|conn| conn.is_advanced());
+    let shown = if advanced { tab.view } else { TableView::Data };
+    let edit_key = key.to_string();
+    let root = div()
+        .id(ElementId::Name(format!("db-table:{key}").into()))
+        .key_context(TABLE_CONTEXT)
+        .on_action(cx.listener(move |this, _: &DbEditCell, window, cx| {
+            this.db_table_edit_cell(&edit_key, window, cx)
+        }))
+        .relative()
+        .flex()
+        .flex_col()
+        .size_full()
+        .min_w(px(0.))
+        .min_h(px(0.))
+        .bg(theme::pane_bg())
+        .when(advanced, |this| {
+            this.child(table_props::strip(tab, key, cx))
+        });
+    if shown != TableView::Data {
+        return root
+            .child(table_props::render(tab, shown, key, cx))
+            .into_any_element();
+    }
     let view = View::new(db, tab, widgets, key);
 
     let filter_bar = filter_bar(&view, cx);
@@ -211,21 +242,7 @@ pub fn render(app: &AppState, key: &str, cx: &mut Context<AppState>) -> AnyEleme
         .overflow_y_scroll()
     });
 
-    let edit_key = key.to_string();
-    div()
-        .id(ElementId::Name(format!("db-table:{key}").into()))
-        .key_context(TABLE_CONTEXT)
-        .on_action(cx.listener(move |this, _: &DbEditCell, window, cx| {
-            this.db_table_edit_cell(&edit_key, window, cx)
-        }))
-        .relative()
-        .flex()
-        .flex_col()
-        .size_full()
-        .min_w(px(0.))
-        .min_h(px(0.))
-        .bg(theme::pane_bg())
-        .child(filter_bar)
+    root.child(filter_bar)
         .when_some(tab.fragment_error.clone(), |this, error| {
             this.child(strip("db-tbl-fragment", theme::danger(), error))
         })

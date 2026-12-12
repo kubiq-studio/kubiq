@@ -371,12 +371,13 @@ impl AppState {
         };
         let agent = form.collect_agent(&text);
         let ssh = form.collect_ssh();
+        let advanced = form.collect_advanced();
         let (id, edit, remember) = (form.id, form.secret_edit(&typed), form.remember);
         db.form = None;
         if let Some(id) = id {
             db.tree.reset(id);
         }
-        self.save_db_connection(project, id, config, edit, remember, agent, ssh);
+        self.save_db_connection(project, id, config, edit, remember, agent, ssh, advanced);
         cx.notify();
     }
 

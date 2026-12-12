@@ -14,7 +14,9 @@
 
 use std::any::Any;
 
-use kubiq_proto::db::{ColumnMeta, DbFailure, DbFailureKind, DbPage, ResultSet, TableRef};
+use kubiq_proto::db::{
+    ColumnMeta, DbFailure, DbFailureKind, DbPage, ResultSet, TableProps, TableRef,
+};
 use kubiq_proto::ids::{DbConnId, DbQueryId, DbSessionId};
 
 /// The page sizes the toolbar steps through; the first request uses [`DEFAULT_PAGE_SIZE`].
@@ -30,6 +32,48 @@ pub enum EditMode {
     #[default]
     Inline,
     Form,
+}
+
+/// What the tab shows. `Data` is the grid; the others are the property views of the PostgreSQL
+/// advanced mode, drawn only when the tab's connection `is_advanced()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TableView {
+    #[default]
+    Data,
+    General,
+    Columns,
+    Constraints,
+    Indexes,
+    Privileges,
+    Statistics,
+    Sql,
+}
+
+impl TableView {
+    /// The views in strip order.
+    pub const ALL: [TableView; 8] = [
+        TableView::Data,
+        TableView::General,
+        TableView::Columns,
+        TableView::Constraints,
+        TableView::Indexes,
+        TableView::Privileges,
+        TableView::Statistics,
+        TableView::Sql,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TableView::Data => "Data",
+            TableView::General => "General",
+            TableView::Columns => "Columns",
+            TableView::Constraints => "Constraints",
+            TableView::Indexes => "Indexes",
+            TableView::Privileges => "Privileges",
+            TableView::Statistics => "Statistics",
+            TableView::Sql => "SQL",
+        }
+    }
 }
 
 /// The message strip under the bars.
@@ -110,6 +154,13 @@ pub struct DbTableTab {
     pub retry: bool,
     /// The widgets this tab owns, built in `render` where there is a `Window`. Opaque here.
     pub widgets: Option<Box<dyn Any>>,
+    /// The view on screen. Anything but `Data` needs an advanced connection.
+    pub view: TableView,
+    /// The `DbTableProps` request whose reply is still wanted; `Some` while the properties load.
+    pub props_request: Option<DbQueryId>,
+    /// The table's properties, or why they could not be read. Asked for once, on the first
+    /// property view, and again on Refresh.
+    pub props: Option<Result<Box<TableProps>, String>>,
 }
 
 impl DbTableTab {
@@ -147,6 +198,9 @@ impl DbTableTab {
             refill: false,
             retry: false,
             widgets: None,
+            view: TableView::Data,
+            props_request: None,
+            props: None,
         }
     }
 
@@ -232,6 +286,33 @@ impl DbTableTab {
             (None, None) if self.loading => "loading…".to_string(),
             (None, None) => range,
         }
+    }
+
+    // ── Properties (advanced mode) ──────────────────────────────────
+
+    /// The properties are still to be asked for: a property view is on screen, none arrived and
+    /// none is on its way.
+    pub fn wants_props(&self) -> bool {
+        self.view != TableView::Data && self.props.is_none() && self.props_request.is_none()
+    }
+
+    pub fn props_loading(&self) -> bool {
+        self.props_request.is_some()
+    }
+
+    /// Take a `DbTablePropsResult`. A reply naming any request but the wanted one is stale and
+    /// dropped; answers whether it was taken.
+    pub fn accept_props(
+        &mut self,
+        request: DbQueryId,
+        result: Result<Box<TableProps>, DbFailure>,
+    ) -> bool {
+        if self.props_request != Some(request) {
+            return false;
+        }
+        self.props_request = None;
+        self.props = Some(result.map_err(|failure| describe_failure(&failure)));
+        true
     }
 
     // ── Loading ─────────────────────────────────────────────────────
@@ -473,5 +554,22 @@ mod tests {
             tab.note.unwrap().text,
             "Applied 3 statements (5 rows affected) · 1 rows · 2 ms"
         );
+    }
+
+    #[test]
+    fn the_properties_are_asked_once_per_view_change_and_a_stale_reply_is_dropped() {
+        let mut tab = tab();
+        assert!(!tab.wants_props());
+        tab.view = TableView::Columns;
+        assert!(tab.wants_props());
+        let first = DbQueryId::generate();
+        tab.props_request = Some(first);
+        assert!(!tab.wants_props());
+        assert!(!tab.accept_props(DbQueryId::generate(), Ok(Box::default())));
+        assert!(tab.props_loading());
+        assert!(tab.accept_props(first, Ok(Box::default())));
+        assert!(!tab.props_loading());
+        assert!(matches!(tab.props, Some(Ok(_))));
+        assert!(!tab.wants_props());
     }
 }

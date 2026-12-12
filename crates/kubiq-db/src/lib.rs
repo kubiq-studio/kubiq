@@ -16,6 +16,7 @@ pub mod dbml;
 pub mod driver;
 pub mod edit;
 pub mod model;
+pub mod pg;
 pub mod plan;
 pub mod sql;
 pub mod value;

@@ -34,7 +34,7 @@ use crate::git::{
 };
 use crate::db::{
     ConnectionConfig, DbAgentSettings, DbConnState, DbConnection, DbEditFailure, DbEditor, DbFailure, DbKeystore, DbListing,
-    DbNode, DbOutcome, DbPage, DbRun, DbRunOptions, RowEdit, SecretEdit, StructureScope, TableRef,
+    DbNode, DbOutcome, DbPage, DbRun, DbRunOptions, RowEdit, SecretEdit, StructureScope, TableProps, TableRef,
 };
 use crate::help::HelpCatalog;
 use crate::ids::{
@@ -2569,6 +2569,10 @@ pub enum Message {
         /// the whole choice, unlike `agent`: the form that saves is the form that picks it.
         #[serde(default)]
         ssh: Option<SshProfileId>,
+        /// The PostgreSQL advanced mode switch ([`crate::db::DbConnection::advanced`]). The host
+        /// stores it as sent and saves it off for a read-only or non-PostgreSQL connection.
+        #[serde(default)]
+        advanced: bool,
     },
     /// What shared query editors this project has. Answered with [`Message::DbEditorsListed`].
     DbEditors {
@@ -2685,6 +2689,16 @@ pub enum Message {
         scope: StructureScope,
     },
 
+    /// A table's properties for the advanced mode's property tabs (General, Columns, Constraints,
+    /// Indexes, Privileges, Statistics, SQL), on the window's tree session. PostgreSQL only;
+    /// read-only. Answered with [`Message::DbTablePropsResult`].
+    DbTableProps {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+        table: TableRef,
+    },
+
     // ── Database family: host → UI ──────────────────────────────────
     /// The connections, and whether this install can seal a password. Sent to every window of the
     /// project, as [`Message::KbSourcesListed`] is, so a settings form and an explorer agree.
@@ -2745,6 +2759,14 @@ pub enum Message {
         conn: DbConnId,
         request: DbExportId,
         result: Result<String, DbFailure>,
+    },
+    /// Answer to [`Message::DbTableProps`], to the asker. A non-PostgreSQL connection answers
+    /// `Unsupported`.
+    DbTablePropsResult {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+        result: Result<Box<TableProps>, DbFailure>,
     },
     /// Answer to [`Message::CreateDbFile`].
     DbFileCreated {
@@ -4484,6 +4506,8 @@ impl Message {
             | Message::DbDisconnect { project_id, .. }
             | Message::CreateDbFile { project_id, .. }
             | Message::DbExportDbml { project_id, .. }
+            | Message::DbTableProps { project_id, .. }
+            | Message::DbTablePropsResult { project_id, .. }
             | Message::DbDbmlReady { project_id, .. }
             | Message::DbConnectionsListed { project_id, .. }
             | Message::DbTested { project_id, .. }
@@ -4689,6 +4713,8 @@ impl Message {
             | Message::DbDisconnect { project_id, .. }
             | Message::CreateDbFile { project_id, .. }
             | Message::DbExportDbml { project_id, .. }
+            | Message::DbTableProps { project_id, .. }
+            | Message::DbTablePropsResult { project_id, .. }
             | Message::DbDbmlReady { project_id, .. }
             | Message::DbConnectionsListed { project_id, .. }
             | Message::DbTested { project_id, .. }

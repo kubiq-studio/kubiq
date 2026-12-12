@@ -42,11 +42,13 @@ use tokio::runtime::Runtime;
 
 use super::{
     CancelHandle, ColumnMeta, Connection, DbError, DbObject, ExecOptions, ExecOutcome, ObjectKind,
-    Plan, PlanFormat, Result, ResultSet, Structure, StructureScope, TableRef, canonical,
+    Plan, PlanFormat, Result, ResultSet, Structure, StructureScope, TableProps, TableRef, canonical,
     database_or_current, log_statement, plan, strip_terminator, structure,
 };
 use crate::conn::{ConnectionConfig, DbKind, SslMode};
 use crate::value::{DataType, Value};
+
+mod props;
 
 /// Sessions kept besides the current one.
 const EXTRA_SESSIONS: usize = 3;
@@ -609,6 +611,19 @@ impl Connection for Postgres {
                 .map(|r| (0..r.len()).map(|i| text(r, i)).collect())
                 .collect())
         })
+    }
+
+    fn table_props(&mut self, table: &TableRef) -> Result<Option<TableProps>> {
+        let schema = table.schema.as_deref().unwrap_or("public");
+        let db = table.database.clone();
+        props::read(schema, &table.name, |sql| {
+            Ok(self
+                .rows(db.as_deref(), sql)?
+                .iter()
+                .map(|r| (0..r.len()).map(|i| text(r, i)).collect())
+                .collect())
+        })
+        .map(Some)
     }
 }
 
