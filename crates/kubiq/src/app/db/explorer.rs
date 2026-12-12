@@ -129,7 +129,10 @@ impl AppState {
     /// Open the panel an Admin row stands for.
     fn open_db_admin_panel(&mut self, conn: DbConnId, panel: AdminPanel, cx: &mut Context<Self>) {
         match panel {
+            AdminPanel::Activity => self.open_db_activity(conn, cx),
             AdminPanel::Roles => self.open_db_roles(conn, cx),
+            AdminPanel::Tablespaces => self.open_db_tablespaces(conn, cx),
+            AdminPanel::Settings => self.open_db_settings_panel(conn, cx),
         }
     }
 
@@ -275,6 +278,23 @@ impl AppState {
             DbAction::OpenData => {
                 if table.is_some() {
                     self.open_db_node_table(conn, &menu.node, cx);
+                }
+            }
+            // Properties: the table tab, on its General view.
+            DbAction::Properties => {
+                if let Some(table) = &table {
+                    self.open_db_node_table(conn, &menu.node, cx);
+                    let key = crate::state::db::db_table_key(conn, table);
+                    self.db_table_set_view(&key, crate::state::db::table::TableView::General, cx);
+                }
+            }
+            // Copy DDL: ask for the properties. Their reply puts the DDL on the clipboard.
+            DbAction::CopyDdl => {
+                if let Some(table) = table {
+                    let request = self.ask_db_table_props(project, conn, table);
+                    if let Some(open) = self.projects.get_mut(&project) {
+                        open.db.ddl_copies.push(request);
+                    }
                 }
             }
             DbAction::CopyName => cx.write_to_clipboard(ClipboardItem::new_string(label)),

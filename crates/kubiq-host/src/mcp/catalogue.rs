@@ -524,16 +524,77 @@ const SQL_LIST_ROLES: ToolSpec = ToolSpec {
         }
     }"#,
 };
+const SQL_LIST_TABLESPACES: ToolSpec = ToolSpec {
+    name: "list_tablespaces",
+    description: "Every tablespace of a PostgreSQL server: owner, location, size in bytes (null when you may not read it), options and comment. Needs a connection with the PostgreSQL advanced mode on.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        }
+    }"#,
+};
+const SQL_LIST_SETTINGS: ToolSpec = ToolSpec {
+    name: "list_settings",
+    description: "The server settings of a PostgreSQL server, as pg_settings shows them: name, setting, unit, category, short description, context (when a change takes effect), source and pending_restart. Read-only. Pass `filter` to narrow by name (e.g. \"vacuum\"): the full list is long. Needs a connection with the PostgreSQL advanced mode on.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "filter": {"type": "string", "description": "A part of the setting name, any case. Omit for every setting."},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        }
+    }"#,
+};
+const SQL_LIST_ACTIVITY: ToolSpec = ToolSpec {
+    name: "list_activity",
+    description: "What a PostgreSQL server is doing now, as the user's Activity panel shows it: the client sessions (pid, user, application, database, state, wait, seconds in the query or state, the query, blocked_by: the pids it waits for, own: Kubiq's own session), the locks (pid, relation, lock type, mode, granted), the prepared transactions, and the cumulative counters (transactions, blocks hit and read, temp files and bytes, sampled_at). A rate is the difference of two calls over their sampled_at. Needs a connection with the PostgreSQL advanced mode on.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Only this database's sessions, locks and counters. Omit for every database."},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        }
+    }"#,
+};
+const SQL_CANCEL_BACKEND: ToolSpec = ToolSpec {
+    name: "cancel_backend",
+    description: "Ask to cancel the running query of one PostgreSQL session (pg_cancel_backend). The session stays connected. Nothing runs at once: the user is asked to Apply or Reject it when your turn ends, so end your turn after this call. The outcome arrives as your next message. Find the pid with list_activity. Needs a connection with the PostgreSQL advanced mode on.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "pid": {"type": "integer", "minimum": 1},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        },
+        "required": ["pid"]
+    }"#,
+};
+const SQL_TERMINATE_BACKEND: ToolSpec = ToolSpec {
+    name: "terminate_backend",
+    description: "Ask to end one PostgreSQL session (pg_terminate_backend). Its open transaction rolls back and its client loses the connection. Nothing runs at once: the user is asked to Apply or Reject it when your turn ends, so end your turn after this call. The outcome arrives as your next message. Prefer cancel_backend when only a query must stop. Needs a connection with the PostgreSQL advanced mode on.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "pid": {"type": "integer", "minimum": 1},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        },
+        "required": ["pid"]
+    }"#,
+};
 /// The `PgChange` JSON shape, shared by the two change tools' descriptions.
 macro_rules! pg_change_shape {
     () => {
-        " `changes` is a list (1 to 50) of PgChange objects. Each object has exactly one key, the change kind, whose value holds its fields. `table` is always {\"schema\": \"public\", \"name\": \"orders\"}. Optional fields may be left out or null; boolean fields are required. Kinds and fields: RenameTable{table,to}; SetOwner{table,owner}; SetTablespace{table,tablespace|null}; SetTableComment{table,comment|null}; AddColumn{table,column:{name,data_type,not_null,default?,comment?}}; DropColumn{table,name,cascade}; RenameColumn{table,from,to}; SetColumnType{table,name,data_type,using?}; SetNotNull{table,name,not_null}; SetColumnDefault{table,name,default|null}; SetColumnComment{table,name,comment|null}; AddConstraint{table,name?,definition} (definition like \"CHECK (qty > 0)\" or \"FOREIGN KEY (c) REFERENCES t (id)\"); DropConstraint{table,name,cascade}; CreateIndex{table,index:{name?,unique,method?,columns:[...],predicate?,concurrently}}; DropIndex{schema,name,concurrently}; Grant{table,grantee,privileges:[\"SELECT\",...],with_grant}; Revoke{table,grantee,privileges}; CreateRole{name,attrs}; AlterRole{name,attrs}; RenameRole{from,to}; DropRole{name}; SetRoleComment{name,comment|null}; GrantMembership{role,member,admin}; RevokeMembership{role,member}; SetRoleParameter{role,name,value|null}. attrs holds optional login, superuser, createdb, createrole, inherit, replication, bypassrls (booleans), connection_limit (-1 is no limit), valid_until, password. A CreateIndex or DropIndex with concurrently true must be the only change of its batch. SQL fragments (data_type, default, definition, predicate, using) may not hold a `;`, a comment, a `$` outside quotes, an E'...' string or a backslash in a string literal. Example: [{\"AddColumn\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"column\": {\"name\": \"note\", \"data_type\": \"text\", \"not_null\": false}}}, {\"CreateIndex\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"index\": {\"unique\": false, \"columns\": [\"customer_id\"], \"concurrently\": false}}}, {\"Grant\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"grantee\": \"reporting\", \"privileges\": [\"SELECT\"], \"with_grant\": false}}]"
+        " `changes` is a list (1 to 50) of PgChange objects. Each object has exactly one key, the change kind, whose value holds its fields. `table` is always {\"schema\": \"public\", \"name\": \"orders\"}. Optional fields may be left out or null; boolean fields are required. Kinds and fields: RenameTable{table,to}; SetOwner{table,owner}; SetTablespace{table,tablespace|null}; SetTableComment{table,comment|null}; AddColumn{table,column:{name,data_type,not_null,default?,comment?}}; DropColumn{table,name,cascade}; RenameColumn{table,from,to}; SetColumnType{table,name,data_type,using?}; SetNotNull{table,name,not_null}; SetColumnDefault{table,name,default|null}; SetColumnComment{table,name,comment|null}; AddConstraint{table,name?,definition} (definition like \"CHECK (qty > 0)\" or \"FOREIGN KEY (c) REFERENCES t (id)\"); DropConstraint{table,name,cascade}; CreateIndex{table,index:{name?,unique,method?,columns:[...],predicate?,concurrently}}; DropIndex{schema,name,concurrently}; Grant{table,grantee,privileges:[\"SELECT\",...],with_grant}; Revoke{table,grantee,privileges}; CreateRole{name,attrs}; AlterRole{name,attrs}; RenameRole{from,to}; DropRole{name}; SetRoleComment{name,comment|null}; GrantMembership{role,member,admin}; RevokeMembership{role,member}; RevokeAdminOption{role,member} (keeps the membership); SetRoleParameter{role,name,value|null,database?} (database: that database only; a list parameter such as search_path takes \"a, b\"); CreateTablespace{name,owner?,location,options:[\"seq_page_cost=1.1\",...]}; RenameTablespace{from,to}; SetTablespaceOwner{name,owner}; SetTablespaceComment{name,comment|null}; DropTablespace{name}. attrs holds optional login, superuser, createdb, createrole, inherit, replication, bypassrls (booleans), connection_limit (-1 is no limit), valid_until, password. A CreateIndex or DropIndex with concurrently true, a CreateTablespace and a DropTablespace must each be the only change of its batch. SQL fragments (data_type, default, definition, predicate, using) may not hold a `;`, a comment, a `$` outside quotes, an E'...' string or a backslash in a string literal. Example: [{\"AddColumn\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"column\": {\"name\": \"note\", \"data_type\": \"text\", \"not_null\": false}}}, {\"CreateIndex\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"index\": {\"unique\": false, \"columns\": [\"customer_id\"], \"concurrently\": false}}}, {\"Grant\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"grantee\": \"reporting\", \"privileges\": [\"SELECT\"], \"with_grant\": false}}]"
     };
 }
 const SQL_PREVIEW_CHANGES: ToolSpec = ToolSpec {
     name: "preview_changes",
     description: concat!(
-        "Render PostgreSQL advanced-mode changes to the SQL they would run, without running anything. Secrets (role passwords) are masked. Use it to check a batch before apply_changes. `transactional` says whether the batch can run in one transaction (a CONCURRENTLY index change cannot, and must be alone in its batch).",
+        "Render PostgreSQL advanced-mode changes to the SQL they would run, without running anything. Secrets (role passwords) are masked. Use it to check a batch before apply_changes. `transactional` says whether the batch can run in one transaction (a CONCURRENTLY index change, CREATE TABLESPACE and DROP TABLESPACE cannot, and must be alone in their batch).",
         pg_change_shape!()
     ),
     schema: r#"{
@@ -547,7 +608,7 @@ const SQL_PREVIEW_CHANGES: ToolSpec = ToolSpec {
 const SQL_APPLY_CHANGES: ToolSpec = ToolSpec {
     name: "apply_changes",
     description: concat!(
-        "Ask to apply PostgreSQL advanced-mode changes (tables, columns, constraints, indexes, privileges, roles) on a connection with the advanced mode on. Nothing runs at once: the user is shown the SQL and asked to Apply or Reject it when your turn ends, so end your turn after this call. Once applied the host renders the changes again and runs them as one transaction where it can, and the result (statements run, or the failing statement) arrives as your next message.",
+        "Ask to apply PostgreSQL advanced-mode changes (tables, columns, constraints, indexes, privileges, roles, tablespaces) on a connection with the advanced mode on. Nothing runs at once: the user is shown the SQL and asked to Apply or Reject it when your turn ends, so end your turn after this call. Once applied the host renders the changes again and runs them as one transaction where it can, and the result (statements run, or the failing statement) arrives as your next message.",
         pg_change_shape!()
     ),
     schema: r#"{
@@ -2071,6 +2132,9 @@ pub const SERVERS: &[ServerSpec] = &[
             SQL_DESCRIBE_TABLE,
             SQL_TABLE_PROPERTIES,
             SQL_LIST_ROLES,
+            SQL_LIST_TABLESPACES,
+            SQL_LIST_SETTINGS,
+            SQL_LIST_ACTIVITY,
             SQL_PREVIEW_CHANGES,
             SQL_EXPORT_DBML,
             SQL_QUERY,
@@ -2084,19 +2148,24 @@ pub const SERVERS: &[ServerSpec] = &[
     ServerSpec {
         name: KUBIQ_SQL_WRITE,
         title: "SQL (read and write)",
-        description: "Read and change the project's databases, on the connections the user marked read-write. Everything the read server does, plus execute, apply_changes and edit_rows. Every write waits for the user: they are asked to Apply or Reject it when your turn ends, and the outcome arrives as your next message. Look before you write (list_objects, describe_table), keep statements narrow, and end your turn after asking for a write.",
+        description: "Read and change the project's databases, on the connections the user marked read-write. Everything the read server does, plus execute, apply_changes, edit_rows, cancel_backend and terminate_backend. Every write waits for the user: they are asked to Apply or Reject it when your turn ends, and the outcome arrives as your next message. Look before you write (list_objects, describe_table), keep statements narrow, and end your turn after asking for a write.",
         tools: &[
             SQL_LIST_CONNECTIONS,
             SQL_LIST_OBJECTS,
             SQL_DESCRIBE_TABLE,
             SQL_TABLE_PROPERTIES,
             SQL_LIST_ROLES,
+            SQL_LIST_TABLESPACES,
+            SQL_LIST_SETTINGS,
+            SQL_LIST_ACTIVITY,
             SQL_PREVIEW_CHANGES,
             SQL_EXPORT_DBML,
             SQL_QUERY,
             SQL_EXECUTE,
             SQL_APPLY_CHANGES,
             SQL_EDIT_ROWS,
+            SQL_CANCEL_BACKEND,
+            SQL_TERMINATE_BACKEND,
             SQL_GET_BLOB,
             SQL_OPEN_EDITOR,
             SQL_READ_EDITOR,
@@ -2234,7 +2303,13 @@ mod tests {
         let tools =
             |name: &str| -> Vec<&'static ToolSpec> { server(name).unwrap().tools.iter().collect() };
         // Every write tool is the write server's alone, and the read server answers none of them.
-        for write in ["execute", "apply_changes", "edit_rows"] {
+        for write in [
+            "execute",
+            "apply_changes",
+            "edit_rows",
+            "cancel_backend",
+            "terminate_backend",
+        ] {
             #[cfg(feature = "db")]
             assert!(crate::mcp::sql::write_only(write), "{write}");
             assert!(!tools(KUBIQ_SQL_READ).iter().any(|t| t.name == write), "{write}");

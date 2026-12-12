@@ -251,6 +251,10 @@ pub struct RoleDialog {
     pub kind: RoleDialogKind,
     /// New role: LOGIN.
     pub flag: bool,
+    /// Add parameter: the database it is for. `None`: every database.
+    pub database: Option<String>,
+    /// Add parameter: the database choice list is open.
+    pub db_menu: bool,
     pub error: Option<String>,
 }
 
@@ -588,7 +592,8 @@ fn names_role(change: &PgChange, name: &str) -> bool {
         | PgChange::SetRoleComment { name: n, .. } => n == name,
         PgChange::RenameRole { from, .. } => from == name,
         PgChange::GrantMembership { role, member, .. }
-        | PgChange::RevokeMembership { role, member } => role == name || member == name,
+        | PgChange::RevokeMembership { role, member }
+        | PgChange::RevokeAdminOption { role, member } => role == name || member == name,
         PgChange::SetRoleParameter { role, .. } => role == name,
         _ => false,
     }
@@ -633,6 +638,8 @@ pub struct MemberRow {
     pub revoked: bool,
     /// The admin option is turned on by the batch.
     pub admin_added: bool,
+    /// The admin option is taken back by the batch (`REVOKE ADMIN OPTION FOR`).
+    pub admin_revoked: bool,
 }
 
 /// The groups `entry` will be a member of, the pending grants and revokes marked.
@@ -644,17 +651,19 @@ pub fn membership_view(batch: &ChangeBatch, entry: &RoleEntry) -> Vec<MemberRow>
         .member_of
         .iter()
         .map(|RoleMembership { role, admin }| {
-            let (revoked, admin_added) = match pending(role) {
-                Some(PgChange::RevokeMembership { .. }) => (true, false),
-                Some(PgChange::GrantMembership { admin: true, .. }) => (false, !admin),
-                _ => (false, false),
+            let (revoked, admin_added, admin_revoked) = match pending(role) {
+                Some(PgChange::RevokeMembership { .. }) => (true, false, false),
+                Some(PgChange::GrantMembership { admin: true, .. }) => (false, !admin, false),
+                Some(PgChange::RevokeAdminOption { .. }) => (false, false, *admin),
+                _ => (false, false, false),
             };
             MemberRow {
                 group: role.clone(),
-                admin: *admin || admin_added,
+                admin: (*admin || admin_added) && !admin_revoked,
                 added: false,
                 revoked,
                 admin_added,
+                admin_revoked,
             }
         })
         .collect();
@@ -673,6 +682,7 @@ pub fn membership_view(batch: &ChangeBatch, entry: &RoleEntry) -> Vec<MemberRow>
                 added: true,
                 revoked: false,
                 admin_added: false,
+                admin_revoked: false,
             });
         }
     }
@@ -709,12 +719,18 @@ pub fn toggle_membership(batch: &mut ChangeBatch, entry: &RoleEntry, group: &str
     }
 }
 
-/// The row's admin box. A held membership can gain the option here, not lose it.
+/// The row's admin box. A held membership gains the option with a grant and loses it with
+/// `REVOKE ADMIN OPTION FOR`. A pending revoke of the whole membership leaves the box alone.
 pub fn toggle_admin(batch: &mut ChangeBatch, entry: &RoleEntry, group: &str) {
     let member = entry.role.name.clone();
     let slot = Slot::Membership(group.to_string(), member.clone());
     let held = entry.role.member_of.iter().find(|x| x.role == group);
     match (held, batch.get(&slot).cloned()) {
+        (Some(x), Some(PgChange::RevokeAdminOption { .. })) if x.admin => batch.unset(&slot),
+        (Some(x), None) if x.admin => batch.set(PgChange::RevokeAdminOption {
+            role: group.to_string(),
+            member,
+        }),
         (Some(x), _) if x.admin => {}
         (Some(_), Some(PgChange::GrantMembership { .. })) => batch.unset(&slot),
         (Some(_), Some(_)) => {}
@@ -739,6 +755,8 @@ pub fn toggle_admin(batch: &mut ChangeBatch, entry: &RoleEntry, group: &str) {
 pub struct ParamRow {
     pub name: String,
     pub value: String,
+    /// The database the setting is for. `None`: every database.
+    pub database: Option<String>,
     /// Set or changed by the batch.
     pub set: bool,
     /// Reset by the batch.
@@ -756,31 +774,21 @@ fn split_param(text: &str) -> (String, String) {
 /// The parameters `entry` will have, the pending sets and resets marked.
 pub fn parameters_view(batch: &ChangeBatch, entry: &RoleEntry) -> Vec<ParamRow> {
     let role = entry.role.name.clone();
-    let mut rows: Vec<ParamRow> = entry
-        .role
-        .parameters
-        .iter()
-        .map(|text| {
-            let (name, value) = split_param(text);
-            match batch.get(&Slot::RoleParameter(role.clone(), name.clone())) {
-                Some(PgChange::SetRoleParameter { value: Some(v), .. }) => ParamRow {
-                    name,
-                    value: v.clone(),
-                    set: true,
-                    reset: false,
-                },
-                Some(PgChange::SetRoleParameter { value: None, .. }) => ParamRow {
-                    name,
-                    value,
-                    set: false,
-                    reset: true,
-                },
-                _ => ParamRow {
-                    name,
-                    value,
-                    set: false,
-                    reset: false,
-                },
+    let mut rows: Vec<ParamRow> = held_parameters(&entry.role)
+        .into_iter()
+        .map(|(database, name, value)| {
+            let slot = Slot::RoleParameter(role.clone(), name.clone(), database.clone());
+            let (value, set, reset) = match batch.get(&slot) {
+                Some(PgChange::SetRoleParameter { value: Some(v), .. }) => (v.clone(), true, false),
+                Some(PgChange::SetRoleParameter { value: None, .. }) => (value, false, true),
+                _ => (value, false, false),
+            };
+            ParamRow {
+                name,
+                value,
+                database,
+                set,
+                reset,
             }
         })
         .collect();
@@ -789,13 +797,17 @@ pub fn parameters_view(batch: &ChangeBatch, entry: &RoleEntry) -> Vec<ParamRow> 
             role: r,
             name,
             value: Some(value),
+            database,
         } = change
             && *r == role
-            && !rows.iter().any(|row| row.name == *name)
+            && !rows
+                .iter()
+                .any(|row| row.name == *name && row.database == *database)
         {
             rows.push(ParamRow {
                 name: name.clone(),
                 value: value.clone(),
+                database: database.clone(),
                 set: true,
                 reset: false,
             });
@@ -804,35 +816,59 @@ pub fn parameters_view(batch: &ChangeBatch, entry: &RoleEntry) -> Vec<ParamRow> 
     rows
 }
 
-/// Set a parameter of `entry`. A value equal to the one it has leaves nothing pending.
-pub fn set_parameter(batch: &mut ChangeBatch, entry: &RoleEntry, name: &str, value: String) {
+/// Every setting `role` holds: its own, then each database's, as (database, name, value).
+fn held_parameters(role: &PgRole) -> Vec<(Option<String>, String, String)> {
+    let own = role.parameters.iter().map(|text| {
+        let (name, value) = split_param(text);
+        (None, name, value)
+    });
+    let per_db = role.db_parameters.iter().map(|p| {
+        let (name, value) = split_param(&p.setting);
+        (Some(p.database.clone()), name, value)
+    });
+    own.chain(per_db).collect()
+}
+
+/// The value `role` holds for `name` in `database`, if it holds one.
+fn held_value(role: &PgRole, name: &str, database: Option<&str>) -> Option<String> {
+    held_parameters(role)
+        .into_iter()
+        .find(|(d, n, _)| n == name && d.as_deref() == database)
+        .map(|(_, _, v)| v)
+}
+
+/// Set a parameter of `entry`, in `database` or (`None`) in every database. A value equal to the
+/// one it has leaves nothing pending.
+pub fn set_parameter(
+    batch: &mut ChangeBatch,
+    entry: &RoleEntry,
+    name: &str,
+    value: String,
+    database: Option<String>,
+) {
     let role = entry.role.name.clone();
-    let held = entry
-        .role
-        .parameters
-        .iter()
-        .map(|t| split_param(t))
-        .find(|(n, _)| n == name)
-        .map(|(_, v)| v);
+    let held = held_value(&entry.role, name, database.as_deref());
     batch.put(
-        Slot::RoleParameter(role.clone(), name.to_string()),
+        Slot::RoleParameter(role.clone(), name.to_string(), database.clone()),
         (held.as_deref() != Some(value.as_str())).then(|| PgChange::SetRoleParameter {
             role,
             name: name.to_string(),
             value: Some(value),
+            database,
         }),
     );
 }
 
 /// The row's ×: reset a held parameter, take a pending reset back, or drop a pending set.
-pub fn toggle_parameter(batch: &mut ChangeBatch, entry: &RoleEntry, name: &str) {
+pub fn toggle_parameter(
+    batch: &mut ChangeBatch,
+    entry: &RoleEntry,
+    name: &str,
+    database: Option<String>,
+) {
     let role = entry.role.name.clone();
-    let slot = Slot::RoleParameter(role.clone(), name.to_string());
-    let held = entry
-        .role
-        .parameters
-        .iter()
-        .any(|t| split_param(t).0 == name);
+    let slot = Slot::RoleParameter(role.clone(), name.to_string(), database.clone());
+    let held = held_value(&entry.role, name, database.as_deref()).is_some();
     match batch.get(&slot) {
         Some(PgChange::SetRoleParameter { value: None, .. }) => batch.unset(&slot),
         Some(_) if !held => batch.unset(&slot),
@@ -840,6 +876,7 @@ pub fn toggle_parameter(batch: &mut ChangeBatch, entry: &RoleEntry, name: &str) 
             role,
             name: name.to_string(),
             value: None,
+            database,
         }),
         _ => {}
     }
@@ -881,12 +918,12 @@ pub fn role_ddl(role: &PgRole) -> String {
             admin: m.admin,
         });
     }
-    for text in &role.parameters {
-        let (name, value) = split_param(text);
+    for (database, name, value) in held_parameters(role) {
         changes.push(PgChange::SetRoleParameter {
             role: role.name.clone(),
             name,
             value: Some(value),
+            database,
         });
     }
     if role.comment.is_some() {
@@ -920,6 +957,10 @@ mod tests {
                 admin: false,
             }],
             parameters: vec!["statement_timeout=5s".into()],
+            db_parameters: vec![kubiq_db::pg::RoleDbParameter {
+                database: "shop".into(),
+                setting: "search_path=\"$user\", app".into(),
+            }],
             ..PgRole::default()
         }
     }
@@ -1059,16 +1100,68 @@ mod tests {
     fn parameters_set_and_reset() {
         let mut batch = ChangeBatch::default();
         let entry = held("app");
-        set_parameter(&mut batch, &entry, "statement_timeout", "5s".into());
+        set_parameter(&mut batch, &entry, "statement_timeout", "5s".into(), None);
         assert!(batch.is_empty(), "the value it has");
-        set_parameter(&mut batch, &entry, "work_mem", "64MB".into());
-        toggle_parameter(&mut batch, &entry, "statement_timeout");
+        set_parameter(&mut batch, &entry, "work_mem", "64MB".into(), None);
+        toggle_parameter(&mut batch, &entry, "statement_timeout", None);
         let rows = parameters_view(&batch, &entry);
         assert!(rows[0].reset);
-        assert!(rows[1].set);
-        toggle_parameter(&mut batch, &entry, "work_mem");
-        toggle_parameter(&mut batch, &entry, "statement_timeout");
+        assert_eq!(rows[1].database.as_deref(), Some("shop"));
+        assert!(rows[2].set);
+        toggle_parameter(&mut batch, &entry, "work_mem", None);
+        toggle_parameter(&mut batch, &entry, "statement_timeout", None);
         assert!(batch.is_empty());
+    }
+
+    #[test]
+    fn a_per_database_parameter_is_its_own_slot() {
+        let mut batch = ChangeBatch::default();
+        let entry = held("app");
+        // the same name in every database and in one database are two settings
+        set_parameter(&mut batch, &entry, "statement_timeout", "9s".into(), Some("shop".into()));
+        assert_eq!(batch.len(), 1);
+        assert_eq!(
+            batch.preview_sql(),
+            "ALTER ROLE app IN DATABASE shop SET statement_timeout = '9s';"
+        );
+        let rows = parameters_view(&batch, &entry);
+        assert_eq!(rows.len(), 3);
+        assert!(!rows[0].set, "the role's own value is untouched");
+        toggle_parameter(&mut batch, &entry, "search_path", Some("shop".into()));
+        assert_eq!(
+            batch.preview_sql().lines().last(),
+            Some("ALTER ROLE app IN DATABASE shop RESET search_path;")
+        );
+        toggle_parameter(&mut batch, &entry, "search_path", Some("shop".into()));
+        toggle_parameter(&mut batch, &entry, "statement_timeout", Some("shop".into()));
+        assert!(batch.is_empty());
+    }
+
+    #[test]
+    fn a_held_admin_option_is_revoked_without_the_membership() {
+        let mut batch = ChangeBatch::default();
+        let mut entry = held("app");
+        entry.role.member_of[0].admin = true;
+        toggle_admin(&mut batch, &entry, "readers");
+        assert_eq!(
+            batch.changes(),
+            &[PgChange::RevokeAdminOption {
+                role: "readers".into(),
+                member: "app".into()
+            }]
+        );
+        let row = &membership_view(&batch, &entry)[0];
+        assert!(row.admin_revoked && !row.admin && !row.revoked);
+        assert_eq!(
+            batch.destructive_targets(),
+            vec!["the admin option of app in readers".to_string()]
+        );
+        toggle_admin(&mut batch, &entry, "readers");
+        assert!(batch.is_empty());
+        // a revoke of the membership replaces a pending admin revoke
+        toggle_admin(&mut batch, &entry, "readers");
+        toggle_membership(&mut batch, &entry, "readers");
+        assert!(matches!(batch.changes(), [PgChange::RevokeMembership { .. }]));
     }
 
     #[test]
@@ -1097,5 +1190,6 @@ mod tests {
         assert!(ddl.starts_with("CREATE ROLE app WITH LOGIN NOSUPERUSER"));
         assert!(ddl.contains("GRANT readers TO app;"));
         assert!(ddl.contains("ALTER ROLE app SET statement_timeout = '5s';"));
+        assert!(ddl.contains("ALTER ROLE app IN DATABASE shop SET search_path = \"$user\", app;"));
     }
 }

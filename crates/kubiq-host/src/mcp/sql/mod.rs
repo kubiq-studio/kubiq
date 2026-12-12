@@ -1,7 +1,7 @@
 //! The `kubiq-sql-read` and `kubiq-sql-write` servers: an agent's way into a project's databases.
 //!
-//! The two answer the same reading tools. `execute`, `apply_changes` and `edit_rows` are the write
-//! server's alone ([`write_only`]). What an agent may touch is the user's choice per connection
+//! The two answer the same reading tools. `execute`, `apply_changes`, `edit_rows`,
+//! `cancel_backend` and `terminate_backend` are the write server's alone ([`write_only`]). What an agent may touch is the user's choice per connection
 //! (`DbAgentAccess`, set in the connection form): the read server sees every `ro` and `rw`
 //! connection and always runs under the read-only guard; the write server sees `rw` connections
 //! only. The host enforces both again in [`crate::db::AgentDb`], so a mistake here cannot turn a
@@ -11,7 +11,8 @@
 //! renders its SQL and files it in [`confirm::Writes`], which arms a confirm dialog for the end of
 //! the turn. The outcome is the agent's next prompt. `confirm` holds the rest of that path.
 //!
-//! The PostgreSQL advanced mode's tools (`table_properties`, `list_roles`, `apply_changes`) need a
+//! The PostgreSQL advanced mode's tools (`table_properties`, `list_roles`, `list_tablespaces`,
+//! `list_settings`, `list_activity`, `apply_changes`, `cancel_backend`, `terminate_backend`) need a
 //! connection with the advanced mode on ([`AgentConn::advanced`]). `preview_changes` is a pure
 //! rendering and needs no connection.
 //!
@@ -129,12 +130,17 @@ pub fn call(
         "describe_table" => describe_table(write, &who, &args, reach),
         "table_properties" => table_properties(write, &who, &args, reach),
         "list_roles" => list_roles(write, &who, &args, reach),
+        "list_tablespaces" => list_tablespaces(write, &who, &args, reach),
+        "list_settings" => list_settings(write, &who, &args, reach),
         "preview_changes" => preview_changes(&args),
         "export_dbml" => export_dbml(write, &who, &args, reach),
         "query" => query(write, &who, &args, reach),
         "execute" => execute(&who, &args, reach),
         "apply_changes" => apply_changes(&who, &args, reach),
         "edit_rows" => edit_rows(&who, &args, reach),
+        "list_activity" => list_activity(write, &who, &args, reach),
+        "cancel_backend" => signal_backend(&who, &args, reach, false),
+        "terminate_backend" => signal_backend(&who, &args, reach, true),
         "get_blob" => get_blob(&who, &args, reach),
         "open_editor" => open_editor(write, &who, &args, reach),
         "read_editor" => read_editor(&who, &args, reach),
@@ -147,7 +153,10 @@ pub fn call(
 /// The tools only the write server answers. The read server refuses them by name, before
 /// anything is read.
 pub fn write_only(tool: &str) -> bool {
-    matches!(tool, "execute" | "apply_changes" | "edit_rows")
+    matches!(
+        tool,
+        "execute" | "apply_changes" | "edit_rows" | "cancel_backend" | "terminate_backend"
+    )
 }
 
 // ── who is asking ─────────────────────────────────────────────────────────────────────────────
@@ -824,6 +833,23 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
                 confirm::failed_batch(&failure, true, "edit", &failure_text(&failure.failure))
             }
         },
+        Write::Signal {
+            pid,
+            terminate,
+            timeout,
+        } => match reach.db.signal_backend(
+            who.key,
+            who.project,
+            &who.path,
+            conn.id,
+            *pid,
+            *terminate,
+            *timeout,
+        ) {
+            Ok(true) => format!("Done: the server signalled pid {pid}."),
+            Ok(false) => format!("No signal sent: pid {pid} is not a session of this server now."),
+            Err(failure) => format!("The signal failed: {}", failure_text(&failure)),
+        },
     }
 }
 
@@ -887,6 +913,85 @@ fn list_roles(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result<V
         .roles(who.key, who.project, &who.path, conn.id, timeout_of(args)?)
         .map_err(|failure| failure_text(&failure))?;
     toon_of(&json!({"connection": conn.name, "roles": roles}))
+}
+
+fn list_activity(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, String> {
+    let database = args.optional("database")?;
+    let timeout = timeout_of(args)?;
+    let conn = advanced(write, who, args, reach)?;
+    let activity = reach
+        .db
+        .activity(who.key, who.project, &who.path, conn.id, database, timeout)
+        .map_err(|failure| failure_text(&failure))?;
+    toon_of(&json!({"connection": conn.name, "activity": activity}))
+}
+
+/// `pid`: a server backend, a positive 32-bit integer.
+fn pid_of(args: &Args) -> Result<i32, String> {
+    let pid = args.required_integer("pid", 1, i32::MAX as u64)?;
+    i32::try_from(pid).map_err(|_| "'pid' is out of range".to_string())
+}
+
+/// `cancel_backend` (`terminate` false) and `terminate_backend`: filed for the user's confirm,
+/// like every write.
+fn signal_backend(
+    who: &Who,
+    args: &Args,
+    reach: &SqlReach,
+    terminate: bool,
+) -> Result<Value, String> {
+    let pid = pid_of(args)?;
+    let timeout = timeout_of(args)?;
+    let caller = who.caller()?;
+    let conn = advanced(true, who, args, reach)?;
+    file(
+        reach,
+        PendingWrite {
+            caller,
+            tool: if terminate {
+                "terminate_backend"
+            } else {
+                "cancel_backend"
+            },
+            conn,
+            database: None,
+            preview: vec![kubiq_db::pg::activity::signal_sql(pid, terminate)],
+            write: Write::Signal {
+                pid,
+                terminate,
+                timeout,
+            },
+            decision: None,
+        },
+    )
+}
+
+fn list_tablespaces(
+    write: bool,
+    who: &Who,
+    args: &Args,
+    reach: &SqlReach,
+) -> Result<Value, String> {
+    let conn = advanced(write, who, args, reach)?;
+    let list = reach
+        .db
+        .tablespaces(who.key, who.project, &who.path, conn.id, timeout_of(args)?)
+        .map_err(|failure| failure_text(&failure))?;
+    toon_of(&json!({"connection": conn.name, "tablespaces": list.tablespaces}))
+}
+
+/// `filter`: a case-insensitive part of the setting's name. Without it, every setting.
+fn list_settings(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, String> {
+    let conn = advanced(write, who, args, reach)?;
+    let needle = args.optional("filter")?.unwrap_or_default().trim().to_lowercase();
+    let settings: Vec<_> = reach
+        .db
+        .settings(who.key, who.project, &who.path, conn.id, timeout_of(args)?)
+        .map_err(|failure| failure_text(&failure))?
+        .into_iter()
+        .filter(|s| s.name.to_lowercase().contains(&needle))
+        .collect();
+    toon_of(&json!({"connection": conn.name, "settings": settings}))
 }
 
 /// `changes`: a JSON list of `PgChange`, 1 to [`MAX_CHANGES`], each one rendering cleanly.
@@ -1318,18 +1423,37 @@ mod tests {
 
     #[test]
     fn the_read_server_refuses_every_write_tool_by_name() {
-        for tool in ["execute", "apply_changes", "edit_rows"] {
+        for tool in [
+            "execute",
+            "apply_changes",
+            "edit_rows",
+            "cancel_backend",
+            "terminate_backend",
+        ] {
             assert!(write_only(tool), "{tool}");
         }
+        assert!(!write_only("list_activity"));
         for tool in [
             "query",
             "run_editor",
             "table_properties",
             "list_roles",
+            "list_tablespaces",
+            "list_settings",
             "preview_changes",
         ] {
             assert!(!write_only(tool), "{tool}");
         }
+    }
+
+    #[test]
+    fn a_signal_takes_one_positive_pid() {
+        assert_eq!(pid_of(&Args(&json!({"pid": 4121}))).unwrap(), 4121);
+        assert!(pid_of(&Args(&json!({}))).is_err());
+        assert!(pid_of(&Args(&json!({"pid": 0}))).is_err());
+        assert!(pid_of(&Args(&json!({"pid": -3}))).is_err());
+        assert!(pid_of(&Args(&json!({"pid": "4121"}))).is_err());
+        assert!(pid_of(&Args(&json!({"pid": 5_000_000_000u64}))).is_err());
     }
 
     #[test]

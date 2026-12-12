@@ -5294,6 +5294,10 @@ impl Coordinator {
             | Message::DbExportDbml { .. }
             | Message::DbTableProps { .. }
             | Message::DbRoles { .. }
+            | Message::DbTablespaces { .. }
+            | Message::DbSettings { .. }
+            | Message::DbActivity { .. }
+            | Message::DbSignalBackend { .. }
             | Message::DbAdminApply { .. }
             | Message::DbTablePage { .. }
             | Message::DbQuery { .. }

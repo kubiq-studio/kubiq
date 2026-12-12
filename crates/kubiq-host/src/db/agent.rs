@@ -20,7 +20,7 @@ use kubiq_db::sql;
 use kubiq_proto::bus::Mailbox;
 use kubiq_proto::db::{
     DbAgentAccess, DbAgentSettings, DbEditFailure, DbFailure, DbFailureKind, DbListing, DbNode,
-    DbOutcome, PgChange, PgRole, StructureScope, TableProps, TableRef,
+    DbOutcome, PgActivity, PgChange, PgRole, StructureScope, TableProps, TableRef,
 };
 use kubiq_proto::ids::{DbConnId, DbQueryId, DbSessionId, ProjectId};
 use kubiq_proto::messages::Message;
@@ -396,6 +396,120 @@ impl AgentDb {
             conn,
             None,
             Job::AgentRoles { reply },
+        );
+        answer.recv_timeout(timeout).unwrap_or_else(|_| {
+            Err(DbFailure::new(
+                DbFailureKind::Timeout,
+                "the connection did not answer in time",
+            ))
+        })
+    }
+
+    /// Every tablespace of an advanced PostgreSQL connection. Blocks for at most `timeout`.
+    pub fn tablespaces(
+        &self,
+        agent_key: &str,
+        project: ProjectId,
+        project_path: &Path,
+        conn: DbConnId,
+        timeout: Duration,
+    ) -> Result<kubiq_proto::db::PgTablespaces, DbFailure> {
+        self.eligible(project, project_path, conn)?;
+        let (reply, answer) = flume::bounded(1);
+        let job = Job::AgentTablespaces { reply };
+        self.submit(agent_key, project, project_path, conn, None, job);
+        answer.recv_timeout(timeout).unwrap_or_else(|_| {
+            Err(DbFailure::new(
+                DbFailureKind::Timeout,
+                "the connection did not answer in time",
+            ))
+        })
+    }
+
+    /// Every server setting of an advanced PostgreSQL connection. Blocks for at most `timeout`.
+    pub fn settings(
+        &self,
+        agent_key: &str,
+        project: ProjectId,
+        project_path: &Path,
+        conn: DbConnId,
+        timeout: Duration,
+    ) -> Result<Vec<kubiq_proto::db::PgSetting>, DbFailure> {
+        self.eligible(project, project_path, conn)?;
+        let (reply, answer) = flume::bounded(1);
+        let job = Job::AgentSettings { reply };
+        self.submit(agent_key, project, project_path, conn, None, job);
+        answer.recv_timeout(timeout).unwrap_or_else(|_| {
+            Err(DbFailure::new(
+                DbFailureKind::Timeout,
+                "the connection did not answer in time",
+            ))
+        })
+    }
+
+    /// One round of the Activity panel of an advanced PostgreSQL connection: sessions, locks,
+    /// prepared transactions and counters, narrowed to `database` when given. Blocks for at most
+    /// `timeout`.
+    pub fn activity(
+        &self,
+        agent_key: &str,
+        project: ProjectId,
+        project_path: &Path,
+        conn: DbConnId,
+        database: Option<String>,
+        timeout: Duration,
+    ) -> Result<Box<PgActivity>, DbFailure> {
+        self.eligible(project, project_path, conn)?;
+        let (reply, answer) = flume::bounded(1);
+        self.submit(
+            agent_key,
+            project,
+            project_path,
+            conn,
+            None,
+            Job::AgentActivity { database, reply },
+        );
+        answer.recv_timeout(timeout).unwrap_or_else(|_| {
+            Err(DbFailure::new(
+                DbFailureKind::Timeout,
+                "the connection did not answer in time",
+            ))
+        })
+    }
+
+    /// Cancel the query of backend `pid`, or end its session when `terminate`. Needs agent access
+    /// `rw` on a connection that is not read-only, and the advanced mode. Answers whether the
+    /// server sent the signal. Blocks for at most `timeout`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn signal_backend(
+        &self,
+        agent_key: &str,
+        project: ProjectId,
+        project_path: &Path,
+        conn: DbConnId,
+        pid: i32,
+        terminate: bool,
+        timeout: Duration,
+    ) -> Result<bool, DbFailure> {
+        let stored = self.eligible(project, project_path, conn)?;
+        if stored.agent.access != DbAgentAccess::Rw || stored.config.read_only {
+            return Err(DbFailure::new(
+                DbFailureKind::ReadOnly,
+                "read-only: agents may only read this connection",
+            ));
+        }
+        let (reply, answer) = flume::bounded(1);
+        self.submit(
+            agent_key,
+            project,
+            project_path,
+            conn,
+            None,
+            Job::AgentSignal {
+                pid,
+                terminate,
+                reply,
+            },
         );
         answer.recv_timeout(timeout).unwrap_or_else(|_| {
             Err(DbFailure::new(

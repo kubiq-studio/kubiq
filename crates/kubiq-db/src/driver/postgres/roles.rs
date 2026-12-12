@@ -1,12 +1,13 @@
 //! The catalog read behind the Roles panel: every role with its attributes, memberships in both
-//! directions, per-role settings, comment and open sessions, in one query (PostgreSQL 13 to 18).
+//! directions, per-role and per-database settings, comment and open sessions, in one query
+//! (PostgreSQL 13 to 18).
 //! From PostgreSQL 16, `pg_auth_members` keeps one row per grantor: the query folds them into one
 //! membership per role, with the admin option when any grant has it.
 //! The `rows` closure runs the query and returns its rows as text, so the shaping is tested
 //! without a server.
 
 use crate::model::Result;
-use crate::pg::{PgRole, RoleMembership};
+use crate::pg::{PgRole, RoleDbParameter, RoleMembership};
 
 type Row = Vec<Option<String>>;
 
@@ -25,11 +26,13 @@ const QUERY: &str = "SELECT r.rolname, r.rolcanlogin, r.rolsuper, r.rolcreatedb,
        (SELECT string_agg(DISTINCT m.rolname, chr(31) ORDER BY m.rolname) \
         FROM pg_auth_members am JOIN pg_roles m ON m.oid = am.member WHERE am.roleid = r.oid), \
        (SELECT string_agg(c, chr(31) ORDER BY c) \
-        FROM pg_db_role_setting s, unnest(s.setconfig) c WHERE s.setrole = r.oid \
-          AND s.setdatabase IN (0, (SELECT d.oid FROM pg_database d \
-                                    WHERE d.datname = current_database()))), \
+        FROM pg_db_role_setting s, unnest(s.setconfig) c \
+        WHERE s.setrole = r.oid AND s.setdatabase = 0), \
        shobj_description(r.oid, 'pg_authid'), \
-       (SELECT count(*) FROM pg_stat_activity a WHERE a.usename = r.rolname)::text \
+       (SELECT count(*) FROM pg_stat_activity a WHERE a.usename = r.rolname)::text, \
+       (SELECT string_agg(d.datname || chr(30) || c, chr(31) ORDER BY d.datname, c) \
+        FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase, \
+             unnest(s.setconfig) c WHERE s.setrole = r.oid) \
      FROM pg_roles r ORDER BY r.rolname";
 
 pub fn read(mut rows: impl FnMut(&str) -> Result<Vec<Row>>) -> Result<Vec<PgRole>> {
@@ -82,6 +85,16 @@ fn role(r: &Row) -> PgRole {
         member_of,
         members: list(r, 12),
         parameters: list(r, 13),
+        db_parameters: list(r, 16)
+            .iter()
+            .filter_map(|entry| {
+                let (database, setting) = entry.split_once(PART)?;
+                Some(RoleDbParameter {
+                    database: database.to_string(),
+                    setting: setting.to_string(),
+                })
+            })
+            .collect(),
         comment: s(r, 14),
         sessions: st(r, 15).parse().unwrap_or(0),
         name,
@@ -101,7 +114,7 @@ mod tests {
         let app = row(&[
             "app", "t", "f", "t", "f", "t", "f", "f", "10", "2030-01-01 00:00:00+00", "f",
             &format!("staff{PART}true{SEP}ro{PART}false"), "", &format!("search_path=a{SEP}work_mem=4MB"),
-            "the app", "3",
+            "the app", "3", &format!("shop{PART}work_mem=64MB{SEP}stats{PART}search_path=a, b"),
         ]);
         let roles = read(|_| Ok(vec![app.clone()])).unwrap();
         let r = &roles[0];
@@ -118,6 +131,13 @@ mod tests {
         );
         assert!(r.members.is_empty());
         assert_eq!(r.parameters, vec!["search_path=a", "work_mem=4MB"]);
+        assert_eq!(
+            r.db_parameters,
+            vec![
+                RoleDbParameter { database: "shop".into(), setting: "work_mem=64MB".into() },
+                RoleDbParameter { database: "stats".into(), setting: "search_path=a, b".into() },
+            ]
+        );
         assert_eq!(r.comment.as_deref(), Some("the app"));
         assert_eq!(r.sessions, 3);
     }

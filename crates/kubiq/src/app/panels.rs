@@ -466,6 +466,34 @@ impl AppState {
                 self.pending_panels.push(PanelEdit::Open(kind));
             }
         }
+        let admin: Vec<PanelKind> = self
+            .projects
+            .get(&project)
+            .map(|open| {
+                let spaces = open.db.tablespaces.iter();
+                let settings = open.db.settings.iter();
+                spaces
+                    .map(|tab| PanelKind::DbTablespaces(tab.key.clone()))
+                    .chain(settings.map(|tab| PanelKind::DbSettings(tab.key.clone())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for kind in admin {
+            if !self.panels.contains_key(&kind) {
+                self.pending_panels.push(PanelEdit::Open(kind));
+            }
+        }
+        let activity: Vec<String> = self
+            .projects
+            .get(&project)
+            .map(|open| open.db.activity.iter().map(|tab| tab.key.clone()).collect())
+            .unwrap_or_default();
+        for key in activity {
+            let kind = PanelKind::DbActivity(key);
+            if !self.panels.contains_key(&kind) {
+                self.pending_panels.push(PanelEdit::Open(kind));
+            }
+        }
     }
 
     /// Make the dock's named-board tabs the enabled boards of one project (`T-360`), the same

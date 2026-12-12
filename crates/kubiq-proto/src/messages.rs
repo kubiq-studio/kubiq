@@ -34,7 +34,7 @@ use crate::git::{
 };
 use crate::db::{
     ConnectionConfig, DbAgentSettings, DbConnState, DbConnection, DbEditFailure, DbEditor, DbFailure, DbKeystore, DbListing,
-    DbNode, DbOutcome, DbPage, DbRun, DbRunOptions, RowEdit, SecretEdit, StructureScope, PgChange, PgRole, TableProps, TableRef,
+    DbNode, DbOutcome, DbPage, DbRun, DbRunOptions, RowEdit, SecretEdit, StructureScope, PgActivity, PgChange, PgRole, TableProps, TableRef,
 };
 use crate::help::HelpCatalog;
 use crate::ids::{
@@ -2720,6 +2720,40 @@ pub enum Message {
         conn: DbConnId,
         request: DbQueryId,
     },
+    /// Every tablespace of an advanced PostgreSQL connection, with every role name, for the
+    /// Tablespaces panel. Answered with [`Message::DbTablespacesResult`].
+    DbTablespaces {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+    },
+    /// Every server setting (`pg_settings`) of an advanced PostgreSQL connection, for the
+    /// read-only Settings panel. Answered with [`Message::DbSettingsResult`].
+    DbSettings {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+    },
+    /// One round of the Activity panel of an advanced PostgreSQL connection, on the window's
+    /// tree session: sessions, locks, prepared transactions and counters. `database` `None` reads
+    /// every database. The panel asks again on its own timer. Answered with
+    /// [`Message::DbActivityResult`].
+    DbActivity {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+        database: Option<String>,
+    },
+    /// Cancel the running query of backend `pid` (`terminate` false), or end its session
+    /// (`pg_terminate_backend`). Advanced PostgreSQL connections that are not read-only. Answered
+    /// with [`Message::DbBackendSignaled`].
+    DbSignalBackend {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+        pid: i32,
+        terminate: bool,
+    },
 
     // ── Database family: host → UI ──────────────────────────────────
     /// The connections, and whether this install can seal a password. Sent to every window of the
@@ -2805,6 +2839,37 @@ pub enum Message {
         conn: DbConnId,
         request: DbQueryId,
         result: Result<Vec<PgRole>, DbFailure>,
+    },
+    /// Answer to [`Message::DbTablespaces`], to the asker.
+    DbTablespacesResult {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+        result: Result<crate::db::PgTablespaces, DbFailure>,
+    },
+    /// Answer to [`Message::DbSettings`], to the asker.
+    DbSettingsResult {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+        result: Result<Vec<crate::db::PgSetting>, DbFailure>,
+    },
+    /// Answer to [`Message::DbActivity`], to the asker.
+    DbActivityResult {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+        result: Result<Box<PgActivity>, DbFailure>,
+    },
+    /// Answer to [`Message::DbSignalBackend`], to the asker: whether the server sent the signal
+    /// (`false`: no such backend), or why not.
+    DbBackendSignaled {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+        pid: i32,
+        terminate: bool,
+        result: Result<bool, DbFailure>,
     },
     /// Answer to [`Message::CreateDbFile`].
     DbFileCreated {
@@ -4549,6 +4614,14 @@ impl Message {
             | Message::DbAdminApplied { project_id, .. }
             | Message::DbRoles { project_id, .. }
             | Message::DbRolesResult { project_id, .. }
+            | Message::DbTablespaces { project_id, .. }
+            | Message::DbTablespacesResult { project_id, .. }
+            | Message::DbSettings { project_id, .. }
+            | Message::DbSettingsResult { project_id, .. }
+            | Message::DbActivity { project_id, .. }
+            | Message::DbActivityResult { project_id, .. }
+            | Message::DbSignalBackend { project_id, .. }
+            | Message::DbBackendSignaled { project_id, .. }
             | Message::DbTablePropsResult { project_id, .. }
             | Message::DbDbmlReady { project_id, .. }
             | Message::DbConnectionsListed { project_id, .. }
@@ -4760,6 +4833,14 @@ impl Message {
             | Message::DbAdminApplied { project_id, .. }
             | Message::DbRoles { project_id, .. }
             | Message::DbRolesResult { project_id, .. }
+            | Message::DbTablespaces { project_id, .. }
+            | Message::DbTablespacesResult { project_id, .. }
+            | Message::DbSettings { project_id, .. }
+            | Message::DbSettingsResult { project_id, .. }
+            | Message::DbActivity { project_id, .. }
+            | Message::DbActivityResult { project_id, .. }
+            | Message::DbSignalBackend { project_id, .. }
+            | Message::DbBackendSignaled { project_id, .. }
             | Message::DbTablePropsResult { project_id, .. }
             | Message::DbDbmlReady { project_id, .. }
             | Message::DbConnectionsListed { project_id, .. }

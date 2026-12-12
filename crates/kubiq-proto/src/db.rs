@@ -17,8 +17,10 @@ use crate::messages::Secret;
 
 pub use kubiq_db::conn::{ConnectionConfig, DbKind, SslMode};
 pub use kubiq_db::dbml::StructureScope;
+pub use kubiq_db::pg::activity::PgActivity;
 pub use kubiq_db::pg::change::PgChange;
 pub use kubiq_db::pg::{PgRole, TableProps};
+pub use kubiq_db::pg::{PgSetting, PgTablespace, PgTablespaces};
 pub use kubiq_db::edit::RowEdit;
 pub use kubiq_db::value::{DataType, Value};
 pub use kubiq_db::{
@@ -461,6 +463,101 @@ mod tests {
                 request: query,
                 result: Err(failure()),
             },
+            Message::DbTablespaces {
+                project_id,
+                conn,
+                request: query,
+            },
+            Message::DbTablespacesResult {
+                project_id,
+                conn,
+                request: query,
+                result: Ok(PgTablespaces {
+                    tablespaces: vec![PgTablespace {
+                        name: "fast".into(),
+                        owner: "app".into(),
+                        location: "/mnt/fast".into(),
+                        size_bytes: Some(8192),
+                        options: vec!["seq_page_cost=1.1".into()],
+                        comment: Some("SSD".into()),
+                        builtin: false,
+                    }],
+                    roles: vec!["app".into()],
+                }),
+            },
+            Message::DbTablespacesResult {
+                project_id,
+                conn,
+                request: query,
+                result: Err(failure()),
+            },
+            Message::DbSettings {
+                project_id,
+                conn,
+                request: query,
+            },
+            Message::DbSettingsResult {
+                project_id,
+                conn,
+                request: query,
+                result: Ok(vec![PgSetting {
+                    name: "work_mem".into(),
+                    setting: "4096".into(),
+                    unit: Some("kB".into()),
+                    category: "Resource Usage / Memory".into(),
+                    pending_restart: true,
+                    ..PgSetting::default()
+                }]),
+            },
+            Message::DbSettingsResult {
+                project_id,
+                conn,
+                request: query,
+                result: Err(failure()),
+            },
+            Message::DbActivity {
+                project_id,
+                conn,
+                request: query,
+                database: Some("app".into()),
+            },
+            Message::DbActivityResult {
+                project_id,
+                conn,
+                request: query,
+                result: Ok(Box::new(PgActivity {
+                    sessions: vec![kubiq_db::pg::activity::PgSession {
+                        pid: 4121,
+                        state: Some("active".into()),
+                        blocked_by: vec![4133],
+                        query_secs: Some(2.5),
+                        ..Default::default()
+                    }],
+                    databases: vec!["app".into()],
+                    ..PgActivity::default()
+                })),
+            },
+            Message::DbActivityResult {
+                project_id,
+                conn,
+                request: query,
+                result: Err(failure()),
+            },
+            Message::DbSignalBackend {
+                project_id,
+                conn,
+                request: query,
+                pid: 4121,
+                terminate: true,
+            },
+            Message::DbBackendSignaled {
+                project_id,
+                conn,
+                request: query,
+                pid: 4121,
+                terminate: false,
+                result: Ok(true),
+            },
             Message::DbAdminApply {
                 project_id,
                 conn,
@@ -471,6 +568,20 @@ mod tests {
                     PgChange::CreateRole {
                         name: "new".into(),
                         attrs: Default::default(),
+                    },
+                    PgChange::RevokeAdminOption {
+                        role: "g".into(),
+                        member: "m".into(),
+                    },
+                    PgChange::SetRoleParameter {
+                        role: "m".into(),
+                        name: "search_path".into(),
+                        value: Some("app, public".into()),
+                        database: Some("shop".into()),
+                    },
+                    PgChange::SetTablespaceOwner {
+                        name: "fast".into(),
+                        owner: "app".into(),
                     },
                 ],
             },

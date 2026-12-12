@@ -5,6 +5,7 @@
 //! without a server, like [`crate::edit::render_batch`].
 
 pub mod acl;
+pub mod activity;
 pub mod change;
 pub mod ddl;
 pub mod scram;
@@ -242,9 +243,12 @@ pub struct PgRole {
     pub member_of: Vec<RoleMembership>,
     /// The roles that are members of this role.
     pub members: Vec<String>,
-    /// `ALTER ROLE … SET` values (`pg_db_role_setting`) that apply here: the role's own and the
-    /// role's in the current database, as `name=value`.
+    /// The role's own `ALTER ROLE … SET` values (`pg_db_role_setting`, in no database), as
+    /// `name=value`.
     pub parameters: Vec<String>,
+    /// The role's `ALTER ROLE … IN DATABASE … SET` values, in every database.
+    #[serde(default)]
+    pub db_parameters: Vec<RoleDbParameter>,
     pub comment: Option<String>,
     /// Sessions open now (`pg_stat_activity`).
     pub sessions: i64,
@@ -257,4 +261,50 @@ pub struct PgRole {
 pub struct RoleMembership {
     pub role: String,
     pub admin: bool,
+}
+
+/// One per-database role setting (`pg_db_role_setting` with a database).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoleDbParameter {
+    pub database: String,
+    /// `name=value`.
+    pub setting: String,
+}
+
+/// The Tablespaces panel: every tablespace, and every role name for the Owner choice.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PgTablespaces {
+    pub tablespaces: Vec<PgTablespace>,
+    pub roles: Vec<String>,
+}
+
+/// One tablespace (`pg_tablespace`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PgTablespace {
+    pub name: String,
+    pub owner: String,
+    /// `pg_tablespace_location`. Empty for the built-in `pg_default` and `pg_global`.
+    pub location: String,
+    /// `pg_tablespace_size` in bytes. `None` when the user may not read it.
+    pub size_bytes: Option<i64>,
+    /// `spcoptions`, as `key=value`.
+    pub options: Vec<String>,
+    pub comment: Option<String>,
+    /// Whether the tablespace is a built-in `pg_*` one.
+    pub builtin: bool,
+}
+
+/// One server setting, as `pg_settings` gives it. Read-only.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PgSetting {
+    pub name: String,
+    pub setting: String,
+    pub unit: Option<String>,
+    pub category: String,
+    pub short_desc: String,
+    /// When a change takes effect: `internal`, `postmaster`, `sighup`, `superuser`, `user`, …
+    pub context: String,
+    /// Where the value comes from: `default`, `configuration file`, `database`, `user`, …
+    pub source: String,
+    pub pending_restart: bool,
 }

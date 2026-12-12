@@ -272,6 +272,10 @@ fn mark(node: &Node, state: &DbConnState) -> (Icon, Rgba) {
         NodeKind::Column { pk: false } => (Icon::new(IconName::Dash), theme::text_faint()),
         NodeKind::Note => (Icon::new(IconName::Dash), theme::text_faint()),
         NodeKind::Admin => (Icon::new(IconName::Settings), theme::text_faint()),
+        NodeKind::AdminPanel(crate::state::db::tree::AdminPanel::Activity) => (
+            crate::ui::kit::KubiqIcon::ModeControl.into(),
+            theme::accent(),
+        ),
         NodeKind::AdminPanel(_) => (Icon::new(IconName::User), theme::accent()),
     }
 }

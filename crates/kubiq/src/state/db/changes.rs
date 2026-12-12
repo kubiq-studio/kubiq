@@ -51,10 +51,17 @@ pub enum Slot {
     RoleName(String),
     RoleComment(String),
     DropRole(String),
-    /// A grant or a revoke of one membership: the group, then the member.
+    /// A grant or a revoke of one membership, or a revoke of its admin option: the group, then
+    /// the member.
     Membership(String, String),
-    /// One `ALTER ROLE … SET`: the role, then the parameter.
-    RoleParameter(String, String),
+    /// One `ALTER ROLE … [IN DATABASE …] SET`: the role, the parameter, the database.
+    RoleParameter(String, String, Option<String>),
+    // ── Tablespaces (the Tablespaces panel), each by the original name ──
+    CreateTablespace(String),
+    TablespaceName(String),
+    TablespaceOwner(String),
+    TablespaceComment(String),
+    DropTablespace(String),
     /// A change no view makes. Never replaced.
     Other,
 }
@@ -110,12 +117,21 @@ pub fn slot(change: &PgChange) -> Slot {
         PgChange::SetRoleComment { name, .. } => Slot::RoleComment(name.clone()),
         PgChange::DropRole { name } => Slot::DropRole(name.clone()),
         PgChange::GrantMembership { role, member, .. }
-        | PgChange::RevokeMembership { role, member } => {
+        | PgChange::RevokeMembership { role, member }
+        | PgChange::RevokeAdminOption { role, member } => {
             Slot::Membership(role.clone(), member.clone())
         }
-        PgChange::SetRoleParameter { role, name, .. } => {
-            Slot::RoleParameter(role.clone(), name.clone())
-        }
+        PgChange::SetRoleParameter {
+            role,
+            name,
+            database,
+            ..
+        } => Slot::RoleParameter(role.clone(), name.clone(), database.clone()),
+        PgChange::CreateTablespace { name, .. } => Slot::CreateTablespace(name.clone()),
+        PgChange::RenameTablespace { from, .. } => Slot::TablespaceName(from.clone()),
+        PgChange::SetTablespaceOwner { name, .. } => Slot::TablespaceOwner(name.clone()),
+        PgChange::SetTablespaceComment { name, .. } => Slot::TablespaceComment(name.clone()),
+        PgChange::DropTablespace { name } => Slot::DropTablespace(name.clone()),
     }
 }
 
@@ -140,6 +156,10 @@ fn target(change: &PgChange) -> Option<String> {
         } => format!("{} from {grantee}", privileges.join(", ")),
         PgChange::DropRole { name } => format!("role {name}"),
         PgChange::RevokeMembership { role, member } => format!("{member} from {role}"),
+        PgChange::RevokeAdminOption { role, member } => {
+            format!("the admin option of {member} in {role}")
+        }
+        PgChange::DropTablespace { name } => format!("tablespace {name}"),
         PgChange::AlterRole { name, attrs } => {
             let lost: Vec<&str> = [(attrs.superuser, "SUPERUSER"), (attrs.login, "LOGIN")]
                 .into_iter()
@@ -172,7 +192,9 @@ pub fn phase(change: &PgChange) -> u8 {
         | PgChange::SetNotNull { .. }
         | PgChange::SetColumnDefault { .. } => 2,
         PgChange::AddConstraint { .. } | PgChange::CreateIndex { .. } => 3,
-        PgChange::RenameTable { .. } | PgChange::RenameRole { .. } => 5,
+        PgChange::RenameTable { .. }
+        | PgChange::RenameRole { .. }
+        | PgChange::RenameTablespace { .. } => 5,
         PgChange::SetOwner { .. } | PgChange::SetTablespace { .. } => 6,
         _ => 4,
     }

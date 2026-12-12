@@ -48,8 +48,10 @@ use super::{
 use crate::conn::{ConnectionConfig, DbKind, SslMode};
 use crate::value::{DataType, Value};
 
+mod activity;
 mod props;
 mod roles;
+mod server;
 use crate::pg::PgRole;
 
 /// Sessions kept besides the current one.
@@ -639,6 +641,51 @@ impl Connection for Postgres {
                 .collect())
         })
         .map(Some)
+    }
+
+    fn tablespaces(&mut self) -> Result<Option<crate::pg::PgTablespaces>> {
+        server::tablespaces(|sql| {
+            Ok(self
+                .rows(None, sql)?
+                .iter()
+                .map(|r| (0..r.len()).map(|i| text(r, i)).collect())
+                .collect())
+        })
+        .map(Some)
+    }
+
+    fn settings(&mut self) -> Result<Option<Vec<crate::pg::PgSetting>>> {
+        server::settings(|sql| {
+            Ok(self
+                .rows(None, sql)?
+                .iter()
+                .map(|r| (0..r.len()).map(|i| text(r, i)).collect())
+                .collect())
+        })
+        .map(Some)
+    }
+
+    fn activity(
+        &mut self,
+        database: Option<&str>,
+    ) -> Result<Option<crate::pg::activity::PgActivity>> {
+        activity::read(database, |sql| {
+            Ok(self
+                .rows(None, sql)?
+                .iter()
+                .map(|r| (0..r.len()).map(|i| text(r, i)).collect())
+                .collect())
+        })
+        .map(Some)
+    }
+
+    fn signal_backend(&mut self, pid: i32, terminate: bool) -> Result<Option<bool>> {
+        let sql = crate::pg::activity::signal_sql(pid, terminate);
+        let started = Instant::now();
+        let result = self
+            .rows(None, &sql)
+            .map(|rows| rows.first().is_some_and(|r| flag(r, 0)));
+        log_statement(DbKind::Postgres, "signal", &sql, false, started, result).map(Some)
     }
 }
 

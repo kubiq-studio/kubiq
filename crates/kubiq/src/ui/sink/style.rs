@@ -31,10 +31,10 @@ use crate::theme;
 use crate::ui::kit::{
     ContextItem, MultiPicker, Picker, PickerStyle, RIBBON_SIZE, RibbonCorner, RowAction, Tab,
     badge, card, check_box, check_label, choice_pill, colour_picker, context_panel, disclosure,
-    file_row, filter_bar, ghost_button, hint_row, icon_button, keycap, kind_icon, label_hint,
-    meter, mono, panel_header, pill, primary_button, progress_ring, progress_ring_pair, quota_ring,
-    removable_tag, ribbon, row_action, row_font, secondary_button, section_label, slab, state_chip,
-    status_dot, stepper, tab_strip, tag, toggle_pill, view_switch,
+    file_row, filter_bar, ghost_button, hint_row, icon_button, kind_icon, label_hint, meter, mono,
+    panel_header, pill, primary_button, progress_ring, progress_ring_pair, quota_ring,
+    removable_tag, ribbon, row_action, row_font, section_label, slab, spark, state_chip, status_dot,
+    stepper, tab_strip, tag, toggle_pill, view_switch,
 };
 use crate::ui::kit::{KubiqIcon, Slider};
 use crate::ui::{handler, hsv, indexed};
@@ -835,6 +835,21 @@ fn controls(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         labelled(
             "progress_ring",
             progress_ring(sink.level, 28.0).into_any_element(),
+        ),
+        labelled(
+            "spark",
+            div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .children((1..=4).map(|series| {
+                    let values = [3.0, 4.0, 3.5, 5.0, 4.2, 6.0, 5.5, f64::from(sink.level) / 15.0]
+                        .iter()
+                        .map(|v| v * series as f64)
+                        .collect();
+                    spark(values, theme::db_chart(series), 72.0, 22.0)
+                }))
+                .into_any_element(),
         ),
         labelled(
             "progress_ring_pair",

@@ -412,6 +412,82 @@ fn roles_and_admin_changes_are_refused_off_postgres_advanced() {
     assert_eq!(result.unwrap_err().failure.kind, DbFailureKind::Unsupported);
 }
 
+#[test]
+fn activity_and_signals_are_refused_off_postgres_advanced() {
+    let rig = Rig::new();
+    let conn = rig.people_for_agents(DbAgentAccess::Rw);
+    let request = DbQueryId::generate();
+    rig.send(Message::DbActivity {
+        project_id: rig.project,
+        conn,
+        request,
+        database: None,
+    });
+    let (asked, result) = rig.next(|m| match m {
+        Message::DbActivityResult {
+            request, result, ..
+        } => Some((request, result)),
+        _ => None,
+    });
+    assert_eq!(asked, request);
+    assert_eq!(result.unwrap_err().kind, DbFailureKind::Unsupported);
+
+    let request = DbQueryId::generate();
+    rig.send(Message::DbSignalBackend {
+        project_id: rig.project,
+        conn,
+        request,
+        pid: 4121,
+        terminate: true,
+    });
+    let (asked, pid, result) = rig.next(|m| match m {
+        Message::DbBackendSignaled {
+            request,
+            pid,
+            result,
+            ..
+        } => Some((request, pid, result)),
+        _ => None,
+    });
+    assert_eq!((asked, pid), (request, 4121));
+    assert_eq!(result.unwrap_err().kind, DbFailureKind::Unsupported);
+}
+
+#[test]
+fn tablespaces_and_settings_are_refused_off_postgres_advanced() {
+    let rig = Rig::new();
+    let conn = rig.people_for_agents(DbAgentAccess::Ro);
+    let request = DbQueryId::generate();
+    rig.send(Message::DbTablespaces {
+        project_id: rig.project,
+        conn,
+        request,
+    });
+    let (asked, result) = rig.next(|m| match m {
+        Message::DbTablespacesResult {
+            request, result, ..
+        } => Some((request, result)),
+        _ => None,
+    });
+    assert_eq!(asked, request);
+    assert_eq!(result.unwrap_err().kind, DbFailureKind::Unsupported);
+
+    let request = DbQueryId::generate();
+    rig.send(Message::DbSettings {
+        project_id: rig.project,
+        conn,
+        request,
+    });
+    let (asked, result) = rig.next(|m| match m {
+        Message::DbSettingsResult {
+            request, result, ..
+        } => Some((request, result)),
+        _ => None,
+    });
+    assert_eq!(asked, request);
+    assert_eq!(result.unwrap_err().kind, DbFailureKind::Unsupported);
+}
+
 const PERSON_DBML: &str =
     "Table person {\n  id INTEGER [pk, increment]\n  name TEXT [not null]\n}\n";
 

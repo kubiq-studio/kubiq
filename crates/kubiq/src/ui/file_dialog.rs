@@ -430,7 +430,8 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 |file| file.name.clone(),
             );
             let pending = crate::state::db::db_table_from_key(&key).is_some()
-                || crate::state::db::db_roles_from_key(&key).is_some();
+                || crate::state::db::db_roles_from_key(&key).is_some()
+                || crate::state::db::db_tablespaces_from_key(&key).is_some();
             let what = match pending {
                 true => "pending changes that were never applied",
                 false => "changes that were never written",

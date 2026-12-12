@@ -116,9 +116,37 @@ pub enum PgChange {
     SetRoleComment { name: String, comment: Option<String> },
     GrantMembership { role: String, member: String, admin: bool },
     RevokeMembership { role: String, member: String },
-    /// `ALTER ROLE … SET name = value`; `None` resets it.
-    SetRoleParameter { role: String, name: String, value: Option<String> },
+    /// `REVOKE ADMIN OPTION FOR role FROM member`: the membership stays.
+    RevokeAdminOption { role: String, member: String },
+    /// `ALTER ROLE … [IN DATABASE d] SET name = value`; `None` resets it. A list parameter
+    /// ([`LIST_PARAMETERS`]) whose value holds a comma is written item by item.
+    SetRoleParameter {
+        role: String,
+        name: String,
+        value: Option<String>,
+        /// `None` is the role's own setting, in every database.
+        #[serde(default)]
+        database: Option<String>,
+    },
+    // ── Tablespaces ──────────────────────────────────────────────────
+    /// `options` are `key=value` (`seq_page_cost=1.1`). It cannot run inside a transaction.
+    CreateTablespace { name: String, owner: Option<String>, location: String, options: Vec<String> },
+    RenameTablespace { from: String, to: String },
+    SetTablespaceOwner { name: String, owner: String },
+    SetTablespaceComment { name: String, comment: Option<String> },
+    /// It cannot run inside a transaction.
+    DropTablespace { name: String },
 }
+
+/// The parameters whose value is a list of names (`GUC_LIST_QUOTE`). `SET` takes each item as its
+/// own identifier: `search_path = app, "$user"`.
+pub const LIST_PARAMETERS: &[&str] = &[
+    "search_path",
+    "temp_tablespaces",
+    "session_preload_libraries",
+    "local_preload_libraries",
+    "shared_preload_libraries",
+];
 
 /// What a rendering is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -324,20 +352,105 @@ pub fn render(change: &PgChange, mode: Render) -> Result<Vec<String>, String> {
             ident("role name", role)?,
             ident("member name", member)?
         )),
-        SetRoleParameter { role, name, value } => {
+        RevokeAdminOption { role, member } => one(format!(
+            "REVOKE ADMIN OPTION FOR {} FROM {}",
+            ident("role name", role)?,
+            ident("member name", member)?
+        )),
+        SetRoleParameter { role, name, value, database } => {
             let role = ident("role name", role)?;
-            let param = name.trim();
-            if param.is_empty()
-                || !param.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
-            {
-                return Err("parameter name: not a plain name".into());
-            }
+            let param = plain_name("parameter name", name)?;
+            let scope = match database {
+                Some(d) => format!("ALTER ROLE {role} IN DATABASE {}", ident("database", d)?),
+                None => format!("ALTER ROLE {role}"),
+            };
             one(match value {
-                Some(v) => format!("ALTER ROLE {role} SET {param} = {}", quote_literal(v)),
-                None => format!("ALTER ROLE {role} RESET {param}"),
+                Some(v) => format!("{scope} SET {param} = {}", parameter_value(&param, v)?),
+                None => format!("{scope} RESET {param}"),
             })
         }
+        CreateTablespace { name, owner, location, options } => {
+            let mut sql = format!("CREATE TABLESPACE {}", ident("tablespace name", name)?);
+            if let Some(owner) = owner {
+                sql.push_str(&format!(" OWNER {}", ident("owner", owner)?));
+            }
+            sql.push_str(&format!(" LOCATION {}", quote_literal(&nonempty("location", location)?)));
+            if !options.is_empty() {
+                let pairs = options
+                    .iter()
+                    .map(|o| {
+                        let (k, v) = o.split_once('=').ok_or("tablespace option: not key=value")?;
+                        Ok(format!("{} = {}", plain_name("tablespace option", k)?, quote_literal(v.trim())))
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                sql.push_str(&format!(" WITH ({})", pairs.join(", ")));
+            }
+            one(sql)
+        }
+        RenameTablespace { from, to } => one(format!(
+            "ALTER TABLESPACE {} RENAME TO {}",
+            ident("tablespace name", from)?,
+            ident("new tablespace name", to)?
+        )),
+        SetTablespaceOwner { name, owner } => one(format!(
+            "ALTER TABLESPACE {} OWNER TO {}",
+            ident("tablespace name", name)?,
+            ident("owner", owner)?
+        )),
+        SetTablespaceComment { name, comment } => one(format!(
+            "COMMENT ON TABLESPACE {} IS {}",
+            ident("tablespace name", name)?,
+            comment_text(comment)
+        )),
+        DropTablespace { name } => one(format!("DROP TABLESPACE {}", ident("tablespace name", name)?)),
     }
+}
+
+/// A parameter or option name: letters, digits, `_` and `.` only.
+fn plain_name(field: &str, name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') {
+        return Err(format!("{field}: not a plain name"));
+    }
+    Ok(name.to_string())
+}
+
+/// A parameter's value as `SET` takes it: a string literal, or for a list parameter with a comma,
+/// each item as its own identifier. An item already in double quotes (as the catalog stores it) is
+/// read as that identifier.
+fn parameter_value(param: &str, value: &str) -> Result<String, String> {
+    if !LIST_PARAMETERS.contains(&param.to_ascii_lowercase().as_str()) || !value.contains(',') {
+        return Ok(quote_literal(value));
+    }
+    // split at the commas outside double quotes
+    let mut parts = vec![String::new()];
+    let mut quoted = false;
+    for c in value.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            ',' if !quoted => {
+                parts.push(String::new());
+                continue;
+            }
+            _ => {}
+        }
+        parts.last_mut().expect("one part").push(c);
+    }
+    let items = parts
+        .iter()
+        .map(|item| {
+            let item = item.trim();
+            let bare = match item.strip_prefix('"').and_then(|i| i.strip_suffix('"')) {
+                Some(inner) if item.len() >= 2 => inner.replace("\"\"", "\""),
+                _ => item.to_string(),
+            };
+            if bare.is_empty() {
+                return Err(format!("{param}: an empty item in the list"));
+            }
+            Ok(quote_ident(&bare))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(items.join(", "))
 }
 
 fn nonempty(field: &str, text: &str) -> Result<String, String> {
@@ -507,25 +620,28 @@ fn role_attrs(attrs: &RoleAttrs, mode: Render) -> Result<String, String> {
     Ok(parts.join(" "))
 }
 
-/// Whether the change runs `CONCURRENTLY`, which no transaction can hold.
-fn is_concurrent(change: &PgChange) -> bool {
+/// What the change is, when no transaction can hold it: a `CONCURRENTLY` index change,
+/// `CREATE TABLESPACE` or `DROP TABLESPACE`.
+fn runs_alone(change: &PgChange) -> Option<&'static str> {
     match change {
-        PgChange::CreateIndex { index, .. } => index.concurrently,
-        PgChange::DropIndex { concurrently, .. } => *concurrently,
-        _ => false,
+        PgChange::CreateIndex { index, .. } if index.concurrently => {
+            Some("a CONCURRENTLY index change")
+        }
+        PgChange::DropIndex { concurrently: true, .. } => Some("a CONCURRENTLY index change"),
+        PgChange::CreateTablespace { .. } => Some("CREATE TABLESPACE"),
+        PgChange::DropTablespace { .. } => Some("DROP TABLESPACE"),
+        _ => None,
     }
 }
 
-/// Refuse a batch that mixes a `CONCURRENTLY` index change with any other change. Such a batch
-/// cannot be one transaction, so a failure half-way would leave the earlier changes in place. The
-/// error carries the index of the first concurrent change.
+/// Refuse a batch that mixes a change no transaction can hold ([`runs_alone`]) with any other
+/// change. Such a batch cannot be one transaction, so a failure half-way would leave the earlier
+/// changes in place. The error carries the index of the first such change.
 pub fn validate_batch(changes: &[PgChange]) -> Result<(), (usize, String)> {
-    match changes.iter().position(is_concurrent) {
-        Some(at) if changes.len() > 1 => Err((
+    match changes.iter().enumerate().find_map(|(at, c)| Some((at, runs_alone(c)?))) {
+        Some((at, what)) if changes.len() > 1 => Err((
             at,
-            "a CONCURRENTLY index change cannot run in a batch with other changes. \
-             Apply it on its own"
-                .into(),
+            format!("{what} cannot run in a batch with other changes. Apply it on its own"),
         )),
         _ => Ok(()),
     }
@@ -541,10 +657,11 @@ pub fn render_batch(changes: &[PgChange], mode: Render) -> Result<Vec<String>, S
     Ok(out)
 }
 
-/// Whether the batch can run inside one transaction. `CREATE INDEX CONCURRENTLY` and
-/// `DROP INDEX CONCURRENTLY` cannot. [`validate_batch`] keeps such a change alone in its batch.
+/// Whether the batch can run inside one transaction. `CREATE INDEX CONCURRENTLY`,
+/// `DROP INDEX CONCURRENTLY`, `CREATE TABLESPACE` and `DROP TABLESPACE` cannot. [`validate_batch`]
+/// keeps such a change alone in its batch.
 pub fn batch_is_transactional(changes: &[PgChange]) -> bool {
-    !changes.iter().any(is_concurrent)
+    !changes.iter().any(|c| runs_alone(c).is_some())
 }
 
 #[cfg(test)]
@@ -696,10 +813,81 @@ mod tests {
         assert_eq!(sql(&GrantMembership { role: "g".into(), member: "m".into(), admin: false }), "GRANT g TO m");
         assert_eq!(sql(&RevokeMembership { role: "g".into(), member: "m".into() }), "REVOKE g FROM m");
         assert_eq!(
-            sql(&SetRoleParameter { role: "a".into(), name: "statement_timeout".into(), value: Some("5s".into()) }),
+            sql(&SetRoleParameter { role: "a".into(), name: "statement_timeout".into(), value: Some("5s".into()), database: None }),
             "ALTER ROLE a SET statement_timeout = '5s'"
         );
-        assert_eq!(sql(&SetRoleParameter { role: "a".into(), name: "statement_timeout".into(), value: None }), "ALTER ROLE a RESET statement_timeout");
+        assert_eq!(sql(&SetRoleParameter { role: "a".into(), name: "statement_timeout".into(), value: None, database: None }), "ALTER ROLE a RESET statement_timeout");
+        assert_eq!(
+            sql(&SetRoleParameter { role: "a".into(), name: "work_mem".into(), value: Some("64MB".into()), database: Some("Shop".into()) }),
+            "ALTER ROLE a IN DATABASE \"Shop\" SET work_mem = '64MB'"
+        );
+        assert_eq!(
+            sql(&SetRoleParameter { role: "a".into(), name: "work_mem".into(), value: None, database: Some("shop".into()) }),
+            "ALTER ROLE a IN DATABASE shop RESET work_mem"
+        );
+        assert_eq!(sql(&RevokeAdminOption { role: "g".into(), member: "m".into() }), "REVOKE ADMIN OPTION FOR g FROM m");
+    }
+
+    #[test]
+    fn a_list_parameter_is_written_item_by_item() {
+        let set = |name: &str, value: &str| {
+            sql(&SetRoleParameter { role: "a".into(), name: name.into(), value: Some(value.into()), database: None })
+        };
+        assert_eq!(set("search_path", "app, B"), "ALTER ROLE a SET search_path = app, \"B\"");
+        // the catalog's own text: quoted items stay one identifier each, a comma inside quotes too
+        assert_eq!(set("search_path", "\"$user\", public"), "ALTER ROLE a SET search_path = \"$user\", public");
+        assert_eq!(set("search_path", "\"a,b\",c"), "ALTER ROLE a SET search_path = \"a,b\", c");
+        assert_eq!(set("temp_tablespaces", "fast,slow"), "ALTER ROLE a SET temp_tablespaces = fast, slow");
+        // one item, or a parameter that is not a list: a literal
+        assert_eq!(set("search_path", "app"), "ALTER ROLE a SET search_path = 'app'");
+        assert_eq!(set("application_name", "a,b"), "ALTER ROLE a SET application_name = 'a,b'");
+        assert!(err(&SetRoleParameter { role: "a".into(), name: "search_path".into(), value: Some("a,,b".into()), database: None }).contains("empty item"));
+    }
+
+    #[test]
+    fn tablespace_changes() {
+        let create = CreateTablespace {
+            name: "fast".into(),
+            owner: Some("app".into()),
+            location: "/mnt/it's".into(),
+            options: vec!["seq_page_cost=1.1".into(), "random_page_cost = 1.5".into()],
+        };
+        assert_eq!(
+            sql(&create),
+            "CREATE TABLESPACE fast OWNER app LOCATION '/mnt/it''s' WITH (seq_page_cost = '1.1', random_page_cost = '1.5')"
+        );
+        let bare = CreateTablespace { name: "t".into(), owner: None, location: "/d".into(), options: vec![] };
+        assert_eq!(sql(&bare), "CREATE TABLESPACE t LOCATION '/d'");
+        assert!(err(&CreateTablespace { name: "t".into(), owner: None, location: " ".into(), options: vec![] }).contains("location"));
+        assert!(err(&CreateTablespace { name: "t".into(), owner: None, location: "/d".into(), options: vec!["x; y=1".into()] }).contains("option"));
+        assert!(err(&CreateTablespace { name: "t".into(), owner: None, location: "/d".into(), options: vec!["x".into()] }).contains("key=value"));
+        assert_eq!(sql(&RenameTablespace { from: "a".into(), to: "B".into() }), "ALTER TABLESPACE a RENAME TO \"B\"");
+        assert_eq!(sql(&SetTablespaceOwner { name: "a".into(), owner: "app".into() }), "ALTER TABLESPACE a OWNER TO app");
+        assert_eq!(sql(&SetTablespaceComment { name: "a".into(), comment: None }), "COMMENT ON TABLESPACE a IS NULL");
+        assert_eq!(sql(&DropTablespace { name: "a".into() }), "DROP TABLESPACE a");
+    }
+
+    #[test]
+    fn create_and_drop_tablespace_run_alone_and_outside_a_transaction() {
+        let create = CreateTablespace { name: "t".into(), owner: None, location: "/d".into(), options: vec![] };
+        let drop = DropTablespace { name: "t".into() };
+        let rename = RenameTablespace { from: "a".into(), to: "b".into() };
+        assert!(validate_batch(std::slice::from_ref(&create)).is_ok());
+        assert!(!batch_is_transactional(std::slice::from_ref(&create)));
+        assert!(!batch_is_transactional(std::slice::from_ref(&drop)));
+        assert!(batch_is_transactional(std::slice::from_ref(&rename)));
+        let (at, error) = validate_batch(&[rename.clone(), drop.clone()]).unwrap_err();
+        assert_eq!(at, 1);
+        assert!(error.starts_with("DROP TABLESPACE") && error.contains("on its own"));
+        assert!(validate_batch(&[create, rename.clone()]).unwrap_err().1.starts_with("CREATE TABLESPACE"));
+        assert!(validate_batch(&[rename.clone(), rename]).is_ok());
+    }
+
+    #[test]
+    fn a_change_without_a_database_reads_from_old_json() {
+        let old = r#"{"SetRoleParameter":{"role":"a","name":"work_mem","value":"4MB"}}"#;
+        let change: PgChange = serde_json::from_str(old).unwrap();
+        assert!(matches!(change, SetRoleParameter { database: None, .. }));
     }
 
     #[test]
@@ -784,7 +972,7 @@ mod tests {
         assert!(err(&pw("")).contains("password"));
         let limit = AlterRole { name: "a".into(), attrs: RoleAttrs { connection_limit: Some(-2), ..Default::default() } };
         assert!(err(&limit).contains("connection limit"));
-        assert!(err(&SetRoleParameter { role: "a".into(), name: "x; y".into(), value: None }).contains("parameter"));
+        assert!(err(&SetRoleParameter { role: "a".into(), name: "x; y".into(), value: None, database: None }).contains("parameter"));
     }
 
     #[test]

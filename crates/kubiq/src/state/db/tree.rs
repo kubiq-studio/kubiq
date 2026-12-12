@@ -42,15 +42,26 @@ pub enum NodeKind {
 /// What a row of the Admin group opens. Only the rows whose panel exists are listed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AdminPanel {
+    Activity,
     Roles,
+    Tablespaces,
+    Settings,
 }
 
 impl AdminPanel {
-    pub const ALL: [AdminPanel; 1] = [AdminPanel::Roles];
+    pub const ALL: [AdminPanel; 4] = [
+        AdminPanel::Activity,
+        AdminPanel::Roles,
+        AdminPanel::Tablespaces,
+        AdminPanel::Settings,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
+            AdminPanel::Activity => "Activity",
             AdminPanel::Roles => "Roles",
+            AdminPanel::Tablespaces => "Tablespaces",
+            AdminPanel::Settings => "Settings",
         }
     }
 }
@@ -455,6 +466,8 @@ pub enum DbMenuRow {
     Container,
     /// A table, view, materialized view or synonym.
     Relation,
+    /// A relation of an advanced PostgreSQL connection: it adds Properties and Copy DDL.
+    AdvancedRelation,
     Column,
 }
 
@@ -476,6 +489,10 @@ pub enum DbAction {
     CopyDbml,
     /// DBML export, into a new untitled file.
     OpenDbml,
+    /// The table tab, on its General view (advanced mode).
+    Properties,
+    /// The reverse-engineered DDL, to the clipboard (advanced mode).
+    CopyDdl,
     /// The line between two groups. An action so it holds a slot in the list the pick indexes.
     Separator,
 }
@@ -495,6 +512,8 @@ impl DbAction {
             DbAction::CopyName => "Copy name",
             DbAction::CopyDbml => "DBML: Copy to clipboard",
             DbAction::OpenDbml => "DBML: Open in new file",
+            DbAction::Properties => "Properties",
+            DbAction::CopyDdl => "Copy DDL",
             DbAction::Separator => "",
         }
     }
@@ -526,6 +545,12 @@ pub fn db_menu_entries(row: DbMenuRow) -> Vec<DbAction> {
         ],
         DbMenuRow::Relation => vec![
             vec![DbAction::OpenData, DbAction::OpenInSql],
+            vec![DbAction::CopyName, DbAction::Refresh],
+            DBML.to_vec(),
+        ],
+        DbMenuRow::AdvancedRelation => vec![
+            vec![DbAction::OpenData, DbAction::OpenInSql],
+            vec![DbAction::Properties, DbAction::CopyDdl],
             vec![DbAction::CopyName, DbAction::Refresh],
             DBML.to_vec(),
         ],
@@ -698,6 +723,21 @@ impl DbTreeState {
         Toggled::Ask(request)
     }
 
+    /// The databases the tree has listed under a connection, in its order.
+    pub fn databases(&self, conn: DbConnId) -> Vec<String> {
+        self.root(conn)
+            .map(|root| {
+                root.children
+                    .iter()
+                    .filter_map(|node| match &node.kind {
+                        NodeKind::Database(name) => Some(name.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Show a count beside an Admin row, once its panel has read it.
     pub fn set_admin_count(&mut self, conn: DbConnId, panel: AdminPanel, count: usize) {
         fn walk(node: &mut Node, panel: AdminPanel, count: usize) {
@@ -810,6 +850,9 @@ impl DbTreeState {
                 connected: matches!(state, DbConnState::Connected { .. }),
             },
             NodeKind::Database(_) | NodeKind::Schema { .. } => DbMenuRow::Container,
+            NodeKind::Object(obj) if obj.kind.is_relation() && self.advanced.contains(&conn) => {
+                DbMenuRow::AdvancedRelation
+            }
             NodeKind::Object(obj) if obj.kind.is_relation() => DbMenuRow::Relation,
             NodeKind::Column { .. } => DbMenuRow::Column,
             NodeKind::Object(_)
@@ -929,7 +972,8 @@ mod tests {
         assert_eq!(root.children.len(), 2);
         let admin = &root.children[1];
         assert!(matches!(admin.kind, NodeKind::Admin));
-        let roles = &admin.children[0];
+        assert_eq!(admin.children[0].admin_panel(), Some(AdminPanel::Activity));
+        let roles = &admin.children[1];
         assert_eq!(roles.admin_panel(), Some(AdminPanel::Roles));
         assert!(!roles.expandable());
         let roles_id = roles.id.clone();
@@ -1122,6 +1166,21 @@ mod tests {
         );
         let table = &group.children[0];
         assert_eq!(tree.menu_row(id, &table.id, &up), Some(DbMenuRow::Relation));
+        // an advanced connection's table adds Properties and Copy DDL, flat in their own group
+        let table_id = table.id.clone();
+        let mut tree = tree;
+        tree.advanced.insert(id);
+        let row = tree.menu_row(id, &table_id, &up).unwrap();
+        assert_eq!(row, DbMenuRow::AdvancedRelation);
+        use DbAction::*;
+        assert_eq!(
+            db_menu_entries(row),
+            [
+                OpenData, OpenInSql, Separator, Properties, CopyDdl, Separator, CopyName, Refresh,
+                Separator, CopyDbml, OpenDbml
+            ]
+        );
+        assert_eq!(tree.databases(id), vec!["shop".to_string()]);
     }
 
     #[test]

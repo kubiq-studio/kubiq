@@ -1,6 +1,7 @@
 //! Confirmed writes: every change an agent asks of a database waits for the user's *Apply* (`D262`).
 //!
-//! A write tool (`execute`, `apply_changes`, `edit_rows`, a writing `run_editor`) runs nothing. It
+//! A write tool (`execute`, `apply_changes`, `edit_rows`, `cancel_backend`, `terminate_backend`,
+//! a writing `run_editor`) runs nothing. It
 //! checks its arguments, renders the SQL it would run, files a [`PendingWrite`] here and arms a
 //! confirm dialog against the calling conversation ([`crate::armed::Armed`], `D210`). The tool
 //! returns at once. The dialog is raised when the turn ends, with the connection, the database and
@@ -75,6 +76,12 @@ pub enum Write {
         edits: Vec<RowEdit>,
         timeout: Duration,
     },
+    /// `cancel_backend` or `terminate_backend`: a signal to one server session.
+    Signal {
+        pid: i32,
+        terminate: bool,
+        timeout: Duration,
+    },
 }
 
 /// What the user said about one write.
@@ -135,6 +142,12 @@ impl PendingWrite {
                 table.name,
                 plural(edits.len(), "row edit", "row edits")
             ),
+            Write::Signal {
+                pid,
+                terminate: true,
+                ..
+            } => format!("end the session of pid {pid}"),
+            Write::Signal { pid, .. } => format!("cancel the query of pid {pid}"),
         }
     }
 
@@ -436,6 +449,30 @@ mod tests {
         assert_eq!(
             question.options[0].preview.as_deref(),
             Some("DELETE FROM orders WHERE id = 1;")
+        );
+    }
+
+    #[test]
+    fn a_signal_is_confirmed_and_names_the_pid() {
+        let armed = Armed::new();
+        let writes = Writes::default();
+        let agent = AgentId::generate();
+        let mut write = pending(agent);
+        write.tool = "terminate_backend";
+        write.preview = vec!["SELECT pg_catalog.pg_terminate_backend(4133)".to_string()];
+        write.write = Write::Signal {
+            pid: 4133,
+            terminate: true,
+            timeout: Duration::from_secs(1),
+        };
+        let ask_id = writes.file(&armed, write).unwrap();
+        assert!(armed.holds(ask_id));
+        let raised = armed.fire(agent);
+        let question = &raised[0].questions[0];
+        assert!(question.question.contains("pid 4133"), "{}", question.question);
+        assert_eq!(
+            question.options[0].preview.as_deref(),
+            Some("SELECT pg_catalog.pg_terminate_backend(4133);")
         );
     }
 

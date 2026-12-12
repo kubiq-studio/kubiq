@@ -214,6 +214,35 @@ pub trait Connection: Send {
     fn roles(&mut self) -> Result<Option<Vec<PgRole>>> {
         Ok(None)
     }
+
+    /// Every tablespace of the server, and every role name ([`crate::pg::PgTablespaces`]), for
+    /// the Tablespaces panel. Catalog queries only, unlogged. Only PostgreSQL has it.
+    fn tablespaces(&mut self) -> Result<Option<crate::pg::PgTablespaces>> {
+        Ok(None)
+    }
+
+    /// Every server setting ([`crate::pg::PgSetting`], `pg_settings`), for the Settings panel.
+    /// Catalog queries only, unlogged. Only PostgreSQL has it.
+    fn settings(&mut self) -> Result<Option<Vec<crate::pg::PgSetting>>> {
+        Ok(None)
+    }
+
+    /// One round of the Activity panel ([`crate::pg::activity::PgActivity`]): sessions, locks,
+    /// prepared transactions and counters, narrowed to `database` when given. Catalog queries
+    /// only, unlogged. Only PostgreSQL has it; every other engine answers `Ok(None)`.
+    fn activity(
+        &mut self,
+        _database: Option<&str>,
+    ) -> Result<Option<crate::pg::activity::PgActivity>> {
+        Ok(None)
+    }
+
+    /// Cancel the running query of backend `pid`, or end its session when `terminate`. Answers
+    /// whether the server sent the signal. Only PostgreSQL has it; every other engine answers
+    /// `Ok(None)`.
+    fn signal_backend(&mut self, _pid: i32, _terminate: bool) -> Result<Option<bool>> {
+        Ok(None)
+    }
 }
 
 /// `database`, or the current one when it is empty.

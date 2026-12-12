@@ -529,10 +529,38 @@ impl AppState {
         self.db_roles_close_member_menu(key, cx);
     }
 
-    pub(crate) fn db_roles_toggle_param(&mut self, key: &str, name: &str, cx: &mut Context<Self>) {
+    pub(crate) fn db_roles_toggle_param(
+        &mut self,
+        key: &str,
+        name: &str,
+        database: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.db_roles_edit(key, cx, |batch, entry| {
-            roles::toggle_parameter(batch, entry, name)
+            roles::toggle_parameter(batch, entry, name, database)
         });
+    }
+
+    /// The Add parameter dialog's database choice list: open or shut.
+    pub(crate) fn db_roles_toggle_db_menu(&mut self, key: &str, cx: &mut Context<Self>) {
+        if let Some(dialog) = self.db_roles_mut(key, cx).and_then(|tab| tab.dialog.as_mut()) {
+            dialog.db_menu = !dialog.db_menu;
+            cx.notify();
+        }
+    }
+
+    /// A pick in the database choice list. `None`: every database.
+    pub(crate) fn db_roles_pick_db(
+        &mut self,
+        key: &str,
+        database: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(dialog) = self.db_roles_mut(key, cx).and_then(|tab| tab.dialog.as_mut()) {
+            dialog.database = database;
+            dialog.db_menu = false;
+            cx.notify();
+        }
     }
 
     // ── Dialogs ─────────────────────────────────────────────────────
@@ -559,6 +587,8 @@ impl AppState {
             tab.dialog = Some(RoleDialog {
                 kind,
                 flag: kind == RoleDialogKind::NewRole,
+                database: None,
+                db_menu: false,
                 error: None,
             });
             if let Some(widgets) = RolesWidgets::of_mut(tab) {
@@ -644,7 +674,7 @@ impl AppState {
                     Some("A parameter needs a name and a value.".to_string())
                 } else {
                     self.db_roles_edit(key, cx, |batch, entry| {
-                        roles::set_parameter(batch, entry, &name, value)
+                        roles::set_parameter(batch, entry, &name, value, dialog.database.clone())
                     });
                     None
                 }

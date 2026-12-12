@@ -22,18 +22,24 @@ use std::collections::HashMap;
 use kubiq_proto::db::{DbConnState, DbConnection, DbFailure, DbKeystore, PasswordState, TableRef};
 use kubiq_proto::ids::{DbConnId, DbExportId, DbProbeId, DbSessionId};
 
+pub mod activity;
 pub mod changes;
 pub mod form;
 pub mod open_file;
 pub mod pending;
+pub mod pg_settings;
 pub mod roles;
 pub mod sql;
 pub mod table;
+pub mod tablespaces;
 pub mod tree;
 
+pub use activity::{DbActivityTab, db_activity_from_key, db_activity_key};
 pub use form::DbConnForm;
 pub use open_file::{SqliteOpen, SqliteStage, SqliteStep};
+pub use pg_settings::{DbSettingsTab, db_settings_from_key, db_settings_key};
 pub use roles::{DbRolesTab, db_roles_from_key, db_roles_key};
+pub use tablespaces::{DbTablespacesTab, db_tablespaces_from_key, db_tablespaces_key};
 pub use sql::{AgentMark, DbSqlTab};
 pub use table::DbTableTab;
 pub use tree::{DbMenu, DbTreeState};
@@ -83,6 +89,9 @@ pub fn db_tab_label(key: &str) -> String {
     match db_table_from_key(key) {
         Some((_, table)) => table.name,
         None if db_roles_from_key(key).is_some() => "Roles".to_string(),
+        None if db_activity_from_key(key).is_some() => "Activity".to_string(),
+        None if db_tablespaces_from_key(key).is_some() => "Tablespaces".to_string(),
+        None if db_settings_from_key(key).is_some() => "Settings".to_string(),
         None => "SQL".to_string(),
     }
 }
@@ -110,6 +119,14 @@ pub struct DbState {
     pub sqls: Vec<DbSqlTab>,
     /// The Roles panels open, one per connection at most.
     pub roles: Vec<DbRolesTab>,
+    /// The Activity panels open, one per connection at most.
+    pub activity: Vec<DbActivityTab>,
+    /// The Tablespaces panels open, one per connection at most.
+    pub tablespaces: Vec<DbTablespacesTab>,
+    /// The Settings panels open, one per connection at most.
+    pub settings: Vec<DbSettingsTab>,
+    /// The `DbTableProps` asked by the explorer's *Copy DDL*: the reply goes to the clipboard.
+    pub ddl_copies: Vec<kubiq_proto::ids::DbQueryId>,
     /// The prompt a connection raised by answering `NeedsPassword`, while it is up.
     pub password_prompt: Option<DbPasswordPrompt>,
     /// The connection form, while the modal is up.
@@ -241,12 +258,39 @@ impl DbState {
         self.roles.iter_mut().find(|tab| tab.key == key)
     }
 
+    pub fn activity_tab(&self, key: &str) -> Option<&DbActivityTab> {
+        self.activity.iter().find(|tab| tab.key == key)
+    }
+
+    pub fn activity_tab_mut(&mut self, key: &str) -> Option<&mut DbActivityTab> {
+        self.activity.iter_mut().find(|tab| tab.key == key)
+    }
+
+    pub fn tablespaces_tab(&self, key: &str) -> Option<&DbTablespacesTab> {
+        self.tablespaces.iter().find(|tab| tab.key == key)
+    }
+
+    pub fn tablespaces_tab_mut(&mut self, key: &str) -> Option<&mut DbTablespacesTab> {
+        self.tablespaces.iter_mut().find(|tab| tab.key == key)
+    }
+
+    pub fn settings_tab(&self, key: &str) -> Option<&DbSettingsTab> {
+        self.settings.iter().find(|tab| tab.key == key)
+    }
+
+    pub fn settings_tab_mut(&mut self, key: &str) -> Option<&mut DbSettingsTab> {
+        self.settings.iter_mut().find(|tab| tab.key == key)
+    }
+
     /// Whether a panel key names a tab this project has open — the dock's `file_open` answer for
     /// the database kinds.
     pub fn holds_tab(&self, key: &str) -> bool {
         self.table_tab(key).is_some()
             || self.sql_tab(key).is_some()
             || self.roles_tab(key).is_some()
+            || self.activity_tab(key).is_some()
+            || self.tablespaces_tab(key).is_some()
+            || self.settings_tab(key).is_some()
     }
 
     /// Every open tab's key, tables first.
@@ -260,7 +304,10 @@ impl DbState {
 
     /// Whether a table tab or a Roles panel is open — what the centre page steps aside for.
     pub fn any_table_open(&self) -> bool {
-        !self.tables.is_empty() || !self.roles.is_empty()
+        !self.tables.is_empty()
+            || !self.roles.is_empty()
+            || !self.tablespaces.is_empty()
+            || !self.settings.is_empty()
     }
 }
 

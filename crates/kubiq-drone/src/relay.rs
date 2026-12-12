@@ -1389,6 +1389,51 @@ fn refusal(message: &Message) -> Option<Message> {
             request: *request,
             result: Err(unavailable(NOT_HERE)),
         },
+        DbTablespaces {
+            project_id,
+            conn,
+            request,
+        } => DbTablespacesResult {
+            project_id: *project_id,
+            conn: *conn,
+            request: *request,
+            result: Err(unavailable(NOT_HERE)),
+        },
+        DbSettings {
+            project_id,
+            conn,
+            request,
+        } => DbSettingsResult {
+            project_id: *project_id,
+            conn: *conn,
+            request: *request,
+            result: Err(unavailable(NOT_HERE)),
+        },
+        DbActivity {
+            project_id,
+            conn,
+            request,
+            ..
+        } => DbActivityResult {
+            project_id: *project_id,
+            conn: *conn,
+            request: *request,
+            result: Err(unavailable(NOT_HERE)),
+        },
+        DbSignalBackend {
+            project_id,
+            conn,
+            request,
+            pid,
+            terminate,
+        } => DbBackendSignaled {
+            project_id: *project_id,
+            conn: *conn,
+            request: *request,
+            pid: *pid,
+            terminate: *terminate,
+            result: Err(unavailable(NOT_HERE)),
+        },
         DbAdminApply {
             project_id,
             conn,

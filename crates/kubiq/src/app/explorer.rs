@@ -1186,6 +1186,7 @@ impl AppState {
                 // the close does not ask again.
                 if crate::state::db::db_table_from_key(&key).is_some()
                     || crate::state::db::db_roles_from_key(&key).is_some()
+                    || crate::state::db::db_tablespaces_from_key(&key).is_some()
                 {
                     if let Some(project) = self.project(cx) {
                         self.discard_db_tab(project, &key, cx);

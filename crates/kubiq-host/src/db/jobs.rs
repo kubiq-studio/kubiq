@@ -17,8 +17,9 @@ use kubiq_db::pg::change::{self, Render};
 use kubiq_db::{DbError, ExecOptions, ResultSet, TableRef, edit};
 use kubiq_proto::db::{
     DbEditFailure, DbFailure, DbFailureKind, DbListing, DbNode, DbOutcome, DbPage, DbRun,
-    DbRunOptions, PgChange, PgRole, RowEdit, TableProps,
+    DbRunOptions, PgActivity, PgChange, PgRole, RowEdit, TableProps,
 };
+use kubiq_proto::db::{PgSetting, PgTablespaces};
 use kubiq_proto::ids::{DbExportId, DbQueryId, DbSessionId};
 use kubiq_proto::messages::Message;
 
@@ -109,6 +110,32 @@ pub enum Job {
     },
     /// Every role, for a window. PostgreSQL advanced mode only; catalog reads.
     Roles { request: DbQueryId },
+    /// Every tablespace, for a window. PostgreSQL advanced mode only; catalog reads.
+    Tablespaces { request: DbQueryId },
+    /// Every server setting, for a window. PostgreSQL advanced mode only; catalog reads.
+    Settings { request: DbQueryId },
+    /// One round of the Activity panel, for a window. PostgreSQL advanced mode only; catalog reads.
+    Activity {
+        request: DbQueryId,
+        database: Option<String>,
+    },
+    /// Cancel a backend's query or end its session, for a window. PostgreSQL advanced mode only.
+    Signal {
+        request: DbQueryId,
+        pid: i32,
+        terminate: bool,
+    },
+    /// One round of the Activity panel, for an agent.
+    AgentActivity {
+        database: Option<String>,
+        reply: flume::Sender<Result<Box<PgActivity>, DbFailure>>,
+    },
+    /// Cancel a backend's query or end its session, for an agent the user confirmed.
+    AgentSignal {
+        pid: i32,
+        terminate: bool,
+        reply: flume::Sender<Result<bool, DbFailure>>,
+    },
     /// A batch of advanced-mode changes, for an agent. `timeout` limits each statement.
     AgentApply {
         query: DbQueryId,
@@ -127,6 +154,14 @@ pub enum Job {
     /// Every role, for an agent.
     AgentRoles {
         reply: flume::Sender<Result<Vec<PgRole>, DbFailure>>,
+    },
+    /// Every tablespace, for an agent.
+    AgentTablespaces {
+        reply: flume::Sender<Result<PgTablespaces, DbFailure>>,
+    },
+    /// Every server setting, for an agent.
+    AgentSettings {
+        reply: flume::Sender<Result<Vec<PgSetting>, DbFailure>>,
     },
     /// A table's property tabs, for an agent.
     AgentTableProps {
@@ -231,6 +266,44 @@ impl Job {
                 request: *request,
                 result: Err(failure),
             },
+            Job::Tablespaces { request } => Message::DbTablespacesResult {
+                project_id,
+                conn: o.conn,
+                request: *request,
+                result: Err(failure),
+            },
+            Job::Settings { request } => Message::DbSettingsResult {
+                project_id,
+                conn: o.conn,
+                request: *request,
+                result: Err(failure),
+            },
+            Job::Activity { request, .. } => Message::DbActivityResult {
+                project_id,
+                conn: o.conn,
+                request: *request,
+                result: Err(failure),
+            },
+            Job::Signal {
+                request,
+                pid,
+                terminate,
+            } => Message::DbBackendSignaled {
+                project_id,
+                conn: o.conn,
+                request: *request,
+                pid: *pid,
+                terminate: *terminate,
+                result: Err(failure),
+            },
+            Job::AgentActivity { reply, .. } => {
+                let _ = reply.send(Err(failure));
+                return None;
+            }
+            Job::AgentSignal { reply, .. } => {
+                let _ = reply.send(Err(failure));
+                return None;
+            }
             Job::AgentApply { query, reply, .. } => {
                 let _ = reply.send(Err(DbEditFailure {
                     index: 0,
@@ -250,6 +323,14 @@ impl Job {
                 return None;
             }
             Job::AgentRoles { reply } => {
+                let _ = reply.send(Err(failure));
+                return None;
+            }
+            Job::AgentTablespaces { reply } => {
+                let _ = reply.send(Err(failure));
+                return None;
+            }
+            Job::AgentSettings { reply } => {
                 let _ = reply.send(Err(failure));
                 return None;
             }
@@ -451,6 +532,72 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
             });
             keep
         }
+        Job::Tablespaces { request } => {
+            let result = tablespaces(o, conn);
+            let keep = keeps(&result);
+            o.say(Message::DbTablespacesResult {
+                project_id: o.project,
+                conn: o.conn,
+                request,
+                result,
+            });
+            keep
+        }
+        Job::Settings { request } => {
+            let result = settings(o, conn);
+            let keep = keeps(&result);
+            o.say(Message::DbSettingsResult {
+                project_id: o.project,
+                conn: o.conn,
+                request,
+                result,
+            });
+            keep
+        }
+        Job::Activity { request, database } => {
+            let result = activity(o, conn, database.as_deref());
+            let keep = keeps(&result);
+            o.say(Message::DbActivityResult {
+                project_id: o.project,
+                conn: o.conn,
+                request,
+                result,
+            });
+            keep
+        }
+        Job::Signal {
+            request,
+            pid,
+            terminate,
+        } => {
+            let result = signal(o, conn, pid, terminate);
+            let keep = keeps(&result);
+            o.say(Message::DbBackendSignaled {
+                project_id: o.project,
+                conn: o.conn,
+                request,
+                pid,
+                terminate,
+                result,
+            });
+            keep
+        }
+        Job::AgentActivity { database, reply } => {
+            let result = activity(o, conn, database.as_deref());
+            let keep = keeps(&result);
+            let _ = reply.send(result);
+            keep
+        }
+        Job::AgentSignal {
+            pid,
+            terminate,
+            reply,
+        } => {
+            let result = signal(o, conn, pid, terminate);
+            let keep = keeps(&result);
+            let _ = reply.send(result);
+            keep
+        }
         Job::AgentApply {
             query,
             database,
@@ -482,6 +629,18 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
         }
         Job::AgentRoles { reply } => {
             let result = roles(o, conn);
+            let keep = keeps(&result);
+            let _ = reply.send(result);
+            keep
+        }
+        Job::AgentTablespaces { reply } => {
+            let result = tablespaces(o, conn);
+            let keep = keeps(&result);
+            let _ = reply.send(result);
+            keep
+        }
+        Job::AgentSettings { reply } => {
+            let result = settings(o, conn);
             let keep = keeps(&result);
             let _ = reply.send(result);
             keep
@@ -543,6 +702,74 @@ fn roles(o: &Origin, conn: &mut Box<dyn Connection>) -> Result<Vec<PgRole>, DbFa
     require_advanced(o, &**conn)?;
     match conn.roles() {
         Ok(Some(roles)) => Ok(roles),
+        Ok(None) => Err(DbFailure::new(
+            DbFailureKind::Unsupported,
+            "This engine has no advanced mode.",
+        )),
+        Err(e) => Err(failure(&e)),
+    }
+}
+
+/// Every tablespace, for the Tablespaces panel. Same gate as [`table_props`].
+fn tablespaces(o: &Origin, conn: &mut Box<dyn Connection>) -> Result<PgTablespaces, DbFailure> {
+    require_advanced(o, &**conn)?;
+    match conn.tablespaces() {
+        Ok(Some(list)) => Ok(list),
+        Ok(None) => Err(DbFailure::new(
+            DbFailureKind::Unsupported,
+            "This engine has no advanced mode.",
+        )),
+        Err(e) => Err(failure(&e)),
+    }
+}
+
+/// Every server setting, for the Settings panel. Same gate as [`table_props`].
+fn settings(o: &Origin, conn: &mut Box<dyn Connection>) -> Result<Vec<PgSetting>, DbFailure> {
+    require_advanced(o, &**conn)?;
+    match conn.settings() {
+        Ok(Some(list)) => Ok(list),
+        Ok(None) => Err(DbFailure::new(
+            DbFailureKind::Unsupported,
+            "This engine has no advanced mode.",
+        )),
+        Err(e) => Err(failure(&e)),
+    }
+}
+
+/// One round of the Activity panel. Same gate as [`table_props`].
+fn activity(
+    o: &Origin,
+    conn: &mut Box<dyn Connection>,
+    database: Option<&str>,
+) -> Result<Box<PgActivity>, DbFailure> {
+    require_advanced(o, &**conn)?;
+    match conn.activity(database.filter(|d| !d.is_empty())) {
+        Ok(Some(activity)) => Ok(Box::new(activity)),
+        Ok(None) => Err(DbFailure::new(
+            DbFailureKind::Unsupported,
+            "This engine has no advanced mode.",
+        )),
+        Err(e) => Err(failure(&e)),
+    }
+}
+
+/// Cancel the query of `pid`, or end its session. Same gate as [`table_props`], plus the
+/// read-only refusal: a read-only connection signals nothing.
+fn signal(
+    o: &Origin,
+    conn: &mut Box<dyn Connection>,
+    pid: i32,
+    terminate: bool,
+) -> Result<bool, DbFailure> {
+    require_advanced(o, &**conn)?;
+    if conn.is_read_only() {
+        return Err(DbFailure::new(
+            DbFailureKind::ReadOnly,
+            "read-only: this connection is read-only",
+        ));
+    }
+    match conn.signal_backend(pid, terminate) {
+        Ok(Some(sent)) => Ok(sent),
         Ok(None) => Err(DbFailure::new(
             DbFailureKind::Unsupported,
             "This engine has no advanced mode.",

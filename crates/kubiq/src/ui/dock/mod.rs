@@ -400,6 +400,9 @@ impl WorkbenchPanel {
             PanelKind::DbTable(key) => db::table::tab(app, key, cx),
             PanelKind::DbSql(key) => db::sql::tab(app, key),
             PanelKind::DbRoles(key) => db::roles::tab(app, key, cx),
+            PanelKind::DbActivity(key) => db::activity::tab(app, key, cx),
+            PanelKind::DbTablespaces(key) => db::tablespaces::tab(app, key, cx),
+            PanelKind::DbSettings(key) => db::pg_settings::tab(app, key, cx),
             PanelKind::Browser(key) => browser::tab(app, key, cx),
             // One slot, two things in it: the tab says which, the way a file's tab says what it is
             // looking at.
@@ -698,7 +701,12 @@ impl BasePanel for WorkbenchPanel {
                 }
                 PanelKind::File(key) => app.closed_file_panel(key, cx),
                 PanelKind::Kb(key) => app.closed_kb_panel(key, cx),
-                PanelKind::DbTable(_) | PanelKind::DbSql(_) | PanelKind::DbRoles(_) => {
+                PanelKind::DbTable(_)
+                | PanelKind::DbSql(_)
+                | PanelKind::DbRoles(_)
+                | PanelKind::DbActivity(_)
+                | PanelKind::DbTablespaces(_)
+                | PanelKind::DbSettings(_) => {
                     app.closed_db_panel(&kind, cx)
                 }
                 PanelKind::Browser(_) => app.closed_browser_panel(&kind, cx),
@@ -839,6 +847,9 @@ fn body(
         PanelKind::DbTable(key) => db::table::render(app, key, window, cx),
         PanelKind::DbSql(key) => db::sql::render(app, key, cx),
         PanelKind::DbRoles(key) => db::roles::render(app, key, window, cx),
+        PanelKind::DbActivity(key) => db::activity::render(app, key, window, cx),
+        PanelKind::DbTablespaces(key) => db::tablespaces::render(app, key, window, cx),
+        PanelKind::DbSettings(key) => db::pg_settings::render(app, key, cx),
         PanelKind::Browser(key) => browser::render(app, key, window, cx),
         PanelKind::Task => board::panel(app, window, cx),
         PanelKind::Board(_) => drop_target(centre(app, window, cx), cx),
@@ -1622,7 +1633,13 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
     let is_sql = name == PanelKind::DB_SQL;
     let is_board = name == PanelKind::BOARD;
     let is_roles = name == PanelKind::DB_ROLES;
-    if !is_file && !is_doc && !is_table && !is_sql && !is_board && !is_roles {
+    let is_spaces = name == PanelKind::DB_TABLESPACES;
+    let is_settings = name == PanelKind::DB_SETTINGS;
+    let is_activity = name == PanelKind::DB_ACTIVITY;
+    if !is_file && !is_doc && !is_table && !is_sql && !is_board && !is_roles && !is_spaces
+        && !is_settings
+        && !is_activity
+    {
         return PanelKind::from_name(&name);
     }
     let PanelInfo::Panel(payload) = &state.info else {
@@ -1636,6 +1653,15 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
     let key = || kind.tab_key().map(str::to_string);
     if is_roles {
         return Some(PanelKind::DbRoles(key()?));
+    }
+    if is_activity {
+        return Some(PanelKind::DbActivity(key()?));
+    }
+    if is_spaces {
+        return Some(PanelKind::DbTablespaces(key()?));
+    }
+    if is_settings {
+        return Some(PanelKind::DbSettings(key()?));
     }
     match (is_doc, is_table, is_sql, is_board) {
         (true, ..) => Some(PanelKind::Kb(key()?)),
