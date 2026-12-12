@@ -48,17 +48,18 @@ fn sums_today_range_and_previous() {
         usage.days[0].date,
         NaiveDate::from_ymd_opt(2026, 12, 6).unwrap()
     );
-    assert_eq!(usage.msgs_in, 5);
-    assert_eq!(usage.tool_calls, 10);
-    assert_eq!(usage.top[0].total, 1010 + 0);
+    assert_eq!(usage.msgs_in, 4);
+    assert_eq!(usage.tool_calls, 8);
+    assert_eq!(usage.top[0].total, 160 + 1010 + 15);
 }
 
 #[test]
 fn future_and_old_rows_are_ignored() {
     let rows = vec![row(13, 0, "a", 99, 0)];
     assert_eq!(aggregate_in(&rows, now(), 7).total, 0);
+    // Eleven days back is past both 3-day periods.
     let rows = vec![row(1, 0, "a", 99, 0)];
-    let usage = aggregate_in(&rows, now(), 7);
+    let usage = aggregate_in(&rows, now(), 3);
     assert_eq!((usage.total, usage.previous), (0, 0));
 }
 

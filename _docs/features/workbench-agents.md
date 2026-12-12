@@ -5,8 +5,8 @@ kind: feature
 status: draft
 summary: The rail's Agents mode — a row of parallel columns, each a transcript and a composer over one live conversation, tabs that group agents into a column, the bench of agents no column is showing, the sidebar that lists every conversation the window holds, the three-dots menu over a live agent, and the New agent form all three surfaces raise.
 read_when: you are changing the agents screen — its columns, its tabs, what a tab drag means, the bench, the sidebar, a column's composer or footer, or the New agent form
-updated: 2026-12-06
-verified: 2026-12-10
+updated: 2026-12-12
+verified: 2026-12-12
 code_anchors: [crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/agents.rs, crates/kubiq/src/app/agents.rs, crates/kubiq/src/state/new_agent.rs, crates/kubiq/src/app/new_agent.rs, crates/kubiq/src/ui/new_agent.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/tests/conversation.rs, crates/kubiq/src/ui/agents/mod.rs, crates/kubiq/src/ui/agents/sidebar.rs, crates/kubiq/src/ui/agents/column.rs, crates/kubiq/src/state/status.rs, crates/kubiq/src/ui/work.rs, crates/kubiq/src/ui/teams/status.rs, crates/kubiq/tests/agents.rs, crates/kubiq/src/app/mission.rs]
 depends_on: [feat-workbench, tech-ui, feat-chat]
 review_cycle: monthly
@@ -101,6 +101,15 @@ right, with the explanation on the mark's hover rather than under the row — ei
 made this form taller than the window. **Everything below the first row is drawn inert until a
 target is chosen**, faint and taking no click rather than hidden, because a form whose shape jumps
 as it is filled in has to be re-read after every answer.
+
+**A Project row comes first when the start is not about one project.** `NewAgentForm::pick_project`
+is set when the dialog opens while the rail mode is Control, or when the window has no active
+project. The row is a dropdown of the window's projects in rail order, each with its colour dot. It
+opens on the active project, else the first one. Picking a project re-seeds the form for it — the
+last start, the definitions and the Resume history — and writes the pick into
+`AppState::new_agent_project`. A start into a project that is not active launches without a switch of
+project or rail mode, and `reveal_agent_for_mode()` returns early when the active project does not
+hold the new conversation. In any other case the row is hidden and the dialog uses the current project.
 
 **The target is a harness signed into an identity, or a saved setup, and the form asks which of
 those two through a tab** (`NewAgentTab`, drawn as the row of choice pills every other set-of-one
@@ -748,7 +757,8 @@ count and which delegate is being viewed, is what `visible_blocks()` hands out a
 what answers `has_subagent()` from a set rather than a walk. `markdown()` holds one slot, so the
 streaming tail is rendered once rather than copied per frame. `activity()`, `context_pct()`,
 `tokens()`, `cost_usd()` and `rate_limit_five_hour_pct()` are what the badge, the ring and the
-footer's pills are drawn from; `is_next()` is the gap check. `AppState` holds them per project as `conversations`, kept after the harness ends, and
+footer's pills are drawn from; `is_next()` is the gap check. `Conversation::started_at` is the Unix
+milliseconds, on the interface clock, of the latest `ConvUpdate::Started`. The Control screen reads it as the agent's elapsed time. `AppState` holds them per project as `conversations`, kept after the harness ends, and
 `refresh_agent_record()` writes the badge, the ring, the token count and the model onto the
 `WorkAgent` record, so the sidebar, the graph and a column's header keep one source. **It writes
 no name.** `WorkAgent.title`, `summary` and the handle `name` are the host's, carried whole by every

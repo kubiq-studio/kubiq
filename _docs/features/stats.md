@@ -3,11 +3,11 @@ id: feat-stats
 title: Stats
 kind: feature
 status: draft
-summary: The Control screen — five readings of the running host on one page, and the usage meter on the other, whose tables exist and whose producer does not.
-read_when: you are changing what the Control screen reports, the usage meter's schema or its buckets, or the one thing the interface polls the host for
-updated: 2026-09-27
-verified: 2026-09-27
-code_anchors: [crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq-host/src/store/usage.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-host/src/projects.rs, crates/kubiq/src/state/stats.rs, crates/kubiq/src/ui/stats.rs, crates/kubiq/src/app/stats.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/tests/stats.rs, crates/kubiq-host/tests/usage.rs]
+summary: The Control screen — the window's dashboard across its open projects. Overview shows the live agents, what needs the user, the projects and an activity feed. Token usage charts what the agents spent.
+read_when: you are changing the Control dashboard, the usage meter's schema or its buckets, or the one thing the interface polls the host for
+updated: 2026-12-12
+verified: 2026-12-12
+code_anchors: [crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq-host/src/store/usage.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-host/src/projects.rs, crates/kubiq/src/state/stats.rs, crates/kubiq/src/state/token_usage.rs, crates/kubiq/src/ui/stats/mod.rs, crates/kubiq/src/ui/stats/overview.rs, crates/kubiq/src/ui/stats/overview_side.rs, crates/kubiq/src/ui/stats/tokens.rs, crates/kubiq/src/app/stats.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/tests/stats.rs, crates/kubiq/tests/control_overview.rs, crates/kubiq/tests/token_usage.rs, crates/kubiq-host/tests/usage.rs]
 depends_on: [tech-transport, feat-workbench, tech-structure]
 review_cycle: monthly
 ---
@@ -16,31 +16,87 @@ review_cycle: monthly
 
 ## Purpose
 
-Kubiq is one host process behind however many windows the user has open, running however many
-harnesses they started, and nothing on screen says how much of the machine that is costing. The
-Control screen answers it: how much memory the host holds, how long it has been up, how many
-projects it is keeping open, and how many agents are alive now against how many have run since
-launch. Beside those readings sits the meter of what the agents have spent, which is the same
-question asked of tokens rather than of the machine.
+Kubiq runs many agents across many projects, and the user needs one place that answers three
+questions. What runs now, and does anything need me? How do I start work? What does it cost? The
+Control screen is that place. It is the window's dashboard across every project the window holds
+open. The design is [`../inbox/new-dashboard.md`](../inbox/new-dashboard.md).
 
 ## Behaviour
 
 **Control renders the screen directly.** The rail's `Control` mode fills the centre with this
-screen and nothing wraps it — there is no outer tab strip, so the screen's own strip is the only
-one, with two pages: **General** and **AI**.
+screen. A header sits above a tab strip with two pages: **Overview** and **Token usage**. The page
+content scrolls in a centred column at most 1280 px wide.
 
 **It answers whether or not a project is open.** Control sits under the rail's `APP` group beside
-the kitchen sink, and everything it reports is a fact about the application rather than about a
-folder: the host runs, holds memory and keeps projects open regardless of what this particular
-window has open. A window with an empty catalogue opens it and still reads something true.
+the kitchen sink. The host figures and the token history are facts about the application. A
+window with an empty catalogue opens it and still reads something true.
 
-**General shows five readings and no meter.** Memory as the host's resident set, uptime as how long
-the coordinator has been running, the number of projects with at least one pane in them, the agents
-alive now, and every agent started since this run began — the last of which counts conversations
-that have already ended, so it only ever rises. **No bar and no percentage anywhere on the page.** A
-meter needs a denominator, and nobody can name a memory ceiling for a host that spawns
-pseudo-terminals on demand; a fraction of an invented total would be drawn with more confidence than
-the number behind it deserves.
+**The header states the live summary and offers the two ways to start work.** The pulse line reads
+"x working · y live across n projects · z need you", or "nothing needs you". The "need you" part is
+in the warning colour, and its text carries the meaning. **New Agent** is the only primary button
+on the screen. **New Mission** is a secondary button. Each shows its shortcut as a keycap:
+⇧⌘N and ⇧⌘M (Ctrl on Linux and Windows). The shortcuts work from any mode and do nothing while
+either dialog is open.
+
+**Opened from Control, both dialogs ask for a project.** The New Agent and New Mission dialogs show
+a Project field first when the rail mode is Control, or when the window has no active project. From
+a project mode the field is hidden. A start into a project that is not the active one launches
+without a switch of project or rail mode, so the window stays on Control. The dialog documents own
+the detail: [`workbench-agents.md`](./workbench-agents.md) and
+[`workbench-tasks.md`](./workbench-tasks.md).
+
+**One read gives every count.** `AppState::control_agents` lists the live conversations of every
+project in the window, in rail order. The pulse line, the tiles, the list and the project blocks
+all count from it, so they agree. A conversation that ended cleanly or was stopped is not listed. A
+terminal agent pane is not listed, because a pane carries no state, model or spend.
+
+**The state of an agent is one of five, and each has a shape and a word.** Waiting (an open
+permission request) is an amber square, "Needs you". Error (a failed run or an error) is a red
+diamond, "Failed". Starting (not launched yet) reads "Starting…". Running (in a turn) is a filled
+green dot, "Working". Idle is a hollow grey dot, "Idle". The text is always shown, so colour is
+never the only cue. The same order sorts the rows inside a project group.
+
+**Overview has four tiles.** *Agents live* shows the live count, "of N this run", the working and
+idle split, and a sparkline of the working count over the last twenty polls. *Needs attention*
+counts permissions and failures, gets a warning top edge when it is above zero, and its **Show
+them** link sets the filter to *Needs you*. At zero it reads "All clear". *Open projects* shows the
+count, the colour dots and the names. *Host* shows memory, uptime and the agents spawned this run.
+
+**Running agents groups the rows by project.** A segmented filter (All, Needs you, Working, Idle)
+and a search field narrow the list. The search matches the name and the task text, case
+insensitive. A row shows the harness icon, the name, the model, the current task (the last tool
+call), the state, the time since the conversation started and the tokens it spent. A waiting row
+offers **Allow** and **Deny**, a failed row offers **Retry**, and every row has **Stop**. A waiting
+row has a soft warning background and a warning left edge. A failed row has a danger left edge.
+The name opens the agent in the Agents mode. An empty list offers New Agent. A filter with no
+match offers **Show all**, which clears the filter and the search.
+
+**Allow and Deny answer across projects.** They answer the oldest open request of that agent
+directly, so the agent's project does not need to be the active one.
+
+**Stop asks first.** The confirm reads "Stop *name*? Its current tool run is cancelled. The
+conversation is kept, so you can resume it later from the Agents mode." Confirm aborts the harness
+process and keeps the transcript.
+
+**Retry resends or resumes.** If the harness is still up, Retry sends the last prompt again.
+Otherwise it resumes the conversation.
+
+**The right column shows the projects and the activity.** A project block has the colour dot, the
+name, "x need you" or "n agents", the branch, the changed-file count or "clean", and links to the
+IDE, Git and Agents modes for that project. The activity feed keeps twenty entries and shows the
+newest seven, each with a tone icon, a sentence and a relative time. Entries come from the
+conversation updates (started, permission requested, finished, failed), from the Control actions
+(allowed, denied, stopped, retry) and from a new mission. The feed lives in the window and is lost
+when the window closes.
+
+**Token usage sums the meter by local day.** A range switch picks 7, 14 or 30 days, 14 by default.
+Four tiles show the total with the change against the previous period of the same length, today
+against the daily average, the mix of input, output and the rest, and the messages and tool calls.
+A stacked column chart shows the tokens per day by project, in the project colours, with a tooltip
+for each day. A bar list shows the share of each model. A table shows the top ten rows by project,
+harness, model and subagent. The meter has no agent dimension, so a row names the harness, not one
+agent. **No cost is drawn**, because Kubiq has no price table. Today's column grows while the
+agents run, because each poll returns the current hour.
 
 **Spend is what this screen reports; what is left is not on it.** The meter answers "what did the
 agents cost", which is a question about the past and the reason it is a database (`D78`). "How much
@@ -107,23 +163,36 @@ samples, which is what keeps a sample a sample rather than a broadcast of one wi
 from `crates/kubiq-proto/src/stats.rs` with its `UsageRow` vectors. Both are documented in
 [`../tech/transport-contract.md`](../tech/transport-contract.md)'s project family.
 
-State: `StatsState` and `StatsTab` in `crates/kubiq/src/state/stats.rs`, on the window rather than on
-an open project. `RailMode::Control` is the mode that draws it; the rail and its grouping belong to
-[`workbench.md`](./workbench.md).
+State: `StatsState` in `crates/kubiq/src/state/stats.rs`, on the window rather than on an open
+project. It holds the tab, the last reading, the polling flag, the agent filter and search, the token
+range, the activity feed, the sparkline samples and the agent that waits for the stop confirm.
+`RailMode::Control` is the mode that draws it. The rail and its grouping belong to
+[`workbench.md`](./workbench.md). `StartNewAgent` and `StartNewMission` are the two shortcut actions,
+bound in the `Workbench` context.
 
 ## Implementation
 
-`crates/kubiq/src/ui/stats.rs` draws the screen: `render()` is the tab strip over one of two pages,
-`general()` the five readings as label-and-value rows on one surface, and `ai()` the empty state or
-the table. `humanise()`, `uptime()` and `at_hour()` are how a byte count, a duration and a bucket
-are read; `COLUMNS` fixes the table's widths rather than sizing them to content, because a column of
-figures that resizes with its longest cell stops lining up.
+`crates/kubiq/src/ui/stats/mod.rs` draws the header and the tab strip, and holds the figure helpers
+`humanise()`, `uptime()` and `count()`. `overview.rs` draws the tiles and the running agents list.
+`overview_side.rs` draws the project blocks, the activity feed and the stop confirm, which the shell
+mounts at the window root on its own overlay layer, `Layer::StopAgent`. `tokens.rs` draws the Token
+usage page: the chart is plain stacked elements, not a canvas, and the sparkline is a canvas path.
 
-`crates/kubiq/src/state/stats.rs` holds the chosen tab, the last reading as an `Option`, and the flag
-that says a refresh loop is already running. `crates/kubiq/src/app/stats.rs` is the loop:
-`poll_stats()` spawns it, `set_stats_tab()` starts it too, and it exits when the window has gone,
-the state has gone, or the mode has changed. `crates/kubiq/src/app/wire.rs` takes `Message::Stats`
-and replaces the reading whole.
+`crates/kubiq/src/state/stats.rs` also holds the pure rules of the list: `AgentState::of()` reads a
+conversation's state, `passes()` applies the filter, `matches_query()` the search, and
+`relative_time()`, `elapsed()` and `short_tokens()` format the figures.
+`crates/kubiq/src/state/token_usage.rs` is the Token usage arithmetic: `aggregate_in()` cuts the
+hourly rows into local days for the range and the previous period, and `axis()`, `x_label()` and
+`compact()` shape the chart. It takes the time zone as an argument, so the tests pin it.
+
+`crates/kubiq/src/app/stats.rs` is the refresh loop and the screen's actions: `poll_stats()` spawns
+the loop, `set_stats_tab()` starts it too, and it exits when the window has gone, the state has
+gone, or the mode has changed. `control_agents()` is the one read behind every count.
+`control_answer()`, `control_retry()`, `ask_stop_agent()`/`confirm_stop_agent()` and
+`open_control_agent()` are the row actions, and `log_agent_event()` writes a feed entry.
+`crates/kubiq/src/app/wire.rs` takes `Message::Stats`, replaces the reading whole and records a
+sparkline sample. It also logs the feed entries for the conversation updates.
+`Conversation::started_at` is stamped on each `ConvUpdate::Started`, on the interface clock.
 
 `crates/kubiq-host/src/coordinator.rs` answers: `stats()` samples memory through `memory_stats`,
 uptime from the `Instant` the coordinator started, the live conversations it already holds, the
@@ -140,14 +209,15 @@ dimensions to the pump, and its `usage_row()` maps one `TokenSpend` onto the col
 `tokens_other`. `msgs_in`/`msgs_out`/`tool_calls` stay zero: the pump sees chunks and tool-call
 patches, not the counts a turn's spend belongs to, and a guessed count is worse than an absent one.
 
-`crates/kubiq/tests/stats.rs` covers the rail grouping and the two pages' copy without a frame;
+`crates/kubiq/tests/stats.rs` covers the rail grouping and the two pages' copy without a frame,
+`tests/control_overview.rs` the list rules and `tests/token_usage.rs` the day sums;
 `crates/kubiq-host/tests/usage.rs` drives the meter against a real file.
 
 ## Failure
 
 | What happens | Result |
 |---|---|
-| The database cannot be opened — a read-only config root, a corrupt file | The coordinator logs it and carries an absent meter; the session is untouched and the AI page is empty |
+| The database cannot be opened — a read-only config root, a corrupt file | The coordinator logs it and carries an absent meter; the session is untouched and the Token usage page is empty |
 | A usage read fails | Empty rows and a log line, never a dead screen: a screen reporting on the host's health must not be the thing that takes it down |
 | A usage write fails | The pump logs it and carries on — the same bargain `open()` makes: losing token history must never cost the user their session |
 | The harness reports occupancy but no spend | Nothing is written, deliberately: a zero row would be a claim nobody made |
@@ -162,11 +232,9 @@ patches, not the counts a turn's spend belongs to, and a guessed count is worse 
 - [`../tech/transport-contract.md`](../tech/transport-contract.md) — the two message variants and the polling rule
 - [`../tech/project-structure.md`](../tech/project-structure.md) — the config root the meter's file sits in
 - [`../tech/decisions.md`](../tech/decisions.md) — `D78`, SQLite for the meter and what it costs
-- [`../backlog.md`](../backlog.md) — the producer the AI page waits on
+- [`../backlog.md`](../backlog.md) — the Control gaps, `G531`–`G536`
 
 ## Next steps
 
-- Record usage where a harness reports it, and widen the event so the schema's columns can be filled.
-- Bound the history the host answers with, once the screen has an opinion about how far back a chart goes.
-- Draw the this-run minutes as a shape rather than a table.
-- Report cost beside tokens, where a harness states one.
+- Bound the history the host answers with, now that the chart reads at most 60 days.
+- Report cost beside tokens, once a price table exists.

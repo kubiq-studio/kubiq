@@ -474,6 +474,12 @@ change what Kubiq does (here), or where a document lives (there)?
 | G516 | The confirm bar's *Run anyway* sends its stored approvals without the dirty-tab and open-editor check that a first Run makes. The host's hash check still refuses a changed command. | [`features/workbench-runbooks.md`](./features/workbench-runbooks.md) |
 | G517 | A cell on a runbook connection (`target=<name>`) gets `$RUNBOOK_ENV` as `/dev/null`. A value it writes there is not carried back to later cells, as a local cell's is. | [`features/workbench-runbooks.md`](./features/workbench-runbooks.md) |
 | G518 | Stop and a timeout on a cell over ssh (`target=ssh:` or a connection) end the local `ssh` process. The remote command is not signalled and can run on after it. | [`features/workbench-runbooks.md`](./features/workbench-runbooks.md) |
+| G531 | Control lists chat and ACP conversations only. A terminal agent pane carries no state, model or spend, so it is not on the Running agents list. | [`features/stats.md`](./features/stats.md) |
+| G532 | Control has no ⌘1–⌘9 shortcuts to open the first nine live agents (spec §9). `cmd-1`..`cmd-9` switch project slots, so the binding is not decided. | [`features/stats.md`](./features/stats.md) |
+| G533 | Control keeps no focus across a re-render and moves no focus after Allow, Deny or Stop (spec §8.3, §10). Rows and feed entries have no entrance animation. | [`features/stats.md`](./features/stats.md) |
+| G534 | The Token usage page draws no cost. Kubiq has no price table, and the meter has no agent dimension, so Top agents is a table of harness, model and subagent rows. | [`features/stats.md`](./features/stats.md) |
+| G535 | The New Mission dialog has no Lead agent field (spec §8.2). A mission starts its planner as before. | [`features/workbench-tasks.md`](./features/workbench-tasks.md) |
+| G536 | `Conversation::started_at` is the time of the latest `Started`, on the interface clock. A resume or a restore resets it, and a restore at boot writes "started" feed entries. | [`features/stats.md`](./features/stats.md) |
 
 
 ## Related docs

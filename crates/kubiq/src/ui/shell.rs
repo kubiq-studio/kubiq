@@ -13,8 +13,8 @@ use crate::app::{
     AppState, FocusFileFilter, ImageRedo, ImageUndo, ImportRemoteTasks, OpenHelp, PointAtSomething,
     ProjectSlot1, ProjectSlot2, ProjectSlot3, ProjectSlot4, ProjectSlot5, ProjectSlot6,
     ProjectSlot7, ProjectSlot8, ProjectSlot9, RailSlot1, RailSlot2, RailSlot3, RailSlot4,
-    RailSlot5, RailSlot6, RailSlot7, RailSlot8, RailSlot9, StartNewAgent, StartNewMission, SubmitSearch, SyncTasksNow, ZoomIn,
-    ZoomOut,
+    RailSlot5, RailSlot6, RailSlot7, RailSlot8, RailSlot9, StartNewAgent, StartNewMission,
+    SubmitSearch, SyncTasksNow, ZoomIn, ZoomOut,
 };
 use crate::state::RailMode;
 use crate::state::git::GitConfirm;

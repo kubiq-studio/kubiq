@@ -524,7 +524,7 @@ through `ui::dismiss(&view, rung, …)` instead of `ui::handler`, which yields w
 One gesture peels one layer, exactly as Escape does. **Adding an overlay is a rung there and an arm
 in `top_layer`, and nothing else** — every layer below it is protected without being edited, which
 is what the hand-written guard per pair could never give (`D141`). `crates/kubiq/tests/dismiss.rs`
-asserts it.
+asserts it. `Layer::StopAgent` is the Control screen's Stop confirm, mounted at the window root in `ui/shell.rs`. Escape closes it, just above the conversation's Close confirm.
 
 **Escape is the window's, not the modal's.** A `kit::overlay` modal is a function returning an
 element: it holds no focus, so a key never arrives at it, and a `key_context` per modal would be one
@@ -585,6 +585,8 @@ button with `.opacity(0.5)`. A settings page does not use `prompt_modal`: its di
 tooltip. Both close over `kit::modal`'s scrim, edge and dismiss rules rather than repeating
 them; a screen that needs a bespoke body still reaches for `kit::modal` directly, as the harness
 login does.
+
+`kit::secondary_button(id, icon, label, on_click)` is the bordered button that sits beside a `primary_button` at the same height. `kit::keycap(binding)` draws a binding such as `cmd-shift-n` as the component library's Kbd, or in mono text when the binding does not parse.
 
 **A dialog is that same modal, worked in rather than answered.** The file picker — `ui/file_picker.rs`,
 raised over any screen — keeps every rule the modal keeps and differs in the three ways a dialog with

@@ -146,9 +146,14 @@ fn header(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
 
     let new_mission = {
         let view = view.clone();
-        secondary_button("control-new-mission", None, "New Mission", move |_, window, cx| {
-            view.update(cx, |this, cx| this.open_new_mission(window, cx));
-        })
+        secondary_button(
+            "control-new-mission",
+            None,
+            "New Mission",
+            move |_, window, cx| {
+                view.update(cx, |this, cx| this.open_new_mission(window, cx));
+            },
+        )
         .h(px(32.))
         .child(keycap(NEW_MISSION_KEYS))
     };
@@ -251,4 +256,3 @@ pub(crate) fn uptime(seconds: u64) -> String {
         false => format!("{minutes:02}m {seconds:02}s"),
     }
 }
-
