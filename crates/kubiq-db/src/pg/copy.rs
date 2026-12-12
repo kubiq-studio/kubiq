@@ -20,7 +20,7 @@ use super::{qualified, quote_ident, quote_literal};
 pub enum CopyDirection {
     /// A file into a table: `COPY … FROM STDIN`.
     Import,
-    /// A table or a query into a file: `COPY … TO STDOUT`.
+    /// A table into a file: `COPY … TO STDOUT`.
     Export,
 }
 
@@ -34,6 +34,10 @@ impl CopyDirection {
 }
 
 /// What the data comes from or goes to.
+///
+/// There is no query source. `copy_in_raw` and `copy_out_raw` send the statement over the simple
+/// protocol, so a query pasted into `COPY (…)` could carry more statements, also on a read-only
+/// connection.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CopySource {
     /// A table. An empty `columns` is every column, in table order.
@@ -43,16 +47,13 @@ pub enum CopySource {
         #[serde(default)]
         columns: Vec<String>,
     },
-    /// The rows of one query. Export only.
-    Query { sql: String },
 }
 
 impl CopySource {
-    /// The source as a dialog and a job name it: `public.orders`, `query`.
+    /// The source as a dialog and a job name it, quoted as SQL: `public.orders`.
     pub fn label(&self) -> String {
         match self {
-            CopySource::Table { schema, name, .. } => format!("{schema}.{name}"),
-            CopySource::Query { .. } => "query".to_string(),
+            CopySource::Table { schema, name, .. } => qualified(schema, name),
         }
     }
 }
@@ -204,8 +205,7 @@ fn force(
     }
 }
 
-/// `COPY table [(columns)] FROM STDIN …`, `COPY table [(columns)] TO STDOUT …` or
-/// `COPY (query) TO STDOUT …`.
+/// `COPY table [(columns)] FROM STDIN …` or `COPY table [(columns)] TO STDOUT …`.
 pub fn render_copy(spec: &CopySpec, v: PgVersion) -> Result<String, String> {
     if !v.has(PgVersion::MIN) {
         return Err(version::too_old("COPY options", PgVersion::MIN, v));
@@ -229,16 +229,6 @@ pub fn render_copy(spec: &CopySpec, v: PgVersion) -> Result<String, String> {
                 head.push_str(&column_list("The column list", columns)?);
             }
             head
-        }
-        CopySource::Query { sql } => {
-            if import {
-                return Err("an import takes a table, not a query".into());
-            }
-            let sql = sql.trim().trim_end_matches(';').trim();
-            if sql.is_empty() {
-                return Err("an export of a query needs the query".into());
-            }
-            format!("COPY ({sql})")
         }
     };
 
@@ -378,23 +368,9 @@ mod tests {
     }
 
     #[test]
-    fn a_query_exports_only() {
-        let mut spec = CopySpec {
-            direction: CopyDirection::Export,
-            source: CopySource::Query {
-                sql: " select 1 ; ".into(),
-            },
-            options: CopyOptions {
-                format: CopyFormat::Binary,
-                ..CopyOptions::default()
-            },
-        };
-        assert_eq!(
-            spec.render(V16).unwrap(),
-            "COPY (select 1) TO STDOUT (FORMAT binary)"
-        );
-        spec.direction = CopyDirection::Import;
-        assert!(spec.render(V16).unwrap_err().contains("not a query"));
+    fn the_label_is_quoted() {
+        let spec = table(CopyDirection::Export, CopyOptions::default());
+        assert_eq!(spec.label(), "Export public.\"Orders\"");
     }
 
     #[test]

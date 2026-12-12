@@ -5,14 +5,15 @@
 //! host builds. The preview is built for the connection as it is saved and the server's version.
 //! The host builds the list again for the tool it finds, the tool's version and an SSH tunnel's
 //! port, and the Jobs panel shows what ran. A restore's preview takes a `.sql` file for a plain
-//! SQL script. The host reads the file itself to choose `pg_restore` or `psql`.
+//! SQL script ([`dump::by_name`]). The host reads the file and refuses one whose bytes say
+//! otherwise, so the tool the preview shows is the tool that runs.
 
 use gpui::Entity;
 use gpui_component::input::InputState;
 
-use kubiq_db::pg::dump::{self, DumpOptions, Endpoint, RestoreOptions};
+use kubiq_db::pg::dump::{self, Archive, DumpOptions, Endpoint, RestoreOptions};
 use kubiq_db::pg::version::PgVersion;
-use kubiq_proto::db::{DbConnection, PasswordState, SslMode};
+use kubiq_proto::db::{DbConnection, PasswordState};
 use kubiq_proto::ids::DbConnId;
 
 /// Which dialog.
@@ -78,19 +79,7 @@ impl UtilityDialog {
         kind: UtilityKind,
         version: Option<PgVersion>,
     ) -> Self {
-        let config = &conn.config;
-        let endpoint = Endpoint {
-            host: config.effective_host().to_string(),
-            port: config.effective_port().unwrap_or(5432),
-            user: config.user.clone(),
-            database: database.clone(),
-            sslmode: match config.ssl {
-                SslMode::Disable => Some("disable"),
-                SslMode::Prefer => None,
-                SslMode::Require => Some("require"),
-                SslMode::VerifyFull => Some("verify-full"),
-            },
-        };
+        let endpoint = Endpoint::of(&conn.config, &database);
         Self {
             conn: conn.id,
             database,
@@ -122,9 +111,9 @@ impl UtilityDialog {
         }
     }
 
-    /// Whether a restore's file is a plain SQL script, as its name says.
+    /// Whether a restore's file is a plain SQL script, as its name says ([`dump::by_name`]).
     pub fn plain(file: &str) -> bool {
-        file.trim().to_ascii_lowercase().ends_with(".sql")
+        dump::by_name(file) == Archive::PlainSql
     }
 
     /// The backup's options, the fields read in.

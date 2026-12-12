@@ -6,9 +6,29 @@
 use super::acl::TABLE_PRIVILEGES;
 use super::{PgColumn, PgPrivilege, TableProps, qualified, quote_ident, quote_literal};
 
+/// `text` made safe for a `--` comment line. A control character, a line break among them,
+/// becomes a visible escape (`\n`, `\u{1b}`), so a name cannot end the comment and put SQL after
+/// it.
+pub fn comment_safe(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') => {
+                out.push_str(&format!("\\u{{{:x}}}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// The `CREATE` script of a relation, with its comments, indexes and grants. It follows the
 /// relkind: a table, a view (`CREATE OR REPLACE VIEW … AS`), a materialized view (`CREATE
 /// MATERIALIZED VIEW … AS … WITH NO DATA`) or a foreign table (`CREATE FOREIGN TABLE … SERVER`).
+/// The names in the `--` header lines pass [`comment_safe`].
 pub fn render_table(props: &TableProps) -> String {
     let g = &props.general;
     let full = qualified(&g.schema, &g.name);
@@ -19,8 +39,9 @@ pub fn render_table(props: &TableProps) -> String {
         _ => ("TABLE", "Table"),
     };
     let mut out = format!(
-        "-- {title}: {}.{}\n\n-- DROP {kind} IF EXISTS {full};\n\n",
-        g.schema, g.name
+        "-- {title}: {}\n\n-- DROP {kind} IF EXISTS {};\n\n",
+        comment_safe(&format!("{}.{}", g.schema, g.name)),
+        comment_safe(&full)
     );
 
     // CREATE
@@ -456,6 +477,16 @@ GRANT SELECT ON TABLE public.orders TO PUBLIC;
         assert!(ddl.contains("ALTER VIEW IF EXISTS s.v\n    OWNER TO o;"));
         assert!(ddl.contains("COMMENT ON VIEW s.v IS 'c';"));
         assert!(!ddl.contains("CREATE TABLE"));
+    }
+
+    #[test]
+    fn a_name_cannot_end_the_header_comment() {
+        let mut p = relation('v');
+        p.general.schema = "s\nDROP TABLE t; --".into();
+        let ddl = render_table(&p);
+        assert!(ddl.starts_with(
+            "-- View: s\\nDROP TABLE t; --.v\n\n-- DROP VIEW IF EXISTS \"s\\nDROP TABLE t; --\".v;\n\n"
+        ));
     }
 
     #[test]

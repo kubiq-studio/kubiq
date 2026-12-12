@@ -251,11 +251,11 @@ fn sequence(
            o.relname::text, o.attname::text, \
            CASE WHEN has_sequence_privilege(c.oid, 'SELECT,USAGE') \
                 THEN pg_sequence_last_value(c.oid)::text END, \
-           obj_description(c.oid, 'pg_class'), c.oid::text \
+           obj_description(c.oid, 'pg_class'), c.oid::text, o.deptype::text \
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
          JOIN pg_sequence q ON q.seqrelid = c.oid \
          LEFT JOIN LATERAL ( \
-           SELECT t.relname, a.attname FROM pg_depend d \
+           SELECT t.relname, a.attname, d.deptype FROM pg_depend d \
            JOIN pg_class t ON t.oid = d.refobjid \
            JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid \
            WHERE d.objid = c.oid AND d.classid = 'pg_class'::regclass \
@@ -286,6 +286,7 @@ fn sequence(
         cache: num(8),
         cycle: flag(r, 9),
         owned_by,
+        identity: s(r, 15).as_deref() == Some("i"),
         last_value: s(r, 12).and_then(|t| t.parse().ok()),
         comment: s(r, 13),
         privileges: privileges(

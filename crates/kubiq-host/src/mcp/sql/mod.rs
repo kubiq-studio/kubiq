@@ -19,7 +19,7 @@
 //! - `copy`: `export_table` (both servers, a file inside the project) and `import_table` (the
 //!   write server, confirmed), over `COPY`
 //! - `utility`: `backup_database` and `restore_database` (the write server, confirmed), through
-//!   `pg_dump`, `pg_restore` or `psql`, on a file inside the project
+//!   `pg_dump` or `pg_restore`, on a file inside the project
 //! - `encode`: a result as TOON, with the cell rules and the output cap
 //! - `blobs`: what a cut or binary cell was, kept for `get_blob`
 //! - `confirm`: the writes waiting for the user, and the report of how they went
@@ -499,6 +499,7 @@ fn list_objects(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result
                         "kind": format!("{:?}", o.kind).to_lowercase(),
                         "schema": o.schema,
                         "name": o.name,
+                        "args": o.args,
                         "approx_rows": o.approx_rows,
                         "comment": o.comment,
                     })
@@ -945,8 +946,18 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
         Write::Utility {
             task,
             file,
+            digest,
             timeout,
-        } => utility::run(reach, &who, conn.id, write.database.clone(), task, file, *timeout),
+        } => utility::run(
+            reach,
+            &who,
+            conn.id,
+            write.database.clone(),
+            task,
+            file,
+            digest.as_deref(),
+            *timeout,
+        ),
     }
 }
 

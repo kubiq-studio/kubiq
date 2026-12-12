@@ -6,8 +6,10 @@
 //! the driver ([`crate::db::copy`]), so no server-side path is involved.
 //!
 //! `export_table` is answered by both servers and runs at once. It reads the table and writes
-//! only the named file. `import_table` is the write server's alone and waits for the user's
-//! *Apply* like every write (`D262`). Its confirm names the table, the file and the database.
+//! only the named file, and only a new one: a file that is there, or a path under `.git`, is
+//! refused, so an agent cannot overwrite a project file without a confirm. `import_table` is the
+//! write server's alone and waits for the user's *Apply* like every write (`D262`). Its confirm
+//! names the table, the file and the database.
 
 use std::time::Duration;
 
@@ -79,6 +81,21 @@ pub(super) fn export_table(
     let rel = args.required_text("path")?.trim().to_string();
     let path = crate::files::path::resolve_for_write(&who.path, &rel)
         .map_err(|e| format!("'path' must name a file inside the project: {e}"))?;
+    let root = std::fs::canonicalize(&who.path).unwrap_or_else(|_| who.path.clone());
+    let in_git = |p: &std::path::Path| {
+        p.strip_prefix(&root)
+            .unwrap_or(p)
+            .components()
+            .any(|c| c.as_os_str() == ".git")
+    };
+    if in_git(std::path::Path::new(&rel)) || in_git(&path) {
+        return Err("'path' must not be inside .git".to_string());
+    }
+    if std::fs::symlink_metadata(&path).is_ok() {
+        return Err(format!(
+            "'{rel}' is there already: export_table writes a new file only. Name another file."
+        ));
+    }
     let report = reach.db.copy(
         who.project,
         &who.path,

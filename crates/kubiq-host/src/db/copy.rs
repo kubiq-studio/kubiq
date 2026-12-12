@@ -6,16 +6,18 @@
 //! program is involved, so a remote host and a tunnel work the same way. The path is a path on
 //! the host's machine. A relative one is resolved against the project's folder.
 //!
-//! An import is one `COPY` statement in autocommit: every row goes in, or none does. An export is
-//! written to `<file>.part` and renamed over the file only when the server has sent every row, so
-//! a failed or stopped export leaves the old file as it was.
+//! An import is one `COPY` statement in autocommit: every row goes in, or none does. With
+//! `ON_ERROR ignore`, a row that does not convert is skipped and the others go in. An export is
+//! written to a new file beside the target, `.<file>.<job>.part`, made with `create_new` so it
+//! follows no link and meets no other export. It is renamed over the file only when the server has
+//! sent every row, so a failed or stopped export leaves the old file as it was. An agent's export
+//! (a job with a `reply`) never replaces a file: a target that is there is refused.
 //!
 //! Progress goes to the window as [`Message::DbJobProgress`], at most every [`BATCH`]: the bytes
 //! sent of the file's size on import, the bytes written on export. A Stop is seen between two
-//! chunks ([`super::session::Runs::stopped`]). An export's Stop also cancels the server's
-//! statement. The end is one `INFO` line in the log, then `DbJobFinished`.
+//! chunks ([`super::session::Runs::stopped`]). The Stop also cancels the server's statement. The end is one `INFO` line in the log, then `DbJobFinished`.
 
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -178,6 +180,20 @@ fn file_failure(what: &str, path: &Path, error: std::io::Error) -> DbFailure {
     )
 }
 
+/// An agent's export writes a new file only.
+fn refuse_existing(path: &Path) -> Result<(), DbFailure> {
+    if std::fs::symlink_metadata(path).is_ok() {
+        return Err(DbFailure::new(
+            DbFailureKind::Query,
+            format!(
+                "{} is there already: an agent's export does not replace a file",
+                path.display()
+            ),
+        ));
+    }
+    Ok(())
+}
+
 fn execute(
     o: &Origin,
     conn: &mut Box<dyn Connection>,
@@ -211,16 +227,25 @@ fn execute(
     *statement = Some(sql.clone());
 
     // The file first: a file that cannot be opened is a refusal, not a started job.
+    let keep_target = c.reply.is_some();
     let part = c.path.with_file_name(format!(
-        "{}.part",
-        c.path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()
+        ".{}.{}.part",
+        c.path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(),
+        c.job
     ));
     let (mut source, mut sink, total) = if import {
         let file = File::open(&c.path).map_err(|e| file_failure("open", &c.path, e))?;
         let total = file.metadata().ok().map(|m| m.len());
         (Some(file), None, total)
     } else {
-        let file = File::create(&part).map_err(|e| file_failure("create", &part, e))?;
+        if keep_target {
+            refuse_existing(&c.path)?;
+        }
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&part)
+            .map_err(|e| file_failure("create", &part, e))?;
         (None, Some(BufWriter::new(file)), None)
     };
 
@@ -283,9 +308,16 @@ fn execute(
         Err(e) => Err(jobs::failure(&e)),
     };
     let outcome = match outcome {
-        Ok(done) if !import => std::fs::rename(&part, &c.path)
-            .map(|_| done)
-            .map_err(|e| file_failure("write", &c.path, e)),
+        Ok(done) if !import => (if keep_target {
+            refuse_existing(&c.path)
+        } else {
+            Ok(())
+        })
+        .and_then(|()| {
+            std::fs::rename(&part, &c.path)
+                .map(|_| done)
+                .map_err(|e| file_failure("write", &c.path, e))
+        }),
         other => other,
     };
     if !import && outcome.is_err() {

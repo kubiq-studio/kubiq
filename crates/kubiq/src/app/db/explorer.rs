@@ -62,7 +62,7 @@ impl AppState {
     // ── Opening and fetching ────────────────────────────────────────
 
     /// Run a tree mutation that may need a `DbTree` sent, and send it.
-    fn with_db_tree(
+    pub(super) fn with_db_tree(
         &mut self,
         conn: DbConnId,
         cx: &mut Context<Self>,

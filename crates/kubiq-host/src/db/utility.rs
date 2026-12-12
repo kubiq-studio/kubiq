@@ -7,13 +7,24 @@
 //!   found, which the argument builder then refuses with the version it needs.
 //! - **The connection.** The tool connects with the config the session dialled
 //!   ([`Origin::dialled`]): an SSH tunnel's local host and port, if the connection has one. So the
-//!   tunnel the session holds carries the tool too. The password goes in `PGPASSWORD`, on the
-//!   child's environment only. The arguments are `kubiq_db::pg::dump`'s.
-//! - **The run.** No shell. Standard output and standard error go to the window as
-//!   [`Message::DbJobOutput`], at most every [`BATCH`]. A Stop kills the tool
-//!   ([`super::session::Runs::stopped`]). So does a closed session, and the quit
-//!   ([`kill_all`]). A failed or stopped backup removes the file it started, never one that was
-//!   there before.
+//!   tunnel the session holds carries the tool too. Every `PG*` variable of the host's environment
+//!   is removed from the child's, so none overrides the dialled endpoint. Then the host sets
+//!   `PGPASSWORD`, `PGAPPNAME=kubiq-job-<job>`, and for a restore `PGOPTIONS=-c
+//!   lock_timeout=30s` ([`LOCK_TIMEOUT`]). The arguments are `kubiq_db::pg::dump`'s.
+//! - **The restore file.** Its bytes decide the tool, and its name must say the same
+//!   ([`dump::by_name`]), so the window's preview shows the tool that runs. A plain SQL file is
+//!   read first ([`dump::PlainScan`]): one that acts on another database is refused. With
+//!   `--create`, the archive's database name ([`dump::archive_dbname`]) must be the job's.
+//! - **The run.** No shell. The tool leads a process group of its own
+//!   ([`kubiq_cells::process`]), so its `--jobs` workers end with it. Standard output and standard
+//!   error go to the window as [`Message::DbJobOutput`], at most every [`BATCH`]. A Stop, a closed
+//!   session or the timeout sends SIGTERM to the group, then SIGKILL after [`KILL_GRACE`], and
+//!   ends the job's server sessions (`pg_terminate_backend` on its `PGAPPNAME`). The quit ends
+//!   every group ([`kill_all`]). The output readers get [`READ_GRACE`] after the tool ends, never
+//!   more.
+//! - **The backup file.** The tool writes `<file>.part` (a folder for the directory format). Only
+//!   a backup that succeeds replaces `<file>`. A failed or stopped one removes the `.part`, so a
+//!   file that was there before stays as it was.
 //! - **The file.** A path on the host's machine. A relative one is resolved against the
 //!   project's folder ([`resolve`]). An agent's file must be inside the project's folder: the
 //!   agent names it relative to the project, and [`crate::files::path`] contains it.
@@ -26,7 +37,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use kubiq_db::conn::{ConnectionConfig, SslMode};
+use kubiq_db::conn::ConnectionConfig;
 use kubiq_db::driver::Connection;
 use kubiq_db::pg::dump::{self, Archive, DumpOptions, Endpoint, RestoreOptions, Tool};
 use kubiq_db::pg::maintenance::PgNotice;
@@ -47,6 +58,13 @@ const BATCH: Duration = Duration::from_millis(250);
 const POLL: Duration = Duration::from_millis(50);
 /// The last output lines an agent's report keeps, after the first [`REPORT_HEAD`].
 const REPORT_TAIL: usize = 100;
+/// Between SIGTERM to the tool's group and SIGKILL.
+const KILL_GRACE: Duration = Duration::from_secs(3);
+/// How long the output readers may take to end after the tool did.
+const READ_GRACE: Duration = Duration::from_secs(2);
+/// A restore's `lock_timeout`: a lock held by another session fails the statement after this,
+/// rather than wait for ever.
+pub const LOCK_TIMEOUT: &str = "30s";
 
 /// What the tool does.
 #[derive(Clone, Debug)]
@@ -202,23 +220,59 @@ fn execute(
     let server = server_version(conn)?;
     let endpoint = endpoint(config, &u.database)?;
     let file = u.file.to_string_lossy().to_string();
+    let refused = |why: String| failure(DbFailureKind::Unsupported, why);
     let (tool, plain) = match &u.task {
         Task::Backup(_) => (Tool::PgDump, false),
-        Task::Restore(_) => match what_file(&u.file)? {
-            Archive::Archive => (Tool::PgRestore, false),
-            Archive::PlainSql => (Tool::Psql, true),
-        },
+        Task::Restore(_) => {
+            let kind = what_file(&u.file)?;
+            if kind != dump::by_name(&file) {
+                return Err(refused(match kind {
+                    Archive::PlainSql => "the file holds a SQL script, but its name does not end \
+                                          in .sql; rename it"
+                        .to_string(),
+                    Archive::Archive => "the file is a backup archive, but its name ends in .sql; \
+                                         rename it"
+                        .to_string(),
+                }));
+            }
+            match kind {
+                Archive::Archive => (Tool::PgRestore, false),
+                Archive::PlainSql => (Tool::Psql, true),
+            }
+        }
     };
+    if plain {
+        let scan = scan_plain(&u.file)?;
+        if let Some(why) = scan.refusal() {
+            return Err(refused(why));
+        }
+        out.excuse(scan.restrict_lines);
+    }
     let (bin, client) = find(tool, server)?;
-    let refused = |why: String| failure(DbFailureKind::Unsupported, why);
+    // A backup writes `<file>.part`, renamed to `<file>` once the tool succeeds.
+    let part = PathBuf::from(format!("{file}.part"));
     let args = match &u.task {
-        Task::Backup(o) => dump::dump_args(o, &endpoint, &file, client, server).map_err(refused)?,
+        Task::Backup(o) => {
+            let part = part.to_string_lossy();
+            dump::dump_args(o, &endpoint, &part, client, server).map_err(refused)?
+        }
         Task::Restore(o) if plain => {
             let key = DbQueryId::generate().to_string();
             dump::psql_args(o, &endpoint, &file, &key, client).map_err(refused)?
         }
         Task::Restore(o) => {
-            dump::restore_args(o, &endpoint, &file, client, server).map_err(refused)?
+            let args = dump::restore_args(o, &endpoint, &file, client, server).map_err(refused)?;
+            if o.create {
+                let name = archive_name(&bin, &u.file)?;
+                if name != u.database {
+                    return Err(refused(format!(
+                        "with Create database, the archive makes database '{name}', not \
+                         '{}'; restore it into '{name}', or turn Create database off",
+                        u.database
+                    )));
+                }
+            }
+            args
         }
     };
     let line = dump::command_line(&bin.to_string_lossy(), &args, config.password.is_some());
@@ -235,23 +289,76 @@ fn execute(
             statement: line,
         });
     }
-    let existed = u.file.exists();
-    if let (Task::Backup(_), Some(parent)) = (&u.task, u.file.parent()) {
-        std::fs::create_dir_all(parent).map_err(|e| {
-            failure(
-                DbFailureKind::Config,
-                format!("the folder {} cannot be made: {e}", parent.display()),
-            )
-        })?;
+    let backup = matches!(u.task, Task::Backup(_));
+    if backup {
+        if let Some(parent) = u.file.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                failure(
+                    DbFailureKind::Config,
+                    format!("the folder {} cannot be made: {e}", parent.display()),
+                )
+            })?;
+        }
+        // A `.part` left by an earlier run: `pg_dump` refuses a directory that is not empty.
+        remove(&part);
     }
-    let mut cmd = Command::new(&bin);
+    let mut cmd = tool_command(&bin);
     cmd.args(&args)
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .env_remove("PGPASSWORD");
+        .env("PGAPPNAME", app_name(u.job));
     if let Some(password) = &config.password {
         cmd.env("PGPASSWORD", password);
+    }
+    if !backup {
+        cmd.env("PGOPTIONS", format!("-c lock_timeout={LOCK_TIMEOUT}"));
+    }
+    let began = Instant::now();
+    let mut result = supervise(o, conn, u, out, cmd, tool, plain);
+    if backup {
+        if result.is_ok() {
+            // The new backup takes the place of the file, never before it is whole.
+            if u.file.exists() {
+                remove(&u.file);
+            }
+            result = std::fs::rename(&part, &u.file).map_err(|e| {
+                failure(
+                    DbFailureKind::Config,
+                    format!("{} could not be renamed to {}: {e}", part.display(), u.file.display()),
+                )
+            });
+        }
+        if result.is_err() {
+            remove(&part);
+        }
+    }
+    jobs::log(o, &format!("{} {}", tool.name(), u.database), began, None, result.as_ref().err());
+    result
+}
+
+/// Remove a file or a folder, if it is there.
+fn remove(path: &Path) {
+    let _ = if path.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    };
+}
+
+/// The `application_name` of the job's server sessions.
+fn app_name(job: DbJobId) -> String {
+    let id: String = job.to_string().chars().filter(char::is_ascii_alphanumeric).collect();
+    format!("kubiq-job-{id}")
+}
+
+/// A command for a tool, with no `PG*` variable of the host's environment and no console window.
+fn tool_command(bin: &Path) -> Command {
+    let mut cmd = Command::new(bin);
+    cmd.stdin(Stdio::null());
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("PG") {
+            cmd.env_remove(&key);
+        }
     }
     #[cfg(windows)]
     {
@@ -259,56 +366,98 @@ fn execute(
         // CREATE_NO_WINDOW: no console flashes up.
         cmd.creation_flags(0x0800_0000);
     }
-    let began = Instant::now();
-    let result = supervise(o, u, out, cmd, tool, plain);
-    jobs::log(o, &format!("{} {}", tool.name(), u.database), began, None, result.as_ref().err());
-    if result.is_err() && !existed && matches!(u.task, Task::Backup(_)) {
-        // The partial backup goes; a file that was there before is never touched.
-        let _ = if u.file.is_dir() {
-            std::fs::remove_dir_all(&u.file)
-        } else {
-            std::fs::remove_file(&u.file)
-        };
+    cmd
+}
+
+/// A plain SQL file, read through [`dump::PlainScan`].
+fn scan_plain(file: &Path) -> Result<dump::PlainScan, DbFailure> {
+    let unreadable = |e: std::io::Error| {
+        failure(DbFailureKind::NotFound, format!("{} cannot be read: {e}", file.display()))
+    };
+    let mut reader = BufReader::new(std::fs::File::open(file).map_err(unreadable)?);
+    let mut scan = dump::PlainScan::default();
+    let mut buf = Vec::new();
+    let mut n = 0;
+    loop {
+        buf.clear();
+        if reader.read_until(b'\n', &mut buf).map_err(unreadable)? == 0 {
+            return Ok(scan);
+        }
+        n += 1;
+        scan.line(n, &String::from_utf8_lossy(&buf));
     }
-    result
+}
+
+/// The database an archive makes with `--create`, read with the first `pg_restore` found: for
+/// an agent's confirm.
+pub(crate) fn archive_database(file: &Path) -> Result<String, DbFailure> {
+    let (bin, _) = find(Tool::PgRestore, PgVersion::MIN)?;
+    archive_name(&bin, file)
+}
+
+/// The database an archive makes with `--create`: `pg_restore --list`, read.
+fn archive_name(bin: &Path, file: &Path) -> Result<String, DbFailure> {
+    let output = tool_command(bin)
+        .arg("--list")
+        .arg(file)
+        .output()
+        .map_err(|e| failure(DbFailureKind::Config, format!("pg_restore could not start: {e}")))?;
+    let unread = || {
+        let why = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        failure(DbFailureKind::Query, format!("the archive's database name could not be read: {why}"))
+    };
+    if !output.status.success() {
+        return Err(unread());
+    }
+    dump::archive_dbname(&String::from_utf8_lossy(&output.stdout)).ok_or_else(unread)
 }
 
 /// Start the tool, stream its output, and wait for it: a Stop, a closed session or the timeout
-/// kills it.
+/// ends its group and the job's server sessions.
 fn supervise(
     o: &Origin,
+    conn: &mut Box<dyn Connection>,
     u: &Utility,
     out: &Output,
     mut cmd: Command,
     tool: Tool,
     plain: bool,
 ) -> Result<(), DbFailure> {
-    let mut child = cmd.spawn().map_err(|e| {
+    let (mut child, group) = kubiq_cells::process::spawn(&mut cmd).map_err(|e| {
         failure(DbFailureKind::Config, format!("{} could not start: {e}", tool.name()))
     })?;
-    let readers: Vec<_> = [
+    let (done, readers_done) = flume::unbounded::<()>();
+    let readers = [
         child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
         child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
     ]
     .into_iter()
     .flatten()
-    .map(|stream| {
-        let out = out.clone();
+    .filter_map(|stream| {
+        let (out, done) = (out.clone(), done.clone());
         std::thread::Builder::new()
             .name("kubiq-db-utility-log".into())
-            .spawn(move || read_lines(stream, &out))
+            .spawn(move || {
+                read_lines(stream, &out);
+                let _ = done.send(());
+            })
+            .ok()
     })
-    .collect();
-    let live = Live::register(child);
+    .count();
+    let live = Live::register(child, group);
     let begun = Instant::now();
     let mut flushed = Instant::now();
     let mut ended_by = None;
+    let mut terminated: Option<Instant> = None;
     let status = loop {
-        match live.child().try_wait() {
+        match live.running().child.try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None) => {}
             Err(error) => {
                 tracing::warn!("a database tool could not be waited for: {error}");
+                let mut running = live.running();
+                let _ = running.group.kill_tree();
+                let _ = running.child.wait();
                 break None;
             }
         }
@@ -319,8 +468,14 @@ fn supervise(
                 ended_by = Some(failure(DbFailureKind::Timeout, DbError::Timeout.to_string()));
             }
             if ended_by.is_some() {
-                let _ = live.child().kill();
+                let _ = live.running().group.terminate();
+                terminated = Some(Instant::now());
+                end_server_sessions(conn, u.job);
             }
+        }
+        if terminated.is_some_and(|t| t.elapsed() > KILL_GRACE) {
+            let _ = live.running().group.kill_tree();
+            terminated = None;
         }
         if flushed.elapsed() >= BATCH {
             out.flush();
@@ -328,9 +483,18 @@ fn supervise(
         }
         std::thread::sleep(POLL);
     };
+    if ended_by.is_some() {
+        // The leader is gone; a worker it left goes too.
+        let _ = live.running().group.kill_tree();
+    }
     drop(live);
-    for reader in readers.into_iter().flatten() {
-        let _ = reader.join();
+    // A worker that outlives the tool can hold a pipe open: the readers get a limit.
+    let deadline = Instant::now() + READ_GRACE;
+    for _ in 0..readers {
+        if readers_done.recv_deadline(deadline).is_err() {
+            tracing::warn!("a database tool's output did not end; it is left behind");
+            break;
+        }
     }
     if let Some(ended) = ended_by {
         return Err(ended);
@@ -346,15 +510,29 @@ fn supervise(
             format!("{} ended with {code}: {why}", tool.name()),
         ));
     }
-    // `psql` goes on after a failed statement and ends with 0: count them.
-    let errors = out.server_errors();
+    // `psql` goes on after a failed statement or a refused backslash command, and ends with 0:
+    // count them.
+    let errors = out.script_errors();
     if plain && errors > 0 {
         return Err(failure(
             DbFailureKind::Query,
-            format!("{errors} statements of the script failed; the log has them"),
+            format!("{errors} lines of the script failed; the log has them"),
         ));
     }
     Ok(())
+}
+
+/// End the server sessions of a stopped job: the ones with its `application_name`, of the same
+/// user, never the admin session itself. A failure is logged and left.
+fn end_server_sessions(conn: &mut Box<dyn Connection>, job: DbJobId) {
+    let sql = format!(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = '{}' \
+         AND usename = current_user AND pid <> pg_backend_pid()",
+        app_name(job)
+    );
+    if let Err(error) = conn.query(&sql, None) {
+        tracing::warn!("the stopped job's server sessions could not be ended: {error}");
+    }
 }
 
 /// Each line of a stream, as it comes. Bytes that are not UTF-8 are replaced.
@@ -381,18 +559,7 @@ pub(crate) fn endpoint(config: &ConnectionConfig, database: &str) -> Result<Endp
     if database.trim().is_empty() {
         return Err(failure(DbFailureKind::Config, "the job needs a database"));
     }
-    Ok(Endpoint {
-        host: config.effective_host().to_string(),
-        port: config.effective_port().unwrap_or(5432),
-        user: config.user.clone(),
-        database: database.to_string(),
-        sslmode: match config.ssl {
-            SslMode::Disable => Some("disable"),
-            SslMode::Prefer => None,
-            SslMode::Require => Some("require"),
-            SslMode::VerifyFull => Some("verify-full"),
-        },
-    })
+    Ok(Endpoint::of(config, database))
 }
 
 /// What a restore file holds, from its first bytes.
@@ -444,14 +611,7 @@ pub fn find(tool: Tool, server: PgVersion) -> Result<(PathBuf, PgVersion), DbFai
 
 /// `<bin> --version`, read.
 fn probe(bin: &Path) -> Option<PgVersion> {
-    let mut cmd = Command::new(bin);
-    cmd.arg("--version").stdin(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    let output = cmd.output().ok()?;
+    let output = tool_command(bin).arg("--version").output().ok()?;
     dump::tool_version(&String::from_utf8_lossy(&output.stdout))
 }
 
@@ -518,30 +678,36 @@ fn standard_dirs() -> Vec<PathBuf> {
 
 // ── the running tools ─────────────────────────────────────────────────────────────────────────
 
+/// A running tool and the process group it leads.
+struct Running {
+    child: Child,
+    group: kubiq_cells::process::Group,
+}
+
 /// Every running tool, so a quit can end them all.
-static LIVE: LazyLock<Mutex<HashMap<u64, Arc<Mutex<Child>>>>> = LazyLock::new(Default::default);
+static LIVE: LazyLock<Mutex<HashMap<u64, Arc<Mutex<Running>>>>> = LazyLock::new(Default::default);
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
-fn live() -> MutexGuard<'static, HashMap<u64, Arc<Mutex<Child>>>> {
+fn live() -> MutexGuard<'static, HashMap<u64, Arc<Mutex<Running>>>> {
     LIVE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// A running tool, in [`LIVE`] while it is held.
 struct Live {
     key: u64,
-    child: Arc<Mutex<Child>>,
+    running: Arc<Mutex<Running>>,
 }
 
 impl Live {
-    fn register(child: Child) -> Self {
+    fn register(child: Child, group: kubiq_cells::process::Group) -> Self {
         let key = NEXT.fetch_add(1, Ordering::Relaxed);
-        let child = Arc::new(Mutex::new(child));
-        live().insert(key, child.clone());
-        Self { key, child }
+        let running = Arc::new(Mutex::new(Running { child, group }));
+        live().insert(key, running.clone());
+        Self { key, running }
     }
 
-    fn child(&self) -> MutexGuard<'_, Child> {
-        self.child.lock().unwrap_or_else(|e| e.into_inner())
+    fn running(&self) -> MutexGuard<'_, Running> {
+        self.running.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -551,14 +717,33 @@ impl Drop for Live {
     }
 }
 
-/// Kill every backup or restore tool this process started. For the quit and crash paths, next to
+/// End every backup or restore tool this process started, with its workers: SIGTERM to each
+/// group, then SIGKILL to what is left after one second. For the quit and crash paths, next to
 /// [`super::tunnel::kill_all_tunnels`].
 pub fn kill_all() {
-    let all: Vec<_> = live().drain().map(|(_, child)| child).collect();
-    for child in all {
-        let mut child = child.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = child.kill();
-        let _ = child.wait();
+    let all: Vec<_> = live().drain().map(|(_, running)| running).collect();
+    if all.is_empty() {
+        return;
+    }
+    // A supervisor holds the lock only for one `try_wait` or one signal.
+    fn lock(r: &Mutex<Running>) -> MutexGuard<'_, Running> {
+        r.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    for running in &all {
+        let _ = lock(running).group.terminate();
+    }
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < deadline
+        && all
+            .iter()
+            .any(|r| matches!(lock(r).child.try_wait(), Ok(None)))
+    {
+        std::thread::sleep(POLL);
+    }
+    for running in &all {
+        let mut running = lock(running);
+        let _ = running.group.kill_tree();
+        let _ = running.child.try_wait();
     }
 }
 
@@ -585,8 +770,10 @@ struct OutputState {
     omitted: usize,
     /// The last line that says `error`, for the failure sentence.
     last_error: Option<String>,
-    /// Lines with a server `ERROR:`: a statement of a `psql` script failed.
-    server_errors: usize,
+    /// Lines that say `error:` ([`dump::script_error`]): a line of a `psql` script failed.
+    script_errors: usize,
+    /// The script's own `\restrict` lines, whose errors do not count.
+    excused: Vec<u64>,
 }
 
 impl Output {
@@ -606,8 +793,8 @@ impl Output {
 
     fn push(&self, line: String) {
         let mut state = self.state();
-        if line.contains("ERROR:") {
-            state.server_errors += 1;
+        if dump::script_error(&line, &state.excused) {
+            state.script_errors += 1;
         }
         if line.to_lowercase().contains("error") {
             state.last_error = Some(line.clone());
@@ -644,8 +831,13 @@ impl Output {
         self.state().last_error.clone()
     }
 
-    fn server_errors(&self) -> usize {
-        self.state().server_errors
+    fn script_errors(&self) -> usize {
+        self.state().script_errors
+    }
+
+    /// The script's own `\restrict` and `\unrestrict` line numbers.
+    fn excuse(&self, lines: Vec<u64>) {
+        self.state().excused = lines;
     }
 
     /// The last batch, sent; an agent's lines, taken, with how many were dropped.
@@ -680,7 +872,7 @@ mod tests {
         config.host = Some("127.0.0.1".into());
         config.port = Some(40123);
         config.user = Some("app".into());
-        config.ssl = SslMode::Require;
+        config.ssl = kubiq_db::conn::SslMode::Require;
         config.password = Some("secret".into());
         let e = endpoint(&config, "shop").unwrap();
         assert_eq!((e.host.as_str(), e.port, e.sslmode), ("127.0.0.1", 40123, Some("require")));
@@ -690,13 +882,15 @@ mod tests {
     #[test]
     fn the_output_counts_script_errors() {
         let out = Output::new(ProjectId::generate(), DbJobId::generate(), Mailbox::nowhere(), true);
+        out.excuse(vec![1]);
         out.push("SET".into());
+        out.push("psql:f.sql:1: error: backslash commands are restricted".into());
         out.push("psql:f.sql:5: error: backslash commands are restricted".into());
         out.push("psql:f.sql:9: ERROR:  relation \"t\" already exists".into());
-        assert_eq!(out.server_errors(), 1);
+        assert_eq!(out.script_errors(), 2);
         assert!(out.last_error().unwrap().contains("already exists"));
         let (lines, omitted) = out.finish();
-        assert_eq!((lines.len(), omitted), (3, 0));
+        assert_eq!((lines.len(), omitted), (4, 0));
         assert_eq!(lines[0].line(), "SET");
     }
 }

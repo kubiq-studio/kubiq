@@ -1728,7 +1728,12 @@ fn postgres_copy_end_to_end() {
     let file = rig.project_path().join("t.csv");
     let written = std::fs::read(&file).unwrap();
     assert_eq!(progress, Some(written.len() as u64), "the last progress is the whole file");
-    assert!(!rig.project_path().join("t.csv.part").exists());
+    let parts = std::fs::read_dir(rig.project_path())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".part"))
+        .count();
+    assert_eq!(parts, 0, "no temporary file is left");
 
     direct.execute("TRUNCATE t").unwrap();
     let (result, _) = job(CopyDirection::Import, "t.csv");
@@ -1758,6 +1763,24 @@ fn postgres_copy_end_to_end() {
     assert!(report.result.is_err());
     assert_eq!(count(&mut direct), 500);
 
+    // An agent's export writes a new file only.
+    let export = |name: &str| {
+        rig.agents().copy(
+            rig.project,
+            &rig.project_path(),
+            conn,
+            None,
+            spec(CopyDirection::Export),
+            rig.project_path().join(name),
+            Duration::from_secs(30),
+        )
+    };
+    let refused = export("t.csv").result.unwrap_err();
+    assert!(refused.message.contains("there already"), "{refused:?}");
+    assert_eq!(std::fs::read(&file).unwrap(), written, "the file is untouched");
+    assert!(export("t2.csv").result.is_ok());
+    assert_eq!(std::fs::read(rig.project_path().join("t2.csv")).unwrap(), written);
+
     drop(direct);
     drop(rig);
     admin
@@ -1766,8 +1789,12 @@ fn postgres_copy_end_to_end() {
 }
 
 /// Backup and restore end to end against a live PostgreSQL server: a window backs up a scratch
-/// database in the custom format and restores it into a second one; an agent does the same in the
-/// plain format, restored through `psql` with `\restrict`. The table must come back the same.
+/// database in the custom format and restores it into a second one; an agent backs it up in the
+/// plain format, and a window restores that through `psql` with `\restrict`. The table must come
+/// back the same. The refusals are checked too: an agent's plain restore, an existing backup file,
+/// a filter on a plain file, a script that drops another database or runs a backslash command, a
+/// name that hides the format, and a `--create` archive of another database. A failed backup
+/// leaves the file that was there.
 /// Needs `pg_dump`, `pg_restore` and `psql` on the host. Runs only when `DBX_TEST_PG_URL` names a
 /// superuser connection; without it, it returns at once.
 #[test]
@@ -1871,7 +1898,8 @@ fn postgres_backup_and_restore_end_to_end() {
     assert!(command.unwrap().contains("pg_restore"));
     assert_eq!(table(dst), expected);
 
-    // An agent: a plain SQL file, restored through psql. A file outside the project is refused.
+    // An agent: a plain SQL backup. A file outside the project, or one already there, is
+    // refused. An agent may not restore a plain SQL file.
     let agents = rig.agents();
     let wait = Duration::from_secs(60);
     let backup = |file: &str| {
@@ -1891,6 +1919,8 @@ fn postgres_backup_and_restore_end_to_end() {
     assert!(backup("../outside.sql").result.is_err());
     let report = backup("backups/src.sql");
     assert!(report.result.is_ok(), "{:?}", report.result);
+    let again = backup("backups/src.sql");
+    assert!(format!("{:?}", again.result).contains("already there"), "{:?}", again.result);
     let report = agents.utility(
         rig.project,
         &rig.project_path(),
@@ -1900,9 +1930,74 @@ fn postgres_backup_and_restore_end_to_end() {
         utility::Task::Restore(RestoreOptions::default()),
         wait,
     );
-    assert!(report.result.is_ok(), "{:?} {:?}", report.result, report.notice_lines());
-    assert!(report.statement.unwrap().contains("\\restrict"));
+    assert!(format!("{:?}", report.result).contains("archive only"), "{:?}", report.result);
+
+    // A window: the plain file through psql with \restrict. The file's own \restrict lines do not
+    // count as errors.
+    let restore = |file: &str, options: RestoreOptions| {
+        let job = kubiq_proto::ids::DbJobId::generate();
+        rig.send(Message::DbRestore {
+            project_id: rig.project,
+            conn,
+            job,
+            database: plain.into(),
+            file: file.into(),
+            options,
+        });
+        finish(job)
+    };
+    let (command, result) = restore("backups/src.sql", RestoreOptions::default());
+    assert!(result.is_ok(), "{result:?}");
+    assert!(command.unwrap().contains("\\restrict"));
     assert_eq!(table(plain), expected);
+    // A filter on a plain file is refused, not ignored.
+    let (_, result) = restore(
+        "backups/src.sql",
+        RestoreOptions {
+            clean: true,
+            ..RestoreOptions::default()
+        },
+    );
+    assert!(format!("{result:?}").contains("do not apply"), "{result:?}");
+    // A script that acts on another database is refused before it runs.
+    let files = rig.project_path().join("backups");
+    std::fs::write(files.join("drop.sql"), format!("SELECT 1;\nDROP DATABASE {dst};\n")).unwrap();
+    let (_, result) = restore("backups/drop.sql", RestoreOptions::default());
+    assert!(format!("{result:?}").contains("other than the target"), "{result:?}");
+    assert_eq!(table(dst), expected);
+    // A backslash command the key refuses (lowercase `error:`) fails the job.
+    std::fs::write(files.join("shell.sql"), "SELECT 1;\n\\! echo hi\n").unwrap();
+    let (_, result) = restore("backups/shell.sql", RestoreOptions::default());
+    assert!(format!("{result:?}").contains("lines of the script failed"), "{result:?}");
+    // An archive named .sql is refused: the preview would have shown psql.
+    std::fs::copy(files.join("src.dump"), files.join("archive.sql")).unwrap();
+    let (_, result) = restore("backups/archive.sql", RestoreOptions::default());
+    assert!(format!("{result:?}").contains("rename it"), "{result:?}");
+    // With Create database, the archive must name the job's database.
+    let (_, result) = restore(
+        "backups/src.dump",
+        RestoreOptions {
+            create: true,
+            ..RestoreOptions::default()
+        },
+    );
+    assert!(format!("{result:?}").contains(&format!("makes database '{src}'")), "{result:?}");
+
+    // A failed backup leaves a file that was there as it was, and no `.part`.
+    std::fs::write(files.join("keep.dump"), "keep").unwrap();
+    let job = kubiq_proto::ids::DbJobId::generate();
+    rig.send(Message::DbBackup {
+        project_id: rig.project,
+        conn,
+        job,
+        database: "kubiq_live_dump_missing".into(),
+        file: "backups/keep.dump".into(),
+        options: DumpOptions::default(),
+    });
+    let (_, result) = finish(job);
+    assert!(result.is_err());
+    assert_eq!(std::fs::read_to_string(files.join("keep.dump")).unwrap(), "keep");
+    assert!(!files.join("keep.dump.part").exists());
 
     drop(rig);
     for db in [src, dst, plain] {

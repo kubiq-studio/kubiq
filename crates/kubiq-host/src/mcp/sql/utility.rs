@@ -1,5 +1,5 @@
-//! `backup_database` and `restore_database`: one database to a file with `pg_dump`, or a file
-//! into one database with `pg_restore` or `psql`, for an advanced PostgreSQL connection.
+//! `backup_database` and `restore_database`: one database to a file with `pg_dump`, or an archive
+//! into one database with `pg_restore`, for an advanced PostgreSQL connection.
 //!
 //! Both are the write server's alone, and both wait for the user's *Apply* like every write
 //! (`D262`). A backup writes a file and a restore changes the database, so neither runs at once.
@@ -8,7 +8,17 @@
 //! The file is always inside the project's folder (`D264`). The agent names it relative to the
 //! project. [`crate::files::path`] resolves it and keeps it inside. The host runs the tool
 //! ([`crate::db::utility`]).
+//!
+//! - **A backup never replaces a file.** A file that is already there is refused.
+//! - **A restore reads an archive only.** A plain SQL file can hold any statement, and the confirm
+//!   would not show them. The agent runs such a file's statements with the SQL tools, which show
+//!   each one.
+//! - **The archive the user confirms is the one that runs.** The confirm keeps the file's SHA-256
+//!   ([`fingerprint`]). The run reads it again and refuses a file that changed.
+//! - **With `create`, the confirm names the archive's database.** The archive's database name
+//!   must be the call's `database`.
 
+use std::io::Read;
 use std::path::{Component, Path};
 use std::time::Duration;
 
@@ -74,6 +84,11 @@ pub(super) fn backup_database(who: &Who, args: &Args, reach: &SqlReach) -> Resul
     let database = database_of(args, conn.database.clone())?;
     let options: DumpOptions = options_of(args)?;
     let rel = rel_file(args)?;
+    let path = crate::files::path::resolve_for_create(&who.path, &rel)
+        .map_err(|e| format!("'file' must name a file inside the project: {e}"))?;
+    if path.exists() {
+        return Err(format!("'{rel}' is already there; a backup goes to a new file"));
+    }
     let endpoint = reach
         .db
         .endpoint(who.project, &who.path, conn.id, &database)
@@ -91,6 +106,7 @@ pub(super) fn backup_database(who: &Who, args: &Args, reach: &SqlReach) -> Resul
             write: Write::Utility {
                 task: Task::Backup(options),
                 file: rel,
+                digest: None,
                 timeout,
             },
             decision: None,
@@ -109,22 +125,27 @@ pub(super) fn restore_database(who: &Who, args: &Args, reach: &SqlReach) -> Resu
     let rel = rel_file(args)?;
     let path = crate::files::path::resolve(&who.path, &rel)
         .map_err(|e| format!("'file' must name a file inside the project: {e}"))?;
-    let kind = crate::db::utility::what_file(&path).map_err(|f| failure_text(&f))?;
+    if crate::db::utility::what_file(&path).map_err(|f| failure_text(&f))? == Archive::PlainSql {
+        return Err("the file is a plain SQL script: it can hold any statement, and the confirm \
+                    would not show them; read it, and run its statements with execute, which \
+                    shows each one"
+            .to_string());
+    }
     let endpoint = reach
         .db
         .endpoint(who.project, &who.path, conn.id, &database)
         .map_err(|f| failure_text(&f))?;
-    let (program, args) = match kind {
-        Archive::Archive => (
-            "pg_restore",
-            dump::restore_args(&options, &endpoint, &rel, PREVIEW, PREVIEW),
-        ),
-        Archive::PlainSql => (
-            "psql",
-            dump::psql_args(&options, &endpoint, &rel, "KEY", PREVIEW),
-        ),
-    };
-    let args = args.map_err(|e| format!("invalid restore: {e}"))?;
+    let args = dump::restore_args(&options, &endpoint, &rel, PREVIEW, PREVIEW)
+        .map_err(|e| format!("invalid restore: {e}"))?;
+    if options.create {
+        let name = crate::db::utility::archive_database(&path).map_err(|f| failure_text(&f))?;
+        if name != database {
+            return Err(format!(
+                "with create, the archive makes database '{name}': set 'database' to '{name}'"
+            ));
+        }
+    }
+    let digest = fingerprint(&path)?;
     file(
         reach,
         PendingWrite {
@@ -132,10 +153,11 @@ pub(super) fn restore_database(who: &Who, args: &Args, reach: &SqlReach) -> Resu
             tool: "restore_database",
             conn,
             database: Some(database),
-            preview: vec![dump::command_line(program, &args, false)],
+            preview: vec![dump::command_line("pg_restore", &args, false)],
             write: Write::Utility {
                 task: Task::Restore(options),
                 file: rel,
+                digest: Some(digest),
                 timeout,
             },
             decision: None,
@@ -143,7 +165,38 @@ pub(super) fn restore_database(who: &Who, args: &Args, reach: &SqlReach) -> Resu
     )
 }
 
+/// SHA-256 of a file's bytes, or of every file of a directory archive in name order, each name
+/// with its bytes.
+fn fingerprint(path: &Path) -> Result<Vec<u8>, String> {
+    use sha2::{Digest, Sha256};
+    let unreadable = |e: std::io::Error| format!("'{}' cannot be read: {e}", path.display());
+    let mut hasher = Sha256::new();
+    let mut files = Vec::new();
+    if path.is_dir() {
+        for entry in std::fs::read_dir(path).map_err(unreadable)? {
+            files.push(entry.map_err(unreadable)?.path());
+        }
+        files.sort();
+    } else {
+        files.push(path.to_path_buf());
+    }
+    let mut buf = vec![0u8; 64 * 1024];
+    for file in files {
+        hasher.update(file.file_name().unwrap_or_default().as_encoded_bytes());
+        let mut f = std::fs::File::open(&file).map_err(unreadable)?;
+        loop {
+            let n = f.read(&mut buf).map_err(unreadable)?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+    }
+    Ok(hasher.finalize().to_vec())
+}
+
 /// Run a confirmed backup or restore.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run(
     reach: &SqlReach,
     who: &Who,
@@ -151,11 +204,20 @@ pub(super) fn run(
     database: Option<String>,
     task: &Task,
     rel: &str,
+    digest: Option<&[u8]>,
     timeout: Duration,
 ) -> String {
     let Some(database) = database else {
         return "The job did not run: it names no database.".to_string();
     };
+    if let Some(digest) = digest {
+        let now = crate::files::path::resolve(&who.path, rel)
+            .map_err(|e| e.to_string())
+            .and_then(|path| fingerprint(&path));
+        if now.as_deref() != Ok(digest) {
+            return "The job did not run: the file changed after the confirm.".to_string();
+        }
+    }
     report(&reach.db.utility(
         who.project,
         &who.path,

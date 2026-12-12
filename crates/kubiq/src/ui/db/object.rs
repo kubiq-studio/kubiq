@@ -295,7 +295,7 @@ fn general(
 
     let owner = tab.owner_view();
     let roles = props.roles.clone();
-    rows.push(if can_edit && !roles.is_empty() {
+    rows.push(if can_edit && tab.owner_editable() && !roles.is_empty() {
         let entity = cx.entity();
         let (toggle, pick, dismiss) = (key.to_string(), key.to_string(), key.to_string());
         let picked = roles.clone();
@@ -854,7 +854,9 @@ fn confirm(
     Some(confirm_modal(
         "db-obj-confirm",
         "Apply changes",
-        &format!("The batch drops or revokes: {targets}. This cannot be undone from here. Apply?"),
+        &format!(
+            "The batch drops, revokes or overwrites: {targets}. This cannot be undone from here. Apply?"
+        ),
         "Apply",
         true,
         crate::ui::handler(&cx.entity(), move |this, _, cx| {

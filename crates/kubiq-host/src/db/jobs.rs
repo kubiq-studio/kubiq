@@ -16,6 +16,7 @@ use kubiq_db::driver::Connection;
 use kubiq_db::sql::{self, StatementClass};
 use kubiq_db::value::Value;
 use kubiq_db::pg::change::{self, Render};
+use kubiq_db::pg::objects;
 use kubiq_db::{DbError, ExecOptions, ResultSet, TableRef, edit};
 use kubiq_proto::db::{
     DbEditFailure, DbFailure, DbFailureKind, DbListing, DbNode, DbOutcome, DbPage, DbRun,
@@ -992,6 +993,25 @@ fn apply_changes(
     if steps.is_empty() {
         return Ok(0);
     }
+    // A database-level batch: the connection's own pooled sessions must not hold a database it
+    // renames, moves or drops. After it, the session on the maintenance database closes too: a
+    // session on `template1` blocks a later CREATE DATABASE.
+    let database_batch = changes.iter().any(|c| objects::database_of(c).is_some());
+    let before = conn.current_database();
+    if database_batch {
+        select_database(conn, database).map_err(|mut f| {
+            f.message = format!(
+                "{} A database change runs from the database {}. Kubiq cannot connect to it: \
+                 make it exist and allow your connection, or run the change in a SQL tab.",
+                f.message,
+                database.unwrap_or("of the connection")
+            );
+            at(0, "", f)
+        })?;
+        for name in changes.iter().filter_map(objects::database_left) {
+            conn.close_database(name);
+        }
+    }
     let ran = run_statements(
         o,
         conn,
@@ -1005,6 +1025,17 @@ fn apply_changes(
     // the statement that carried the password.
     if steps.iter().any(|s| s.secret) {
         let _ = conn.query("SELECT 1", Some(1));
+    }
+    if database_batch
+        && let Some(maintenance) = database
+        && let Some(before) = before.filter(|b| conn.current_database().as_deref() != Some(b))
+    {
+        // back to the database the connection was on, or its home if the batch took that away
+        let home = conn.home_database();
+        if conn.use_database(&before).is_ok() || home.is_some_and(|h| conn.use_database(&h).is_ok())
+        {
+            conn.close_database(maintenance);
+        }
     }
     ran.map_err(|mut e| {
         let hint = changes

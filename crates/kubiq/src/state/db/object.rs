@@ -18,7 +18,7 @@ use kubiq_db::pg::acl::rank_in;
 use kubiq_db::pg::change::{PgChange, TableTarget};
 use kubiq_db::pg::objects::{
     DatabaseOptions, GrantTarget, PgObject, PgObjectProps, PgObjectRef, SECURITY_INVOKER,
-    SequenceOptions, maintenance_database,
+    SequenceOptions, maintenance_database, pg_bool,
 };
 use kubiq_proto::db::{DbEditFailure, DbFailure};
 use kubiq_proto::ids::{DbConnId, DbQueryId};
@@ -83,6 +83,33 @@ pub fn object_ref(node: &super::tree::Node) -> Option<PgObjectRef> {
             }
         }
         _ => None,
+    }
+}
+
+/// Whether `inner` is inside the database or the schema `outer` names: its panel closes when
+/// `outer` is dropped.
+pub fn is_inside(inner: &PgObjectRef, outer: &PgObjectRef) -> bool {
+    match (outer, inner) {
+        (PgObjectRef::Database { name }, _) => inner.database() == Some(name.as_str()),
+        (
+            PgObjectRef::Schema { database, name },
+            PgObjectRef::View {
+                database: d,
+                schema,
+                ..
+            }
+            | PgObjectRef::Sequence {
+                database: d,
+                schema,
+                ..
+            }
+            | PgObjectRef::Function {
+                database: d,
+                schema,
+                ..
+            },
+        ) => d == database && schema == name,
+        _ => false,
     }
 }
 
@@ -436,6 +463,12 @@ impl DbObjectTab {
                 .map(|o| o.owner().to_string())
                 .unwrap_or_default(),
         }
+    }
+
+    /// Whether the Owner edits here. A sequence linked to a column (`serial`, identity) takes
+    /// its table's owner, and the server refuses to change it alone.
+    pub fn owner_editable(&self) -> bool {
+        !matches!(self.object(), Some(PgObject::Sequence(s)) if s.owned_by.is_some())
     }
 
     /// Whether the object is a materialized view.
@@ -812,9 +845,8 @@ impl DbObjectTab {
             return false;
         };
         v.general.options.iter().any(|o| {
-            o.split_once('=').is_some_and(|(k, value)| {
-                k == name && matches!(value.to_lowercase().as_str(), "true" | "on" | "1")
-            })
+            o.split_once('=')
+                .is_some_and(|(k, value)| k.trim() == name && pg_bool(value) == Some(true))
         })
     }
 }
@@ -1236,6 +1268,11 @@ mod tests {
                 name: f.name.clone(),
                 args: Some(f.identity_arguments.clone()),
             },
+            PgObject::View(v) => PgObjectRef::View {
+                database: None,
+                schema: v.general.schema.clone(),
+                name: v.general.name.clone(),
+            },
             _ => unreachable!(),
         };
         let mut tab = DbObjectTab::new(conn, reference);
@@ -1311,16 +1348,81 @@ mod tests {
     }
 
     #[test]
-    fn a_database_runs_in_the_maintenance_database_and_its_rename_runs_last() {
+    fn a_database_runs_in_the_maintenance_database_and_its_owner_runs_after_the_rename() {
         let mut tab = tab(PgObject::Database(database()));
         assert_eq!(tab.apply_database().as_deref(), Some("postgres"));
-        tab.edit_text(ObjectField::Name, "store");
         tab.set_owner("app".into());
+        tab.edit_text(ObjectField::Name, "store");
         tab.edit_text(ObjectField::Comment, "the shop");
         let order: Vec<_> = tab.batch.batch();
         assert!(matches!(order[0], PgChange::SetDatabaseComment { .. }));
-        assert!(matches!(order[1], PgChange::SetDatabaseOwner { .. }));
-        assert!(matches!(order[2], PgChange::RenameDatabase { .. }));
+        assert!(matches!(order[1], PgChange::RenameDatabase { .. }));
+        // the owner change names the new name
+        assert!(matches!(&order[2], PgChange::SetDatabaseOwner { name, .. } if name == "store"));
+    }
+
+    #[test]
+    fn a_function_owner_change_follows_the_rename() {
+        let mut tab = tab(PgObject::Function(PgFunction {
+            schema: "public".into(),
+            name: "add".into(),
+            identity_arguments: "a integer".into(),
+            owner: "postgres".into(),
+            ..PgFunction::default()
+        }));
+        tab.set_owner("app".into());
+        tab.edit_text(ObjectField::Name, "plus");
+        let preview: Vec<String> = tab
+            .batch
+            .preview()
+            .into_iter()
+            .flat_map(|(_, lines)| lines.expect("renders"))
+            .collect();
+        assert_eq!(
+            preview,
+            [
+                "ALTER FUNCTION public.add(a integer) RENAME TO plus;",
+                "ALTER FUNCTION public.plus(a integer) OWNER TO app;",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_view_replace_keeps_a_pending_option_change() {
+        let mut props = kubiq_db::pg::TableProps::default();
+        props.general.schema = "public".into();
+        props.general.name = "v".into();
+        props.general.relkind = 'v';
+        props.general.view_definition = Some("SELECT 1".into());
+        props.general.options = vec!["security_barrier=1".into()];
+        // the option toggles first, the definition changes after: both orders keep it
+        for option_first in [true, false] {
+            let mut tab = tab(PgObject::View(Box::new(props.clone())));
+            assert!(tab.flag(ObjectFlag::SecurityBarrier), "1 is on");
+            if option_first {
+                tab.toggle_flag(ObjectFlag::SecurityInvoker);
+            }
+            tab.edit_text(ObjectField::Definition, "SELECT 2");
+            if !option_first {
+                tab.toggle_flag(ObjectFlag::SecurityInvoker);
+            }
+            let replace = tab
+                .batch
+                .batch()
+                .into_iter()
+                .find_map(|c| match c {
+                    PgChange::ReplaceView { options, .. } => Some(options),
+                    _ => None,
+                })
+                .expect("a replace");
+            assert_eq!(
+                replace,
+                vec![
+                    "security_barrier=1".to_string(),
+                    "security_invoker=true".into()
+                ]
+            );
+        }
     }
 
     #[test]

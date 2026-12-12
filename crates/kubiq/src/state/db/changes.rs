@@ -178,7 +178,8 @@ fn object_key(change: &PgChange) -> &'static str {
 }
 
 /// Whether a change loses something that Apply cannot give back: a drop, a revoke, a column type
-/// change, or a role that loses SUPERUSER or LOGIN.
+/// change, a role that loses SUPERUSER or LOGIN, a database that refuses connections, a sequence
+/// value or range change, a refresh WITH NO DATA, or a replaced view or function definition.
 pub fn is_destructive(change: &PgChange) -> bool {
     target(change).is_some()
 }
@@ -204,6 +205,28 @@ fn target(change: &PgChange) -> Option<String> {
         PgChange::DropTablespace { name } => format!("tablespace {name}"),
         PgChange::DropDatabase { name, .. } => format!("database {name}"),
         PgChange::DropSchema { name, .. } => format!("schema {name}"),
+        PgChange::SetDatabaseOptions { name, options }
+            if options.allow_connections == Some(false) =>
+        {
+            format!("the connections to database {name}")
+        }
+        PgChange::SetSequenceValue { sequence, .. } => {
+            format!("the current value of sequence {}", sequence.name)
+        }
+        PgChange::AlterSequence { sequence, options }
+            if options.restart.is_some() || options.min.is_some() || options.max.is_some() =>
+        {
+            format!("the value range of sequence {}", sequence.name)
+        }
+        PgChange::RefreshMaterializedView {
+            view,
+            with_data: false,
+            ..
+        } => format!("the rows of materialized view {}", view.name),
+        PgChange::ReplaceView { view, .. } => format!("the definition of view {}", view.name),
+        PgChange::ReplaceFunction { function, .. } => {
+            format!("the definition of function {}", function.name)
+        }
         PgChange::RevokeOn {
             grantee,
             privileges,
@@ -228,8 +251,9 @@ fn target(change: &PgChange) -> Option<String> {
 /// were made in.
 ///
 /// 0 drops, 1 column renames, 2 column adds and alters, 3 constraint and index adds, 4 privileges,
-/// comments and role changes, 5 the table and role renames, 6 the owner and the tablespace.
-/// The owner runs last: a role that gives the table away loses the right to alter it.
+/// comments and role changes, 5 the table, role and object renames, 6 the owner and the
+/// tablespace. The owner runs last: a role that gives the object away loses the right to alter
+/// it.
 pub fn phase(change: &PgChange) -> u8 {
     match change {
         PgChange::DropConstraint { .. }
@@ -245,10 +269,10 @@ pub fn phase(change: &PgChange) -> u8 {
         | PgChange::RenameRole { .. }
         | PgChange::RenameTablespace { .. } => 5,
         PgChange::SetOwner { .. } | PgChange::SetTablespace { .. } => 6,
-        // The object panel: every other change names the object by its original name, so the
-        // rename runs last.
+        // The object panel: every other change names the object by its original name and runs
+        // before the rename. The owner runs after it and names the new name.
+        change if slot(change) == Slot::Object("name".into()) => 5,
         change if slot(change) == Slot::Object("owner".into()) => 6,
-        change if slot(change) == Slot::Object("name".into()) => 7,
         _ => 4,
     }
 }
@@ -415,7 +439,8 @@ impl ChangeBatch {
 
     /// The change as it runs. A column change that runs after the column's rename names the new
     /// column name. The owner and tablespace changes run after the table rename and name the new
-    /// table name.
+    /// table name. An object panel's owner change names the object's new name too. A view's
+    /// `CREATE OR REPLACE` carries the pending view option changes.
     fn prepared(&self, change: &PgChange) -> PgChange {
         let mut change = change.clone();
         let renamed_column = |name: &str| {
@@ -438,9 +463,52 @@ impl ChangeBatch {
                     table.name = to.to_string();
                 }
             }
+            PgChange::SetDatabaseOwner { name, .. } | PgChange::SetSchemaOwner { name, .. } => {
+                if let Some(to) = self.object_renamed_to() {
+                    *name = to.to_string();
+                }
+            }
+            PgChange::SetViewOwner { view: t, .. }
+            | PgChange::SetSequenceOwner { sequence: t, .. } => {
+                if let Some(to) = self.object_renamed_to() {
+                    t.name = to.to_string();
+                }
+            }
+            PgChange::SetFunctionOwner { function, .. } => {
+                if let Some(to) = self.object_renamed_to() {
+                    function.name = to.to_string();
+                }
+            }
+            // CREATE OR REPLACE VIEW sets every option: it carries the pending option changes,
+            // or it would undo the ones that ran before it
+            PgChange::ReplaceView { options, .. } => {
+                for c in &self.changes {
+                    if let PgChange::SetViewOption { name, value, .. } = c {
+                        options.retain(|o| {
+                            o.split_once('=')
+                                .is_none_or(|(k, _)| !k.trim().eq_ignore_ascii_case(name))
+                        });
+                        if let Some(v) = value {
+                            options.push(format!("{name}={v}"));
+                        }
+                    }
+                }
+            }
             _ => {}
         }
         change
+    }
+
+    /// The new name of the object panel's pending rename.
+    fn object_renamed_to(&self) -> Option<&str> {
+        self.changes.iter().find_map(|c| match c {
+            PgChange::RenameDatabase { to, .. }
+            | PgChange::RenameSchema { to, .. }
+            | PgChange::RenameView { to, .. }
+            | PgChange::RenameSequence { to, .. }
+            | PgChange::RenameFunction { to, .. } => Some(to.as_str()),
+            _ => None,
+        })
     }
 
     /// The batch as it is sent: [`Self::changes`] in [`Self::order`], each as it runs.

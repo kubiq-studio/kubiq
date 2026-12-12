@@ -8,7 +8,8 @@
 
 use super::*;
 use crate::state::db::object::{
-    DbObjectTab, ObjectField, ObjectFlag, ObjectReply, ObjectView, db_object_key,
+    DbObjectTab, ObjectField, ObjectFlag, ObjectReply, ObjectView, db_object_key, is_inside,
+    object_ref,
 };
 use crate::state::settings::Status;
 use crate::ui::db::object::ObjectWidgets;
@@ -155,6 +156,7 @@ impl AppState {
             return;
         };
         let key = tab.key.clone();
+        let (conn, before) = (tab.conn, tab.object.clone());
         match tab.accept_admin(request, result) {
             Some(ObjectReply::Applied(n)) => {
                 self.toast(
@@ -162,20 +164,65 @@ impl AppState {
                     &format!("Applied {n} change{}.", if n == 1 { "" } else { "s" }),
                     cx,
                 );
-                self.db_object_reload(&key, cx);
+                let after = self
+                    .projects
+                    .get(&project)
+                    .and_then(|open| open.db.object_tab(&key))
+                    .map(|tab| (tab.object.clone(), tab.view));
+                let on_screen = self.project(cx) == Some(project);
+                match after {
+                    // A rename opens the panel again under the new name, so its key names it.
+                    Some((object, view)) if object != before && on_screen => {
+                        self.refresh_db_tree_around(conn, &before, cx);
+                        self.discard_db_tab(project, &key, cx);
+                        let new_key = db_object_key(conn, &object);
+                        self.open_db_object(conn, object, cx);
+                        if let Some(tab) = self.db_object_mut(&new_key, cx) {
+                            tab.view = view;
+                        }
+                    }
+                    _ => self.db_object_reload(&key, cx),
+                }
             }
             Some(ObjectReply::Dropped) => {
                 self.toast(Status::Ok, "Dropped.", cx);
+                // the panel closes, and so do the panels of the objects inside what was dropped
                 if let Some(open) = self.projects.get_mut(&project) {
-                    open.db.objects.retain(|tab| tab.key != key);
+                    let gone: Vec<String> = open
+                        .db
+                        .objects
+                        .iter()
+                        .filter(|tab| {
+                            tab.key == key || (tab.conn == conn && is_inside(&tab.object, &before))
+                        })
+                        .map(|tab| tab.key.clone())
+                        .collect();
+                    open.db.objects.retain(|tab| !gone.contains(&tab.key));
+                    for key in gone {
+                        self.pending_panels
+                            .push(PanelEdit::Close(PanelKind::DbObject(key)));
+                    }
                 }
-                self.pending_panels
-                    .push(PanelEdit::Close(PanelKind::DbObject(key)));
+                if self.project(cx) == Some(project) {
+                    self.refresh_db_tree_around(conn, &before, cx);
+                }
                 cx.notify();
             }
             Some(ObjectReply::Failed) => cx.notify(),
             None => {}
         }
+    }
+
+    /// Fetch again the explorer node that lists `object`, so a rename or a drop shows there.
+    fn refresh_db_tree_around(
+        &mut self,
+        conn: DbConnId,
+        object: &PgObjectRef,
+        cx: &mut Context<Self>,
+    ) {
+        self.with_db_tree(conn, cx, |tree, kind| {
+            tree.refresh_parent(conn, kind, |node| object_ref(node).as_ref() == Some(object))
+        });
     }
 
     /// Close the object panels of one connection.

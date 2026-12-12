@@ -13,11 +13,22 @@
 //!   cannot add options ([`conninfo`]).
 //! - **A plain SQL restore runs through `psql` only if it supports `\restrict`** ([`psql_restricts`]).
 //!   The host sends `\restrict <random key>` before the file, so a `\!` line in the file cannot run
-//!   a shell command.
+//!   a shell command. The options of `pg_restore` do not apply to a script, so `psql_args`
+//!   refuses them.
+//! - **A plain SQL file stays in its database.** [`PlainScan`] reads the file before the run. A
+//!   file that makes, drops or alters a database, or that connects to another one, is refused.
+//!   [`script_error`] counts every `error:` line of `psql`, except those of the file's own
+//!   `\restrict` and `\unrestrict` lines.
+//! - **`pg_restore --create` connects through another database** ([`create_through`]). It makes
+//!   the database the archive names, which the host first reads ([`archive_dbname`]) and compares
+//!   with the job's database.
+
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use super::version::{PgVersion, too_old};
+use crate::conn::{ConnectionConfig, SslMode};
 
 /// `pg_dump --jobs`.
 pub const DUMP_JOBS: PgVersion = PgVersion(90300);
@@ -221,6 +232,126 @@ pub struct Endpoint {
     pub database: String,
     /// libpq's `sslmode`; `None` is libpq's default.
     pub sslmode: Option<&'static str>,
+    /// The connection's other libpq keys the tools take ([`TOOL_PARAMS`]), in the conninfo.
+    pub params: Vec<(&'static str, String)>,
+}
+
+/// The connection parameters a tool takes from the saved connection. `application_name` is not
+/// one: the host names the job's sessions itself (`PGAPPNAME`).
+pub const TOOL_PARAMS: [&str; 4] = ["sslrootcert", "sslcert", "sslkey", "connect_timeout"];
+
+impl Endpoint {
+    /// Where a tool connects for `config`: its host and port (an SSH tunnel's, if the config is
+    /// the dialled one), user, `sslmode` and [`TOOL_PARAMS`].
+    pub fn of(config: &ConnectionConfig, database: &str) -> Self {
+        Self {
+            host: config.effective_host().to_string(),
+            port: config.effective_port().unwrap_or(5432),
+            user: config.user.clone(),
+            database: database.to_string(),
+            sslmode: match config.ssl {
+                SslMode::Disable => Some("disable"),
+                SslMode::Prefer => None,
+                SslMode::Require => Some("require"),
+                SslMode::VerifyFull => Some("verify-full"),
+            },
+            params: tool_params(&config.params),
+        }
+    }
+}
+
+fn tool_params(params: &BTreeMap<String, String>) -> Vec<(&'static str, String)> {
+    TOOL_PARAMS
+        .iter()
+        .filter_map(|key| {
+            let value = params.get(*key).map(|v| v.trim()).filter(|v| !v.is_empty())?;
+            Some((*key, value.to_string()))
+        })
+        .collect()
+}
+
+/// The database `pg_restore --create` connects through. It drops and makes the target, so it
+/// cannot be connected to the target.
+pub fn create_through(database: &str) -> &'static str {
+    if database == "postgres" { "template1" } else { "postgres" }
+}
+
+/// The database name in the header of `pg_restore --list`: the line `;     dbname: shop`.
+pub fn archive_dbname(listing: &str) -> Option<String> {
+    listing.lines().find_map(|line| {
+        let rest = line.strip_prefix(';')?.trim_start().strip_prefix("dbname:")?;
+        Some(rest.trim().to_string()).filter(|name| !name.is_empty())
+    })
+}
+
+/// A plain SQL file, read line by line before a restore.
+#[derive(Clone, Debug, Default)]
+pub struct PlainScan {
+    /// The first line that leaves the target database: a `CREATE`, `DROP` or `ALTER DATABASE`, or
+    /// a `\connect`. The words may be on two lines.
+    pub leaves: Option<(u64, String)>,
+    /// The numbers of the file's own `\restrict` and `\unrestrict` lines. Under the host's key
+    /// they fail, and [`script_error`] excuses them.
+    pub restrict_lines: Vec<u64>,
+    /// The last word of the lines read, for a statement split over two lines.
+    last_word: String,
+}
+
+impl PlainScan {
+    /// Read line `n` (from 1).
+    pub fn line(&mut self, n: u64, line: &str) {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("\\restrict") || trimmed.starts_with("\\unrestrict") {
+            self.restrict_lines.push(n);
+            return;
+        }
+        if self.leaves.is_some() {
+            return;
+        }
+        let meta = trimmed.split_whitespace().next().unwrap_or("");
+        if meta == "\\c" || meta == "\\connect" {
+            self.leaves = Some((n, line.trim().to_string()));
+            return;
+        }
+        let words = trimmed
+            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .filter(|w| !w.is_empty());
+        for word in words {
+            let word = word.to_ascii_lowercase();
+            if word == "database" && matches!(self.last_word.as_str(), "create" | "drop" | "alter") {
+                self.leaves = Some((n, line.trim().to_string()));
+                return;
+            }
+            self.last_word = word;
+        }
+    }
+
+    /// Why the file is refused, if it is.
+    pub fn refusal(&self) -> Option<String> {
+        let (n, line) = self.leaves.as_ref()?;
+        let line: String = line.chars().take(80).collect();
+        Some(format!(
+            "line {n} of the file acts on a database other than the target ({line}); open the file \
+             in a SQL tab, read it, and run it there"
+        ))
+    }
+}
+
+/// Whether a `psql` output line reports a failure: any `error:`, in any case. A line of the file's
+/// own `\restrict` or `\unrestrict` (`psql:<file>:<n>: error: …`, `n` in `excused`) does not
+/// count.
+pub fn script_error(line: &str, excused: &[u64]) -> bool {
+    let lower = line.to_ascii_lowercase();
+    let Some(at) = lower.find("error:") else {
+        return false;
+    };
+    if lower.starts_with("psql:") {
+        let head = line[..at].trim_end().trim_end_matches(':');
+        if let Some(n) = head.rsplit(':').next().and_then(|n| n.trim().parse::<u64>().ok()) {
+            return !excused.contains(&n);
+        }
+    }
+    true
 }
 
 /// What a restore file holds, from its first bytes.
@@ -242,6 +373,17 @@ pub fn sniff(head: &[u8], is_dir: bool) -> Archive {
         Archive::Archive
     } else {
         Archive::PlainSql
+    }
+}
+
+/// What a restore file holds, as its name says: a name that ends in `.sql` is a SQL script. The
+/// dialog's preview takes this. The host refuses a file whose bytes ([`sniff`]) say otherwise, so
+/// the tool that runs is the one the preview showed.
+pub fn by_name(file: &str) -> Archive {
+    if file.trim().to_ascii_lowercase().ends_with(".sql") {
+        Archive::PlainSql
+    } else {
+        Archive::Archive
     }
 }
 
@@ -312,6 +454,9 @@ pub fn conninfo(endpoint: &Endpoint) -> String {
     let mut out = format!("dbname={}", conninfo_value(&endpoint.database));
     if let Some(mode) = endpoint.sslmode {
         out.push_str(&format!(" sslmode={}", conninfo_value(mode)));
+    }
+    for (key, value) in &endpoint.params {
+        out.push_str(&format!(" {key}={}", conninfo_value(value)));
     }
     out
 }
@@ -503,7 +648,15 @@ pub fn restore_args(
     names("--schema", &o.schemas, &mut args)?;
     names("--exclude-schema", &o.exclude_schemas, &mut args)?;
     names("--table", &o.tables, &mut args)?;
-    connection_args(endpoint, &mut args);
+    if o.create {
+        let through = Endpoint {
+            database: create_through(&endpoint.database).to_string(),
+            ..endpoint.clone()
+        };
+        connection_args(&through, &mut args);
+    } else {
+        connection_args(endpoint, &mut args);
+    }
     args.push(file.to_string());
     Ok(args)
 }
@@ -513,7 +666,7 @@ pub fn restore_args(
 ///
 /// `psql` goes on after an error: the file's own `\restrict` line fails against the host's key, so
 /// `ON_ERROR_STOP` would stop every restore at once. Only `single_transaction` applies. The other
-/// options are already written in the script.
+/// options are already written in the script, so each one set is refused by name.
 pub fn psql_args(
     o: &RestoreOptions,
     endpoint: &Endpoint,
@@ -534,8 +687,29 @@ pub fn psql_args(
     if !key.chars().all(|c| c.is_ascii_alphanumeric()) || key.is_empty() {
         return Err("the restrict key is letters and digits".to_string());
     }
-    if o.exit_on_error {
-        return Err("stop at the first error is not available for a plain SQL file".to_string());
+    let set: Vec<&str> = [
+        (o.content != DumpContent::All, "schema or data only"),
+        (!o.sections.is_empty(), "sections"),
+        (!o.schemas.is_empty() || !o.exclude_schemas.is_empty(), "schemas"),
+        (!o.tables.is_empty(), "tables"),
+        (o.no_owner, "no owner"),
+        (o.no_privileges, "no privileges"),
+        (o.clean, "clean"),
+        (o.if_exists, "if exists"),
+        (o.create, "create database"),
+        (o.exit_on_error, "stop at the first error"),
+        (o.no_data_for_failed_tables, "no data for failed tables"),
+        (o.no_comments, "no comments"),
+        (o.jobs.is_some(), "parallel jobs"),
+    ]
+    .into_iter()
+    .filter_map(|(on, name)| on.then_some(name))
+    .collect();
+    if !set.is_empty() {
+        return Err(format!(
+            "a plain SQL file runs as it is written, so these options do not apply to it: {}",
+            set.join(", ")
+        ));
     }
     let mut args = vec!["-X".to_string()];
     if o.single_transaction {
@@ -608,6 +782,7 @@ mod tests {
             user: Some("app".into()),
             database: "shop".into(),
             sslmode: Some("require"),
+            params: Vec::new(),
         }
     }
 
@@ -837,5 +1012,75 @@ mod tests {
         tar[257..262].copy_from_slice(b"ustar");
         assert_eq!(sniff(&tar, false), Archive::Archive);
         assert_eq!(sniff(b"--\n-- PostgreSQL database dump\n", false), Archive::PlainSql);
+        assert_eq!(by_name("b/shop.SQL "), Archive::PlainSql);
+        assert_eq!(by_name("b/shop.dump"), Archive::Archive);
+    }
+
+    #[test]
+    fn a_plain_restore_refuses_the_archive_options() {
+        let o = RestoreOptions {
+            clean: true,
+            schemas: vec!["sales".into()],
+            ..Default::default()
+        };
+        let err = psql_args(&o, &endpoint(), "f.sql", "k1", V16).unwrap_err();
+        assert!(err.ends_with("do not apply to it: schemas, clean"), "{err}");
+    }
+
+    #[test]
+    fn a_create_restore_connects_through_another_database() {
+        let o = RestoreOptions {
+            create: true,
+            ..Default::default()
+        };
+        let args = restore_args(&o, &endpoint(), "f", V16, V16).unwrap().join(" ");
+        assert!(args.contains("--create") && args.contains("dbname='postgres'"), "{args}");
+        assert_eq!(create_through("postgres"), "template1");
+        let listing = ";\n; Archive created at 2026-01-01\n;     dbname: my shop\n;     TOC Entries: 9\n";
+        assert_eq!(archive_dbname(listing).as_deref(), Some("my shop"));
+        assert_eq!(archive_dbname("; nothing"), None);
+    }
+
+    #[test]
+    fn the_connection_params_go_in_the_conninfo() {
+        let mut config = ConnectionConfig::new(crate::conn::DbKind::Postgres);
+        config.params.insert("sslrootcert".into(), "/ca.pem".into());
+        config.params.insert("application_name".into(), "x".into());
+        let e = Endpoint::of(&config, "shop");
+        assert_eq!(conninfo(&e), "dbname='shop' sslrootcert='/ca.pem'");
+    }
+
+    #[test]
+    fn a_script_that_leaves_its_database_is_refused() {
+        let scan = |text: &str| {
+            let mut scan = PlainScan::default();
+            for (i, line) in text.lines().enumerate() {
+                scan.line(i as u64 + 1, line);
+            }
+            scan
+        };
+        let ok = scan("\\restrict abc\nCREATE TABLE database (id int);\nCOPY t FROM stdin;\n\\unrestrict abc\n");
+        assert!(ok.refusal().is_none(), "{:?}", ok.leaves);
+        assert_eq!(ok.restrict_lines, vec![1, 4]);
+        for bad in [
+            "DROP DATABASE other;",
+            "SET x = 1;\ncreate\n  database other;",
+            "alter database other rename to x;",
+            "\\connect other",
+            "  \\c other",
+        ] {
+            assert!(scan(bad).refusal().is_some(), "{bad}");
+        }
+        assert!(scan("DROP DATABASE other;").refusal().unwrap().starts_with("line 1 of the file"));
+    }
+
+    #[test]
+    fn every_error_line_counts_but_the_files_own_restrict() {
+        let excused = [1, 40];
+        assert!(!script_error("psql:/b/f.sql:1: error: backslash commands are restricted", &excused));
+        assert!(script_error("psql:/b/f.sql:7: error: backslash commands are restricted", &excused));
+        assert!(script_error("psql:/b/f.sql:9: ERROR:  relation \"t\" already exists", &excused));
+        assert!(script_error("psql: error: connection to server failed", &excused));
+        assert!(!script_error("SET", &excused));
     }
 }

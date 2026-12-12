@@ -790,6 +790,38 @@ impl DbTreeState {
         Toggled::Ask(request)
     }
 
+    /// [`Self::refresh`] the nearest node above the first node `hit` accepts that fetches its
+    /// children: the node that lists it. `Done` when no node matches.
+    pub fn refresh_parent(
+        &mut self,
+        conn: DbConnId,
+        kind: DbKind,
+        hit: impl Fn(&Node) -> bool,
+    ) -> Toggled {
+        /// The ids above the first node `hit` accepts, nearest first.
+        fn above(node: &Node, hit: &dyn Fn(&Node) -> bool, out: &mut Vec<String>) -> bool {
+            if hit(node) {
+                return true;
+            }
+            if node.children.iter().any(|c| above(c, hit, out)) {
+                out.push(node.id.clone());
+                return true;
+            }
+            false
+        }
+        let mut ids = Vec::new();
+        if let Some(root) = self.root(conn) {
+            above(root, &hit, &mut ids);
+        }
+        let Some(id) = ids.into_iter().find(|id| {
+            self.node(conn, id)
+                .is_some_and(|node| node.request(kind).is_some())
+        }) else {
+            return Toggled::Done;
+        };
+        self.refresh(conn, &id, kind)
+    }
+
     /// The databases the tree has listed under a connection, in its order.
     pub fn databases(&self, conn: DbConnId) -> Vec<String> {
         self.root(conn)

@@ -475,6 +475,10 @@ impl Connection for Postgres {
                         pg_get_function_identity_arguments(p.oid) \
                  FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace \
                  WHERE {scope} \
+                   AND NOT EXISTS (SELECT 1 FROM pg_aggregate a WHERE a.aggfnoid = p.oid) \
+                   AND NOT EXISTS (SELECT 1 FROM pg_depend d \
+                                   WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid \
+                                     AND d.deptype = 'e') \
                  ORDER BY 3, 1, 6"
             ),
         )?;
@@ -568,6 +572,16 @@ impl Connection for Postgres {
 
     fn home_database(&self) -> Option<String> {
         Some(self.home.clone())
+    }
+
+    fn close_database(&mut self, db: &str) {
+        if db != self.current {
+            self.pids.remove(db);
+            if let Some(conn) = self.sessions.remove(db) {
+                // a Terminate message, so the backend ends before the next statement runs
+                let _ = self.rt.block_on(conn.close());
+            }
+        }
     }
 
     fn query_with(&mut self, sql: &str, opts: &ExecOptions) -> Result<ResultSet> {

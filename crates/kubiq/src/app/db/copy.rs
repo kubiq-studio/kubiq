@@ -86,6 +86,32 @@ impl AppState {
         cx.notify();
     }
 
+    /// A new format. A path still at its default follows the format's extension.
+    pub fn set_db_copy_format(
+        &mut self,
+        format: kubiq_db::pg::copy::CopyFormat,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dialog) = self.db_mut(cx).and_then(|db| db.copy.as_mut()) else {
+            return;
+        };
+        let before = dialog.default_path();
+        dialog.set_format(format);
+        let after = dialog.default_path();
+        let path = dialog
+            .fields
+            .iter()
+            .find(|(f, _)| *f == CopyField::Path)
+            .map(|(_, input)| input.clone());
+        if let Some(path) = path
+            && path.read(cx).value().trim() == before
+        {
+            path.update(cx, |s, cx| s.set_value(after, window, cx));
+        }
+        cx.notify();
+    }
+
     pub fn close_db_copy(&mut self, cx: &mut Context<Self>) {
         if let Some(db) = self.db_mut(cx) {
             db.copy = None;

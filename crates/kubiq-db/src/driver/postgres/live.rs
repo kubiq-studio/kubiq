@@ -1342,12 +1342,32 @@ fn copy_round_trips_and_a_failed_import_keeps_nothing() {
     assert!(matches!(stopped, DbError::Cancelled), "{stopped}");
     assert_eq!(int(&mut c, "SELECT count(*) FROM public.items"), 0);
 
+    // A stop after the server rejected a row: the session is closed, and the next statement
+    // runs on a new one and reads its own answer.
+    let header = file.iter().position(|b| *b == b'\n').unwrap() + 1;
+    let mut early = file[..header].to_vec();
+    early.extend_from_slice(b"oops,x,1,y\n");
+    early.extend_from_slice(&file[header..]);
+    let lost = c
+        .copy_in(&sql, &mut early.as_slice(), &mut |_| false)
+        .unwrap_err();
+    assert!(matches!(lost, DbError::Disconnected(_)), "{lost}");
+    assert!(lost.to_string().contains("integer"), "{lost}");
+    assert_eq!(int(&mut c, "SELECT 41 + 1"), 42);
+    assert_eq!(int(&mut c, "SELECT count(*) FROM public.items"), 0);
+
     // A stop part way through an export cancels the server's statement.
     c.copy_in(&sql, &mut file.as_slice(), &mut |_| true).unwrap();
+    c.execute(
+        "CREATE TABLE public.big AS SELECT n, repeat('x', 200) AS r FROM generate_series(1, 300000) n",
+    )
+    .unwrap();
     let mut sink = Vec::new();
     let big = CopySpec {
-        source: CopySource::Query {
-            sql: "SELECT n, repeat('x', 200) FROM generate_series(1, 2000000) n".into(),
+        source: CopySource::Table {
+            schema: "public".into(),
+            name: "big".into(),
+            columns: Vec::new(),
         },
         ..spec(CopyDirection::Export)
     };
@@ -1996,5 +2016,30 @@ mod objects {
             .execute(&format!("DROP DATABASE {db} WITH (FORCE)"))
             .unwrap();
         admin.execute("DROP ROLE kubiq_live_obj_owner").unwrap();
+    }
+
+    /// The connection's own pooled session on a database blocks its rename until
+    /// `close_database` closes it.
+    #[test]
+    fn a_pooled_session_closes_before_its_database_is_renamed() {
+        let Some(cfg) = server() else {
+            return;
+        };
+        let mut admin = connect(&cfg).unwrap();
+        let (db, to) = ("kubiq_live_pool", "kubiq_live_pool_renamed");
+        admin
+            .execute(&format!("DROP DATABASE IF EXISTS {to} WITH (FORCE)"))
+            .unwrap();
+        drop(fresh_db(&mut admin, &cfg, db));
+        // the pool keeps a session on the database after the connection moves back home
+        let home = admin.current_database().unwrap();
+        admin.use_database(db).unwrap();
+        admin.use_database(&home).unwrap();
+        let rename = format!("ALTER DATABASE {db} RENAME TO {to}");
+        let refused = admin.execute(&rename).unwrap_err().to_string();
+        assert!(refused.contains("being accessed by other users"), "{refused}");
+        admin.close_database(db);
+        admin.execute(&rename).unwrap();
+        admin.execute(&format!("DROP DATABASE {to}")).unwrap();
     }
 }

@@ -20,7 +20,7 @@ use super::change::{
     PgChange, Render, TableTarget, comment_text, fragment, grantee_name, ident, nonempty,
     plain_name, tbl,
 };
-use super::ddl::grant_lines;
+use super::ddl::{comment_safe, grant_lines};
 use super::version::{self, PgVersion};
 use super::{PgPrivilege, PgStat, TableProps, qualified, quote_ident, quote_literal};
 
@@ -228,6 +228,10 @@ pub struct PgSequence {
     pub cycle: bool,
     /// The column that owns it (`OWNED BY`): its table, in the sequence's schema, and column.
     pub owned_by: Option<OwnedBy>,
+    /// The sequence belongs to the identity of the [`Self::owned_by`] column (`GENERATED …
+    /// AS IDENTITY`), not to a plain `OWNED BY`.
+    #[serde(default)]
+    pub identity: bool,
     /// The last value handed out. `None` before the first `nextval`, or when the user may not
     /// read it.
     pub last_value: Option<i64>,
@@ -476,7 +480,7 @@ pub fn failure_hint(change: &PgChange, message: &str) -> Option<&'static str> {
             "Other sessions are connected to the database, Kubiq's own included. Open the \
              Activity panel, end those sessions, then apply again.",
         )
-    } else if message.contains("current database") {
+    } else if message.contains("current database") || message.contains("currently open database") {
         Some("The change ran in the database it changes. Run it from another database.")
     } else {
         None
@@ -490,6 +494,50 @@ pub fn maintenance_database(target: &str) -> &'static str {
         "template1"
     } else {
         "postgres"
+    }
+}
+
+/// The database a database-level change acts on: the one it creates, renames, drops, alters,
+/// comments or grants on. `None` for any other change.
+pub fn database_of(change: &PgChange) -> Option<&str> {
+    match change {
+        PgChange::CreateDatabase { name, .. }
+        | PgChange::DropDatabase { name, .. }
+        | PgChange::RenameDatabase { from: name, .. }
+        | PgChange::SetDatabaseOwner { name, .. }
+        | PgChange::SetDatabaseOptions { name, .. }
+        | PgChange::SetDatabaseTablespace { name, .. }
+        | PgChange::SetDatabaseComment { name, .. }
+        | PgChange::GrantOn {
+            object: GrantTarget::Database { name },
+            ..
+        }
+        | PgChange::RevokeOn {
+            object: GrantTarget::Database { name },
+            ..
+        } => Some(name),
+        _ => None,
+    }
+}
+
+/// The database a batch with no database named runs in: the [`maintenance_database`] of its
+/// first database-level change, as the object panel runs it. `None`: the batch holds no
+/// database-level change.
+pub fn batch_database(changes: &[PgChange]) -> Option<&'static str> {
+    changes
+        .iter()
+        .find_map(database_of)
+        .map(maintenance_database)
+}
+
+/// The database a change can run only outside: the one it renames, moves or drops. Its pooled
+/// session must close first, or the server refuses the change.
+pub fn database_left(change: &PgChange) -> Option<&str> {
+    match change {
+        PgChange::DropDatabase { name, .. }
+        | PgChange::RenameDatabase { from: name, .. }
+        | PgChange::SetDatabaseTablespace { name, .. } => Some(name),
+        _ => None,
     }
 }
 
@@ -694,21 +742,7 @@ pub(super) fn render(change: &PgChange, _mode: Render) -> Result<Vec<String>, St
             definition,
         } => {
             let text = one_statement("function definition", definition)?;
-            let words: Vec<String> = text
-                .split_whitespace()
-                .take(4)
-                .map(str::to_ascii_uppercase)
-                .collect();
-            let word = if function.procedure {
-                "PROCEDURE"
-            } else {
-                "FUNCTION"
-            };
-            if words != ["CREATE", "OR", "REPLACE", word] {
-                return Err(format!(
-                    "function definition: not a CREATE OR REPLACE {word} statement"
-                ));
-            }
+            same_routine(function, &text)?;
             one(text)
         }
         GrantOn {
@@ -815,15 +849,29 @@ fn view_option(name: &str, value: Option<&str>) -> Result<String, String> {
         return Ok(key);
     };
     let v = value.trim().to_ascii_lowercase();
-    let ok = if key == "check_option" {
-        matches!(v.as_str(), "local" | "cascaded")
+    let v = if key == "check_option" {
+        matches!(v.as_str(), "local" | "cascaded").then_some(v)
     } else {
-        matches!(v.as_str(), "true" | "false" | "on" | "off")
+        pg_bool(&v).map(|on| on.to_string())
     };
-    if !ok {
+    let Some(v) = v else {
         return Err(format!("view option {key}: bad value {value:?}"));
-    }
+    };
     Ok(format!("{key}={v}"))
+}
+
+/// A boolean as the server reads one: `true`, `false`, `on`, `off`, `1`, `0`, and any prefix of
+/// `true`, `false`, `yes` or `no` (`t`, `f`, `y`, `n`), in any case. `None` is not a boolean.
+pub fn pg_bool(text: &str) -> Option<bool> {
+    let v = text.trim().to_ascii_lowercase();
+    match v.as_str() {
+        "" => None,
+        "1" | "on" => Some(true),
+        "0" | "of" | "off" => Some(false),
+        _ if "true".starts_with(&v) || "yes".starts_with(&v) => Some(true),
+        _ if "false".starts_with(&v) || "no".starts_with(&v) => Some(false),
+        _ => None,
+    }
 }
 
 fn alter_sequence(sequence: &TableTarget, o: &SequenceOptions) -> Result<String, String> {
@@ -914,6 +962,168 @@ fn routine(f: &FunctionTarget) -> Result<String, String> {
     ))
 }
 
+/// Refuse a `CREATE OR REPLACE` text that does not replace `f`. A text with another schema, name
+/// or identity arguments creates another routine or another overload, and leaves `f` as it is.
+/// The schema must be written out. The comparison ignores the case of unquoted words, the white
+/// space, an `IN` mode, the argument defaults and, for a function, the `OUT` arguments. A type
+/// spelled another way (`int` for `integer`) is refused: the check cannot tell that it is the
+/// same type.
+fn same_routine(f: &FunctionTarget, text: &str) -> Result<(), String> {
+    let word = if f.procedure { "PROCEDURE" } else { "FUNCTION" };
+    let c: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    let head: Vec<String> = (0..4)
+        .map(|_| match token(&c, &mut i) {
+            Some(Token::Word(w)) => w.to_ascii_uppercase(),
+            _ => String::new(),
+        })
+        .collect();
+    if head != ["CREATE", "OR", "REPLACE", word] {
+        return Err(format!(
+            "function definition: not a CREATE OR REPLACE {word} statement"
+        ));
+    }
+    let other = || {
+        Err(format!(
+            "function definition: the statement must keep the schema, the name and the \
+             arguments of {}.{}({}). To create another {}, use a SQL tab.",
+            f.schema,
+            f.name,
+            f.args,
+            word.to_ascii_lowercase()
+        ))
+    };
+    let name = |t: Option<Token>| match t {
+        Some(Token::Word(w)) => Some(w),
+        Some(Token::Quoted(q)) => Some(q),
+        _ => None,
+    };
+    let schema = name(token(&c, &mut i));
+    let dot = token(&c, &mut i);
+    let routine = name(token(&c, &mut i));
+    let open = token(&c, &mut i);
+    if schema.as_deref() != Some(f.schema.as_str())
+        || dot != Some(Token::Punct('.'))
+        || routine.as_deref() != Some(f.name.as_str())
+        || open != Some(Token::Punct('('))
+    {
+        return other();
+    }
+    // the argument list, up to its `)`
+    let mut args = Vec::new();
+    let mut depth = 0;
+    loop {
+        match token(&c, &mut i) {
+            None => return other(),
+            Some(Token::Punct(')')) if depth == 0 => break,
+            Some(t) => {
+                match t {
+                    Token::Punct('(' | '[') => depth += 1,
+                    Token::Punct(')' | ']') => depth -= 1,
+                    _ => {}
+                }
+                args.push(t);
+            }
+        }
+    }
+    let mut j = 0;
+    let target: Vec<char> = f.args.chars().collect();
+    let target = std::iter::from_fn(|| token(&target, &mut j)).collect::<Vec<_>>();
+    if identity(&args, f.procedure) != identity(&target, f.procedure) {
+        return other();
+    }
+    Ok(())
+}
+
+/// One token of a routine's head, for [`same_routine`]. A word is in lower case, a quoted
+/// identifier as it is written inside its quotes, a literal with its quotes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Token {
+    Word(String),
+    Quoted(String),
+    Literal(String),
+    Punct(char),
+}
+
+/// The token at `i`, past white space. `None` at the end or at an unbalanced quote.
+fn token(c: &[char], i: &mut usize) -> Option<Token> {
+    while c.get(*i).is_some_and(|c| c.is_whitespace()) {
+        *i += 1;
+    }
+    let first = *c.get(*i)?;
+    let word_char = |c: char| c.is_alphanumeric() || c == '_' || c == '$' || !c.is_ascii();
+    if first == '"' || first == '\'' {
+        let mut out = String::new();
+        *i += 1;
+        loop {
+            match c.get(*i) {
+                None => return None,
+                Some(&q) if q == first && c.get(*i + 1) == Some(&first) => {
+                    out.push(q);
+                    *i += 2;
+                }
+                Some(&q) if q == first => {
+                    *i += 1;
+                    return Some(if first == '"' {
+                        Token::Quoted(out)
+                    } else {
+                        Token::Literal(out)
+                    });
+                }
+                Some(&ch) => {
+                    out.push(ch);
+                    *i += 1;
+                }
+            }
+        }
+    }
+    if word_char(first) {
+        let start = *i;
+        while c.get(*i).is_some_and(|c| word_char(*c)) {
+            *i += 1;
+        }
+        let w: String = c[start..*i].iter().collect();
+        return Some(Token::Word(w.to_ascii_lowercase()));
+    }
+    *i += 1;
+    Some(Token::Punct(first))
+}
+
+/// The identity arguments of an argument list's tokens: one token list for each argument,
+/// without its `IN` mode and its default. A function's `OUT` arguments are left out, as
+/// `pg_get_function_identity_arguments` leaves them out.
+fn identity(tokens: &[Token], procedure: bool) -> Vec<Vec<Token>> {
+    let mut out: Vec<Vec<Token>> = vec![Vec::new()];
+    let mut depth = 0;
+    for t in tokens {
+        match t {
+            Token::Punct('(' | '[') => depth += 1,
+            Token::Punct(')' | ']') => depth -= 1,
+            Token::Punct(',') if depth == 0 => {
+                out.push(Vec::new());
+                continue;
+            }
+            _ => {}
+        }
+        out.last_mut().expect("never empty").push(t.clone());
+    }
+    let is = |t: Option<&Token>, w: &str| matches!(t, Some(Token::Word(x)) if x == w);
+    out.into_iter()
+        .map(|mut arg| {
+            let cut = arg
+                .iter()
+                .position(|t| *t == Token::Punct('=') || is(Some(t), "default"))
+                .unwrap_or(arg.len());
+            arg.truncate(cut);
+            if is(arg.first(), "in") && arg.len() > 1 {
+                arg.remove(0);
+            }
+            arg
+        })
+        .filter(|arg| !arg.is_empty() && (procedure || !is(arg.first(), "out")))
+        .collect()
+}
+
 fn grant_object(object: &GrantTarget) -> Result<String, String> {
     Ok(match object {
         GrantTarget::Database { name } => format!("DATABASE {}", ident("database name", name)?),
@@ -967,6 +1177,8 @@ pub fn one_statement(field: &str, text: &str) -> Result<String, String> {
     let chars: Vec<char> = text.chars().collect();
     let ident_char = |c: char| c.is_alphanumeric() || c == '_' || c == '$' || !c.is_ascii();
     let mut i = 0;
+    // the index just past the last dollar quote
+    let mut quoted_until = 0;
     while i < chars.len() {
         let c = chars[i];
         let prev = i.checked_sub(1).map(|p| chars[p]);
@@ -1003,7 +1215,15 @@ pub fn one_statement(field: &str, text: &str) -> Result<String, String> {
                     }
                 }
             }
-            '$' if prev.is_some_and(ident_char) => {}
+            // inside an identifier; a `$` after a number or right after a dollar quote starts
+            // a dollar quote, as the server reads it
+            '$' if {
+                let mut start = i;
+                while start > quoted_until && ident_char(chars[start - 1]) {
+                    start -= 1;
+                }
+                start < i && !chars[start].is_ascii_digit()
+            } => {}
             '$' => {
                 // a dollar quote: `$` [tag] `$`, the tag an identifier that starts no digit
                 let mut j = i + 1;
@@ -1026,6 +1246,7 @@ pub fn one_statement(field: &str, text: &str) -> Result<String, String> {
                     return Err(format!("{field}: unbalanced dollar quote {tag}"));
                 };
                 i = j + 1 + rest[..end].chars().count() + tag.chars().count() - 1;
+                quoted_until = i + 1;
             }
             ';' => return Err(format!("{field}: a `;` outside quotes is not allowed")),
             '-' if chars.get(i + 1) == Some(&'-') => {
@@ -1081,12 +1302,15 @@ fn comment_line(on: &str, comment: &Option<String>) -> String {
     }
 }
 
-/// The `CREATE DATABASE` script, with its flags, comment and grants.
+/// The `CREATE DATABASE` script, with its flags, comment and grants. It names `template0`, as
+/// `pg_dump` does: the script states the encoding, the locale and the provider, and only
+/// `template0` accepts values that differ from `template1`'s.
 pub fn database_ddl(d: &PgDatabase) -> String {
     let name = quote_ident(&d.name);
     let mut out = format!(
-        "-- Database: {}\n\n-- DROP DATABASE IF EXISTS {name};\n\nCREATE DATABASE {name}\n    WITH\n    OWNER = {}\n    ENCODING = {}\n",
-        d.name,
+        "-- Database: {}\n\n-- DROP DATABASE IF EXISTS {};\n\nCREATE DATABASE {name}\n    WITH\n    OWNER = {}\n    TEMPLATE = template0\n    ENCODING = {}\n",
+        comment_safe(&d.name),
+        comment_safe(&name),
         quote_ident(&d.owner),
         quote_literal(&d.encoding)
     );
@@ -1133,8 +1357,9 @@ pub fn database_ddl(d: &PgDatabase) -> String {
 pub fn schema_ddl(s: &PgSchema) -> String {
     let name = quote_ident(&s.name);
     let mut out = format!(
-        "-- SCHEMA: {}\n\n-- DROP SCHEMA IF EXISTS {name};\n\nCREATE SCHEMA IF NOT EXISTS {name}\n    AUTHORIZATION {};\n",
-        s.name,
+        "-- SCHEMA: {}\n\n-- DROP SCHEMA IF EXISTS {};\n\nCREATE SCHEMA IF NOT EXISTS {name}\n    AUTHORIZATION {};\n",
+        comment_safe(&s.name),
+        comment_safe(&name),
         quote_ident(&s.owner)
     );
     out.push_str(&comment_line(&format!("SCHEMA {name}"), &s.comment));
@@ -1148,13 +1373,26 @@ pub fn schema_ddl(s: &PgSchema) -> String {
     out
 }
 
-/// The `CREATE SEQUENCE` script, with its owning column, owner, comment and grants.
+/// The `CREATE SEQUENCE` script, with its owning column, owner, comment and grants. An identity
+/// sequence gets no `OWNED BY`: a comment names the column whose identity it belongs to, since a
+/// separate sequence `OWNED BY` that column is not an identity.
 pub fn sequence_ddl(s: &PgSequence) -> String {
     let full = qualified(&s.schema, &s.name);
     let mut out = format!(
-        "-- SEQUENCE: {}.{}\n\n-- DROP SEQUENCE IF EXISTS {full};\n\nCREATE SEQUENCE IF NOT EXISTS {full}\n    AS {}\n    INCREMENT {}\n    START {}\n    MINVALUE {}\n    MAXVALUE {}\n    CACHE {}{};\n",
-        s.schema,
-        s.name,
+        "-- SEQUENCE: {}\n\n-- DROP SEQUENCE IF EXISTS {};\n\n",
+        comment_safe(&format!("{}.{}", s.schema, s.name)),
+        comment_safe(&full)
+    );
+    if let (true, Some(by)) = (s.identity, &s.owned_by) {
+        out.push_str(&format!(
+            "-- This sequence belongs to the identity of column {}.{}: the column's \
+             GENERATED … AS IDENTITY creates it.\n\n",
+            comment_safe(&qualified(&s.schema, &by.table)),
+            comment_safe(&quote_ident(&by.column))
+        ));
+    }
+    out.push_str(&format!(
+        "CREATE SEQUENCE IF NOT EXISTS {full}\n    AS {}\n    INCREMENT {}\n    START {}\n    MINVALUE {}\n    MAXVALUE {}\n    CACHE {}{};\n",
         s.data_type,
         s.increment,
         s.start,
@@ -1162,8 +1400,8 @@ pub fn sequence_ddl(s: &PgSequence) -> String {
         s.max,
         s.cache,
         if s.cycle { "\n    CYCLE" } else { "" }
-    );
-    if let Some(by) = &s.owned_by {
+    ));
+    if let (false, Some(by)) = (s.identity, &s.owned_by) {
         out.push_str(&format!(
             "\nALTER SEQUENCE {full}\n    OWNED BY {}.{};\n",
             qualified(&s.schema, &by.table),
@@ -1199,18 +1437,15 @@ pub fn function_ddl(f: &PgFunction) -> String {
         f.identity_arguments
     );
     let mut out = format!(
-        "-- {}: {}.{}({})\n\n-- DROP {target};\n\n",
-        if f.is_procedure() {
-            "PROCEDURE"
-        } else {
-            "FUNCTION"
-        },
-        f.schema,
-        f.name,
-        f.identity_arguments
+        "-- {word}: {}\n\n-- DROP {};\n\n",
+        comment_safe(&format!(
+            "{}.{}({})",
+            f.schema, f.name, f.identity_arguments
+        )),
+        comment_safe(&target)
     );
     if f.definition.trim().is_empty() {
-        out.push_str("-- An aggregate or a window function has no CREATE text here.\n");
+        out.push_str("-- An aggregate has no CREATE text here.\n");
     } else {
         out.push_str(f.definition.trim_end().trim_end_matches(';'));
         out.push_str(";\n");
@@ -1402,7 +1637,7 @@ mod tests {
                 name: "security_invoker".into(),
                 value: Some("on".into())
             }),
-            "ALTER VIEW public.v SET (security_invoker=on)"
+            "ALTER VIEW public.v SET (security_invoker=true)"
         );
         assert_eq!(
             sql(&SetViewOption {
@@ -1560,6 +1795,183 @@ mod tests {
     }
 
     #[test]
+    fn a_function_definition_must_replace_the_same_function() {
+        let ok = |target: FunctionTarget, head: &str| {
+            render(
+                &ReplaceFunction {
+                    function: target,
+                    definition: format!("{head}\n RETURNS integer LANGUAGE sql AS $$ SELECT 1 $$"),
+                },
+                Render::Run,
+            )
+            .is_ok()
+        };
+        // the same function: case, white space, an IN mode and a default do not matter
+        assert!(ok(
+            f(),
+            "CREATE OR REPLACE FUNCTION public.add(a integer, b integer)"
+        ));
+        assert!(ok(
+            f(),
+            "create or replace function PUBLIC . \"add\" ( IN a INTEGER, b integer DEFAULT 2 )"
+        ));
+        assert!(ok(
+            f(),
+            "CREATE OR REPLACE FUNCTION public.add(a integer, b integer = 2, OUT c integer)"
+        ));
+        // another overload, another name, another schema, or no schema
+        assert!(!ok(f(), "CREATE OR REPLACE FUNCTION public.add(a integer)"));
+        assert!(!ok(
+            f(),
+            "CREATE OR REPLACE FUNCTION public.add(a bigint, b integer)"
+        ));
+        assert!(!ok(
+            f(),
+            "CREATE OR REPLACE FUNCTION public.plus(a integer, b integer)"
+        ));
+        assert!(!ok(
+            f(),
+            "CREATE OR REPLACE FUNCTION other.add(a integer, b integer)"
+        ));
+        assert!(!ok(
+            f(),
+            "CREATE OR REPLACE FUNCTION add(a integer, b integer)"
+        ));
+        assert!(!ok(
+            f(),
+            "CREATE OR REPLACE FUNCTION \"Public\".add(a integer, b integer)"
+        ));
+        // a quoted name keeps its case
+        let quoted = FunctionTarget {
+            schema: "S".into(),
+            name: "My Fn".into(),
+            args: "x numeric(10,2)".into(),
+            procedure: false,
+        };
+        assert!(ok(
+            quoted.clone(),
+            "CREATE OR REPLACE FUNCTION \"S\".\"My Fn\"(x numeric(10, 2))"
+        ));
+        assert!(!ok(
+            quoted,
+            "CREATE OR REPLACE FUNCTION s.\"My Fn\"(x numeric(10, 2))"
+        ));
+        // a procedure keeps its OUT arguments
+        let p = FunctionTarget {
+            args: "a integer, OUT b integer".into(),
+            procedure: true,
+            ..f()
+        };
+        let proc_ok = |head: &str| {
+            render(
+                &ReplaceFunction {
+                    function: p.clone(),
+                    definition: format!("{head} LANGUAGE sql AS $$ SELECT 1 $$"),
+                },
+                Render::Run,
+            )
+            .is_ok()
+        };
+        assert!(proc_ok(
+            "CREATE OR REPLACE PROCEDURE public.add(a integer, OUT b integer)"
+        ));
+        assert!(!proc_ok(
+            "CREATE OR REPLACE PROCEDURE public.add(a integer)"
+        ));
+    }
+
+    #[test]
+    fn view_options_take_every_boolean_spelling() {
+        for (spelled, on) in [
+            ("1", true),
+            ("yes", true),
+            ("t", true),
+            ("ON", true),
+            ("0", false),
+            ("no", false),
+            ("f", false),
+            ("off", false),
+        ] {
+            assert_eq!(pg_bool(spelled), Some(on), "{spelled}");
+            assert_eq!(
+                view_option("security_barrier", Some(spelled)),
+                Ok(format!("security_barrier={on}"))
+            );
+        }
+        assert_eq!(pg_bool("o"), None);
+        assert_eq!(pg_bool("maybe"), None);
+        assert_eq!(
+            sql(&ReplaceView {
+                view: t("v"),
+                definition: "SELECT 1".into(),
+                options: vec!["security_barrier=1".into(), "check_option=local".into()],
+            }),
+            "CREATE OR REPLACE VIEW public.v WITH (security_barrier=true, check_option=local) AS\nSELECT 1"
+        );
+    }
+
+    #[test]
+    fn a_name_cannot_end_a_ddl_comment() {
+        let evil = "x\nDROP TABLE t; --";
+        let schema = schema_ddl(&PgSchema {
+            name: evil.into(),
+            owner: "o".into(),
+            ..PgSchema::default()
+        });
+        let database = database_ddl(&PgDatabase {
+            name: evil.into(),
+            owner: "o".into(),
+            ..PgDatabase::default()
+        });
+        let sequence = sequence_ddl(&PgSequence {
+            schema: evil.into(),
+            name: "s\r\u{1b}".into(),
+            ..PgSequence::default()
+        });
+        let function = function_ddl(&PgFunction {
+            schema: "public".into(),
+            name: evil.into(),
+            ..PgFunction::default()
+        });
+        for ddl in [schema, database, sequence, function] {
+            // the header is two comment lines, each one line long
+            let head: Vec<&str> = ddl.split('\n').take(4).collect();
+            assert!(
+                head[0].starts_with("-- ")
+                    && head[1].is_empty()
+                    && head[2].starts_with("-- DROP ")
+                    && head[3].is_empty(),
+                "a name broke out of a comment:\n{ddl}"
+            );
+            for line in ddl.split('\n').filter(|l| l.starts_with("--")) {
+                assert!(!line.contains('\r') && !line.contains('\u{1b}'), "{line:?}");
+            }
+        }
+        assert!(super::super::ddl::comment_safe("a\nb\r\u{1b}").contains("a\\nb\\r\\u{1b}"));
+    }
+
+    #[test]
+    fn an_identity_sequence_names_its_column_instead_of_owned_by() {
+        let mut s = PgSequence {
+            schema: "public".into(),
+            name: "t_id_seq".into(),
+            owner: "o".into(),
+            data_type: "integer".into(),
+            owned_by: Some(OwnedBy {
+                table: "t".into(),
+                column: "id".into(),
+            }),
+            identity: true,
+            ..PgSequence::default()
+        };
+        let ddl = sequence_ddl(&s);
+        assert!(ddl.contains("-- This sequence belongs to the identity of column public.t.id"));
+        assert!(!ddl.contains("OWNED BY"));
+        s.identity = false;
+        assert!(sequence_ddl(&s).contains("OWNED BY public.t.id"));
+    }
+
+    #[test]
     fn one_statement_refuses_what_it_cannot_end() {
         let ok = |t: &str| one_statement("x", t).is_ok();
         assert!(ok("SELECT 'a;b', \"c;d\", $$e;f$$, $t$ $$ ; $t$"));
@@ -1571,6 +1983,10 @@ mod tests {
         assert!(!ok("SELECT 1 /* c */"));
         assert!(!ok("BEGIN ATOMIC SELECT 1; END"));
         assert!(!ok(";"));
+        // a `$` right after a dollar quote or a number starts a dollar quote, as the server reads it
+        assert!(ok("SELECT $$a$$$$b$$"));
+        assert!(!ok("SELECT $$x$$$$'$$; DROP TABLE t; --'"));
+        assert!(!ok("SELECT 1$$'$$; DROP TABLE t; --'"));
     }
 
     #[test]

@@ -79,9 +79,14 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
 
     let mut rows: Vec<AnyElement> = vec![modal_note(&if import {
         format!(
-            "Read a file on the host into {target}, PostgreSQL {}. It is one statement: every \
-             row goes in, or none. The job shows in the Jobs panel.",
-            dialog.version.label()
+            "Read a file on the host into {target}, PostgreSQL {}. It is one statement: {}. \
+             The job shows in the Jobs panel.",
+            dialog.version.label(),
+            if o.on_error_ignore {
+                "a row that does not convert is skipped, and the others go in"
+            } else {
+                "every row goes in, or none"
+            }
         )
     } else {
         format!(
@@ -121,11 +126,11 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         .unwrap_or(0);
     let pick = {
         let view = view.clone();
-        move |ix: usize, _: &mut Window, cx: &mut gpui::App| {
+        move |ix: usize, window: &mut Window, cx: &mut gpui::App| {
             let Some(format) = CopyFormat::ALL.get(ix).copied() else {
                 return;
             };
-            view.update(cx, |this, cx| this.edit_db_copy(cx, |d| d.set_format(format)));
+            view.update(cx, |this, cx| this.set_db_copy_format(format, window, cx));
         }
     };
     rows.push(setting_row(

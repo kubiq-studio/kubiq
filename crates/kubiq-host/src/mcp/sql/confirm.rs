@@ -105,7 +105,7 @@ pub enum Write {
         timeout: Duration,
     },
     /// `import_table`: one `COPY … FROM STDIN` of a file inside the project, on the agents'
-    /// admin session. Every row goes in, or none.
+    /// admin session. Every row goes in, or none, unless `on_error_ignore` skips a row.
     Import {
         spec: kubiq_proto::db::CopySpec,
         /// The file, resolved inside the project.
@@ -114,12 +114,15 @@ pub enum Write {
         file: String,
         timeout: Duration,
     },
-    /// `backup_database` or `restore_database`: `pg_dump`, `pg_restore` or `psql` on a file
-    /// inside the project. The preview is the command line, password masked.
+    /// `backup_database` or `restore_database`: `pg_dump` or `pg_restore` on a file inside the
+    /// project. The preview is the command line, password masked.
     Utility {
         task: crate::db::utility::Task,
         /// The file as the agent named it, relative to the project.
         file: String,
+        /// A restore's archive as the confirm saw it: SHA-256 of its bytes. The run refuses a
+        /// file that changed since.
+        digest: Option<Vec<u8>>,
         timeout: Duration,
     },
 }
@@ -204,17 +207,31 @@ impl PendingWrite {
                 }
             ),
             Write::Import { spec, file, .. } => format!(
-                "import the file '{file}' into table {} (every row goes in, or none)",
-                spec.source.label()
+                "import the file '{file}' into table {} ({})",
+                spec.source.label(),
+                if spec.options.on_error_ignore {
+                    "a row that does not convert is skipped, the others go in"
+                } else {
+                    "every row goes in, or none"
+                }
             ),
             Write::Utility {
                 task: crate::db::utility::Task::Backup(_),
                 file,
                 ..
-            } => format!("back up the database to the file '{file}'"),
+            } => format!("back up the database to the new file '{file}'"),
+            Write::Utility {
+                task: crate::db::utility::Task::Restore(o),
+                file,
+                ..
+            } if o.create => format!(
+                "restore the archive '{file}' with Create database: the database is {}made again \
+                 from the archive",
+                if o.clean { "dropped and " } else { "" }
+            ),
             Write::Utility { file, .. } => format!(
-                "restore the file '{file}' into the database (what the file holds replaces or \
-                 adds to what is there)"
+                "restore the archive '{file}' into the database (what the archive holds replaces \
+                 or adds to what is there)"
             ),
         }
     }

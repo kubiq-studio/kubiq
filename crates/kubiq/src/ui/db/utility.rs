@@ -186,34 +186,36 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         let o = &dialog.restore;
         let plain = UtilityDialog::plain(&fields.file);
         rows.push(content_row(pick_content, "db-restore-content"));
-        let mut items = vec![
-            check(&view, "db-restore-clean", "Clean", o.clean, |d| {
+        // A plain SQL file takes Single transaction only: the script holds the rest.
+        let mut items = Vec::new();
+        if !plain {
+            items.push(check(&view, "db-restore-clean", "Clean", o.clean, |d| {
                 d.restore.clean ^= true;
                 d.restore.if_exists &= d.restore.clean;
-            }),
-        ];
-        if o.clean {
-            items.push(check(&view, "db-restore-if-exists", "If exists", o.if_exists, |d| {
-                d.restore.if_exists ^= true
             }));
+            if o.clean {
+                items.push(check(&view, "db-restore-if-exists", "If exists", o.if_exists, |d| {
+                    d.restore.if_exists ^= true
+                }));
+            }
+            items.extend([
+                check(&view, "db-restore-create", "Create database", o.create, |d| {
+                    d.restore.create ^= true
+                }),
+                check(&view, "db-restore-owner", "No owner", o.no_owner, |d| {
+                    d.restore.no_owner ^= true
+                }),
+                check(&view, "db-restore-privileges", "No privileges", o.no_privileges, |d| {
+                    d.restore.no_privileges ^= true
+                }),
+            ]);
         }
-        items.extend([
-            check(&view, "db-restore-create", "Create database", o.create, |d| {
-                d.restore.create ^= true
-            }),
-            check(&view, "db-restore-owner", "No owner", o.no_owner, |d| {
-                d.restore.no_owner ^= true
-            }),
-            check(&view, "db-restore-privileges", "No privileges", o.no_privileges, |d| {
-                d.restore.no_privileges ^= true
-            }),
-            check(&view, "db-restore-single", "Single transaction", o.single_transaction, |d| {
-                d.restore.single_transaction ^= true;
-                if d.restore.single_transaction {
-                    d.restore.jobs = None;
-                }
-            }),
-        ]);
+        items.push(check(&view, "db-restore-single", "Single transaction", o.single_transaction, |d| {
+            d.restore.single_transaction ^= true;
+            if d.restore.single_transaction {
+                d.restore.jobs = None;
+            }
+        }));
         if !plain {
             items.push(check(&view, "db-restore-stop", "Stop at the first error", o.exit_on_error, |d| {
                 d.restore.exit_on_error ^= true
@@ -305,11 +307,20 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
     if !dialog.confirming {
         return modal;
     }
+    let what = if dialog.restore.create && !UtilityDialog::plain(&fields.file) {
+        format!(
+            "Create database is on: database {} is {}made again from the archive. The archive must \
+             name {}.",
+            dialog.database,
+            if dialog.restore.clean { "dropped and " } else { "" },
+            dialog.database,
+        )
+    } else {
+        format!("What the file holds replaces or adds to what is in {}.", dialog.database)
+    };
     let message = format!(
-        "Restore {} into database {}?\n\nWhat the file holds replaces or adds to what is in {}. \
-         This cannot be undone.\n\n{line}",
+        "Restore {} into database {}?\n\n{what} This cannot be undone.\n\n{line}",
         fields.file.trim(),
-        dialog.database,
         dialog.database,
     );
     let confirm = confirm_modal(

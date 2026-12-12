@@ -6511,16 +6511,22 @@ shell. It is a job on the connection's admin session. The tool connects with the
 session dialled, so an SSH tunnel's local port carries it, and the password goes in `PGPASSWORD`
 on the child only. The file is a path on the host's machine. A window may name any path. An agent
 names a path relative to the project, and the host keeps it inside the project's folder. A plain
-SQL restore runs only through a `psql` that has `\restrict`, with a random key sent first.
+SQL restore runs only through a `psql` that has `\restrict`, with a random key sent first, and
+only from a window: an agent restores an archive, which the confirm fingerprints. A restore acts on
+its target database only. A script that names another database is refused, and `--create` needs an
+archive of the target. The tool leads its own process group, and a stop ends the group and the
+job's server sessions. A backup replaces its file only when it succeeds.
 
 **Why:** the tools are the only complete dump format, and a port of them would be wrong in a new
 way each release. The session's dial holds the password and the tunnel, so nothing asks
 for them twice. An agent with write access to a database still must not write files outside its
-project, and a SQL script must not run shell commands.
+project, and a SQL script must not run shell commands. The confirm names one database and one
+file, so the job must not act on another database, a changed file or a file it did not name.
 
 **Cost:** the host needs the PostgreSQL client tools, at least as new as the server for a backup.
 A drone answers `Unavailable`. A plain SQL restore cannot stop at the first error, because the
-file's own `\restrict` line fails against the host's key.
+file's own `\restrict` line fails against the host's key. A script whose text, or data, says
+`DROP DATABASE` is refused even when the words are harmless, and the user runs it in a SQL tab.
 
 ## Related docs
 

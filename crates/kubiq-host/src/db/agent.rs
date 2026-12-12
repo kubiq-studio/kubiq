@@ -310,8 +310,10 @@ impl AgentDb {
     /// change cannot run in one, see `kubiq_db::pg::change::batch_is_transactional`). The host
     /// renders the changes itself. Needs a PostgreSQL connection with the advanced mode on and
     /// agent access `rw`, and the connection must not be read-only. Each statement may take
-    /// `timeout`. Answers the statements run, or the failure with the failing change's index.
-    /// Blocks for at most `timeout` plus a grace. After that the failure is `Timeout` with an empty
+    /// `timeout`. With `database` `None`, a batch that holds a database-level change runs in its
+    /// maintenance database (`kubiq_db::pg::objects::batch_database`), any other batch in the
+    /// connection's own. Answers the statements run, or the failure with the failing change's
+    /// index. Blocks for at most `timeout` plus a grace. After that the failure is `Timeout` with an empty
     /// statement, and the batch's outcome is unknown.
     #[allow(clippy::too_many_arguments)]
     pub fn apply_changes(
@@ -341,9 +343,14 @@ impl AgentDb {
         let query = DbQueryId::generate();
         self.inner.runs.begin_agent(DbSessionId::generate(), query);
         let (reply, answer) = flume::bounded(1);
+        // with no database named, a batch of database changes runs in the maintenance database,
+        // as the object panel runs it: a rename or a drop cannot run in the database it acts on
+        let database = database
+            .or_else(|| kubiq_db::pg::objects::batch_database(&changes).map(str::to_string))
+            .or(stored.config.database);
         let job = Job::AgentApply {
             query,
-            database: database.or(stored.config.database),
+            database,
             changes,
             timeout,
             reply,
@@ -711,8 +718,9 @@ impl AgentDb {
 
     /// A backup or a restore of `database`, on the agents' admin session of an advanced
     /// PostgreSQL connection the agent may write. `file` is relative to the project's folder and
-    /// must land inside it ([`crate::files::path`]). Blocks until the tool ends. Past `timeout` the tool is
-    /// killed and the report says so.
+    /// must land inside it ([`crate::files::path`]). A backup's file must not exist yet. A restore's
+    /// file must be an archive, not a plain SQL script. Blocks
+    /// until the tool ends. Past `timeout` the tool is killed and the report says so.
     #[allow(clippy::too_many_arguments)]
     pub fn utility(
         &self,
@@ -749,6 +757,22 @@ impl AgentDb {
                 ));
             }
         };
+        // An agent's backup never replaces a file: the confirm did not say it would.
+        if matches!(task, super::utility::Task::Backup(_)) && file.exists() {
+            return refused(DbFailure::new(
+                DbFailureKind::Config,
+                format!("{} is already there; choose a new file", file.display()),
+            ));
+        }
+        // An agent restores an archive only: a script's statements go through the SQL tools.
+        if matches!(task, super::utility::Task::Restore(_))
+            && super::utility::what_file(&file).ok() == Some(kubiq_db::pg::dump::Archive::PlainSql)
+        {
+            return refused(DbFailure::new(
+                DbFailureKind::Unsupported,
+                "an agent restores an archive only; run a SQL file's statements with execute",
+            ));
+        }
         let job = kubiq_proto::ids::DbJobId::generate();
         let query = self.inner.runs.begin_job(None, job);
         let (reply, answer) = flume::bounded(1);

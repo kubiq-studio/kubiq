@@ -170,6 +170,12 @@ pub trait Connection: Send {
         None
     }
 
+    /// Close the pooled session to `db`, so that the server can rename, move or drop it, or use
+    /// it as a template. Postgres keeps one session per database it visited. The current
+    /// database's session stays open. A later use of `db` opens a new session. The other engines
+    /// do nothing.
+    fn close_database(&mut self, _db: &str) {}
+
     /// Run a row-returning statement. With `Some(limit)` the driver reads at most `limit` rows
     /// and sets `truncated` if there were more — it does not rewrite the SQL. A statement that
     /// returns no rows yields an empty `ResultSet` with no columns.

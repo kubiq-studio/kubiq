@@ -12,7 +12,7 @@ use gpui_component::input::InputState;
 use kubiq_db::pg::copy::{
     CopyDirection, CopyFormat, CopyOptions, CopySource, CopySpec, ForceColumns,
 };
-use kubiq_db::pg::version::PgVersion;
+use kubiq_db::pg::version::{COPY_TEXT_HEADER, PgVersion};
 use kubiq_proto::ids::DbConnId;
 
 /// The dialog's text fields.
@@ -114,20 +114,31 @@ impl CopyDialog {
         self.version.has(gate)
     }
 
-    /// The file the path field starts with: `<table>.csv`, in the project's folder.
+    /// The file the path field starts with: `<table>.csv`, in the project's folder. A path
+    /// separator in the table's name becomes `_`, so the file never lands in another folder.
     pub fn default_path(&self) -> String {
         let ext = match self.options.format {
             CopyFormat::Csv => "csv",
             CopyFormat::Text => "txt",
             CopyFormat::Binary => "bin",
         };
-        format!("{}.{ext}", self.table)
+        let stem: String = self
+            .table
+            .chars()
+            .map(|c| if matches!(c, '/' | '\\') { '_' } else { c })
+            .collect();
+        format!("{stem}.{ext}")
     }
 
-    /// A new format keeps only the options that go with it.
+    /// A new format keeps only the options that go with it and the server has: before
+    /// PostgreSQL 15, the text format has no header line.
     pub fn set_format(&mut self, format: CopyFormat) {
+        let text_header = self.has(COPY_TEXT_HEADER);
         let o = &mut self.options;
         o.format = format;
+        if format == CopyFormat::Text && !text_header {
+            o.header = false;
+        }
         if format != CopyFormat::Csv {
             o.quote = None;
             o.escape = None;
@@ -241,5 +252,29 @@ mod tests {
             _ => String::new(),
         };
         assert!(d.statement(text).unwrap_err().contains("REJECT_LIMIT"));
+    }
+
+    #[test]
+    fn text_before_15_drops_the_header() {
+        let text = |f: CopyField| match f {
+            CopyField::Path => "out.txt".to_string(),
+            _ => String::new(),
+        };
+        let mut d = dialog(CopyDirection::Export, "14.9");
+        d.set_format(CopyFormat::Text);
+        assert!(!d.options.header);
+        assert!(d.statement(text).is_ok());
+        let mut d = dialog(CopyDirection::Export, "15.0");
+        d.set_format(CopyFormat::Text);
+        assert!(d.options.header);
+    }
+
+    #[test]
+    fn the_default_path_follows_the_format_and_stays_in_the_folder() {
+        let mut d = dialog(CopyDirection::Export, "16.2");
+        d.table = "a/b\\c".into();
+        assert_eq!(d.default_path(), "a_b_c.csv");
+        d.set_format(CopyFormat::Binary);
+        assert_eq!(d.default_path(), "a_b_c.bin");
     }
 }
