@@ -135,9 +135,7 @@ pub(super) fn render(
     let edit = Edit {
         tab,
         key,
-        can_edit: can_edit
-            && !tab.batch_applying()
-            && (table || view == TableView::Privileges),
+        can_edit: can_edit && !tab.batch_applying() && (table || view == TableView::Privileges),
     };
     match view {
         TableView::Data | TableView::General => scroller(key, general(props, &edit, widgets, cx)),

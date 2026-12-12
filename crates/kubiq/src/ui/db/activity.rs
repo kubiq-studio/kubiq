@@ -90,8 +90,9 @@ pub fn render(
     tab.mark_drawn();
     let body = if tab.activity.is_none() {
         match &tab.error {
-            Some(error) => strip("db-activity-error", theme::danger(), error.clone())
-                .into_any_element(),
+            Some(error) => {
+                strip("db-activity-error", theme::danger(), error.clone()).into_any_element()
+            }
             None => div()
                 .flex()
                 .flex_1()
@@ -207,7 +208,9 @@ fn toolbar(
             "Hide idle",
             tab.hide_idle,
             true,
-            click(cx, key, |this, key, _, cx| this.db_activity_toggle_idle(key, cx)),
+            click(cx, key, |this, key, _, cx| {
+                this.db_activity_toggle_idle(key, cx)
+            }),
         ))
         .child(
             field(theme::border(), false)
@@ -225,14 +228,18 @@ fn toolbar(
             eid("db-activity-pause", key),
             None,
             if tab.paused { "Resume" } else { "Pause" },
-            click(cx, key, |this, key, _, cx| this.db_activity_toggle_pause(key, cx)),
+            click(cx, key, |this, key, _, cx| {
+                this.db_activity_toggle_pause(key, cx)
+            }),
         ))
         .child(icon_button_if(
             eid("db-activity-refresh", key),
             IconName::RotateCw,
             "Read the activity now",
             tab.request.is_none(),
-            click(cx, key, |this, key, _, cx| this.db_activity_refresh(key, cx)),
+            click(cx, key, |this, key, _, cx| {
+                this.db_activity_refresh(key, cx)
+            }),
         ))
         .into_any_element()
 }
@@ -272,7 +279,12 @@ fn tile(value: String, caption: String, series: usize, values: Vec<f64>) -> Div 
                 ),
         )
         .child(div().flex_1())
-        .child(spark(values, theme::db_chart(series), SPARK_WIDTH, SPARK_HEIGHT))
+        .child(spark(
+            values,
+            theme::db_chart(series),
+            SPARK_WIDTH,
+            SPARK_HEIGHT,
+        ))
 }
 
 fn tiles(tab: &DbActivityTab) -> AnyElement {
@@ -295,7 +307,9 @@ fn tiles(tab: &DbActivityTab) -> AnyElement {
             hist(&|s| Some(s.sessions as f64)),
         ))
         .child(tile(
-            tab.last_tps().map(act::rate).unwrap_or_else(|| "\u{2014}".into()),
+            tab.last_tps()
+                .map(act::rate)
+                .unwrap_or_else(|| "\u{2014}".into()),
             "Transactions / s".into(),
             2,
             hist(&|s| s.tps),
@@ -357,7 +371,12 @@ fn cell(width: Option<f32>, child: impl IntoElement) -> Div {
     .child(child)
 }
 
-fn text_cell(id: ElementId, width: Option<f32>, text: impl Into<SharedString>, colour: Rgba) -> Div {
+fn text_cell(
+    id: ElementId,
+    width: Option<f32>,
+    text: impl Into<SharedString>,
+    colour: Rgba,
+) -> Div {
     cell(
         width,
         elided(id, text, colour, theme::font(Family::Chrome, Role::Label)),
@@ -412,12 +431,9 @@ fn scroller(
             .flex_col()
             .children(rows)
             .when(more > 0, |this| {
-                this.child(
-                    div()
-                        .px_2()
-                        .py_1()
-                        .child(muted(format!("{more} more not shown. Narrow the list with the filter or the database."))),
-                )
+                this.child(div().px_2().py_1().child(muted(format!(
+                    "{more} more not shown. Narrow the list with the filter or the database."
+                ))))
             })
             .into_any_element()
     };
@@ -572,8 +588,18 @@ fn sessions(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyEl
                     this.db_activity_select(&select, pid, window, cx)
                 }))
                 .child(cell(Some(110.), pid_cell))
-                .child(text_cell(id("user"), Some(96.), s.user.clone().unwrap_or_default(), theme::text()))
-                .child(text_cell(id("app"), Some(120.), s.application.clone(), theme::text()))
+                .child(text_cell(
+                    id("user"),
+                    Some(96.),
+                    s.user.clone().unwrap_or_default(),
+                    theme::text(),
+                ))
+                .child(text_cell(
+                    id("app"),
+                    Some(120.),
+                    s.application.clone(),
+                    theme::text(),
+                ))
                 .child(text_cell(
                     id("db"),
                     Some(96.),
@@ -653,14 +679,24 @@ fn locks(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyEleme
                 text_cell(id("pid"), Some(80.), holder, theme::text())
                     .font_family(theme::MONO_FONT),
             )
-            .child(text_cell(id("type"), Some(120.), l.lock_type.clone(), theme::text_muted()))
+            .child(text_cell(
+                id("type"),
+                Some(120.),
+                l.lock_type.clone(),
+                theme::text_muted(),
+            ))
             .child(text_cell(
                 id("rel"),
                 None,
                 l.relation.clone().unwrap_or_else(|| "\u{2014}".into()),
                 theme::text(),
             ))
-            .child(text_cell(id("mode"), Some(170.), l.mode.clone(), theme::text()))
+            .child(text_cell(
+                id("mode"),
+                Some(170.),
+                l.mode.clone(),
+                theme::text(),
+            ))
             .child(cell(
                 Some(90.),
                 if l.granted {
@@ -704,11 +740,31 @@ fn prepared(tab: &DbActivityTab, key: &str) -> AnyElement {
         .map(|(i, p)| {
             let id = |tag: &str| ElementId::Name(format!("db-prep-{tag}:{key}:{i}").into());
             row_frame(id("row"), theme::warning(), false)
-                .child(text_cell(id("xact"), Some(110.), p.transaction.clone(), theme::text()))
+                .child(text_cell(
+                    id("xact"),
+                    Some(110.),
+                    p.transaction.clone(),
+                    theme::text(),
+                ))
                 .child(text_cell(id("gid"), None, p.gid.clone(), theme::text()))
-                .child(text_cell(id("owner"), Some(120.), p.owner.clone(), theme::text_muted()))
-                .child(text_cell(id("db"), Some(120.), p.database.clone(), theme::text_muted()))
-                .child(text_cell(id("at"), Some(200.), p.prepared.clone(), theme::text_muted()))
+                .child(text_cell(
+                    id("owner"),
+                    Some(120.),
+                    p.owner.clone(),
+                    theme::text_muted(),
+                ))
+                .child(text_cell(
+                    id("db"),
+                    Some(120.),
+                    p.database.clone(),
+                    theme::text_muted(),
+                ))
+                .child(text_cell(
+                    id("at"),
+                    Some(200.),
+                    p.prepared.clone(),
+                    theme::text_muted(),
+                ))
                 .into_any_element()
         })
         .collect();
@@ -739,7 +795,9 @@ fn detail(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> Option<
     let Some(s) = tab.selected_session() else {
         return Some(
             frame
-                .child(muted("Select a session to see its query and what blocks it."))
+                .child(muted(
+                    "Select a session to see its query and what blocks it.",
+                ))
                 .into_any_element(),
         );
     };
@@ -752,18 +810,16 @@ fn detail(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> Option<
                     .flex_row()
                     .items_center()
                     .gap_2()
-                    .child(
-                        div().flex_1().min_w(px(0.)).child(elided(
-                            eid("db-activity-summary", key),
-                            tab.summary(s),
-                            if blocked {
-                                theme::danger()
-                            } else {
-                                theme::text()
-                            },
-                            theme::font(Family::Chrome, Role::Label),
-                        )),
-                    )
+                    .child(div().flex_1().min_w(px(0.)).child(elided(
+                        eid("db-activity-summary", key),
+                        tab.summary(s),
+                        if blocked {
+                            theme::danger()
+                        } else {
+                            theme::text()
+                        },
+                        theme::font(Family::Chrome, Role::Label),
+                    )))
                     .child(ghost_button(
                         eid("db-activity-ask", key),
                         None,
@@ -810,10 +866,17 @@ fn confirm(
         } else {
             &ask.application
         },
-        if ask.database.is_empty() { "?" } else { &ask.database },
+        if ask.database.is_empty() {
+            "?"
+        } else {
+            &ask.database
+        },
     );
     let query = if ask.query.chars().count() > 300 {
-        format!("{}\u{2026}", ask.query.chars().take(300).collect::<String>())
+        format!(
+            "{}\u{2026}",
+            ask.query.chars().take(300).collect::<String>()
+        )
     } else {
         ask.query.clone()
     };

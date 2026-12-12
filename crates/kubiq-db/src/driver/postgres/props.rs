@@ -7,9 +7,7 @@ use super::lit;
 use crate::model::{DbError, Result};
 use crate::pg::acl::rank;
 use crate::pg::ddl::render_table;
-use crate::pg::{
-    PgColumn, PgConstraint, PgIndex, PgPrivilege, PgStat, TableGeneral, TableProps,
-};
+use crate::pg::{PgColumn, PgConstraint, PgIndex, PgPrivilege, PgStat, TableGeneral, TableProps};
 
 type Row = Vec<Option<String>>;
 
@@ -72,7 +70,9 @@ pub(super) fn read(
         .ok_or_else(|| DbError::NotFound(format!("table {schema}.{name}")))?;
     let oid = st(g, 13);
     if oid.is_empty() || !oid.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(DbError::Query("the catalog answered a bad table oid".into()));
+        return Err(DbError::Query(
+            "the catalog answered a bad table oid".into(),
+        ));
     }
     let mut props = TableProps {
         general: TableGeneral {
@@ -188,9 +188,8 @@ pub(super) fn read(
     ))?;
     props.privileges = group_privileges(&acl);
 
-    props.statistics = statistics(
-        &rows(&format!(
-            "SELECT s.seq_scan::text, s.idx_scan::text, s.n_live_tup::text, s.n_dead_tup::text, \
+    props.statistics = statistics(&rows(&format!(
+        "SELECT s.seq_scan::text, s.idx_scan::text, s.n_live_tup::text, s.n_dead_tup::text, \
                s.n_tup_ins::text, s.n_tup_upd::text, s.n_tup_del::text, \
                s.last_vacuum::text, s.last_autovacuum::text, \
                s.last_analyze::text, s.last_autoanalyze::text, \
@@ -201,8 +200,7 @@ pub(super) fn read(
                pg_size_pretty(pg_total_relation_size(c.oid)) \
              FROM pg_class c LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid \
              WHERE c.oid = {oid}"
-        ))?,
-    );
+    ))?);
 
     props.ddl = render_table(&props);
     Ok(props)
@@ -319,12 +317,31 @@ mod tests {
         let r = read("public", "t", |sql| {
             Ok(if sql.contains("FROM pg_class c JOIN pg_namespace") {
                 vec![row(&[
-                    Some("public"), Some("t"), Some("pg"), None, None, Some("r"), Some("p"),
-                    Some("f"), Some("f"), None, None, None, None, Some("42"),
+                    Some("public"),
+                    Some("t"),
+                    Some("pg"),
+                    None,
+                    None,
+                    Some("r"),
+                    Some("p"),
+                    Some("f"),
+                    Some("f"),
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some("42"),
                 ])]
             } else if sql.contains("FROM pg_attribute") {
                 vec![row(&[
-                    Some("id"), Some("integer"), Some("t"), None, None, Some("f"), None, None,
+                    Some("id"),
+                    Some("integer"),
+                    Some("t"),
+                    None,
+                    None,
+                    Some("f"),
+                    None,
+                    None,
                     Some("t"),
                 ])]
             } else {

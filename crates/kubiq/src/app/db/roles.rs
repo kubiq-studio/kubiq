@@ -547,7 +547,10 @@ impl AppState {
 
     /// The Add parameter dialog's database choice list: open or shut.
     pub(crate) fn db_roles_toggle_db_menu(&mut self, key: &str, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.db_roles_mut(key, cx).and_then(|tab| tab.dialog.as_mut()) {
+        if let Some(dialog) = self
+            .db_roles_mut(key, cx)
+            .and_then(|tab| tab.dialog.as_mut())
+        {
             dialog.db_menu = !dialog.db_menu;
             cx.notify();
         }
@@ -560,7 +563,10 @@ impl AppState {
         database: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(dialog) = self.db_roles_mut(key, cx).and_then(|tab| tab.dialog.as_mut()) {
+        if let Some(dialog) = self
+            .db_roles_mut(key, cx)
+            .and_then(|tab| tab.dialog.as_mut())
+        {
             dialog.database = database;
             dialog.db_menu = false;
             cx.notify();

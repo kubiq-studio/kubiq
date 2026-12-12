@@ -518,7 +518,12 @@ mod tests {
     fn round(transactions: i64, at: f64) -> Box<PgActivity> {
         let mut blocked = session(4121, "active", "app", "UPDATE orders SET x = 1");
         blocked.blocked_by = vec![4133];
-        let mut holder = session(4133, "idle in transaction", "app", "SELECT * FROM orders FOR UPDATE");
+        let mut holder = session(
+            4133,
+            "idle in transaction",
+            "app",
+            "SELECT * FROM orders FOR UPDATE",
+        );
         holder.xact_secs = Some(400.0);
         holder.in_transaction = true;
         holder.backend_start = Some("1700000000.25".into());
@@ -640,7 +645,10 @@ mod tests {
         t.accept(request, Ok(round(1, 1.0)));
         assert!(!t.due(now + Duration::from_secs(5)), "not drawn since");
         t.mark_drawn();
-        assert!(!t.due(now + Duration::from_secs(1)), "the interval has not passed");
+        assert!(
+            !t.due(now + Duration::from_secs(1)),
+            "the interval has not passed"
+        );
         assert!(t.due(now + Duration::from_secs(2)));
         t.paused = true;
         assert!(!t.due(now + Duration::from_secs(9)));

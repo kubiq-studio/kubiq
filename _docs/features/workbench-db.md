@@ -158,28 +158,39 @@ comment), Membership, Parameters (`ALTER ROLE … [IN DATABASE d] SET`, a per-da
 read-only. Every edit is a pending change, with the table tab's Pending strip and confirm. The
 attributes are one `AlterRole`, the password another. **Add role** makes a pending `CreateRole`,
 edited in place, whose name is read-only. **Drop role** takes the role's other changes with it.
-Unticking a held ADMIN is a `RevokeAdminOption`. The password lives only in the batch: every rendering shows
+Unticking a held ADMIN is a `RevokeAdminOption`, in its own slot: a membership revoke while it is
+pending does not run it, and the revoke's undo keeps it. On PostgreSQL 16 a revoke names each
+grantor (`GRANTED BY`). When the read after Apply still shows a revoked membership or admin
+option, a warning toast names the grant that remains. The password lives only in the batch: every rendering shows
 `'xxxxxx'`, and Apply, Discard and closing the panel drop it.
 
 The Admin rows **Tablespaces** and **Settings** open two more panels per connection. The
 **Tablespaces panel** (`dbtablespaces:<conn>`, `state/db/tablespaces.rs`) reads `DbTablespaces`:
 name, owner, location, size, options and comment. Name, owner and comment edit as pending changes,
-**New tablespace** (`+`) makes a pending `CreateTablespace`, and a drop asks first. `CREATE
+**New tablespace** (`+`) makes a pending `CreateTablespace` (not a `pg_` name, nor a name taken now
+or by a pending rename), and a drop asks first. `CREATE
 TABLESPACE` and `DROP TABLESPACE` must each be alone in a batch (`runs_alone`): the strip says so and
 Apply waits. `pg_default` and `pg_global` are read-only. The **Settings panel** (`dbsettings:<conn>`,
 `state/db/pg_settings.rs`) reads `DbSettings` and shows `pg_settings` read-only, grouped by category
-(folding), with a filter on name, description and category. A table row of an advanced connection
+(folding), with a filter on name, description and category. A value with a unit also shows the
+size or time it makes (`16384 × 8kB = 128 MB`, `value_text`). A table row of an advanced connection
 adds **Properties** (the table tab on its General view) and **Copy DDL** (a `DbTableProps` whose
-`ddl` goes to the clipboard, `DbState::ddl_copies`) to its menu.
+`ddl` goes to the clipboard, `DbState::ddl_copies`) to its menu. The DDL follows the relkind: a
+view is `CREATE OR REPLACE VIEW … AS`, a materialized view `… AS … WITH NO DATA`, a foreign table
+`CREATE FOREIGN TABLE … SERVER … OPTIONS`. On those three, only the Privileges view edits.
 
 **Activity** is the first Admin row. It opens the **Activity panel** (`Activity · <connection>`, keyed
 `dbactivity:<conn>`, `state/db/activity.rs`). The panel polls `DbActivity` every 1, 2, 5, 10 or 30 s,
 only while it is drawn, with one request in flight. Pause stops the poll. It has a database picker,
 **Hide idle**, a filter, four stat tiles with sparklines (sessions, TPS, blocks hit, temp, the
 `db_chart_1..4` tokens, `kit::spark`) and the views Sessions, Locks and Prepared. TPS comes from two
-samples of `pg_stat_database`. A blocked row names its blocker, and a row open for 60 s is marked.
-**Cancel** and **Terminate** send `DbSignalBackend` behind a confirm. **Ask agent** opens a new agent
-with the read SQL server and the session's facts.
+samples of the same database. A blocked row names its blocker (`prepared` for a prepared
+transaction), and a row open for 60 s is marked. A request with no reply is given up after three
+intervals (at least 30 s), or when the connection goes down. A list draws 500 rows and counts the
+rest (`G536`). **Cancel** and **Terminate** send `DbSignalBackend` behind a confirm, with the
+session's `backend_start`. Before it sends, the panel checks that the latest round still lists that
+pid with that start. Kubiq's own session has no actions. **Ask agent** opens a new agent with the
+read SQL server and the session's facts.
 
 **A SQL tab runs what the cursor is on.** Several tabs can be open at once in the centre, each
 with its own connection, database picker and text. **Run** takes the selection, else the statement
@@ -327,7 +338,7 @@ the engine's guard); the write server sees `rw` connections only and adds `execu
 | `list_objects`, `describe_table` | databases, schemas, tables and a table's columns |
 | `table_properties` (advanced) | one table's `TableProps` as TOON: general, columns, constraints, indexes, privileges, statistics, DDL |
 | `list_roles` (advanced) | every `PgRole` of the server |
-| `list_tablespaces`, `list_settings` (advanced) | every `PgTablespace` with the role names; every `PgSetting`, `filter?` on the name |
+| `list_tablespaces`, `list_settings` (advanced) | every `PgTablespace`; every `PgSetting`, `filter?` on the name |
 | `list_activity` (advanced) | the `PgActivity` of the server: sessions, locks, prepared transactions, counters; `database?` |
 | `cancel_backend`, `terminate_backend` (write only, advanced, confirmed) | `pg_cancel_backend` or `pg_terminate_backend` of one `pid` |
 | `preview_changes` | a JSON list of `PgChange`, rendered with `Render::Preview` (secrets masked); runs nothing, needs no connection |
@@ -476,23 +487,41 @@ text, and `ExecOptions::secret` makes the driver log a placeholder. sqlx's own s
 
 **Roles.** `DbRoles` runs `Connection::roles` (`driver/postgres/roles.rs`): `pg_roles`,
 `pg_auth_members` in both directions, one membership per role (PostgreSQL 16 keeps one row per
-grantor) with the admin option of any grant, the role's own `pg_db_role_setting` rows
+grantor) with the admin option of any grant and, on 16 and later, the grantor names
+(`grantors`, `admin_grantors`), the role's own `pg_db_role_setting` rows
 (`parameters`) and its per-database rows (`db_parameters`), the role comment and the open sessions
-from `pg_stat_activity`. A list GUC (`LIST_PARAMETERS`, e.g. `search_path`) renders item by item.
+from `pg_stat_activity`. A list GUC (`LIST_PARAMETERS`, e.g. `search_path`) renders item by item,
+each item a string literal: the case stays as typed, and the catalog's `"$user", public` and a
+typed `'$user', public` both render `'$user', 'public'`.
 A role is built-in when its name starts with `pg_`. `DbTablespaces` and `DbSettings` run
 `Connection::tablespaces` and `Connection::settings` (`driver/postgres/server.rs`) with the
-`DbRoles` gate. A size is read only where the role may read it. `DbRoles` and `DbAdminApply` run on the window's tree session and
+`DbRoles` gate. A size is read only where the role may read it, one query per tablespace: a
+size that fails (a missing directory) is empty, and the list still reads. `DbRoles` and `DbAdminApply` run on the window's tree session and
 have the same gate as `DbTableProps`. `DbAdminApply` also refuses a read-only connection. An agent
 reaches the same code through `AgentDb::apply_changes`, `AgentDb::roles` and `AgentDb::table_props`
 (`kubiq-host/src/db/agent.rs`). `apply_changes` needs agent access `rw`.
 
 **Activity.** `DbActivity` runs `Connection::activity` (`driver/postgres/activity.rs`) into a
-`pg::activity::PgActivity`: client backends of `pg_stat_activity` with `pg_blocking_pids`, the locks
-of `pg_locks` without the panel's own, `pg_prepared_xacts`, and the sums of `pg_stat_database` with
-`clock_timestamp()`. A database name filters all four. `DbSignalBackend` runs
-`pg_cancel_backend` or `pg_terminate_backend` (`signal_sql`) and answers `DbBackendSignaled` with the
-server's boolean. Both have the `DbRoles` gate, and the signal also refuses a read-only connection.
-Agents reach them through `AgentDb::activity` and `AgentDb::signal_backend` (access `rw`).
+`pg::activity::PgActivity`: client backends of `pg_stat_activity`, the locks of `pg_locks` without
+the panel's own, `pg_prepared_xacts`, and the sums of `pg_stat_database` with the server's
+`clock_timestamp`. A database name filters all four. `pg_blocking_pids` is read only for a
+session that waits for a lock. A query is cut at 2 000 characters on the server, and `redact_passwords` replaces the literal
+after each `PASSWORD` with `'xxxxxx'`. `in_transaction` is an idle-in-transaction state, or an
+active one with `xact_start < query_start`. At most 2 000 locks come, and `locks_more` counts the
+rest. A lock of a prepared transaction has pid 0 and its `gid`, matched on the virtual transaction
+`-1/<xid>`. After a batch that `carries_secret`, the session runs `SELECT 1`, so the password is not
+its last statement.
+
+`DbSignalBackend` runs `guarded_signal_sql`: one statement that signals the pid only if it is a
+client backend, not the session that runs it, and started at `backend_start` when given.
+`signal_outcome` turns any other target into a failure that names why. The answer is
+`DbBackendSignaled` with the server's boolean (`false`: no such pid). Both have the `DbRoles` gate,
+and the signal also refuses a read-only connection. Agents reach them through `AgentDb::activity`
+and `AgentDb::signal_backend` (access `rw`). `cancel_backend` and `terminate_backend` read the
+activity when the agent files the write: the dialog names the target's user, application, database,
+state and query, and the run carries its `backend_start`. A signal that has not started when the
+agent's wait ends never runs (`jobs::Claim`). A session closed while it dials answers each queued
+job with a failure.
 
 ## Failure
 

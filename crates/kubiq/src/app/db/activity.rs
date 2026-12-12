@@ -30,9 +30,9 @@ impl AppState {
 
     /// The panel `key` in whichever project holds it, with that project.
     fn db_activity_anywhere(&mut self, key: &str) -> Option<(ProjectId, &mut DbActivityTab)> {
-        self.projects.iter_mut().find_map(|(id, open)| {
-            open.db.activity_tab_mut(key).map(|tab| (*id, tab))
-        })
+        self.projects
+            .iter_mut()
+            .find_map(|(id, open)| open.db.activity_tab_mut(key).map(|tab| (*id, tab)))
     }
 
     /// Open a connection's Activity panel, or bring forward the one already open.
@@ -111,7 +111,9 @@ impl AppState {
             return;
         }
         if let Some(count) = count {
-            open.db.tree.set_admin_count(conn, AdminPanel::Activity, count);
+            open.db
+                .tree
+                .set_admin_count(conn, AdminPanel::Activity, count);
         }
         cx.notify();
     }
@@ -125,7 +127,9 @@ impl AppState {
         let why = match open.db.state_of(conn) {
             DbConnState::Idle => None,
             DbConnState::NeedsPassword => Some("The connection needs its password.".to_string()),
-            DbConnState::Failed(failure) => Some(crate::state::db::table::describe_failure(failure)),
+            DbConnState::Failed(failure) => {
+                Some(crate::state::db::table::describe_failure(failure))
+            }
             DbConnState::Connecting | DbConnState::Connected { .. } => return,
         };
         if let Some(tab) = open.db.activity_tab_mut(&db_activity_key(conn)) {
@@ -159,14 +163,16 @@ impl AppState {
         tab.signal_request = None;
         tab.asked_at = None;
         tab.mark_drawn();
-        let verb = if terminate {
-            "Terminate"
-        } else {
-            "Cancel"
-        };
+        let verb = if terminate { "Terminate" } else { "Cancel" };
         match result {
-            Ok(true) if terminate => self.toast(Status::Ok, &format!("Ended the session of pid {pid}."), cx),
-            Ok(true) => self.toast(Status::Ok, &format!("Cancelled the query of pid {pid}."), cx),
+            Ok(true) if terminate => {
+                self.toast(Status::Ok, &format!("Ended the session of pid {pid}."), cx)
+            }
+            Ok(true) => self.toast(
+                Status::Ok,
+                &format!("Cancelled the query of pid {pid}."),
+                cx,
+            ),
             Ok(false) => self.toast(
                 Status::Warning,
                 &format!("{verb} pid {pid}: no such session."),

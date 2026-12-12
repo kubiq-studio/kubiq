@@ -117,7 +117,9 @@ mod tests {
             }
             if sql == size_query("9") {
                 // the tablespace's directory is missing
-                return Err(crate::model::DbError::Query("could not open directory".into()));
+                return Err(crate::model::DbError::Query(
+                    "could not open directory".into(),
+                ));
             }
             Ok(if sql == ROLE_NAMES {
                 vec![row(&["app"]), row(&["postgres"])]

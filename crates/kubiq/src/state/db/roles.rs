@@ -1194,7 +1194,13 @@ mod tests {
         let mut batch = ChangeBatch::default();
         let entry = held("app");
         // the same name in every database and in one database are two settings
-        set_parameter(&mut batch, &entry, "statement_timeout", "9s".into(), Some("shop".into()));
+        set_parameter(
+            &mut batch,
+            &entry,
+            "statement_timeout",
+            "9s".into(),
+            Some("shop".into()),
+        );
         assert_eq!(batch.len(), 1);
         assert_eq!(
             batch.preview_sql(),
@@ -1248,14 +1254,20 @@ mod tests {
                 grantors: vec!["admin".into(), "boss".into()],
             }]
         );
-        assert_eq!(batch.destructive_targets(), vec!["app from readers".to_string()]);
+        assert_eq!(
+            batch.destructive_targets(),
+            vec!["app from readers".to_string()]
+        );
         assert!(membership_view(&batch, &entry)[0].revoked);
         // the box is left alone while the membership revoke is pending
         toggle_admin(&mut batch, &entry, "readers");
         assert_eq!(batch.len(), 2);
         // the undo of the membership revoke gives the admin revoke back
         toggle_membership(&mut batch, &entry, "readers");
-        assert!(matches!(batch.batch().as_slice(), [PgChange::RevokeAdminOption { .. }]));
+        assert!(matches!(
+            batch.batch().as_slice(),
+            [PgChange::RevokeAdminOption { .. }]
+        ));
         assert!(membership_view(&batch, &entry)[0].admin_revoked);
     }
 
@@ -1267,7 +1279,10 @@ mod tests {
         toggle_membership(&mut tab.batch, &entry, "readers");
         let request = DbQueryId::generate();
         tab.admin_request = Some(request);
-        assert_eq!(tab.accept_admin(request, Ok(1)), Some(RolesReply::Applied(1)));
+        assert_eq!(
+            tab.accept_admin(request, Ok(1)),
+            Some(RolesReply::Applied(1))
+        );
         // the read still shows the membership: another grantor's grant
         entry.role.member_of[0].grantors = vec!["boss".into()];
         let read = DbQueryId::generate();
@@ -1313,6 +1328,6 @@ mod tests {
         assert!(ddl.starts_with("CREATE ROLE app WITH LOGIN NOSUPERUSER"));
         assert!(ddl.contains("GRANT readers TO app;"));
         assert!(ddl.contains("ALTER ROLE app SET statement_timeout = '5s';"));
-        assert!(ddl.contains("ALTER ROLE app IN DATABASE shop SET search_path = \"$user\", app;"));
+        assert!(ddl.contains("ALTER ROLE app IN DATABASE shop SET search_path = '$user', 'app';"));
     }
 }

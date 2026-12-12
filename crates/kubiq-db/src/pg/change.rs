@@ -80,41 +80,123 @@ impl fmt::Debug for RolePassword {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PgChange {
     // ── Table ────────────────────────────────────────────────────────
-    RenameTable { table: TableTarget, to: String },
-    SetOwner { table: TableTarget, owner: String },
+    RenameTable {
+        table: TableTarget,
+        to: String,
+    },
+    SetOwner {
+        table: TableTarget,
+        owner: String,
+    },
     /// `None` is `pg_default`.
-    SetTablespace { table: TableTarget, tablespace: Option<String> },
-    SetTableComment { table: TableTarget, comment: Option<String> },
+    SetTablespace {
+        table: TableTarget,
+        tablespace: Option<String>,
+    },
+    SetTableComment {
+        table: TableTarget,
+        comment: Option<String>,
+    },
     // ── Columns ──────────────────────────────────────────────────────
-    AddColumn { table: TableTarget, column: ColumnDef },
-    DropColumn { table: TableTarget, name: String, cascade: bool },
-    RenameColumn { table: TableTarget, from: String, to: String },
+    AddColumn {
+        table: TableTarget,
+        column: ColumnDef,
+    },
+    DropColumn {
+        table: TableTarget,
+        name: String,
+        cascade: bool,
+    },
+    RenameColumn {
+        table: TableTarget,
+        from: String,
+        to: String,
+    },
     /// `using` is the `USING` expression of a conversion the server cannot do implicitly.
-    SetColumnType { table: TableTarget, name: String, data_type: String, using: Option<String> },
-    SetNotNull { table: TableTarget, name: String, not_null: bool },
+    SetColumnType {
+        table: TableTarget,
+        name: String,
+        data_type: String,
+        using: Option<String>,
+    },
+    SetNotNull {
+        table: TableTarget,
+        name: String,
+        not_null: bool,
+    },
     /// `None` drops the default.
-    SetColumnDefault { table: TableTarget, name: String, default: Option<String> },
-    SetColumnComment { table: TableTarget, name: String, comment: Option<String> },
+    SetColumnDefault {
+        table: TableTarget,
+        name: String,
+        default: Option<String>,
+    },
+    SetColumnComment {
+        table: TableTarget,
+        name: String,
+        comment: Option<String>,
+    },
     // ── Constraints and indexes ──────────────────────────────────────
     /// `definition` is the constraint body (`PRIMARY KEY (id)`, `CHECK (qty > 0)`,
     /// `FOREIGN KEY (c) REFERENCES t (id)`).
-    AddConstraint { table: TableTarget, name: Option<String>, definition: String },
-    DropConstraint { table: TableTarget, name: String, cascade: bool },
-    CreateIndex { table: TableTarget, index: IndexDef },
+    AddConstraint {
+        table: TableTarget,
+        name: Option<String>,
+        definition: String,
+    },
+    DropConstraint {
+        table: TableTarget,
+        name: String,
+        cascade: bool,
+    },
+    CreateIndex {
+        table: TableTarget,
+        index: IndexDef,
+    },
     /// `schema` is the index's schema (the table's).
-    DropIndex { schema: String, name: String, concurrently: bool },
+    DropIndex {
+        schema: String,
+        name: String,
+        concurrently: bool,
+    },
     // ── Privileges ───────────────────────────────────────────────────
     /// `grantee` is a role name or `PUBLIC`; `privileges` are keywords from
     /// [`super::acl::TABLE_PRIVILEGES`].
-    Grant { table: TableTarget, grantee: String, privileges: Vec<String>, with_grant: bool },
-    Revoke { table: TableTarget, grantee: String, privileges: Vec<String> },
+    Grant {
+        table: TableTarget,
+        grantee: String,
+        privileges: Vec<String>,
+        with_grant: bool,
+    },
+    Revoke {
+        table: TableTarget,
+        grantee: String,
+        privileges: Vec<String>,
+    },
     // ── Roles ────────────────────────────────────────────────────────
-    CreateRole { name: String, attrs: RoleAttrs },
-    AlterRole { name: String, attrs: RoleAttrs },
-    RenameRole { from: String, to: String },
-    DropRole { name: String },
-    SetRoleComment { name: String, comment: Option<String> },
-    GrantMembership { role: String, member: String, admin: bool },
+    CreateRole {
+        name: String,
+        attrs: RoleAttrs,
+    },
+    AlterRole {
+        name: String,
+        attrs: RoleAttrs,
+    },
+    RenameRole {
+        from: String,
+        to: String,
+    },
+    DropRole {
+        name: String,
+    },
+    SetRoleComment {
+        name: String,
+        comment: Option<String>,
+    },
+    GrantMembership {
+        role: String,
+        member: String,
+        admin: bool,
+    },
     /// `grantors` (PostgreSQL 16 and later): one `REVOKE … GRANTED BY` for each grantor, so every
     /// grant goes. Empty: one plain `REVOKE`, which removes only the current user's grant on 16.
     RevokeMembership {
@@ -143,12 +225,28 @@ pub enum PgChange {
     },
     // ── Tablespaces ──────────────────────────────────────────────────
     /// `options` are `key=value` (`seq_page_cost=1.1`). It cannot run inside a transaction.
-    CreateTablespace { name: String, owner: Option<String>, location: String, options: Vec<String> },
-    RenameTablespace { from: String, to: String },
-    SetTablespaceOwner { name: String, owner: String },
-    SetTablespaceComment { name: String, comment: Option<String> },
+    CreateTablespace {
+        name: String,
+        owner: Option<String>,
+        location: String,
+        options: Vec<String>,
+    },
+    RenameTablespace {
+        from: String,
+        to: String,
+    },
+    SetTablespaceOwner {
+        name: String,
+        owner: String,
+    },
+    SetTablespaceComment {
+        name: String,
+        comment: Option<String>,
+    },
     /// It cannot run inside a transaction.
-    DropTablespace { name: String },
+    DropTablespace {
+        name: String,
+    },
 }
 
 /// The parameters whose value is a list of names (`GUC_LIST_QUOTE`). `SET` takes each item as its
@@ -175,8 +273,19 @@ pub enum Render {
 pub fn carries_secret(change: &PgChange) -> bool {
     matches!(
         change,
-        PgChange::CreateRole { attrs: RoleAttrs { password: Some(_), .. }, .. }
-            | PgChange::AlterRole { attrs: RoleAttrs { password: Some(_), .. }, .. }
+        PgChange::CreateRole {
+            attrs: RoleAttrs {
+                password: Some(_),
+                ..
+            },
+            ..
+        } | PgChange::AlterRole {
+            attrs: RoleAttrs {
+                password: Some(_),
+                ..
+            },
+            ..
+        }
     )
 }
 
@@ -186,8 +295,16 @@ pub fn render(change: &PgChange, mode: Render) -> Result<Vec<String>, String> {
     use PgChange::*;
     let one = |s: String| Ok(vec![s]);
     match change {
-        RenameTable { table, to } => one(format!("ALTER TABLE {} RENAME TO {}", tbl(table)?, ident("new table name", to)?)),
-        SetOwner { table, owner } => one(format!("ALTER TABLE {} OWNER TO {}", tbl(table)?, ident("owner", owner)?)),
+        RenameTable { table, to } => one(format!(
+            "ALTER TABLE {} RENAME TO {}",
+            tbl(table)?,
+            ident("new table name", to)?
+        )),
+        SetOwner { table, owner } => one(format!(
+            "ALTER TABLE {} OWNER TO {}",
+            tbl(table)?,
+            ident("owner", owner)?
+        )),
         SetTablespace { table, tablespace } => {
             let ts = match tablespace {
                 Some(t) => ident("tablespace", t)?,
@@ -195,9 +312,11 @@ pub fn render(change: &PgChange, mode: Render) -> Result<Vec<String>, String> {
             };
             one(format!("ALTER TABLE {} SET TABLESPACE {ts}", tbl(table)?))
         }
-        SetTableComment { table, comment } => {
-            one(format!("COMMENT ON TABLE {} IS {}", tbl(table)?, comment_text(comment)))
-        }
+        SetTableComment { table, comment } => one(format!(
+            "COMMENT ON TABLE {} IS {}",
+            tbl(table)?,
+            comment_text(comment)
+        )),
         AddColumn { table, column } => {
             let t = tbl(table)?;
             let name = ident("column name", &column.name)?;
@@ -213,11 +332,18 @@ pub fn render(change: &PgChange, mode: Render) -> Result<Vec<String>, String> {
             }
             let mut out = vec![sql];
             if let Some(comment) = &column.comment {
-                out.push(format!("COMMENT ON COLUMN {t}.{name} IS {}", quote_literal(comment)));
+                out.push(format!(
+                    "COMMENT ON COLUMN {t}.{name} IS {}",
+                    quote_literal(comment)
+                ));
             }
             Ok(out)
         }
-        DropColumn { table, name, cascade } => one(format!(
+        DropColumn {
+            table,
+            name,
+            cascade,
+        } => one(format!(
             "ALTER TABLE {} DROP COLUMN {}{}",
             tbl(table)?,
             ident("column name", name)?,
@@ -229,7 +355,12 @@ pub fn render(change: &PgChange, mode: Render) -> Result<Vec<String>, String> {
             ident("column name", from)?,
             ident("new column name", to)?
         )),
-        SetColumnType { table, name, data_type, using } => {
+        SetColumnType {
+            table,
+            name,
+            data_type,
+            using,
+        } => {
             let mut sql = format!(
                 "ALTER TABLE {} ALTER COLUMN {} TYPE {}",
                 tbl(table)?,
@@ -241,13 +372,21 @@ pub fn render(change: &PgChange, mode: Render) -> Result<Vec<String>, String> {
             }
             one(sql)
         }
-        SetNotNull { table, name, not_null } => one(format!(
+        SetNotNull {
+            table,
+            name,
+            not_null,
+        } => one(format!(
             "ALTER TABLE {} ALTER COLUMN {} {} NOT NULL",
             tbl(table)?,
             ident("column name", name)?,
             if *not_null { "SET" } else { "DROP" }
         )),
-        SetColumnDefault { table, name, default } => {
+        SetColumnDefault {
+            table,
+            name,
+            default,
+        } => {
             let action = match default {
                 Some(d) => format!("SET DEFAULT {}", fragment("default", d)?),
                 None => "DROP DEFAULT".to_string(),
@@ -258,13 +397,21 @@ pub fn render(change: &PgChange, mode: Render) -> Result<Vec<String>, String> {
                 ident("column name", name)?
             ))
         }
-        SetColumnComment { table, name, comment } => one(format!(
+        SetColumnComment {
+            table,
+            name,
+            comment,
+        } => one(format!(
             "COMMENT ON COLUMN {}.{} IS {}",
             tbl(table)?,
             ident("column name", name)?,
             comment_text(comment)
         )),
-        AddConstraint { table, name, definition } => {
+        AddConstraint {
+            table,
+            name,
+            definition,
+        } => {
             let named = match name {
                 Some(n) => format!("CONSTRAINT {} ", ident("constraint name", n)?),
                 None => String::new(),
@@ -275,7 +422,11 @@ pub fn render(change: &PgChange, mode: Render) -> Result<Vec<String>, String> {
                 fragment("definition", definition)?
             ))
         }
-        DropConstraint { table, name, cascade } => one(format!(
+        DropConstraint {
+            table,
+            name,
+            cascade,
+        } => one(format!(
             "ALTER TABLE {} DROP CONSTRAINT {}{}",
             tbl(table)?,
             ident("constraint name", name)?,
@@ -301,26 +452,47 @@ pub fn render(change: &PgChange, mode: Render) -> Result<Vec<String>, String> {
             if index.columns.is_empty() {
                 return Err("index columns: empty".into());
             }
-            let columns = index.columns.iter().map(|c| index_column(c)).collect::<Result<Vec<_>, _>>()?;
+            let columns = index
+                .columns
+                .iter()
+                .map(|c| index_column(c))
+                .collect::<Result<Vec<_>, _>>()?;
             sql.push_str(&format!(" ({})", columns.join(", ")));
             if let Some(predicate) = &index.predicate {
                 sql.push_str(&format!(" WHERE {}", fragment("predicate", predicate)?));
             }
             one(sql)
         }
-        DropIndex { schema, name, concurrently } => one(format!(
+        DropIndex {
+            schema,
+            name,
+            concurrently,
+        } => one(format!(
             "DROP INDEX {}{}",
             if *concurrently { "CONCURRENTLY " } else { "" },
             qualified(&nonempty("schema", schema)?, &nonempty("index name", name)?)
         )),
-        Grant { table, grantee, privileges, with_grant } => one(format!(
+        Grant {
+            table,
+            grantee,
+            privileges,
+            with_grant,
+        } => one(format!(
             "GRANT {} ON TABLE {} TO {}{}",
             privilege_list(privileges)?,
             tbl(table)?,
             grantee_name(grantee)?,
-            if *with_grant { " WITH GRANT OPTION" } else { "" }
+            if *with_grant {
+                " WITH GRANT OPTION"
+            } else {
+                ""
+            }
         )),
-        Revoke { table, grantee, privileges } => one(format!(
+        Revoke {
+            table,
+            grantee,
+            privileges,
+        } => one(format!(
             "REVOKE {} ON TABLE {} FROM {}",
             privilege_list(privileges)?,
             tbl(table)?,
@@ -354,17 +526,33 @@ pub fn render(change: &PgChange, mode: Render) -> Result<Vec<String>, String> {
             ident("role name", name)?,
             comment_text(comment)
         )),
-        GrantMembership { role, member, admin } => one(format!(
+        GrantMembership {
+            role,
+            member,
+            admin,
+        } => one(format!(
             "GRANT {} TO {}{}",
             ident("role name", role)?,
             ident("member name", member)?,
             if *admin { " WITH ADMIN OPTION" } else { "" }
         )),
-        RevokeMembership { role, member, grantors } => revoke_role(
-            format!("REVOKE {} FROM {}", ident("role name", role)?, ident("member name", member)?),
+        RevokeMembership {
+            role,
+            member,
+            grantors,
+        } => revoke_role(
+            format!(
+                "REVOKE {} FROM {}",
+                ident("role name", role)?,
+                ident("member name", member)?
+            ),
             grantors,
         ),
-        RevokeAdminOption { role, member, grantors } => revoke_role(
+        RevokeAdminOption {
+            role,
+            member,
+            grantors,
+        } => revoke_role(
             format!(
                 "REVOKE ADMIN OPTION FOR {} FROM {}",
                 ident("role name", role)?,
@@ -372,7 +560,12 @@ pub fn render(change: &PgChange, mode: Render) -> Result<Vec<String>, String> {
             ),
             grantors,
         ),
-        SetRoleParameter { role, name, value, database } => {
+        SetRoleParameter {
+            role,
+            name,
+            value,
+            database,
+        } => {
             let role = ident("role name", role)?;
             let param = plain_name("parameter name", name)?;
             let scope = match database {
@@ -384,18 +577,32 @@ pub fn render(change: &PgChange, mode: Render) -> Result<Vec<String>, String> {
                 None => format!("{scope} RESET {param}"),
             })
         }
-        CreateTablespace { name, owner, location, options } => {
+        CreateTablespace {
+            name,
+            owner,
+            location,
+            options,
+        } => {
             let mut sql = format!("CREATE TABLESPACE {}", ident("tablespace name", name)?);
             if let Some(owner) = owner {
                 sql.push_str(&format!(" OWNER {}", ident("owner", owner)?));
             }
-            sql.push_str(&format!(" LOCATION {}", quote_literal(&nonempty("location", location)?)));
+            sql.push_str(&format!(
+                " LOCATION {}",
+                quote_literal(&nonempty("location", location)?)
+            ));
             if !options.is_empty() {
                 let pairs = options
                     .iter()
                     .map(|o| {
-                        let (k, v) = o.split_once('=').ok_or("tablespace option: not key=value")?;
-                        Ok(format!("{} = {}", plain_name("tablespace option", k)?, quote_literal(v.trim())))
+                        let (k, v) = o
+                            .split_once('=')
+                            .ok_or("tablespace option: not key=value")?;
+                        Ok(format!(
+                            "{} = {}",
+                            plain_name("tablespace option", k)?,
+                            quote_literal(v.trim())
+                        ))
                     })
                     .collect::<Result<Vec<_>, String>>()?;
                 sql.push_str(&format!(" WITH ({})", pairs.join(", ")));
@@ -417,14 +624,21 @@ pub fn render(change: &PgChange, mode: Render) -> Result<Vec<String>, String> {
             ident("tablespace name", name)?,
             comment_text(comment)
         )),
-        DropTablespace { name } => one(format!("DROP TABLESPACE {}", ident("tablespace name", name)?)),
+        DropTablespace { name } => one(format!(
+            "DROP TABLESPACE {}",
+            ident("tablespace name", name)?
+        )),
     }
 }
 
 /// A parameter or option name: letters, digits, `_` and `.` only.
 fn plain_name(field: &str, name: &str) -> Result<String, String> {
     let name = name.trim();
-    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') {
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+    {
         return Err(format!("{field}: not a plain name"));
     }
     Ok(name.to_string())
@@ -505,11 +719,16 @@ fn ident(field: &str, name: &str) -> Result<String, String> {
 }
 
 fn tbl(table: &TableTarget) -> Result<String, String> {
-    Ok(qualified(&nonempty("schema", &table.schema)?, &nonempty("table name", &table.name)?))
+    Ok(qualified(
+        &nonempty("schema", &table.schema)?,
+        &nonempty("table name", &table.name)?,
+    ))
 }
 
 fn comment_text(comment: &Option<String>) -> String {
-    comment.as_deref().map_or_else(|| "NULL".to_string(), quote_literal)
+    comment
+        .as_deref()
+        .map_or_else(|| "NULL".to_string(), quote_literal)
 }
 
 fn grantee_name(grantee: &str) -> Result<String, String> {
@@ -553,7 +772,8 @@ fn fragment(field: &str, text: &str) -> Result<String, String> {
     if text.is_empty() {
         return Err(format!("{field}: empty"));
     }
-    let ident_char = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric() || *c == '_' || *c == '$');
+    let ident_char =
+        |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric() || *c == '_' || *c == '$');
     let mut quote: Option<char> = None;
     let chars: Vec<char> = text.chars().collect();
     for (i, &c) in chars.iter().enumerate() {
@@ -562,7 +782,9 @@ fn fragment(field: &str, text: &str) -> Result<String, String> {
                 if c == q {
                     quote = None; // a doubled quote reopens on the next character
                 } else if q == '\'' && c == '\\' {
-                    return Err(format!("{field}: a backslash inside a string literal is not allowed"));
+                    return Err(format!(
+                        "{field}: a backslash inside a string literal is not allowed"
+                    ));
                 }
             }
             None => match c {
@@ -579,14 +801,14 @@ fn fragment(field: &str, text: &str) -> Result<String, String> {
                     return Err(format!(
                         "{field}: a `$` outside quotes is not allowed (dollar quoting, parameters). \
                          Quote an identifier that contains one"
-                    ))
+                    ));
                 }
                 ';' => return Err(format!("{field}: a `;` outside quotes is not allowed")),
                 '-' if chars.get(i + 1) == Some(&'-') => {
-                    return Err(format!("{field}: a comment is not allowed"))
+                    return Err(format!("{field}: a comment is not allowed"));
                 }
                 '/' if chars.get(i + 1) == Some(&'*') => {
-                    return Err(format!("{field}: a comment is not allowed"))
+                    return Err(format!("{field}: a comment is not allowed"));
                 }
                 _ => {}
             },
@@ -609,7 +831,11 @@ fn index_column(text: &str) -> Result<String, String> {
         && !head.starts_with(|c: char| c.is_ascii_digit());
     if plain {
         let rest = rest.trim();
-        Ok(if rest.is_empty() { quote_ident(head) } else { format!("{} {rest}", quote_ident(head)) })
+        Ok(if rest.is_empty() {
+            quote_ident(head)
+        } else {
+            format!("{} {rest}", quote_ident(head))
+        })
     } else {
         Ok(text)
     }
@@ -620,7 +846,11 @@ fn role_attrs(attrs: &RoleAttrs, mode: Render) -> Result<String, String> {
     let mut parts: Vec<String> = Vec::new();
     let mut flag = |value: Option<bool>, word: &str| {
         if let Some(on) = value {
-            parts.push(if on { word.to_string() } else { format!("NO{word}") });
+            parts.push(if on {
+                word.to_string()
+            } else {
+                format!("NO{word}")
+            });
         }
     };
     flag(attrs.login, "LOGIN");
@@ -642,7 +872,10 @@ fn role_attrs(attrs: &RoleAttrs, mode: Render) -> Result<String, String> {
         }
         parts.push(match mode {
             Render::Preview => "PASSWORD 'xxxxxx'".to_string(),
-            Render::Run => format!("PASSWORD {}", quote_literal(&super::scram::verifier(&password.0))),
+            Render::Run => format!(
+                "PASSWORD {}",
+                quote_literal(&super::scram::verifier(&password.0))
+            ),
         });
     }
     match &attrs.valid_until {
@@ -665,7 +898,9 @@ fn runs_alone(change: &PgChange) -> Option<&'static str> {
         PgChange::CreateIndex { index, .. } if index.concurrently => {
             Some("a CONCURRENTLY index change")
         }
-        PgChange::DropIndex { concurrently: true, .. } => Some("a CONCURRENTLY index change"),
+        PgChange::DropIndex {
+            concurrently: true, ..
+        } => Some("a CONCURRENTLY index change"),
         PgChange::CreateTablespace { .. } => Some("CREATE TABLESPACE"),
         PgChange::DropTablespace { .. } => Some("DROP TABLESPACE"),
         _ => None,
@@ -676,7 +911,11 @@ fn runs_alone(change: &PgChange) -> Option<&'static str> {
 /// change. Such a batch cannot be one transaction, so a failure half-way would leave the earlier
 /// changes in place. The error carries the index of the first such change.
 pub fn validate_batch(changes: &[PgChange]) -> Result<(), (usize, String)> {
-    match changes.iter().enumerate().find_map(|(at, c)| Some((at, runs_alone(c)?))) {
+    match changes
+        .iter()
+        .enumerate()
+        .find_map(|(at, c)| Some((at, runs_alone(c)?)))
+    {
         Some((at, what)) if changes.len() > 1 => Err((
             at,
             format!("{what} cannot run in a batch with other changes. Apply it on its own"),
@@ -708,7 +947,10 @@ mod tests {
     use PgChange::*;
 
     fn t() -> TableTarget {
-        TableTarget { schema: "public".into(), name: "orders".into() }
+        TableTarget {
+            schema: "public".into(),
+            name: "orders".into(),
+        }
     }
 
     fn run(c: &PgChange) -> Vec<String> {
@@ -727,12 +969,48 @@ mod tests {
 
     #[test]
     fn table_changes() {
-        assert_eq!(sql(&RenameTable { table: t(), to: "Sales".into() }), "ALTER TABLE public.orders RENAME TO \"Sales\"");
-        assert_eq!(sql(&SetOwner { table: t(), owner: "app".into() }), "ALTER TABLE public.orders OWNER TO app");
-        assert_eq!(sql(&SetTablespace { table: t(), tablespace: Some("fast".into()) }), "ALTER TABLE public.orders SET TABLESPACE fast");
-        assert_eq!(sql(&SetTablespace { table: t(), tablespace: None }), "ALTER TABLE public.orders SET TABLESPACE pg_default");
-        assert_eq!(sql(&SetTableComment { table: t(), comment: Some("it's".into()) }), "COMMENT ON TABLE public.orders IS 'it''s'");
-        assert_eq!(sql(&SetTableComment { table: t(), comment: None }), "COMMENT ON TABLE public.orders IS NULL");
+        assert_eq!(
+            sql(&RenameTable {
+                table: t(),
+                to: "Sales".into()
+            }),
+            "ALTER TABLE public.orders RENAME TO \"Sales\""
+        );
+        assert_eq!(
+            sql(&SetOwner {
+                table: t(),
+                owner: "app".into()
+            }),
+            "ALTER TABLE public.orders OWNER TO app"
+        );
+        assert_eq!(
+            sql(&SetTablespace {
+                table: t(),
+                tablespace: Some("fast".into())
+            }),
+            "ALTER TABLE public.orders SET TABLESPACE fast"
+        );
+        assert_eq!(
+            sql(&SetTablespace {
+                table: t(),
+                tablespace: None
+            }),
+            "ALTER TABLE public.orders SET TABLESPACE pg_default"
+        );
+        assert_eq!(
+            sql(&SetTableComment {
+                table: t(),
+                comment: Some("it's".into())
+            }),
+            "COMMENT ON TABLE public.orders IS 'it''s'"
+        );
+        assert_eq!(
+            sql(&SetTableComment {
+                table: t(),
+                comment: None
+            }),
+            "COMMENT ON TABLE public.orders IS NULL"
+        );
     }
 
     #[test]
@@ -745,40 +1023,137 @@ mod tests {
             comment: Some("how many".into()),
         };
         assert_eq!(
-            run(&AddColumn { table: t(), column: col.clone() }),
+            run(&AddColumn {
+                table: t(),
+                column: col.clone()
+            }),
             vec![
                 "ALTER TABLE public.orders ADD COLUMN qty numeric(10,2) DEFAULT 0 NOT NULL",
                 "COMMENT ON COLUMN public.orders.qty IS 'how many'",
             ]
         );
-        let plain = ColumnDef { name: "n".into(), data_type: "text".into(), ..Default::default() };
-        assert_eq!(sql(&AddColumn { table: t(), column: plain }), "ALTER TABLE public.orders ADD COLUMN n text");
-        assert_eq!(sql(&DropColumn { table: t(), name: "n".into(), cascade: true }), "ALTER TABLE public.orders DROP COLUMN n CASCADE");
-        assert_eq!(sql(&DropColumn { table: t(), name: "n".into(), cascade: false }), "ALTER TABLE public.orders DROP COLUMN n");
-        assert_eq!(sql(&RenameColumn { table: t(), from: "a".into(), to: "b".into() }), "ALTER TABLE public.orders RENAME COLUMN a TO b");
+        let plain = ColumnDef {
+            name: "n".into(),
+            data_type: "text".into(),
+            ..Default::default()
+        };
         assert_eq!(
-            sql(&SetColumnType { table: t(), name: "a".into(), data_type: "int".into(), using: Some("a::int".into()) }),
+            sql(&AddColumn {
+                table: t(),
+                column: plain
+            }),
+            "ALTER TABLE public.orders ADD COLUMN n text"
+        );
+        assert_eq!(
+            sql(&DropColumn {
+                table: t(),
+                name: "n".into(),
+                cascade: true
+            }),
+            "ALTER TABLE public.orders DROP COLUMN n CASCADE"
+        );
+        assert_eq!(
+            sql(&DropColumn {
+                table: t(),
+                name: "n".into(),
+                cascade: false
+            }),
+            "ALTER TABLE public.orders DROP COLUMN n"
+        );
+        assert_eq!(
+            sql(&RenameColumn {
+                table: t(),
+                from: "a".into(),
+                to: "b".into()
+            }),
+            "ALTER TABLE public.orders RENAME COLUMN a TO b"
+        );
+        assert_eq!(
+            sql(&SetColumnType {
+                table: t(),
+                name: "a".into(),
+                data_type: "int".into(),
+                using: Some("a::int".into())
+            }),
             "ALTER TABLE public.orders ALTER COLUMN a TYPE int USING a::int"
         );
-        assert_eq!(sql(&SetColumnType { table: t(), name: "a".into(), data_type: "int".into(), using: None }), "ALTER TABLE public.orders ALTER COLUMN a TYPE int");
-        assert_eq!(sql(&SetNotNull { table: t(), name: "a".into(), not_null: true }), "ALTER TABLE public.orders ALTER COLUMN a SET NOT NULL");
-        assert_eq!(sql(&SetNotNull { table: t(), name: "a".into(), not_null: false }), "ALTER TABLE public.orders ALTER COLUMN a DROP NOT NULL");
-        assert_eq!(sql(&SetColumnDefault { table: t(), name: "a".into(), default: Some("now()".into()) }), "ALTER TABLE public.orders ALTER COLUMN a SET DEFAULT now()");
-        assert_eq!(sql(&SetColumnDefault { table: t(), name: "a".into(), default: None }), "ALTER TABLE public.orders ALTER COLUMN a DROP DEFAULT");
-        assert_eq!(sql(&SetColumnComment { table: t(), name: "a".into(), comment: None }), "COMMENT ON COLUMN public.orders.a IS NULL");
+        assert_eq!(
+            sql(&SetColumnType {
+                table: t(),
+                name: "a".into(),
+                data_type: "int".into(),
+                using: None
+            }),
+            "ALTER TABLE public.orders ALTER COLUMN a TYPE int"
+        );
+        assert_eq!(
+            sql(&SetNotNull {
+                table: t(),
+                name: "a".into(),
+                not_null: true
+            }),
+            "ALTER TABLE public.orders ALTER COLUMN a SET NOT NULL"
+        );
+        assert_eq!(
+            sql(&SetNotNull {
+                table: t(),
+                name: "a".into(),
+                not_null: false
+            }),
+            "ALTER TABLE public.orders ALTER COLUMN a DROP NOT NULL"
+        );
+        assert_eq!(
+            sql(&SetColumnDefault {
+                table: t(),
+                name: "a".into(),
+                default: Some("now()".into())
+            }),
+            "ALTER TABLE public.orders ALTER COLUMN a SET DEFAULT now()"
+        );
+        assert_eq!(
+            sql(&SetColumnDefault {
+                table: t(),
+                name: "a".into(),
+                default: None
+            }),
+            "ALTER TABLE public.orders ALTER COLUMN a DROP DEFAULT"
+        );
+        assert_eq!(
+            sql(&SetColumnComment {
+                table: t(),
+                name: "a".into(),
+                comment: None
+            }),
+            "COMMENT ON COLUMN public.orders.a IS NULL"
+        );
     }
 
     #[test]
     fn constraint_and_index_changes() {
         assert_eq!(
-            sql(&AddConstraint { table: t(), name: Some("pk".into()), definition: "PRIMARY KEY (id)".into() }),
+            sql(&AddConstraint {
+                table: t(),
+                name: Some("pk".into()),
+                definition: "PRIMARY KEY (id)".into()
+            }),
             "ALTER TABLE public.orders ADD CONSTRAINT pk PRIMARY KEY (id)"
         );
         assert_eq!(
-            sql(&AddConstraint { table: t(), name: None, definition: "CHECK (note <> ';')".into() }),
+            sql(&AddConstraint {
+                table: t(),
+                name: None,
+                definition: "CHECK (note <> ';')".into()
+            }),
             "ALTER TABLE public.orders ADD CHECK (note <> ';')"
         );
-        assert_eq!(sql(&DropConstraint { table: t(), name: "pk".into(), cascade: true }), "ALTER TABLE public.orders DROP CONSTRAINT pk CASCADE");
+        assert_eq!(
+            sql(&DropConstraint {
+                table: t(),
+                name: "pk".into(),
+                cascade: true
+            }),
+            "ALTER TABLE public.orders DROP CONSTRAINT pk CASCADE"
+        );
         let index = IndexDef {
             name: Some("by_ts".into()),
             unique: true,
@@ -791,24 +1166,61 @@ mod tests {
             sql(&CreateIndex { table: t(), index }),
             "CREATE UNIQUE INDEX CONCURRENTLY by_ts ON public.orders USING btree (ts DESC, \"Region\", (lower(name))) WHERE qty > 0"
         );
-        let bare = IndexDef { columns: vec!["a".into()], ..Default::default() };
-        assert_eq!(sql(&CreateIndex { table: t(), index: bare }), "CREATE INDEX ON public.orders (a)");
-        assert_eq!(sql(&DropIndex { schema: "public".into(), name: "by_ts".into(), concurrently: true }), "DROP INDEX CONCURRENTLY public.by_ts");
-        assert_eq!(sql(&DropIndex { schema: "public".into(), name: "by_ts".into(), concurrently: false }), "DROP INDEX public.by_ts");
+        let bare = IndexDef {
+            columns: vec!["a".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            sql(&CreateIndex {
+                table: t(),
+                index: bare
+            }),
+            "CREATE INDEX ON public.orders (a)"
+        );
+        assert_eq!(
+            sql(&DropIndex {
+                schema: "public".into(),
+                name: "by_ts".into(),
+                concurrently: true
+            }),
+            "DROP INDEX CONCURRENTLY public.by_ts"
+        );
+        assert_eq!(
+            sql(&DropIndex {
+                schema: "public".into(),
+                name: "by_ts".into(),
+                concurrently: false
+            }),
+            "DROP INDEX public.by_ts"
+        );
     }
 
     #[test]
     fn privilege_changes() {
         assert_eq!(
-            sql(&Grant { table: t(), grantee: "app".into(), privileges: vec!["select".into(), "UPDATE".into()], with_grant: true }),
+            sql(&Grant {
+                table: t(),
+                grantee: "app".into(),
+                privileges: vec!["select".into(), "UPDATE".into()],
+                with_grant: true
+            }),
             "GRANT SELECT, UPDATE ON TABLE public.orders TO app WITH GRANT OPTION"
         );
         assert_eq!(
-            sql(&Grant { table: t(), grantee: "PUBLIC".into(), privileges: vec!["ALL".into()], with_grant: false }),
+            sql(&Grant {
+                table: t(),
+                grantee: "PUBLIC".into(),
+                privileges: vec!["ALL".into()],
+                with_grant: false
+            }),
             "GRANT ALL PRIVILEGES ON TABLE public.orders TO PUBLIC"
         );
         assert_eq!(
-            sql(&Revoke { table: t(), grantee: "Bob".into(), privileges: vec!["INSERT".into()] }),
+            sql(&Revoke {
+                table: t(),
+                grantee: "Bob".into(),
+                privileges: vec!["INSERT".into()]
+            }),
             "REVOKE INSERT ON TABLE public.orders FROM \"Bob\""
         );
     }
@@ -825,13 +1237,31 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            render(&CreateRole { name: "app".into(), attrs: attrs.clone() }, Render::Preview).unwrap(),
-            vec!["CREATE ROLE app WITH LOGIN NOSUPERUSER CREATEDB CONNECTION LIMIT 5 PASSWORD 'xxxxxx' VALID UNTIL '2030-01-01'"]
+            render(
+                &CreateRole {
+                    name: "app".into(),
+                    attrs: attrs.clone()
+                },
+                Render::Preview
+            )
+            .unwrap(),
+            vec![
+                "CREATE ROLE app WITH LOGIN NOSUPERUSER CREATEDB CONNECTION LIMIT 5 PASSWORD 'xxxxxx' VALID UNTIL '2030-01-01'"
+            ]
         );
-        let created = sql(&CreateRole { name: "app".into(), attrs: attrs.clone() });
+        let created = sql(&CreateRole {
+            name: "app".into(),
+            attrs: attrs.clone(),
+        });
         assert!(created.starts_with("CREATE ROLE app WITH LOGIN NOSUPERUSER CREATEDB CONNECTION LIMIT 5 PASSWORD 'SCRAM-SHA-256$4096:"));
         assert!(created.ends_with("' VALID UNTIL '2030-01-01'"));
-        assert_eq!(sql(&CreateRole { name: "bare".into(), attrs: RoleAttrs::default() }), "CREATE ROLE bare");
+        assert_eq!(
+            sql(&CreateRole {
+                name: "bare".into(),
+                attrs: RoleAttrs::default()
+            }),
+            "CREATE ROLE bare"
+        );
         let all = RoleAttrs {
             createrole: Some(true),
             inherit: Some(false),
@@ -841,69 +1271,195 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            sql(&AlterRole { name: "app".into(), attrs: all }),
+            sql(&AlterRole {
+                name: "app".into(),
+                attrs: all
+            }),
             "ALTER ROLE app WITH CREATEROLE NOINHERIT REPLICATION NOBYPASSRLS VALID UNTIL 'infinity'"
         );
-        assert_eq!(sql(&RenameRole { from: "a".into(), to: "b".into() }), "ALTER ROLE a RENAME TO b");
-        assert_eq!(sql(&DropRole { name: "a".into() }), "DROP ROLE a");
-        assert_eq!(sql(&SetRoleComment { name: "a".into(), comment: Some("x".into()) }), "COMMENT ON ROLE a IS 'x'");
-        assert_eq!(sql(&GrantMembership { role: "g".into(), member: "m".into(), admin: true }), "GRANT g TO m WITH ADMIN OPTION");
-        assert_eq!(sql(&GrantMembership { role: "g".into(), member: "m".into(), admin: false }), "GRANT g TO m");
-        assert_eq!(sql(&RevokeMembership { role: "g".into(), member: "m".into(), grantors: vec![] }), "REVOKE g FROM m");
-        // PostgreSQL 16: one revoke for each grantor's grant
         assert_eq!(
-            run(&RevokeMembership { role: "g".into(), member: "m".into(), grantors: vec!["admin".into(), "Boss".into()] }),
-            vec!["REVOKE g FROM m GRANTED BY admin", "REVOKE g FROM m GRANTED BY \"Boss\""]
+            sql(&RenameRole {
+                from: "a".into(),
+                to: "b".into()
+            }),
+            "ALTER ROLE a RENAME TO b"
+        );
+        assert_eq!(sql(&DropRole { name: "a".into() }), "DROP ROLE a");
+        assert_eq!(
+            sql(&SetRoleComment {
+                name: "a".into(),
+                comment: Some("x".into())
+            }),
+            "COMMENT ON ROLE a IS 'x'"
         );
         assert_eq!(
-            run(&RevokeAdminOption { role: "g".into(), member: "m".into(), grantors: vec!["boss".into()] }),
+            sql(&GrantMembership {
+                role: "g".into(),
+                member: "m".into(),
+                admin: true
+            }),
+            "GRANT g TO m WITH ADMIN OPTION"
+        );
+        assert_eq!(
+            sql(&GrantMembership {
+                role: "g".into(),
+                member: "m".into(),
+                admin: false
+            }),
+            "GRANT g TO m"
+        );
+        assert_eq!(
+            sql(&RevokeMembership {
+                role: "g".into(),
+                member: "m".into(),
+                grantors: vec![]
+            }),
+            "REVOKE g FROM m"
+        );
+        // PostgreSQL 16: one revoke for each grantor's grant
+        assert_eq!(
+            run(&RevokeMembership {
+                role: "g".into(),
+                member: "m".into(),
+                grantors: vec!["admin".into(), "Boss".into()]
+            }),
+            vec![
+                "REVOKE g FROM m GRANTED BY admin",
+                "REVOKE g FROM m GRANTED BY \"Boss\""
+            ]
+        );
+        assert_eq!(
+            run(&RevokeAdminOption {
+                role: "g".into(),
+                member: "m".into(),
+                grantors: vec!["boss".into()]
+            }),
             vec!["REVOKE ADMIN OPTION FOR g FROM m GRANTED BY boss"]
         );
         assert_eq!(
-            sql(&SetRoleParameter { role: "a".into(), name: "statement_timeout".into(), value: Some("5s".into()), database: None }),
+            sql(&SetRoleParameter {
+                role: "a".into(),
+                name: "statement_timeout".into(),
+                value: Some("5s".into()),
+                database: None
+            }),
             "ALTER ROLE a SET statement_timeout = '5s'"
         );
-        assert_eq!(sql(&SetRoleParameter { role: "a".into(), name: "statement_timeout".into(), value: None, database: None }), "ALTER ROLE a RESET statement_timeout");
         assert_eq!(
-            sql(&SetRoleParameter { role: "a".into(), name: "work_mem".into(), value: Some("64MB".into()), database: Some("Shop".into()) }),
+            sql(&SetRoleParameter {
+                role: "a".into(),
+                name: "statement_timeout".into(),
+                value: None,
+                database: None
+            }),
+            "ALTER ROLE a RESET statement_timeout"
+        );
+        assert_eq!(
+            sql(&SetRoleParameter {
+                role: "a".into(),
+                name: "work_mem".into(),
+                value: Some("64MB".into()),
+                database: Some("Shop".into())
+            }),
             "ALTER ROLE a IN DATABASE \"Shop\" SET work_mem = '64MB'"
         );
         assert_eq!(
-            sql(&SetRoleParameter { role: "a".into(), name: "work_mem".into(), value: None, database: Some("shop".into()) }),
+            sql(&SetRoleParameter {
+                role: "a".into(),
+                name: "work_mem".into(),
+                value: None,
+                database: Some("shop".into())
+            }),
             "ALTER ROLE a IN DATABASE shop RESET work_mem"
         );
-        assert_eq!(sql(&RevokeAdminOption { role: "g".into(), member: "m".into(), grantors: vec![] }), "REVOKE ADMIN OPTION FOR g FROM m");
+        assert_eq!(
+            sql(&RevokeAdminOption {
+                role: "g".into(),
+                member: "m".into(),
+                grantors: vec![]
+            }),
+            "REVOKE ADMIN OPTION FOR g FROM m"
+        );
     }
 
     #[test]
     fn a_list_parameter_is_written_item_by_item() {
         let set = |name: &str, value: &str| {
-            sql(&SetRoleParameter { role: "a".into(), name: name.into(), value: Some(value.into()), database: None })
+            sql(&SetRoleParameter {
+                role: "a".into(),
+                name: name.into(),
+                value: Some(value.into()),
+                database: None,
+            })
         };
         // each item a literal: the case stays as typed
-        assert_eq!(set("search_path", "app, B"), "ALTER ROLE a SET search_path = 'app', 'B'");
+        assert_eq!(
+            set("search_path", "app, B"),
+            "ALTER ROLE a SET search_path = 'app', 'B'"
+        );
         // `$user` as typed, and the catalog's own text, round-trip to the same setting
-        assert_eq!(set("search_path", "'$user', public"), "ALTER ROLE a SET search_path = '$user', 'public'");
-        assert_eq!(set("search_path", "'a,b', \"it's\""), "ALTER ROLE a SET search_path = 'a,b', 'it''s'");
-        assert_eq!(set("search_path", "$user, public"), "ALTER ROLE a SET search_path = '$user', 'public'");
-        assert_eq!(set("search_path", "\"$user\", public"), "ALTER ROLE a SET search_path = '$user', 'public'");
+        assert_eq!(
+            set("search_path", "'$user', public"),
+            "ALTER ROLE a SET search_path = '$user', 'public'"
+        );
+        assert_eq!(
+            set("search_path", "'a,b', \"it's\""),
+            "ALTER ROLE a SET search_path = 'a,b', 'it''s'"
+        );
+        assert_eq!(
+            set("search_path", "$user, public"),
+            "ALTER ROLE a SET search_path = '$user', 'public'"
+        );
+        assert_eq!(
+            set("search_path", "\"$user\", public"),
+            "ALTER ROLE a SET search_path = '$user', 'public'"
+        );
         // a comma inside quotes stays in its item
-        assert_eq!(set("search_path", "\"a,b\",c"), "ALTER ROLE a SET search_path = 'a,b', 'c'");
-        assert_eq!(set("temp_tablespaces", "fast,slow"), "ALTER ROLE a SET temp_tablespaces = 'fast', 'slow'");
+        assert_eq!(
+            set("search_path", "\"a,b\",c"),
+            "ALTER ROLE a SET search_path = 'a,b', 'c'"
+        );
+        assert_eq!(
+            set("temp_tablespaces", "fast,slow"),
+            "ALTER ROLE a SET temp_tablespaces = 'fast', 'slow'"
+        );
         // a library path is not cut to an identifier's 63 bytes
         let path = format!("/usr/lib/postgresql/{}/auto_explain.so", "x".repeat(60));
         assert_eq!(
-            set("session_preload_libraries", &format!("{path}, pg_stat_statements")),
+            set(
+                "session_preload_libraries",
+                &format!("{path}, pg_stat_statements")
+            ),
             format!("ALTER ROLE a SET session_preload_libraries = '{path}', 'pg_stat_statements'")
         );
         // the empty list, as typed or as the catalog stores it
         assert_eq!(set("search_path", ""), "ALTER ROLE a SET search_path = ''");
-        assert_eq!(set("search_path", "\"\""), "ALTER ROLE a SET search_path = ''");
+        assert_eq!(
+            set("search_path", "\"\""),
+            "ALTER ROLE a SET search_path = ''"
+        );
         // one item, or a parameter that is not a list: a literal
-        assert_eq!(set("search_path", "app"), "ALTER ROLE a SET search_path = 'app'");
-        assert_eq!(set("search_path", "\"My Schema\""), "ALTER ROLE a SET search_path = 'My Schema'");
-        assert_eq!(set("application_name", "a,b"), "ALTER ROLE a SET application_name = 'a,b'");
-        assert!(err(&SetRoleParameter { role: "a".into(), name: "search_path".into(), value: Some("a,,b".into()), database: None }).contains("empty item"));
+        assert_eq!(
+            set("search_path", "app"),
+            "ALTER ROLE a SET search_path = 'app'"
+        );
+        assert_eq!(
+            set("search_path", "\"My Schema\""),
+            "ALTER ROLE a SET search_path = 'My Schema'"
+        );
+        assert_eq!(
+            set("application_name", "a,b"),
+            "ALTER ROLE a SET application_name = 'a,b'"
+        );
+        assert!(
+            err(&SetRoleParameter {
+                role: "a".into(),
+                name: "search_path".into(),
+                value: Some("a,,b".into()),
+                database: None
+            })
+            .contains("empty item")
+        );
     }
 
     #[test]
@@ -918,22 +1474,80 @@ mod tests {
             sql(&create),
             "CREATE TABLESPACE fast OWNER app LOCATION '/mnt/it''s' WITH (seq_page_cost = '1.1', random_page_cost = '1.5')"
         );
-        let bare = CreateTablespace { name: "t".into(), owner: None, location: "/d".into(), options: vec![] };
+        let bare = CreateTablespace {
+            name: "t".into(),
+            owner: None,
+            location: "/d".into(),
+            options: vec![],
+        };
         assert_eq!(sql(&bare), "CREATE TABLESPACE t LOCATION '/d'");
-        assert!(err(&CreateTablespace { name: "t".into(), owner: None, location: " ".into(), options: vec![] }).contains("location"));
-        assert!(err(&CreateTablespace { name: "t".into(), owner: None, location: "/d".into(), options: vec!["x; y=1".into()] }).contains("option"));
-        assert!(err(&CreateTablespace { name: "t".into(), owner: None, location: "/d".into(), options: vec!["x".into()] }).contains("key=value"));
-        assert_eq!(sql(&RenameTablespace { from: "a".into(), to: "B".into() }), "ALTER TABLESPACE a RENAME TO \"B\"");
-        assert_eq!(sql(&SetTablespaceOwner { name: "a".into(), owner: "app".into() }), "ALTER TABLESPACE a OWNER TO app");
-        assert_eq!(sql(&SetTablespaceComment { name: "a".into(), comment: None }), "COMMENT ON TABLESPACE a IS NULL");
-        assert_eq!(sql(&DropTablespace { name: "a".into() }), "DROP TABLESPACE a");
+        assert!(
+            err(&CreateTablespace {
+                name: "t".into(),
+                owner: None,
+                location: " ".into(),
+                options: vec![]
+            })
+            .contains("location")
+        );
+        assert!(
+            err(&CreateTablespace {
+                name: "t".into(),
+                owner: None,
+                location: "/d".into(),
+                options: vec!["x; y=1".into()]
+            })
+            .contains("option")
+        );
+        assert!(
+            err(&CreateTablespace {
+                name: "t".into(),
+                owner: None,
+                location: "/d".into(),
+                options: vec!["x".into()]
+            })
+            .contains("key=value")
+        );
+        assert_eq!(
+            sql(&RenameTablespace {
+                from: "a".into(),
+                to: "B".into()
+            }),
+            "ALTER TABLESPACE a RENAME TO \"B\""
+        );
+        assert_eq!(
+            sql(&SetTablespaceOwner {
+                name: "a".into(),
+                owner: "app".into()
+            }),
+            "ALTER TABLESPACE a OWNER TO app"
+        );
+        assert_eq!(
+            sql(&SetTablespaceComment {
+                name: "a".into(),
+                comment: None
+            }),
+            "COMMENT ON TABLESPACE a IS NULL"
+        );
+        assert_eq!(
+            sql(&DropTablespace { name: "a".into() }),
+            "DROP TABLESPACE a"
+        );
     }
 
     #[test]
     fn create_and_drop_tablespace_run_alone_and_outside_a_transaction() {
-        let create = CreateTablespace { name: "t".into(), owner: None, location: "/d".into(), options: vec![] };
+        let create = CreateTablespace {
+            name: "t".into(),
+            owner: None,
+            location: "/d".into(),
+            options: vec![],
+        };
         let drop = DropTablespace { name: "t".into() };
-        let rename = RenameTablespace { from: "a".into(), to: "b".into() };
+        let rename = RenameTablespace {
+            from: "a".into(),
+            to: "b".into(),
+        };
         assert!(validate_batch(std::slice::from_ref(&create)).is_ok());
         assert!(!batch_is_transactional(std::slice::from_ref(&create)));
         assert!(!batch_is_transactional(std::slice::from_ref(&drop)));
@@ -941,7 +1555,12 @@ mod tests {
         let (at, error) = validate_batch(&[rename.clone(), drop.clone()]).unwrap_err();
         assert_eq!(at, 1);
         assert!(error.starts_with("DROP TABLESPACE") && error.contains("on its own"));
-        assert!(validate_batch(&[create, rename.clone()]).unwrap_err().1.starts_with("CREATE TABLESPACE"));
+        assert!(
+            validate_batch(&[create, rename.clone()])
+                .unwrap_err()
+                .1
+                .starts_with("CREATE TABLESPACE")
+        );
         assert!(validate_batch(&[rename.clone(), rename]).is_ok());
     }
 
@@ -956,7 +1575,10 @@ mod tests {
     fn the_password_is_masked_in_the_preview_only() {
         let change = CreateRole {
             name: "app".into(),
-            attrs: RoleAttrs { password: Some(RolePassword("s3cret".into())), ..Default::default() },
+            attrs: RoleAttrs {
+                password: Some(RolePassword("s3cret".into())),
+                ..Default::default()
+            },
         };
         let preview = render(&change, Render::Preview).unwrap().join(";");
         assert_eq!(preview, "CREATE ROLE app WITH PASSWORD 'xxxxxx'");
@@ -971,7 +1593,11 @@ mod tests {
 
     #[test]
     fn a_fragment_cannot_end_its_literal_early() {
-        let def = |d: &str| SetColumnDefault { table: t(), name: "a".into(), default: Some(d.into()) };
+        let def = |d: &str| SetColumnDefault {
+            table: t(),
+            name: "a".into(),
+            default: Some(d.into()),
+        };
         // the review's bypass: an escape string ends where the scan does not think it does
         assert!(err(&def("E'\\''; DROP TABLE x; SELECT $a$'$a$")).contains("default"));
         assert!(err(&def("E'x'")).contains("escape string"));
@@ -994,8 +1620,21 @@ mod tests {
 
     #[test]
     fn a_concurrent_index_change_runs_alone() {
-        let plain = CreateIndex { table: t(), index: IndexDef { columns: vec!["a".into()], ..Default::default() } };
-        let conc = CreateIndex { table: t(), index: IndexDef { columns: vec!["a".into()], concurrently: true, ..Default::default() } };
+        let plain = CreateIndex {
+            table: t(),
+            index: IndexDef {
+                columns: vec!["a".into()],
+                ..Default::default()
+            },
+        };
+        let conc = CreateIndex {
+            table: t(),
+            index: IndexDef {
+                columns: vec!["a".into()],
+                concurrently: true,
+                ..Default::default()
+            },
+        };
         assert!(validate_batch(std::slice::from_ref(&conc)).is_ok());
         assert!(validate_batch(&[plain.clone(), plain.clone()]).is_ok());
         let (at, error) = validate_batch(&[plain.clone(), conc.clone()]).unwrap_err();
@@ -1006,42 +1645,146 @@ mod tests {
 
     #[test]
     fn invalid_changes_name_the_field() {
-        let rename = |to: &str| RenameTable { table: t(), to: to.into() };
+        let rename = |to: &str| RenameTable {
+            table: t(),
+            to: to.into(),
+        };
         assert!(err(&rename("")).contains("new table name"));
         assert!(err(&rename("  ")).contains("empty"));
-        assert!(err(&RenameTable { table: TableTarget::default(), to: "x".into() }).contains("schema"));
-        let col = |ty: &str| AddColumn { table: t(), column: ColumnDef { name: "a".into(), data_type: ty.into(), ..Default::default() } };
+        assert!(
+            err(&RenameTable {
+                table: TableTarget::default(),
+                to: "x".into()
+            })
+            .contains("schema")
+        );
+        let col = |ty: &str| AddColumn {
+            table: t(),
+            column: ColumnDef {
+                name: "a".into(),
+                data_type: ty.into(),
+                ..Default::default()
+            },
+        };
         assert!(err(&col("")).contains("data type"));
         assert!(err(&col("int; DROP TABLE x")).contains("`;`"));
         assert!(err(&col("int -- x")).contains("comment"));
         assert!(err(&col("int /* x */")).contains("comment"));
         assert!(err(&col("text 'a")).contains("unbalanced"));
         assert!(render(&col("varchar(3) DEFAULT ';'"), Render::Run).is_ok());
-        assert!(err(&SetColumnDefault { table: t(), name: "a".into(), default: Some("1; x".into()) }).contains("default"));
-        assert!(err(&SetColumnType { table: t(), name: "a".into(), data_type: "int".into(), using: Some("".into()) }).contains("using"));
-        assert!(err(&AddConstraint { table: t(), name: None, definition: "".into() }).contains("definition"));
-        assert!(err(&CreateIndex { table: t(), index: IndexDef::default() }).contains("columns"));
-        let idx = |p: &str| CreateIndex { table: t(), index: IndexDef { columns: vec!["a".into()], predicate: Some(p.into()), ..Default::default() } };
+        assert!(
+            err(&SetColumnDefault {
+                table: t(),
+                name: "a".into(),
+                default: Some("1; x".into())
+            })
+            .contains("default")
+        );
+        assert!(
+            err(&SetColumnType {
+                table: t(),
+                name: "a".into(),
+                data_type: "int".into(),
+                using: Some("".into())
+            })
+            .contains("using")
+        );
+        assert!(
+            err(&AddConstraint {
+                table: t(),
+                name: None,
+                definition: "".into()
+            })
+            .contains("definition")
+        );
+        assert!(
+            err(&CreateIndex {
+                table: t(),
+                index: IndexDef::default()
+            })
+            .contains("columns")
+        );
+        let idx = |p: &str| CreateIndex {
+            table: t(),
+            index: IndexDef {
+                columns: vec!["a".into()],
+                predicate: Some(p.into()),
+                ..Default::default()
+            },
+        };
         assert!(err(&idx("a; b")).contains("predicate"));
-        let grant = |p: &[&str]| Grant { table: t(), grantee: "x".into(), privileges: p.iter().map(|s| s.to_string()).collect(), with_grant: false };
+        let grant = |p: &[&str]| Grant {
+            table: t(),
+            grantee: "x".into(),
+            privileges: p.iter().map(|s| s.to_string()).collect(),
+            with_grant: false,
+        };
         assert!(err(&grant(&[])).contains("privileges"));
         assert!(err(&grant(&["DROP"])).contains("unknown"));
         assert!(err(&grant(&["ALL", "SELECT"])).contains("ALL"));
-        assert!(err(&Grant { table: t(), grantee: "".into(), privileges: vec!["SELECT".into()], with_grant: false }).contains("grantee"));
-        assert!(err(&CreateRole { name: "".into(), attrs: RoleAttrs::default() }).contains("role name"));
-        assert!(err(&AlterRole { name: "a".into(), attrs: RoleAttrs::default() }).contains("nothing"));
-        let pw = |p: &str| AlterRole { name: "a".into(), attrs: RoleAttrs { password: Some(RolePassword(p.into())), ..Default::default() } };
+        assert!(
+            err(&Grant {
+                table: t(),
+                grantee: "".into(),
+                privileges: vec!["SELECT".into()],
+                with_grant: false
+            })
+            .contains("grantee")
+        );
+        assert!(
+            err(&CreateRole {
+                name: "".into(),
+                attrs: RoleAttrs::default()
+            })
+            .contains("role name")
+        );
+        assert!(
+            err(&AlterRole {
+                name: "a".into(),
+                attrs: RoleAttrs::default()
+            })
+            .contains("nothing")
+        );
+        let pw = |p: &str| AlterRole {
+            name: "a".into(),
+            attrs: RoleAttrs {
+                password: Some(RolePassword(p.into())),
+                ..Default::default()
+            },
+        };
         assert!(err(&pw("")).contains("password"));
-        let limit = AlterRole { name: "a".into(), attrs: RoleAttrs { connection_limit: Some(-2), ..Default::default() } };
+        let limit = AlterRole {
+            name: "a".into(),
+            attrs: RoleAttrs {
+                connection_limit: Some(-2),
+                ..Default::default()
+            },
+        };
         assert!(err(&limit).contains("connection limit"));
-        assert!(err(&SetRoleParameter { role: "a".into(), name: "x; y".into(), value: None, database: None }).contains("parameter"));
+        assert!(
+            err(&SetRoleParameter {
+                role: "a".into(),
+                name: "x; y".into(),
+                value: None,
+                database: None
+            })
+            .contains("parameter")
+        );
     }
 
     #[test]
     fn a_batch_renders_in_order_and_stops_at_the_first_error() {
         let ok = vec![
             DropRole { name: "a".into() },
-            AddColumn { table: t(), column: ColumnDef { name: "c".into(), data_type: "int".into(), comment: Some("x".into()), ..Default::default() } },
+            AddColumn {
+                table: t(),
+                column: ColumnDef {
+                    name: "c".into(),
+                    data_type: "int".into(),
+                    comment: Some("x".into()),
+                    ..Default::default()
+                },
+            },
         ];
         assert_eq!(render_batch(&ok, Render::Run).unwrap().len(), 3);
         let bad = vec![DropRole { name: "a".into() }, DropRole { name: "".into() }];
@@ -1050,9 +1793,26 @@ mod tests {
 
     #[test]
     fn concurrent_index_work_is_not_transactional() {
-        let plain = CreateIndex { table: t(), index: IndexDef { columns: vec!["a".into()], ..Default::default() } };
-        let conc = CreateIndex { table: t(), index: IndexDef { columns: vec!["a".into()], concurrently: true, ..Default::default() } };
-        let drop = DropIndex { schema: "public".into(), name: "i".into(), concurrently: true };
+        let plain = CreateIndex {
+            table: t(),
+            index: IndexDef {
+                columns: vec!["a".into()],
+                ..Default::default()
+            },
+        };
+        let conc = CreateIndex {
+            table: t(),
+            index: IndexDef {
+                columns: vec!["a".into()],
+                concurrently: true,
+                ..Default::default()
+            },
+        };
+        let drop = DropIndex {
+            schema: "public".into(),
+            name: "i".into(),
+            concurrently: true,
+        };
         assert!(batch_is_transactional(&[plain.clone()]));
         assert!(!batch_is_transactional(&[plain.clone(), conc]));
         assert!(!batch_is_transactional(&[plain, drop]));

@@ -125,17 +125,38 @@ mod tests {
     use super::*;
 
     fn row(cells: &[&str]) -> Row {
-        cells.iter().map(|c| if c.is_empty() { None } else { Some(c.to_string()) }).collect()
+        cells
+            .iter()
+            .map(|c| {
+                if c.is_empty() {
+                    None
+                } else {
+                    Some(c.to_string())
+                }
+            })
+            .collect()
     }
 
     #[test]
     fn a_row_maps_to_a_role() {
         let app = row(&[
-            "app", "t", "f", "t", "f", "t", "f", "f", "10", "2030-01-01 00:00:00+00", "f",
+            "app",
+            "t",
+            "f",
+            "t",
+            "f",
+            "t",
+            "f",
+            "f",
+            "10",
+            "2030-01-01 00:00:00+00",
+            "f",
             &format!("staff{PART}true{PART}admin{GROUP}boss{PART}boss{SEP}ro{PART}false"),
             "",
             &format!("search_path=a{SEP}work_mem=4MB"),
-            "the app", "3", &format!("shop{PART}work_mem=64MB{SEP}stats{PART}search_path=a, b"),
+            "the app",
+            "3",
+            &format!("shop{PART}work_mem=64MB{SEP}stats{PART}search_path=a, b"),
         ]);
         let roles = read(|_| Ok(vec![app.clone()])).unwrap();
         let r = &roles[0];
@@ -152,7 +173,11 @@ mod tests {
                     grantors: vec!["admin".into(), "boss".into()],
                     admin_grantors: vec!["boss".into()],
                 },
-                RoleMembership { role: "ro".into(), admin: false, ..Default::default() }
+                RoleMembership {
+                    role: "ro".into(),
+                    admin: false,
+                    ..Default::default()
+                }
             ]
         );
         assert!(r.members.is_empty());
@@ -160,8 +185,14 @@ mod tests {
         assert_eq!(
             r.db_parameters,
             vec![
-                RoleDbParameter { database: "shop".into(), setting: "work_mem=64MB".into() },
-                RoleDbParameter { database: "stats".into(), setting: "search_path=a, b".into() },
+                RoleDbParameter {
+                    database: "shop".into(),
+                    setting: "work_mem=64MB".into()
+                },
+                RoleDbParameter {
+                    database: "stats".into(),
+                    setting: "search_path=a, b".into()
+                },
             ]
         );
         assert_eq!(r.comment.as_deref(), Some("the app"));
@@ -170,8 +201,42 @@ mod tests {
 
     #[test]
     fn built_in_and_expired_roles_are_marked() {
-        let builtin = row(&["pg_monitor", "f", "f", "f", "f", "t", "f", "f", "-1", "", "f", "", "x", "", "", "0"]);
-        let old = row(&["old", "t", "f", "f", "f", "t", "f", "f", "-1", "2001-01-01", "t", "", "", "", "", "1"]);
+        let builtin = row(&[
+            "pg_monitor",
+            "f",
+            "f",
+            "f",
+            "f",
+            "t",
+            "f",
+            "f",
+            "-1",
+            "",
+            "f",
+            "",
+            "x",
+            "",
+            "",
+            "0",
+        ]);
+        let old = row(&[
+            "old",
+            "t",
+            "f",
+            "f",
+            "f",
+            "t",
+            "f",
+            "f",
+            "-1",
+            "2001-01-01",
+            "t",
+            "",
+            "",
+            "",
+            "",
+            "1",
+        ]);
         let roles = read(|_| Ok(vec![builtin.clone(), old.clone()])).unwrap();
         assert!(roles[0].builtin && roles[0].valid_until.is_none());
         assert_eq!(roles[0].members, vec!["x"]);

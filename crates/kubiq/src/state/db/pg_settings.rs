@@ -164,7 +164,11 @@ fn scaled(value: f64, unit: &str) -> Option<String> {
         ("d", 86400000.0),
     ];
     let at = unit.find(|c: char| !c.is_ascii_digit()).unwrap_or(0);
-    let times: f64 = if at == 0 { 1.0 } else { unit[..at].parse().ok()? };
+    let times: f64 = if at == 0 {
+        1.0
+    } else {
+        unit[..at].parse().ok()?
+    };
     let base = &unit[at..];
     let scale = SIZES
         .iter()

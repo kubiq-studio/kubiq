@@ -220,7 +220,9 @@ pub fn signal_outcome(pid: i32, row: Option<&[Option<String>]>) -> Result<bool, 
             ));
         }
         None => {
-            return Err(format!("pid {pid} is not a client session. Nothing was signalled."));
+            return Err(format!(
+                "pid {pid} is not a client session. Nothing was signalled."
+            ));
         }
     }
     match cell(2) {
@@ -310,8 +312,14 @@ mod tests {
         };
         assert_eq!(stats.hit_percent(), Some(99.0));
         assert_eq!(PgActivityStats::default().hit_percent(), None);
-        assert_eq!(signal_sql(42, false), "SELECT pg_catalog.pg_cancel_backend(42)");
-        assert_eq!(signal_sql(42, true), "SELECT pg_catalog.pg_terminate_backend(42)");
+        assert_eq!(
+            signal_sql(42, false),
+            "SELECT pg_catalog.pg_cancel_backend(42)"
+        );
+        assert_eq!(
+            signal_sql(42, true),
+            "SELECT pg_catalog.pg_terminate_backend(42)"
+        );
     }
 
     #[test]
@@ -325,13 +333,28 @@ mod tests {
             r("create role a with login encrypted password 'it''s' valid until 'x'"),
             "create role a with login encrypted password 'xxxxxx' valid until 'x'"
         );
-        assert_eq!(r("ALTER ROLE a PASSWORD E'a\\'b''c'"), "ALTER ROLE a PASSWORD 'xxxxxx'");
-        assert_eq!(r("ALTER ROLE a PASSWORD\n  'x' ; SELECT 'é'"), "ALTER ROLE a PASSWORD\n  'xxxxxx' ; SELECT 'é'");
+        assert_eq!(
+            r("ALTER ROLE a PASSWORD E'a\\'b''c'"),
+            "ALTER ROLE a PASSWORD 'xxxxxx'"
+        );
+        assert_eq!(
+            r("ALTER ROLE a PASSWORD\n  'x' ; SELECT 'é'"),
+            "ALTER ROLE a PASSWORD\n  'xxxxxx' ; SELECT 'é'"
+        );
         // a literal the cut ends
-        assert_eq!(r("ALTER ROLE a PASSWORD 'abc"), "ALTER ROLE a PASSWORD 'xxxxxx'");
+        assert_eq!(
+            r("ALTER ROLE a PASSWORD 'abc"),
+            "ALTER ROLE a PASSWORD 'xxxxxx'"
+        );
         // not a keyword, or no literal
-        assert_eq!(r("SELECT password_hash FROM t"), "SELECT password_hash FROM t");
-        assert_eq!(r("ALTER ROLE a PASSWORD NULL"), "ALTER ROLE a PASSWORD NULL");
+        assert_eq!(
+            r("SELECT password_hash FROM t"),
+            "SELECT password_hash FROM t"
+        );
+        assert_eq!(
+            r("ALTER ROLE a PASSWORD NULL"),
+            "ALTER ROLE a PASSWORD NULL"
+        );
         assert_eq!(r("WHERE password = 'x'"), "WHERE password = 'x'");
         assert_eq!(r("password"), "password");
     }
@@ -349,11 +372,23 @@ mod tests {
         let sent = row(&[Some("client backend"), Some("f"), Some("t")]);
         assert_eq!(signal_outcome(42, Some(&sent)), Ok(true));
         let own = row(&[Some("client backend"), Some("t"), None]);
-        assert!(signal_outcome(42, Some(&own)).unwrap_err().contains("this session"));
+        assert!(
+            signal_outcome(42, Some(&own))
+                .unwrap_err()
+                .contains("this session")
+        );
         let worker = row(&[Some("autovacuum worker"), Some("f"), None]);
-        assert!(signal_outcome(42, Some(&worker)).unwrap_err().contains("not a client"));
+        assert!(
+            signal_outcome(42, Some(&worker))
+                .unwrap_err()
+                .contains("not a client")
+        );
         let reused = row(&[Some("client backend"), Some("f"), None]);
-        assert!(signal_outcome(42, Some(&reused)).unwrap_err().contains("another session"));
+        assert!(
+            signal_outcome(42, Some(&reused))
+                .unwrap_err()
+                .contains("another session")
+        );
     }
 
     #[test]

@@ -102,7 +102,10 @@ pub fn read(
     let total = lock_rows.first().map_or(0, |r| int(r, 7).max(0) as usize);
     let locks: Vec<PgLock> = lock_rows.iter().map(lock).collect();
     let locks_more = total.saturating_sub(locks.len());
-    let prepared = rows(&prepared_sql(database))?.iter().map(prepared).collect();
+    let prepared = rows(&prepared_sql(database))?
+        .iter()
+        .map(prepared)
+        .collect();
     let stats_rows = rows(&stats_sql(database))?;
     let (stats, databases) = stats_rows.first().map(stats).unwrap_or_default();
     Ok(PgActivity {
@@ -207,7 +210,13 @@ mod tests {
     fn row(cells: &[&str]) -> Row {
         cells
             .iter()
-            .map(|c| if c.is_empty() { None } else { Some(c.to_string()) })
+            .map(|c| {
+                if c.is_empty() {
+                    None
+                } else {
+                    Some(c.to_string())
+                }
+            })
             .collect()
     }
 
@@ -216,25 +225,83 @@ mod tests {
         Ok(if sql.contains("pg_stat_activity a") {
             vec![
                 row(&[
-                    "4121", "app", "swingo-api", "swingo", "10.0.0.5", "active", "Lock",
-                    "transactionid", "134.5", "134.2", "134.2", "UPDATE orders SET x = 1", "4133",
-                    "f", "1700000000.25", "t", "f",
+                    "4121",
+                    "app",
+                    "swingo-api",
+                    "swingo",
+                    "10.0.0.5",
+                    "active",
+                    "Lock",
+                    "transactionid",
+                    "134.5",
+                    "134.2",
+                    "134.2",
+                    "UPDATE orders SET x = 1",
+                    "4133",
+                    "f",
+                    "1700000000.25",
+                    "t",
+                    "f",
                 ]),
                 row(&[
-                    "4160", "postgres", "kubiq", "swingo", "", "active", "", "", "0.01", "0.01",
-                    "0.01", "ALTER ROLE a PASSWORD 'pw'", "", "t", "", "f", "t",
+                    "4160",
+                    "postgres",
+                    "kubiq",
+                    "swingo",
+                    "",
+                    "active",
+                    "",
+                    "",
+                    "0.01",
+                    "0.01",
+                    "0.01",
+                    "ALTER ROLE a PASSWORD 'pw'",
+                    "",
+                    "t",
+                    "",
+                    "f",
+                    "t",
                 ]),
             ]
         } else if sql.contains("pg_locks") {
             vec![
-                row(&["4121", "swingo", "", "transactionid", "ShareLock", "f", "", "2003"]),
-                row(&["0", "swingo", "orders", "relation", "RowExclusiveLock", "t", "tx1", "2003"]),
+                row(&[
+                    "4121",
+                    "swingo",
+                    "",
+                    "transactionid",
+                    "ShareLock",
+                    "f",
+                    "",
+                    "2003",
+                ]),
+                row(&[
+                    "0",
+                    "swingo",
+                    "orders",
+                    "relation",
+                    "RowExclusiveLock",
+                    "t",
+                    "tx1",
+                    "2003",
+                ]),
             ]
         } else if sql.contains("pg_prepared_xacts") {
-            vec![row(&["tx1", "app", "swingo", "2026-01-01 00:00:00+00", "777"])]
+            vec![row(&[
+                "tx1",
+                "app",
+                "swingo",
+                "2026-01-01 00:00:00+00",
+                "777",
+            ])]
         } else {
             vec![row(&[
-                "1500", "990", "10", "2", "4096", "1700000000.5",
+                "1500",
+                "990",
+                "10",
+                "2",
+                "4096",
+                "1700000000.5",
                 &format!("postgres{SEP}swingo"),
             ])]
         })
@@ -259,9 +326,15 @@ mod tests {
         assert!(!own.in_transaction && own.query_truncated && own.backend_start.is_none());
         assert_eq!(own.query, "ALTER ROLE a PASSWORD 'xxxxxx'");
         let l = &a.locks[0];
-        assert_eq!((l.pid, l.relation.as_deref(), l.granted), (4121, None, false));
+        assert_eq!(
+            (l.pid, l.relation.as_deref(), l.granted),
+            (4121, None, false)
+        );
         assert_eq!(l.mode, "ShareLock");
-        assert_eq!((a.locks[1].pid, a.locks[1].prepared.as_deref()), (0, Some("tx1")));
+        assert_eq!(
+            (a.locks[1].pid, a.locks[1].prepared.as_deref()),
+            (0, Some("tx1"))
+        );
         assert_eq!(a.locks_more, 2001);
         assert_eq!(a.prepared[0].gid, "tx1");
         assert_eq!(a.stats.transactions, 1500);
