@@ -15,7 +15,7 @@
 //! names its columns as the Columns view shows them, that is by their new names, so it runs after
 //! the column renames.
 
-use kubiq_db::pg::acl::{TABLE_PRIVILEGES, rank};
+use kubiq_db::pg::acl::{TABLE_PRIVILEGES_17, rank};
 use kubiq_db::pg::change::{
     ColumnDef, Grantee, PgChange, Render, TableTarget, batch_is_transactional, carries_secret, render,
     render_batch,
@@ -289,7 +289,7 @@ pub fn phase(change: &PgChange) -> u8 {
 /// What every grant to one grantee adds up to, over all its grantors.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Held {
-    /// The privileges, in [`TABLE_PRIVILEGES`] order.
+    /// The privileges, in [`TABLE_PRIVILEGES_17`] order.
     pub privileges: Vec<String>,
     /// The privileges that some grantor gave with the grant option.
     pub grantable: Vec<String>,
@@ -827,7 +827,7 @@ impl ChangeBatch {
     ) {
         let (held, grantable) = (&held.privileges, &held.grantable);
         let ordered = |list: Vec<String>| {
-            TABLE_PRIVILEGES
+            TABLE_PRIVILEGES_17
                 .iter()
                 .filter(|k| list.iter().any(|p| p == *k))
                 .map(|k| k.to_string())

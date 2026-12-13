@@ -2421,6 +2421,7 @@ mod objects {
                     grantable: p.grantable.clone(),
                 })
                 .collect(),
+            maintain: mv.general.maintain,
         };
         let rewrite = PgChange::ReplaceMaterializedView {
             view: target("app", "mv"),

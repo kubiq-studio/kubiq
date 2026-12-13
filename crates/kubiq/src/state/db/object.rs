@@ -1411,6 +1411,7 @@ fn definition_change(object: &PgObject, definition: &str) -> Option<PgChange> {
                         grantable: p.grantable.clone(),
                     })
                     .collect(),
+                maintain: v.general.maintain,
             },
         }),
         PgObject::View(v) => Some(PgChange::ReplaceView {

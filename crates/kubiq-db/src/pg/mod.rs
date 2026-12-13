@@ -75,6 +75,10 @@ pub struct TableGeneral {
     /// for the other kinds.
     #[serde(default)]
     pub rebuild_loses: Vec<String>,
+    /// The server has the `MAINTAIN` privilege (PostgreSQL 17 and later). It picks
+    /// [`acl::table_privileges`].
+    #[serde(default)]
+    pub maintain: bool,
 }
 
 /// One column, in `attnum` order.
@@ -162,7 +166,7 @@ pub struct PgPrivilege {
     /// The role, or `PUBLIC`.
     pub grantee: String,
     pub grantor: String,
-    /// The granted privilege keywords (`SELECT`, `INSERT`, …), in [`acl::TABLE_PRIVILEGES`] order.
+    /// The granted privilege keywords (`SELECT`, `INSERT`, …), in [`acl::TABLE_PRIVILEGES_17`] order.
     pub privileges: Vec<String>,
     /// The subset of `privileges` granted `WITH GRANT OPTION`.
     pub grantable: Vec<String>,

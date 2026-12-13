@@ -76,7 +76,8 @@ pub(super) fn read(
            c.oid::text, \
            CASE WHEN c.relkind IN ('v', 'm') THEN pg_get_viewdef(c.oid, true) END, \
            fs.srvname::text, array_to_string(ft.ftoptions, chr(31)), \
-           CASE WHEN c.relkind = 'm' THEN c.relispopulated END \
+           CASE WHEN c.relkind = 'm' THEN c.relispopulated END, \
+           current_setting('server_version_num')::int >= 170000 \
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
          LEFT JOIN pg_tablespace ts ON ts.oid = c.reltablespace \
          LEFT JOIN pg_foreign_table ft ON ft.ftrelid = c.oid \
@@ -116,6 +117,7 @@ pub(super) fn read(
             foreign_options: list(g, 16),
             populated: s(g, 17).map(|t| t == "t"),
             rebuild_loses: Vec::new(),
+            maintain: flag(g, 18),
         },
         ..TableProps::default()
     };
@@ -281,7 +283,7 @@ fn rebuild_loses(
 
 /// One [`PgPrivilege`] per (grantee, grantor), keywords in table grant order.
 fn group_privileges(acl: &[Row]) -> Vec<PgPrivilege> {
-    group_privileges_in(acl, &crate::pg::acl::TABLE_PRIVILEGES)
+    group_privileges_in(acl, &crate::pg::acl::TABLE_PRIVILEGES_17)
 }
 
 /// One [`PgPrivilege`] per (grantee, grantor), keywords in the order of `all`. The rows are

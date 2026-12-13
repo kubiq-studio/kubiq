@@ -22,7 +22,7 @@ use gpui::{
 use gpui_component::IconName;
 use gpui_component::input::Input;
 use gpui_component::text::TextView;
-use kubiq_db::pg::acl::TABLE_PRIVILEGES;
+use kubiq_db::pg::acl::table_privileges;
 use kubiq_db::pg::change::PgChange;
 use kubiq_proto::db::TableProps;
 
@@ -1000,12 +1000,12 @@ fn privileges(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> An
             .w(px(theme::scaled(160.)))
             .flex_none()
     };
+    let set = table_privileges(props.general.maintain);
     let header = line()
         .bg(theme::surface())
         .child(name_cell().child(section_label("Role")))
         .children(
-            TABLE_PRIVILEGES
-                .iter()
+            set.iter()
                 .map(|k| cell(PRIV_WIDTH).child(section_label(k))),
         )
         .child(cell(PRIV_WIDTH).child(section_label("Grant option")))
@@ -1021,7 +1021,7 @@ fn privileges(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> An
             let have = held.privileges;
             let (wanted, pending_option) = batch.privileges_view(&grantee, &have);
             let with_grant = option || pending_option;
-            let boxes = TABLE_PRIVILEGES.iter().enumerate().map(|(i, keyword)| {
+            let boxes = set.iter().enumerate().map(|(i, keyword)| {
                 let on = wanted.iter().any(|p| p == keyword);
                 let changed = on != have.iter().any(|p| p == keyword);
                 let (key, g) = (edit.key.to_string(), grantee.clone());

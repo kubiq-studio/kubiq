@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::acl::{
     DATABASE_PRIVILEGES, FUNCTION_PRIVILEGES, SCHEMA_PRIVILEGES, SEQUENCE_PRIVILEGES,
-    TABLE_PRIVILEGES,
+    TABLE_PRIVILEGES_17, table_privileges,
 };
 use super::change::{
     PgChange, Render, TableTarget, comment_text, fragment, grantee_name, ident, nonempty,
@@ -139,7 +139,7 @@ impl PgObject {
         match self {
             PgObject::Database(_) => &DATABASE_PRIVILEGES,
             PgObject::Schema(_) => &SCHEMA_PRIVILEGES,
-            PgObject::View(_) => &TABLE_PRIVILEGES,
+            PgObject::View(v) => table_privileges(v.general.maintain),
             PgObject::Sequence(_) => &SEQUENCE_PRIVILEGES,
             PgObject::Function(_) => &FUNCTION_PRIVILEGES,
         }
@@ -434,6 +434,10 @@ pub struct MatviewKeep {
     pub owner: String,
     pub comment: Option<String>,
     pub grants: Vec<KeptGrant>,
+    /// The server has `MAINTAIN` (`TableGeneral::maintain`). The owner's default grant holds it
+    /// there.
+    #[serde(default)]
+    pub maintain: bool,
 }
 
 /// One grantee's privileges on a materialized view, as [`MatviewKeep`] keeps them.
@@ -1065,7 +1069,7 @@ fn replace_matview(
             .privileges
             .iter()
             .chain(&g.grantable)
-            .find(|p| !TABLE_PRIVILEGES.contains(&p.as_str()))
+            .find(|p| !TABLE_PRIVILEGES_17.contains(&p.as_str()))
         {
             return Err(format!(
                 "privileges: {p:?} does not apply to a materialized view"
@@ -1081,7 +1085,7 @@ fn replace_matview(
         out.extend(
             grant_lines(
                 &format!("TABLE {name}"),
-                &TABLE_PRIVILEGES,
+                table_privileges(keep.maintain),
                 &keep.owner,
                 &held,
             )
@@ -1983,6 +1987,7 @@ pub fn function_ddl(f: &PgFunction) -> String {
 mod tests {
     use super::super::change::{render, render_batch, validate_batch};
     use super::*;
+    use crate::pg::acl::TABLE_PRIVILEGES;
     use crate::pg::change::Grantee;
     use PgChange::*;
 
@@ -2237,6 +2242,7 @@ mod tests {
                     grantable: vec!["SELECT".into()],
                 },
             ],
+            maintain: false,
         };
         let change = |definition: &str, keep: MatviewKeep| ReplaceMaterializedView {
             view: t("mv"),
@@ -2278,6 +2284,32 @@ mod tests {
         assert!(
             lost.contains("has column comments, extended statistics"),
             "{lost}"
+        );
+        // PostgreSQL 17: the owner's default grant holds MAINTAIN, and a grantee can too
+        let mut grants = keep.grants.clone();
+        grants[0].privileges.push("MAINTAIN".into());
+        grants[1].privileges.push("MAINTAIN".into());
+        let on_17 = render(
+            &change(
+                "SELECT 2 AS id",
+                MatviewKeep {
+                    grants,
+                    maintain: true,
+                    ..keep.clone()
+                },
+            ),
+            Render::Run,
+        )
+        .unwrap();
+        assert!(
+            on_17.contains(&"GRANT MAINTAIN ON TABLE public.mv TO \"Reader\"".to_string()),
+            "{on_17:?}"
+        );
+        assert!(
+            !on_17
+                .iter()
+                .any(|l| l.starts_with("GRANT") && l.ends_with("TO app")),
+            "{on_17:?}"
         );
         let mut grants = keep.grants.clone();
         grants[1].privileges = vec!["USAGE".into()];

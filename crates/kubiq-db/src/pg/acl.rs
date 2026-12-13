@@ -1,9 +1,32 @@
 //! The table privilege letters of an `aclitem` and their keywords.
 
-/// The table privileges, in the order `GRANT` lists them and the Privileges tab draws them.
+/// The table privileges of every server, in the order `GRANT` lists them and the Privileges tab
+/// draws them. PostgreSQL 17 adds `MAINTAIN` ([`TABLE_PRIVILEGES_17`]).
 pub const TABLE_PRIVILEGES: [&str; 7] = [
     "SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER",
 ];
+
+/// The table privileges of PostgreSQL 17 and later: [`TABLE_PRIVILEGES`], then `MAINTAIN`.
+pub const TABLE_PRIVILEGES_17: [&str; 8] = [
+    "SELECT",
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "TRUNCATE",
+    "REFERENCES",
+    "TRIGGER",
+    "MAINTAIN",
+];
+
+/// The table privileges a server has. `maintain` is true from PostgreSQL 17 on
+/// (`TableGeneral::maintain`).
+pub fn table_privileges(maintain: bool) -> &'static [&'static str] {
+    if maintain {
+        &TABLE_PRIVILEGES_17
+    } else {
+        &TABLE_PRIVILEGES
+    }
+}
 
 /// The keyword of one `aclitem` letter (`r` is `SELECT`, `a` is `INSERT`, and so on).
 pub fn keyword(letter: char) -> Option<&'static str> {
@@ -15,6 +38,7 @@ pub fn keyword(letter: char) -> Option<&'static str> {
         'D' => "TRUNCATE",
         'x' => "REFERENCES",
         't' => "TRIGGER",
+        'm' => "MAINTAIN",
         _ => return None,
     })
 }
@@ -33,12 +57,9 @@ pub fn rank_in(all: &[&str], keyword: &str) -> usize {
     all.iter().position(|k| *k == keyword).unwrap_or(all.len())
 }
 
-/// The position of a keyword in [`TABLE_PRIVILEGES`]. Unknown keywords sort last.
+/// The position of a keyword in [`TABLE_PRIVILEGES_17`]. Unknown keywords sort last.
 pub fn rank(keyword: &str) -> usize {
-    TABLE_PRIVILEGES
-        .iter()
-        .position(|k| *k == keyword)
-        .unwrap_or(TABLE_PRIVILEGES.len())
+    rank_in(&TABLE_PRIVILEGES_17, keyword)
 }
 
 #[cfg(test)]
@@ -47,14 +68,21 @@ mod tests {
 
     #[test]
     fn letters_map_to_keywords() {
-        let all: Vec<_> = "rawdDxt".chars().filter_map(keyword).collect();
-        assert_eq!(all, TABLE_PRIVILEGES);
+        let all: Vec<_> = "rawdDxtm".chars().filter_map(keyword).collect();
+        assert_eq!(all, TABLE_PRIVILEGES_17);
         assert_eq!(keyword('U'), None);
+    }
+
+    #[test]
+    fn maintain_is_only_in_the_17_set() {
+        assert_eq!(table_privileges(false), TABLE_PRIVILEGES);
+        assert_eq!(table_privileges(true).last(), Some(&"MAINTAIN"));
     }
 
     #[test]
     fn rank_follows_the_grant_order() {
         assert!(rank("SELECT") < rank("TRIGGER"));
-        assert_eq!(rank("USAGE"), 7);
+        assert!(rank("TRIGGER") < rank("MAINTAIN"));
+        assert_eq!(rank("USAGE"), 8);
     }
 }

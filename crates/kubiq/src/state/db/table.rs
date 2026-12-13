@@ -227,8 +227,8 @@ pub struct PropsDialog {
     /// The dialog's check boxes. Column: not null. Index: unique, concurrently. Grant: with grant
     /// option.
     pub flags: [bool; 2],
-    /// Grant: which of [`kubiq_db::pg::acl::TABLE_PRIVILEGES`] are ticked.
-    pub privileges: [bool; 7],
+    /// Grant: which of [`kubiq_db::pg::acl::table_privileges`] are ticked.
+    pub privileges: [bool; 8],
     /// Why the dialog cannot be saved yet.
     pub error: Option<String>,
 }
@@ -238,7 +238,7 @@ impl PropsDialog {
         Self {
             kind,
             flags: [false; 2],
-            privileges: [false; 7],
+            privileges: [false; 8],
             error: None,
         }
     }

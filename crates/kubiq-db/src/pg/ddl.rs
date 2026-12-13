@@ -3,7 +3,7 @@
 //! The layout follows pgAdmin's SQL tab: header comment, the `CREATE` of the relkind, owner, row security,
 //! comments, the indexes no constraint owns, then the grants.
 
-use super::acl::TABLE_PRIVILEGES;
+use super::acl::table_privileges;
 use super::{PgColumn, PgPrivilege, TableProps, qualified, quote_ident, quote_literal};
 
 /// `text` made safe for a `--` comment line. A control character, a line break among them,
@@ -220,7 +220,14 @@ pub fn render_table(props: &TableProps) -> String {
     let grants: Vec<String> = props
         .privileges
         .iter()
-        .flat_map(|p| grant_lines(&format!("TABLE {full}"), &TABLE_PRIVILEGES, &g.owner, p))
+        .flat_map(|p| {
+            grant_lines(
+                &format!("TABLE {full}"),
+                table_privileges(g.maintain),
+                &g.owner,
+                p,
+            )
+        })
         .collect();
     if !grants.is_empty() {
         out.push('\n');
@@ -324,6 +331,7 @@ pub(super) fn grant_lines(on: &str, all: &[&str], owner: &str, p: &PgPrivilege) 
 
 #[cfg(test)]
 mod tests {
+    use super::super::acl::TABLE_PRIVILEGES;
     use super::super::{PgConstraint, PgIndex, PgOwnedSequence, TableGeneral};
     use super::*;
 

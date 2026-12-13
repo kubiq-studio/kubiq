@@ -159,7 +159,8 @@ pub enum PgChange {
         concurrently: bool,
     },
     // ── Privileges ───────────────────────────────────────────────────
-    /// `privileges` are keywords from [`super::acl::TABLE_PRIVILEGES`].
+    /// `privileges` are keywords from [`super::acl::TABLE_PRIVILEGES_17`]. A server before 17
+    /// refuses `MAINTAIN`.
     Grant {
         table: TableTarget,
         grantee: Grantee,
@@ -944,7 +945,7 @@ fn privilege_list(privileges: &[String]) -> Result<String, String> {
             }
             return Ok("ALL PRIVILEGES".into());
         }
-        if !super::acl::TABLE_PRIVILEGES.contains(&up.as_str()) {
+        if !super::acl::TABLE_PRIVILEGES_17.contains(&up.as_str()) {
             return Err(format!("privileges: unknown privilege {p:?}"));
         }
         out.push(up);

@@ -14,7 +14,7 @@ use crate::ui::db::table::{GeneralInputs, TableWidgets};
 use gpui::{App, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
 use kubiq_db::pg::TableProps;
-use kubiq_db::pg::acl::TABLE_PRIVILEGES;
+use kubiq_db::pg::acl::table_privileges;
 use kubiq_db::pg::change::{ColumnDef, IndexDef, PgChange, TableTarget};
 use kubiq_proto::db::DbEditFailure;
 
@@ -293,7 +293,7 @@ impl AppState {
 
     // ── Privileges ──────────────────────────────────────────────────
 
-    /// A privilege box of a grantee's row. `privilege` indexes [`TABLE_PRIVILEGES`]; `None` is the
+    /// A privilege box of a grantee's row. `privilege` indexes [`table_privileges`]; `None` is the
     /// grant option.
     pub(crate) fn db_props_toggle_privilege(
         &mut self,
@@ -305,7 +305,7 @@ impl AppState {
         self.db_props_edit(key, cx, |batch, table, props| {
             let have = held(props, grantee);
             let (mut wanted, mut with_grant) = batch.privileges_view(grantee, &have.privileges);
-            match privilege.and_then(|i| TABLE_PRIVILEGES.get(i)) {
+            match privilege.and_then(|i| table_privileges(props.general.maintain).get(i)) {
                 Some(keyword) => match wanted.iter().position(|p| p == keyword) {
                     Some(at) => {
                         wanted.remove(at);
@@ -734,7 +734,7 @@ impl AppState {
                 }
                 DialogKind::Grant => {
                     let grantee = grantee_name(&at(0));
-                    let ticked: Vec<String> = TABLE_PRIVILEGES
+                    let ticked: Vec<String> = table_privileges(props.general.maintain)
                         .iter()
                         .zip(dialog.privileges)
                         .filter(|(_, on)| *on)
