@@ -888,6 +888,9 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
             match answer(conn, false, results, &limits, &who, reach) {
                 Ok(Value::String(text)) => text,
                 Ok(other) => other.to_string(),
+                // One statement (a DO block, say) either ran or did not, so the
+                // partial-apply note is true only for two or more.
+                Err(text) if statements.len() == 1 => format!("The statement failed.\n{text}"),
                 Err(text) => {
                     format!("A statement failed. What ran before it stays applied.\n{text}")
                 }
