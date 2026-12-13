@@ -275,15 +275,17 @@ pub trait Connection: Send {
     }
 
     /// Cancel the running query of backend `pid`, or end its session when `terminate`. Signals
-    /// only a client backend other than this connection's own, started at `backend_start` when
-    /// given ([`crate::pg::activity::guarded_signal_sql`]); any other target is a
-    /// [`crate::DbError::Query`] naming why. Answers whether the server sent the signal. Only
-    /// PostgreSQL has it; every other engine answers `Ok(None)`.
+    /// only a client backend other than this connection's own and other than `reader` (the
+    /// backend that reads the activity, when it is another connection), started at
+    /// `backend_start` when given ([`crate::pg::activity::guarded_signal_sql`]); any other target
+    /// is a [`crate::DbError::Query`] naming why. Answers whether the server sent the signal.
+    /// Only PostgreSQL has it; every other engine answers `Ok(None)`.
     fn signal_backend(
         &mut self,
         _pid: i32,
         _terminate: bool,
         _backend_start: Option<&str>,
+        _reader: Option<i32>,
     ) -> Result<Option<bool>> {
         Ok(None)
     }

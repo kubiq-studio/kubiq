@@ -150,6 +150,9 @@ pub enum Job {
         terminate: bool,
         /// The target's start as the panel read it: a pid used again is refused.
         backend_start: Option<String>,
+        /// The backend pid of the window's tree session, which reads the Activity panel: refused
+        /// like the signal session's own.
+        reader: Option<i32>,
     },
     /// One round of the Activity panel, for an agent.
     AgentActivity {
@@ -637,6 +640,10 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
         }
         Job::Activity { request, database } => {
             let result = activity(o, conn, database.as_deref());
+            let own = result.as_ref().ok().and_then(|a| a.sessions.iter().find(|s| s.own));
+            if let Some(own) = own {
+                o.activity_pid.store(own.pid, Ordering::Release);
+            }
             let keep = keeps(&result);
             o.say(Message::DbActivityResult {
                 project_id: o.project,
@@ -651,8 +658,9 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
             pid,
             terminate,
             backend_start,
+            reader,
         } => {
-            let result = signal(o, conn, pid, terminate, backend_start.as_deref());
+            let result = signal(o, conn, pid, terminate, backend_start.as_deref(), reader);
             let keep = keeps(&result);
             o.say(Message::DbBackendSignaled {
                 project_id: o.project,
@@ -715,7 +723,8 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
                 )));
                 return true;
             }
-            let result = signal(o, conn, pid, terminate, backend_start.as_deref());
+            // The agent's activity and signal share its session: the driver refuses that one.
+            let result = signal(o, conn, pid, terminate, backend_start.as_deref(), None);
             let keep = keeps(&result);
             let _ = reply.send(result);
             keep
@@ -915,13 +924,14 @@ fn activity(
 
 /// Cancel the query of `pid`, or end its session. Same gate as [`table_props`], plus the
 /// read-only refusal: a read-only connection signals nothing. The driver signals only a client
-/// backend that is not this session, started at `backend_start` when given.
+/// backend that is not this session and not `reader`, started at `backend_start` when given.
 fn signal(
     o: &Origin,
     conn: &mut Box<dyn Connection>,
     pid: i32,
     terminate: bool,
     backend_start: Option<&str>,
+    reader: Option<i32>,
 ) -> Result<bool, DbFailure> {
     require_advanced(o, &**conn)?;
     if conn.is_read_only() {
@@ -930,7 +940,7 @@ fn signal(
             "read-only: this connection is read-only",
         ));
     }
-    match conn.signal_backend(pid, terminate, backend_start) {
+    match conn.signal_backend(pid, terminate, backend_start, reader) {
         Ok(Some(sent)) => Ok(sent),
         Ok(None) => Err(DbFailure::new(
             DbFailureKind::Unsupported,

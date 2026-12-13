@@ -239,7 +239,8 @@ transaction), and a row open for 60 s is marked. A request with no reply is give
 intervals (at least 30 s), or when the connection goes down. A list draws 2 000 rows and counts the
 rest (`G536`). **Cancel** and **Terminate** send `DbSignalBackend` behind a confirm. The host runs it on a
 session of its own (`Key::Signal`), so it never waits behind the tree or a slow statement. That
-session is closed after 60 s with no signal. It carries the
+session is closed after 60 s with no signal. It refuses the tree's session (`Key::Meta`), which
+reads the panel. It carries the
 session's `backend_start`. Before it sends, the panel checks that the latest round still lists that
 pid with that start. Kubiq's own session has no actions. **Ask agent** opens a new agent with the
 read SQL server and the session's facts.
@@ -632,8 +633,12 @@ transaction of the prepared transaction's own `transactionid` lock. After a batc
 its last statement.
 
 `DbSignalBackend` runs `guarded_signal_sql`: one statement that signals the pid only if it is a
-client backend, not the session that runs it, and started at `backend_start` when given.
-`signal_outcome` turns any other target into a failure that names why. The answer is
+client backend, not the session that runs it, not the `reader` pid when given, and started at
+`backend_start` when given. The window's signal runs on `Key::Signal`, so its `reader` is the pid
+of the window's `Key::Meta` session. That session records its pid when an Activity round on it
+reads its own row (`Origin::activity_pid`). An agent reads the activity and signals on the same
+session, so it gives no `reader`. `signal_outcome` turns any other target into a failure that
+names why. The reader and the session that runs the statement get the same "this session" failure. The answer is
 `DbBackendSignaled` with the server's boolean (`false`: no such pid). Both have the `DbRoles` gate,
 and the signal also refuses a read-only connection. Agents reach them through `AgentDb::activity`
 and `AgentDb::signal_backend` (access `rw`). `cancel_backend` and `terminate_backend` read the

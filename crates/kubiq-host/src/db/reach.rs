@@ -185,6 +185,7 @@ impl DbReach {
             closed: Default::default(),
             announce: false,
             dialled: None,
+            activity_pid: Default::default(),
         };
         let (connection, tunnel, server, config) = session::dial(&origin)?;
         let opened = Opened {

@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -57,6 +57,9 @@ pub struct Origin {
     /// port in place of the server's. A backup or restore tool connects with it
     /// ([`super::utility`]). `None` until the first dial.
     pub dialled: Option<ConnectionConfig>,
+    /// The backend pid of this session as its last Activity round read it (`0`: not read yet).
+    /// A window's signal session refuses it ([`Job::Signal`]).
+    pub activity_pid: Arc<AtomicI32>,
 }
 
 impl Origin {
@@ -292,6 +295,7 @@ pub struct Session {
     pub used: Instant,
     jobs: flume::Sender<Job>,
     closed: Arc<AtomicBool>,
+    activity_pid: Arc<AtomicI32>,
 }
 
 impl Drop for Session {
@@ -305,6 +309,7 @@ impl Session {
         let (tx, rx) = flume::unbounded();
         let conn = origin.conn;
         let closed = origin.closed.clone();
+        let activity_pid = origin.activity_pid.clone();
         let worker = Worker {
             origin,
             conn: None,
@@ -323,7 +328,13 @@ impl Session {
             used: Instant::now(),
             jobs: tx,
             closed,
+            activity_pid,
         }
+    }
+
+    /// The backend pid of this session as its last Activity round read it, if one did.
+    pub fn activity_pid(&self) -> Option<i32> {
+        Some(self.activity_pid.load(Ordering::Acquire)).filter(|pid| *pid > 0)
     }
 
     /// Queue a job. A session whose thread has gone gives the job back.

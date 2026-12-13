@@ -344,19 +344,29 @@ impl Db {
                 pid,
                 terminate,
                 backend_start,
-            } => self.inner.submit(
-                &ctx,
-                Key::Signal(ctx.client, conn),
-                project_id,
-                conn,
-                None,
-                Job::Signal {
-                    request,
-                    pid,
-                    terminate,
-                    backend_start,
-                },
-            ),
+            } => {
+                // The signal runs on its own session: it refuses the tree's, which reads the
+                // Activity panel.
+                let reader = self
+                    .inner
+                    .sessions()
+                    .get(&Key::Meta(ctx.client, conn))
+                    .and_then(Session::activity_pid);
+                self.inner.submit(
+                    &ctx,
+                    Key::Signal(ctx.client, conn),
+                    project_id,
+                    conn,
+                    None,
+                    Job::Signal {
+                        request,
+                        pid,
+                        terminate,
+                        backend_start,
+                        reader,
+                    },
+                )
+            }
             Message::DbAdminApply {
                 project_id,
                 conn,
@@ -773,6 +783,7 @@ impl Inner {
             closed: Default::default(),
             announce,
             dialled: None,
+            activity_pid: Default::default(),
         };
         for _ in 0..2 {
             let sent = {

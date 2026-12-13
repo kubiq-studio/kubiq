@@ -832,9 +832,10 @@ impl Connection for Postgres {
         pid: i32,
         terminate: bool,
         backend_start: Option<&str>,
+        reader: Option<i32>,
     ) -> Result<Option<bool>> {
         use crate::pg::activity::{guarded_signal_sql, signal_outcome};
-        let sql = guarded_signal_sql(pid, terminate, backend_start);
+        let sql = guarded_signal_sql(pid, terminate, backend_start, reader);
         let started = Instant::now();
         let result = self.rows(None, &sql).and_then(|rows| {
             let row: Option<Vec<Option<String>>> =

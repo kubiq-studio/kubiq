@@ -1229,30 +1229,41 @@ fn activity_reads_and_the_signal_is_guarded() {
     assert!(everything.sessions.len() >= act.sessions.len());
 
     // the guard: not this session, not a pid whose backend_start moved on
-    let refused = c.signal_backend(own.pid, false, own.backend_start.as_deref());
+    let refused = c.signal_backend(own.pid, false, own.backend_start.as_deref(), None);
     assert!(
         matches!(&refused, Err(DbError::Query(m)) if m.contains("this session")),
         "{refused:?}"
     );
-    let moved = c.signal_backend(blocked.pid, true, Some("1.5"));
+    // nor the reader, when the signal runs on another session
+    let reader = c.signal_backend(blocked.pid, true, None, Some(blocked.pid));
+    assert!(
+        matches!(&reader, Err(DbError::Query(m)) if m.contains("this session")),
+        "{reader:?}"
+    );
+    let moved = c.signal_backend(blocked.pid, true, Some("1.5"), None);
     assert!(
         matches!(&moved, Err(DbError::Query(m)) if m.contains("another session")),
         "{moved:?}"
     );
     assert_eq!(
-        c.signal_backend(2_000_000_000, false, None).unwrap(),
+        c.signal_backend(2_000_000_000, false, None, None).unwrap(),
         Some(false)
     );
     // a cancel stops the waiter's statement, its session stays
     assert_eq!(
-        c.signal_backend(blocked.pid, false, blocked.backend_start.as_deref())
+        c.signal_backend(blocked.pid, false, blocked.backend_start.as_deref(), None)
             .unwrap(),
         Some(true)
     );
     assert!(matches!(waiter.join().unwrap(), Err(DbError::Cancelled)));
     // a terminate ends the holder's session
     assert_eq!(
-        c.signal_backend(holder_row.pid, true, holder_row.backend_start.as_deref())
+        c.signal_backend(
+            holder_row.pid,
+            true,
+            holder_row.backend_start.as_deref(),
+            None
+        )
             .unwrap(),
         Some(true)
     );

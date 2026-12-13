@@ -173,14 +173,24 @@ pub fn signal_sql(pid: i32, terminate: bool) -> String {
 }
 
 /// The statement that signals `pid` only if it is still the session the caller saw: a client
-/// backend, not the session that runs the statement, and started at `backend_start` when given.
+/// backend, not the session that runs the statement, not `reader` (the session that reads the
+/// activity, when the signal runs on another one), and started at `backend_start` when given.
 /// One statement, so nothing comes between the check and the signal. Its one row (none when
 /// `pid` is gone) is read by [`signal_outcome`].
-pub fn guarded_signal_sql(pid: i32, terminate: bool, backend_start: Option<&str>) -> String {
+pub fn guarded_signal_sql(
+    pid: i32,
+    terminate: bool,
+    backend_start: Option<&str>,
+    reader: Option<i32>,
+) -> String {
     let function = if terminate {
         "pg_terminate_backend"
     } else {
         "pg_cancel_backend"
+    };
+    let own = match reader {
+        Some(reader) => format!("(pg_catalog.pg_backend_pid(), {reader})"),
+        None => "(pg_catalog.pg_backend_pid())".to_string(),
     };
     let start = backend_start
         .map(|s| {
@@ -191,9 +201,9 @@ pub fn guarded_signal_sql(pid: i32, terminate: bool, backend_start: Option<&str>
         })
         .unwrap_or_default();
     format!(
-        "SELECT a.backend_type, a.pid = pg_catalog.pg_backend_pid(), \
+        "SELECT a.backend_type, a.pid IN {own}, \
            CASE WHEN a.backend_type = 'client backend' \
-                 AND a.pid <> pg_catalog.pg_backend_pid(){start} \
+                 AND a.pid NOT IN {own}{start} \
                 THEN pg_catalog.{function}(a.pid) END \
          FROM pg_catalog.pg_stat_activity a WHERE a.pid = {pid}"
     )
@@ -547,10 +557,14 @@ mod tests {
 
     #[test]
     fn a_guarded_signal_checks_the_target() {
-        let sql = guarded_signal_sql(42, true, Some("1700000000.123456"));
+        let sql = guarded_signal_sql(42, true, Some("1700000000.123456"), None);
         assert!(sql.contains("pg_terminate_backend(a.pid)"));
         assert!(sql.contains("= '1700000000.123456'") && sql.contains("a.pid = 42"));
-        assert!(!guarded_signal_sql(42, false, None).contains("backend_start"));
+        assert!(sql.contains("a.pid NOT IN (pg_catalog.pg_backend_pid())"));
+        assert!(!guarded_signal_sql(42, false, None, None).contains("backend_start"));
+        let reader = guarded_signal_sql(42, false, None, Some(7));
+        assert!(reader.contains("a.pid IN (pg_catalog.pg_backend_pid(), 7),"));
+        assert!(reader.contains("a.pid NOT IN (pg_catalog.pg_backend_pid(), 7)"));
         let row = |cells: &[Option<&str>]| -> Vec<Option<String>> {
             cells.iter().map(|c| c.map(String::from)).collect()
         };
