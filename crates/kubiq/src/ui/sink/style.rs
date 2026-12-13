@@ -31,10 +31,10 @@ use crate::theme;
 use crate::ui::kit::{
     ContextItem, MultiPicker, Picker, PickerStyle, RIBBON_SIZE, RibbonCorner, RowAction, Tab,
     badge, card, check_box, check_label, choice_pill, colour_picker, context_panel, disclosure,
-    file_row, filter_bar, ghost_button, hint_row, icon_button, kind_icon, label_hint, meter, mono,
-    panel_header, pill, primary_button, progress_ring, progress_ring_pair, quota_ring,
-    removable_tag, ribbon, row_action, row_font, section_label, slab, spark, state_chip, status_dot,
-    stepper, tab_strip, tag, toggle_pill, view_switch,
+    file_row, filter_bar, ghost_button, hint_row, icon_button, keycap, kind_icon, label_hint,
+    meter, mono, panel_header, pill, primary_button, progress_ring, progress_ring_pair, quota_ring,
+    removable_tag, ribbon, row_action, row_font, secondary_button, section_label, slab, spark,
+    state_chip, status_dot, stepper, tab_strip, tag, toggle_pill, view_switch,
 };
 use crate::ui::kit::{KubiqIcon, Slider};
 use crate::ui::{handler, hsv, indexed};
