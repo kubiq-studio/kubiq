@@ -179,7 +179,7 @@ transaction), and a row open for 60 s is marked. A request with no reply is give
 intervals (at least 30 s), or when the connection goes down. The Sessions, Locks and Prepared lists
 are virtualised (`gpui::uniform_list`). The panel draws only the rows in view, so it shows every
 row the poll returns. A secret in a query, other than the value of a `PASSWORD` keyword, shows as
-typed (`G536`). **Cancel** and **Terminate** send `DbSignalBackend` behind a confirm. The host runs it on a
+typed (`G554`). **Cancel** and **Terminate** send `DbSignalBackend` behind a confirm. The host runs it on a
 session of its own (`Key::Signal`), so it never waits behind the tree or a slow statement. That
 session is closed after 60 s with no signal. It refuses the tree's session (`Key::Meta`), which
 reads the panel. It carries the session's `backend_start`. Before it sends, the panel checks that
@@ -364,7 +364,7 @@ A PostgreSQL connection over TCP gets TCP keepalives after the connect: 60 secon
 probe every 10 seconds, 6 probes. A dead network ends a waiting job in about two minutes.
 `sqlx-postgres` 0.9 does not expose the socket, so the driver lists the open descriptors before
 and after the connect, and takes a new connected TCP socket to the server's port. A Unix socket,
-Windows and a tunnel's remote leg get none (`G540`).
+Windows and a tunnel's remote leg get none (`G556`).
 
 An agent reaches the same runner through `run_maintenance` and `AgentDb::maintenance`. The tool
 resolves the database when it files the write, so the confirm names it. All agents share one admin
@@ -399,7 +399,7 @@ listed, else with the selected database, and it is the job's target. A Statistic
 tool's default, `--statistics`, `--no-statistics`, `--statistics-only`) needs `pg_dump` 18 for a
 backup and a tool and server of 18 for an archive restore. Neither statistics flag goes with
 schema only or data only, and `--statistics-only` not with a section. A plain SQL restore has none
-(`G542`). Run sends `DbBackup` or `DbRestore` and the job shows in the Jobs panel. Run ends in
+(`G557`). Run sends `DbBackup` or `DbRestore` and the job shows in the Jobs panel. Run ends in
 `AppState::start_db_utility` (`app/db/utility.rs`), which files the job, sends the message and
 reveals the Jobs panel. An edition's panel starts a backup or a restore through the same method,
 after its own confirm.
@@ -474,7 +474,7 @@ format offers the header line from PostgreSQL 15 only. CSV shows `QUOTE` and `ES
 character each). An import in CSV also shows `FORCE_NOT_NULL` and `FORCE_NULL`: column names
 separated by commas, or `*` for every column (PostgreSQL 17). With *Skip rows that do not convert*
 on, a PostgreSQL 17 server adds *Log verbosity*: `default`, `verbose`, and `silent` from
-PostgreSQL 18. A query export is not offered (G544). The explorer offers *Export data…*, not
+PostgreSQL 18. A query export is not offered (G558). The explorer offers *Export data…*, not
 *Import data…*, on a view, a materialized view and a foreign table. Their export, and that of a
 partitioned table, runs `COPY (SELECT <columns> FROM <view>) TO STDOUT`, every name quoted. The host
 reads the kind (`to_regclass`), as for an agent's `export_table`. Each export runs read-only.
@@ -498,7 +498,7 @@ usable. Export is allowed on a read-only connection, import is not. The agents' 
 there, or a path under `.git`, is refused. `import_table` takes a SHA-256 hash of the file when the
 agent asks. The run hashes the bytes as it sends them (`Copy::digest`). Another hash at the end
 fails the import with `CopyFail`, so no row goes in: "the file changed after the confirm". No row
-count: sqlx reads the `CommandComplete` tag that carries it and drops it. Gaps are `G544`.
+count: sqlx reads the `CommandComplete` tag that carries it and drops it. Gaps are `G558`.
 
 ## Related docs
 
