@@ -388,14 +388,11 @@ fn execute(
         // A `.part` left by an earlier run: `pg_dump` refuses a directory that is not empty.
         remove(&part);
     }
-    let mut cmd = tool_command(&bin);
+    let mut cmd = tool_command_with(&bin, config.password.as_deref());
     cmd.args(&args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .env("PGAPPNAME", app_name(u.job));
-    if let Some(password) = &config.password {
-        cmd.env("PGPASSWORD", password);
-    }
     if !backup {
         cmd.env("PGOPTIONS", format!("-c lock_timeout={LOCK_TIMEOUT}"));
     }
@@ -451,6 +448,16 @@ pub(crate) fn tool_command(bin: &Path) -> Command {
         use std::os::windows::process::CommandExt;
         // CREATE_NO_WINDOW: no console flashes up.
         cmd.creation_flags(0x0800_0000);
+    }
+    cmd
+}
+
+/// [`tool_command`] with the connection's password in `PGPASSWORD` on the child's environment
+/// only. The password never goes on the command line.
+pub(crate) fn tool_command_with(bin: &Path, password: Option<&str>) -> Command {
+    let mut cmd = tool_command(bin);
+    if let Some(password) = password {
+        cmd.env("PGPASSWORD", password);
     }
     cmd
 }

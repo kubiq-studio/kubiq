@@ -98,11 +98,7 @@ impl Opened {
     /// host and never goes on the command line. Pair it with
     /// `kubiq_db::pg::dump::Endpoint::of(&self.config(), database)` for the arguments.
     pub fn tool_command(&self, bin: &Path) -> std::process::Command {
-        let mut cmd = super::utility::tool_command(bin);
-        if let Some(password) = &self.config.password {
-            cmd.env("PGPASSWORD", password);
-        }
-        cmd
+        super::utility::tool_command_with(bin, self.config.password.as_deref())
     }
 
     /// Whether a password goes on a tool's environment ([`Opened::tool_command`]): a preview
