@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: How the host reads a project's repositories and how the Git screen writes them — cloning, upward discovery and scope, the bounded downward walk that finds the repositories inside a project and merges them into one map, the git worker's two queues and its per-project caches, the three shapes it answers with, the commit-graph lane engine, the refresh discipline that narrows the staleness window, and the ceilings and assumptions the model rests on.
 read_when: you are extending version control, adding a write, touching how a clone runs, working on a project that holds more than one repository, or wondering why the commit graph's lane engine is hand-rolled rather than a dependency
-updated: 2026-12-06
+updated: 2026-12-13
 verified: 2026-09-29
 code_anchors: [crates/kubiq-proto/src/git.rs, crates/kubiq-host/src/git/mod.rs, crates/kubiq-host/src/git/observe.rs, crates/kubiq-host/src/git/write.rs, crates/kubiq-host/src/git/worktree.rs, crates/kubiq-host/src/git/nested.rs, crates/kubiq-host/src/files/ignored.rs, crates/kubiq-host/src/git/history.rs, crates/kubiq-host/src/git/graph.rs, crates/kubiq-host/src/files/diff.rs, crates/kubiq-host/src/watch/mod.rs, crates/kubiq/src/state/git.rs, crates/kubiq/src/app/git.rs, crates/kubiq-host/src/repos/mod.rs, crates/kubiq-host/src/repos/clone.rs, crates/kubiq-host/src/repos/list.rs]
 depends_on: [tech-architecture, tech-transport, tech-decisions, feat-workbench]
@@ -64,6 +64,11 @@ the same `resolve_target`.** `discard()` restores one path's index and worktree 
 — is simply removed from the index and the disk. `restore_file()` writes a blob from `rev`'s tree
 straight to the worktree file and touches nothing else, so the result reads as an ordinary
 uncommitted edit rather than a stage.
+
+**Staging a folder stages its descendants, including tracked deletions, and respects ignore rules.**
+`write.rs::stage` uses recursive index operations for existing folders and deleted folders with
+tracked descendants. Its callback matches literal path components, so wildcard characters in a
+folder name cannot select another folder. Single-file staging retains its direct index operation.
 
 **A stage-all or unstage-all's pathspec must be a glob, never a literal directory name, or
 libgit2 silently answers nothing.** `git_pathspec_prefix` treats a spec with no wildcard character

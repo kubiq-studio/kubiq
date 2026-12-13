@@ -584,7 +584,29 @@ fn stage(repo: &Repository, rel: &str) -> Result<(), GitError> {
         .workdir()
         .map(|workdir| workdir.join(path).exists())
         .unwrap_or(false);
-    if on_disk {
+    let is_directory = repo
+        .workdir()
+        .and_then(|workdir| workdir.join(path).symlink_metadata().ok())
+        .is_some_and(|metadata| metadata.is_dir());
+    let has_descendants = !on_disk
+        && index.iter().any(|entry| {
+            std::str::from_utf8(&entry.path).is_ok_and(|entry| {
+                let entry = Path::new(entry);
+                entry != path && entry.starts_with(path)
+            })
+        });
+    if is_directory || has_descendants {
+        // Match literal path components ourselves. A folder name can contain glob characters.
+        let mut within_folder = |candidate: &Path, _: &[u8]| {
+            if candidate.starts_with(path) { 0 } else { 1 }
+        };
+        index
+            .add_all(["*"], IndexAddOption::DEFAULT, Some(&mut within_folder))
+            .map_err(map_error)?;
+        index
+            .update_all(["*"], Some(&mut within_folder))
+            .map_err(map_error)?;
+    } else if on_disk {
         index.add_path(path).map_err(map_error)?;
     } else {
         index.remove_path(path).map_err(map_error)?;

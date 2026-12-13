@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The rail's Git mode — the refs explorer of branches, remotes, tags, stashes and submodules with the repositories a project holds above them, the paged commit history with its painted lanes, the conflicted, staged and unstaged change lists with the commit box, the diff under them, and the strip of icon actions and the HEAD pill.
 read_when: you are changing the Git screen — its refs, history, change lists, commit box or diff — or the strip above it
-updated: 2026-12-06
+updated: 2026-12-13
 verified: 2026-10-25
 code_anchors: [crates/kubiq/src/state/git.rs, crates/kubiq/src/app/git.rs, crates/kubiq/src/ui/git/mod.rs, crates/kubiq/src/ui/git/refs.rs, crates/kubiq/src/ui/git/history.rs, crates/kubiq/src/ui/git/changes.rs, crates/kubiq/src/ui/git/diff.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/tests/git.rs]
 depends_on: [feat-workbench, tech-ui, tech-version-control]
@@ -106,6 +106,9 @@ right-justified the way the section heading's own `+` (Unstaged, stage all) and 
 all) are. A conflicted row has neither. A row takes the colour the explorer paints the same path
 in, so the two never disagree. Rows run the panel's full width with the `+`/`-` at its right edge,
 and hovering one names the path relative to the project.
+
+Staging a folder includes its new, modified and deleted files. Ignored untracked files remain
+outside the index. Other folders remain unchanged.
 
 **A search field, full width above the lists, narrows the panel to paths that match, as it is typed.** It
 filters conflicted, staged and unstaged together and the range comparison's own file list the same
@@ -218,6 +221,9 @@ refused read — `last_error` holds it under the commit box regardless of which 
 family is [`../tech/transport-contract.md`](../tech/transport-contract.md).
 
 ## Implementation
+
+The host's `git/write.rs::stage` handles folder staging recursively with literal path matching.
+The repository and project scope pass through the same `resolve_target` as single-file staging.
 
 `state/git.rs` is the Git screen's view of one project's repository, held on `OpenProject` beside
 the graph's and the board's: which sidebar sections are shut, which ref and which commit are

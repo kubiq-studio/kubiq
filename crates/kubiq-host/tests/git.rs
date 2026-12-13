@@ -840,6 +840,108 @@ fn staging_an_untracked_file_tracks_it() {
 }
 
 #[test]
+fn staging_a_folder_includes_its_changes_and_keeps_paths_literal() {
+    let dir = repository();
+    let root = dir.path();
+    fs::create_dir_all(root.join("pkg[1]/nested")).unwrap();
+    fs::create_dir(root.join("pkg1")).unwrap();
+    fs::write(root.join("pkg[1]/modified.txt"), b"before\n").unwrap();
+    fs::write(root.join("pkg[1]/deleted.txt"), b"delete\n").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-q", "-m", "folder"]);
+    fs::write(root.join("pkg[1]/modified.txt"), b"after\n").unwrap();
+    fs::remove_file(root.join("pkg[1]/deleted.txt")).unwrap();
+    fs::write(root.join("pkg[1]/nested/new.txt"), b"new\n").unwrap();
+    fs::write(root.join("pkg1/outside.txt"), b"outside\n").unwrap();
+    fs::write(root.join(".gitignore"), b"*.ignored\n").unwrap();
+    fs::write(root.join("pkg[1]/skip.ignored"), b"ignored\n").unwrap();
+
+    write::apply_at(
+        root,
+        &[],
+        &GitWriteOp::Stage {
+            rel_path: "pkg[1]".into(),
+        },
+    )
+    .unwrap();
+
+    assert_eq!(
+        git_stdout(root, &["diff", "--cached", "--name-status"]),
+        "D\tpkg[1]/deleted.txt\nM\tpkg[1]/modified.txt\nA\tpkg[1]/nested/new.txt"
+    );
+    assert_eq!(
+        git_stdout(root, &["ls-files", "--others", "--exclude-standard"]),
+        ".gitignore\npkg1/outside.txt"
+    );
+}
+
+#[test]
+fn staging_a_deleted_folder_removes_its_tracked_files() {
+    let dir = repository();
+    let root = dir.path();
+    fs::create_dir_all(root.join("folder/nested")).unwrap();
+    fs::write(root.join("folder/nested/file.txt"), b"delete\n").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-q", "-m", "folder"]);
+    fs::remove_dir_all(root.join("folder")).unwrap();
+    fs::write(root.join("file.txt"), b"outside\n").unwrap();
+
+    write::apply_at(
+        root,
+        &[],
+        &GitWriteOp::Stage {
+            rel_path: "folder".into(),
+        },
+    )
+    .unwrap();
+
+    assert_eq!(
+        git_stdout(root, &["diff", "--cached", "--name-status"]),
+        "D\tfolder/nested/file.txt"
+    );
+}
+
+#[test]
+fn staging_a_folder_respects_scoped_and_managed_repositories() {
+    for nested in [false, true] {
+        let dir = repository();
+        let root = dir.path();
+        let project = root.join("pkg");
+        fs::create_dir_all(project.join("folder")).unwrap();
+        if nested {
+            git(&project, &["init", "-q", "-b", "main"]);
+        }
+        fs::write(project.join("folder/new.txt"), b"new\n").unwrap();
+        fs::write(root.join("file.txt"), b"outside\n").unwrap();
+        let (request_root, rel_path, managed) = if nested {
+            (root, "pkg/folder", managed(&["pkg"]))
+        } else {
+            (project.as_path(), "folder", Vec::new())
+        };
+
+        write::apply_at(
+            request_root,
+            &managed,
+            &GitWriteOp::Stage {
+                rel_path: rel_path.into(),
+            },
+        )
+        .unwrap();
+
+        let (index_root, expected) = if nested {
+            (project.as_path(), "A\tfolder/new.txt")
+        } else {
+            (root, "A\tpkg/folder/new.txt")
+        };
+        assert_eq!(
+            git_stdout(index_root, &["diff", "--cached", "--name-status"]),
+            expected
+        );
+        assert_eq!(git_stdout(root, &["diff", "--name-only"]), "file.txt");
+    }
+}
+
+#[test]
 fn unstaging_a_new_file_makes_it_untracked() {
     let dir = repository();
     fs::write(dir.path().join("new.txt"), b"new\n").unwrap();
