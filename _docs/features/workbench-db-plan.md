@@ -1,0 +1,87 @@
+---
+id: feat-workbench-db-plan
+title: Plan analyzer — PostgreSQL plans
+kind: feature
+status: draft
+summary: DB mode's plan analyzer — the centre tab a PostgreSQL plan opens in (graph, table, stats and raw views, findings, Re-explain, Ask agent), the capture and pev2-style enrichment, the readers for JSON, XML, YAML and text plans, a pasted plan, and the `*.pgplan.md` document and its viewer.
+read_when: you are changing the plan analyzer — its tab, the plan capture, the enrichment or the finding rules, a plan format reader, the `analyze_plan` tool, or a `*.pgplan.md` document
+updated: 2026-12-13
+verified: 2026-11-10
+code_anchors: [crates/kubiq-db/src/pg/plan/mod.rs, crates/kubiq/src/ui/db/analyzer.rs]
+depends_on: [feat-workbench-db, tech-decisions]
+review_cycle: monthly
+---
+
+# Plan analyzer — PostgreSQL plans
+
+## Purpose
+
+The plan analyzer reads a PostgreSQL plan and shows where its time goes. A SQL tab's plan opens
+it, and so do a pasted plan and a `*.pgplan.md` file. The SQL tab and its **Explain** belong to
+[DB mode](./workbench-db.md). The decisions behind the analyzer are `D263` and `D266` in
+[the decision register](../tech/decisions.md).
+
+## Behaviour
+
+**Open in analyzer** on a PostgreSQL plan opens a centre tab, `Plan · <first words>`, on its own
+session (`D263`). Its toolbar has the views **Graph**, **Table**, **Stats** and **Raw**,
+**Re-explain**, the **Analyze** and **Buffers** toggles and **Ask agent**. The graph draws one card
+for each node, with its exclusive time, a meter and its findings. The left edge of a card has the
+colour of its worst finding (`danger`, `warning`, `info`). The detail pane shows the selected
+node's figures, its findings and every field, grouped. The findings list at the bottom selects a
+node on click. The arrow keys walk the tree, Enter opens or closes the detail, and cmd/ctrl-Enter
+re-explains (key context `DbPlan`). **Ask agent** opens a new agent with `kubiq-sql-read` and a
+brief that holds the statement, the digest and the findings.
+
+## Implementation
+
+The capture is `EXPLAIN (FORMAT JSON, …)` with the options the server version supports
+(`pg::plan::capture::explain_options`: `SETTINGS` from 12, `WAL` and `BUFFERS` without `ANALYZE`
+from 13). The PostgreSQL driver's `explain_with` runs it. A statement that `capture::classify` finds
+read-only runs in `BEGIN READ ONLY`, and so does a plain plan under the read-only guard
+(`ExplainOptions::read_only`). Every analyze is rolled back. Re-explain reads the SQL tab's lock
+again each time. The model, the enrichment and the rules are `kubiq-db`'s `pg/plan/` (`model.rs`,
+`enrich.rs`, `findings.rs`). The enrichment follows pev2: time × loops ÷ processes (the Gather's
+launched workers plus one), exclusive time and cost without InitPlan subtrees, and the estimate
+factor. A CTE's time and buffers are subtracted from the `CTE Scan` nodes that read it, the first
+scan first, so the CTE counts once. A plan reads up to 1 000 JSON levels (`model::MAX_JSON_DEPTH`).
+Every analysis runs on a thread with a 256 MiB stack, reserved and not committed, because a paste
+can mix formats and its depth is known only once it is read. A `CreateIndex` suggestion names only columns a
+condition compares directly, quoted by `pg::quote_ident`: a column only inside a function call
+(`lower(email)`) gives none. The tab caches the graph layout and each node's findings when the plan
+arrives, and the graph builds only the cards in sight. A saved layout keeps the tab's place
+(`PanelKind::DB_PLAN`). After a restart its plan is gone and the panel stays hidden. The rules find hotspots, misestimates, rows removed by a filter, heap fetches, hash and sort
+spills, temporary I/O, cache misses, slow I/O, nested loops, a worker shortfall, lossy bitmaps,
+Memoize misses, disabled nodes, startup cost under a Limit, JIT, planning time, triggers and time
+that no node accounts for. The tab's state is `state/db/analyzer.rs`, its handlers
+`app/db/analyzer.rs`, and its view `ui/db/analyzer.rs`.
+
+The analyzer reads every `EXPLAIN` format (`pg/plan/read.rs`): JSON, XML (`quick-xml`), YAML
+(`serde-saphyr`, under depth and alias limits) and text (`pg/plan/text.rs`, a port of pev2's
+`fromText`). The format is detected for each chunk, and each plan keeps the format of its chunk. A
+paste is cleaned first: the psql `QUERY PLAN` header, the row count, `+` marks, table borders, a
+CSV-quoted cell or quoted lines, force-wrapped lines and an `auto_explain` log head. The text
+reader mends a wrapped line by its parentheses, and a parenthesis inside a `'…'` literal does not
+count. A line that starts a node, an `InitPlan`, a `SubPlan`, a `CTE` or a `Worker` continues the
+line before only when it first closes a parenthesis that line left open. An Incremental Sort's
+`Full-sort Groups` and `Pre-sorted Groups` nest as in JSON. The text reader runs in linear time
+and takes at most 4 MiB (`text::MAX_TEXT`). The analysis runs on the UI thread. A paste with
+several plans gives one **Plan n** pill for each. **Analyze a pasted plan** (the DB explorer's
+header) and **Paste plan** (the analyzer's toolbar) open a tab over the clipboard's text, with no
+connection, so it has no Re-explain and no toggles. The
+`analyze_plan` tool takes every format too. **Save plan…** writes the tab as a `*.pgplan.md`
+document (`pg/plan/doc.rs`): front matter, the `sql` block and the plan verbatim in a `pgplan`
+block. It opens an untitled tab and the Save as question, seeded with `plans/<title>.pgplan.md`.
+A second untitled tab of the same name is numbered before the compound suffix
+(`<title>-2.pgplan.md`), so the viewer still claims it. The front matter is read to the end of each
+line: a `#` in a title is text. A `*.pgplan.md` file opens in the **Plan analyzer** viewer
+(`ui/db/plan_doc.rs`, `D266`), which draws its first `pgplan` block. Its layouts are Preview, Split
+and Source, and an edit re-runs the analysis. The viewer keeps its plan tab in the `PlanDocs`
+global, keyed by the project and the file tab. The editor drops the entry when the file tab closes
+or Save as moves it to another path.
+
+## Related docs
+
+- [DB mode](./workbench-db.md) — the SQL tab, **Explain** and the `explain` and `analyze_plan` tools
+- [DB advanced mode](./workbench-db-advanced.md) — the PostgreSQL administration views
+- [Decision register](../tech/decisions.md) — `D263` and `D266`
