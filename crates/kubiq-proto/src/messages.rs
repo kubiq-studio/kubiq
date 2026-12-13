@@ -34,12 +34,12 @@ use crate::git::{
 };
 use crate::db::{
     ConnectionConfig, DbAgentSettings, DbConnState, DbConnection, DbEditFailure, DbEditor, DbFailure, DbKeystore, DbListing,
-    DbNode, DbOutcome, DbPage, DbRun, DbRunOptions, RowEdit, SecretEdit, StructureScope, PgActivity, PgChange, PgRole, TableProps, TableRef,
+    DbNode, DbPlanAgentState, DbPlanShared, DbOutcome, DbPage, DbRun, DbRunOptions, RowEdit, SecretEdit, StructureScope, PgActivity, PgChange, PgRole, TableProps, TableRef,
 };
 use crate::help::HelpCatalog;
 use crate::ids::{
     AiProviderId, AnnotationId, AskId, BlockId, BrowserReqId, CloneId, CommentId, ConnectId, ConnectionId, DbConnId,
-    DbExportId, DbProbeId, DbQueryId, DbSessionId, KbSourceId, McpSignInId, NavId, NotificationId, OauthAppId, PaneId, ProjectId, PublishId, RepoQueryId, SearchId, SessionId, ShareId, SpawnId,
+    DbExportId, DbPlanId, DbProbeId, DbQueryId, DbSessionId, KbSourceId, McpSignInId, NavId, NotificationId, OauthAppId, PaneId, ProjectId, PublishId, RepoQueryId, SearchId, SessionId, ShareId, SpawnId,
     RemoteCallId, SshProfileId, StepId, SuggestId, TaskId, TaskSrcQueryId, ToolId,
 };
 use crate::kb::{KbSource, KbSourceState, KbSourceStatus};
@@ -2586,6 +2586,20 @@ pub enum Message {
         text: String,
         base_rev: u64,
     },
+    /// A plan tab's "Ask agent": keep this plan for the agents' plan tools under its id. A plan
+    /// the host holds already keeps its notes, proposals and bound agent. No answer.
+    DbPlanPublish {
+        project_id: ProjectId,
+        plan: Box<DbPlanShared>,
+    },
+    /// The user applied or dismissed an agent's proposal. The host drops it, tells the plan's
+    /// agent in one prompt, and broadcasts [`Message::DbPlanAgent`].
+    DbPlanProposalDone {
+        project_id: ProjectId,
+        plan: DbPlanId,
+        proposal: u32,
+        applied: bool,
+    },
     /// Remove a connection; its sessions close and its sealed password goes. Answered with
     /// [`Message::DbConnectionsListed`].
     DeleteDbConnection {
@@ -3043,6 +3057,16 @@ pub enum Message {
         project_id: ProjectId,
         editor: Box<DbEditor>,
         reveal: bool,
+    },
+    /// An agent showed, annotated or proposed on a plan (`show_plan`, `annotate_plan`,
+    /// `propose`), or a proposal was settled. The window opens the plan's tab when it has none,
+    /// marked agent-controlled, and never takes focus. `reveal` shows the tab, and `node` selects
+    /// a node.
+    DbPlanAgent {
+        project_id: ProjectId,
+        state: Box<DbPlanAgentState>,
+        reveal: bool,
+        node: Option<u32>,
     },
     /// An agent runs statements in a shared editor's session. The results follow as
     /// [`Message::DbQueryResult`] for the same `session` and `query`, to everyone.
@@ -4809,6 +4833,9 @@ impl Message {
             | Message::DbEditorEdit { project_id, .. }
             | Message::DbEditorsListed { project_id, .. }
             | Message::DbEditorChanged { project_id, .. }
+            | Message::DbPlanPublish { project_id, .. }
+            | Message::DbPlanProposalDone { project_id, .. }
+            | Message::DbPlanAgent { project_id, .. }
             | Message::DbAgentRun { project_id, .. }
             | Message::ProjectFilesChanged { project_id, .. }
             | Message::ProjectGit { project_id, .. }
@@ -5044,6 +5071,9 @@ impl Message {
             | Message::DbEditorEdit { project_id, .. }
             | Message::DbEditorsListed { project_id, .. }
             | Message::DbEditorChanged { project_id, .. }
+            | Message::DbPlanPublish { project_id, .. }
+            | Message::DbPlanProposalDone { project_id, .. }
+            | Message::DbPlanAgent { project_id, .. }
             | Message::DbAgentRun { project_id, .. }
             | Message::ListWork { project_id, .. }
             | Message::CreateTask { project_id, .. }

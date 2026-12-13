@@ -286,8 +286,10 @@ the engine's guard); the write server sees `rw` connections only and adds `execu
 | `preview_changes` | a JSON list of `PgChange`, rendered with `Render::Preview` (secrets masked); runs nothing, needs no connection |
 | `export_dbml` | the structure as DBML text (see below); `schema?`, `tables?[]`, `timeout_ms?` |
 | `query` | one read-only statement |
-| `explain` (PostgreSQL) | the plan digest of one statement: totals, the worst nodes and the top findings; `analyze?`, `buffers?`. The read server refuses an analyze of a statement that is not read-only. On the write server that analyze is confirmed |
-| `analyze_plan` | the same digest of an `EXPLAIN (FORMAT JSON)` output the agent gives; needs no connection |
+| `explain` (PostgreSQL) | the plan id and digest of one statement: totals, the five slowest nodes and the findings with their ids; `analyze?`, `buffers?`. Without `analyze` it runs at once under `BEGIN READ ONLY`. With `analyze` it is confirmed on both servers: it answers a request id, and the plan or the refusal is the next prompt. A statement that may write needs `rw` access too |
+| `analyze_plan` | the same of a plan the agent gives, in any format, `query?`; needs no connection |
+| `read_plan`, `compare_plans`, `save_plan` | a kept plan's node, subtree or raw text; the delta of two plans; a new `*.pgplan.md` file. A plan is an id, a `kubiq://…/db/plan/<id>#node=<n>` link or a `*.pgplan.md` path ([the analyzer](./workbench-db-plan.md)) |
+| `show_plan`, `annotate_plan`, `propose` | show the plan's tab on a node, put a note on a node, add a proposal card. None runs anything, and none takes focus |
 | `execute` (write only, confirmed) | up to 20 statements, each autocommitted, stopping at the first failure |
 | `apply_changes` (write only, advanced, confirmed) | up to 50 `PgChange`s, `timeout_ms?` for the whole batch (each statement runs with the time that is left), run as the window's batch is: one transaction unless a `CONCURRENTLY` index change, `CREATE`/`DROP TABLESPACE`, `CREATE`/`DROP DATABASE` or `ALTER DATABASE … SET TABLESPACE` forbids it, and such a change runs alone |
 | `edit_rows` (write only, confirmed) | up to 200 row edits of one table (`insert`, `update`, `delete`), as `RowEdit`s in one transaction; a key must name every primary key column |

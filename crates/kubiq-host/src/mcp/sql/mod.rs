@@ -23,6 +23,8 @@
 //! - `encode`: a result as TOON, with the cell rules and the output cap
 //! - `blobs`: what a cut or binary cell was, kept for `get_blob`
 //! - `confirm`: the writes waiting for the user, and the report of how they went
+//! - `plans`: the plans agents name by id, per project, in memory; `plan_tools`: the tools that
+//!   read, save, compare, show, annotate and propose on them (both servers)
 //!
 //! **Each call runs on a thread of its own** ([`super::server::handle`]), at most [`MAX_CALLS`] at
 //! once, because a query waits on a server for as long as the user allowed. The slot is claimed
@@ -36,6 +38,8 @@ pub mod blobs;
 pub mod confirm;
 mod copy;
 pub mod encode;
+pub mod plan_tools;
+pub mod plans;
 mod utility;
 
 use std::sync::Arc;
@@ -85,6 +89,9 @@ pub struct SqlReach {
     armed: Arc<Armed>,
     /// The writes waiting for the user. The coordinator decides and takes them.
     pub writes: Arc<Writes>,
+    /// The plans agents can name (§12 of the PostgreSQL plan): `explain`'s, `analyze_plan`'s and
+    /// the window's "Ask agent".
+    pub plans: Arc<plans::Plans>,
 }
 
 /// A claimed place among the [`MAX_CALLS`]; released on drop.
@@ -104,6 +111,7 @@ impl SqlReach {
             inflight: Arc::new(AtomicUsize::new(0)),
             armed,
             writes: Arc::new(Writes::default()),
+            plans: Arc::new(plans::Plans::default()),
         }
     }
 
@@ -149,7 +157,13 @@ pub fn call(
         "edit_rows" => edit_rows(&who, &args, reach),
         "list_activity" => list_activity(write, &who, &args, reach),
         "explain" => explain(write, &who, &args, reach),
-        "analyze_plan" => analyze_plan(&args),
+        "analyze_plan" => plan_tools::analyze_plan(&who, &args, reach),
+        "save_plan" => plan_tools::save_plan(&who, &args, reach),
+        "read_plan" => plan_tools::read_plan(&who, &args, reach),
+        "compare_plans" => plan_tools::compare_plans(&who, &args, reach),
+        "show_plan" => plan_tools::show_plan(&who, &args, reach),
+        "annotate_plan" => plan_tools::annotate_plan(&who, &args, reach),
+        "propose" => plan_tools::propose(&who, &args, reach),
         "cancel_backend" => signal_backend(&who, &args, reach, false),
         "terminate_backend" => signal_backend(&who, &args, reach, true),
         "run_maintenance" => run_maintenance(&who, &args, reach),
@@ -891,6 +905,7 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
         Write::Explain {
             sql,
             buffers,
+            read_only,
             timeout,
             ..
         } => {
@@ -909,13 +924,16 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
                 write.database.clone(),
                 sql.clone(),
                 opts,
-                false,
+                *read_only,
                 *timeout,
             );
-            match plan
-                .map_err(|f| failure_text(&f))
-                .and_then(|p| plan_answer(&p.raw, Some(&conn.name)))
-            {
+            let answer = plan.map_err(|f| failure_text(&f)).and_then(|p| {
+                let a = kubiq_db::pg::plan::analyze(&p.raw)?;
+                let id =
+                    plan_tools::keep(reach, &who, Some(conn), write.database.clone(), sql, p.raw);
+                plan_tools::digest_answer(&a, id, Some(&conn.name))
+            });
+            match answer {
                 Ok(Value::String(text)) => {
                     format!("Done: the statement ran and was rolled back.\n{text}")
                 }
@@ -1236,19 +1254,11 @@ fn list_activity(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Resul
 /// How many of the slowest nodes the plan tools name.
 const PLAN_TOP: usize = 5;
 
-/// The plan tools' answer: the digest of `pg::plan`, with the connection when there is one.
-fn plan_answer(raw: &str, connection: Option<&str>) -> Result<Value, String> {
-    let analysis = kubiq_db::pg::plan::analyze(raw)?;
-    let mut value = kubiq_db::pg::plan::digest(&analysis, PLAN_TOP);
-    if let (Value::Object(map), Some(name)) = (&mut value, connection) {
-        map.insert("connection".into(), json!(name));
-    }
-    toon_of(&value)
-}
-
-/// `explain`: a PostgreSQL connection, one statement, `analyze` and `buffers`. An analyze of a
-/// statement that is not read-only is refused on the read server, and filed as a write on the
-/// write server (`D262`).
+/// `explain`: a PostgreSQL connection, one statement, `analyze` and `buffers`. Without `analyze`
+/// it runs at once, under `BEGIN READ ONLY`, and answers the digest with a plan id. With
+/// `analyze` it runs nothing: it arms the confirm against the calling conversation and answers a
+/// request id at once. The plan, or the refusal, is the agent's next prompt (`D262`). A statement
+/// that writes or may write needs `rw` access as well, on either server.
 fn explain(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, String> {
     use kubiq_db::pg::plan::classify;
     let sql = args.required_text("sql")?.trim().to_string();
@@ -1271,36 +1281,49 @@ fn explain(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result<Valu
         return Err("'sql' takes one statement".into());
     }
     let check = classify(&sql, kubiq_db::sql::Dialect::Postgres);
-    if analyze && check.needs_confirm() {
-        if !write {
+    if analyze {
+        if check.needs_confirm() && conn.agent.access != DbAgentAccess::Rw {
             return Err(format!(
                 "explain with analyze executes the statement, and this one is classed \"{}\" ({}). \
-                 Use kubiq-sql-write, where the user confirms it, or explain without analyze",
+                 That needs read-write agent access to '{}' as well as the user's confirm. \
+                 Explain without analyze, or ask the user for read-write access",
                 check.class.label(),
-                check.reasons.join(" ")
+                check.reasons.join(" "),
+                conn.name
             ));
         }
-        return file(
-            reach,
+        let caller = who.caller()?;
+        let preview = vec![format!(
+            "EXPLAIN (ANALYZE{}) {sql}",
+            if buffers { ", BUFFERS" } else { "" }
+        )];
+        let request = reach.writes.file(
+            &reach.armed,
             PendingWrite {
-                caller: who.caller()?,
+                caller,
                 tool: "explain",
                 conn,
                 database,
-                preview: vec![format!("EXPLAIN (ANALYZE) {sql}")],
+                preview,
                 write: Write::Explain {
                     sql,
                     buffers,
                     class: check.class.label(),
+                    read_only: !check.needs_confirm(),
                     timeout,
                 },
                 decision: None,
             },
-        );
+        )?;
+        return toon_of(&json!({
+            "status": "awaiting_confirmation",
+            "request": request.to_string(),
+            "class": check.class.label(),
+            "summary": "Nothing has run yet. Explain with analyze executes the statement, so the user confirms it first. End your turn now and say what you are waiting on: the user is asked to run it when your turn ends, and the plan (with its plan id), or the refusal, arrives as your next message.",
+        }));
     }
     // read-only (the `true` below): an open transaction refuses it, never a savepoint
     let opts = kubiq_db::ExplainOptions {
-        analyze,
         buffers,
         ..Default::default()
     };
@@ -1311,19 +1334,16 @@ fn explain(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result<Valu
             who.project,
             &who.path,
             conn.id,
-            database,
-            sql,
+            database.clone(),
+            sql.clone(),
             opts,
             true,
             timeout,
         )
         .map_err(|failure| failure_text(&failure))?;
-    plan_answer(&plan.raw, Some(&conn.name))
-}
-
-/// `analyze_plan`: a plan the agent holds, analyzed without a server.
-fn analyze_plan(args: &Args) -> Result<Value, String> {
-    plan_answer(args.required_text("plan")?, None)
+    let a = kubiq_db::pg::plan::analyze(&plan.raw)?;
+    let id = plan_tools::keep(reach, who, Some(&conn), database, &sql, plan.raw);
+    plan_tools::digest_answer(&a, id, Some(&conn.name))
 }
 
 /// `pid`: a server backend, a positive 32-bit integer.
@@ -1949,16 +1969,19 @@ mod tests {
             "Actual Startup Time": 0.1, "Actual Total Time": 50, "Actual Rows": 10, "Actual Loops": 1,
             "Filter": "(o.customer_id = 4711)", "Rows Removed by Filter": 200000},
             "Execution Time": 51}]"#;
-        let Value::String(text) = analyze_plan(&Args(&json!({ "plan": plan }))).unwrap() else {
+        let a = kubiq_db::pg::plan::analyze(plan).unwrap();
+        let id = kubiq_proto::ids::DbPlanId::generate();
+        let Value::String(text) = plan_tools::digest_answer(&a, id, Some("main")).unwrap() else {
             panic!("TOON text expected");
         };
+        assert!(text.starts_with(&format!("plan: {id}")), "{text}");
+        assert!(text.contains("connection: main"), "{text}");
         assert!(text.contains("Rows removed by filter"), "{text}");
         assert!(
             text.contains("CREATE INDEX ON orders (customer_id);"),
             "{text}"
         );
-        assert!(analyze_plan(&Args(&json!({ "plan": "nope" }))).is_err());
-        assert!(analyze_plan(&Args(&json!({}))).is_err());
+        assert!(kubiq_db::pg::plan::analyze("nope").is_err());
         assert!(
             Args(&json!({"analyze": "yes"}))
                 .flag("analyze", false)

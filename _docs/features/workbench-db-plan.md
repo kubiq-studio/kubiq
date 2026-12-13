@@ -4,10 +4,10 @@ title: Plan analyzer — PostgreSQL plans
 kind: feature
 status: draft
 summary: DB mode's plan analyzer — the centre tab a PostgreSQL plan opens in (graph, table, stats and raw views, findings, Re-explain, Ask agent), the capture and pev2-style enrichment, the readers for JSON, XML, YAML and text plans, a pasted plan, and the `*.pgplan.md` document and its viewer.
-read_when: you are changing the plan analyzer — its tab, the plan capture, the enrichment or the finding rules, a plan format reader, the `analyze_plan` tool, or a `*.pgplan.md` document
+read_when: you are changing the plan analyzer — its tab, the plan capture, the enrichment or the finding rules, a plan format reader, the plan tools and "Ask agent", or a `*.pgplan.md` document
 updated: 2026-12-13
 verified: 2026-11-10
-code_anchors: [crates/kubiq-db/src/pg/plan/mod.rs, crates/kubiq-db/src/pg/plan/compare.rs, crates/kubiq-db/src/pg/plan/redact.rs, crates/kubiq/src/ui/db/analyzer.rs]
+code_anchors: [crates/kubiq-db/src/pg/plan/mod.rs, crates/kubiq-db/src/pg/plan/compare.rs, crates/kubiq-db/src/pg/plan/redact.rs, crates/kubiq-db/src/pg/plan/answer.rs, crates/kubiq-host/src/mcp/sql/plan_tools.rs, crates/kubiq-host/src/mcp/sql/plans.rs, crates/kubiq/src/ui/db/analyzer.rs]
 depends_on: [feat-workbench-db, tech-decisions]
 review_cycle: monthly
 ---
@@ -18,7 +18,7 @@ review_cycle: monthly
 
 The plan analyzer reads a PostgreSQL plan and shows where its time goes. A SQL tab's plan opens
 it, and so do a pasted plan and a `*.pgplan.md` file. The SQL tab and its **Explain** belong to
-[DB mode](./workbench-db.md). The decisions behind the analyzer are `D263` and `D266` in
+[DB mode](./workbench-db.md). The decisions behind the analyzer are `D263`, `D266` and `D267` in
 [the decision register](../tech/decisions.md).
 
 ## Behaviour
@@ -37,8 +37,37 @@ for each node, with its exclusive time, a meter and its findings. The left edge 
 colour of its worst finding (`danger`, `warning`, `info`). The detail pane shows the selected
 node's figures, its findings and every field, grouped. The findings list at the bottom selects a
 node on click. The arrow keys walk the tree, Enter opens or closes the detail, and cmd/ctrl-Enter
-re-explains (key context `DbPlan`). **Ask agent** opens a new agent with `kubiq-sql-read` and a
-brief that holds the statement, the digest and the findings.
+re-explains (key context `DbPlan`).
+
+**Agents** work on the same plan (`D267`). **Ask agent** sends the plan to the host under a plan
+id, redacted when **Redact literals** is on, and a short prompt with a
+`kubiq://<project>/db/plan/<id>#node=<selected>` link. The prompt never pastes the plan. The agent
+bound to the plan gets it, queued while its turn runs. With no bound agent, the new-agent dialog
+opens with the prompt and `kubiq-sql-read` ticked. The first agent that reads, shows, annotates or
+proposes on a plan binds it. A tab with a bound agent is marked agent-controlled: a left edge and
+a ◆ in `agent_controlled`, and an **Agent · <title>** chip. A card counts the notes on its node
+(`✎ n`). The detail pane shows the notes with each agent's name, and the open proposals: the kind,
+the SQL, the reason, the finding ids, and **Apply** and **Dismiss**. **Apply** opens the SQL in a
+SQL tab on the plan's connection, where the user runs it under the tab's own lock and write
+confirm. Either button drops the card, and the host prompts the agent once: an applied proposal
+asks it to explain again and `compare_plans`, a dismissed one tells it not to propose that again.
+An agent's plan that has no tab in the window opens one and never takes focus. `show_plan` also
+shows the tab and selects its node.
+
+The tools are on both SQL servers (`mcp/sql/plan_tools.rs`, the store `mcp/sql/plans.rs`). A plan
+is named by its id, by the link, or by a `*.pgplan.md` path in the project, which keeps one entry
+for each file. The host keeps at most 32 plans for each project, in memory. A plan captured on a
+connection the agent cannot see is refused. `explain` and `analyze_plan` answer the plan id and the
+digest (`pg::plan::digest`), whose findings carry an `id`: their place in the plan's findings.
+`explain` with `analyze` is armed (`D262`): the plan id and digest, or the refusal, are the next
+prompt. `read_plan` answers one node (its figures, every field, its findings, its children and the
+notes on it), a subtree (at most 200 rows) or the raw text (at most 200 000 characters);
+`compare_plans` the totals with their change, the changed node pairs (at most 50) and the findings
+each side has alone (`pg::plan::answer`). `save_plan` writes a new file only, by default
+`plans/<title>.pgplan.md`. `annotate_plan` takes a note of at most 500 characters, 50 for each
+plan. `propose` takes a kind (`index`, `rewrite`, `analyze`, `vacuum`, `setting`), the SQL, a reason
+and finding ids, at most 20 open proposals for each plan. A `rewrite` on a plan with a connection
+also opens a shared editor (`rewrite · <title>`) with the statement.
 
 ## Implementation
 
@@ -108,6 +137,7 @@ or Save as moves it to another path.
 
 ## Related docs
 
-- [DB mode](./workbench-db.md) — the SQL tab, **Explain** and the `explain` and `analyze_plan` tools
+- [DB mode](./workbench-db.md) — the SQL tab, **Explain** and the SQL MCP servers' tool table
 - [DB advanced mode](./workbench-db-advanced.md) — the PostgreSQL administration views
-- [Decision register](../tech/decisions.md) — `D263` and `D266`
+- [Decision register](../tech/decisions.md) — `D263`, `D266` and `D267`
+- [Backlog](../backlog.md) — `G550` and `G551`

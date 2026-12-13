@@ -694,7 +694,7 @@ const SQL_RESTORE_DATABASE: ToolSpec = ToolSpec {
 };
 const SQL_EXPLAIN: ToolSpec = ToolSpec {
     name: "explain",
-    description: "The plan of one PostgreSQL statement, analyzed: totals, the five slowest nodes (exclusive time, percent, rows, estimate) and the findings (severity, rule, node, title, hint, a candidate fix). Never the raw plan. Without `analyze` nothing executes. With `analyze` the statement executes inside a transaction that is rolled back: a read-only statement runs at once in a read-only transaction. A statement that writes, may write (a function the read-only check does not know) or does not parse is refused on kubiq-sql-read, and on kubiq-sql-write it waits for the user's Apply like any write, so end your turn after asking. A rollback does not undo sequence values or work outside the database.",
+    description: "The plan of one PostgreSQL statement, analyzed and kept: the plan id, totals, the five slowest nodes (exclusive time, percent, rows, estimate) and the findings (id, severity, rule, node, title, hint, a candidate fix). Never the raw plan: read_plan gives it. Without `analyze` it runs at once, in a read-only transaction, and nothing executes. With `analyze` the statement executes inside a transaction that is rolled back, so nothing runs at once: the call answers a request id, the user is asked to run it when your turn ends, so end your turn after this call. The plan (with its plan id), or the refusal, arrives as your next message. A statement that writes, may write (a function the read-only check does not know) or does not parse needs read-write agent access to the connection as well. A rollback does not undo sequence values or work outside the database.",
     schema: r#"{
         "type": "object",
         "properties": {
@@ -710,14 +710,78 @@ const SQL_EXPLAIN: ToolSpec = ToolSpec {
 };
 const SQL_ANALYZE_PLAN: ToolSpec = ToolSpec {
     name: "analyze_plan",
-    description: "Analyze a PostgreSQL plan you already hold (from a log, a ticket, a file): the output of EXPLAIN in any format (JSON, XML, YAML or text, as psql or an auto_explain log writes it), with or without ANALYZE and BUFFERS. Runs nothing on a server. Answers like explain: totals, the five slowest nodes and the findings.",
+    description: "Analyze a PostgreSQL plan you already hold (from a log, a ticket, a file): the output of EXPLAIN in any format (JSON, XML, YAML or text, as psql or an auto_explain log writes it), with or without ANALYZE and BUFFERS. Runs nothing on a server. Keeps the plan and answers like explain: the plan id, totals, the five slowest nodes and the findings.",
     schema: r#"{
         "type": "object",
         "properties": {
-            "plan": {"type": "string", "description": "The EXPLAIN output, in any format. With several plans, the first is analyzed."}
+            "plan": {"type": "string", "description": "The EXPLAIN output, in any format. With several plans, the first is analyzed."},
+            "query": {"type": "string", "description": "The statement the plan is of, if you know it."}
         },
         "required": ["plan"]
     }"#,
+};
+/// The `plan` argument every plan tool takes.
+macro_rules! plan_arg {
+    () => {
+        r#""plan": {"type": "string", "description": "A plan id from explain or analyze_plan, a kubiq://<project>/db/plan/<id>#node=<n> link, or a *.pgplan.md path in the project."}"#
+    };
+}
+const SQL_SAVE_PLAN: ToolSpec = ToolSpec {
+    name: "save_plan",
+    description: "Write a plan to a new *.pgplan.md document in the project: front matter, the statement and the plan verbatim. A file that is there is refused. Answers the path.",
+    schema: concat!(
+        r#"{"type": "object", "properties": {"#,
+        plan_arg!(),
+        r#", "path": {"type": "string", "description": "Relative to the project, ending in .pgplan.md. Omit for plans/<title>.pgplan.md."}}, "required": ["plan"]}"#
+    ),
+};
+const SQL_READ_PLAN: ToolSpec = ToolSpec {
+    name: "read_plan",
+    description: "Read a kept plan: one node (its figures, every field, its findings, its children and the notes on it), a subtree (one row for each node under it, at most 200), or the raw plan as EXPLAIN wrote it (at most 200000 characters). A plan the user sent with Redact literals has $n in place of literal values.",
+    schema: concat!(
+        r#"{"type": "object", "properties": {"#,
+        plan_arg!(),
+        r#", "node": {"type": "integer", "minimum": 0, "description": "The node id (pre-order, 0 is the root). Omit for the link's node, else the root."}, "view": {"type": "string", "enum": ["node", "subtree", "raw"], "default": "node"}}, "required": ["plan"]}"#
+    ),
+};
+const SQL_COMPARE_PLANS: ToolSpec = ToolSpec {
+    name: "compare_plans",
+    description: "The delta between two kept plans: each total before and after with the change in percent, the nodes that changed (paired by place in the tree), and the findings each plan has alone.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "before": {"type": "string", "description": "A plan id, a plan link or a *.pgplan.md path."},
+            "after": {"type": "string", "description": "A plan id, a plan link or a *.pgplan.md path."}
+        },
+        "required": ["before", "after"]
+    }"#,
+};
+const SQL_SHOW_PLAN: ToolSpec = ToolSpec {
+    name: "show_plan",
+    description: "Open or show a kept plan in the user's plan analyzer, on a node. The tab is marked as yours and never takes the user's keyboard focus.",
+    schema: concat!(
+        r#"{"type": "object", "properties": {"#,
+        plan_arg!(),
+        r#", "node": {"type": "integer", "minimum": 0}}, "required": ["plan"]}"#
+    ),
+};
+const SQL_ANNOTATE_PLAN: ToolSpec = ToolSpec {
+    name: "annotate_plan",
+    description: "Put a short note on a node of a kept plan, or on the whole plan without `node`. The user sees it, with your name, in the analyzer's graph and node detail. At most 50 notes for each plan.",
+    schema: concat!(
+        r#"{"type": "object", "properties": {"#,
+        plan_arg!(),
+        r#", "node": {"type": "integer", "minimum": 0}, "note": {"type": "string", "maxLength": 500}}, "required": ["plan", "note"]}"#
+    ),
+};
+const SQL_PROPOSE: ToolSpec = ToolSpec {
+    name: "propose",
+    description: "Add a proposal card to the user's plan analyzer: an index, a rewrite, an ANALYZE, a VACUUM or a setting, with its SQL, the reason and the finding ids it answers. Nothing runs: the user applies it on their own connection, through the usual write confirm, or dismisses it, and you are told which in a later message. A rewrite also opens a shared query editor on the plan's connection with the statement, next to the original. Do not propose again what the user dismissed.",
+    schema: concat!(
+        r#"{"type": "object", "properties": {"#,
+        plan_arg!(),
+        r#", "kind": {"type": "string", "enum": ["index", "rewrite", "analyze", "vacuum", "setting"]}, "sql": {"type": "string", "maxLength": 20000}, "reason": {"type": "string", "maxLength": 2000}, "findings": {"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "Finding ids, as explain and read_plan give them."}}, "required": ["plan", "kind", "sql"]}"#
+    ),
 };
 /// The `PgChange` JSON shape, shared by the two change tools' descriptions.
 macro_rules! pg_change_shape {
@@ -2276,6 +2340,12 @@ pub const SERVERS: &[ServerSpec] = &[
             SQL_QUERY,
             SQL_EXPLAIN,
             SQL_ANALYZE_PLAN,
+            SQL_SAVE_PLAN,
+            SQL_READ_PLAN,
+            SQL_COMPARE_PLANS,
+            SQL_SHOW_PLAN,
+            SQL_ANNOTATE_PLAN,
+            SQL_PROPOSE,
             SQL_EXPORT_TABLE,
             SQL_GET_BLOB,
             SQL_OPEN_EDITOR,
@@ -2304,6 +2374,12 @@ pub const SERVERS: &[ServerSpec] = &[
             SQL_QUERY,
             SQL_EXPLAIN,
             SQL_ANALYZE_PLAN,
+            SQL_SAVE_PLAN,
+            SQL_READ_PLAN,
+            SQL_COMPARE_PLANS,
+            SQL_SHOW_PLAN,
+            SQL_ANNOTATE_PLAN,
+            SQL_PROPOSE,
             SQL_EXECUTE,
             SQL_APPLY_CHANGES,
             SQL_EDIT_ROWS,

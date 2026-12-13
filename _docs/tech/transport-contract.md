@@ -1401,12 +1401,14 @@ configuration, a typed `Value`, a `ResultSet`, a `TableRef`, a `RowEdit`, a `Pla
 `crates/kubiq-db` and re-exported by `crates/kubiq-proto/src/db.rs`, which adds only the records
 below.
 
-Six ids, in `ids.rs`: `DbConnId` — minted by the **host** on the first save, on `AiProviderId`'s
+Seven ids, in `ids.rs`: `DbConnId` — minted by the **host** on the first save, on `AiProviderId`'s
 discipline, stable across a rename; `DbSessionId` — minted by the **interface**, one per table or SQL
 tab, so a reply for a closed tab is discarded by id; `DbQueryId` — minted by the interface per run,
 `SearchId`'s discipline, and the handle `DbCancel` stops a statement by; `DbProbeId` — one Test;
 `DbExportId` — one DBML export, minted by the interface; `DbJobId` — one maintenance, backup, restore,
-import or export job, minted by the interface, the handle `DbJobCancel` stops it by.
+import or export job, minted by the interface, the handle `DbJobCancel` stops it by; `DbPlanId` —
+one plan agents can name, minted by the host for `explain` and `analyze_plan` and by the interface
+for a plan tab's "Ask agent" (`D267`).
 
 | Message | Direction | Payload | Responds with |
 |---|---|---|---|
@@ -1467,9 +1469,12 @@ import or export job, minted by the interface, the handle `DbJobCancel` stops it
 | `DbEditorEdit` | UI → host | `project_id`, `session`, `text`, `base_rev` | `DbEditorChanged` |
 | `DbEditorsListed` | host → UI | `project_id`, `editors[]` (`DbEditor`) | — |
 | `DbEditorChanged` | host → UI | `project_id`, `editor` (`DbEditor`), `reveal` | — |
+| `DbPlanPublish` | UI → host | `project_id`, `plan` (`DbPlanShared`) — a plan tab's "Ask agent"; a plan the host holds keeps its notes, proposals and agent | — |
+| `DbPlanProposalDone` | UI → host | `project_id`, `plan` (`DbPlanId`), `proposal` (`u32`), `applied` — the host drops the card and prompts the plan's agent once | `DbPlanAgent`, to everyone |
+| `DbPlanAgent` | host → UI | `project_id`, `state` (`DbPlanAgentState`), `reveal`, `node?` (`u32`) — after `show_plan`, `annotate_plan`, `propose` or a settled proposal; the window opens the plan's tab when it has none and never takes focus | — |
 | `DbAgentRun` | host → UI | `project_id`, `session`, `query`, `statements[]` | `DbQueryResult`s, to everyone, for the same `session` and `query` |
 
-`DbConnectionsListed`, `DbConnectionState`, `DbEditorChanged`, `DbAgentRun` and an agent run's
+`DbConnectionsListed`, `DbConnectionState`, `DbEditorChanged`, `DbPlanAgent`, `DbAgentRun` and an agent run's
 `DbQueryResult`s go to every window of the project, as
 `KbSourcesListed` does, so a settings form and an explorer agree by construction. Every other reply
 goes to the asker only.
@@ -1480,6 +1485,11 @@ goes to the asker only.
 | `DbAgentSettings` | `access` (`DbAgentAccess`), `default` (the connection an agent gets when it names none; at most one per project, never at `none`), `description` |
 | `DbAgentAccess` | `none` (default) · `ro` · `rw` — serialised lowercase |
 | `DbEditor` | `name`, `session` (`DbSessionId`), `conn`, `database?`, `text`, `rev` (bumped per change), `agent_key?`, `agent_title?` — a shared query editor, in the host's memory |
+| `DbPlanShared` | `id` (`DbPlanId`), `title`, `sql` (empty when not known), `raw` (the plan in its own format), `conn?`, `database?`, `redacted` (`$n` in place of literals) |
+| `DbPlanNote` | `node?` (`u32`, pre-order; none for the whole plan), `text`, `agent` (the agent's title) |
+| `DbProposalKind` | `index` · `rewrite` · `analyze` · `vacuum` · `setting` — serialised snake case |
+| `DbPlanProposal` | `id` (`u32`, from 1 per plan), `kind`, `sql`, `reason`, `findings[]` (`u32`, places in the plan's findings), `agent` |
+| `DbPlanAgentState` | `plan` (`DbPlanShared`), `agent_title` (empty while unbound), `agent?` (`AgentId`), `notes[]`, `proposals[]` — the whole state, sent each time |
 | `PasswordState` | `None` · `Saved` · `Missing` (filed, cannot be opened) · `Session` (in the host's memory only) |
 | `SecretEdit` | `Keep` · `Set(Secret)` · `Clear` |
 | `DbKeystore` | `Ready` · `Unavailable(reason)` |

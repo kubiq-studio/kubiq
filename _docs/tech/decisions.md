@@ -6575,6 +6575,25 @@ version adds one small crate (`annotate-snippets`), and a second `serde-saphyr` 
 workspace holds two YAML crates until the `serde_yaml` replacement check runs. A pasted plan
 re-explains only when the dialog names a connection.
 
+### D267 — The plans agents name live in the host, and the window follows one whole-state message
+
+The host keeps every plan an agent can name (`mcp/sql/plans.rs`): a `DbPlanId` for each, per
+project, in memory, at most 32. `explain` and `analyze_plan` keep theirs, a `*.pgplan.md` path
+keeps one entry for each file, and a plan tab's "Ask agent" sends its plan with `DbPlanPublish`.
+The store holds the bound agent (the first that touches the plan), the notes and the open
+proposals. `show_plan`, `annotate_plan`, `propose` and a settled proposal broadcast
+`DbPlanAgent` with the whole `DbPlanAgentState`. `explain` with `analyze` is armed on both
+servers (`D262`), and a statement that may write needs `rw` access as well.
+
+**Why:** the agents run in the host and the analyzer is in the window, and the two talk only
+through messages (`D27`). A store in the host answers an agent's call without a round trip to a
+window that may be closed. The whole state in each message keeps a window that missed one right
+at the next, with no sequence numbers. An analyze executes the statement, so the user confirms it
+on the read server too.
+
+**Cost:** the plans are gone after a restart, and a window's tab keeps only what the last message
+said. A plan text is sent again with each message, so a large plan costs its size each time.
+
 ## Related docs
 
 - [`architecture.md`](./architecture.md) — the rules D3 to D6 produce

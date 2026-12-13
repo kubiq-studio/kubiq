@@ -5347,6 +5347,51 @@ impl Coordinator {
                 );
             }
 
+            // ── the plans agents name (`D267`) ───────────────────────
+            // In memory, beside the SQL servers' writes: answered here, without a thread.
+            Message::DbPlanPublish { project_id, plan } => {
+                self.sql.plans.keep(project_id, *plan);
+            }
+            Message::DbPlanProposalDone {
+                project_id,
+                plan,
+                proposal,
+                applied,
+            } => {
+                let Some(settled) = self.sql.plans.settle(project_id, plan, proposal) else {
+                    return;
+                };
+                self.host.mailbox(To::Everyone).send(Message::DbPlanAgent {
+                    project_id,
+                    state: Box::new(settled.state),
+                    reveal: false,
+                    node: None,
+                });
+                let p = &settled.proposal;
+                let text = if applied {
+                    format!(
+                        "The user applied your {} proposal {} on plan {plan}:\n{}\nCheck that it \
+                         helped: explain the statement again, then compare_plans {plan} with the \
+                         new plan id.",
+                        p.kind.label(),
+                        p.id,
+                        p.sql
+                    )
+                } else {
+                    format!(
+                        "The user dismissed your {} proposal {} on plan {plan}. Nothing ran. Do \
+                         not propose it again.",
+                        p.kind.label(),
+                        p.id
+                    )
+                };
+                if let Some(agent) = settled.agent
+                    && let Some((owner, _)) = self.conversation_owners.get(&agent).copied()
+                {
+                    self.answer_as_turn(owner, agent, text);
+                }
+            }
+
             // ── the extension family (`D265`) ───────────────────────
             // Opaque: the handler registered under its id reads it. None registered is a build
             // that does not have the edition the window speaks for: the window gets a refusal.

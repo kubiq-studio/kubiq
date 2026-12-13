@@ -2131,3 +2131,268 @@ fn postgres_backup_and_restore_end_to_end() {
             .unwrap();
     }
 }
+
+// ── the plan tools (`inbox-postgres-advanced.md` §12) ──────────────────────────────────────────
+
+/// The SQL servers' reach over the rig's service, and its armed table.
+fn plan_reach(rig: &Rig) -> (crate::mcp::SqlReach, Arc<crate::armed::Armed>) {
+    let armed = Arc::new(crate::armed::Armed::new());
+    (crate::mcp::SqlReach::new(rig.agents(), armed.clone()), armed)
+}
+
+fn plan_facts(rig: &Rig, agent: kubiq_proto::work::AgentId) -> crate::mcp::AgentFacts {
+    let path = rig.project_path();
+    std::fs::create_dir_all(&path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    crate::mcp::AgentFacts {
+        key: agent.to_string(),
+        name: "claude 1".into(),
+        harness: "Claude Code".into(),
+        account: None,
+        model: None,
+        mode: None,
+        cwd: path.clone(),
+        session: None,
+        mission: None,
+        remote: None,
+        may_create_workspace: false,
+        project: crate::mcp::ProjectFacts {
+            id: rig.project.to_string(),
+            name: "P".into(),
+            path,
+            ..Default::default()
+        },
+    }
+}
+
+/// One tool call's TOON text, or its refusal.
+fn plan_tool(
+    write: bool,
+    tool: &str,
+    args: serde_json::Value,
+    facts: &crate::mcp::AgentFacts,
+    reach: &crate::mcp::SqlReach,
+) -> Result<String, String> {
+    crate::mcp::sql::call(write, tool, &args, facts, reach).map(|v| match v {
+        serde_json::Value::String(text) => text,
+        other => other.to_string(),
+    })
+}
+
+/// The value of `key: value` in a TOON answer.
+fn toon_field(text: &str, key: &str) -> String {
+    let prefix = format!("{key}: ");
+    text.lines()
+        .find_map(|l| l.trim().strip_prefix(&prefix))
+        .unwrap_or_else(|| panic!("no {key} in {text}"))
+        .trim_matches('"')
+        .to_string()
+}
+
+fn apply_answer() -> kubiq_proto::ask::AskOutcome {
+    kubiq_proto::ask::AskOutcome::Answered(vec![kubiq_proto::ask::AskAnswer {
+        question: 0,
+        chosen: vec![crate::mcp::sql::confirm::APPLY.to_string()],
+        other: None,
+        notes: None,
+    }])
+}
+
+/// `explain` with `analyze` runs nothing: it arms the confirm against the conversation and
+/// answers a request id at once, on the read server too. A statement that writes needs `rw`
+/// access as well. A rejection runs nothing. No server is dialled.
+#[test]
+fn explain_with_analyze_waits_for_the_users_confirm() {
+    let rig = Rig::new();
+    let mut config = ConnectionConfig::new(DbKind::Postgres);
+    config.name = "pg".into();
+    config.host = Some("127.0.0.1".into());
+    config.database = Some("shop".into());
+    let conn = rig.save_agent(
+        None,
+        config.clone(),
+        SecretEdit::Keep,
+        Some(agent(DbAgentAccess::Ro, true, "shop")),
+    )[0]
+        .id;
+    let (reach, armed) = plan_reach(&rig);
+    let me = kubiq_proto::work::AgentId::generate();
+    let facts = plan_facts(&rig, me);
+
+    let text = plan_tool(
+        false,
+        "explain",
+        serde_json::json!({"sql": "SELECT * FROM orders", "analyze": true}),
+        &facts,
+        &reach,
+    )
+    .unwrap();
+    assert_eq!(toon_field(&text, "status"), "awaiting_confirmation");
+    let request: kubiq_proto::ids::AskId = toon_field(&text, "request").parse().unwrap();
+    assert!(armed.holds(request));
+    assert_eq!(reach.writes.len(), 1);
+
+    let refused = plan_tool(
+        false,
+        "explain",
+        serde_json::json!({"sql": "DELETE FROM orders", "analyze": true}),
+        &facts,
+        &reach,
+    )
+    .unwrap_err();
+    assert!(refused.contains("read-write agent access"), "{refused}");
+
+    rig.save_agent(
+        Some(conn),
+        config,
+        SecretEdit::Keep,
+        Some(agent(DbAgentAccess::Rw, true, "shop")),
+    );
+    let text = plan_tool(
+        false,
+        "explain",
+        serde_json::json!({"sql": "DELETE FROM orders", "analyze": true}),
+        &facts,
+        &reach,
+    )
+    .unwrap();
+    let second: kubiq_proto::ids::AskId = toon_field(&text, "request").parse().unwrap();
+    assert_eq!(armed.fire(me).len(), 2, "both confirms rise when the turn ends");
+
+    // a rejection runs nothing, and the agent is told
+    let rejected = kubiq_proto::ask::AskOutcome::Answered(vec![kubiq_proto::ask::AskAnswer {
+        question: 0,
+        chosen: vec![crate::mcp::sql::confirm::REJECT.to_string()],
+        other: None,
+        notes: None,
+    }]);
+    assert!(reach.writes.decide(request, &rejected));
+    assert!(reach.writes.decide(second, &rejected));
+    let report = crate::mcp::sql::confirm::settle(reach.writes.take(&[request, second]), |_| {
+        panic!("nothing runs")
+    });
+    assert_eq!(report.matches("the user rejected it").count(), 2, "{report}");
+}
+
+/// The plan tools end to end against a live PostgreSQL server: `explain`, `read_plan`,
+/// `annotate_plan`, `propose`, `show_plan`, `save_plan`, a plan read from its file,
+/// `compare_plans`, and a confirmed `explain` with `analyze`. Runs only when `DBX_TEST_PG_URL`
+/// names a superuser connection; without it, it returns at once.
+#[test]
+fn plan_tools_end_to_end() {
+    let Some(url) = std::env::var("DBX_TEST_PG_URL").ok().filter(|u| !u.is_empty()) else {
+        return;
+    };
+    let base = kubiq_db::conn::parse_connection_string(&url).unwrap();
+    let mut admin = driver::connect(&base).unwrap();
+    let db = "kubiq_live_plans";
+    admin
+        .execute(&format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)"))
+        .unwrap();
+    admin.execute(&format!("CREATE DATABASE {db}")).unwrap();
+    let mut setup = base.clone();
+    setup.database = Some(db.into());
+    let mut c = driver::connect(&setup).unwrap();
+    c.execute("CREATE TABLE orders (id int, customer_id int)")
+        .unwrap();
+    c.execute("INSERT INTO orders SELECT g, g % 1000 FROM generate_series(1, 20000) g")
+        .unwrap();
+    c.execute("ANALYZE orders").unwrap();
+    drop(c);
+
+    let rig = Rig::new();
+    let mut config = base.clone();
+    config.name = "live".into();
+    config.database = Some(db.into());
+    let password = config.password.take().unwrap_or_default();
+    rig.send(Message::SaveDbConnection {
+        project_id: rig.project,
+        id: None,
+        config: Box::new(config),
+        password: SecretEdit::Set(Secret::new(password)),
+        remember: true,
+        agent: Some(agent(DbAgentAccess::Ro, true, "live")),
+        ssh: None,
+        advanced: true,
+    });
+    rig.listed();
+    let (reach, _armed) = plan_reach(&rig);
+    let me = kubiq_proto::work::AgentId::generate();
+    let facts = plan_facts(&rig, me);
+    let call = |tool: &str, args: serde_json::Value| plan_tool(false, tool, args, &facts, &reach);
+    let sql = "SELECT * FROM orders WHERE customer_id = 7";
+
+    let text = call("explain", serde_json::json!({"sql": sql})).unwrap();
+    let p1 = toon_field(&text, "plan");
+    assert_eq!(toon_field(&text, "connection"), "live");
+    assert_eq!(toon_field(&text, "analyzed"), "false");
+
+    let node = call("read_plan", serde_json::json!({"plan": p1})).unwrap();
+    assert!(node.contains("Seq Scan"), "{node}");
+    let raw = call("read_plan", serde_json::json!({"plan": p1, "view": "raw"})).unwrap();
+    assert!(raw.contains("Node Type"), "{raw}");
+    let link = format!("kubiq://{}/db/plan/{p1}#node=0", rig.project);
+    assert!(call("read_plan", serde_json::json!({"plan": link, "view": "subtree"})).is_ok());
+    assert!(call("read_plan", serde_json::json!({"plan": p1, "node": 99})).is_err());
+
+    let noted = call(
+        "annotate_plan",
+        serde_json::json!({"plan": p1, "node": 0, "note": "no index on customer_id"}),
+    )
+    .unwrap();
+    assert_eq!(toon_field(&noted, "notes"), "1");
+    let proposed = call(
+        "propose",
+        serde_json::json!({"plan": p1, "kind": "rewrite",
+            "sql": "SELECT id FROM orders WHERE customer_id = 7", "reason": "fewer columns"}),
+    )
+    .unwrap();
+    assert_eq!(toon_field(&proposed, "proposal"), "1");
+    assert!(call("propose", serde_json::json!({"plan": p1, "kind": "drop", "sql": "x"})).is_err());
+    call("show_plan", serde_json::json!({"plan": p1, "node": 0})).unwrap();
+    // the window hears each, with the plan as it stands; the rewrite opens a shared editor
+    let mut editor = false;
+    let shown = rig.next(|m| match m {
+        Message::DbEditorChanged { .. } => {
+            editor = true;
+            None
+        }
+        Message::DbPlanAgent { state, reveal: true, node, .. } => Some((state, node)),
+        _ => None,
+    });
+    assert!(editor, "the rewrite opened a shared editor");
+    assert_eq!(shown.1, Some(0));
+    assert_eq!(shown.0.agent, Some(me));
+    assert_eq!(shown.0.agent_title, "claude 1");
+    assert_eq!(shown.0.notes.len(), 1);
+    assert_eq!(shown.0.proposals.len(), 1);
+
+    let saved = call("save_plan", serde_json::json!({"plan": p1})).unwrap();
+    let path = toon_field(&saved, "path");
+    assert!(path.starts_with("plans/") && path.ends_with(".pgplan.md"), "{path}");
+    assert!(call("save_plan", serde_json::json!({"plan": p1})).is_err(), "a new file only");
+    let from_file = call("read_plan", serde_json::json!({"plan": path})).unwrap();
+    let p_file = toon_field(&from_file, "plan");
+    assert_ne!(p_file, p1);
+
+    let cmp = call("compare_plans", serde_json::json!({"before": p1, "after": p_file})).unwrap();
+    assert!(cmp.contains("Total cost"), "{cmp}");
+
+    // analyze: filed, then run once the user applies it
+    let text = call("explain", serde_json::json!({"sql": sql, "analyze": true})).unwrap();
+    let request: kubiq_proto::ids::AskId = toon_field(&text, "request").parse().unwrap();
+    assert!(reach.writes.decide(request, &apply_answer()));
+    let report = crate::mcp::sql::confirm::settle(reach.writes.take(&[request]), |w| {
+        crate::mcp::sql::run_confirmed(&reach, w)
+    });
+    assert!(report.contains("Done: the statement ran and was rolled back"), "{report}");
+    let p2 = toon_field(&report, "plan");
+    assert!(report.contains("analyzed: true"), "{report}");
+    let cmp = call("compare_plans", serde_json::json!({"before": p1, "after": p2})).unwrap();
+    assert!(cmp.contains("Execution ms"), "{cmp}");
+
+    drop(rig);
+    admin
+        .execute(&format!("DROP DATABASE {db} WITH (FORCE)"))
+        .unwrap();
+}

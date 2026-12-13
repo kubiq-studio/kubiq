@@ -29,7 +29,9 @@ use kubiq_db::pg::plan::capture::ExplainGates;
 use kubiq_db::pg::plan::compare::{Comparison, compare};
 use kubiq_db::pg::plan::{Analysis, AnalyzeCheck, Format, PgNode, Severity, doc, redact};
 use kubiq_db::pg::version::PgVersion;
-use kubiq_proto::ids::{DbConnId, DbQueryId, DbSessionId, ProjectId};
+use kubiq_proto::db::{DbPlanAgentState, DbPlanNote, DbPlanProposal, DbPlanShared};
+use kubiq_proto::ids::{DbConnId, DbPlanId, DbQueryId, DbSessionId, ProjectId};
+use kubiq_proto::work::AgentId;
 
 /// What every plan tab key starts with.
 const PREFIX: &str = "dbplan:";
@@ -291,6 +293,16 @@ pub struct DbPlanTab {
     pub layout: Vec<(f32, f32)>,
     /// The findings on each node, by node id. Computed when the plan arrives.
     pub marks: Vec<NodeMarks>,
+    /// The id the host keeps this plan under for agents (§12): minted by the first "Ask agent",
+    /// or the host's for a plan an agent showed.
+    pub plan_id: Option<DbPlanId>,
+    /// The agent bound to the plan (the first that touched it) and its title. The tab is marked
+    /// agent-controlled while one is.
+    pub agent: Option<AgentId>,
+    pub agent_title: String,
+    /// The agents' notes on the nodes, and their open proposals, as the host last sent them.
+    pub notes: Vec<DbPlanNote>,
+    pub proposals: Vec<DbPlanProposal>,
 }
 
 /// The findings on one node, as the graph and the table draw them.
@@ -369,7 +381,66 @@ impl DbPlanTab {
             scroll: ScrollHandle::new(),
             layout: Vec::new(),
             marks: Vec::new(),
+            plan_id: None,
+            agent: None,
+            agent_title: String::new(),
+            notes: Vec::new(),
+            proposals: Vec::new(),
         }
+    }
+
+    /// The plan as the host keeps it for agents, under `id`: redacted when Redact literals is on.
+    pub fn shared(&self, id: DbPlanId) -> DbPlanShared {
+        let (sql, raw) = if self.redact {
+            redact::redact(&self.sql, &self.raw)
+        } else {
+            (self.sql.clone(), self.raw.clone())
+        };
+        DbPlanShared {
+            id,
+            title: self.short_title().to_string(),
+            sql,
+            raw,
+            conn: self.conn,
+            database: self.database.clone(),
+            redacted: self.redact,
+        }
+    }
+
+    /// Take what agents left on the plan.
+    pub fn adopt(&mut self, state: &DbPlanAgentState) {
+        self.plan_id = Some(state.plan.id);
+        if !state.agent_title.is_empty() {
+            self.agent = state.agent;
+            self.agent_title = state.agent_title.clone();
+        }
+        self.notes = state.notes.clone();
+        self.proposals = state.proposals.clone();
+    }
+
+    /// The "Ask agent" prompt (§12.2): short, with a link the agent reads through `read_plan`.
+    /// It never pastes the plan.
+    pub fn ask_prompt(&self, project: ProjectId, id: DbPlanId) -> String {
+        let redacted = if self.redact {
+            " Its literals are redacted to $n placeholders."
+        } else {
+            ""
+        };
+        format!(
+            "Why is this PostgreSQL plan slow, and what would make it faster?\n\n\
+             Plan: kubiq://{project}/db/plan/{id}#node={}\n\n\
+             Read it with read_plan on kubiq-sql-read (the link's node is the one I am looking \
+             at).{redacted} Put short notes on nodes with annotate_plan and changes with propose. \
+             Do not apply anything.",
+            self.selected
+        )
+    }
+
+    /// The notes on one node.
+    pub fn notes_on(&self, node: usize) -> impl Iterator<Item = &DbPlanNote> {
+        self.notes
+            .iter()
+            .filter(move |n| n.node.is_some_and(|id| id as usize == node))
     }
 
     /// A pasted plan, with no connection and no plan yet: `Plan · pasted`.
@@ -820,6 +891,59 @@ mod tests {
             "SELECT 1".into(),
             PLAN.into(),
         )
+    }
+
+    #[test]
+    fn ask_agent_shares_a_redacted_plan_and_links_it_without_pasting_it() {
+        let mut t = DbPlanTab::new(
+            Some(DbConnId::generate()),
+            None,
+            "SELECT * FROM orders WHERE note = 'secret'".into(),
+            PLAN.replace("\"Relation Name\": \"orders\"", "\"Relation Name\": \"orders\",\n \"Filter\": \"(note = 'secret'::text)\"\n"),
+        );
+        t.redact = true;
+        let (project, id) = (ProjectId::generate(), DbPlanId::generate());
+        let shared = t.shared(id);
+        assert!(shared.redacted);
+        assert!(!shared.sql.contains("secret"), "{}", shared.sql);
+        assert!(!shared.raw.contains("secret"), "{}", shared.raw);
+        assert_eq!(shared.conn, t.conn);
+        let prompt = t.ask_prompt(project, id);
+        assert!(prompt.contains(&format!("kubiq://{project}/db/plan/{id}#node=1")));
+        assert!(prompt.contains("redacted"));
+        assert!(!prompt.contains("orders"), "the prompt never pastes the plan");
+    }
+
+    #[test]
+    fn a_tab_takes_what_agents_left_and_keeps_the_first_agent() {
+        let mut t = tab();
+        let id = DbPlanId::generate();
+        let agent = AgentId::generate();
+        let state = DbPlanAgentState {
+            plan: t.shared(id),
+            agent_title: "claude".into(),
+            agent: Some(agent),
+            notes: vec![DbPlanNote {
+                node: Some(1),
+                text: "no index".into(),
+                agent: "claude".into(),
+            }],
+            proposals: Vec::new(),
+        };
+        t.adopt(&state);
+        assert_eq!(t.plan_id, Some(id));
+        assert_eq!(t.agent, Some(agent));
+        assert_eq!(t.notes_on(1).count(), 1);
+        assert_eq!(t.notes_on(0).count(), 0);
+        // a state with no agent yet does not unbind the tab
+        t.adopt(&DbPlanAgentState {
+            agent_title: String::new(),
+            agent: None,
+            notes: Vec::new(),
+            ..state
+        });
+        assert_eq!(t.agent_title, "claude");
+        assert!(t.notes.is_empty());
     }
 
     #[test]

@@ -728,6 +728,13 @@ impl AppState {
                 reveal,
             } => self.on_db_editor(project_id, *editor, reveal, cx),
 
+            Message::DbPlanAgent {
+                project_id,
+                state,
+                reveal,
+                node,
+            } => self.on_db_plan_agent(project_id, *state, reveal, node, cx),
+
             Message::DbAgentRun {
                 project_id,
                 session,

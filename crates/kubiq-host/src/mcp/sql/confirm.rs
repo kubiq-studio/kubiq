@@ -2,7 +2,7 @@
 //!
 //! A write tool (`execute`, `apply_changes`, `edit_rows`, `cancel_backend`, `terminate_backend`,
 //! `run_maintenance`, `import_table`, `backup_database`, `restore_database`, a writing
-//! `run_editor`) runs nothing. It
+//! `run_editor`, and an `explain` with `analyze` on either server) runs nothing. It
 //! checks its arguments, renders the SQL it would run, files a [`PendingWrite`] here and arms a
 //! confirm dialog against the calling conversation ([`crate::armed::Armed`], `D210`). The tool
 //! returns at once. The dialog is raised when the turn ends, with the connection, the database and
@@ -88,13 +88,15 @@ pub enum Write {
         about: String,
         timeout: Duration,
     },
-    /// `explain` with `analyze` of a statement that writes or may write: it executes, in a
-    /// transaction that is rolled back.
+    /// `explain` with `analyze`, on either server: it executes, in a transaction that is rolled
+    /// back. The report holds the plan's id and digest.
     Explain {
         sql: String,
         buffers: bool,
-        /// The class `pg::plan::classify` gave: `write`, `may write` or `unknown`.
+        /// The class `pg::plan::classify` gave: `read-only`, `write`, `may write` or `unknown`.
         class: &'static str,
+        /// The class is `read-only`: it runs under `BEGIN READ ONLY`.
+        read_only: bool,
         timeout: Duration,
     },
     /// `run_maintenance`: one `VACUUM`, `ANALYZE`, `REINDEX` or `CLUSTER`, in autocommit on the

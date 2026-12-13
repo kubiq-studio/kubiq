@@ -9,6 +9,11 @@
 //! walk the nodes, Enter opens or closes the detail, cmd/ctrl-Enter re-explains: the key context is
 //! [`PLAN_CONTEXT`]. The state is `state/db/analyzer.rs`, the handlers `app/db/analyzer.rs`.
 //!
+//! A plan an agent is bound to (§12) is marked agent-controlled: a left edge in
+//! `agent_controlled`, a ◆ on the tab label and an "Agent · <title>" chip. A card counts the
+//! agents' notes on its node (`✎ n`), and the detail pane shows those notes and the open
+//! proposals, each with Apply and Dismiss.
+//!
 //! A plan without a connection (pasted, or a `*.pgplan.md` document's) has no Re-explain and no
 //! toggles. A text with several plans shows one pill for each. [`body`] draws any plan tab, so the
 //! document viewer (`ui::db::plan_doc`) draws its own with it.
@@ -77,15 +82,28 @@ fn meta() -> gpui::Pixels {
 
 pub fn tab(app: &AppState, key: &str) -> TabInfo {
     let tab = app.db_plan_lookup(key);
+    let agent = tab.filter(|t| controlled(t));
     TabInfo {
-        label: tab
-            .map_or_else(|| "Plan".to_string(), |t| t.title.clone())
-            .into(),
+        label: match (tab, agent) {
+            (Some(t), Some(_)) => format!("◆ {}", t.title),
+            (Some(t), None) => t.title.clone(),
+            (None, _) => "Plan".to_string(),
+        }
+        .into(),
+        title_colour: agent.map_or_else(theme::text, |_| theme::agent_controlled()),
         dot_colour: tab.filter(|t| t.is_running()).map(|_| theme::info()),
         dot_pulse: tab.is_some_and(DbPlanTab::is_running),
-        tooltip: tab.map(|t| SharedString::from(t.sql.clone())),
+        tooltip: tab.map(|t| match agent {
+            Some(_) => SharedString::from(format!("Controlled by {}\n{}", t.agent_title, t.sql)),
+            None => SharedString::from(t.sql.clone()),
+        }),
         ..TabInfo::default()
     }
+}
+
+/// An agent is bound to the plan: the tab is marked agent-controlled (§13.3).
+fn controlled(tab: &DbPlanTab) -> bool {
+    !tab.agent_title.is_empty()
 }
 
 pub fn render(
@@ -138,7 +156,7 @@ pub fn body(
         .analysis
         .as_ref()
         .filter(|_| tab.detail && !matches!(tab.view, PlanView::Raw | PlanView::Compare))
-        .map(|a| detail(tab, a));
+        .map(|a| detail(tab, a, key, cx));
     div()
         .id(crate::ui::eid("db-plan-body", tab.session))
         // A file dropped here is read and analyzed in a new plan tab (§11.6).
@@ -160,6 +178,10 @@ pub fn body(
         .min_w(px(0.))
         .min_h(px(0.))
         .bg(theme::pane_bg())
+        .when(controlled(tab), |this| {
+            this.border_l(px(theme::accent_edge()))
+                .border_color(theme::agent_controlled())
+        })
         .child(toolbar(tab, key, cx))
         .when_some(tab.confirm.as_ref(), |this, check| {
             this.child(confirm_bar(key, &check.question(), cx))
@@ -307,6 +329,21 @@ fn toolbar(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> AnyElement
             ))
         })
         .child(div().flex_1())
+        .when(controlled(tab), |this| {
+            this.child(
+                div()
+                    .flex_none()
+                    .max_w(px(theme::scaled(220.0)))
+                    .truncate()
+                    .px_2()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .text_color(theme::agent_controlled())
+                    .bg(theme::agent_controlled_soft())
+                    .child(format!("Agent · {}", tab.agent_title)),
+            )
+        })
         .when_some(tab.format, |this, f| {
             this.child(
                 div()
@@ -639,7 +676,7 @@ fn graph(
                     worst.map_or_else(theme::accent, severity_colour),
                 ))),
         )
-        .child(badges(marks));
+        .child(badges(marks, tab.notes_on(id).count()));
         board.block((x, y, CARD.0, CARD.1), card);
     }
     blocks::scroller(crate::ui::eid("db-plan-graph", tab.session), &tab.scroll)
@@ -647,8 +684,9 @@ fn graph(
         .into_any_element()
 }
 
-/// `▲ High ▲ Medium ◆ 2`: one mark per severity above Info, then how many more.
-fn badges(marks: &NodeMarks) -> AnyElement {
+/// `▲ High ▲ Medium ◆ 2`: one mark per severity above Info, then how many more, then the agents'
+/// notes on the node in `agent_controlled` ink (`✎ 1`).
+fn badges(marks: &NodeMarks, notes: usize) -> AnyElement {
     let sevs = &marks.severities;
     let total = marks.count;
     div()
@@ -662,6 +700,9 @@ fn badges(marks: &NodeMarks) -> AnyElement {
         )
         .when(total > 0, |this| {
             this.child(mono(format!("◆ {total}"), theme::text_faint()).text_size(meta()))
+        })
+        .when(notes > 0, |this| {
+            this.child(mono(format!("✎ {notes}"), theme::agent_controlled()).text_size(meta()))
         })
         .into_any_element()
 }
@@ -1186,7 +1227,94 @@ fn heading(text: &str) -> AnyElement {
         .into_any_element()
 }
 
-fn detail(tab: &DbPlanTab, a: &Analysis) -> AnyElement {
+/// The agents' open proposals (§13.3): the kind, the SQL, the reason and the findings it answers,
+/// with Apply (only on a plan with a connection) and ✕.
+fn proposals(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> Vec<AnyElement> {
+    let mut out = Vec::new();
+    if tab.proposals.is_empty() {
+        return out;
+    }
+    out.push(heading("Proposals"));
+    for p in &tab.proposals {
+        let id = p.id;
+        let findings = if p.findings.is_empty() {
+            String::new()
+        } else {
+            let ids: Vec<String> = p.findings.iter().map(|f| format!("#{f}")).collect();
+            format!(" · answers {}", ids.join(" "))
+        };
+        out.push(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .mb_2()
+                .p_2()
+                .border_l(px(theme::accent_edge()))
+                .border_color(theme::agent_controlled())
+                .bg(theme::agent_controlled_soft())
+                .text_size(meta())
+                .child(div().text_color(theme::agent_controlled()).child(format!(
+                    "◆ {} · {}{findings}",
+                    p.kind.label(),
+                    p.agent
+                )))
+                .child(mono(p.sql.clone(), theme::text()).text_size(meta()))
+                .when(!p.reason.is_empty(), |d| {
+                    d.child(div().text_color(theme::text_muted()).child(p.reason.clone()))
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .when(tab.conn.is_some(), |d| {
+                            d.child(ghost_button(
+                                crate::ui::eid2("db-plan-apply", tab.session, id),
+                                Some(IconName::Check),
+                                "Apply",
+                                click(cx, key, move |this, k, _, cx| {
+                                    this.db_plan_proposal(k, id, true, cx)
+                                }),
+                            ))
+                        })
+                        .child(ghost_button(
+                            crate::ui::eid2("db-plan-dismiss", tab.session, id),
+                            Some(IconName::Close),
+                            "Dismiss",
+                            click(cx, key, move |this, k, _, cx| {
+                                this.db_plan_proposal(k, id, false, cx)
+                            }),
+                        )),
+                )
+                .into_any_element(),
+        );
+    }
+    out
+}
+
+/// The agents' notes on one node, each with its agent's name.
+fn notes(tab: &DbPlanTab, node: usize) -> Vec<AnyElement> {
+    let mut out = Vec::new();
+    let on: Vec<_> = tab.notes_on(node).collect();
+    if on.is_empty() {
+        return out;
+    }
+    out.push(heading("Agent notes"));
+    for n in on {
+        out.push(
+            div()
+                .pb_1()
+                .text_size(meta())
+                .text_color(theme::agent_controlled())
+                .child(format!("✎ {}: {}", n.agent, n.text))
+                .into_any_element(),
+        );
+    }
+    out
+}
+
+fn detail(tab: &DbPlanTab, a: &Analysis, key: &str, cx: &mut Context<AppState>) -> AnyElement {
     let Some(n) = a.plan.node(tab.selected) else {
         return div().into_any_element();
     };
@@ -1247,6 +1375,8 @@ fn detail(tab: &DbPlanTab, a: &Analysis) -> AnyElement {
             )
         })
         .children(rows)
+        .children(notes(tab, c.id))
+        .children(proposals(tab, key, cx))
         .child(heading("Findings on this node"));
     if on.is_empty() {
         body = body.child(

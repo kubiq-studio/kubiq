@@ -993,6 +993,11 @@ impl AgentDb {
         ))
     }
 
+    /// Broadcast a message to every window: the plan tools' `DbPlanAgent`.
+    pub fn announce(&self, message: Message) {
+        self.everyone.send(message);
+    }
+
     fn changed(&self, project: ProjectId, report: &EditorReport, reveal: bool) {
         self.everyone.send(Message::DbEditorChanged {
             project_id: project,

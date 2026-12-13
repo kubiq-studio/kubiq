@@ -515,7 +515,7 @@ fn analyze_classification() {
 }
 
 #[test]
-fn digest_and_brief() {
+fn digest_names_the_slowest_nodes_and_numbers_the_findings() {
     let a = analyze(ORDERS).unwrap();
     let d = digest(&a, 5);
     assert_eq!(d["execution_ms"], 812.0);
@@ -523,12 +523,15 @@ fn digest_and_brief() {
     assert_eq!(d["slowest"][0]["label"], "Parallel Seq Scan on orders o");
     assert_eq!(d["slowest"].as_array().unwrap().len(), 5);
     assert_eq!(d["findings"][0]["severity"], "high");
-    let b = brief("SELECT 1", "shop", &a);
-    assert!(b.contains("\"shop\""));
-    assert!(b.contains("execution 812.0 ms"));
-    assert!(b.contains("High: Rows removed by filter"));
-    assert!(b.contains("CREATE INDEX ON public.orders (customer_id);"));
-    assert!(b.contains("Do not apply them."));
+    assert_eq!(d["findings"][0]["id"], 0);
+    assert_eq!(d["findings"][1]["id"], 1);
+    assert!(
+        d["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["suggestion"] == "CREATE INDEX ON public.orders (customer_id);")
+    );
 }
 
 #[test]

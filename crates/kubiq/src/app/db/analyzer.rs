@@ -32,7 +32,8 @@ use crate::state::db::sql::ResultBody;
 use crate::state::new_agent::NewAgentOpen;
 use crate::state::workbench::FileDialog;
 use kubiq_db::sql::Dialect;
-use kubiq_proto::db::{DbOutcome, DbRun, DbRunOptions};
+use kubiq_proto::db::{DbOutcome, DbPlanAgentState, DbRun, DbRunOptions};
+use kubiq_proto::ids::DbPlanId;
 
 impl AppState {
     /// The plan tab a panel key names, looked up across every project the window holds, so the
@@ -584,34 +585,46 @@ impl AppState {
         cx.notify();
     }
 
-    /// Ask agent: the new-agent dialog with the statement, the plan summary and the findings as
-    /// its first prompt, and the SQL read server ticked.
+    /// Ask agent (§12.2): the plan goes to the host for the agents' plan tools, redacted when
+    /// Redact literals is on, and a short prompt with its link goes to an agent. The agent bound
+    /// to the plan gets it (queued while its turn runs). Else the new-agent dialog opens with the
+    /// prompt and the SQL read server ticked, and the first agent that reads the plan binds it.
     pub fn db_plan_ask_agent(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(db) = self.db(cx) else {
+        let Some(project) = self.project(cx) else {
             return;
         };
-        let prompt = match db.plan_tab(key) {
-            Some(tab) => {
-                let Some(analysis) = &tab.analysis else {
-                    return;
-                };
-                let name = tab
-                    .conn
-                    .and_then(|c| db.connection(c))
-                    .map(|c| c.config.name.clone())
-                    .unwrap_or_default();
-                kubiq_db::pg::plan::brief(&tab.sql, &name, analysis)
-            }
-            None => {
-                let Some(tab) = plan_docs(cx).by_key_mut(key) else {
-                    return;
-                };
-                let Some(analysis) = &tab.analysis else {
-                    return;
-                };
-                kubiq_db::pg::plan::brief(&tab.sql, "", analysis)
-            }
+        let Some(tab) = self.db_plan_mut(key, cx) else {
+            return;
         };
+        if tab.analysis.is_none() {
+            return;
+        }
+        let id = *tab.plan_id.get_or_insert_with(DbPlanId::generate);
+        let shared = tab.shared(id);
+        let prompt = tab.ask_prompt(project, id);
+        let bound = tab.agent;
+        self.bus.send(Message::DbPlanPublish {
+            project_id: project,
+            plan: Box::new(shared),
+        });
+        if let Some(agent) = bound
+            && let Some(open) = self.projects.get(&project)
+            && let Some(conversation) = open.conversations.get(&agent)
+        {
+            if self.holds_prompts(conversation) {
+                if let Some(conversation) = self
+                    .projects
+                    .get_mut(&project)
+                    .and_then(|open| open.conversations.get_mut(&agent))
+                {
+                    conversation.enqueue(prompt);
+                }
+            } else {
+                self.send_prompt(agent, prompt);
+            }
+            cx.notify();
+            return;
+        }
         self.open_new_agent(
             NewAgentOpen {
                 tags: None,
@@ -622,6 +635,98 @@ impl AppState {
             window,
             cx,
         );
+    }
+
+    /// An agent showed, annotated or proposed on a plan (`DbPlanAgent`). The plan's tab takes
+    /// what the agent left. A plan with no tab here opens one, read off the window's thread. The
+    /// tab is revealed only when `reveal` says so, and never takes focus.
+    pub(super) fn on_db_plan_agent(
+        &mut self,
+        project: ProjectId,
+        state: DbPlanAgentState,
+        reveal: bool,
+        node: Option<u32>,
+        cx: &mut Context<Self>,
+    ) {
+        let on_screen = self.project(cx) == Some(project);
+        let Some(open) = self.projects.get_mut(&project) else {
+            return;
+        };
+        let id = state.plan.id;
+        let key = match open.db.plans.iter_mut().find(|t| t.plan_id == Some(id)) {
+            Some(tab) => {
+                tab.adopt(&state);
+                if let Some(n) = node {
+                    tab.selected = n as usize;
+                    tab.detail = true;
+                }
+                tab.key.clone()
+            }
+            None => {
+                let p = &state.plan;
+                let mut tab = DbPlanTab::empty(p.conn, p.database.clone(), p.sql.clone());
+                tab.title = format!("Plan · {}", p.title);
+                tab.redact = p.redacted;
+                tab.version = p.conn.and_then(|c| conn_version(&open.db, c));
+                tab.read_only = p.conn.is_none_or(|c| open.db.is_read_only(c));
+                tab.adopt(&state);
+                let key = tab.key.clone();
+                let (generation, mut job) = tab.job(p.raw.clone(), Before::None);
+                if let Some(n) = node {
+                    tab.selected = n as usize;
+                    job.keep_place = true;
+                }
+                open.db.plans.push(tab);
+                self.db_plan_spawn(key.clone(), generation, job, cx);
+                key
+            }
+        };
+        if on_screen {
+            let kind = PanelKind::DbPlan(key);
+            if !self.panels.contains_key(&kind) {
+                self.pending_panels.push(PanelEdit::Open(kind.clone()));
+            }
+            if reveal {
+                self.pending_panels.push(PanelEdit::Reveal(kind));
+            }
+        }
+        cx.notify();
+    }
+
+    /// A proposal card's Apply or Dismiss. Apply opens the SQL in a SQL tab on the plan's
+    /// connection, where the user runs it under the tab's own lock and write confirm. Either way
+    /// the host drops the card and tells the agent.
+    pub fn db_plan_proposal(
+        &mut self,
+        key: &str,
+        proposal: u32,
+        apply: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let Some(tab) = self.db_plan_mut(key, cx) else {
+            return;
+        };
+        let Some(plan) = tab.plan_id else {
+            return;
+        };
+        let Some(at) = tab.proposals.iter().position(|p| p.id == proposal) else {
+            return;
+        };
+        let card = tab.proposals.remove(at);
+        let (conn, database) = (tab.conn, tab.database.clone());
+        self.bus.send(Message::DbPlanProposalDone {
+            project_id: project,
+            plan,
+            proposal,
+            applied: apply,
+        });
+        if apply && let Some(conn) = conn {
+            self.open_db_sql_text(conn, database, card.sql, cx);
+        }
+        cx.notify();
     }
 
     /// Close the plan tabs of one connection.

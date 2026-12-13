@@ -11,13 +11,15 @@
 //! - [`doc`]: the `*.pgplan.md` document, a plan kept as a file
 //! - [`compare`]: two plans of one statement, side by side
 //! - [`redact`]: the literals of a statement and its plan, replaced by `$n` placeholders
+//! - [`answer`]: the plan tools' answers — one node, a subtree, a comparison
 //!
-//! [`analyze`] reads, enriches and checks in one call. [`digest`] and [`brief`] are what an agent
-//! gets: a compact summary for the MCP tools, and the prompt of "Ask agent". All of it is pure: no
+//! [`analyze`] reads, enriches and checks in one call. [`digest`] is what an agent gets from
+//! `explain` and `analyze_plan`: a compact summary with the finding ids. All of it is pure: no
 //! driver, no server.
 //!
 //! pev2 is `dalibo/pev2` at `cade6313b56be7dc412b1f413eb4c712cc0c1503`, PostgreSQL License.
 
+pub mod answer;
 pub mod capture;
 pub mod compare;
 pub mod doc;
@@ -152,8 +154,10 @@ pub fn digest(a: &Analysis, top: usize) -> Value {
     let findings: Vec<Value> = a
         .findings
         .iter()
-        .map(|f| {
+        .enumerate()
+        .map(|(id, f)| {
             json!({
+                "id": id,
                 "severity": f.severity,
                 "rule": f.rule,
                 "node": f.node,
@@ -177,77 +181,4 @@ pub fn digest(a: &Analysis, top: usize) -> Value {
         "slowest": slowest,
         "findings": findings,
     })
-}
-
-/// The "Ask agent" prompt: the statement, the totals, the slowest nodes and the findings, in a
-/// few lines. It names the SQL read tools to look further.
-pub fn brief(sql: &str, connection: &str, a: &Analysis) -> String {
-    let p = &a.plan;
-    let s = &p.summary;
-    let on = match connection {
-        "" => String::new(),
-        name => format!(" on the connection \"{name}\""),
-    };
-    let mut out = format!("Help me understand and speed up this PostgreSQL query{on}.\n\n");
-    if !sql.trim().is_empty() {
-        out.push_str(&format!("```sql\n{}\n```\n\n", sql.trim()));
-    }
-    let mut totals = Vec::new();
-    if let Some(e) = p.execution_ms {
-        totals.push(format!("execution {}", findings::ms(e)));
-    }
-    if let Some(pl) = p.planning_ms {
-        totals.push(format!("planning {}", findings::ms(pl)));
-    }
-    totals.push(format!("{} nodes", s.nodes));
-    if !s.analyzed {
-        totals.push("estimated only (no ANALYZE)".into());
-    }
-    out.push_str(&format!("Plan: {}.\n", totals.join(", ")));
-    let digest = digest(a, 5);
-    if let Some(Value::Array(slowest)) = digest.get("slowest") {
-        out.push_str("Slowest nodes:\n");
-        for n in slowest {
-            let label = n["label"].as_str().unwrap_or("?");
-            match n["exclusive_ms"].as_f64() {
-                Some(ms) => out.push_str(&format!(
-                    "- #{} {label}: {} ({:.0} %)\n",
-                    n["node"],
-                    findings::ms(ms),
-                    n["percent"].as_f64().unwrap_or(0.0)
-                )),
-                None => out.push_str(&format!(
-                    "- #{} {label}: cost {}\n",
-                    n["node"],
-                    model::number(n["exclusive_cost"].as_f64().unwrap_or(0.0))
-                )),
-            }
-        }
-    }
-    if a.findings.is_empty() {
-        out.push_str("Findings: none.\n");
-    } else {
-        out.push_str("Findings:\n");
-        for f in &a.findings {
-            let on = f
-                .node
-                .and_then(|id| p.node(id))
-                .map(|n| format!(" on #{} {}", n.calc.id, n.label()))
-                .unwrap_or_default();
-            out.push_str(&format!(
-                "- {}: {}{on}. {}\n",
-                f.severity.label(),
-                f.title,
-                f.hint
-            ));
-            if let Some(s) = &f.suggestion {
-                out.push_str(&format!("  Candidate: {}\n", s.text()));
-            }
-        }
-    }
-    out.push_str(
-        "\nUse the kubiq-sql-read tools (explain, describe_table, table_properties) to check. \
-         Propose changes. Do not apply them.",
-    );
-    out
 }

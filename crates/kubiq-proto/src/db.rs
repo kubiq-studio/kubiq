@@ -12,7 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{DbConnId, DbSessionId, SshProfileId};
+use crate::ids::{DbConnId, DbPlanId, DbSessionId, SshProfileId};
 use crate::messages::Secret;
 
 pub use kubiq_db::conn::{ConnectionConfig, DbKind, SslMode};
@@ -125,6 +125,80 @@ pub struct DbEditor {
     pub agent_key: Option<String>,
     /// That agent's title, for the mark on the tab.
     pub agent_title: Option<String>,
+}
+
+/// One PostgreSQL plan the host keeps for agents (`inbox-postgres-advanced.md` §12): the text as
+/// it came, in its own format, and what it is of. A redacted plan has `$n` in place of literals.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DbPlanShared {
+    pub id: DbPlanId,
+    pub title: String,
+    /// The statement, empty when it is not known.
+    pub sql: String,
+    pub raw: String,
+    /// The connection it was captured on, `None` for a pasted plan.
+    pub conn: Option<DbConnId>,
+    pub database: Option<String>,
+    pub redacted: bool,
+}
+
+/// An agent's note on one node of a plan (`annotate_plan`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DbPlanNote {
+    /// The node id (pre-order); `None` for the whole plan.
+    pub node: Option<u32>,
+    pub text: String,
+    /// The agent's title.
+    pub agent: String,
+}
+
+/// What a proposal changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DbProposalKind {
+    Index,
+    Rewrite,
+    Analyze,
+    Vacuum,
+    Setting,
+}
+
+impl DbProposalKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Index => "index",
+            Self::Rewrite => "rewrite",
+            Self::Analyze => "analyze",
+            Self::Vacuum => "vacuum",
+            Self::Setting => "setting",
+        }
+    }
+}
+
+/// An agent's proposal on a plan (`propose`). It changes nothing: the user applies it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DbPlanProposal {
+    /// From 1, per plan.
+    pub id: u32,
+    pub kind: DbProposalKind,
+    pub sql: String,
+    pub reason: String,
+    /// The ids of the findings it answers (their place in the plan's findings list).
+    pub findings: Vec<u32>,
+    /// The agent's title.
+    pub agent: String,
+}
+
+/// A plan as agents left it: the plan, the agent bound to it, its notes and its open proposals.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DbPlanAgentState {
+    pub plan: DbPlanShared,
+    /// The bound agent's title, empty while no agent has touched the plan.
+    pub agent_title: String,
+    /// The bound agent's conversation: the window's "Ask agent" prompts it again.
+    pub agent: Option<crate::work::AgentId>,
+    pub notes: Vec<DbPlanNote>,
+    pub proposals: Vec<DbPlanProposal>,
 }
 
 /// What a form does to a connection's password. The password field is write-only: it sends
@@ -320,6 +394,18 @@ mod tests {
             kind: DbFailureKind::Query,
             message: "no such table: t".into(),
             position: Some(14),
+        }
+    }
+
+    fn plan_shared() -> DbPlanShared {
+        DbPlanShared {
+            id: DbPlanId::generate(),
+            title: "orders".into(),
+            sql: "SELECT * FROM orders WHERE id = $1".into(),
+            raw: "[{\"Plan\": {}}]".into(),
+            conn: Some(DbConnId::generate()),
+            database: None,
+            redacted: true,
         }
     }
 
@@ -809,6 +895,39 @@ mod tests {
                 project_id,
                 editor: Box::new(editor),
                 reveal: true,
+            },
+            Message::DbPlanPublish {
+                project_id,
+                plan: Box::new(plan_shared()),
+            },
+            Message::DbPlanProposalDone {
+                project_id,
+                plan: DbPlanId::generate(),
+                proposal: 2,
+                applied: false,
+            },
+            Message::DbPlanAgent {
+                project_id,
+                state: Box::new(DbPlanAgentState {
+                    plan: plan_shared(),
+                    agent_title: "Claude".into(),
+                    agent: Some(crate::work::AgentId::generate()),
+                    notes: vec![DbPlanNote {
+                        node: Some(1),
+                        text: "no index".into(),
+                        agent: "Claude".into(),
+                    }],
+                    proposals: vec![DbPlanProposal {
+                        id: 1,
+                        kind: DbProposalKind::Index,
+                        sql: "CREATE INDEX ON t (c)".into(),
+                        reason: "filter".into(),
+                        findings: vec![0],
+                        agent: "Claude".into(),
+                    }],
+                }),
+                reveal: true,
+                node: Some(1),
             },
             Message::DbAgentRun {
                 project_id,
