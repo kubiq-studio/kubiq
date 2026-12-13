@@ -161,6 +161,10 @@ fmt:
 test:
     cargo test --workspace < /dev/null
 
+# The live PostgreSQL suite on 13 to 18 in Docker: `just pg-matrix 13 18`, `--keep`, `--cmd '…'`
+pg-matrix *ARGS:
+    _devops/scripts/pg-matrix.sh {{ARGS}}
+
 # The id registry: every SlotId string literal in the base lives in ext/ids.rs (D178)
 slots-check:
     @! grep -rn 'SlotId::new("' crates/kubiq/src --include='*.rs' \

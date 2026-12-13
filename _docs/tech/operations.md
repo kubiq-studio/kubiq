@@ -152,6 +152,7 @@ naming `just drone-build`.
 | `just clippy` | Lint, warnings as errors |
 | `just fmt` | Format |
 | `just test` | Test the workspace with stdin closed |
+| `just pg-matrix [args]` | `_devops/scripts/pg-matrix.sh`: the live PostgreSQL suite against each major version (default 13 to 18), one Docker container for each. Prints a table of version, server, extensions and result, and fails if a version fails. `--keep`, `--no-base`, `--cmd '…'`. "The live PostgreSQL suite" below has the detail |
 | `just slots-check` | Every extension container or item id in the base is a `const SlotId` in `crates/kubiq/src/ext/ids.rs` (`D178`) — a string literal anywhere else in `crates/kubiq/src` fails the check |
 | `just settings-lint` | `_tools/settings-lint.sh`: fails on a hit under `crates/kubiq/src/ui/` in the settings files — a dimmed button (`.opacity(0.4)` or `.opacity(0.5)`), `px(52.)`, a `field(..)` with a literal `false` focus, `confirm_modal(` or `modal(`, an id (`(A7)`, `Gnn`, `Dnn`) in a user-facing string, a `Settings › <label>` pointer that names no nav label, and `framed_active` outside `ui/sink/` |
 | `just verify` | `check`, `clippy`, `test`, `host`, `relay`, `ui`, `apple`, `docs-lint`, `help-check`, `slots-check`, `settings-lint` — what a change has to pass |
@@ -195,7 +196,19 @@ names a superuser. Unset, each test passes at once. Its objects are named `kubiq
 drops what an earlier run left. The tablespace part needs `DBX_TEST_PG_TABLESPACE_DIR`, an empty
 directory the server's user owns, and the prepared-transaction part needs
 `max_prepared_transactions` above 0. Without them, those parts are skipped. The `postgres-live`
-workflow runs the suite on the `postgres:13` to `postgres:18` images. On Ubuntu:
+workflow runs the suite on the `postgres:13` to `postgres:18` images.
+
+`just pg-matrix` runs the same suite on a local machine with Docker, one container for each major
+version. `_devops/docker/pg-test/` builds the image: the official `postgres:<major>` image with
+`hypopg` and `pg_cron` from the PGDG repository, `pg_cron` and `pg_stat_statements` preloaded,
+`cron.database_name = 'postgres'`, `max_prepared_transactions = 10` and an empty tablespace
+directory. When the repository has no package for a version, or cannot be reached, the image has no
+such extension and the tests that need it skip that part. The script exports `DBX_TEST_PG_URL` and
+`DBX_TEST_PG_TABLESPACE_DIR`, runs the two `cargo test` lines below, then each `--cmd` command, and
+removes the container. `PG_IMAGE` replaces the image name `postgres`, for example with a registry
+mirror when Docker Hub limits the pulls.
+
+On Ubuntu, without Docker:
 
 ```bash
 apt-get install -y postgresql postgresql-contrib
