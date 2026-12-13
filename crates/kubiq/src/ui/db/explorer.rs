@@ -115,9 +115,9 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             .child(icon_button_if(
                 "db-plan-paste",
                 IconName::ChartPie,
-                "Analyze a pasted plan",
+                "Analyze a plan…",
                 true,
-                cx.listener(|this, _, _, cx| this.db_plan_paste(cx)),
+                cx.listener(|this, _, window, cx| this.open_db_plan_dialog(window, cx)),
             ))
             .child(icon_button_if(
                 "db-settings",

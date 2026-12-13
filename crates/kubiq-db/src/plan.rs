@@ -31,6 +31,20 @@ pub struct ExplainOptions {
     /// [`DbError::NeedsConfirm`](crate::DbError::NeedsConfirm).
     #[serde(default)]
     pub confirmed: bool,
+    /// PostgreSQL 16+: `GENERIC_PLAN`, a plan for a statement with `$n` parameters. Not with
+    /// `analyze`.
+    #[serde(default)]
+    pub generic_plan: bool,
+    /// PostgreSQL 17+: `MEMORY`, the planner's memory use.
+    #[serde(default)]
+    pub memory: bool,
+    /// PostgreSQL 17+: `SERIALIZE`, the cost of sending the rows. With `analyze` only.
+    #[serde(default)]
+    pub serialize: bool,
+    /// `TIMING OFF`: no per-node clock reads, for a statement whose timing overhead distorts the
+    /// plan. With `analyze` only.
+    #[serde(default)]
+    pub timing_off: bool,
 }
 
 /// What [`Plan::raw`] is.

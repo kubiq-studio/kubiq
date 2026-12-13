@@ -22,6 +22,9 @@
 //! - **`pg_restore --create` connects through another database** ([`create_through`]). It makes
 //!   the database the archive names, which the host first reads ([`archive_dbname`]) and compares
 //!   with the job's database.
+//! - **A selection of archive entries** goes as a `--use-list` file ([`toc_list`]) of the dump ids
+//!   that [`parse_toc`] read from `pg_restore --list`. The host writes the file.
+//! - **The PostgreSQL 18 statistics flags** ([`Statistics`]) are gated like every other flag.
 
 use std::collections::BTreeMap;
 
@@ -42,6 +45,70 @@ pub const ROWS_PER_INSERT: PgVersion = PgVersion::major(12);
 pub const ON_CONFLICT_DO_NOTHING: PgVersion = PgVersion::major(12);
 /// `--large-objects` in place of `--blobs`.
 pub const LARGE_OBJECTS: PgVersion = PgVersion::major(16);
+/// `--statistics`, `--no-statistics` and `--statistics-only`.
+pub const STATISTICS: PgVersion = PgVersion::major(18);
+
+/// The optimizer statistics, PostgreSQL 18 and later. `Default` adds no flag: the tool's own
+/// default applies.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Statistics {
+    #[default]
+    Default,
+    /// `--statistics`.
+    With,
+    /// `--no-statistics`.
+    Without,
+    /// `--statistics-only`: no definition and no row.
+    Only,
+}
+
+impl Statistics {
+    pub const ALL: [Statistics; 4] = [
+        Statistics::Default,
+        Statistics::With,
+        Statistics::Without,
+        Statistics::Only,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Statistics::Default => "Tool default",
+            Statistics::With => "With statistics",
+            Statistics::Without => "No statistics",
+            Statistics::Only => "Statistics only",
+        }
+    }
+
+    fn flag(self) -> Option<&'static str> {
+        match self {
+            Statistics::Default => None,
+            Statistics::With => Some("--statistics"),
+            Statistics::Without => Some("--no-statistics"),
+            Statistics::Only => Some("--statistics-only"),
+        }
+    }
+}
+
+/// The statistics flag, checked: PostgreSQL 18, and `--statistics-only` with no other content
+/// choice.
+fn statistics_args(
+    stats: Statistics,
+    content: DumpContent,
+    sections: &[Section],
+    at: PgVersion,
+    args: &mut Vec<String>,
+) -> Result<(), String> {
+    let Some(flag) = stats.flag() else {
+        return Ok(());
+    };
+    gate(true, flag, STATISTICS, at)?;
+    if stats == Statistics::Only && (content != DumpContent::All || !sections.is_empty()) {
+        return Err("--statistics-only cannot go with sections, schema only or data only".to_string());
+    }
+    args.push(flag.to_string());
+    Ok(())
+}
 
 /// The three tools.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -194,6 +261,8 @@ pub struct DumpOptions {
     pub jobs: Option<u32>,
     /// `0` to `9`. Not for the tar format.
     pub compression: Option<u32>,
+    /// PostgreSQL 18 and later.
+    pub statistics: Statistics,
 }
 
 /// `pg_restore`'s options, and the two a plain SQL restore through `psql` takes.
@@ -220,6 +289,76 @@ pub struct RestoreOptions {
     pub no_data_for_failed_tables: bool,
     pub no_comments: bool,
     pub jobs: Option<u32>,
+    /// `--function`: each a function's name with its arguments, `add(integer, integer)`.
+    pub functions: Vec<String>,
+    /// `--trigger`.
+    pub triggers: Vec<String>,
+    /// `--index`.
+    pub indexes: Vec<String>,
+    /// The archive's entries to restore, by dump id ([`parse_toc`]). Empty: every entry. The
+    /// host writes them to a list file and passes it as `--use-list`.
+    pub toc: Vec<u32>,
+    /// PostgreSQL 18 and later.
+    pub statistics: Statistics,
+}
+
+/// One entry of an archive's table of contents, as `pg_restore --list` prints it:
+/// `215; 1259 16386 TABLE public orders app`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TocEntry {
+    /// The dump id, the number a list file names.
+    pub id: u32,
+    /// The rest of the line after the two object ids: the kind, the schema, the name and the
+    /// owner, as the tool prints them.
+    pub text: String,
+}
+
+/// The entries of `pg_restore --list`. A comment line (`;`) or a line that does not start with
+/// a dump id is left out.
+pub fn parse_toc(listing: &str) -> Vec<TocEntry> {
+    listing
+        .lines()
+        .filter_map(|line| {
+            let (id, rest) = line.split_once(';')?;
+            let id = id.trim().parse::<u32>().ok().filter(|id| *id > 0)?;
+            // `<tableoid> <oid> <the rest>`
+            let mut words = rest.trim_start().splitn(3, ' ');
+            let (_, _, text) = (words.next()?, words.next()?, words.next()?);
+            Some(TocEntry {
+                id,
+                text: text.trim().to_string(),
+            })
+        })
+        .collect()
+}
+
+/// The text of a `--use-list` file that restores the entries `ids`, one dump id a line.
+pub fn toc_list(ids: &[u32]) -> String {
+    ids.iter().map(|id| format!("{id}\n")).collect()
+}
+
+/// What the host read from a restore file for the window's dialog.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RestoreFile {
+    /// An archive: the database `--create` makes, and its entries ([`parse_toc`]).
+    Archive {
+        database: Option<String>,
+        toc: Vec<TocEntry>,
+    },
+    /// A plain SQL file's text, to open in a SQL tab.
+    Script(String),
+}
+
+/// The largest SQL file the window may open in a SQL tab, in bytes.
+pub const SCRIPT_MAX: u64 = 8 * 1024 * 1024;
+
+/// A tool the host found, and the version it printed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundTool {
+    pub tool: Tool,
+    /// The executable's full path on the host's machine.
+    pub path: String,
+    pub version: PgVersion,
 }
 
 /// Where a tool connects. The host fills it from the dialled connection, after an SSH tunnel took
@@ -527,6 +666,7 @@ pub fn dump_args(
         "--verbose".to_string(),
     ];
     content_args(o.content, &o.sections, &mut args)?;
+    statistics_args(o.statistics, o.content, &o.sections, at, &mut args)?;
     if let Some(jobs) = o.jobs {
         if o.format != DumpFormat::Directory {
             return Err("--jobs works only with the directory format".to_string());
@@ -596,11 +736,25 @@ pub fn dump_args(
     Ok(args)
 }
 
-/// The `pg_restore` arguments that read the archive `file` into the endpoint's database.
+/// The `pg_restore` arguments that read the archive `file` into the endpoint's database. A
+/// selection of entries ([`RestoreOptions::toc`]) needs [`restore_args_listed`].
 pub fn restore_args(
     o: &RestoreOptions,
     endpoint: &Endpoint,
     file: &str,
+    client: PgVersion,
+    server: PgVersion,
+) -> Result<Vec<String>, String> {
+    restore_args_listed(o, endpoint, file, None, client, server)
+}
+
+/// [`restore_args`], with `list` the `--use-list` file that holds [`RestoreOptions::toc`]
+/// ([`toc_list`]).
+pub fn restore_args_listed(
+    o: &RestoreOptions,
+    endpoint: &Endpoint,
+    file: &str,
+    list: Option<&str>,
     client: PgVersion,
     server: PgVersion,
 ) -> Result<Vec<String>, String> {
@@ -610,6 +764,11 @@ pub fn restore_args(
     }
     let mut args = vec!["--verbose".to_string()];
     content_args(o.content, &o.sections, &mut args)?;
+    statistics_args(o.statistics, o.content, &o.sections, at, &mut args)?;
+    if !o.toc.is_empty() {
+        let list = list.ok_or("a selection of entries needs a list file")?;
+        args.push(format!("--use-list={list}"));
+    }
     if o.clean && o.content == DumpContent::DataOnly {
         return Err("--clean cannot go with data only".to_string());
     }
@@ -648,6 +807,9 @@ pub fn restore_args(
     names("--schema", &o.schemas, &mut args)?;
     names("--exclude-schema", &o.exclude_schemas, &mut args)?;
     names("--table", &o.tables, &mut args)?;
+    names("--function", &o.functions, &mut args)?;
+    names("--trigger", &o.triggers, &mut args)?;
+    names("--index", &o.indexes, &mut args)?;
     if o.create {
         let through = Endpoint {
             database: create_through(&endpoint.database).to_string(),
@@ -692,6 +854,12 @@ pub fn psql_args(
         (!o.sections.is_empty(), "sections"),
         (!o.schemas.is_empty() || !o.exclude_schemas.is_empty(), "schemas"),
         (!o.tables.is_empty(), "tables"),
+        (
+            !o.functions.is_empty() || !o.triggers.is_empty() || !o.indexes.is_empty(),
+            "functions, triggers or indexes",
+        ),
+        (!o.toc.is_empty(), "a selection of entries"),
+        (o.statistics != Statistics::Default, "statistics"),
         (o.no_owner, "no owner"),
         (o.no_privileges, "no privileges"),
         (o.clean, "clean"),
@@ -973,6 +1141,77 @@ mod tests {
             ..o
         };
         assert!(psql_args(&stop, &endpoint(), "f.sql", "k1", V16).is_err());
+    }
+
+    #[test]
+    fn the_statistics_flags_need_postgresql_18() {
+        let v18 = PgVersion(180_001);
+        let with = DumpOptions {
+            statistics: Statistics::With,
+            ..Default::default()
+        };
+        assert_eq!(
+            dump_args(&with, &endpoint(), "f", V16, V16).unwrap_err(),
+            "--statistics needs PostgreSQL 18 or later; the server is 16"
+        );
+        assert!(dump_args(&with, &endpoint(), "f", v18, v18).unwrap().contains(&"--statistics".to_string()));
+        let only = RestoreOptions {
+            statistics: Statistics::Only,
+            content: DumpContent::SchemaOnly,
+            ..Default::default()
+        };
+        assert!(restore_args(&only, &endpoint(), "f", v18, v18).is_err());
+        let without = RestoreOptions {
+            statistics: Statistics::Without,
+            ..Default::default()
+        };
+        let args = restore_args(&without, &endpoint(), "f", v18, v18).unwrap();
+        assert!(args.contains(&"--no-statistics".to_string()));
+        assert!(dump_args(&DumpOptions::default(), &endpoint(), "f", v18, v18)
+            .unwrap()
+            .iter()
+            .all(|a| !a.contains("statistics")));
+    }
+
+    #[test]
+    fn a_restore_selects_objects_and_entries() {
+        let o = RestoreOptions {
+            functions: vec!["add(integer, integer)".into()],
+            triggers: vec!["audit".into()],
+            indexes: vec!["orders_pkey".into()],
+            toc: vec![215, 3346],
+            ..Default::default()
+        };
+        assert!(restore_args(&o, &endpoint(), "f", V16, V16).is_err(), "a selection needs a list");
+        let args = restore_args_listed(&o, &endpoint(), "f", Some("/tmp/l"), V16, V16)
+            .unwrap()
+            .join(" ");
+        assert!(args.contains("--use-list=/tmp/l"), "{args}");
+        assert!(
+            args.contains("--function add(integer, integer) --trigger audit --index orders_pkey"),
+            "{args}"
+        );
+        assert_eq!(toc_list(&[215, 3346]), "215\n3346\n");
+        assert!(psql_args(&o, &endpoint(), "f.sql", "k1", V16).is_err());
+    }
+
+    #[test]
+    fn a_toc_listing_reads() {
+        let listing = ";\n; Archive created at 2026-01-01\n;     dbname: shop\n;\n\
+                       215; 1259 16386 TABLE public orders app\n\
+                       3346; 0 16386 TABLE DATA public orders app\n\
+                       2; 3079 16384 EXTENSION - plpgsql\n\
+                       ;3347; 0 0 COMMENT - x\n\
+                       garbage\n";
+        let toc = parse_toc(listing);
+        assert_eq!(
+            toc,
+            vec![
+                TocEntry { id: 215, text: "TABLE public orders app".into() },
+                TocEntry { id: 3346, text: "TABLE DATA public orders app".into() },
+                TocEntry { id: 2, text: "EXTENSION - plpgsql".into() },
+            ]
+        );
     }
 
     #[test]

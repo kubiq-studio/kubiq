@@ -180,6 +180,9 @@ impl AppState {
             cx.new(|cx| InputState::new(window, cx).placeholder("Add a pattern"));
         let search_fallbacks_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Tool names, comma-separated"));
+        let pg_tool_dirs_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("16=/usr/lib/postgresql/16/bin; 17=\u{2026}")
+        });
         let drone_list_url_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com/drones.json"));
 
@@ -1216,6 +1219,17 @@ impl AppState {
         ));
 
         subscriptions.push(cx.subscribe_in(
+            &pg_tool_dirs_input,
+            window,
+            |this, input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    let text = input.read(cx).value().to_string();
+                    this.set_pg_tool_dirs(&text, cx);
+                }
+            },
+        ));
+
+        subscriptions.push(cx.subscribe_in(
             &drone_list_url_input,
             window,
             |this, input, event: &InputEvent, _window, cx| {
@@ -2095,6 +2109,7 @@ impl AppState {
             search_query,
             search_excludes_input,
             search_fallbacks_input,
+            pg_tool_dirs_input,
             drone_list_url_input,
             agent_home_input,
             grant_path_input,

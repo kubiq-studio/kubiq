@@ -11,6 +11,33 @@ use crate::sql::{self, Dialect, ReadOnlyRule, ReadOnlyVerdict};
 pub const EXPLAIN_SETTINGS: PgVersion = PgVersion::major(12);
 /// `EXPLAIN (WAL)`, and `BUFFERS` without `ANALYZE`.
 pub const EXPLAIN_WAL: PgVersion = PgVersion::major(13);
+/// `EXPLAIN (GENERIC_PLAN)`.
+pub const EXPLAIN_GENERIC_PLAN: PgVersion = PgVersion::major(16);
+/// `EXPLAIN (MEMORY)` and `EXPLAIN (SERIALIZE)`.
+pub const EXPLAIN_MEMORY: PgVersion = PgVersion::major(17);
+
+/// The option toggles a server of `version` takes (`None` gates like the oldest server), and
+/// with `analyze` or without it: `GENERIC_PLAN` without it from 16, `MEMORY` from 17,
+/// `SERIALIZE` with it from 17, and `TIMING` with it on every version.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExplainGates {
+    pub generic_plan: bool,
+    pub memory: bool,
+    pub serialize: bool,
+    pub timing: bool,
+}
+
+impl ExplainGates {
+    pub fn of(version: Option<PgVersion>, analyze: bool) -> Self {
+        let v = version.unwrap_or(PgVersion::MIN);
+        Self {
+            generic_plan: !analyze && v.has(EXPLAIN_GENERIC_PLAN),
+            memory: v.has(EXPLAIN_MEMORY),
+            serialize: analyze && v.has(EXPLAIN_MEMORY),
+            timing: analyze,
+        }
+    }
+}
 
 /// The option list of `EXPLAIN (…)` for a server of `version` (`None` when unknown, which gates
 /// like the oldest server).
@@ -19,8 +46,11 @@ pub const EXPLAIN_WAL: PgVersion = PgVersion::major(13);
 /// - `ANALYZE` when asked. `WAL` with it, from 13.
 /// - `BUFFERS` when asked: with `ANALYZE` on every version, without it from 13 (planning buffers).
 /// - `SETTINGS` from 12.
+/// - `GENERIC_PLAN`, `MEMORY`, `SERIALIZE` and `TIMING OFF` when asked and [`ExplainGates`]
+///   allows them. An option the server does not take is left out, never sent.
 pub fn explain_options(version: Option<PgVersion>, opts: ExplainOptions) -> String {
     let v = version.unwrap_or(PgVersion::MIN);
+    let gates = ExplainGates::of(version, opts.analyze);
     let mut parts = vec!["FORMAT JSON"];
     if opts.analyze {
         parts.push("ANALYZE");
@@ -34,6 +64,18 @@ pub fn explain_options(version: Option<PgVersion>, opts: ExplainOptions) -> Stri
     }
     if opts.analyze && v.has(EXPLAIN_WAL) {
         parts.push("WAL");
+    }
+    if opts.generic_plan && gates.generic_plan {
+        parts.push("GENERIC_PLAN");
+    }
+    if opts.memory && gates.memory {
+        parts.push("MEMORY");
+    }
+    if opts.serialize && gates.serialize {
+        parts.push("SERIALIZE");
+    }
+    if opts.timing_off && gates.timing {
+        parts.push("TIMING OFF");
     }
     format!("({})", parts.join(", "))
 }

@@ -10,10 +10,12 @@
 //! marks the panel drawn, which is what lets the poll ask again (`state/db/activity.rs`).
 
 use gpui::prelude::FluentBuilder as _;
+use std::ops::Range;
+
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, Div, ElementId, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Rgba, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, px,
+    Subscription, Window, div, px, uniform_list,
 };
 use gpui_component::IconName;
 use gpui_component::input::{Input, InputState};
@@ -413,29 +415,40 @@ fn row_frame(id: ElementId, edge: Rgba, selected: bool) -> gpui::Stateful<Div> {
         .when(!selected, |this| this.hover(|s| s.bg(theme::hover())))
 }
 
-/// A list body: the rows, at most [`act::MAX_DRAWN`] of them (the caller stops there), and a
-/// line counting the `more` rows not drawn.
+/// Draws the rows `range` of one list, from the tab as it stands when the list is laid out.
+type Rows = fn(&DbActivityTab, &str, Range<usize>, &Entity<AppState>, &mut Window) -> Vec<AnyElement>;
+
+/// A list body: `count` rows in a virtualised list (`uniform_list`), so only the rows on screen
+/// are built, and a line counting the `more` rows the host did not send.
+#[allow(clippy::too_many_arguments)]
 fn scroller(
     id: &str,
     key: &str,
-    rows: Vec<AnyElement>,
+    count: usize,
     more: usize,
     header: Div,
     empty: &str,
+    rows: Rows,
+    cx: &mut Context<AppState>,
 ) -> AnyElement {
-    let body = if rows.is_empty() {
+    let body = if count == 0 {
         note(empty.to_string(), theme::text_faint())
     } else {
-        div()
-            .flex()
-            .flex_col()
-            .children(rows)
-            .when(more > 0, |this| {
-                this.child(div().px_2().py_1().child(muted(format!(
-                    "{more} more not shown. Narrow the list with the filter or the database."
-                ))))
-            })
-            .into_any_element()
+        let (view, key) = (cx.entity(), key.to_string());
+        uniform_list(
+            ElementId::Name(format!("{id}:{key}").into()),
+            count,
+            move |range, window, cx| {
+                let app = view.read(cx);
+                match app.db(cx).and_then(|db| db.activity_tab(&key)) {
+                    Some(tab) => rows(tab, &key, range, &view, window),
+                    None => Vec::new(),
+                }
+            },
+        )
+        .flex_1()
+        .min_h(px(0.))
+        .into_any_element()
     };
     div()
         .flex()
@@ -443,14 +456,12 @@ fn scroller(
         .flex_1()
         .min_h(px(0.))
         .child(header)
-        .child(
-            div()
-                .id(ElementId::Name(format!("{id}:{key}").into()))
-                .flex_1()
-                .min_h(px(0.))
-                .overflow_y_scroll()
-                .child(body),
-        )
+        .child(body)
+        .when(more > 0, |this| {
+            this.child(div().px_2().py_1().child(muted(format!(
+                "{more} more not shown. Narrow the list with the filter or the database."
+            ))))
+        })
         .into_any_element()
 }
 
@@ -458,7 +469,7 @@ fn list(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyElemen
     match tab.view {
         ActivityView::Sessions => sessions(tab, key, cx),
         ActivityView::Locks => locks(tab, key, cx),
-        ActivityView::Prepared => prepared(tab, key),
+        ActivityView::Prepared => prepared(tab, key, cx),
     }
 }
 
@@ -475,7 +486,13 @@ fn state_badge(state: Option<&str>) -> AnyElement {
 }
 
 /// A pid that selects its session. Pid 0 is a prepared transaction, which has no session.
-fn pid_link(id: ElementId, pid: i32, key: &str, cx: &mut Context<AppState>) -> AnyElement {
+fn pid_link(
+    id: ElementId,
+    pid: i32,
+    key: &str,
+    view: &Entity<AppState>,
+    window: &mut Window,
+) -> AnyElement {
     if pid == 0 {
         return muted("\u{2190} prepared")
             .text_size(theme::font(Family::Chrome, Role::Meta))
@@ -496,7 +513,7 @@ fn pid_link(id: ElementId, pid: i32, key: &str, cx: &mut Context<AppState>) -> A
             gpui_component::tooltip::Tooltip::new(format!("Blocked by {pid}. Select it."))
                 .build(window, cx)
         })
-        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+        .on_click(window.listener_for(view, move |this, _: &gpui::ClickEvent, window, cx| {
             cx.stop_propagation();
             this.db_activity_select(&key, pid, window, cx)
         }))
@@ -517,12 +534,33 @@ const SESSION_COLUMNS: [(&str, Option<f32>); 9] = [
 ];
 
 fn sessions(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyElement {
+    scroller(
+        "db-activity-sessions",
+        key,
+        tab.visible().len(),
+        0,
+        header(&SESSION_COLUMNS),
+        "No session matches. Clear the filter or show idle sessions.",
+        session_rows,
+        cx,
+    )
+}
+
+/// The session rows `range` of the list.
+fn session_rows(
+    tab: &DbActivityTab,
+    key: &str,
+    range: Range<usize>,
+    view: &Entity<AppState>,
+    window: &mut Window,
+) -> Vec<AnyElement> {
     let visible = tab.visible();
-    let more = visible.len().saturating_sub(act::MAX_DRAWN);
-    let rows: Vec<AnyElement> = visible
-        .into_iter()
-        .take(act::MAX_DRAWN)
-        .map(|(s, text)| {
+    let Some(shown) = visible.get(range) else {
+        return Vec::new();
+    };
+    shown
+        .iter()
+        .map(|&(s, text)| {
             let pid = s.pid;
             let id = |tag: &str| ElementId::Name(format!("db-act-{tag}:{key}:{pid}").into());
             let selected = tab.selected == Some(pid);
@@ -544,7 +582,7 @@ fn sessions(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyEl
                     .child(pid.to_string()),
             );
             if let Some(&blocker) = s.blocked_by.first() {
-                pid_cell = pid_cell.child(pid_link(id("blocker"), blocker, key, cx));
+                pid_cell = pid_cell.child(pid_link(id("blocker"), blocker, key, view, window));
             }
             let actions: AnyElement = if s.own {
                 muted("this session")
@@ -559,7 +597,7 @@ fn sessions(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyEl
                         row_action(
                             id("cancel"),
                             RowAction::Stop,
-                            cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                            window.listener_for(view, move |this, _: &gpui::ClickEvent, _, cx| {
                                 cx.stop_propagation();
                                 this.db_activity_ask_signal(&cancel, pid, false, cx)
                             }),
@@ -571,7 +609,7 @@ fn sessions(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyEl
                         row_action(
                             id("terminate"),
                             RowAction::Delete,
-                            cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                            window.listener_for(view, move |this, _: &gpui::ClickEvent, _, cx| {
                                 cx.stop_propagation();
                                 this.db_activity_ask_signal(&terminate, pid, true, cx)
                             }),
@@ -584,7 +622,7 @@ fn sessions(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyEl
             let select = key.to_string();
             row_frame(id("row"), edge, selected)
                 .cursor_pointer()
-                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                .on_click(window.listener_for(view, move |this, _: &gpui::ClickEvent, window, cx| {
                     this.db_activity_select(&select, pid, window, cx)
                 }))
                 .child(cell(Some(110.), pid_cell))
@@ -626,15 +664,7 @@ fn sessions(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyEl
                 .child(cell(Some(76.), actions))
                 .into_any_element()
         })
-        .collect();
-    scroller(
-        "db-activity-sessions",
-        key,
-        rows,
-        more,
-        header(&SESSION_COLUMNS),
-        "No session matches. Clear the filter or show idle sessions.",
-    )
+        .collect()
 }
 
 const LOCK_COLUMNS: [(&str, Option<f32>); 6] = [
@@ -647,14 +677,35 @@ const LOCK_COLUMNS: [(&str, Option<f32>); 6] = [
 ];
 
 fn locks(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyElement {
-    let locks = tab.locks();
-    let more = locks.len().saturating_sub(act::MAX_DRAWN)
-        + tab.activity.as_ref().map_or(0, |a| a.locks_more);
-    let rows: Vec<AnyElement> = locks
+    scroller(
+        "db-activity-locks",
+        key,
+        tab.locks().len(),
+        tab.activity.as_ref().map_or(0, |a| a.locks_more),
+        header(&LOCK_COLUMNS),
+        "No lock is held by another session.",
+        lock_rows,
+        cx,
+    )
+}
+
+/// The lock rows `range` of the list.
+fn lock_rows(
+    tab: &DbActivityTab,
+    key: &str,
+    range: Range<usize>,
+    view: &Entity<AppState>,
+    window: &mut Window,
+) -> Vec<AnyElement> {
+    let start = range.start;
+    let Some(shown) = tab.locks().get(range) else {
+        return Vec::new();
+    };
+    shown
         .iter()
-        .take(act::MAX_DRAWN)
         .enumerate()
-        .map(|(i, l)| {
+        .map(|(at, l)| {
+            let i = start + at;
             let id = |tag: &str| ElementId::Name(format!("db-lock-{tag}:{key}:{i}").into());
             let pid = l.pid;
             let holder = match &l.prepared {
@@ -672,7 +723,7 @@ fn locks(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyEleme
                 false,
             )
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+            .on_click(window.listener_for(view, move |this, _: &gpui::ClickEvent, window, cx| {
                 this.db_activity_select(&select, pid, window, cx)
             }))
             .child(
@@ -713,15 +764,7 @@ fn locks(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyEleme
             ))
             .into_any_element()
         })
-        .collect();
-    scroller(
-        "db-activity-locks",
-        key,
-        rows,
-        more,
-        header(&LOCK_COLUMNS),
-        "No lock is held by another session.",
-    )
+        .collect()
 }
 
 const PREPARED_COLUMNS: [(&str, Option<f32>); 5] = [
@@ -732,12 +775,36 @@ const PREPARED_COLUMNS: [(&str, Option<f32>); 5] = [
     ("prepared", Some(200.)),
 ];
 
-fn prepared(tab: &DbActivityTab, key: &str) -> AnyElement {
-    let rows: Vec<AnyElement> = tab
-        .prepared()
+fn prepared(tab: &DbActivityTab, key: &str, cx: &mut Context<AppState>) -> AnyElement {
+    scroller(
+        "db-activity-prepared",
+        key,
+        tab.prepared().len(),
+        0,
+        header(&PREPARED_COLUMNS),
+        "No prepared transaction waits for COMMIT PREPARED.",
+        prepared_rows,
+        cx,
+    )
+}
+
+/// The prepared transaction rows `range` of the list.
+fn prepared_rows(
+    tab: &DbActivityTab,
+    key: &str,
+    range: Range<usize>,
+    _view: &Entity<AppState>,
+    _window: &mut Window,
+) -> Vec<AnyElement> {
+    let start = range.start;
+    let Some(shown) = tab.prepared().get(range) else {
+        return Vec::new();
+    };
+    shown
         .iter()
         .enumerate()
-        .map(|(i, p)| {
+        .map(|(at, p)| {
+            let i = start + at;
             let id = |tag: &str| ElementId::Name(format!("db-prep-{tag}:{key}:{i}").into());
             row_frame(id("row"), theme::warning(), false)
                 .child(text_cell(
@@ -767,15 +834,7 @@ fn prepared(tab: &DbActivityTab, key: &str) -> AnyElement {
                 ))
                 .into_any_element()
         })
-        .collect();
-    scroller(
-        "db-activity-prepared",
-        key,
-        rows,
-        0,
-        header(&PREPARED_COLUMNS),
-        "No prepared transaction waits for COMMIT PREPARED.",
-    )
+        .collect()
 }
 
 // ── The detail strip ────────────────────────────────────────────────

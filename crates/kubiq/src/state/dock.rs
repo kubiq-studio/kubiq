@@ -316,8 +316,12 @@ impl PanelKind {
             | PanelKind::DbObject(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
-            | PanelKind::MissionView(_)
-            | PanelKind::Extension(_) => PanelClass::Centre,
+            | PanelKind::MissionView(_) => PanelClass::Centre,
+            // An edition's panel: a centre tab when its spec says the centre, else free.
+            PanelKind::Extension(key) => match crate::ext::panel::home(key) {
+                Region::Centre => PanelClass::Centre,
+                _ => PanelClass::Free,
+            },
         }
     }
 
@@ -351,8 +355,8 @@ impl PanelKind {
             | PanelKind::DbObject(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
-            | PanelKind::MissionView(_)
-            | PanelKind::Extension(_) => Region::Centre,
+            | PanelKind::MissionView(_) => Region::Centre,
+            PanelKind::Extension(key) => crate::ext::panel::home(key),
             // Git panels default to left/right edges for IDE-like layout
             PanelKind::GitRefs => Region::Left,
             PanelKind::GitChanges => Region::Right,

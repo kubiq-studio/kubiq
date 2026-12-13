@@ -9,6 +9,8 @@
 //! - [`read`]: every format `EXPLAIN` writes (JSON, XML, YAML, text) and what people paste, read
 //!   into the JSON shape; [`text`] is the text reader, a port of pev2's `fromText`
 //! - [`doc`]: the `*.pgplan.md` document, a plan kept as a file
+//! - [`compare`]: two plans of one statement, side by side
+//! - [`redact`]: the literals of a statement and its plan, replaced by `$n` placeholders
 //!
 //! [`analyze`] reads, enriches and checks in one call. [`digest`] and [`brief`] are what an agent
 //! gets: a compact summary for the MCP tools, and the prompt of "Ask agent". All of it is pure: no
@@ -17,11 +19,13 @@
 //! pev2 is `dalibo/pev2` at `cade6313b56be7dc412b1f413eb4c712cc0c1503`, PostgreSQL License.
 
 pub mod capture;
+pub mod compare;
 pub mod doc;
 pub mod enrich;
 pub mod findings;
 pub mod model;
 pub mod read;
+pub mod redact;
 pub mod text;
 
 #[cfg(test)]

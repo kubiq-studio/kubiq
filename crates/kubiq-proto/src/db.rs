@@ -22,7 +22,10 @@ pub use kubiq_db::pg::change::PgChange;
 pub use kubiq_db::pg::copy::{
     CopyDirection, CopyFormat, CopyOptions, CopyOutcome, CopySource, CopySpec, ForceColumns,
 };
-pub use kubiq_db::pg::dump::{DumpContent, DumpFormat, DumpOptions, RestoreOptions, Section};
+pub use kubiq_db::pg::dump::{
+    DumpContent, DumpFormat, DumpOptions, FoundTool, RestoreFile, RestoreOptions, Section,
+    Statistics, TocEntry, Tool,
+};
 pub use kubiq_db::pg::maintenance::{
     AnalyzeOptions, ClusterOptions, IndexCleanup, MaintenanceAction, MaintenanceTarget, PgNotice,
     ReindexOptions, VacuumOptions,
@@ -190,6 +193,17 @@ pub enum DbRun {
         /// transaction without it fails with [`DbFailureKind::NeedsConfirm`].
         #[serde(default)]
         confirmed: bool,
+        /// The plan analyzer's version-gated options (`kubiq_db::pg::plan::capture::ExplainGates`):
+        /// `GENERIC_PLAN`, `MEMORY`, `SERIALIZE` and `TIMING OFF`. The host leaves out an option
+        /// the server does not take.
+        #[serde(default)]
+        generic_plan: bool,
+        #[serde(default)]
+        memory: bool,
+        #[serde(default)]
+        serialize: bool,
+        #[serde(default)]
+        timing_off: bool,
     },
 }
 
@@ -396,6 +410,10 @@ mod tests {
                     analyze: true,
                     buffers: true,
                     confirmed: false,
+                    generic_plan: false,
+                    memory: true,
+                    serialize: true,
+                    timing_off: false,
                 },
                 opts: DbRunOptions {
                     read_only: true,
@@ -910,6 +928,37 @@ mod tests {
                 job: crate::ids::DbJobId::generate(),
                 result: Err(failure()),
                 elapsed_ms: 0,
+            },
+            Message::DbUtilityTools {
+                project_id,
+                conn,
+                server: kubiq_db::pg::version::PgVersion(160_002),
+            },
+            Message::DbUtilityToolsFound {
+                project_id,
+                conn,
+                tools: vec![FoundTool {
+                    tool: Tool::PgDump,
+                    path: "/usr/lib/postgresql/16/bin/pg_dump".into(),
+                    version: kubiq_db::pg::version::PgVersion(160_015),
+                }],
+            },
+            Message::DbRestoreFile {
+                project_id,
+                conn,
+                file: "backups/shop.dump".into(),
+            },
+            Message::DbRestoreFileRead {
+                project_id,
+                conn,
+                file: "backups/shop.dump".into(),
+                result: Ok(RestoreFile::Archive {
+                    database: Some("shop".into()),
+                    toc: vec![TocEntry {
+                        id: 215,
+                        text: "TABLE public orders app".into(),
+                    }],
+                }),
             },
         ]
     }

@@ -209,9 +209,63 @@ async fn open_one(cfg: &ConnectionConfig, db: &str) -> Result<PgConnection> {
             Some("3D000") => DbError::NotFound(message(&e)),
             _ => DbError::Connect(message(&e)),
         }),
-        Ok(Ok(c)) => Ok(c),
+        Ok(Ok(c)) => {
+            if !cfg.effective_host().starts_with('/') {
+                keepalive(cfg.effective_port().unwrap_or(5432));
+            }
+            Ok(c)
+        }
     }
 }
+
+/// The first keepalive probe after this much silence.
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(60);
+/// Between two probes.
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
+/// Probes with no answer before the kernel fails the socket: a dead network fails a waiting
+/// statement after about 2 minutes, never the kernel's 2 hours.
+const KEEPALIVE_RETRIES: u32 = 6;
+
+/// Turn TCP keepalives on for the session just opened, as libpq does by default.
+///
+/// `sqlx-postgres` 0.9 neither sets them nor gives the socket out. So the process's open
+/// descriptors are read (`/dev/fd`), and every TCP socket connected to `port` with no keepalive yet
+/// gets them. The new session is one of them. Another one is a session to the same port opened
+/// before, which wants them too. A failure is left: the session works without keepalives.
+/// Unix only. On Windows the session has none.
+#[cfg(unix)]
+fn keepalive(port: u16) {
+    use std::os::fd::{BorrowedFd, RawFd};
+    let Ok(dir) = std::fs::read_dir("/dev/fd") else {
+        return;
+    };
+    let fds: Vec<RawFd> = dir
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+        .collect();
+    let params = socket2::TcpKeepalive::new()
+        .with_time(KEEPALIVE_IDLE)
+        .with_interval(KEEPALIVE_INTERVAL)
+        .with_retries(KEEPALIVE_RETRIES);
+    for fd in fds {
+        // SAFETY: the descriptor is only borrowed for the calls below. One closed in between
+        // fails them (`EBADF`), and one that is not a socket fails them too (`ENOTSOCK`).
+        let fd = unsafe { BorrowedFd::borrow_raw(fd) };
+        let socket = socket2::SockRef::from(&fd);
+        let to_port = socket
+            .peer_addr()
+            .ok()
+            .and_then(|addr| addr.as_socket())
+            .is_some_and(|addr| addr.port() == port);
+        let tcp = socket.r#type().is_ok_and(|t| t == socket2::Type::STREAM);
+        if to_port && tcp && socket.keepalive().is_ok_and(|on| !on) {
+            let _ = socket.set_tcp_keepalive(&params);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn keepalive(_port: u16) {}
 
 /// The SQLSTATE of a server error.
 fn code(e: &sqlx_core::Error) -> Option<String> {
@@ -469,6 +523,9 @@ impl Connection for Postgres {
                         , NULL::text \
                  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
                  WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S') AND {scope} \
+                   AND NOT EXISTS (SELECT 1 FROM pg_depend d \
+                                   WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid \
+                                     AND d.deptype = 'e') \
                  UNION ALL \
                  SELECT p.proname::text, 'fn', n.nspname::text, \
                         obj_description(p.oid, 'pg_proc'), NULL, \
@@ -637,8 +694,9 @@ impl Connection for Postgres {
         sql: &str,
         source: &mut dyn std::io::Read,
         progress: &mut dyn FnMut(u64) -> bool,
+        notice: super::NoticeSink,
     ) -> Result<Option<crate::pg::copy::CopyOutcome>> {
-        copy::copy_in(self, sql, source, progress).map(Some)
+        notice::capture(notice, || copy::copy_in(self, sql, source, progress)).map(Some)
     }
 
     fn copy_out(

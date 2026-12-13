@@ -14,7 +14,9 @@
 //!   would not show them. The agent runs such a file's statements with the SQL tools, which show
 //!   each one.
 //! - **The archive the user confirms is the one that runs.** The confirm keeps the file's SHA-256
-//!   ([`fingerprint`]). The run reads it again and refuses a file that changed.
+//!   ([`fingerprint`]). The run copies the archive to a private temporary folder, checks the
+//!   copy's SHA-256, and restores from the copy. A file that changed is refused, and a change
+//!   after the check does not reach `pg_restore`. The copy takes as much disk as the archive.
 //! - **With `create`, the confirm names the archive's database.** The archive's database name
 //!   must be the call's `database`.
 
@@ -135,7 +137,9 @@ pub(super) fn restore_database(who: &Who, args: &Args, reach: &SqlReach) -> Resu
         .db
         .endpoint(who.project, &who.path, conn.id, &database)
         .map_err(|f| failure_text(&f))?;
-    let args = dump::restore_args(&options, &endpoint, &rel, PREVIEW, PREVIEW)
+    // A selection of entries: the run writes the list file in a temporary folder.
+    let list = (!options.toc.is_empty()).then_some("entries.list");
+    let args = dump::restore_args_listed(&options, &endpoint, &rel, list, PREVIEW, PREVIEW)
         .map_err(|e| format!("invalid restore: {e}"))?;
     if options.create {
         let name = crate::db::utility::archive_database(&path).map_err(|f| failure_text(&f))?;
@@ -167,7 +171,7 @@ pub(super) fn restore_database(who: &Who, args: &Args, reach: &SqlReach) -> Resu
 
 /// SHA-256 of a file's bytes, or of every file of a directory archive in name order, each name
 /// with its bytes.
-fn fingerprint(path: &Path) -> Result<Vec<u8>, String> {
+pub(super) fn fingerprint(path: &Path) -> Result<Vec<u8>, String> {
     use sha2::{Digest, Sha256};
     let unreadable = |e: std::io::Error| format!("'{}' cannot be read: {e}", path.display());
     let mut hasher = Sha256::new();
@@ -210,23 +214,40 @@ pub(super) fn run(
     let Some(database) = database else {
         return "The job did not run: it names no database.".to_string();
     };
+    // A restore reads a private copy of the archive, and the copy is what the fingerprint checks:
+    // a change to the project's file after this check cannot reach `pg_restore`.
+    let mut scratch = None;
+    let mut copy = None;
     if let Some(digest) = digest {
-        let now = crate::files::path::resolve(&who.path, rel)
-            .map_err(|e| e.to_string())
-            .and_then(|path| fingerprint(&path));
-        if now.as_deref() != Ok(digest) {
+        let copied = crate::db::utility::Scratch::new()
+            .map_err(|f| failure_text(&f))
+            .and_then(|s| {
+                let path = crate::files::path::resolve(&who.path, rel).map_err(|e| e.to_string())?;
+                let made = s.copy_of(&path).map_err(|f| failure_text(&f))?;
+                scratch = Some(s);
+                Ok(made)
+            });
+        let made = match copied {
+            Ok(made) => made,
+            Err(why) => return format!("The job did not run: {why}"),
+        };
+        if fingerprint(&made).as_deref() != Ok(digest) {
             return "The job did not run: the file changed after the confirm.".to_string();
         }
+        copy = Some(made);
     }
-    report(&reach.db.utility(
+    let done = reach.db.utility_from(
         who.project,
         &who.path,
         conn,
         database,
         rel,
+        copy.as_deref(),
         task.clone(),
         timeout,
-    ))
+    );
+    drop(scratch);
+    report(&done)
 }
 
 /// How a confirmed job went: the outcome, the command line, the tool's output.

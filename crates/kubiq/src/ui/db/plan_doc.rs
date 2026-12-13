@@ -5,7 +5,9 @@
 //! The viewer reads the buffer, builds a plan tab from it ([`crate::state::db::analyzer::doc_tab`]),
 //! keeps it in the [`PlanDocs`] global by the project and the file tab's key, and draws it with
 //! [`super::analyzer::body`]. The buffer is read again only when its text moved, so an edit in
-//! `Split` re-runs the analysis and a plain draw does not. Findings are never stored in the file.
+//! `Split` re-runs the analysis and a plain draw does not. The analysis runs on the background
+//! executor, never in the draw. A second `pgplan` block is what Compare shows the first one
+//! against. Findings are never stored in the file.
 
 use gpui::{AnyElement, Context, IntoElement as _, Window};
 
@@ -57,8 +59,16 @@ fn render(ctx: &ViewerCtx<'_>, window: &mut Window, cx: &mut Context<AppState>) 
     let doc = match previous {
         Some(doc) if crate::ui::runbook::holds(ctx.buffer, &doc.text, cx) => doc,
         previous => {
+            // The text moved: the analysis runs on the background executor, and the tab keeps
+            // the last plan on screen, marked as reading, until it answers.
             let text = ctx.buffer.read(cx).value().to_string();
-            let tab = doc_tab(&file, &text, previous.map(|d| d.tab));
+            let (tab, job) = doc_tab(&file, &text, previous.map(|d| d.tab));
+            if let Some((generation, job)) = job {
+                let key = tab.key.clone();
+                cx.defer_in(window, move |this, _, cx| {
+                    this.db_plan_spawn(key, generation, job, cx)
+                });
+            }
             PlanDoc { text, tab }
         }
     };

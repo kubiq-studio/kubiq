@@ -23,6 +23,10 @@ const GROUP_MAX: usize = 8;
 /// The words the `Open` command answers to. A query that is a prefix of this offers the command.
 const OPEN_COMMAND: &str = "open project";
 
+/// The words the `Analyze a plan` command answers to, and its short word.
+const ANALYZE_COMMAND: &str = "analyze a plan";
+const ANALYZE_WORD: &str = "plan";
+
 /// The chord that opens the project picker, as the `Open project…` row prints it. Bound in
 /// `ui::project_menu::key_bindings`.
 const OPEN_HINT: &str = "\u{2318}E";
@@ -105,6 +109,8 @@ pub enum NavAction {
     OpenBrowser(String),
     /// Open the project picker.
     OpenProject,
+    /// Open the plan analyzer's "Analyze a plan" dialog, in DB mode.
+    AnalyzePlan,
 }
 
 /// The navigator, while it is up: what was typed, and which row the keyboard is on.
@@ -228,6 +234,20 @@ pub fn rows(
             dest: None,
             adrift: false,
             action: Some(NavAction::OpenProject),
+        });
+    }
+
+    // The plan analyzer's dialog, for `analyze`, `analyze a pl`, or `plan`.
+    if !needle.is_empty()
+        && (ANALYZE_COMMAND.starts_with(&needle) || ANALYZE_WORD.starts_with(&needle))
+    {
+        out.push(NavRow {
+            group: Group::Command,
+            label: "Analyze a plan\u{2026}".to_string(),
+            detail: "plan analyzer".to_string(),
+            dest: None,
+            adrift: false,
+            action: Some(NavAction::AnalyzePlan),
         });
     }
 
@@ -405,4 +425,27 @@ pub fn kept_recents(recents: &[String]) -> Vec<Destination> {
         .iter()
         .filter_map(|text| text.parse().ok())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn commands(query: &str) -> Vec<NavAction> {
+        rows(query, ProjectId::generate(), &[], &[], &[], &[], &[], &[], &|_| None)
+            .into_iter()
+            .filter(|r| r.group == Group::Command)
+            .filter_map(|r| r.action)
+            .collect()
+    }
+
+    #[test]
+    fn the_analyze_command_answers_to_its_words() {
+        for q in ["analyze", "Analyze a pl", "plan", "pl"] {
+            assert_eq!(commands(q), [NavAction::AnalyzePlan], "{q}");
+        }
+        assert!(commands("planner").is_empty());
+        assert!(commands("").is_empty());
+        assert_eq!(commands("open"), [NavAction::OpenProject]);
+    }
 }

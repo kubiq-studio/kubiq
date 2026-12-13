@@ -126,6 +126,11 @@ pub struct HostSettings {
     /// built-in walk could not answer. Empty means there is no fallback.
     #[serde(default = "search_fallbacks_default")]
     pub search_fallbacks: Vec<String>,
+    /// The folder of the PostgreSQL client tools (`pg_dump`, `pg_restore`, `psql`) of each major
+    /// version, keyed by the version: `"16"` → `/usr/lib/postgresql/16/bin`. A backup or restore
+    /// looks here first, the newest version first, then in `PATH` and the install folders.
+    #[serde(default)]
+    pub pg_tool_dirs: BTreeMap<String, String>,
     /// How much of a project Kubiq indexes, for every project that does not say otherwise in its
     /// own record. `Light` by default: a content search that reads only the files that could
     /// match is what most projects want, and the symbol half costs a parse of every file.
@@ -1121,6 +1126,7 @@ impl Default for HostSettings {
             retain_conversations_days: retain_conversations_days_default(),
             search_excludes: search_excludes_default(),
             search_fallbacks: search_fallbacks_default(),
+            pg_tool_dirs: BTreeMap::new(),
             index_level: IndexLevel::default(),
             mission_term: mission_term_default(),
             projects_root: None,

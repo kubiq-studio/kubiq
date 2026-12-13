@@ -1166,6 +1166,9 @@ pub struct AppState {
     /// on Enter and on blur rather than on a keystroke: every commit writes a file on the host.
     pub search_excludes_input: Entity<InputState>,
     pub search_fallbacks_input: Entity<InputState>,
+    /// The Databases section's PostgreSQL tool folders, `<version>=<folder>` pairs, on the two
+    /// lists' commit rule.
+    pub pg_tool_dirs_input: Entity<InputState>,
     /// The Remote section's drone list URL, on the two lists' commit rule.
     pub drone_list_url_input: Entity<InputState>,
     /// The Isolation section's two host-owned fields: the name of the kept agent home, and the

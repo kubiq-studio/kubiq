@@ -930,6 +930,13 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
             *timeout,
         )),
         Write::Import {
+            path,
+            digest,
+            ..
+        } if utility::fingerprint(path).as_deref() != Ok(digest.as_slice()) => {
+            "The import did not run: the file changed after the confirm.".to_string()
+        }
+        Write::Import {
             spec,
             path,
             timeout,

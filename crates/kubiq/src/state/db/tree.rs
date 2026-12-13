@@ -465,11 +465,15 @@ pub enum DbMenuRow {
     Container,
     /// A table, view, materialized view or synonym.
     Relation,
-    /// A relation of an advanced PostgreSQL connection: it adds Properties and Copy DDL.
+    /// A view or a foreign table of an advanced PostgreSQL connection: it adds Properties, Copy
+    /// DDL and Export.
     AdvancedRelation,
-    /// A table or a materialized view of an advanced PostgreSQL connection: an
-    /// [`Self::AdvancedRelation`] that also takes the four maintenance statements.
+    /// A table of an advanced PostgreSQL connection: an [`Self::AdvancedRelation`] that also
+    /// takes the four maintenance statements and Import.
     AdvancedTable,
+    /// A materialized view of an advanced PostgreSQL connection: an [`Self::AdvancedTable`]
+    /// without Import.
+    AdvancedMatview,
     /// A database of an advanced PostgreSQL connection: a container plus maintenance.
     AdvancedDatabase,
     /// A schema of an advanced PostgreSQL connection: a container plus `REINDEX SCHEMA`.
@@ -509,6 +513,10 @@ pub enum DbAction {
     Backup,
     /// The Restore dialog of a database (advanced mode).
     Restore,
+    /// The name question of a new database (advanced mode).
+    NewDatabase,
+    /// The name question of a new schema in this database (advanced mode).
+    NewSchema,
     /// An edition's entry, by its index in `ext::db_admin::menu_entries` (advanced mode).
     Ext(usize),
     /// The line between two groups. An action so it holds a slot in the list the pick indexes.
@@ -522,6 +530,7 @@ impl DbMenuRow {
             self,
             DbMenuRow::AdvancedRelation
                 | DbMenuRow::AdvancedTable
+                | DbMenuRow::AdvancedMatview
                 | DbMenuRow::AdvancedDatabase
                 | DbMenuRow::AdvancedSchema
                 | DbMenuRow::AdvancedObject
@@ -556,6 +565,8 @@ impl DbAction {
             DbAction::Copy(kubiq_db::pg::copy::CopyDirection::Export) => "Export data\u{2026}",
             DbAction::Backup => "Backup\u{2026}",
             DbAction::Restore => "Restore\u{2026}",
+            DbAction::NewDatabase => "New database\u{2026}",
+            DbAction::NewSchema => "New schema\u{2026}",
             DbAction::Ext(index) => crate::ext::db_admin::menu_entries()
                 .get(index)
                 .map_or("", |entry| entry.label),
@@ -604,6 +615,7 @@ pub fn db_menu_entries(row: DbMenuRow) -> Vec<DbAction> {
         DbMenuRow::AdvancedRelation => vec![
             vec![DbAction::OpenData, DbAction::OpenInSql],
             vec![DbAction::Properties, DbAction::CopyDdl],
+            vec![DbAction::Copy(kubiq_db::pg::copy::CopyDirection::Export)],
             vec![DbAction::CopyName, DbAction::Refresh],
             DBML.to_vec(),
         ],
@@ -618,11 +630,20 @@ pub fn db_menu_entries(row: DbMenuRow) -> Vec<DbAction> {
             vec![DbAction::CopyName, DbAction::Refresh],
             DBML.to_vec(),
         ],
+        DbMenuRow::AdvancedMatview => vec![
+            vec![DbAction::OpenData, DbAction::OpenInSql],
+            vec![DbAction::Properties, DbAction::CopyDdl],
+            MAINTENANCE.to_vec(),
+            vec![DbAction::Copy(kubiq_db::pg::copy::CopyDirection::Export)],
+            vec![DbAction::CopyName, DbAction::Refresh],
+            DBML.to_vec(),
+        ],
         DbMenuRow::AdvancedDatabase => vec![
             vec![DbAction::NewSql, DbAction::RefreshCounts],
             MAINTENANCE.to_vec(),
             vec![DbAction::Backup, DbAction::Restore],
             vec![DbAction::Properties, DbAction::CopyDdl],
+            vec![DbAction::NewSchema, DbAction::NewDatabase],
             DBML.to_vec(),
         ],
         DbMenuRow::AdvancedSchema => vec![
@@ -982,10 +1003,14 @@ impl DbTreeState {
             NodeKind::Schema { .. } if self.advanced.contains(&conn) => DbMenuRow::AdvancedSchema,
             NodeKind::Database(_) | NodeKind::Schema { .. } => DbMenuRow::Container,
             NodeKind::Object(obj)
-                if matches!(obj.kind, ObjectKind::Table | ObjectKind::MaterializedView)
-                    && self.advanced.contains(&conn) =>
+                if obj.kind == ObjectKind::Table && self.advanced.contains(&conn) =>
             {
                 DbMenuRow::AdvancedTable
+            }
+            NodeKind::Object(obj)
+                if obj.kind == ObjectKind::MaterializedView && self.advanced.contains(&conn) =>
+            {
+                DbMenuRow::AdvancedMatview
             }
             NodeKind::Object(obj) if obj.kind.is_relation() && self.advanced.contains(&conn) => {
                 DbMenuRow::AdvancedRelation
@@ -1284,6 +1309,15 @@ mod tests {
             ]
         );
         assert_eq!(db_menu_entries(DbMenuRow::Column), [CopyName]);
+        // a view exports, a materialized view exports and takes maintenance, neither imports
+        use kubiq_db::pg::copy::CopyDirection::{Export, Import};
+        let view = db_menu_entries(DbMenuRow::AdvancedRelation);
+        assert!(view.contains(&Copy(Export)) && !view.contains(&Copy(Import)));
+        let matview = db_menu_entries(DbMenuRow::AdvancedMatview);
+        assert!(matview.contains(&Copy(Export)) && !matview.contains(&Copy(Import)));
+        assert!(matview.iter().any(|a| matches!(a, Maintenance(_))));
+        let database = db_menu_entries(DbMenuRow::AdvancedDatabase);
+        assert!(database.contains(&NewSchema) && database.contains(&NewDatabase));
     }
 
     #[test]

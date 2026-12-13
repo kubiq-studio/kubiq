@@ -1445,6 +1445,9 @@ pub struct SinkState {
     /// `Availability::When` predicate in [`crate::ui::sink::ext_demo`]. In memory only, like every
     /// other fixture in this struct — the demo has no project behind it either.
     pub ext_demo_on: bool,
+    /// What the demo receiver (`ext::message`) last took: the host's answer to the demo's
+    /// `Message::Ext`. No host handler serves the demo id, so the answer is a refusal.
+    pub ext_demo_reply: Option<String>,
 }
 
 impl Default for SinkState {
@@ -1471,6 +1474,7 @@ impl Default for SinkState {
             script: ScriptDemo::default(),
             teamsim: crate::state::teamsim::TeamsimDemo::default(),
             ext_demo_on: false,
+            ext_demo_reply: None,
         }
     }
 }

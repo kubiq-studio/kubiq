@@ -15,25 +15,29 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, ClickEvent, ClipboardItem, Context, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Rgba, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, point, px,
+    AnyElement, ClickEvent, ClipboardItem, Context, ExternalPaths, Focusable as _, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Rgba, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, point, px,
 };
 use gpui_component::IconName;
+use gpui_component::input::{Textarea, TextareaState};
+use gpui_component::text::TextView;
+use kubiq_db::pg::plan::compare::change;
 use kubiq_db::pg::plan::findings::{blocks, count, ms};
-use kubiq_db::pg::plan::{Analysis, Direction, Finding, Group, PgNode, Severity};
+use kubiq_db::pg::plan::{Analysis, Direction, Finding, Format, Group, PgNode, Severity};
 
 use crate::app::AppState;
 use crate::state::db::analyzer::{
     self as plan, CARD, DbPlanTab, NodeMarks, PlanView, StatRow, Step,
 };
+use crate::state::overlay::Layer;
 use crate::theme::{self, Family, Role};
 use crate::ui::dock::TabInfo;
 use crate::ui::kit::blocks::{self, Board, Look};
 use crate::ui::kit::canvas::Link;
 use crate::ui::kit::{
-    choice_pill, elided, ghost_button, loading, meter, mono, primary_button, state_chip,
-    toggle_pill,
+    choice_group, choice_pill, elided, field, ghost_button, loading, meter, modal_note,
+    modal_sized, mono, primary_button, primary_button_if, setting_row, state_chip, toggle_pill,
 };
 use crate::ui::viewer::note;
 
@@ -116,6 +120,7 @@ pub fn body(
         on(|t, k, cx| t.db_plan_reexplain(k, cx)),
     );
     let main = match &tab.analysis {
+        None if tab.reading.is_some() => note("Reading the plan…", theme::text_faint()),
         None => note(
             tab.error.as_deref().unwrap_or("No plan."),
             theme::text_faint(),
@@ -125,14 +130,22 @@ pub fn body(
             PlanView::Table => table(tab, a, key, cx),
             PlanView::Stats => stats(tab, a),
             PlanView::Raw => raw(tab),
+            PlanView::Compare => compare_view(tab),
         },
     };
     let side = tab
         .analysis
         .as_ref()
-        .filter(|_| tab.detail && tab.view != PlanView::Raw)
+        .filter(|_| tab.detail && !matches!(tab.view, PlanView::Raw | PlanView::Compare))
         .map(|a| detail(tab, a));
     div()
+        .id(crate::ui::eid("db-plan-body", tab.session))
+        // A file dropped here is read and analyzed in a new plan tab (§11.6).
+        .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+            this.db_plan_drop(paths.paths(), cx);
+            cx.stop_propagation();
+        }))
+        .drag_over::<ExternalPaths>(|style, _, _, _| style.bg(theme::accent_soft()))
         .key_context(PLAN_CONTEXT)
         .on_action(cx.listener(move |this, _: &DbPlanUp, _, cx| up(this, cx)))
         .on_action(cx.listener(move |this, _: &DbPlanDown, _, cx| down(this, cx)))
@@ -173,6 +186,9 @@ pub fn body(
 fn toolbar(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> AnyElement {
     let mut row = bar();
     for view in PlanView::ALL {
+        if view == PlanView::Compare && tab.compare.is_none() {
+            continue;
+        }
         row = row.child(choice_pill(
             crate::ui::eid2("db-plan-view", tab.session, view.label()),
             view.label(),
@@ -228,6 +244,7 @@ fn toolbar(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> AnyElement
                 tab.buffers,
                 click(cx, key, |this, k, _, cx| this.db_plan_toggle_buffers(k, cx)),
             ))
+            .children(gated_toggles(tab, key, cx))
         })
         .when(tab.analysis.is_some(), |this| {
             this.child(ghost_button(
@@ -248,17 +265,44 @@ fn toolbar(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> AnyElement
                     this.db_plan_save(k, window, cx)
                 }),
             ))
+            .child(toggle_pill(
+                crate::ui::eid("db-plan-redact", tab.session),
+                "Redact literals",
+                theme::accent(),
+                tab.redact,
+                click(cx, key, |this, k, _, cx| {
+                    this.db_plan_toggle(k, |t| t.redact = !t.redact, cx)
+                }),
+            ))
+        })
+        .when(!tab.raw.trim().is_empty(), |this| {
+            this.child(ghost_button(
+                crate::ui::eid("db-plan-export", tab.session),
+                Some(IconName::ArrowUp),
+                "Export…",
+                click(cx, key, |this, k, window, cx| {
+                    this.db_plan_export(k, window, cx)
+                }),
+            ))
         })
         .child(ghost_button(
-            crate::ui::eid("db-plan-paste", tab.session),
+            crate::ui::eid("db-plan-analyze-dialog", tab.session),
             Some(IconName::Copy),
-            "Paste plan",
-            click(cx, key, |this, _, _, cx| this.db_plan_paste(cx)),
+            "Analyze a plan…",
+            click(cx, key, |this, _, window, cx| {
+                this.open_db_plan_dialog(window, cx)
+            }),
         ))
         .when(tab.is_running(), |this| {
             this.child(loading(
                 crate::ui::eid("db-plan-loading", tab.session),
                 Some("Explaining…"),
+            ))
+        })
+        .when(tab.reading.is_some(), |this| {
+            this.child(loading(
+                crate::ui::eid("db-plan-reading", tab.session),
+                Some("Reading…"),
             ))
         })
         .child(div().flex_1())
@@ -280,6 +324,162 @@ fn toolbar(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> AnyElement
             )
         })
         .into_any_element()
+}
+
+/// The toggles the connection's server takes with Analyze as it is (`ExplainGates`):
+/// `Generic plan` (16+, without Analyze), `Memory` (17+), `Serialize` (17+, with Analyze) and
+/// `Timing` (with Analyze). An option the server does not take is not drawn.
+fn gated_toggles(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> Vec<AnyElement> {
+    let gates = tab.gates();
+    let rows: [(bool, &str, &str, bool, fn(&mut DbPlanTab)); 4] = [
+        (gates.generic_plan, "db-plan-generic", "Generic plan", tab.generic_plan, |t| {
+            t.generic_plan = !t.generic_plan
+        }),
+        (gates.memory, "db-plan-memory", "Memory", tab.memory, |t| {
+            t.memory = !t.memory
+        }),
+        (gates.serialize, "db-plan-serialize", "Serialize", tab.serialize, |t| {
+            t.serialize = !t.serialize
+        }),
+        (gates.timing, "db-plan-timing", "Timing", tab.timing, |t| {
+            t.timing = !t.timing
+        }),
+    ];
+    rows.into_iter()
+        .filter(|(offered, ..)| *offered)
+        .map(|(_, id, label, on, flip)| {
+            toggle_pill(
+                crate::ui::eid(id, tab.session),
+                label,
+                theme::accent(),
+                on,
+                click(cx, key, move |this, k, _, cx| this.db_plan_toggle(k, flip, cx)),
+            )
+            .into_any_element()
+        })
+        .collect()
+}
+
+/// The "Analyze a plan" dialog (§11.6): the plan, its format, the statement and the connection
+/// a Re-explain runs on. Analyze opens a plan tab. Nothing runs on the server.
+pub fn dialog(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
+    let Some(db) = app.db(cx) else {
+        return div().into_any_element();
+    };
+    let Some(d) = db.plan_dialog.as_ref() else {
+        return div().into_any_element();
+    };
+    let view = cx.entity();
+    let text = d.plan.read(cx).value().to_string();
+    let line = plan::detected(&text, d.format);
+
+    let mut formats: Vec<(&str, Option<&str>)> = vec![("Detect", None)];
+    formats.extend(Format::ALL.iter().map(|f| (f.name(), None)));
+    let format_at = d
+        .format
+        .and_then(|f| Format::ALL.iter().position(|x| *x == f))
+        .map_or(0, |i| i + 1);
+    let pick_format = {
+        let view = view.clone();
+        move |ix: usize, _: &mut Window, cx: &mut gpui::App| {
+            let format = ix.checked_sub(1).and_then(|i| Format::ALL.get(i).copied());
+            view.update(cx, |this, cx| this.edit_db_plan_dialog(cx, |d| d.format = format));
+        }
+    };
+
+    let conns: Vec<(kubiq_proto::ids::DbConnId, String)> = db
+        .connections
+        .iter()
+        .filter(|c| c.config.kind == kubiq_db::conn::DbKind::Postgres)
+        .map(|c| (c.id, c.config.name.clone()))
+        .collect();
+    let mut conn_labels: Vec<(&str, Option<&str>)> = vec![("None", None)];
+    conn_labels.extend(conns.iter().map(|(_, n)| (n.as_str(), None)));
+    let conn_at = d
+        .conn
+        .and_then(|c| conns.iter().position(|(id, _)| *id == c))
+        .map_or(0, |i| i + 1);
+    let ids: Vec<_> = conns.iter().map(|(id, _)| *id).collect();
+    let pick_conn = {
+        let view = view.clone();
+        move |ix: usize, _: &mut Window, cx: &mut gpui::App| {
+            let conn = ix.checked_sub(1).and_then(|i| ids.get(i).copied());
+            view.update(cx, |this, cx| this.edit_db_plan_dialog(cx, |d| d.conn = conn));
+        }
+    };
+
+    let area = |input: &gpui::Entity<TextareaState>,
+                window: &mut Window,
+                cx: &mut Context<AppState>| {
+        let focused = input.read(cx).focus_handle(cx).is_focused(window);
+        field(theme::border(), focused)
+            .w_full()
+            .px_2()
+            .py_1()
+            .font_family(theme::MONO_FONT)
+            .child(Textarea::new(input).appearance(false).bordered(false).w_full())
+            .into_any_element()
+    };
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .pt_3()
+        .child(setting_row("Plan", "", area(&d.plan, window, cx)))
+        .child(modal_note(&line))
+        .child(setting_row(
+            "Format",
+            "",
+            choice_group("db-plan-format", &formats, format_at, true, pick_format)
+                .into_any_element(),
+        ))
+        .child(setting_row(
+            "Query",
+            "Optional. The SQL pane, and the statement a Re-explain runs.",
+            area(&d.query, window, cx),
+        ))
+        .child(setting_row(
+            "Connect",
+            "Optional. Re-explain runs on it, and asks before an analyze.",
+            choice_group("db-plan-conn", &conn_labels, conn_at, true, pick_conn)
+                .into_any_element(),
+        ))
+        .into_any_element();
+    let ready = !text.trim().is_empty();
+    let footer = div()
+        .flex()
+        .flex_1()
+        .justify_end()
+        .gap_2()
+        .child(ghost_button(
+            "db-plan-dialog-cancel",
+            None,
+            "Cancel",
+            cx.listener(|this, _, _, cx| this.close_db_plan_dialog(cx)),
+        ))
+        .child(primary_button_if(
+            "db-plan-dialog-analyze",
+            None,
+            "Analyze",
+            ready,
+            "Paste a plan first.",
+            cx.listener(|this, _, _, cx| this.submit_db_plan_dialog(cx)),
+        ))
+        .into_any_element();
+    modal_sized(
+        "db-plan-dialog",
+        theme::accent(),
+        640.0,
+        None,
+        "Analyze a plan",
+        None,
+        body,
+        footer,
+        crate::ui::dismiss(&view, Layer::DbPlanDialog, |this, _, cx| {
+            this.close_db_plan_dialog(cx)
+        }),
+        window,
+    )
 }
 
 fn confirm_bar(key: &str, text: &str, cx: &mut Context<AppState>) -> AnyElement {
@@ -704,13 +904,62 @@ fn stats(tab: &DbPlanTab, a: &Analysis) -> AnyElement {
         .into_any_element()
 }
 
-/// The plan as captured (JSON pretty-printed, any other format as it came), with a Copy.
+/// The largest Raw text drawn as selectable text. A larger plan is drawn line by line, with Copy.
+const SELECTABLE_RAW: usize = 1024 * 1024;
+
+/// A fence the text itself does not close.
+fn fenced(text: &str, lang: &str) -> String {
+    let mut fence = "```".to_string();
+    while text.contains(&fence) {
+        fence.push('`');
+    }
+    format!("{fence}{lang}\n{text}\n{fence}")
+}
+
+/// The plan as captured (JSON pretty-printed, any other format as it came), selectable, with a
+/// Copy. The text is made with the plan (`DbPlanTab::raw_text`), not on each frame.
 fn raw(tab: &DbPlanTab) -> AnyElement {
-    let pretty = serde_json::from_str::<serde_json::Value>(&tab.raw)
-        .ok()
-        .and_then(|v| serde_json::to_string_pretty(&v).ok())
-        .unwrap_or_else(|| tab.raw.clone());
+    let pretty = tab.raw_text.clone();
     let copy = pretty.clone();
+    let lang = match tab.format {
+        Some(Format::Json) => "json",
+        Some(Format::Xml) => "xml",
+        Some(Format::Yaml) => "yaml",
+        _ => "text",
+    };
+    let body = if pretty.len() <= SELECTABLE_RAW {
+        div()
+            .id(crate::ui::eid("db-plan-raw", tab.session))
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_scroll()
+            .p_2()
+            .cursor_text()
+            .child(
+                TextView::markdown(
+                    crate::ui::eid("db-plan-raw-text", tab.session),
+                    fenced(&pretty, lang),
+                )
+                .selectable(true)
+                .text_size(theme::font(Family::Content, Role::Dense)),
+            )
+    } else {
+        div()
+            .id(crate::ui::eid("db-plan-raw", tab.session))
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_scroll()
+            .p_2()
+            .children(pretty.lines().map(|line| {
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .font_family(theme::MONO_FONT)
+                    .text_size(theme::font(Family::Content, Role::Dense))
+                    .text_color(theme::text())
+                    .child(SharedString::from(line.to_string()))
+            }))
+    };
     div()
         .flex()
         .flex_col()
@@ -728,27 +977,158 @@ fn raw(tab: &DbPlanTab) -> AnyElement {
                     Some(IconName::Copy),
                     "Copy",
                     move |_: &ClickEvent, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
+                        cx.write_to_clipboard(ClipboardItem::new_string(copy.to_string()))
                     },
                 )),
         )
-        .child(
-            div()
-                .id(crate::ui::eid("db-plan-raw", tab.session))
-                .flex_1()
-                .min_h(px(0.))
-                .overflow_scroll()
-                .p_2()
-                .children(pretty.lines().map(|line| {
-                    div()
-                        .flex_none()
-                        .whitespace_nowrap()
-                        .font_family(theme::MONO_FONT)
-                        .text_size(theme::font(Family::Content, Role::Dense))
-                        .text_color(theme::text())
-                        .child(SharedString::from(line.to_string()))
-                })),
-        )
+        .child(body)
+        .into_any_element()
+}
+
+/// A figure of the Compare view, or a dash.
+fn figure(v: Option<f64>) -> String {
+    v.map_or_else(|| "—".to_string(), |v| kubiq_db::pg::plan::model::number(round2(v)))
+}
+
+fn round2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+/// `-75 %`, coloured: less is better, so a drop is `success` and a rise is `danger`.
+fn change_cell(before: Option<f64>, after: Option<f64>, w: f32) -> gpui::Div {
+    match change(before, after) {
+        Some(p) if p.abs() >= 0.5 => cell(
+            format!("{p:+.0} %"),
+            w,
+            true,
+            if p < 0.0 {
+                theme::success()
+            } else {
+                theme::danger()
+            },
+        ),
+        _ => cell("—", w, true, theme::text_faint()),
+    }
+}
+
+/// Compare: two plans of one statement, as totals, a node-by-node table (paired by their place
+/// in the tree, a pair of two node types marked) and the findings each side has alone.
+fn compare_view(tab: &DbPlanTab) -> AnyElement {
+    let Some((c, labels)) = &tab.compare else {
+        return note("Nothing to compare.", theme::text_faint());
+    };
+    let head = |cells: Vec<gpui::Div>| {
+        div()
+            .flex()
+            .flex_row()
+            .flex_none()
+            .py_1()
+            .border_b(px(theme::hairline()))
+            .border_color(theme::border())
+            .text_size(meta())
+            .children(cells)
+    };
+    let faint = theme::text_faint;
+    let totals = c.totals.iter().map(|t| {
+        div()
+            .flex()
+            .flex_row()
+            .py_0p5()
+            .text_size(theme::font(Family::Content, Role::Dense))
+            .child(cell(t.label, 180.0, false, theme::text()))
+            .child(cell(figure(t.before), 120.0, true, theme::text_muted()))
+            .child(cell(figure(t.after), 120.0, true, theme::text()))
+            .child(change_cell(t.before, t.after, 80.0))
+    });
+    let side = |s: &Option<kubiq_db::pg::plan::compare::Side>| match s {
+        Some(s) => (
+            s.label.clone(),
+            s.exclusive_ms
+                .map_or_else(|| format!("cost {}", figure(s.exclusive_cost)), ms),
+            figure(s.rows),
+            s.depth,
+        ),
+        None => ("—".to_string(), "—".to_string(), "—".to_string(), 0),
+    };
+    let nodes = c.nodes.iter().map(|pair| {
+        let (bl, bt, br, depth) = side(&pair.before);
+        let (al, at, ar, _) = side(&pair.after);
+        let colour = if pair.same() {
+            theme::text()
+        } else {
+            theme::warning()
+        };
+        let ms_of = |s: &Option<kubiq_db::pg::plan::compare::Side>| {
+            s.as_ref().and_then(|s| s.exclusive_ms.or(s.exclusive_cost))
+        };
+        div()
+            .flex()
+            .flex_row()
+            .py_0p5()
+            .text_size(theme::font(Family::Content, Role::Dense))
+            .child(cell(pair.id.to_string(), 36.0, true, theme::text_faint()))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(theme::scaled(260.0)))
+                    .pl(px(theme::scaled(6.0 + 14.0 * depth as f32)))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_color(colour)
+                    .child(bl),
+            )
+            .child(cell(bt, 100.0, true, theme::text_muted()))
+            .child(cell(br, 80.0, true, theme::text_muted()))
+            .child(cell(al, 260.0, false, colour))
+            .child(cell(at, 100.0, true, theme::text()))
+            .child(cell(ar, 80.0, true, theme::text()))
+            .child(change_cell(ms_of(&pair.before), ms_of(&pair.after), 80.0))
+    });
+    let list = |title: &str, items: &[String], colour: Rgba| {
+        div()
+            .flex()
+            .flex_col()
+            .pt_3()
+            .child(
+                div()
+                    .text_size(meta())
+                    .text_color(theme::text_faint())
+                    .child(format!("{title} ({})", items.len())),
+            )
+            .children(items.iter().map(move |f| {
+                div()
+                    .text_size(theme::font(Family::Content, Role::Dense))
+                    .text_color(colour)
+                    .child(f.clone())
+            }))
+    };
+    div()
+        .id(crate::ui::eid("db-plan-compare", tab.session))
+        .flex_1()
+        .min_h(px(0.))
+        .overflow_scroll()
+        .p_2()
+        .child(head(vec![
+            cell("Total", 180.0, false, faint()),
+            cell(labels[0].clone(), 120.0, true, faint()),
+            cell(labels[1].clone(), 120.0, true, faint()),
+            cell("Change", 80.0, true, faint()),
+        ]))
+        .children(totals)
+        .child(div().pt_3().child(head(vec![
+            cell("#", 36.0, true, faint()),
+            cell(labels[0].clone(), 260.0, false, faint()),
+            cell("Time", 100.0, true, faint()),
+            cell("Rows", 80.0, true, faint()),
+            cell(labels[1].clone(), 260.0, false, faint()),
+            cell("Time", 100.0, true, faint()),
+            cell("Rows", 80.0, true, faint()),
+            cell("Change", 80.0, true, faint()),
+        ])))
+        .children(nodes)
+        .child(list("Findings gone", &c.gone, theme::success()))
+        .child(list("Findings new", &c.new, theme::warning()))
         .into_any_element()
 }
 

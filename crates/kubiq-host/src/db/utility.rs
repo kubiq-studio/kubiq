@@ -1,10 +1,18 @@
 //! A backup or a restore of one database: `pg_dump`, `pg_restore` or `psql`, run by the host as
-//! a job on the connection's admin session (`Key::Admin`), like a maintenance job.
+//! a job on the connection's utility session (`Key::Utility`). That session is not the admin
+//! session of the maintenance jobs, so a maintenance job never waits behind a backup.
 //!
-//! - **The tool.** [`find`] looks in `PATH`, then in the standard install folders of each
-//!   platform. It reads each candidate's `--version` and takes the first that fits: a `pg_dump`
-//!   or `pg_restore` at least as new as the server, a `psql` with `\restrict`. Else the newest
-//!   found, which the argument builder then refuses with the version it needs.
+//! - **The tool.** [`find`] looks first in the folders the host settings name per major version
+//!   (`pg_tool_dirs`, the newest version first), then in `PATH`, then in the standard install
+//!   folders of each platform. It reads each candidate's `--version` and takes the first that
+//!   fits: a `pg_dump` or `pg_restore` at least as new as the server, a `psql` with `\restrict`.
+//!   Else the newest found, which the argument builder then refuses with the version it needs.
+//!   [`found_tools`] answers the window's dialog with the same choice ([`Message::DbUtilityTools`]).
+//! - **The restore file, read for the dialog** ([`read_restore_file`]): an archive's table of
+//!   contents (`pg_restore --list`) and database name, or a plain SQL file's text, so the window
+//!   can open it in a SQL tab.
+//! - **A selection of entries** goes to `pg_restore` as a `--use-list` file in a private temporary
+//!   folder ([`Scratch`]), removed after the run.
 //! - **The connection.** The tool connects with the config the session dialled
 //!   ([`Origin::dialled`]): an SSH tunnel's local host and port, if the connection has one. So the
 //!   tunnel the session holds carries the tool too. Every `PG*` variable of the host's environment
@@ -27,14 +35,16 @@
 //!   file that was there before stays as it was.
 //! - **The file.** A path on the host's machine. A relative one is resolved against the
 //!   project's folder ([`resolve`]). An agent's file must be inside the project's folder: the
-//!   agent names it relative to the project, and [`crate::files::path`] contains it.
+//!   agent names it relative to the project, and [`crate::files::path`] contains it. An agent's
+//!   restore runs from a private copy of the archive ([`Scratch::copy_of`]), which the confirm's
+//!   fingerprint is checked against, so a change to the file after the check is not restored.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use kubiq_db::conn::ConnectionConfig;
@@ -133,7 +143,7 @@ impl Db {
         let query = self.inner.runs.begin_job(Some(ctx.client), job);
         self.inner.submit(
             ctx,
-            Key::Admin(Some(ctx.client), conn),
+            Key::Utility(Some(ctx.client), conn),
             project,
             conn,
             None,
@@ -251,6 +261,8 @@ fn execute(
     let (bin, client) = find(tool, server)?;
     // A backup writes `<file>.part`, renamed to `<file>` once the tool succeeds.
     let part = PathBuf::from(format!("{file}.part"));
+    // A selection of entries: the `--use-list` file, removed with the scratch folder.
+    let mut _scratch = None;
     let args = match &u.task {
         Task::Backup(o) => {
             let part = part.to_string_lossy();
@@ -261,7 +273,16 @@ fn execute(
             dump::psql_args(o, &endpoint, &file, &key, client).map_err(refused)?
         }
         Task::Restore(o) => {
-            let args = dump::restore_args(o, &endpoint, &file, client, server).map_err(refused)?;
+            let list = if o.toc.is_empty() {
+                None
+            } else {
+                let scratch = Scratch::new()?;
+                let list = scratch.write("entries.list", &dump::toc_list(&o.toc))?;
+                _scratch = Some(scratch);
+                Some(list.to_string_lossy().to_string())
+            };
+            let args = dump::restore_args_listed(o, &endpoint, &file, list.as_deref(), client, server)
+                .map_err(refused)?;
             if o.create {
                 let name = archive_name(&bin, &u.file)?;
                 if name != u.database {
@@ -397,19 +418,118 @@ pub(crate) fn archive_database(file: &Path) -> Result<String, DbFailure> {
 
 /// The database an archive makes with `--create`: `pg_restore --list`, read.
 fn archive_name(bin: &Path, file: &Path) -> Result<String, DbFailure> {
+    let listing = list_archive(bin, file)?;
+    dump::archive_dbname(&listing).ok_or_else(|| {
+        failure(DbFailureKind::Query, "the archive's database name could not be read")
+    })
+}
+
+/// `pg_restore --list`, its output.
+fn list_archive(bin: &Path, file: &Path) -> Result<String, DbFailure> {
     let output = tool_command(bin)
         .arg("--list")
         .arg(file)
         .output()
         .map_err(|e| failure(DbFailureKind::Config, format!("pg_restore could not start: {e}")))?;
-    let unread = || {
-        let why = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        failure(DbFailureKind::Query, format!("the archive's database name could not be read: {why}"))
-    };
     if !output.status.success() {
-        return Err(unread());
+        let why = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(failure(
+            DbFailureKind::Query,
+            format!("the archive's contents could not be read: {why}"),
+        ));
     }
-    dump::archive_dbname(&String::from_utf8_lossy(&output.stdout)).ok_or_else(unread)
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+/// A restore file, read for the window's dialog ([`Message::DbRestoreFile`]): an archive's
+/// database name and entries, or a SQL file's text up to [`dump::SCRIPT_MAX`]. `file` as the
+/// window typed it, resolved like a job's ([`resolve`]).
+pub fn read_restore_file(project: &Path, file: &str) -> Result<dump::RestoreFile, DbFailure> {
+    let path = resolve(project, file)?;
+    match what_file(&path)? {
+        Archive::Archive => {
+            let (bin, _) = find(Tool::PgRestore, PgVersion::MIN)?;
+            let listing = list_archive(&bin, &path)?;
+            Ok(dump::RestoreFile::Archive {
+                database: dump::archive_dbname(&listing),
+                toc: dump::parse_toc(&listing),
+            })
+        }
+        Archive::PlainSql => {
+            let unreadable = |e: std::io::Error| {
+                failure(DbFailureKind::NotFound, format!("{} cannot be read: {e}", path.display()))
+            };
+            let size = std::fs::metadata(&path).map_err(unreadable)?.len();
+            if size > dump::SCRIPT_MAX {
+                return Err(failure(
+                    DbFailureKind::Unsupported,
+                    format!(
+                        "the file has {size} bytes, more than a SQL tab opens ({} bytes)",
+                        dump::SCRIPT_MAX
+                    ),
+                ));
+            }
+            let bytes = std::fs::read(&path).map_err(unreadable)?;
+            Ok(dump::RestoreFile::Script(String::from_utf8_lossy(&bytes).to_string()))
+        }
+    }
+}
+
+/// A private temporary folder (mode `0700` on Unix), removed with everything in it when dropped:
+/// a selection's list file, or an agent's copy of an archive.
+pub struct Scratch(PathBuf);
+
+impl Scratch {
+    pub fn new() -> Result<Self, DbFailure> {
+        let dir = std::env::temp_dir().join(format!("kubiq-db-{}", DbQueryId::generate()));
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&dir).map_err(|e| {
+            failure(
+                DbFailureKind::Config,
+                format!("the temporary folder {} cannot be made: {e}", dir.display()),
+            )
+        })?;
+        Ok(Self(dir))
+    }
+
+    /// Write `name` in the folder; answers its path.
+    pub fn write(&self, name: &str, text: &str) -> Result<PathBuf, DbFailure> {
+        let path = self.0.join(name);
+        std::fs::write(&path, text).map_err(|e| {
+            failure(DbFailureKind::Config, format!("{} cannot be written: {e}", path.display()))
+        })?;
+        Ok(path)
+    }
+
+    /// Copy the archive `from` into the folder, under its own name: a file, or a directory
+    /// archive's files (one level, as `pg_dump` writes them). Answers the copy's path.
+    pub fn copy_of(&self, from: &Path) -> Result<PathBuf, DbFailure> {
+        let fail = |e: std::io::Error| {
+            failure(DbFailureKind::Config, format!("{} cannot be copied: {e}", from.display()))
+        };
+        let name = from.file_name().ok_or_else(|| fail(std::io::ErrorKind::InvalidInput.into()))?;
+        let to = self.0.join(name);
+        if from.is_dir() {
+            std::fs::create_dir(&to).map_err(fail)?;
+            for entry in std::fs::read_dir(from).map_err(fail)? {
+                let entry = entry.map_err(fail)?;
+                if entry.file_type().map_err(fail)?.is_file() {
+                    std::fs::copy(entry.path(), to.join(entry.file_name())).map_err(fail)?;
+                }
+            }
+        } else {
+            std::fs::copy(from, &to).map_err(fail)?;
+        }
+        Ok(to)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// Start the tool, stream its output, and wait for it: a Stop, a closed session or the timeout
@@ -423,7 +543,7 @@ fn supervise(
     tool: Tool,
     plain: bool,
 ) -> Result<(), DbFailure> {
-    let (mut child, group) = kubiq_cells::process::spawn(&mut cmd).map_err(|e| {
+    let (mut child, group) = kubiq_cells::process::spawn_hidden(&mut cmd).map_err(|e| {
         failure(DbFailureKind::Config, format!("{} could not start: {e}", tool.name()))
     })?;
     let (done, readers_done) = flume::unbounded::<()>();
@@ -580,6 +700,51 @@ pub(crate) fn what_file(file: &Path) -> Result<Archive, DbFailure> {
 
 // ── finding the tool ──────────────────────────────────────────────────────────────────────────
 
+/// The tool folders the host settings name, by major version (`"16"` → a `bin` folder). Read at
+/// each search, so a change in the settings counts at the next job.
+pub type ToolDirs = Arc<dyn Fn() -> BTreeMap<String, String> + Send + Sync>;
+
+static TOOL_DIRS: OnceLock<ToolDirs> = OnceLock::new();
+
+/// Where [`find`] reads the configured tool folders from. Set once, by the coordinator.
+pub fn set_tool_dirs(dirs: ToolDirs) {
+    let _ = TOOL_DIRS.set(dirs);
+}
+
+/// The configured folders, the newest major version first. A key that is not a number goes last.
+fn configured_dirs() -> Vec<PathBuf> {
+    let Some(dirs) = TOOL_DIRS.get() else {
+        return Vec::new();
+    };
+    ordered_dirs(&dirs())
+}
+
+fn ordered_dirs(dirs: &BTreeMap<String, String>) -> Vec<PathBuf> {
+    let mut list: Vec<(u32, PathBuf)> = dirs
+        .iter()
+        .filter(|(_, dir)| !dir.trim().is_empty())
+        .map(|(major, dir)| (major.trim().parse().unwrap_or(0), PathBuf::from(dir.trim())))
+        .collect();
+    list.sort_by(|a, b| b.0.cmp(&a.0));
+    list.into_iter().map(|(_, dir)| dir).collect()
+}
+
+/// The three tools as [`find`] picks them for a server of `server`: for the window's dialog, which
+/// gates and previews with them. A tool that is not found is not in the list.
+pub fn found_tools(server: PgVersion) -> Vec<dump::FoundTool> {
+    [Tool::PgDump, Tool::PgRestore, Tool::Psql]
+        .into_iter()
+        .filter_map(|tool| {
+            let (path, version) = find(tool, server).ok()?;
+            Some(dump::FoundTool {
+                tool,
+                path: path.to_string_lossy().to_string(),
+                version,
+            })
+        })
+        .collect()
+}
+
 /// The tool to run and its version: the first candidate that fits, else the newest found.
 pub fn find(tool: Tool, server: PgVersion) -> Result<(PathBuf, PgVersion), DbFailure> {
     let fits = |v: PgVersion| match tool {
@@ -615,13 +780,16 @@ fn probe(bin: &Path) -> Option<PgVersion> {
     dump::tool_version(&String::from_utf8_lossy(&output.stdout))
 }
 
-/// Every place `name` may be, in order: `PATH`, then the standard install folders, the newest
-/// version first. Each file once.
+/// Every place `name` may be, in order: the configured folders ([`set_tool_dirs`]), `PATH`, then
+/// the standard install folders, the newest version first. Each file once.
 fn candidates(name: &str) -> Vec<PathBuf> {
     let exe = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).collect())
-        .unwrap_or_default();
+    let mut dirs = configured_dirs();
+    dirs.extend(
+        std::env::var_os("PATH")
+            .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+            .unwrap_or_default(),
+    );
     dirs.extend(standard_dirs());
     let mut seen = Vec::new();
     let mut out = Vec::new();
@@ -853,6 +1021,31 @@ impl Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tool_folders_go_newest_major_first() {
+        let dirs = BTreeMap::from([
+            ("9".to_string(), "/pg/9".to_string()),
+            ("17".to_string(), " /pg/17 ".to_string()),
+            ("16".to_string(), "".to_string()),
+            ("x".to_string(), "/pg/x".to_string()),
+        ]);
+        let order: Vec<PathBuf> = ["/pg/17", "/pg/9", "/pg/x"].iter().map(PathBuf::from).collect();
+        assert_eq!(ordered_dirs(&dirs), order);
+    }
+
+    #[test]
+    fn a_scratch_folder_holds_a_copy_and_goes_away() {
+        let source = Scratch::new().unwrap();
+        let file = source.write("a.dump", "1\n2\n").unwrap();
+        let scratch = Scratch::new().unwrap();
+        let copy = scratch.copy_of(&file).unwrap();
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "1\n2\n");
+        let dir = copy.parent().unwrap().to_path_buf();
+        assert_ne!(dir, file.parent().unwrap());
+        drop(scratch);
+        assert!(!dir.exists() && file.exists());
+    }
 
     #[test]
     fn a_relative_file_lands_in_the_project() {

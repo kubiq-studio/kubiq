@@ -168,12 +168,13 @@ pub enum Job {
         claim: Claim,
         reply: flume::Sender<Result<bool, DbFailure>>,
     },
-    /// A batch of advanced-mode changes, for an agent. `timeout` limits each statement.
+    /// A batch of advanced-mode changes, for an agent. The whole batch ends by `deadline`: each
+    /// statement may take what is left of it.
     AgentApply {
         query: DbQueryId,
         database: Option<String>,
         changes: Vec<PgChange>,
-        timeout: Duration,
+        deadline: Instant,
         reply: flume::Sender<Result<u32, DbEditFailure>>,
     },
     /// A batch of row edits, for an agent: the window's `Edits`, answered on `reply`.
@@ -593,7 +594,8 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
             changes,
         } => {
             let _end = EndRun::new(o, request);
-            let result = apply_changes(o, conn, request, database.as_deref(), &changes, ADMIN_TIMEOUT);
+            let limit = Limit::Each(ADMIN_TIMEOUT);
+            let result = apply_changes(o, conn, request, database.as_deref(), &changes, limit);
             let keep = result
                 .as_ref()
                 .map_or_else(|e| e.failure.kind != DbFailureKind::Disconnected, |_| true);
@@ -697,6 +699,10 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
                 analyze: explain.analyze,
                 buffers: explain.buffers,
                 confirmed: explain.confirmed,
+                generic_plan: explain.generic_plan,
+                memory: explain.memory,
+                serialize: explain.serialize,
+                timing_off: explain.timing_off,
             };
             let result = select_database(conn, database.as_deref())
                 .and_then(|()| statement(o, conn, query, &text, run, &exec))
@@ -733,11 +739,12 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
             query,
             database,
             changes,
-            timeout,
+            deadline,
             reply,
         } => {
             let _end = EndRun::new(o, query);
-            let result = apply_changes(o, conn, query, database.as_deref(), &changes, timeout);
+            let limit = Limit::Until(deadline);
+            let result = apply_changes(o, conn, query, database.as_deref(), &changes, limit);
             let keep = result
                 .as_ref()
                 .map_or_else(|e| e.failure.kind != DbFailureKind::Disconnected, |_| true);
@@ -951,8 +958,8 @@ fn signal(
 }
 
 /// Render the changes with [`Render::Run`] and run them: as one transaction when
-/// [`change::batch_is_transactional`] allows it, else statement by statement in autocommit. Each
-/// statement may take `timeout`. Gate as [`table_props`], plus the read-only refusal and
+/// [`change::batch_is_transactional`] allows it, else statement by statement in autocommit, within
+/// `limit`. Gate as [`table_props`], plus the read-only refusal and
 /// [`change::validate_batch`]. A failure carries the index of the failing change. A change that
 /// [`change::carries_secret`] is logged and reported as its [`Render::Preview`] text, and the
 /// driver withholds it from its own log. Answers the statements run.
@@ -962,7 +969,7 @@ fn apply_changes(
     query: DbQueryId,
     database: Option<&str>,
     changes: &[PgChange],
-    timeout: Duration,
+    limit: Limit,
 ) -> Result<u32, DbEditFailure> {
     let at = |index: usize, statement: &str, failure: DbFailure| DbEditFailure {
         index: u32::try_from(index).unwrap_or(u32::MAX),
@@ -1005,11 +1012,20 @@ fn apply_changes(
     }
     // A database-level batch: the connection's own pooled sessions must not hold a database it
     // renames, moves or drops. After it, the session on the maintenance database closes too: a
-    // session on `template1` blocks a later CREATE DATABASE.
+    // session on `template1` blocks a later CREATE DATABASE. When `postgres` is missing or
+    // refuses the connection, the batch runs from `template1` ([`objects::fallback_database`]).
     let database_batch = changes.iter().any(|c| objects::database_of(c).is_some());
     let before = conn.current_database();
+    let mut database = database;
     if database_batch {
-        select_database(conn, database).map_err(|mut f| {
+        let picked = match select_database(conn, database) {
+            Ok(()) => Ok(database),
+            Err(f) => match database.and_then(|d| objects::fallback_database(changes, d)) {
+                Some(other) if select_database(conn, Some(other)).is_ok() => Ok(Some(other)),
+                _ => Err(f),
+            },
+        };
+        database = picked.map_err(|mut f| {
             f.message = format!(
                 "{} A database change runs from the database {}. Kubiq cannot connect to it: \
                  make it exist and allow your connection, or run the change in a SQL tab.",
@@ -1029,7 +1045,7 @@ fn apply_changes(
         database,
         &steps,
         change::batch_is_transactional(changes),
-        timeout,
+        limit,
     );
     // `pg_stat_activity` shows a session's last statement to its peers: a harmless one replaces
     // the statement that carried the password.
@@ -1424,6 +1440,10 @@ fn statement(
             analyze,
             buffers,
             confirmed,
+            generic_plan,
+            memory,
+            serialize,
+            timing_off,
         } => {
             // `analyze` executes the statement; a plain plan does not.
             if analyze && opts.read_only {
@@ -1436,6 +1456,10 @@ fn statement(
                 buffers,
                 read_only: opts.read_only,
                 confirmed,
+                generic_plan,
+                memory,
+                serialize,
+                timing_off,
             };
             let plan = conn.explain_with(text, &explain).map_err(|e| failure(&e));
             log(o, text, started, None, plan.as_ref().err());
@@ -1562,7 +1586,29 @@ fn apply_edits(
     if steps.is_empty() {
         return Ok(0);
     }
-    run_statements(o, conn, query, table.database.as_deref(), &steps, true, META_TIMEOUT)
+    let limit = Limit::Each(META_TIMEOUT);
+    run_statements(o, conn, query, table.database.as_deref(), &steps, true, limit)
+}
+
+/// How long the statements of a batch may take.
+#[derive(Clone, Copy, Debug)]
+enum Limit {
+    /// Each statement this long: a window's batch, which its Cancel stops sooner.
+    Each(Duration),
+    /// The whole batch by this instant: an agent's, whose caller waits until it and a grace.
+    Until(Instant),
+}
+
+impl Limit {
+    /// The next statement's timeout. `None`: the batch's time is spent.
+    fn next(self) -> Option<Duration> {
+        match self {
+            Limit::Each(each) => Some(each),
+            Limit::Until(deadline) => {
+                Some(deadline.saturating_duration_since(Instant::now())).filter(|d| !d.is_zero())
+            }
+        }
+    }
 }
 
 /// One statement of a batch.
@@ -1579,8 +1625,9 @@ struct Step {
 
 /// Run rendered statements on `database`: between `BEGIN` and `COMMIT` when `transactional` (the
 /// first error rolls the whole batch back), else one by one in autocommit (the first error stops
-/// the rest, and what ran stays). Each statement may take `timeout`. A failure carries the failing
-/// step's `item` and `shown` text, never its `run` text. Answers the rows affected.
+/// the rest, and what ran stays). Each statement may take what `limit` leaves it; a batch whose
+/// time is spent fails with `Timeout` at the next statement. A failure carries the failing step's
+/// `item` and `shown` text, never its `run` text. Answers the rows affected.
 fn run_statements(
     o: &Origin,
     conn: &mut Box<dyn Connection>,
@@ -1588,7 +1635,7 @@ fn run_statements(
     database: Option<&str>,
     steps: &[Step],
     transactional: bool,
-    timeout: Duration,
+    limit: Limit,
 ) -> Result<u64, DbEditFailure> {
     let at = |index: usize, statement: &str, failure: DbFailure| DbEditFailure {
         index: u32::try_from(index).unwrap_or(u32::MAX),
@@ -1610,6 +1657,13 @@ fn run_statements(
 
     let mut affected = 0u64;
     for step in steps {
+        let Some(timeout) = limit.next() else {
+            if transactional {
+                rollback(conn);
+            }
+            let spent = DbFailure::new(DbFailureKind::Timeout, DbError::Timeout.to_string());
+            return Err(at(step.item, &step.shown, spent));
+        };
         let opts = ExecOptions {
             read_only: false,
             timeout: Some(timeout),

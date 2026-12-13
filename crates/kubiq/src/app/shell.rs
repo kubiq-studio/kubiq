@@ -1059,6 +1059,18 @@ impl AppState {
                     .is_some_and(|open| open.db.utility.is_some()),
             ),
             (
+                Layer::DbPlanDialog,
+                self.active_seen
+                    .and_then(|id| self.projects.get(&id))
+                    .is_some_and(|open| open.db.plan_dialog.is_some()),
+            ),
+            (
+                Layer::DbCreate,
+                self.active_seen
+                    .and_then(|id| self.projects.get(&id))
+                    .is_some_and(|open| open.db.create.is_some()),
+            ),
+            (
                 Layer::KbPassword,
                 self.active_seen
                     .and_then(|id| self.projects.get(&id))
@@ -1438,6 +1450,8 @@ impl AppState {
                 true => self.keep_db_utility(cx),
                 false => self.close_db_utility(cx),
             }
+        } else if self.db(cx).is_some_and(|db| db.create.is_some()) {
+            self.close_db_create(cx);
         } else if self.db(cx).is_some_and(|db| db.copy.is_some()) {
             self.close_db_copy(cx);
         } else if let Some(confirming) = self

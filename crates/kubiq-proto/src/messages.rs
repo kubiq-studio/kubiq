@@ -2826,6 +2826,22 @@ pub enum Message {
         file: String,
         options: crate::db::RestoreOptions,
     },
+    /// Which `pg_dump`, `pg_restore` and `psql` a job would run against a server of `server`, as
+    /// the host finds them: the Backup and Restore dialogs gate and preview with each tool's real
+    /// path and version. Answered with [`Message::DbUtilityToolsFound`], to the asker.
+    DbUtilityTools {
+        project_id: ProjectId,
+        conn: DbConnId,
+        server: kubiq_db::pg::version::PgVersion,
+    },
+    /// Read a restore file for the Restore dialog: an archive's database name and entries
+    /// (`pg_restore --list`), or a plain SQL file's text. `file` as in [`Message::DbRestore`].
+    /// Answered with [`Message::DbRestoreFileRead`], to the asker.
+    DbRestoreFile {
+        project_id: ProjectId,
+        conn: DbConnId,
+        file: String,
+    },
     /// Stop a running job: `pg_cancel_backend` on its session's backend (a backup or restore: the
     /// tool is killed). A job that has ended, or
     /// that another window started, is left alone. Answers nothing of its own: the job's
@@ -2988,6 +3004,20 @@ pub enum Message {
         job: crate::ids::DbJobId,
         result: Result<(), DbFailure>,
         elapsed_ms: u64,
+    },
+    /// Answer to [`Message::DbUtilityTools`]: each tool found, with its path and version. A tool
+    /// that is not found is not in the list.
+    DbUtilityToolsFound {
+        project_id: ProjectId,
+        conn: DbConnId,
+        tools: Vec<crate::db::FoundTool>,
+    },
+    /// Answer to [`Message::DbRestoreFile`].
+    DbRestoreFileRead {
+        project_id: ProjectId,
+        conn: DbConnId,
+        file: String,
+        result: Result<crate::db::RestoreFile, DbFailure>,
     },
     /// Answer to [`Message::CreateDbFile`].
     DbFileCreated {
@@ -4752,6 +4782,10 @@ impl Message {
             | Message::DbCopy { project_id, .. }
             | Message::DbBackup { project_id, .. }
             | Message::DbRestore { project_id, .. }
+            | Message::DbUtilityTools { project_id, .. }
+            | Message::DbUtilityToolsFound { project_id, .. }
+            | Message::DbRestoreFile { project_id, .. }
+            | Message::DbRestoreFileRead { project_id, .. }
             | Message::DbJobProgress { project_id, .. }
             | Message::DbJobCancel { project_id, .. }
             | Message::DbJobStarted { project_id, .. }
@@ -4983,6 +5017,10 @@ impl Message {
             | Message::DbCopy { project_id, .. }
             | Message::DbBackup { project_id, .. }
             | Message::DbRestore { project_id, .. }
+            | Message::DbUtilityTools { project_id, .. }
+            | Message::DbUtilityToolsFound { project_id, .. }
+            | Message::DbRestoreFile { project_id, .. }
+            | Message::DbRestoreFileRead { project_id, .. }
             | Message::DbJobProgress { project_id, .. }
             | Message::DbJobCancel { project_id, .. }
             | Message::DbJobStarted { project_id, .. }

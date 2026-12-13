@@ -182,4 +182,25 @@ mod tests {
         assert_eq!(labels, ["Activity", "Roles", "Tablespaces", "Settings"]);
         assert!(menu_entries().is_empty());
     }
+
+    /// The removal assertion an edition's boot builds on (`Registry::contains`): each seeded id
+    /// is registered, so a removal of it resolves. A removal drops that row alone, and the others
+    /// keep their order.
+    #[test]
+    fn each_seeded_row_can_be_removed() {
+        let seeded = [
+            ids::DB_ADMIN_ACTIVITY,
+            ids::DB_ADMIN_ROLES,
+            ids::DB_ADMIN_TABLESPACES,
+            ids::DB_ADMIN_SETTINGS,
+        ];
+        let reg = base_registry();
+        for id in seeded {
+            assert!(reg.contains(id), "{id} is not seeded");
+        }
+        let mut reg = base_registry();
+        reg.remove(ids::DB_ADMIN_TABLESPACES);
+        let labels: Vec<_> = reg.resolve(GROUPS).iter().map(|spec| spec.label).collect();
+        assert_eq!(labels, ["Activity", "Roles", "Settings"]);
+    }
 }

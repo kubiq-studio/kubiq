@@ -6507,12 +6507,15 @@ the server.
 ### D264 — Backup and restore run the PostgreSQL tools on the host, through the session's dial
 
 A backup or a restore runs `pg_dump`, `pg_restore` or `psql` as a child of the host, with no
-shell. It is a job on the connection's admin session. The tool connects with the config that
+shell. It is a job on the connection's utility session, not the admin session, so a maintenance
+job does not wait behind it. The tool connects with the config that
 session dialled, so an SSH tunnel's local port carries it, and the password goes in `PGPASSWORD`
 on the child only. The file is a path on the host's machine. A window may name any path. An agent
 names a path relative to the project, and the host keeps it inside the project's folder. A plain
 SQL restore runs only through a `psql` that has `\restrict`, with a random key sent first, and
-only from a window: an agent restores an archive, which the confirm fingerprints. A restore acts on
+only from a window: an agent restores an archive, which the confirm fingerprints. The host copies
+that archive into a private temporary folder, checks the copy against the fingerprint and restores
+from the copy, so a change to the file after the check does not reach the server. A restore acts on
 its target database only. A script that names another database is refused, and `--create` needs an
 archive of the target. The tool leads its own process group, and a stop ends the group and the
 job's server sessions. A backup replaces its file only when it succeeds.
@@ -6524,7 +6527,8 @@ project, and a SQL script must not run shell commands. The confirm names one dat
 file, so the job must not act on another database, a changed file or a file it did not name.
 
 **Cost:** the host needs the PostgreSQL client tools, at least as new as the server for a backup.
-A drone answers `Unavailable`. A plain SQL restore cannot stop at the first error, because the
+A drone answers `Unavailable`. An agent's restore needs free disk equal to the archive, for the
+copy. A plain SQL restore cannot stop at the first error, because the
 file's own `\restrict` line fails against the host's key. A script whose text, or data, says
 `DROP DATABASE` is refused even when the words are harmless, and the user runs it in a SQL tab.
 
@@ -6534,7 +6538,7 @@ The contract carries one extension variant, `Message::Ext(ExtMessage)`. The enve
 owner-prefixed extension id, an optional project, an optional pane and a JSON payload. The base
 never reads the payload. The host hands the envelope to the `kubiq_host::ext::Handler` registered
 under its id, and a window hands it to the `ext::message` receiver registered under the same id.
-Three interface containers come with it. `ext::panel` draws an edition's centre panels as
+Three interface containers come with it. `ext::panel` draws an edition's panels as
 `PanelKind::Extension(key)`, and the key rides a saved layout. `ext::db_admin` holds the rows of the
 explorer's Admin group and an edition's right-click entries on an advanced PostgreSQL connection.
 The base's own four Admin rows are its seeded entries. A host handler reaches the saved connections
@@ -6550,8 +6554,8 @@ The base consumes the Admin container first, so the container is proved by real 
 path for an edition would ask for a password the base already holds.
 
 **Cost:** a drift between an edition's two halves is a decode error at run time, not a build error.
-The bus now carries traffic the base cannot describe. An extension panel is a centre tab only, and
-a panel whose spec the build lacks is dropped from a restored layout. A refusal names no edition
+The bus now carries traffic the base cannot describe. An extension panel names one home region
+(`ExtPanelSpec::home`): a centre panel is a centre tab, any other is a free panel. A panel whose spec the build lacks is dropped from a restored layout. A refusal names no edition
 request, so an edition matches it to its open requests by itself.
 
 ### D266 — Every plan format reads into the JSON shape, and a kept plan is a `*.pgplan.md` file
@@ -6568,8 +6572,8 @@ source format (`D263`). A file reads anywhere, diffs in Git and attaches to a ch
 version adds one small crate (`annotate-snippets`), and a second `serde-saphyr` would add two.
 
 **Cost:** a text plan lacks fields JSON carries, and the rules that need them stay silent. The
-workspace holds two YAML crates until the `serde_yaml` replacement check runs. A pasted plan has no
-connection, so it cannot re-explain.
+workspace holds two YAML crates until the `serde_yaml` replacement check runs. A pasted plan
+re-explains only when the dialog names a connection.
 
 ## Related docs
 

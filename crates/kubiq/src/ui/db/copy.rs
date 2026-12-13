@@ -9,8 +9,11 @@
 use gpui::{AnyElement, Context, Focusable as _, IntoElement, ParentElement as _, Styled as _, Window, div, px};
 use gpui_component::input::{Input, InputState};
 
-use kubiq_db::pg::copy::{CopyFormat, ForceColumns};
-use kubiq_db::pg::version::{COPY_DEFAULT, COPY_ON_ERROR, COPY_REJECT_LIMIT, COPY_TEXT_HEADER};
+use kubiq_db::pg::copy::{CopyFormat, CopyLogVerbosity, ForceColumns};
+use kubiq_db::pg::version::{
+    COPY_DEFAULT, COPY_LOG_SILENT, COPY_LOG_VERBOSITY, COPY_ON_ERROR, COPY_REJECT_LIMIT,
+    COPY_TEXT_HEADER,
+};
 
 use crate::app::AppState;
 use crate::state::db::copy::{CopyDialog, CopyField, DELIMITERS};
@@ -194,6 +197,10 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             .into_any_element(),
         ));
     }
+    if o.format == CopyFormat::Csv {
+        field_row(&mut rows, CopyField::Quote, "Quote", "One character.", 60.0, window, cx);
+        field_row(&mut rows, CopyField::Escape, "Escape", "One character.", 60.0, window, cx);
+    }
     field_row(
         &mut rows,
         CopyField::Columns,
@@ -217,6 +224,51 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             window,
             cx,
         );
+    }
+    if import && o.format == CopyFormat::Csv {
+        field_row(
+            &mut rows,
+            CopyField::ForceNotNull,
+            "Force not null",
+            "Columns whose empty value is an empty string, not NULL. * is every column.",
+            360.0,
+            window,
+            cx,
+        );
+        field_row(
+            &mut rows,
+            CopyField::ForceNull,
+            "Force null",
+            "Columns whose quoted NULL text is NULL too. * is every column.",
+            360.0,
+            window,
+            cx,
+        );
+    }
+    if import && o.on_error_ignore && dialog.has(COPY_LOG_VERBOSITY) {
+        let levels: Vec<CopyLogVerbosity> = CopyLogVerbosity::ALL
+            .into_iter()
+            .filter(|l| *l != CopyLogVerbosity::Silent || dialog.has(COPY_LOG_SILENT))
+            .collect();
+        let labels: Vec<(&str, Option<&str>)> = levels.iter().map(|l| (l.sql(), None)).collect();
+        let at = levels
+            .iter()
+            .position(|l| Some(*l) == o.log_verbosity)
+            .unwrap_or(0);
+        let view = view.clone();
+        rows.push(setting_row(
+            "Log verbosity",
+            "What the server says about the skipped rows. The job keeps its notices.",
+            choice_group("db-copy-verbosity", &labels, at, true, move |ix, _, cx| {
+                let level = levels.get(ix).copied();
+                view.update(cx, |this, cx| {
+                    this.edit_db_copy(cx, |d| {
+                        d.options.log_verbosity = level.filter(|l| *l != CopyLogVerbosity::Default)
+                    })
+                });
+            })
+            .into_any_element(),
+        ));
     }
     if import && o.on_error_ignore && dialog.has(COPY_REJECT_LIMIT) {
         field_row(

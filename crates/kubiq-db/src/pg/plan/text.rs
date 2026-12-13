@@ -488,6 +488,56 @@ fn originally(v: &str) -> (Option<f64>, Option<f64>) {
     (now, was.or(now))
 }
 
+/// A key list: `a, b` is `["a", "b"]`, and `()` (the empty grouping set) is `[]`.
+fn key_list(v: &str) -> Value {
+    if v.trim() == "()" {
+        return Value::Array(Vec::new());
+    }
+    Value::Array(split_list(v).into_iter().map(Value::String).collect())
+}
+
+/// A key line of an Aggregate. One `Group Key` is the plain `Group Key`. A second one, a `()`, a
+/// `Hash Key` or a `Sort Key` make the node's `Grouping Sets`, as JSON writes them: each `Hash
+/// Key` is a set of its own (`Hash Keys`), a `Sort Key` starts a sorted set, and a `Group Key`
+/// joins the last sorted set (`Group Keys`).
+fn grouping(key: &str, v: &str, m: &mut Map<String, Value>) {
+    let keys = key_list(v);
+    let plain = key == "Group Key" && v.trim() != "()";
+    if plain && !m.contains_key("Grouping Sets") && !m.contains_key("Group Key") {
+        m.insert(key.into(), keys);
+        return;
+    }
+    let mut sets = match m.remove("Grouping Sets") {
+        Some(Value::Array(sets)) => sets,
+        _ => Vec::new(),
+    };
+    let set = |k: &str, v: Value| {
+        let mut s = Map::new();
+        s.insert(k.into(), v);
+        s
+    };
+    if let Some(first) = m.remove("Group Key") {
+        sets.push(Value::Object(set("Group Keys", Value::Array(vec![first]))));
+    }
+    match key {
+        "Hash Key" => sets.push(Value::Object(set("Hash Keys", Value::Array(vec![keys])))),
+        "Sort Key" => {
+            let mut s = set("Sort Key", keys);
+            s.insert("Group Keys".into(), Value::Array(Vec::new()));
+            sets.push(Value::Object(s));
+        }
+        _ => match sets
+            .last_mut()
+            .and_then(|s| s.get_mut("Group Keys"))
+            .and_then(Value::as_array_mut)
+        {
+            Some(group) => group.push(keys),
+            None => sets.push(Value::Object(set("Group Keys", Value::Array(vec![keys])))),
+        },
+    }
+    m.insert("Grouping Sets".into(), Value::Array(sets));
+}
+
 /// One `Key: value` pair of a node (or a worker) into its JSON fields.
 fn field(key: &str, v: &str, node_type: Option<&str>, m: &mut Map<String, Value>) {
     match key {
@@ -526,6 +576,9 @@ fn field(key: &str, v: &str, node_type: Option<&str>, m: &mut Map<String, Value>
         }
         "Hits" | "Misses" | "Evictions" | "Overflows" => {
             m.insert(format!("Cache {key}"), typed(v));
+        }
+        "Group Key" | "Hash Key" | "Sort Key" if node_type == Some("Aggregate") => {
+            grouping(key, v, m)
         }
         "Output" | "Sort Key" | "Group Key" | "Presorted Key" | "Hash Key" => {
             let items = split_list(v).into_iter().map(Value::String).collect();
@@ -987,7 +1040,11 @@ impl Reader {
         }
     }
 
-    /// The node `i` as JSON, its children under `Plans` and its workers under `Workers`.
+    /// The node `i` as JSON, its children under `Plans` and its workers under `Workers`. A child
+    /// that no `InitPlan`, `SubPlan` or `CTE` heading named gets the `Parent Relationship` JSON
+    /// gives it: `Member` under an Append, a Merge Append, a BitmapAnd, a BitmapOr or a Custom
+    /// Scan, `Subquery` under a Subquery Scan, else `Outer` for the first and `Inner` for the
+    /// second.
     fn build(&self, i: usize) -> Value {
         let n = &self.nodes[i];
         let mut m = n.fields.clone();
@@ -998,10 +1055,38 @@ impl Reader {
             );
         }
         if !n.kids.is_empty() {
-            m.insert(
-                "Plans".into(),
-                Value::Array(n.kids.iter().map(|k| self.build(*k)).collect()),
+            let kind = m
+                .get("Node Type")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let kind = kind.as_str();
+            let members = matches!(
+                kind,
+                "Append" | "Merge Append" | "BitmapAnd" | "BitmapOr" | "Custom Scan"
             );
+            let mut slot = 0;
+            let kids = n
+                .kids
+                .iter()
+                .map(|k| {
+                    let mut kid = self.build(*k);
+                    if let Value::Object(km) = &mut kid
+                        && !km.contains_key("Parent Relationship")
+                    {
+                        let rel = match (members, kind, slot) {
+                            (true, _, _) => "Member",
+                            (_, "Subquery Scan", _) => "Subquery",
+                            (_, _, 0) => "Outer",
+                            _ => "Inner",
+                        };
+                        slot += 1;
+                        km.insert("Parent Relationship".into(), Value::String(rel.into()));
+                    }
+                    kid
+                })
+                .collect();
+            m.insert("Plans".into(), Value::Array(kids));
         }
         Value::Object(m)
     }

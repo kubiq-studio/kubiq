@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -296,6 +296,8 @@ pub struct Session {
     jobs: flume::Sender<Job>,
     closed: Arc<AtomicBool>,
     activity_pid: Arc<AtomicI32>,
+    /// The jobs queued and not yet ended. A reaper never closes a session with one in flight.
+    busy: Arc<AtomicUsize>,
 }
 
 impl Drop for Session {
@@ -310,11 +312,13 @@ impl Session {
         let conn = origin.conn;
         let closed = origin.closed.clone();
         let activity_pid = origin.activity_pid.clone();
+        let busy = Arc::new(AtomicUsize::new(0));
         let worker = Worker {
             origin,
             conn: None,
             tunnel: None,
             server: String::new(),
+            busy: busy.clone(),
         };
         let started = std::thread::Builder::new()
             .name("kubiq-db-session".into())
@@ -329,7 +333,13 @@ impl Session {
             jobs: tx,
             closed,
             activity_pid,
+            busy,
         }
+    }
+
+    /// Whether no job is queued or running: the session may be closed for idleness.
+    pub fn idle(&self) -> bool {
+        self.busy.load(Ordering::Acquire) == 0
     }
 
     /// The backend pid of this session as its last Activity round read it, if one did.
@@ -339,7 +349,20 @@ impl Session {
 
     /// Queue a job. A session whose thread has gone gives the job back.
     pub fn send(&self, job: Job) -> Result<(), Box<Job>> {
-        self.jobs.send(job).map_err(|e| Box::new(e.into_inner()))
+        self.busy.fetch_add(1, Ordering::AcqRel);
+        self.jobs.send(job).map_err(|e| {
+            self.busy.fetch_sub(1, Ordering::AcqRel);
+            Box::new(e.into_inner())
+        })
+    }
+}
+
+/// Counts a job as ended when it is dropped, however the worker left it.
+struct Ended<'a>(&'a AtomicUsize);
+
+impl Drop for Ended<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -351,11 +374,15 @@ struct Worker {
     tunnel: Option<Tunnel>,
     /// The server's version string, as of the last connect.
     server: String,
+    /// [`Session::busy`].
+    busy: Arc<AtomicUsize>,
 }
 
 impl Worker {
     fn run(mut self, jobs: flume::Receiver<Job>) {
+        let busy = self.busy.clone();
         for job in jobs {
+            let _ended = Ended(&busy);
             let (mut conn, fresh) = match self.conn.take() {
                 Some(conn) => (conn, false),
                 None => match self.connect() {

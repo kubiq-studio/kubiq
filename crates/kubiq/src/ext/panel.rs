@@ -1,5 +1,6 @@
-//! The extension panel container (`D265`): centre panels an edition draws, as
-//! [`PanelKind::Extension`](crate::state::PanelKind::Extension).
+//! The extension panel container (`D265`): panels an edition draws, as
+//! [`PanelKind::Extension`](crate::state::PanelKind::Extension). A spec's `home` is where its
+//! panels open: the centre (a centre tab), or a side region or the bottom dock (a free panel).
 //!
 //! A panel is named by a **key**: the spec's id, or the id, a `/` and whatever the edition puts
 //! after it to tell two panels of one spec apart (`studio.pg/01J…`). The key is what a saved
@@ -15,6 +16,7 @@ use gpui::{AnyElement, App, Context, SharedString, Window};
 
 use super::{Registry, SlotId, Slotted, ids};
 use crate::app::AppState;
+use crate::state::Region;
 
 /// The one group a panel spec is registered in.
 pub const GROUPS: &[SlotId] = &[ids::EXT_PANEL];
@@ -29,6 +31,16 @@ pub struct ExtPanelSpec {
     pub render: fn(&AppState, &str, &mut Window, &mut Context<AppState>) -> AnyElement,
     /// Told when the user closes the panel named `key`, so the spec can drop its state.
     pub closed: Option<fn(&mut AppState, &str, &mut Context<AppState>)>,
+    /// Where a panel of this kind opens. `Region::Centre` makes it a centre tab, like a
+    /// document. A side region or the bottom dock makes it a free panel, which the user can
+    /// drag to any region, like a terminal.
+    pub home: Region,
+}
+
+/// The region a panel named `key` opens in: its spec's home, the centre when the build lacks
+/// the spec.
+pub fn home(key: &str) -> Region {
+    spec(key).map_or(Region::Centre, |spec| spec.home)
 }
 
 impl Slotted for ExtPanelSpec {
@@ -42,9 +54,12 @@ pub fn register(reg: &mut Registry<ExtPanelSpec>, spec: ExtPanelSpec) {
     reg.insert(ids::EXT_PANEL, spec);
 }
 
-/// The base's own panel specs: none.
+/// The base's own panel specs: the kitchen sink's demo panel only. See
+/// `crate::ui::sink::ext_demo`.
 pub fn base_registry() -> Registry<ExtPanelSpec> {
-    Registry::new()
+    let mut reg = Registry::new();
+    crate::ui::sink::ext_demo::panel(&mut reg);
+    reg
 }
 
 static RESOLVED: OnceLock<Vec<&'static ExtPanelSpec>> = OnceLock::new();

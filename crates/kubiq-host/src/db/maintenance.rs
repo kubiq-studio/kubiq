@@ -222,7 +222,7 @@ pub(super) fn server_version(conn: &mut Box<dyn Connection>) -> Result<PgVersion
 
 /// The notices of one job: batched for a window, kept (head and tail) for an agent.
 #[derive(Clone)]
-struct Lines(Arc<LinesInner>);
+pub(super) struct Lines(Arc<LinesInner>);
 
 struct LinesInner {
     project: ProjectId,
@@ -242,7 +242,7 @@ struct LinesState {
 }
 
 impl Lines {
-    fn new(project: ProjectId, job: DbJobId, reply: Mailbox, keep: bool) -> Self {
+    pub(super) fn new(project: ProjectId, job: DbJobId, reply: Mailbox, keep: bool) -> Self {
         Self(Arc::new(LinesInner {
             project,
             job,
@@ -256,7 +256,7 @@ impl Lines {
         self.0.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn handle(&self) -> NoticeSink {
+    pub(super) fn handle(&self) -> NoticeSink {
         let lines = self.clone();
         Arc::new(move |notice| lines.push(notice))
     }
@@ -277,7 +277,7 @@ impl Lines {
     }
 
     /// Send what arrived since the last batch.
-    fn flush(&self) {
+    pub(super) fn flush(&self) {
         let lines = std::mem::take(&mut self.state().pending);
         if !lines.is_empty() {
             self.0.reply.send(Message::DbJobOutput {
@@ -316,7 +316,7 @@ impl Lines {
     }
 
     /// The last batch, sent; an agent's lines, taken, with how many were dropped.
-    fn finish(&self) -> (Vec<PgNotice>, usize) {
+    pub(super) fn finish(&self) -> (Vec<PgNotice>, usize) {
         self.flush();
         let mut state = self.state();
         let mut lines = std::mem::take(&mut state.head);

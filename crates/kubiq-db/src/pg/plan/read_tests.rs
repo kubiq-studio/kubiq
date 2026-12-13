@@ -381,3 +381,140 @@ fn a_plan_document_round_trips() {
     assert_eq!(read.plans.len(), 2);
     assert_eq!(read.plans[1].heading.as_deref(), Some("after"));
 }
+
+#[test]
+fn text_parent_relationships_match_json() {
+    let rels = |a: &Analysis| -> Vec<Option<String>> {
+        a.plan
+            .nodes()
+            .into_iter()
+            .map(|n| n.parent_relationship.clone())
+            .collect()
+    };
+    let (_, json) = one(JSON);
+    let (_, text) = one(TEXT);
+    assert_eq!(rels(&text), rels(&json));
+    assert!(rels(&text).contains(&Some("Inner".into())));
+    let append = "Append  (cost=0.00..2.00 rows=2 width=4)\n  ->  Seq Scan on a  (cost=0.00..1.00 rows=1 width=4)\n  ->  Seq Scan on b  (cost=0.00..1.00 rows=1 width=4)\n";
+    let (_, a) = one(append);
+    assert_eq!(
+        rels(&a),
+        [None, Some("Member".into()), Some("Member".into())]
+    );
+}
+
+/// Real PostgreSQL 16 output, `costs off` and with costs: the text's key lines give the
+/// `Grouping Sets` that `FORMAT JSON` writes.
+#[test]
+fn text_grouping_sets_match_json() {
+    let sets = |raw: &str| {
+        let (_, a) = one(raw);
+        a.plan.root.extra.get("Grouping Sets").cloned()
+    };
+    let mixed = "MixedAggregate  (cost=0.00..28.63 rows=13 width=16)\n  Output: a, b, sum(c)\n  Hash Key: gs.a\n  Hash Key: gs.b\n  Group Key: ()\n  Batches: 1  Memory Usage: 32kB\n  ->  Seq Scan on pg_temp.gs  (cost=0.00..16.00 rows=1000 width=12)\n        Output: a, b, c\n";
+    assert_eq!(
+        sets(mixed),
+        Some(serde_json::json!([
+            {"Hash Keys": [["gs.a"]]},
+            {"Hash Keys": [["gs.b"]]},
+            {"Group Keys": [[]]}
+        ]))
+    );
+    let sorted = "GroupAggregate\n  Group Key: a\n  Group Key: ()\n  Sort Key: b\n    Group Key: b\n  ->  Sort\n        Sort Key: a\n        ->  Seq Scan on gs\n";
+    assert_eq!(
+        sets(sorted),
+        Some(serde_json::json!([
+            {"Group Keys": [["a"], []]},
+            {"Sort Key": ["b"], "Group Keys": [["b"]]}
+        ]))
+    );
+    let (_, a) = one(sorted);
+    assert_eq!(a.plan.root.plans[0].sort_key.as_ref().map(Vec::len), Some(1));
+    // one Group Key stays a plain group key
+    let plain = "HashAggregate  (cost=1.00..2.00 rows=1 width=4)\n  Group Key: a, b\n  ->  Seq Scan on t  (cost=0.00..1.00 rows=1 width=4)\n";
+    assert_eq!(sets(plain), None);
+    let (_, a) = one(plain);
+    assert_eq!(a.plan.root.group_key.as_ref().map(Vec::len), Some(2));
+}
+
+#[test]
+fn auto_explain_in_a_csv_log() {
+    let text = "Seq Scan on t  (cost=0.00..1.00 rows=1 width=4) (actual time=0.010..0.011 rows=1 loops=1)\n  Filter: (name = 'a\"b'::text)";
+    let json = "{\n  \"Query Text\": \"select 1\",\n  \"Plan\": {\"Node Type\": \"Result\", \"Total Cost\": 0.01}\n}";
+    let record = |message: &str| {
+        format!(
+            "2026-12-12 10:42:00.123 UTC,\"postgres\",\"shop\",1234,\"[local]\",6757a1b2.4d2,1,\"SELECT\",2026-12-12 10:41:00 UTC,3/12,0,LOG,00000,\"{}\",,,,,,,,,\"psql\",\"client backend\",,0\n",
+            message.replace('"', "\"\"")
+        )
+    };
+    let log = format!(
+        "{}{}{}",
+        record(&format!("duration: 0.120 ms  plan:\n{text}")),
+        record("connection authorized: user=postgres"),
+        record(&format!("duration: 0.050 ms  plan:\n{json}")),
+    );
+    let all = analyze_as(&log, None).unwrap();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].format, Format::Text);
+    assert_eq!(all[0].plan.root.filter.as_deref(), Some("(name = 'a\"b'::text)"));
+    assert_eq!(all[1].format, Format::Json);
+    assert_eq!(all[1].plan.root.kind(), "Result");
+}
+
+#[test]
+fn redaction_replaces_literals_and_keeps_figures() {
+    use super::redact::redact;
+    let sql = "SELECT * FROM t1 WHERE name = 'a''b' AND id = 42 AND x = $1 -- 7 here\n AND y = 42";
+    let plan = "Seq Scan on t1  (cost=0.00..35.50 rows=10 width=4)\n  Filter: ((name = 'a''b'::text) AND (id = 42) AND (z > 1.5e3) AND (NOT (hashed SubPlan 1)))\n  Rows Removed by Filter: 40\n";
+    let (s, p) = redact(sql, plan);
+    assert_eq!(
+        s,
+        "SELECT * FROM t1 WHERE name = $2 AND id = $3 AND x = $1 -- 7 here\n AND y = $3"
+    );
+    assert_eq!(
+        p,
+        "Seq Scan on t1  (cost=0.00..35.50 rows=10 width=4)\n  Filter: ((name = $2::text) AND (id = $3) AND (z > $4) AND (NOT (hashed SubPlan 1)))\n  Rows Removed by Filter: 40\n"
+    );
+    // every format: the figures stay, the expression literals go
+    for raw in [JSON, XML, YAML, TEXT] {
+        let (_, p) = redact("", raw);
+        assert!(!p.contains("'us'"), "{p}");
+        assert!(!p.contains("'2000'"), "{p}");
+        let (_, before) = one(raw);
+        let (_, after) = one(&p);
+        assert_eq!(shape(&after), shape(&before));
+        assert_eq!(after.plan.execution_ms, before.plan.execution_ms);
+    }
+    // a one-line JSON plan is pretty-printed first
+    let (_, p) = redact(
+        "",
+        r#"[{"Plan": {"Node Type": "Seq Scan", "Filter": "(a = 5)", "Total Cost": 3.5}}]"#,
+    );
+    assert!(p.contains("\"Filter\": \"(a = $1)\""), "{p}");
+    assert!(p.contains("3.5"), "{p}");
+}
+
+#[test]
+fn compare_pairs_nodes_and_findings() {
+    use super::compare::{change, compare};
+    let (_, before) = one(JSON);
+    let after = analyze(
+        r#"[{"Plan": {"Node Type": "Result", "Total Cost": 1, "Plan Rows": 1,
+            "Actual Total Time": 1, "Actual Rows": 1, "Actual Loops": 1},
+            "Execution Time": 2, "Planning Time": 0.5}]"#,
+    )
+    .unwrap();
+    let c = compare(&before, &after);
+    assert_eq!(c.nodes.len(), 13);
+    assert!(!c.nodes[0].same());
+    assert!(c.nodes[1].after.is_none());
+    assert_eq!(c.totals[0].label, "Execution ms");
+    assert_eq!(c.totals[0].after, Some(2.0));
+    assert!(!c.gone.is_empty());
+    assert!(c.new.iter().all(|f| !c.gone.contains(f)));
+    let same = compare(&before, &before);
+    assert!(same.nodes.iter().all(|n| n.same()));
+    assert!(same.gone.is_empty() && same.new.is_empty());
+    assert_eq!(change(Some(200.0), Some(50.0)), Some(-75.0));
+    assert_eq!(change(Some(0.0), Some(50.0)), None);
+}

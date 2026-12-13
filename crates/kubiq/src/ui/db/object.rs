@@ -22,7 +22,10 @@ use gpui_component::text::TextView;
 
 use crate::app::AppState;
 use crate::state::db::db_tab_label;
-use crate::state::db::object::{DbObjectTab, ObjectField, ObjectFlag, ObjectView, facts};
+use crate::state::db::object::{
+    CreateKind, DbObjectTab, ObjectField, ObjectFlag, ObjectView, SEQUENCE_TYPES, facts,
+};
+use kubiq_db::pg::change::Render;
 use crate::theme::{self, Family, Role};
 use crate::ui::dock::TabInfo;
 use crate::ui::indexed;
@@ -242,6 +245,8 @@ fn field_label(field: ObjectField) -> &'static str {
         ObjectField::Max => "Maximum",
         ObjectField::Cache => "Cache",
         ObjectField::Value => "Current value",
+        ObjectField::Restart => "Restart with",
+        ObjectField::OwnedBy => "Owned by",
         ObjectField::Definition => "Definition",
     }
 }
@@ -272,6 +277,12 @@ fn general(
             ObjectField::ConnLimit => vec![help("-1 is no limit.")],
             ObjectField::Value => vec![help(
                 "setval: the next value is this one plus the increment.",
+            )],
+            ObjectField::Restart => vec![help(
+                "RESTART WITH: the next nextval returns this value. Empty is no restart.",
+            )],
+            ObjectField::OwnedBy => vec![help(
+                "table.column of the same schema. The sequence is dropped with the column. Empty is NONE.",
             )],
             _ => Vec::new(),
         };
@@ -331,6 +342,45 @@ fn general(
             Vec::new(),
         )
     });
+    if let Some(tablespace) = tab.tablespace_view() {
+        let original = match object {
+            kubiq_db::pg::objects::PgObject::Database(d) => d.tablespace.clone(),
+            _ => String::new(),
+        };
+        rows.push(choice_row(
+            ChoiceRow {
+                label: "Tablespace",
+                id: "db-obj-tablespace",
+                value: tablespace,
+                original,
+                items: props.tablespaces.clone(),
+                open: tab.tablespace_menu,
+                editable: can_edit,
+            },
+            key,
+            AppState::db_object_toggle_tablespace_menu,
+            AppState::db_object_set_tablespace,
+            cx,
+        ));
+    }
+    if let kubiq_db::pg::objects::PgObject::Sequence(s) = object {
+        rows.push(choice_row(
+            ChoiceRow {
+                label: "Type",
+                id: "db-obj-seq-type",
+                value: tab.sequence_type(),
+                original: s.data_type.clone(),
+                items: SEQUENCE_TYPES.iter().map(|t| t.to_string()).collect(),
+                open: tab.type_menu,
+                // an identity sequence takes its type from the column
+                editable: can_edit && !s.identity,
+            },
+            key,
+            AppState::db_object_toggle_type_menu,
+            AppState::db_object_set_sequence_type,
+            cx,
+        ));
+    }
     rows.push(text_row(ObjectField::Comment));
     rows.extend(tab.extra_fields().into_iter().map(text_row));
     for flag in tab.flags() {
@@ -420,6 +470,15 @@ fn general(
         );
     }
 
+    let drop_option = tab.drop_option().map(|(label, on)| {
+        check_label(eid("db-obj-drop-option", key), label, on, can_edit, {
+            let key = key.to_string();
+            cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                this.db_object_toggle_drop_option(&key, cx)
+            })
+        })
+        .into_any_element()
+    });
     let mut notes: Vec<Div> = Vec::new();
     if matches!(
         tab.object,
@@ -455,9 +514,61 @@ fn general(
                 .when(!actions.is_empty(), |this| {
                     this.child(div().flex().flex_row().gap_2().children(actions))
                 })
+                .children(drop_option)
                 .children(notes),
         )
         .into_any_element()
+}
+
+/// One closed-choice row of General: a picker when it edits, else the value.
+struct ChoiceRow {
+    label: &'static str,
+    id: &'static str,
+    value: String,
+    original: String,
+    items: Vec<String>,
+    open: bool,
+    editable: bool,
+}
+
+fn choice_row(
+    row: ChoiceRow,
+    key: &str,
+    toggle: fn(&mut AppState, &str, &mut Context<AppState>),
+    pick: fn(&mut AppState, &str, String, &mut Context<AppState>),
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    if !row.editable || row.items.is_empty() {
+        return labelled(row.label, value_box(eid(row.id, key), row.value), Vec::new());
+    }
+    let entity = cx.entity();
+    let (toggle_key, pick_key, dismiss) = (key.to_string(), key.to_string(), key.to_string());
+    let picked = row.items.clone();
+    let picker = Picker::new(eid(row.id, key), row.value.clone())
+        .style(PickerStyle::Field)
+        .items(row.items.iter())
+        .open(row.open)
+        .on_toggle(crate::ui::handler(&entity, move |this, _, cx| {
+            toggle(this, &toggle_key, cx)
+        }))
+        .on_pick(indexed(&entity, move |this, index, _, cx| {
+            if let Some(value) = picked.get(index) {
+                pick(this, &pick_key, value.clone(), cx);
+            }
+        }))
+        .on_dismiss(crate::ui::handler(&entity, move |this, _, cx| {
+            this.db_object_close_menus(&dismiss, cx)
+        }));
+    labelled(
+        row.label,
+        div()
+            .when(row.value != row.original, |this| {
+                this.font_weight(FontWeight::BOLD)
+            })
+            .child(picker)
+            .into_any_element(),
+        Vec::new(),
+    )
 }
 
 fn capitalised(word: &str) -> String {
@@ -475,6 +586,9 @@ fn definition(tab: &DbObjectTab, widgets: &ObjectWidgets, key: &str) -> AnyEleme
     let hint = match &tab.object {
         kubiq_db::pg::objects::PgObjectRef::Function { .. } => {
             "The whole CREATE OR REPLACE statement. Apply runs it as one statement. The arguments and the return type must stay the same."
+        }
+        _ if tab.materialized() => {
+            "The materialized view's query. Apply drops the view and makes it again in one transaction, with its indexes, owner, comment and grants. It refuses while other objects depend on it."
         }
         _ => {
             "The view's query. Apply runs CREATE OR REPLACE VIEW. A column can be added at the end, never removed or renamed."
@@ -583,7 +697,8 @@ fn privileges(
     let header = line()
         .bg(theme::surface())
         .child(name_cell().child(section_label("Role")))
-        .children(set.iter().map(|k| cell().child(section_label(k))));
+        .children(set.iter().map(|k| cell().child(section_label(k))))
+        .child(cell().child(section_label("Grant option")));
     let rows: Vec<AnyElement> = tab
         .grantees()
         .into_iter()
@@ -627,6 +742,19 @@ fn privileges(
                     ),
                 )
                 .children(boxes)
+                .child({
+                    let on = tab.grant_option_view(&grantee);
+                    let (key, g) = (key.to_string(), grantee.clone());
+                    cell().child(check_box_if(
+                        ElementId::Name(format!("db-obj-priv-option:{key}:{r}").into()),
+                        on,
+                        can_edit && !wanted.is_empty() && !grantee.eq_ignore_ascii_case("public"),
+                        "PUBLIC takes no grant option. Else pick a privilege first, or the batch is running",
+                        cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                            this.db_object_toggle_grant_option(&key, &g, cx)
+                        }),
+                    ))
+                })
                 .into_any_element()
         })
         .collect();
@@ -740,6 +868,16 @@ fn pending(
                 }),
             ))
         })
+        .when(tab.busy_hint && tab.busy_database().is_some(), |this| {
+            this.child(ghost_button_if(
+                eid("db-obj-terminate", key),
+                Some(IconName::Close),
+                "Terminate the sessions",
+                advanced && !busy && tab.terminate_request.is_none(),
+                "The advanced mode is off, or a read is running",
+                click(cx, key, |this, key, _, cx| this.db_object_terminate(key, cx)),
+            ))
+        })
         .child(ghost_button(
             eid("db-obj-copy", key),
             Some(IconName::Copy),
@@ -846,6 +984,30 @@ fn confirm(
     window: &Window,
     cx: &mut Context<AppState>,
 ) -> Option<AnyElement> {
+    if let Some(targets) = &tab.terminate_targets {
+        let database = tab.busy_database().unwrap_or_default();
+        let pids: Vec<String> = targets.iter().map(|(pid, _)| pid.to_string()).collect();
+        let (yes, no) = (key.to_string(), key.to_string());
+        return Some(confirm_modal(
+            "db-obj-terminate-confirm",
+            "Terminate the sessions",
+            &format!(
+                "End {} other session{} on {database} (pid {})? Their open transactions roll back.",
+                pids.len(),
+                if pids.len() == 1 { "" } else { "s" },
+                pids.join(", ")
+            ),
+            "Terminate",
+            true,
+            crate::ui::handler(&cx.entity(), move |this, _, cx| {
+                this.db_object_terminate_confirm(&yes, true, cx)
+            }),
+            crate::ui::handler(&cx.entity(), move |this, _, cx| {
+                this.db_object_terminate_confirm(&no, false, cx)
+            }),
+            window,
+        ));
+    }
     if !tab.confirm_apply {
         return None;
     }
@@ -867,4 +1029,60 @@ fn confirm(
         }),
         window,
     ))
+}
+
+// ── New database, New schema ────────────────────────────────────────
+
+/// The name question of *New database…* or *New schema…*. The note shows the statement, then
+/// the failure of the last try.
+pub fn create_prompt(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    let Some(prompt) = app.db(cx).and_then(|db| db.create.as_ref()) else {
+        return div().into_any_element();
+    };
+    let view = cx.entity();
+    let name = prompt.input.read(cx).value().to_string();
+    let plan = prompt.plan(&name);
+    let (title, place) = match prompt.kind {
+        CreateKind::Database => ("New database", "The database is a copy of template1.".to_string()),
+        CreateKind::Schema => (
+            "New schema",
+            format!(
+                "The schema goes in {}. You are its owner.",
+                prompt.database.as_deref().unwrap_or("the connection's database")
+            ),
+        ),
+    };
+    let statement = plan
+        .as_ref()
+        .map(|(change, _, _)| match kubiq_db::pg::change::render(change, Render::Preview) {
+            Ok(lines) => lines.join(";\n") + ";",
+            Err(error) => error,
+        })
+        .unwrap_or_default();
+    let mut note = place;
+    if !statement.is_empty() {
+        note.push_str("\n\n");
+        note.push_str(&statement);
+    }
+    if let Some(error) = &prompt.error {
+        note.push_str("\n\n");
+        note.push_str(error);
+    }
+    crate::ui::kit::prompt_modal(
+        "db-create",
+        title,
+        Some(&note),
+        "Name",
+        &prompt.input,
+        if prompt.request.is_some() {
+            "Creating…"
+        } else {
+            "Create"
+        },
+        plan.is_some() && prompt.request.is_none(),
+        crate::ui::handler(&view, |this, _, cx| this.confirm_db_create(cx)),
+        crate::ui::handler(&view, |this, _, cx| this.close_db_create(cx)),
+        window,
+        cx,
+    )
 }

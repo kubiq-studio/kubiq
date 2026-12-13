@@ -343,6 +343,22 @@ impl AppState {
             DbAction::Copy(direction) => self.open_db_copy(conn, &menu.node, direction, cx),
             DbAction::Backup => self.open_db_utility(conn, &menu.node, UtilityKind::Backup, cx),
             DbAction::Restore => self.open_db_utility(conn, &menu.node, UtilityKind::Restore, cx),
+            DbAction::NewDatabase => self.open_db_create(
+                conn,
+                crate::state::db::object::CreateKind::Database,
+                None,
+                menu.node.clone(),
+                window,
+                cx,
+            ),
+            DbAction::NewSchema => self.open_db_create(
+                conn,
+                crate::state::db::object::CreateKind::Schema,
+                database,
+                menu.node.clone(),
+                window,
+                cx,
+            ),
             DbAction::Ext(index) => {
                 if let Some(entry) = crate::ext::db_admin::menu_entries().get(index) {
                     let target = crate::ext::db_admin::DbAdminTarget {

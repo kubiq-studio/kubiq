@@ -98,6 +98,11 @@ fn version(c: &mut Box<dyn Connection>) -> i64 {
     int(c, "SELECT current_setting('server_version_num')::int")
 }
 
+/// A notice sink that drops every notice.
+fn quiet() -> crate::driver::NoticeSink {
+    std::sync::Arc::new(|_| {})
+}
+
 /// Run a batch the way the host does: rendered for running, one transaction when it can be one,
 /// else statement by statement.
 fn apply(c: &mut Box<dyn Connection>, changes: &[PgChange]) -> Result<(), String> {
@@ -1339,7 +1344,7 @@ fn copy_round_trips_and_a_failed_import_keeps_nothing() {
     c.execute("TRUNCATE public.items").unwrap();
     let sql = spec(CopyDirection::Import).render(v).unwrap();
     let done = c
-        .copy_in(&sql, &mut file.as_slice(), &mut |_| true)
+        .copy_in(&sql, &mut file.as_slice(), &mut |_| true, quiet())
         .unwrap()
         .unwrap();
     assert_eq!(done.rows, Some(2000));
@@ -1351,14 +1356,14 @@ fn copy_round_trips_and_a_failed_import_keeps_nothing() {
     let mut bad = file.clone();
     bad.extend_from_slice(b"oops,x,1,y\n");
     let err = c
-        .copy_in(&sql, &mut bad.as_slice(), &mut |_| true)
+        .copy_in(&sql, &mut bad.as_slice(), &mut |_| true, quiet())
         .unwrap_err();
     assert!(err.to_string().contains("integer"), "{err}");
     assert_eq!(int(&mut c, "SELECT count(*) FROM public.items"), 0);
 
     // A stop part way through an import keeps nothing; the session still works.
     let stopped = c
-        .copy_in(&sql, &mut file.as_slice(), &mut |_| false)
+        .copy_in(&sql, &mut file.as_slice(), &mut |_| false, quiet())
         .unwrap_err();
     assert!(matches!(stopped, DbError::Cancelled), "{stopped}");
     assert_eq!(int(&mut c, "SELECT count(*) FROM public.items"), 0);
@@ -1370,7 +1375,7 @@ fn copy_round_trips_and_a_failed_import_keeps_nothing() {
     early.extend_from_slice(b"oops,x,1,y\n");
     early.extend_from_slice(&file[header..]);
     let lost = c
-        .copy_in(&sql, &mut early.as_slice(), &mut |_| false)
+        .copy_in(&sql, &mut early.as_slice(), &mut |_| false, quiet())
         .unwrap_err();
     assert!(matches!(lost, DbError::Disconnected(_)), "{lost}");
     assert!(lost.to_string().contains("integer"), "{lost}");
@@ -1378,7 +1383,7 @@ fn copy_round_trips_and_a_failed_import_keeps_nothing() {
     assert_eq!(int(&mut c, "SELECT count(*) FROM public.items"), 0);
 
     // A stop part way through an export cancels the server's statement.
-    c.copy_in(&sql, &mut file.as_slice(), &mut |_| true).unwrap();
+    c.copy_in(&sql, &mut file.as_slice(), &mut |_| true, quiet()).unwrap();
     c.execute(
         "CREATE TABLE public.big AS SELECT n, repeat('x', 200) AS r FROM generate_series(1, 300000) n",
     )
@@ -1397,6 +1402,57 @@ fn copy_round_trips_and_a_failed_import_keeps_nothing() {
         .unwrap_err();
     assert!(matches!(stopped, DbError::Cancelled), "{stopped}");
     assert_eq!(int(&mut c, "SELECT count(*) FROM public.items"), 2000);
+
+    // A view and a materialized view export through the generated SELECT.
+    c.execute("CREATE VIEW public.\"Cheap items\" AS SELECT id, name FROM public.items WHERE id <= 3")
+        .unwrap();
+    c.execute("CREATE MATERIALIZED VIEW public.mv AS SELECT id FROM public.items WHERE id <= 2")
+        .unwrap();
+    for (name, columns, expect) in [
+        ("Cheap items", vec!["name".to_string()], "name\nitem 1\nitem 2\nitem 3\n"),
+        ("mv", Vec::new(), "id\n1\n2\n"),
+    ] {
+        let view = CopySpec {
+            source: CopySource::View {
+                schema: "public".into(),
+                name: name.into(),
+                columns,
+            },
+            ..spec(CopyDirection::Export)
+        };
+        // the rows come in heap order, which is id order after the import above
+        let sql = view.render(v).unwrap();
+        let mut out = Vec::new();
+        c.copy_out(&sql, &mut out, &mut |_| true).unwrap().unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), expect, "{sql}");
+    }
+
+    // ON_ERROR ignore (17): the count of skipped rows arrives as a notice.
+    if v.has(PgVersion::major(17)) {
+        c.execute("TRUNCATE public.items").unwrap();
+        let ignore = CopySpec {
+            options: CopyOptions {
+                header: true,
+                on_error_ignore: true,
+                ..CopyOptions::default()
+            },
+            ..spec(CopyDirection::Import)
+        };
+        let notices = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = notices.clone();
+        let done = c
+            .copy_in(
+                &ignore.render(v).unwrap(),
+                &mut bad.as_slice(),
+                &mut |_| true,
+                std::sync::Arc::new(move |n| sink.lock().unwrap().push(n.message)),
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(done.rows, Some(2000));
+        let notices = notices.lock().unwrap();
+        assert!(notices.iter().any(|m| m.contains("1 row was skipped")), "{notices:?}");
+    }
 
     drop(c);
     admin
@@ -2062,5 +2118,164 @@ mod objects {
         admin.close_database(db);
         admin.execute(&rename).unwrap();
         admin.execute(&format!("DROP DATABASE {to}")).unwrap();
+    }
+
+    /// A drop with FORCE ends the other sessions; a materialized view's query edit keeps its
+    /// index, owner, comment and grants, and is refused while a view depends on it; a
+    /// `BEGIN ATOMIC` function replaces; an aggregate's DDL runs again.
+    #[test]
+    fn force_drop_matview_rewrite_atomic_body_and_aggregate_ddl() {
+        use crate::pg::objects::{KeptGrant, MatviewKeep};
+        let Some(cfg) = server() else { return };
+        let mut admin = connect(&cfg).unwrap();
+        let (db, gone) = ("kubiq_live_objmore", "kubiq_live_objmore_gone");
+        drop_roles(&mut admin, &cfg, &["kubiq_live_objmore_reader"], &[db]);
+        admin.execute("CREATE ROLE kubiq_live_objmore_reader").unwrap();
+        let v = {
+            let mut c = fresh_db(&mut admin, &cfg, db);
+            version(&mut c)
+        };
+
+        // DROP DATABASE … WITH (FORCE) ends a session that holds the database
+        if v >= 130000 {
+            drop(fresh_db(&mut admin, &cfg, gone));
+            let held = connect(&on(&cfg, gone)).unwrap();
+            let plain = PgChange::DropDatabase {
+                name: gone.into(),
+                force: false,
+            };
+            assert!(apply(&mut admin, &[plain]).unwrap_err().contains("other users"));
+            ok(
+                &mut admin,
+                &[PgChange::DropDatabase {
+                    name: gone.into(),
+                    force: true,
+                }],
+            );
+            drop(held);
+            assert_eq!(
+                int(
+                    &mut admin,
+                    &format!("SELECT count(*) FROM pg_database WHERE datname = '{gone}'")
+                ),
+                0
+            );
+        }
+
+        let mut c = connect(&on(&cfg, db)).unwrap();
+        c.execute(
+            "CREATE SCHEMA app;
+             CREATE TABLE app.t (id integer PRIMARY KEY, n integer);
+             INSERT INTO app.t SELECT g, g * 10 FROM generate_series(1, 5) g;
+             CREATE MATERIALIZED VIEW app.mv WITH (fillfactor = 70) AS SELECT id FROM app.t;
+             CREATE UNIQUE INDEX mv_id ON app.mv (id);
+             COMMENT ON MATERIALIZED VIEW app.mv IS 'ids';
+             GRANT SELECT ON app.mv TO kubiq_live_objmore_reader WITH GRANT OPTION;",
+        )
+        .unwrap();
+        let props = read(&mut c, view(db, "mv"));
+        let PgObject::View(mv) = &props.object else {
+            panic!("a view")
+        };
+        let keep = MatviewKeep {
+            tablespace: mv.general.tablespace.clone(),
+            options: mv.general.options.clone(),
+            with_data: mv.general.populated.unwrap_or(true),
+            indexes: mv.indexes.iter().map(|i| i.definition.clone()).collect(),
+            owner: mv.general.owner.clone(),
+            comment: mv.general.comment.clone(),
+            grants: mv
+                .privileges
+                .iter()
+                .map(|p| KeptGrant {
+                    grantee: p.grantee.clone(),
+                    privileges: p.privileges.clone(),
+                    grantable: p.grantable.clone(),
+                })
+                .collect(),
+        };
+        let rewrite = PgChange::ReplaceMaterializedView {
+            view: target("app", "mv"),
+            definition: "SELECT id, n FROM app.t WHERE id <= 3".into(),
+            keep,
+        };
+        ok(&mut c, std::slice::from_ref(&rewrite));
+        assert_eq!(int(&mut c, "SELECT count(*) FROM app.mv"), 3);
+        let after = read(&mut c, view(db, "mv"));
+        let PgObject::View(mv2) = &after.object else {
+            panic!("a view")
+        };
+        assert_eq!(mv2.columns.len(), 2);
+        assert_eq!(mv2.indexes.len(), 1);
+        assert!(mv2.indexes[0].unique);
+        assert_eq!(mv2.general.comment.as_deref(), Some("ids"));
+        assert_eq!(mv2.general.options, ["fillfactor=70"]);
+        let reader = mv2
+            .privileges
+            .iter()
+            .find(|p| p.grantee == "kubiq_live_objmore_reader")
+            .expect("the grant is kept");
+        assert_eq!(reader.grantable, ["SELECT"]);
+        // a view that depends on it: the drop is refused, and the transaction keeps it
+        c.execute("CREATE VIEW app.on_mv AS SELECT id FROM app.mv").unwrap();
+        let refused = apply(&mut c, &[rewrite]).unwrap_err();
+        assert!(refused.contains("depend on"), "{refused}");
+        assert_eq!(int(&mut c, "SELECT count(*) FROM app.mv"), 3);
+
+        // a BEGIN ATOMIC body (14): pg_get_functiondef's text replaces the function
+        if v >= 140000 {
+            c.execute(
+                "CREATE FUNCTION app.sign(a int) RETURNS int LANGUAGE sql \
+                 BEGIN ATOMIC SELECT CASE WHEN a > 0 THEN 1 ELSE 0 END; END",
+            )
+            .unwrap();
+            let props = read(&mut c, function(db, "sign", None));
+            let PgObject::Function(f) = &props.object else {
+                panic!("a function")
+            };
+            assert!(f.definition.contains("BEGIN ATOMIC"), "{}", f.definition);
+            let edited = f.definition.replace("ELSE 0", "ELSE -1");
+            ok(
+                &mut c,
+                &[PgChange::ReplaceFunction {
+                    function: f.target(),
+                    definition: edited.replace("(a integer)", "(a int)"),
+                }],
+            );
+            assert_eq!(int(&mut c, "SELECT app.sign(-5)"), -1);
+        }
+
+        // an aggregate's DDL runs again after a drop
+        c.execute(
+            "CREATE FUNCTION app.acc(s int, x int) RETURNS int LANGUAGE sql IMMUTABLE \
+               AS $$SELECT s + x$$;
+             CREATE AGGREGATE app.total(int) (SFUNC = app.acc, STYPE = int, INITCOND = '0', \
+               COMBINEFUNC = app.acc, PARALLEL = SAFE);
+             CREATE AGGREGATE app.top(int) (SFUNC = int4larger, STYPE = int, SORTOP = >);",
+        )
+        .unwrap();
+        for name in ["total", "top"] {
+            let props = read(&mut c, function(db, name, None));
+            let PgObject::Function(f) = &props.object else {
+                panic!("a function")
+            };
+            assert!(props.ddl.contains("CREATE AGGREGATE"), "{}", props.ddl);
+            let create = props
+                .ddl
+                .split("\n\n")
+                .find(|block| block.starts_with("CREATE AGGREGATE"))
+                .expect("the CREATE block")
+                .to_string();
+            c.execute(&format!("DROP AGGREGATE app.{name}({})", f.identity_arguments))
+                .unwrap();
+            c.execute(&create).unwrap();
+        }
+        assert_eq!(int(&mut c, "SELECT app.total(n) FROM app.t"), 150);
+        assert_eq!(int(&mut c, "SELECT app.top(n) FROM app.t"), 50);
+
+        drop(c);
+        admin
+            .execute(&format!("DROP DATABASE {db} WITH (FORCE)"))
+            .unwrap();
     }
 }

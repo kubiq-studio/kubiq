@@ -36,9 +36,6 @@ pub const LONG_SECS: f64 = 60.0;
 /// A request with no reply after this long (or three intervals, if longer) is given up, so the
 /// poll and the row actions come back.
 pub const STALL: Duration = Duration::from_secs(30);
-/// The most rows a list draws. A line under them counts the rest. It equals the driver's lock cap
-/// (`pg::activity::LOCK_CAP`), and a server seldom has more sessions.
-pub const MAX_DRAWN: usize = 2000;
 
 /// The panel key of one connection's Activity panel: `dbactivity:<conn>`.
 pub fn db_activity_key(conn: DbConnId) -> String {

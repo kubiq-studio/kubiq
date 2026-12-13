@@ -112,6 +112,9 @@ pub enum Write {
         path: PathBuf,
         /// The file as the agent named it, relative to the project.
         file: String,
+        /// The file as the confirm saw it: SHA-256 of its bytes. The run refuses a file that
+        /// changed since.
+        digest: Vec<u8>,
         timeout: Duration,
     },
     /// `backup_database` or `restore_database`: `pg_dump` or `pg_restore` on a file inside the

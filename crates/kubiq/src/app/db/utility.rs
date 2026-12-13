@@ -12,9 +12,9 @@ use crate::state::db::tree::NodeKind;
 use crate::state::db::utility::{Fields, UtilityDialog, UtilityKind};
 use gpui::Window;
 use gpui_component::input::InputState;
-use kubiq_db::pg::dump::DumpFormat;
+use kubiq_db::pg::dump::{DumpFormat, RestoreFile};
 use kubiq_db::pg::version::PgVersion;
-use kubiq_proto::db::DbConnState;
+use kubiq_proto::db::{DbConnState, DbFailure};
 use kubiq_proto::ids::DbJobId;
 use kubiq_proto::notifications::{Family, Level, NotificationRequest};
 
@@ -41,7 +41,105 @@ impl AppState {
             DbConnState::Connected { server } => PgVersion::from_server_version(server),
             _ => None,
         };
-        db.utility = Some(UtilityDialog::new(connection, database, kind, version));
+        let dialog = UtilityDialog::new(connection, database, kind, version);
+        let server = dialog.version;
+        db.utility = Some(dialog);
+        // The tools the host would run: the preview takes their paths and versions.
+        if let Some(project) = self.project(cx) {
+            self.bus.send(Message::DbUtilityTools {
+                project_id: project,
+                conn,
+                server,
+            });
+        }
+        cx.notify();
+    }
+
+    /// The host's answer: the dialog previews and gates with these tools.
+    pub(super) fn on_db_utility_tools(
+        &mut self,
+        project: ProjectId,
+        conn: DbConnId,
+        tools: Vec<kubiq_db::pg::dump::FoundTool>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(dialog) = self
+            .projects
+            .get_mut(&project)
+            .and_then(|open| open.db.utility.as_mut())
+            .filter(|d| d.conn == conn)
+        {
+            dialog.tools = tools;
+            cx.notify();
+        }
+    }
+
+    /// The Restore dialog's *List contents* (`open_script` false) or *Open in SQL tab* (true):
+    /// ask the host to read the file.
+    pub fn read_db_restore_file(&mut self, open_script: bool, cx: &mut Context<Self>) {
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let file = self.db_utility_fields(cx).file.trim().to_string();
+        let Some(dialog) = self.db_mut(cx).and_then(|db| db.utility.as_mut()) else {
+            return;
+        };
+        if file.is_empty() || dialog.reading {
+            return;
+        }
+        dialog.reading = true;
+        dialog.open_script = open_script;
+        dialog.read_error = None;
+        let conn = dialog.conn;
+        self.bus.send(Message::DbRestoreFile {
+            project_id: project,
+            conn,
+            file,
+        });
+        cx.notify();
+    }
+
+    /// The host read the file: an archive's entries fill the list, a script opens in a SQL tab
+    /// when that was asked.
+    pub(super) fn on_db_restore_file(
+        &mut self,
+        project: ProjectId,
+        conn: DbConnId,
+        file: String,
+        result: Result<RestoreFile, DbFailure>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dialog) = self
+            .projects
+            .get_mut(&project)
+            .and_then(|open| open.db.utility.as_mut())
+            .filter(|d| d.conn == conn && d.reading)
+        else {
+            return;
+        };
+        dialog.reading = false;
+        let open_script = std::mem::take(&mut dialog.open_script);
+        match result {
+            Err(failure) => dialog.read_error = Some(failure.message),
+            Ok(RestoreFile::Archive { database, toc }) => {
+                dialog.toc = toc;
+                dialog.listed = Some(file);
+                dialog.unticked.clear();
+                // The database the archive makes goes in the Create database field, where there
+                // is a `Window` (`build_db_utility_widgets`).
+                dialog.archive_database = database;
+            }
+            Ok(RestoreFile::Script(text)) if open_script => {
+                let database = Some(dialog.database.clone());
+                if let Some(open) = self.projects.get_mut(&project) {
+                    open.db.utility = None;
+                }
+                self.open_db_sql_text(conn, database, text, cx);
+            }
+            Ok(RestoreFile::Script(_)) => {
+                dialog.read_error = Some("the file is a SQL script; it has no entries".to_string())
+            }
+        }
         cx.notify();
     }
 
@@ -112,6 +210,10 @@ impl AppState {
             schemas: text(&dialog.schemas),
             tables: text(&dialog.tables),
             exclude_tables: text(&dialog.exclude_tables),
+            functions: text(&dialog.functions),
+            triggers: text(&dialog.triggers),
+            indexes: text(&dialog.indexes),
+            create_name: text(&dialog.create_name),
         }
     }
 
@@ -147,7 +249,7 @@ impl AppState {
             cx.notify();
             return;
         }
-        let (conn, database, file) = (dialog.conn, dialog.database.clone(), fields.file.trim().to_string());
+        let (conn, database, file) = (dialog.conn, dialog.target(&fields), fields.file.trim().to_string());
         let job = DbJobId::generate();
         let message = match dialog.kind {
             UtilityKind::Backup => Message::DbBackup {
@@ -179,13 +281,18 @@ impl AppState {
 
     /// The dialog's text fields, made where there is a `Window`.
     pub(super) fn build_db_utility_widgets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(dialog) = self.db(cx).and_then(|db| db.utility.as_ref()) else {
+        let Some(dialog) = self.db_mut(cx).and_then(|db| db.utility.as_mut()) else {
             return;
         };
         if dialog.file.is_some() {
+            // A listed archive's database name goes in the Create database field.
+            if let (Some(name), Some(field)) = (dialog.archive_database.take(), dialog.create_name.clone()) {
+                field.update(cx, |state, cx| state.set_value(name, window, cx));
+            }
             return;
         }
         let (default, backup) = (dialog.default_file(), dialog.kind == UtilityKind::Backup);
+        let database = dialog.database.clone();
         let file = cx.new(|cx| {
             let state = InputState::new(window, cx).placeholder("backups/shop.dump");
             if default.is_empty() { state } else { state.default_value(default) }
@@ -193,17 +300,38 @@ impl AppState {
         let schemas = cx.new(|cx| InputState::new(window, cx).placeholder("Every schema"));
         let tables = cx.new(|cx| InputState::new(window, cx).placeholder("Every table"));
         let exclude = backup.then(|| cx.new(|cx| InputState::new(window, cx).placeholder("None")));
+        let mut restore_field = |placeholder: &'static str, cx: &mut Context<Self>| {
+            (!backup).then(|| cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)))
+        };
+        let functions = restore_field("None", cx);
+        let triggers = restore_field("None", cx);
+        let indexes = restore_field("None", cx);
+        let create_name = (!backup)
+            .then(|| cx.new(|cx| InputState::new(window, cx).default_value(database)));
         // Every keystroke redraws the preview.
-        let watch = [Some(&file), Some(&schemas), Some(&tables), exclude.as_ref()]
-            .into_iter()
-            .flatten()
-            .map(|field| cx.observe(field, |_, _, cx| cx.notify()))
-            .collect();
+        let watch = [
+            Some(&file),
+            Some(&schemas),
+            Some(&tables),
+            exclude.as_ref(),
+            functions.as_ref(),
+            triggers.as_ref(),
+            indexes.as_ref(),
+            create_name.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|field| cx.observe(field, |_, _, cx| cx.notify()))
+        .collect();
         if let Some(dialog) = self.db_mut(cx).and_then(|db| db.utility.as_mut()) {
             dialog.file = Some(file);
             dialog.schemas = Some(schemas);
             dialog.tables = Some(tables);
             dialog.exclude_tables = exclude;
+            dialog.functions = functions;
+            dialog.triggers = triggers;
+            dialog.indexes = indexes;
+            dialog.create_name = create_name;
             dialog.watch = watch;
         }
     }

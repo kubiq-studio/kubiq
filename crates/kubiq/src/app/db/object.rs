@@ -8,8 +8,8 @@
 
 use super::*;
 use crate::state::db::object::{
-    DbObjectTab, ObjectField, ObjectFlag, ObjectReply, ObjectView, db_object_key, is_inside,
-    object_ref,
+    CreateKind, DbCreatePrompt, DbObjectTab, ObjectField, ObjectFlag, ObjectReply, ObjectView,
+    db_object_key, is_inside, moved_inside, object_ref,
 };
 use crate::state::settings::Status;
 use crate::ui::db::object::ObjectWidgets;
@@ -174,6 +174,31 @@ impl AppState {
                     // A rename opens the panel again under the new name, so its key names it.
                     Some((object, view)) if object != before && on_screen => {
                         self.refresh_db_tree_around(conn, &before, cx);
+                        // the panels of the objects inside a renamed database or schema open
+                        // again under the new name too
+                        let inner: Vec<(String, PgObjectRef, ObjectView)> = self
+                            .projects
+                            .get(&project)
+                            .map(|open| {
+                                open.db
+                                    .objects
+                                    .iter()
+                                    .filter(|tab| tab.conn == conn)
+                                    .filter_map(|tab| {
+                                        moved_inside(&tab.object, &before, &object)
+                                            .map(|moved| (tab.key.clone(), moved, tab.view))
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        for (inner_key, moved, inner_view) in inner {
+                            self.discard_db_tab(project, &inner_key, cx);
+                            let moved_key = db_object_key(conn, &moved);
+                            self.open_db_object(conn, moved, cx);
+                            if let Some(tab) = self.db_object_mut(&moved_key, cx) {
+                                tab.view = inner_view;
+                            }
+                        }
                         self.discard_db_tab(project, &key, cx);
                         let new_key = db_object_key(conn, &object);
                         self.open_db_object(conn, object, cx);
@@ -381,6 +406,8 @@ impl AppState {
         if let Some(tab) = self.db_object_mut(key, cx) {
             tab.owner_menu = false;
             tab.grantee_menu = false;
+            tab.tablespace_menu = false;
+            tab.type_menu = false;
             cx.notify();
         }
     }
@@ -434,6 +461,147 @@ impl AppState {
         if let Some(conn) = self.db_object(key, cx).map(|tab| tab.conn) {
             self.open_db_activity(conn, cx);
         }
+    }
+
+    pub(crate) fn db_object_toggle_drop_option(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.db_object_edit(key, cx, |tab| tab.toggle_drop_option());
+    }
+
+    pub(crate) fn db_object_toggle_tablespace_menu(&mut self, key: &str, cx: &mut Context<Self>) {
+        if let Some(tab) = self.db_object_mut(key, cx) {
+            tab.tablespace_menu = !tab.tablespace_menu;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn db_object_set_tablespace(
+        &mut self,
+        key: &str,
+        tablespace: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.db_object_edit(key, cx, |tab| tab.set_tablespace(tablespace));
+    }
+
+    pub(crate) fn db_object_toggle_type_menu(&mut self, key: &str, cx: &mut Context<Self>) {
+        if let Some(tab) = self.db_object_mut(key, cx) {
+            tab.type_menu = !tab.type_menu;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn db_object_set_sequence_type(
+        &mut self,
+        key: &str,
+        data_type: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.db_object_edit(key, cx, |tab| tab.set_sequence_type(data_type));
+    }
+
+    pub(crate) fn db_object_toggle_grant_option(
+        &mut self,
+        key: &str,
+        grantee: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.db_object_edit(key, cx, |tab| tab.toggle_grant_option(grantee));
+    }
+
+    /// *Terminate the sessions*: read the other sessions on the busy database, then ask.
+    pub(crate) fn db_object_terminate(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let Some(tab) = self.db_object_mut(key, cx) else {
+            return;
+        };
+        let Some(database) = tab.busy_database().map(str::to_string) else {
+            return;
+        };
+        let request = DbQueryId::generate();
+        tab.terminate_request = Some(request);
+        let conn = tab.conn;
+        self.bus.send(Message::DbActivity {
+            project_id: project,
+            conn,
+            request,
+            database: Some(database),
+        });
+        cx.notify();
+    }
+
+    /// Whether a `DbActivityResult` answers an object panel's *Terminate the sessions*.
+    pub(super) fn db_object_terminate_owns(&self, project: ProjectId, request: DbQueryId) -> bool {
+        self.projects.get(&project).is_some_and(|open| {
+            open.db
+                .objects
+                .iter()
+                .any(|tab| tab.terminate_request == Some(request))
+        })
+    }
+
+    pub(super) fn on_db_object_terminate_read(
+        &mut self,
+        project: ProjectId,
+        request: DbQueryId,
+        result: Result<Box<kubiq_db::pg::activity::PgActivity>, DbFailure>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(tab) = self.projects.get_mut(&project).and_then(|open| {
+            open.db
+                .objects
+                .iter_mut()
+                .find(|tab| tab.terminate_request == Some(request))
+        }) {
+            tab.accept_terminate_read(request, result);
+            cx.notify();
+        }
+    }
+
+    /// The answer to the *Terminate the sessions* confirm. Yes ends each session the read
+    /// listed, through the Activity panel's guarded signal: a pid that names another session
+    /// by now is left alone.
+    pub(crate) fn db_object_terminate_confirm(
+        &mut self,
+        key: &str,
+        yes: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let Some(tab) = self.db_object_mut(key, cx) else {
+            return;
+        };
+        let Some(targets) = tab.terminate_targets.take() else {
+            return;
+        };
+        let conn = tab.conn;
+        if yes {
+            tab.busy_hint = false;
+            tab.batch_error = None;
+            let n = targets.len();
+            for (pid, backend_start) in targets {
+                self.bus.send(Message::DbSignalBackend {
+                    project_id: project,
+                    conn,
+                    request: DbQueryId::generate(),
+                    pid,
+                    terminate: true,
+                    backend_start,
+                });
+            }
+            self.toast(
+                Status::Ok,
+                &format!(
+                    "Asked the server to end {n} session{}. Apply again.",
+                    if n == 1 { "" } else { "s" }
+                ),
+                cx,
+            );
+        }
+        cx.notify();
     }
 
     // ── The pending strip ───────────────────────────────────────────
@@ -556,6 +724,132 @@ impl AppState {
             tab.admin_request = Some(request);
             tab.batch_error = None;
             tab.busy_hint = false;
+        }
+        cx.notify();
+    }
+
+    // ── New database, New schema ────────────────────────────────────
+
+    /// The explorer's *New database…* or *New schema…*: ask for the name.
+    pub(super) fn open_db_create(
+        &mut self,
+        conn: DbConnId,
+        kind: CreateKind,
+        database: Option<String>,
+        node: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
+        let subscription =
+            cx.subscribe_in(
+                &input,
+                window,
+                |this, _, event: &InputEvent, _, cx| match event {
+                    InputEvent::PressEnter { .. } => this.confirm_db_create(cx),
+                    // the statement in the note follows the text
+                    _ => cx.notify(),
+                },
+            );
+        let handle = input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        if let Some(db) = self.db_mut(cx) {
+            db.create = Some(DbCreatePrompt {
+                conn,
+                kind,
+                database,
+                node,
+                input,
+                request: None,
+                error: None,
+                _subscription: subscription,
+            });
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn close_db_create(&mut self, cx: &mut Context<Self>) {
+        if let Some(db) = self.db_mut(cx) {
+            db.create = None;
+        }
+        cx.notify();
+    }
+
+    /// Create: send the one change. The question stays up until the reply.
+    pub(crate) fn confirm_db_create(&mut self, cx: &mut Context<Self>) {
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let Some(prompt) = self.db(cx).and_then(|db| db.create.as_ref()) else {
+            return;
+        };
+        if prompt.request.is_some() {
+            return;
+        }
+        let name = prompt.input.read(cx).value().to_string();
+        let Some((change, database, _)) = prompt.plan(&name) else {
+            return;
+        };
+        let conn = prompt.conn;
+        let request = self.apply_db_admin(project, conn, database, vec![change]);
+        if let Some(prompt) = self.db_mut(cx).and_then(|db| db.create.as_mut()) {
+            prompt.request = Some(request);
+            prompt.error = None;
+        }
+        cx.notify();
+    }
+
+    /// Whether a `DbAdminApplied` answers the create question.
+    pub(super) fn db_create_owns(&self, project: ProjectId, request: DbQueryId) -> bool {
+        self.projects
+            .get(&project)
+            .and_then(|open| open.db.create.as_ref())
+            .is_some_and(|prompt| prompt.request == Some(request))
+    }
+
+    /// The create ran: fetch the explorer row again and open the new object's panel. A failure
+    /// stays in the question.
+    pub(super) fn on_db_create_applied(
+        &mut self,
+        project: ProjectId,
+        result: Result<u32, DbEditFailure>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(prompt) = self
+            .projects
+            .get_mut(&project)
+            .and_then(|open| open.db.create.as_mut())
+        else {
+            return;
+        };
+        prompt.request = None;
+        if let Err(failure) = result {
+            prompt.error = Some(crate::state::db::table::describe_failure(&failure.failure));
+            cx.notify();
+            return;
+        }
+        let name = prompt.input.read(cx).value().to_string();
+        let (conn, kind, node) = (prompt.conn, prompt.kind, prompt.node.clone());
+        let object = prompt.plan(&name).map(|(_, _, object)| object);
+        if let Some(open) = self.projects.get_mut(&project) {
+            open.db.create = None;
+        }
+        if self.project(cx) != Some(project) {
+            return;
+        }
+        self.toast(Status::Ok, "Created.", cx);
+        let refresh = match kind {
+            CreateKind::Database => self
+                .db(cx)
+                .and_then(|db| db.tree.root(conn))
+                .map(|root| root.id.clone()),
+            CreateKind::Schema => Some(node),
+        };
+        if let Some(id) = refresh {
+            self.with_db_tree(conn, cx, |tree, kind| tree.refresh(conn, &id, kind));
+        }
+        if let Some(object) = object {
+            self.open_db_object(conn, object, cx);
         }
         cx.notify();
     }

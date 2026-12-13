@@ -144,6 +144,10 @@ pub struct DbState {
     pub copy: Option<copy::CopyDialog>,
     /// The Backup or Restore dialog, while it is up.
     pub utility: Option<utility::UtilityDialog>,
+    /// The "Analyze a plan" dialog, while it is up.
+    pub plan_dialog: Option<analyzer::AnalyzeDialog>,
+    /// The name question of *New database…* or *New schema…*, while it is up.
+    pub create: Option<object::DbCreatePrompt>,
     /// The `DbTableProps` asked by the explorer's *Copy DDL*: the reply goes to the clipboard.
     pub ddl_copies: Vec<kubiq_proto::ids::DbQueryId>,
     /// The prompt a connection raised by answering `NeedsPassword`, while it is up.

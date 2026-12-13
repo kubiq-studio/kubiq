@@ -450,6 +450,45 @@ fn explain_options_by_version() {
 }
 
 #[test]
+fn explain_option_gates() {
+    use super::capture::ExplainGates;
+    let v = |n: u32| Some(PgVersion::major(n));
+    let all = |analyze: bool| ExplainOptions {
+        analyze,
+        generic_plan: true,
+        memory: true,
+        serialize: true,
+        timing_off: true,
+        ..Default::default()
+    };
+    // a plain plan: GENERIC_PLAN from 16, MEMORY from 17, never SERIALIZE or TIMING
+    assert_eq!(
+        explain_options(v(17), all(false)),
+        "(FORMAT JSON, VERBOSE, SETTINGS, GENERIC_PLAN, MEMORY)"
+    );
+    assert_eq!(
+        explain_options(v(16), all(false)),
+        "(FORMAT JSON, VERBOSE, SETTINGS, GENERIC_PLAN)"
+    );
+    assert_eq!(
+        explain_options(v(15), all(false)),
+        "(FORMAT JSON, VERBOSE, SETTINGS)"
+    );
+    // an analyze: never GENERIC_PLAN, SERIALIZE from 17, TIMING OFF on every version
+    assert_eq!(
+        explain_options(v(17), all(true)),
+        "(FORMAT JSON, ANALYZE, VERBOSE, SETTINGS, WAL, MEMORY, SERIALIZE, TIMING OFF)"
+    );
+    assert_eq!(
+        explain_options(v(12), all(true)),
+        "(FORMAT JSON, ANALYZE, VERBOSE, SETTINGS, TIMING OFF)"
+    );
+    let g = ExplainGates::of(v(16), true);
+    assert!(!g.generic_plan && !g.memory && !g.serialize && g.timing);
+    assert_eq!(ExplainGates::of(None, false), ExplainGates::default());
+}
+
+#[test]
 fn analyze_classification() {
     let c = |s: &str| classify(s, Dialect::Postgres);
     assert_eq!(

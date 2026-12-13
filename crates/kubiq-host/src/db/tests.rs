@@ -1805,8 +1805,13 @@ fn postgres_backup_and_restore_end_to_end() {
     };
     let base = kubiq_db::conn::parse_connection_string(&url).unwrap();
     let mut admin = driver::connect(&base).unwrap();
-    let (src, dst, plain) = ("kubiq_live_dump_src", "kubiq_live_dump_dst", "kubiq_live_dump_plain");
-    for db in [src, dst, plain] {
+    let (src, dst, plain, listed) = (
+        "kubiq_live_dump_src",
+        "kubiq_live_dump_dst",
+        "kubiq_live_dump_plain",
+        "kubiq_live_dump_listed",
+    );
+    for db in [src, dst, plain, listed] {
         admin
             .execute(&format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)"))
             .unwrap();
@@ -1999,8 +2004,95 @@ fn postgres_backup_and_restore_end_to_end() {
     assert_eq!(std::fs::read_to_string(files.join("keep.dump")).unwrap(), "keep");
     assert!(!files.join("keep.dump.part").exists());
 
+    // The host lists the archive's entries. A restore of the ticked entries only: the table
+    // without its data.
+    rig.send(Message::DbRestoreFile {
+        project_id: rig.project,
+        conn,
+        file: "backups/src.dump".into(),
+    });
+    let read = rig.next(|m| match m {
+        Message::DbRestoreFileRead { result, .. } => Some(result),
+        _ => None,
+    });
+    let Ok(kubiq_proto::db::RestoreFile::Archive { database, toc }) = read else {
+        panic!("{read:?}");
+    };
+    assert_eq!(database.as_deref(), Some(src));
+    let entry = toc
+        .iter()
+        .find(|e| e.text.starts_with("TABLE public t "))
+        .expect("the table is listed");
+    assert!(toc.iter().any(|e| e.text.starts_with("TABLE DATA public t ")));
+    let job = kubiq_proto::ids::DbJobId::generate();
+    rig.send(Message::DbRestore {
+        project_id: rig.project,
+        conn,
+        job,
+        database: listed.into(),
+        file: "backups/src.dump".into(),
+        options: RestoreOptions {
+            toc: vec![entry.id],
+            exit_on_error: true,
+            ..RestoreOptions::default()
+        },
+    });
+    let (command, result) = finish(job);
+    assert!(result.is_ok(), "{result:?}");
+    assert!(command.unwrap().contains("--use-list="));
+    let mut config = base.clone();
+    config.database = Some(listed.into());
+    let rows = driver::connect(&config)
+        .unwrap()
+        .query("SELECT count(*)::text FROM t", None)
+        .unwrap();
+    assert_eq!(rows.rows[0][0].to_string(), "0");
+
+    // A backup runs on its own session: a maintenance job does not wait for it. A lock holds the
+    // backup while the maintenance job runs and finishes.
+    use kubiq_proto::db::{AnalyzeOptions, MaintenanceAction, MaintenanceTarget};
+    let made = rig.run(conn, DbSessionId::generate(), &["CREATE TABLE u (id integer)"], DbRunOptions::default());
+    assert!(made.iter().all(Result::is_ok), "{made:?}");
+    let mut config = base.clone();
+    config.database = Some(src.into());
+    let mut holder = driver::connect(&config).unwrap();
+    holder.execute("BEGIN").unwrap();
+    holder.execute("LOCK TABLE t IN ACCESS EXCLUSIVE MODE").unwrap();
+    let backup_job = kubiq_proto::ids::DbJobId::generate();
+    rig.send(Message::DbBackup {
+        project_id: rig.project,
+        conn,
+        job: backup_job,
+        database: src.into(),
+        file: "backups/held.dump".into(),
+        options: DumpOptions::default(),
+    });
+    let maint = kubiq_proto::ids::DbJobId::generate();
+    rig.send(Message::DbMaintenance {
+        project_id: rig.project,
+        conn,
+        job: maint,
+        database: None,
+        target: MaintenanceTarget::Table {
+            schema: "public".into(),
+            name: "u".into(),
+        },
+        action: MaintenanceAction::Analyze(AnalyzeOptions::default()),
+    });
+    let (first, result) = rig.next(|m| match m {
+        Message::DbJobFinished { job: j, result, .. } if j == maint || j == backup_job => {
+            Some((j, result))
+        }
+        _ => None,
+    });
+    assert_eq!(first, maint, "the maintenance job waited for the backup: {result:?}");
+    assert!(result.is_ok(), "{result:?}");
+    holder.execute("COMMIT").unwrap();
+    let (_, result) = finish(backup_job);
+    assert!(result.is_ok(), "{result:?}");
+
     drop(rig);
-    for db in [src, dst, plain] {
+    for db in [src, dst, plain, listed] {
         admin
             .execute(&format!("DROP DATABASE {db} WITH (FORCE)"))
             .unwrap();

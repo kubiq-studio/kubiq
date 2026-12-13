@@ -308,12 +308,15 @@ pub trait Connection: Send {
     /// in chunks. `progress` gets the bytes sent so far after each chunk, and stops the copy
     /// when it answers `false`: the copy is aborted and the call fails with
     /// [`DbError::Cancelled`]. One `COPY` is one statement in autocommit, so a failure keeps no
-    /// row. Only PostgreSQL has it; every other engine answers `Ok(None)`.
+    /// row. The server's notices (the count of rows `ON_ERROR ignore` skipped) go to `notice`, as
+    /// [`Connection::execute_noticed`] hands them. Only PostgreSQL has it; every other engine
+    /// answers `Ok(None)`.
     fn copy_in(
         &mut self,
         _sql: &str,
         _source: &mut dyn std::io::Read,
         _progress: &mut dyn FnMut(u64) -> bool,
+        _notice: NoticeSink,
     ) -> Result<Option<crate::pg::copy::CopyOutcome>> {
         Ok(None)
     }

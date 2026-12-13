@@ -1,15 +1,20 @@
 //! The Backup and Restore dialogs of an advanced PostgreSQL connection: one database, one file,
 //! and the options of `pg_dump` or `pg_restore`.
 //!
-//! The body holds the file, the options the server version has, and the command line the host
-//! will run, password masked, or why it cannot run. A restore asks with the danger confirm, which
-//! names the target database, before Run starts the job. State is `state/db/utility.rs`,
-//! gestures `app/db/utility.rs`.
+//! The body holds the file, the options the server and the found tool both have, and the command
+//! line the host will run, password masked, or why it cannot run. The note names the tool the
+//! host found, its version and its path. A restore of an archive lists its entries on request,
+//! each with a check box. A plain SQL file that the found `psql` refuses gets *Open in SQL tab*.
+//! A restore asks with the danger confirm, which names the target database, before Run starts the
+//! job. State is `state/db/utility.rs`, gestures `app/db/utility.rs`.
 
-use gpui::{AnyElement, Context, Focusable as _, IntoElement, ParentElement as _, Styled as _, Window, div, px};
+use gpui::{
+    AnyElement, Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+};
 use gpui_component::input::{Input, InputState};
 
-use kubiq_db::pg::dump::{DumpContent, DumpFormat, NO_COMMENTS};
+use kubiq_db::pg::dump::{DumpContent, DumpFormat, NO_COMMENTS, STATISTICS, Statistics, Tool};
 
 use crate::app::AppState;
 use crate::state::db::utility::{UtilityDialog, UtilityKind};
@@ -22,6 +27,8 @@ use crate::ui::kit::{
 
 /// The dialog's width at `ui_scale = 1.0`.
 const WIDTH: f32 = 600.0;
+/// The archive's entry list, at its tallest before it scrolls.
+const TOC_HEIGHT: f32 = 180.0;
 
 /// One option check box. `on` reads the option, `flip` changes it.
 fn check(
@@ -57,15 +64,25 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
     let command = dialog.command(&fields);
     let backup = dialog.kind == UtilityKind::Backup;
 
+    let plain = !backup && UtilityDialog::plain(&fields.file);
+    let tool = match (backup, plain) {
+        (true, _) => Tool::PgDump,
+        (false, false) => Tool::PgRestore,
+        (false, true) => Tool::Psql,
+    };
+    let found = match dialog.found(tool) {
+        Some(t) => format!("{} {} at {}", tool.name(), t.version.label(), t.path),
+        None if dialog.tools.is_empty() => format!("{} (looking for it)", tool.name()),
+        None => format!("{} (not found on the host)", tool.name()),
+    };
     let mut rows: Vec<AnyElement> = vec![
         modal_note(&format!(
-            "{} database {}, PostgreSQL {}. The host runs {} with the connection's password and \
-             SSH tunnel. A relative file is in the project's folder. The job shows in the Jobs \
-             panel.",
+            "{} database {}, PostgreSQL {}. The host runs {found} with the connection's password \
+             and SSH tunnel. A relative file is in the project's folder. The job shows in the \
+             Jobs panel.",
             if backup { "Back up" } else { "Restore into" },
             dialog.database,
             dialog.version.label(),
-            if backup { "pg_dump" } else { "pg_restore, or psql for a .sql file," },
         ))
         .into_any_element(),
     ];
@@ -184,7 +201,6 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         }
     } else {
         let o = &dialog.restore;
-        let plain = UtilityDialog::plain(&fields.file);
         rows.push(content_row(pick_content, "db-restore-content"));
         // A plain SQL file takes Single transaction only: the script holds the rest.
         let mut items = Vec::new();
@@ -232,6 +248,41 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         if !plain && !o.single_transaction {
             rows.push(jobs_row(&view, "db-restore-jobs", o.jobs, false));
         }
+        if !plain && o.create {
+            if let Some(input) = dialog.create_name.as_ref() {
+                rows.push(setting_row(
+                    "Database to create",
+                    "The database the archive makes. It must be the name in the archive. List \
+                     contents fills it in.",
+                    text_field(input, 240.0, window, cx),
+                ));
+            }
+        }
+    }
+    if !plain && dialog.has(STATISTICS) {
+        let stats = if backup { dialog.dump.statistics } else { dialog.restore.statistics };
+        let labels: Vec<(&str, Option<&str>)> =
+            Statistics::ALL.iter().map(|s| (s.label(), None)).collect();
+        let at = Statistics::ALL.iter().position(|s| *s == stats).unwrap_or(0);
+        let pick = {
+            let view = view.clone();
+            move |ix: usize, _: &mut Window, cx: &mut gpui::App| {
+                let Some(stats) = Statistics::ALL.get(ix).copied() else {
+                    return;
+                };
+                view.update(cx, |this, cx| {
+                    this.edit_db_utility(cx, |d| match d.kind {
+                        UtilityKind::Backup => d.dump.statistics = stats,
+                        UtilityKind::Restore => d.restore.statistics = stats,
+                    })
+                });
+            }
+        };
+        rows.push(setting_row(
+            "Statistics",
+            "The planner's statistics, PostgreSQL 18 and later.",
+            choice_group("db-utility-statistics", &labels, at, true, pick).into_any_element(),
+        ));
     }
 
     let pattern_note = "Comma-separated. Patterns as the tool reads them (sales.*).";
@@ -243,6 +294,21 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
     }
     if let Some(input) = dialog.exclude_tables.as_ref() {
         rows.push(setting_row("Leave out tables", pattern_note, text_field(input, 240.0, window, cx)));
+    }
+    if !plain {
+        let exact = "Semicolon-separated. Exact names; a function with its arguments, add(integer, integer).";
+        for (label, input) in [
+            ("Functions", dialog.functions.as_ref()),
+            ("Triggers", dialog.triggers.as_ref()),
+            ("Indexes", dialog.indexes.as_ref()),
+        ] {
+            if let Some(input) = input {
+                rows.push(setting_row(label, exact, text_field(input, 240.0, window, cx)));
+            }
+        }
+    }
+    if !backup && !plain {
+        rows.push(contents(dialog, &fields.file, &view));
     }
 
     // The command line, or why it cannot run.
@@ -265,12 +331,22 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         .into_any_element();
 
     let reason = command.as_ref().err().cloned().unwrap_or_default();
+    // A psql without `\restrict` refuses the script: the user reads it and runs it in a SQL tab.
+    let open_script = (plain && dialog.psql_refuses()).then(|| {
+        ghost_button(
+            "db-utility-open-script",
+            None,
+            if dialog.reading { "Opening\u{2026}" } else { "Open in SQL tab" },
+            cx.listener(|this, _, _, cx| this.read_db_restore_file(true, cx)),
+        )
+    });
     let footer = div()
         .flex()
         .flex_1()
         .justify_end()
         .items_center()
         .gap_2()
+        .children(open_script)
         .child(ghost_button(
             "db-utility-cancel",
             None,
@@ -307,25 +383,23 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
     if !dialog.confirming {
         return modal;
     }
-    let what = if dialog.restore.create && !UtilityDialog::plain(&fields.file) {
+    let target = dialog.target(&fields);
+    let what = if dialog.restore.create && !plain {
         format!(
-            "Create database is on: database {} is {}made again from the archive. The archive must \
-             name {}.",
-            dialog.database,
+            "Create database is on: database {target} is {}made again from the archive. The \
+             archive must name {target}.",
             if dialog.restore.clean { "dropped and " } else { "" },
-            dialog.database,
         )
     } else {
-        format!("What the file holds replaces or adds to what is in {}.", dialog.database)
+        format!("What the file holds replaces or adds to what is in {target}.")
     };
     let message = format!(
-        "Restore {} into database {}?\n\n{what} This cannot be undone.\n\n{line}",
+        "Restore {} into database {target}?\n\n{what} This cannot be undone.\n\n{line}",
         fields.file.trim(),
-        dialog.database,
     );
     let confirm = confirm_modal(
         "db-utility-confirm",
-        &format!("Restore into {}?", dialog.database),
+        &format!("Restore into {target}?"),
         &message,
         "Restore",
         true,
@@ -339,6 +413,52 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         .child(modal)
         .child(confirm)
         .into_any_element()
+}
+
+/// An archive's contents: *List contents*, then one check box for each entry. An unticked entry
+/// is not restored. The list is for the file it was read from.
+fn contents(dialog: &UtilityDialog, file: &str, view: &gpui::Entity<AppState>) -> AnyElement {
+    let listed = dialog.listed.as_deref() == Some(file.trim());
+    let list = {
+        let view = view.clone();
+        ghost_button(
+            "db-restore-list",
+            None,
+            if dialog.reading { "Reading\u{2026}" } else { "List contents" },
+            move |_, _, cx| view.update(cx, |this, cx| this.read_db_restore_file(false, cx)),
+        )
+    };
+    let mut column = div().flex().flex_col().gap_1().min_w(px(0.)).child(list);
+    if let Some(error) = &dialog.read_error {
+        column = column.child(mono(error.clone(), theme::danger()));
+    }
+    if listed {
+        let rows = dialog.toc.iter().map(|entry| {
+            let (id, view) = (entry.id, view.clone());
+            check_label(
+                gpui::ElementId::Name(format!("db-restore-toc-{id}").into()),
+                format!("{id}  {}", entry.text),
+                !dialog.unticked.contains(&id),
+                true,
+                move |_, _, cx| view.update(cx, |this, cx| this.edit_db_utility(cx, |d| d.toggle_entry(id))),
+            )
+            .into_any_element()
+        });
+        column = column.child(
+            div()
+                .id("db-restore-toc")
+                .flex()
+                .flex_col()
+                .max_h(px(theme::scaled(TOC_HEIGHT)))
+                .overflow_y_scroll()
+                .children(rows),
+        );
+    }
+    setting_row(
+        "Contents",
+        "The archive's entries, read with pg_restore --list. Untick what not to restore.",
+        column.into_any_element(),
+    )
 }
 
 /// The parallel jobs stepper. `backup`: the directory format's; else `pg_restore`'s.

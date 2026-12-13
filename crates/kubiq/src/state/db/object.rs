@@ -17,8 +17,8 @@ use std::any::Any;
 use kubiq_db::pg::acl::rank_in;
 use kubiq_db::pg::change::{PgChange, TableTarget};
 use kubiq_db::pg::objects::{
-    DatabaseOptions, GrantTarget, PgObject, PgObjectProps, PgObjectRef, SECURITY_INVOKER,
-    SequenceOptions, maintenance_database, pg_bool,
+    DROP_DATABASE_FORCE, DatabaseOptions, GrantTarget, KeptGrant, MatviewKeep, OwnedBy, PgObject,
+    PgObjectProps, PgObjectRef, SECURITY_INVOKER, SequenceOptions, maintenance_database, pg_bool,
 };
 use kubiq_proto::db::{DbEditFailure, DbFailure};
 use kubiq_proto::ids::{DbConnId, DbQueryId};
@@ -113,6 +113,36 @@ pub fn is_inside(inner: &PgObjectRef, outer: &PgObjectRef) -> bool {
     }
 }
 
+/// `inner` as it is named after its database or schema `before` became `after`. `None` when
+/// `inner` is not inside `before`.
+pub fn moved_inside(
+    inner: &PgObjectRef,
+    before: &PgObjectRef,
+    after: &PgObjectRef,
+) -> Option<PgObjectRef> {
+    if !is_inside(inner, before) {
+        return None;
+    }
+    let mut moved = inner.clone();
+    match (after, &mut moved) {
+        (
+            PgObjectRef::Database { name },
+            PgObjectRef::Schema { database, .. }
+            | PgObjectRef::View { database, .. }
+            | PgObjectRef::Sequence { database, .. }
+            | PgObjectRef::Function { database, .. },
+        ) => *database = Some(name.clone()),
+        (
+            PgObjectRef::Schema { name, .. },
+            PgObjectRef::View { schema, .. }
+            | PgObjectRef::Sequence { schema, .. }
+            | PgObjectRef::Function { schema, .. },
+        ) => *schema = name.clone(),
+        _ => return None,
+    }
+    Some(moved)
+}
+
 /// One view of the panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ObjectView {
@@ -145,7 +175,14 @@ pub enum ObjectField {
     Cache,
     Value,
     Definition,
+    /// A sequence's `RESTART WITH`: empty is no restart.
+    Restart,
+    /// A sequence's owning column, `table.column` in its schema: empty is `OWNED BY NONE`.
+    OwnedBy,
 }
+
+/// The sequence types `ALTER SEQUENCE … AS` takes.
+pub const SEQUENCE_TYPES: [&str; 3] = ["smallint", "integer", "bigint"];
 
 /// A yes/no option of the panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,6 +227,15 @@ pub struct DbObjectTab {
     pub owner_menu: bool,
     /// The Add grantee choice list is open.
     pub grantee_menu: bool,
+    /// The Tablespace choice list of a database is open.
+    pub tablespace_menu: bool,
+    /// The Type choice list of a sequence is open.
+    pub type_menu: bool,
+    /// The `DbActivity` read that lists the sessions *Terminate the sessions* ends.
+    pub terminate_request: Option<DbQueryId>,
+    /// The other sessions on the database, as pid and `backend_start`: the confirm is up while
+    /// it is `Some`.
+    pub terminate_targets: Option<Vec<(i32, Option<String>)>>,
     /// Grantees the user added that hold nothing yet, in the order they were added.
     pub added_grantees: Vec<String>,
     /// The text fields that hold a value that is not a number.
@@ -215,6 +261,10 @@ impl DbObjectTab {
             refill: true,
             owner_menu: false,
             grantee_menu: false,
+            tablespace_menu: false,
+            type_menu: false,
+            terminate_request: None,
+            terminate_targets: None,
             added_grantees: Vec::new(),
             invalid: Vec::new(),
             widgets: None,
@@ -354,9 +404,20 @@ impl DbObjectTab {
             },
             ObjectField::Definition => match slot("definition") {
                 Some(PgChange::ReplaceView { definition, .. })
+                | Some(PgChange::ReplaceMaterializedView { definition, .. })
                 | Some(PgChange::ReplaceFunction { definition, .. }) => definition.clone(),
                 _ => original_definition(object),
             },
+            ObjectField::Restart => self
+                .sequence_view()
+                .restart
+                .map(|n| n.to_string())
+                .unwrap_or_default(),
+            ObjectField::OwnedBy => self
+                .sequence_view()
+                .owned_by
+                .map(|o| format!("{}.{}", o.table, o.column))
+                .unwrap_or_default(),
             ObjectField::ConnLimit => self.db_options_view().0.to_string(),
             ObjectField::Value => match (slot("value"), object) {
                 (Some(PgChange::SetSequenceValue { value, .. }), _) => value.to_string(),
@@ -394,6 +455,8 @@ impl DbObjectTab {
                 ObjectField::Min => options.min.is_some(),
                 ObjectField::Max => options.max.is_some(),
                 ObjectField::Cache => options.cache.is_some(),
+                ObjectField::Restart => options.restart.is_some(),
+                ObjectField::OwnedBy => options.owned_by.is_some(),
                 _ => false,
             },
             Some(PgChange::SetDatabaseOptions { options, .. }) => {
@@ -443,15 +506,63 @@ impl DbObjectTab {
     pub fn extra_fields(&self) -> Vec<ObjectField> {
         match self.object() {
             Some(PgObject::Database(_)) => vec![ObjectField::ConnLimit],
-            Some(PgObject::Sequence(_)) => vec![
-                ObjectField::Increment,
-                ObjectField::Min,
-                ObjectField::Max,
-                ObjectField::Cache,
-                ObjectField::Value,
-            ],
+            Some(PgObject::Sequence(s)) => {
+                let mut out = vec![
+                    ObjectField::Increment,
+                    ObjectField::Min,
+                    ObjectField::Max,
+                    ObjectField::Cache,
+                    ObjectField::Value,
+                    ObjectField::Restart,
+                ];
+                // an identity sequence belongs to its column for good
+                if !s.identity {
+                    out.push(ObjectField::OwnedBy);
+                }
+                out
+            }
             _ => Vec::new(),
         }
+    }
+
+    /// A sequence's type as it will be.
+    pub fn sequence_type(&self) -> String {
+        self.sequence_view().data_type
+    }
+
+    /// Change a sequence's type (`ALTER SEQUENCE … AS`).
+    pub fn set_sequence_type(&mut self, data_type: String) {
+        let mut v = self.sequence_view();
+        v.data_type = data_type;
+        self.set_sequence(v);
+        self.type_menu = false;
+        self.batch_error = None;
+    }
+
+    /// A database's tablespace as it will be. `None` for any other kind.
+    pub fn tablespace_view(&self) -> Option<String> {
+        let Some(PgObject::Database(d)) = self.object() else {
+            return None;
+        };
+        Some(match self.batch.get(&Slot::Object("tablespace".into())) {
+            Some(PgChange::SetDatabaseTablespace { tablespace, .. }) => tablespace.clone(),
+            _ => d.tablespace.clone(),
+        })
+    }
+
+    /// Move a database to another tablespace (`ALTER DATABASE … SET TABLESPACE`). It runs
+    /// alone: the batch says so while other changes are pending.
+    pub fn set_tablespace(&mut self, tablespace: String) {
+        let Some(PgObject::Database(d)) = self.object() else {
+            return;
+        };
+        let change = (tablespace != d.tablespace).then(|| PgChange::SetDatabaseTablespace {
+            name: d.name.clone(),
+            tablespace,
+        });
+        self.batch.put(Slot::Object("tablespace".into()), change);
+        self.tablespace_menu = false;
+        self.batch_error = None;
     }
 
     /// The owner as it will be.
@@ -476,11 +587,11 @@ impl DbObjectTab {
         matches!(self.object(), Some(PgObject::View(v)) if v.general.relkind == 'm')
     }
 
-    /// Whether the definition edits here: a view's and a function's, not a materialized view's
-    /// nor an aggregate's.
+    /// Whether the definition edits here: a view's, a materialized view's (a drop and a create)
+    /// and a function's, not an aggregate's.
     pub fn definition_editable(&self) -> bool {
         match self.object() {
-            Some(PgObject::View(v)) => v.general.relkind == 'v',
+            Some(PgObject::View(v)) => matches!(v.general.relkind, 'v' | 'm'),
             Some(PgObject::Function(f)) => !f.definition.is_empty(),
             _ => false,
         }
@@ -536,6 +647,36 @@ impl DbObjectTab {
                 }
                 _ => self.invalid.push(field),
             },
+            ObjectField::Restart => {
+                let mut v = self.sequence_view();
+                if trimmed.is_empty() {
+                    v.restart = None;
+                    self.set_sequence(v);
+                } else if let Some(n) = number(trimmed) {
+                    v.restart = Some(n);
+                    self.set_sequence(v);
+                } else {
+                    self.invalid.push(field);
+                }
+            }
+            ObjectField::OwnedBy => {
+                let mut v = self.sequence_view();
+                if trimmed.is_empty() {
+                    v.owned_by = None;
+                    self.set_sequence(v);
+                } else if let Some((table, column)) = trimmed.split_once('.')
+                    && !table.trim().is_empty()
+                    && !column.trim().is_empty()
+                {
+                    v.owned_by = Some(OwnedBy {
+                        table: table.trim().to_string(),
+                        column: column.trim().to_string(),
+                    });
+                    self.set_sequence(v);
+                } else {
+                    self.invalid.push(field);
+                }
+            }
             ObjectField::Increment | ObjectField::Min | ObjectField::Max | ObjectField::Cache => {
                 match number(trimmed) {
                     Some(n) => {
@@ -655,6 +796,87 @@ impl DbObjectTab {
         self.batch_error = None;
     }
 
+    /// The option of a pending drop, as its check box names it, and whether it is on: `FORCE`
+    /// of a database (PostgreSQL 13), `CASCADE` of a schema. `None` with no pending drop, or on
+    /// a server without it.
+    pub fn drop_option(&self) -> Option<(&'static str, bool)> {
+        match self.batch.get(&Slot::Object("drop".into()))? {
+            PgChange::DropDatabase { force, .. }
+                if self.read().is_some_and(|p| p.version >= DROP_DATABASE_FORCE) =>
+            {
+                Some(("Force: end the other sessions first", *force))
+            }
+            PgChange::DropSchema { cascade, .. } => {
+                Some(("Cascade: drop every object in the schema", *cascade))
+            }
+            _ => None,
+        }
+    }
+
+    /// Turn the pending drop's option on or off.
+    pub fn toggle_drop_option(&mut self) {
+        let change = match self.batch.get(&Slot::Object("drop".into())) {
+            Some(PgChange::DropDatabase { name, force }) => PgChange::DropDatabase {
+                name: name.clone(),
+                force: !force,
+            },
+            Some(PgChange::DropSchema { name, cascade }) => PgChange::DropSchema {
+                name: name.clone(),
+                cascade: !cascade,
+            },
+            _ => return,
+        };
+        self.batch.set(change);
+        self.batch_error = None;
+    }
+
+    /// The database whose other sessions *Terminate the sessions* ends: the panel's database.
+    pub fn busy_database(&self) -> Option<&str> {
+        match &self.object {
+            PgObjectRef::Database { name } => Some(name),
+            _ => None,
+        }
+    }
+
+    /// Take the `DbActivity` read of *Terminate the sessions*: the other client sessions on the
+    /// database become the confirm's targets. Kubiq's own reading session is left out; the host
+    /// refuses to signal it in any case. Answers whether it was the wanted read.
+    pub fn accept_terminate_read(
+        &mut self,
+        request: DbQueryId,
+        result: Result<Box<kubiq_db::pg::activity::PgActivity>, DbFailure>,
+    ) -> bool {
+        if self.terminate_request != Some(request) {
+            return false;
+        }
+        self.terminate_request = None;
+        match result {
+            Ok(activity) => {
+                let database = self.busy_database().map(str::to_string);
+                let targets: Vec<(i32, Option<String>)> = activity
+                    .sessions
+                    .iter()
+                    .filter(|s| !s.own && s.database == database)
+                    .map(|s| (s.pid, s.backend_start.clone()))
+                    .collect();
+                if targets.is_empty() {
+                    self.batch_error = Some(
+                        "No other session is connected to the database now. Apply again.".into(),
+                    );
+                } else {
+                    self.terminate_targets = Some(targets);
+                }
+            }
+            Err(failure) => {
+                self.batch_error = Some(format!(
+                    "Cannot list the sessions: {}",
+                    describe_failure(&failure)
+                ));
+            }
+        }
+        true
+    }
+
     // ── Privileges ──────────────────────────────────────────────────
 
     /// Every grantee the view lists: those that hold something, then the ones added here.
@@ -712,16 +934,74 @@ impl DbObjectTab {
 
     /// Give `grantee` the privilege, or take it away.
     pub fn toggle_privilege(&mut self, grantee: &str, privilege: &str) {
-        let Some(object) = self.object().cloned() else {
-            return;
-        };
         let mut wanted = self.privileges_view(grantee);
         if let Some(at) = wanted.iter().position(|p| p == privilege) {
             wanted.remove(at);
         } else {
             wanted.push(privilege.to_string());
         }
+        let option = self.pending_option(grantee);
+        self.set_grants(grantee, &wanted, option);
+    }
+
+    /// The privileges `grantee` holds with the grant option now.
+    fn held_grantable(&self, grantee: &str) -> Vec<String> {
+        let Some(object) = self.object() else {
+            return Vec::new();
+        };
+        let mut out: Vec<String> = Vec::new();
+        for row in object.privileges().iter().filter(|p| p.grantee == grantee) {
+            for p in &row.grantable {
+                if !out.contains(p) {
+                    out.push(p.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether the pending grant to `grantee` carries the grant option.
+    fn pending_option(&self, grantee: &str) -> bool {
+        matches!(
+            self.batch.get(&Slot::Grant(grantee.to_string())),
+            Some(PgChange::GrantOn { with_grant: true, .. } | PgChange::Grant { with_grant: true, .. })
+        )
+    }
+
+    /// Whether the Grant option box of `grantee` is on: every privilege it will hold carries the
+    /// option, now or by the pending grant.
+    pub fn grant_option_view(&self, grantee: &str) -> bool {
+        let view = self.privileges_view(grantee);
+        if view.is_empty() {
+            return false;
+        }
+        self.pending_option(grantee) || {
+            let grantable = self.held_grantable(grantee);
+            view.iter().all(|p| grantable.contains(p))
+        }
+    }
+
+    /// Turn the grant option of `grantee` on: a grant `WITH GRANT OPTION` of every privilege it
+    /// will hold that does not carry it yet. Off takes back only a pending option: the option the
+    /// grantee holds now needs `REVOKE GRANT OPTION FOR`, in a SQL tab. `PUBLIC` takes no grant
+    /// option: the server refuses it.
+    pub fn toggle_grant_option(&mut self, grantee: &str) {
+        if grantee.eq_ignore_ascii_case("public") {
+            return;
+        }
+        let wanted = self.privileges_view(grantee);
+        let option = !self.pending_option(grantee);
+        self.set_grants(grantee, &wanted, option);
+    }
+
+    /// Make `grantee` hold `wanted`: a revoke of what it loses, a grant of what it gains. With
+    /// `with_grant` the grant names every wanted privilege that does not carry the option yet.
+    fn set_grants(&mut self, grantee: &str, wanted: &[String], with_grant: bool) {
+        let Some(object) = self.object().cloned() else {
+            return;
+        };
         let held = self.held(grantee);
+        let grantable = self.held_grantable(grantee);
         let ordered = |list: Vec<&String>| {
             object
                 .privilege_set()
@@ -731,14 +1011,19 @@ impl DbObjectTab {
                 .collect::<Vec<_>>()
         };
         let removed = ordered(held.iter().filter(|p| !wanted.contains(p)).collect());
-        let granted = ordered(wanted.iter().filter(|p| !held.contains(p)).collect());
+        let granted = if with_grant {
+            ordered(wanted.iter().filter(|p| !grantable.contains(p)).collect())
+        } else {
+            ordered(wanted.iter().filter(|p| !held.contains(p)).collect())
+        };
         self.batch.put(
             Slot::Revoke(grantee.to_string()),
-            (!removed.is_empty()).then(|| grant_change(&object, grantee, removed, false)),
+            (!removed.is_empty()).then(|| grant_change(&object, grantee, removed, false, false)),
         );
         self.batch.put(
             Slot::Grant(grantee.to_string()),
-            (!granted.is_empty()).then(|| grant_change(&object, grantee, granted, true)),
+            (!granted.is_empty())
+                .then(|| grant_change(&object, grantee, granted, true, with_grant)),
         );
         self.batch_error = None;
     }
@@ -807,6 +1092,9 @@ impl DbObjectTab {
             max: s.max,
             cache: s.cache,
             cycle: s.cycle,
+            data_type: s.data_type.clone(),
+            restart: None,
+            owned_by: s.owned_by.clone(),
         };
         if let Some(PgChange::AlterSequence { options, .. }) =
             self.batch.get(&Slot::Object("sequence".into()))
@@ -816,6 +1104,13 @@ impl DbObjectTab {
             v.max = options.max.flatten().unwrap_or(v.max);
             v.cache = options.cache.unwrap_or(v.cache);
             v.cycle = options.cycle.unwrap_or(v.cycle);
+            if let Some(t) = &options.data_type {
+                v.data_type = t.clone();
+            }
+            v.restart = options.restart.flatten();
+            if let Some(by) = &options.owned_by {
+                v.owned_by = by.clone();
+            }
         }
         v
     }
@@ -830,6 +1125,9 @@ impl DbObjectTab {
             max: (v.max != s.max).then_some(Some(v.max)),
             cache: (v.cache != s.cache).then_some(v.cache),
             cycle: (v.cycle != s.cycle).then_some(v.cycle),
+            data_type: (v.data_type != s.data_type).then_some(v.data_type),
+            restart: v.restart.map(Some),
+            owned_by: (v.owned_by != s.owned_by && !s.identity).then_some(v.owned_by),
             ..SequenceOptions::default()
         };
         let change = (options != SequenceOptions::default()).then(|| PgChange::AlterSequence {
@@ -852,13 +1150,17 @@ impl DbObjectTab {
 }
 
 /// A sequence's editable options.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct SeqView {
     increment: i64,
     min: i64,
     max: i64,
     cache: i64,
     cycle: bool,
+    data_type: String,
+    /// `RESTART WITH`: an action, not a state, so `None` is no restart.
+    restart: Option<i64>,
+    owned_by: Option<OwnedBy>,
 }
 
 fn view_option(flag: ObjectFlag) -> &'static str {
@@ -994,6 +1296,33 @@ fn comment_change(object: &PgObject, comment: Option<String>) -> PgChange {
 
 fn definition_change(object: &PgObject, definition: &str) -> Option<PgChange> {
     match object {
+        PgObject::View(v) if v.general.relkind == 'm' => Some(PgChange::ReplaceMaterializedView {
+            view: view_target(v).0,
+            definition: definition.to_string(),
+            keep: MatviewKeep {
+                tablespace: v.general.tablespace.clone(),
+                options: v.general.options.clone(),
+                with_data: v.general.populated.unwrap_or(true),
+                indexes: v
+                    .indexes
+                    .iter()
+                    .filter(|i| !i.constraint)
+                    .map(|i| i.definition.clone())
+                    .collect(),
+                owner: v.general.owner.clone(),
+                comment: v.general.comment.clone(),
+                grants: v
+                    .privileges
+                    .iter()
+                    .filter(|p| p.grantee != v.general.owner)
+                    .map(|p| KeptGrant {
+                        grantee: p.grantee.clone(),
+                        privileges: p.privileges.clone(),
+                        grantable: p.grantable.clone(),
+                    })
+                    .collect(),
+            },
+        }),
         PgObject::View(v) => Some(PgChange::ReplaceView {
             view: view_target(v).0,
             definition: definition.to_string(),
@@ -1013,6 +1342,7 @@ fn grant_change(
     grantee: &str,
     privileges: Vec<String>,
     grant: bool,
+    with_grant: bool,
 ) -> PgChange {
     let grantee = grantee.to_string();
     let target = match object {
@@ -1023,7 +1353,7 @@ fn grant_change(
                     table,
                     grantee,
                     privileges,
-                    with_grant: false,
+                    with_grant,
                 }
             } else {
                 PgChange::Revoke {
@@ -1047,7 +1377,7 @@ fn grant_change(
             object: target,
             grantee,
             privileges,
-            with_grant: false,
+            with_grant,
         }
     } else {
         PgChange::RevokeOn {
@@ -1240,8 +1570,77 @@ fn count_label(label: &str) -> &'static str {
         "Sequences" => "Sequences",
         "Foreign tables" => "Foreign tables",
         "Functions" => "Functions",
+        "Types" => "Types",
+        "Domains" => "Domains",
         _ => "Objects",
     }
+}
+
+// ── New database, New schema ────────────────────────────────────────
+
+/// What the explorer's *New database…* or *New schema…* makes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreateKind {
+    Database,
+    Schema,
+}
+
+/// The name question of *New database…* or *New schema…*. Create sends one `DbAdminApply`;
+/// success opens the new object's panel.
+pub struct DbCreatePrompt {
+    pub conn: DbConnId,
+    pub kind: CreateKind,
+    /// The database a new schema goes in. `None` is the connection's own.
+    pub database: Option<String>,
+    /// The explorer row the question was raised on: success fetches it again.
+    pub node: String,
+    pub input: gpui::Entity<gpui_component::input::InputState>,
+    /// The `DbAdminApply` whose reply is still wanted.
+    pub request: Option<DbQueryId>,
+    pub error: Option<String>,
+    pub _subscription: gpui::Subscription,
+}
+
+impl DbCreatePrompt {
+    /// The change for `name`, the database it runs in, and the object it makes. `None` for a
+    /// blank name.
+    pub fn plan(&self, name: &str) -> Option<(PgChange, Option<String>, PgObjectRef)> {
+        create_plan(self.kind, self.database.as_deref(), name)
+    }
+}
+
+fn create_plan(
+    kind: CreateKind,
+    database: Option<&str>,
+    name: &str,
+) -> Option<(PgChange, Option<String>, PgObjectRef)> {
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    Some(match kind {
+        CreateKind::Database => (
+            PgChange::CreateDatabase {
+                name: name.to_string(),
+                options: Default::default(),
+            },
+            Some(maintenance_database(name).to_string()),
+            PgObjectRef::Database {
+                name: name.to_string(),
+            },
+        ),
+        CreateKind::Schema => (
+            PgChange::CreateSchema {
+                name: name.to_string(),
+                owner: None,
+            },
+            database.map(str::to_string),
+            PgObjectRef::Schema {
+                database: database.map(str::to_string),
+                name: name.to_string(),
+            },
+        ),
+    })
 }
 
 #[cfg(test)]
@@ -1501,5 +1900,241 @@ mod tests {
             tab.batch.get(&Slot::Object("definition".into())),
             Some(PgChange::ReplaceFunction { .. })
         ));
+    }
+
+    #[test]
+    fn a_materialized_view_edit_keeps_what_the_drop_takes() {
+        let mut props = kubiq_db::pg::TableProps::default();
+        props.general.schema = "public".into();
+        props.general.name = "mv".into();
+        props.general.owner = "app".into();
+        props.general.relkind = 'm';
+        props.general.view_definition = Some("SELECT 1".into());
+        props.general.comment = Some("totals".into());
+        props.general.populated = Some(false);
+        props.indexes = vec![
+            kubiq_db::pg::PgIndex {
+                name: "mv_x".into(),
+                definition: "CREATE INDEX mv_x ON public.mv USING btree (x)".into(),
+                ..Default::default()
+            },
+            kubiq_db::pg::PgIndex {
+                name: "mv_pk".into(),
+                definition: "CREATE UNIQUE INDEX mv_pk ON public.mv USING btree (id)".into(),
+                constraint: true,
+                ..Default::default()
+            },
+        ];
+        props.privileges = vec![
+            PgPrivilege {
+                grantee: "app".into(),
+                privileges: vec!["SELECT".into()],
+                ..Default::default()
+            },
+            PgPrivilege {
+                grantee: "reader".into(),
+                privileges: vec!["SELECT".into()],
+                grantable: vec!["SELECT".into()],
+                ..Default::default()
+            },
+        ];
+        let mut tab = tab(PgObject::View(Box::new(props)));
+        assert!(tab.definition_editable());
+        tab.edit_text(ObjectField::Definition, "SELECT 2");
+        let Some(PgChange::ReplaceMaterializedView { keep, .. }) =
+            tab.batch.get(&Slot::Object("definition".into()))
+        else {
+            panic!("no ReplaceMaterializedView");
+        };
+        assert!(!keep.with_data);
+        assert_eq!(keep.indexes, vec!["CREATE INDEX mv_x ON public.mv USING btree (x)"]);
+        assert_eq!(keep.comment.as_deref(), Some("totals"));
+        assert_eq!(
+            keep.grants,
+            vec![KeptGrant {
+                grantee: "reader".into(),
+                privileges: vec!["SELECT".into()],
+                grantable: vec!["SELECT".into()],
+            }],
+            "the owner's own grants come back with the owner"
+        );
+        assert!(!tab.batch.destructive_targets().is_empty());
+    }
+
+    #[test]
+    fn a_drop_takes_its_option() {
+        let mut t = tab(PgObject::Database(database()));
+        assert_eq!(t.drop_option(), None);
+        t.toggle_drop();
+        assert_eq!(t.drop_option().map(|(_, on)| on), Some(false));
+        t.toggle_drop_option();
+        assert!(matches!(
+            t.batch.get(&Slot::Object("drop".into())),
+            Some(PgChange::DropDatabase { force: true, .. })
+        ));
+        assert_eq!(t.busy_database(), Some("shop"));
+        let mut t = tab(PgObject::Database(database()));
+        if let Some(Ok(props)) = t.props.as_mut() {
+            props.version = PgVersion::major(12);
+        }
+        t.toggle_drop();
+        assert_eq!(t.drop_option(), None, "FORCE needs 13");
+    }
+
+    #[test]
+    fn the_grant_option_grants_what_lacks_it() {
+        let mut d = database();
+        d.privileges.push(PgPrivilege {
+            grantee: "app".into(),
+            grantor: "postgres".into(),
+            privileges: vec!["CONNECT".into(), "CREATE".into()],
+            grantable: vec!["CONNECT".into()],
+        });
+        let mut t = tab(PgObject::Database(d));
+        t.toggle_grant_option("PUBLIC");
+        assert!(t.batch.is_empty(), "PUBLIC takes no grant option");
+        assert!(!t.grant_option_view("app"));
+        t.toggle_grant_option("app");
+        assert!(t.grant_option_view("app"));
+        assert!(matches!(
+            t.batch.get(&Slot::Grant("app".into())),
+            Some(PgChange::GrantOn { with_grant: true, privileges, .. })
+                if privileges == &vec!["CREATE".to_string()]
+        ));
+        t.toggle_grant_option("app");
+        assert!(t.batch.is_empty());
+    }
+
+    #[test]
+    fn a_sequence_takes_its_type_restart_and_owner_column() {
+        let mut t = tab(PgObject::Sequence(PgSequence {
+            schema: "app".into(),
+            name: "s".into(),
+            data_type: "bigint".into(),
+            increment: 1,
+            min: 1,
+            max: 100,
+            cache: 1,
+            ..PgSequence::default()
+        }));
+        assert!(t.extra_fields().contains(&ObjectField::OwnedBy));
+        t.set_sequence_type("integer".into());
+        t.edit_text(ObjectField::Restart, "10");
+        t.edit_text(ObjectField::OwnedBy, "orders.id");
+        let Some(PgChange::AlterSequence { options, .. }) =
+            t.batch.get(&Slot::Object("sequence".into()))
+        else {
+            panic!("no AlterSequence");
+        };
+        assert_eq!(options.data_type.as_deref(), Some("integer"));
+        assert_eq!(options.restart, Some(Some(10)));
+        assert_eq!(
+            options.owned_by,
+            Some(Some(OwnedBy {
+                table: "orders".into(),
+                column: "id".into(),
+            }))
+        );
+        t.edit_text(ObjectField::OwnedBy, "orders");
+        assert!(t.invalid.contains(&ObjectField::OwnedBy));
+        t.set_sequence_type("bigint".into());
+        t.edit_text(ObjectField::Restart, "");
+        t.edit_text(ObjectField::OwnedBy, "");
+        assert!(t.batch.is_empty());
+    }
+
+    #[test]
+    fn a_database_moves_to_another_tablespace() {
+        let mut d = database();
+        d.tablespace = "pg_default".into();
+        let mut t = tab(PgObject::Database(d));
+        assert_eq!(t.tablespace_view().as_deref(), Some("pg_default"));
+        t.set_tablespace("fast".into());
+        assert_eq!(t.tablespace_view().as_deref(), Some("fast"));
+        t.set_tablespace("pg_default".into());
+        assert!(t.batch.is_empty());
+    }
+
+    #[test]
+    fn terminate_lists_the_other_sessions_of_the_database() {
+        use kubiq_db::pg::activity::{PgActivity, PgSession};
+        let mut t = tab(PgObject::Database(database()));
+        let request = DbQueryId::generate();
+        let session = |pid: i32, db: &str, own: bool| PgSession {
+            pid,
+            database: Some(db.into()),
+            own,
+            backend_start: Some(format!("t{pid}")),
+            ..PgSession::default()
+        };
+        let activity = Box::new(PgActivity {
+            sessions: vec![
+                session(1, "shop", false),
+                session(2, "shop", true),
+                session(3, "other", false),
+            ],
+            ..PgActivity::default()
+        });
+        assert!(!t.accept_terminate_read(request, Ok(activity.clone())), "not asked");
+        t.terminate_request = Some(request);
+        assert!(t.accept_terminate_read(request, Ok(activity)));
+        assert_eq!(t.terminate_targets, Some(vec![(1, Some("t1".into()))]));
+        t.terminate_request = Some(request);
+        assert!(t.accept_terminate_read(request, Ok(Box::default())));
+        assert!(t.batch_error.is_some(), "no session left to end");
+    }
+
+    #[test]
+    fn an_inner_panel_follows_a_rename() {
+        let view = PgObjectRef::View {
+            database: Some("shop".into()),
+            schema: "app".into(),
+            name: "v".into(),
+        };
+        let moved = moved_inside(
+            &view,
+            &PgObjectRef::Database {
+                name: "shop".into(),
+            },
+            &PgObjectRef::Database {
+                name: "store".into(),
+            },
+        );
+        assert!(matches!(moved, Some(PgObjectRef::View { database: Some(d), .. }) if d == "store"));
+        let moved = moved_inside(
+            &view,
+            &PgObjectRef::Schema {
+                database: Some("shop".into()),
+                name: "app".into(),
+            },
+            &PgObjectRef::Schema {
+                database: Some("shop".into()),
+                name: "core".into(),
+            },
+        );
+        assert!(matches!(moved, Some(PgObjectRef::View { schema, .. }) if schema == "core"));
+        let other = PgObjectRef::Schema {
+            database: Some("shop".into()),
+            name: "else".into(),
+        };
+        assert_eq!(moved_inside(&view, &other, &other), None);
+    }
+
+    #[test]
+    fn a_create_names_its_statement_and_its_database() {
+        assert!(create_plan(CreateKind::Schema, Some("shop"), "  ").is_none());
+        let (change, database, object) =
+            create_plan(CreateKind::Schema, Some("shop"), " sales ").unwrap();
+        assert!(matches!(change, PgChange::CreateSchema { name, owner: None } if name == "sales"));
+        assert_eq!(database.as_deref(), Some("shop"));
+        assert!(matches!(object, PgObjectRef::Schema { name, .. } if name == "sales"));
+        let (_, database, _) = create_plan(CreateKind::Database, Some("shop"), "new").unwrap();
+        assert_eq!(database.as_deref(), Some("postgres"));
+    }
+
+    #[test]
+    fn a_schema_counts_types_and_domains() {
+        assert_eq!(count_label("Types"), "Types");
+        assert_eq!(count_label("Domains"), "Domains");
     }
 }

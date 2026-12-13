@@ -133,6 +133,7 @@ pub(super) fn import_table(who: &Who, args: &Args, reach: &SqlReach) -> Result<V
     if !path.is_file() {
         return Err(format!("'{rel}' is not a file"));
     }
+    let digest = super::utility::fingerprint(&path)?;
     file(
         reach,
         PendingWrite {
@@ -145,6 +146,7 @@ pub(super) fn import_table(who: &Who, args: &Args, reach: &SqlReach) -> Result<V
                 spec,
                 path,
                 file: rel,
+                digest,
                 timeout,
             },
             decision: None,
@@ -167,6 +169,16 @@ pub(super) fn import_report(report: &CopyReport) -> String {
     };
     if let Some(statement) = &report.statement {
         text.push_str(&format!("\nStatement: {statement}"));
+    }
+    if !report.lines.is_empty() {
+        text.push_str("\nServer notices:");
+        for (at, line) in report.lines.iter().enumerate() {
+            if at == crate::db::maintenance::REPORT_HEAD && report.omitted > 0 {
+                text.push_str(&format!("\n… {} lines omitted", report.omitted));
+            }
+            text.push('\n');
+            text.push_str(&line.line());
+        }
     }
     text
 }

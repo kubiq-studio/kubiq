@@ -1198,6 +1198,11 @@ impl Coordinator {
                 .find(|profile| profile.id == id)
         });
         let db = crate::db::Db::new(root.path.clone(), ssh_profile.clone());
+        // The PostgreSQL tool folders per major version, read from the settings at each search.
+        let tool_settings = settings.clone();
+        crate::db::utility::set_tool_dirs(Arc::new(move || {
+            tool_settings.host_shared().pg_tool_dirs.clone()
+        }));
         // The runbooks, built before the listener so `kubiq-runbook` reaches the same worker a
         // window does. A connection is an SSH profile of these settings, read at run time; a
         // secret's value is in the keychain, through the connector family's store.
@@ -5310,6 +5315,8 @@ impl Coordinator {
             | Message::DbCopy { .. }
             | Message::DbBackup { .. }
             | Message::DbRestore { .. }
+            | Message::DbUtilityTools { .. }
+            | Message::DbRestoreFile { .. }
             | Message::DbJobCancel { .. }
             | Message::DbAdminApply { .. }
             | Message::DbTablePage { .. }

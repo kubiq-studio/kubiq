@@ -2,16 +2,26 @@
 //! and the options of `pg_dump` or `pg_restore`. State only; `ui/db/utility.rs` draws it.
 //!
 //! The options are `kubiq_db::pg::dump`'s own structures, so the preview is the argument list the
-//! host builds. The preview is built for the connection as it is saved and the server's version.
-//! The host builds the list again for the tool it finds, the tool's version and an SSH tunnel's
-//! port, and the Jobs panel shows what ran. A restore's preview takes a `.sql` file for a plain
-//! SQL script ([`dump::by_name`]). The host reads the file and refuses one whose bytes say
-//! otherwise, so the tool the preview shows is the tool that runs.
+//! host builds. The preview is built for the connection as it is saved, the server's version and
+//! the tools the host found (`DbUtilityTools`): each tool's real path, and every gate at the lower
+//! of the tool's and the server's version. Until the host answers, the preview names the tool and
+//! gates on the server's version. The host builds the list again for an SSH tunnel's port, and
+//! the Jobs panel shows what ran. A restore's preview takes a `.sql` file for a plain SQL script
+//! ([`dump::by_name`]). The host reads the file and refuses one whose bytes say otherwise, so the
+//! tool the preview shows is the tool that runs.
+//!
+//! A restore reads its file on request (`DbRestoreFile`): an archive's entries, each with a check
+//! box ([`UtilityDialog::toc`]), or a script's text, which *Open in SQL tab* opens when the found
+//! `psql` has no `\restrict`.
+
+use std::collections::BTreeSet;
 
 use gpui::Entity;
 use gpui_component::input::InputState;
 
-use kubiq_db::pg::dump::{self, Archive, DumpOptions, Endpoint, RestoreOptions};
+use kubiq_db::pg::dump::{
+    self, Archive, DumpOptions, Endpoint, FoundTool, RestoreOptions, TocEntry, Tool,
+};
 use kubiq_db::pg::version::PgVersion;
 use kubiq_proto::db::{DbConnection, PasswordState};
 use kubiq_proto::ids::DbConnId;
@@ -50,22 +60,54 @@ pub struct UtilityDialog {
     pub tables: Option<Entity<InputState>>,
     /// Table patterns left out, comma-separated. A backup's only.
     pub exclude_tables: Option<Entity<InputState>>,
+    /// Functions, triggers and indexes, semicolon-separated (a function's arguments hold
+    /// commas). A restore's only.
+    pub functions: Option<Entity<InputState>>,
+    pub triggers: Option<Entity<InputState>>,
+    pub indexes: Option<Entity<InputState>>,
+    /// With Create database: the database the archive makes. The job names it, so a database
+    /// that is gone can be made again from any database row.
+    pub create_name: Option<Entity<InputState>>,
     /// What redraws the preview as a field changes. Goes with the dialog.
     pub watch: Vec<gpui::Subscription>,
+    /// The tools the host found for this server; empty until it answers.
+    pub tools: Vec<FoundTool>,
+    /// The archive's entries, read for the file [`Self::listed`] names.
+    pub toc: Vec<TocEntry>,
+    /// The file `toc` was read from. A selection applies only while the file field says it.
+    pub listed: Option<String>,
+    /// The entries left out of the restore.
+    pub unticked: BTreeSet<u32>,
+    /// A `DbRestoreFile` is in flight. `open_script`: its script opens in a SQL tab.
+    pub reading: bool,
+    pub open_script: bool,
+    /// Why the last read failed.
+    pub read_error: Option<String>,
+    /// The database the listed archive makes, not yet put in [`Self::create_name`].
+    pub archive_database: Option<String>,
 }
 
-/// The text of the four fields.
+/// The text of the dialog's fields.
 #[derive(Clone, Debug, Default)]
 pub struct Fields {
     pub file: String,
     pub schemas: String,
     pub tables: String,
     pub exclude_tables: String,
+    pub functions: String,
+    pub triggers: String,
+    pub indexes: String,
+    pub create_name: String,
 }
 
 /// `a, b ,, c` is `[a, b, c]`.
 fn list(text: &str) -> Vec<String> {
-    text.split(',')
+    split(text, ',')
+}
+
+/// `text` split at `sep`, each part trimmed, the empty ones left out.
+fn split(text: &str, sep: char) -> Vec<String> {
+    text.split(sep)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
@@ -94,13 +136,79 @@ impl UtilityDialog {
             schemas: None,
             tables: None,
             exclude_tables: None,
+            functions: None,
+            triggers: None,
+            indexes: None,
+            create_name: None,
             watch: Vec::new(),
+            tools: Vec::new(),
+            toc: Vec::new(),
+            listed: None,
+            unticked: BTreeSet::new(),
+            reading: false,
+            open_script: false,
+            read_error: None,
+            archive_database: None,
         }
     }
 
-    /// Whether the server has what `gate` introduced: the dialog shows only what it has.
+    /// The tool the host found, if it answered and found one.
+    pub fn found(&self, tool: Tool) -> Option<&FoundTool> {
+        self.tools.iter().find(|t| t.tool == tool)
+    }
+
+    /// The tool's version, or the server's while the host has not said.
+    fn client(&self, tool: Tool) -> PgVersion {
+        self.found(tool).map_or(self.version, |t| t.version)
+    }
+
+    /// The program the preview names: the found path, else the tool's name.
+    fn program(&self, tool: Tool) -> String {
+        self.found(tool)
+            .map_or_else(|| tool.name().to_string(), |t| t.path.clone())
+    }
+
+    /// The dialog's own tool: `pg_dump`, or `pg_restore` for a restore.
+    fn tool(&self) -> Tool {
+        match self.kind {
+            UtilityKind::Backup => Tool::PgDump,
+            UtilityKind::Restore => Tool::PgRestore,
+        }
+    }
+
+    /// Whether the server and the dialog's tool both have what `gate` introduced: the dialog
+    /// shows only what both have.
     pub fn has(&self, gate: PgVersion) -> bool {
-        self.version.has(gate)
+        dump::effective(self.client(self.tool()), self.version).has(gate)
+    }
+
+    /// Whether the found `psql` has no `\restrict`, so a plain SQL file is refused and can only
+    /// be opened in a SQL tab.
+    pub fn psql_refuses(&self) -> bool {
+        self.found(Tool::Psql)
+            .is_some_and(|t| !dump::psql_restricts(t.version))
+    }
+
+    /// The selection of entries for `file`: `None` when the file's entries are not listed, or
+    /// every entry is ticked. `Some(empty)` when none is.
+    pub fn selection(&self, file: &str) -> Option<Vec<u32>> {
+        if self.listed.as_deref() != Some(file.trim()) || self.unticked.is_empty() {
+            return None;
+        }
+        Some(
+            self.toc
+                .iter()
+                .map(|e| e.id)
+                .filter(|id| !self.unticked.contains(id))
+                .collect(),
+        )
+    }
+
+    /// Tick or untick one entry.
+    pub fn toggle_entry(&mut self, id: u32) {
+        if !self.unticked.remove(&id) {
+            self.unticked.insert(id);
+        }
     }
 
     /// The file a new backup proposes: `backups/<database><extension>`, in the project.
@@ -131,35 +239,68 @@ impl UtilityDialog {
         RestoreOptions {
             schemas: list(&f.schemas),
             tables: list(&f.tables),
+            functions: split(&f.functions, ';'),
+            triggers: split(&f.triggers, ';'),
+            indexes: split(&f.indexes, ';'),
+            toc: self.selection(&f.file).unwrap_or_default(),
             ..self.restore.clone()
+        }
+    }
+
+    /// The database the job names: with Create database on a restore of an archive, the name
+    /// typed in its field (the database the archive makes), else the dialog's.
+    pub fn target(&self, f: &Fields) -> String {
+        let create = self.kind == UtilityKind::Restore && self.restore.create && !Self::plain(&f.file);
+        match f.create_name.trim() {
+            name if create && !name.is_empty() => name.to_string(),
+            _ => self.database.clone(),
         }
     }
 
     /// The command line, password masked, or why it cannot run.
     pub fn command(&self, f: &Fields) -> Result<String, String> {
-        let v = self.version;
+        let server = self.version;
         let file = f.file.trim();
-        let (program, args) = match self.kind {
+        let endpoint = Endpoint {
+            database: self.target(f),
+            ..self.endpoint.clone()
+        };
+        let (tool, args) = match self.kind {
             UtilityKind::Backup => (
-                "pg_dump",
-                dump::dump_args(&self.dump_options(f), &self.endpoint, file, v, v)?,
+                Tool::PgDump,
+                dump::dump_args(&self.dump_options(f), &endpoint, file, self.client(Tool::PgDump), server)?,
             ),
             UtilityKind::Restore if Self::plain(file) => (
-                "psql",
+                Tool::Psql,
                 dump::psql_args(
                     &self.restore_options(f),
-                    &self.endpoint,
+                    &endpoint,
                     file,
                     "KEY",
-                    PgVersion::major(99),
+                    // Until the host says, the psql is taken to have `\restrict`.
+                    self.found(Tool::Psql).map_or(PgVersion::major(99), |t| t.version),
                 )?,
             ),
-            UtilityKind::Restore => (
-                "pg_restore",
-                dump::restore_args(&self.restore_options(f), &self.endpoint, file, v, v)?,
-            ),
+            UtilityKind::Restore => {
+                if self.selection(file).is_some_and(|ids| ids.is_empty()) {
+                    return Err("tick at least one entry of the archive".to_string());
+                }
+                let options = self.restore_options(f);
+                let list = (!options.toc.is_empty()).then_some("entries.list");
+                (
+                    Tool::PgRestore,
+                    dump::restore_args_listed(
+                        &options,
+                        &endpoint,
+                        file,
+                        list,
+                        self.client(Tool::PgRestore),
+                        server,
+                    )?,
+                )
+            }
         };
-        Ok(dump::command_line(program, &args, self.password))
+        Ok(dump::command_line(&self.program(tool), &args, self.password))
     }
 
     /// One more or one fewer parallel job; below 1 is the tool's default.
@@ -240,6 +381,69 @@ mod tests {
             .unwrap();
         assert!(plain.contains("psql -X --command '\\restrict KEY'"), "{plain}");
         assert!(d.command(&Fields::default()).is_err(), "a restore needs a file");
+    }
+
+    #[test]
+    fn the_found_tools_name_the_program_and_gate_the_options() {
+        let mut d = UtilityDialog::new(&connection(), "shop".into(), UtilityKind::Backup, Some(PgVersion(160_002)));
+        let f = Fields {
+            file: "b/shop.dump".into(),
+            ..Fields::default()
+        };
+        assert!(d.has(kubiq_db::pg::dump::NO_COMMENTS));
+        d.tools = vec![FoundTool {
+            tool: Tool::PgDump,
+            path: "/opt/pg/10/bin/pg_dump".into(),
+            version: PgVersion(100_023),
+        }];
+        // A pg_dump older than the server is refused, with the version it needs.
+        assert!(d.command(&f).unwrap_err().contains("install pg_dump 16"));
+        assert!(!d.has(kubiq_db::pg::dump::NO_COMMENTS));
+        d.tools[0].version = PgVersion(170_002);
+        d.tools[0].path = "/opt/pg/17/bin/pg_dump".into();
+        assert!(d.command(&f).unwrap().contains("/opt/pg/17/bin/pg_dump --file"));
+        let r = UtilityDialog {
+            tools: vec![FoundTool {
+                tool: Tool::Psql,
+                path: "psql".into(),
+                version: PgVersion(150_002),
+            }],
+            ..UtilityDialog::new(&connection(), "shop".into(), UtilityKind::Restore, None)
+        };
+        assert!(r.psql_refuses());
+        let plain = Fields {
+            file: "b/shop.sql".into(),
+            ..Fields::default()
+        };
+        assert!(r.command(&plain).unwrap_err().contains("no \\restrict"));
+    }
+
+    #[test]
+    fn a_restore_selects_entries_and_names_the_database_it_creates() {
+        let mut d = UtilityDialog::new(&connection(), "postgres".into(), UtilityKind::Restore, Some(PgVersion(160_002)));
+        d.toc = vec![
+            TocEntry { id: 7, text: "TABLE public a app".into() },
+            TocEntry { id: 9, text: "TABLE public b app".into() },
+        ];
+        d.listed = Some("b/shop.dump".into());
+        let f = Fields {
+            file: "b/shop.dump".into(),
+            create_name: "shop".into(),
+            functions: "add(integer, integer); sub(int)".into(),
+            ..Fields::default()
+        };
+        assert_eq!(d.selection(&f.file), None, "every entry ticked: no list");
+        d.toggle_entry(9);
+        assert_eq!(d.selection(&f.file), Some(vec![7]));
+        assert_eq!(d.selection("b/other.dump"), None, "a selection is for its own file");
+        let line = d.command(&f).unwrap();
+        assert!(line.contains("--use-list=entries.list"), "{line}");
+        assert!(line.contains("--function 'add(integer, integer)' --function 'sub(int)'"), "{line}");
+        d.toggle_entry(7);
+        assert!(d.command(&f).is_err(), "no entry ticked");
+        assert_eq!(d.target(&f), "postgres", "Create database is off");
+        d.restore.create = true;
+        assert_eq!(d.target(&f), "shop");
     }
 
     #[test]

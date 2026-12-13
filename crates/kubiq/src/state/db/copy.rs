@@ -12,6 +12,7 @@ use gpui_component::input::InputState;
 use kubiq_db::pg::copy::{
     CopyDirection, CopyFormat, CopyOptions, CopySource, CopySpec, ForceColumns,
 };
+
 use kubiq_db::pg::version::{COPY_TEXT_HEADER, PgVersion};
 use kubiq_proto::ids::DbConnId;
 
@@ -30,16 +31,28 @@ pub enum CopyField {
     Default,
     /// `REJECT_LIMIT` (import, 18+).
     RejectLimit,
+    /// `QUOTE`: one character (CSV).
+    Quote,
+    /// `ESCAPE`: one character (CSV).
+    Escape,
+    /// `FORCE_NOT_NULL` columns (import, CSV). `*` is every column.
+    ForceNotNull,
+    /// `FORCE_NULL` columns (import, CSV). `*` is every column.
+    ForceNull,
 }
 
 impl CopyField {
-    pub const ALL: [CopyField; 6] = [
+    pub const ALL: [CopyField; 10] = [
         CopyField::Path,
         CopyField::Columns,
         CopyField::Null,
         CopyField::Encoding,
         CopyField::Default,
         CopyField::RejectLimit,
+        CopyField::Quote,
+        CopyField::Escape,
+        CopyField::ForceNotNull,
+        CopyField::ForceNull,
     ];
 
     pub fn placeholder(self) -> &'static str {
@@ -50,6 +63,8 @@ impl CopyField {
             CopyField::Encoding => "The client encoding",
             CopyField::Default => "None",
             CopyField::RejectLimit => "No limit",
+            CopyField::Quote | CopyField::Escape => "\"",
+            CopyField::ForceNotNull | CopyField::ForceNull => "No column",
         }
     }
 }
@@ -71,6 +86,9 @@ pub struct CopyDialog {
     pub direction: CopyDirection,
     pub schema: String,
     pub table: String,
+    /// The source is a view, a materialized view or a foreign table: an export only, through
+    /// `COPY (SELECT …) TO`.
+    pub view: bool,
     pub options: CopyOptions,
     /// The server's version, read from the connection state; [`PgVersion::MIN`] when unknown.
     pub version: PgVersion,
@@ -95,6 +113,7 @@ impl CopyDialog {
             direction,
             schema,
             table,
+            view: false,
             options: CopyOptions {
                 header: true,
                 ..CopyOptions::default()
@@ -149,6 +168,9 @@ impl CopyDialog {
             o.delimiter = None;
             o.on_error_ignore = false;
         }
+        if !o.on_error_ignore {
+            o.log_verbosity = None;
+        }
     }
 
     /// The import or export as chosen. `text` reads a field.
@@ -168,18 +190,34 @@ impl CopyDialog {
             options.reject_limit = value(CopyField::RejectLimit)
                 .map(|t| t.trim().parse::<u64>().unwrap_or(0));
         }
-        let columns = text(CopyField::Columns)
-            .split(',')
-            .map(str::trim)
-            .filter(|c| !c.is_empty())
-            .map(str::to_string)
-            .collect();
+        if !options.on_error_ignore || binary {
+            options.log_verbosity = None;
+        }
+        if options.format == CopyFormat::Csv {
+            // A value that is not one character reaches the builder, which says why.
+            options.quote = value(CopyField::Quote);
+            options.escape = value(CopyField::Escape);
+            if self.import() {
+                options.force_not_null = force_columns(&text(CopyField::ForceNotNull));
+                options.force_null = force_columns(&text(CopyField::ForceNull));
+            }
+        }
+        let columns = column_list(&text(CopyField::Columns));
+        let (schema, name) = (self.schema.clone(), self.table.clone());
         CopySpec {
             direction: self.direction,
-            source: CopySource::Table {
-                schema: self.schema.clone(),
-                name: self.table.clone(),
-                columns,
+            source: if self.view {
+                CopySource::View {
+                    schema,
+                    name,
+                    columns,
+                }
+            } else {
+                CopySource::Table {
+                    schema,
+                    name,
+                    columns,
+                }
             },
             options,
         }
@@ -191,6 +229,24 @@ impl CopyDialog {
             return Err("Name the file.".into());
         }
         self.spec(&text).render(self.version)
+    }
+}
+
+/// Names separated by commas. Blanks are dropped.
+fn column_list(text: &str) -> Vec<String> {
+    text.split(',')
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// A `FORCE_*` field: `*` is every column, empty is none.
+fn force_columns(text: &str) -> ForceColumns {
+    match text.trim() {
+        "" => ForceColumns::None,
+        "*" => ForceColumns::All,
+        t => ForceColumns::Columns(column_list(t)),
     }
 }
 
@@ -267,6 +323,64 @@ mod tests {
         let mut d = dialog(CopyDirection::Export, "15.0");
         d.set_format(CopyFormat::Text);
         assert!(d.options.header);
+    }
+
+    #[test]
+    fn csv_takes_quote_escape_and_the_force_lists() {
+        let d = dialog(CopyDirection::Import, "17.0");
+        let text = |f: CopyField| match f {
+            CopyField::Path => "in.csv".to_string(),
+            CopyField::Quote => "'".to_string(),
+            CopyField::Escape => "\"".to_string(),
+            CopyField::ForceNotNull => "a, b".to_string(),
+            CopyField::ForceNull => "*".to_string(),
+            _ => String::new(),
+        };
+        assert_eq!(
+            d.statement(text).unwrap(),
+            "COPY public.orders FROM STDIN (FORMAT csv, HEADER true, QUOTE '''', ESCAPE '\"', \
+             FORCE_NOT_NULL (a, b), FORCE_NULL *)"
+        );
+        let mut d = dialog(CopyDirection::Import, "16.2");
+        d.set_format(CopyFormat::Text);
+        assert_eq!(
+            d.statement(text).unwrap(),
+            "COPY public.orders FROM STDIN (FORMAT text, HEADER true)",
+            "text takes none of them"
+        );
+        assert!(
+            dialog(CopyDirection::Import, "16.2")
+                .statement(|f| match f {
+                    CopyField::Path => "in.csv".to_string(),
+                    CopyField::Quote => "ab".to_string(),
+                    _ => String::new(),
+                })
+                .is_err(),
+            "a quote is one character"
+        );
+    }
+
+    #[test]
+    fn a_view_exports_through_a_select_and_log_verbosity_needs_on_error() {
+        let mut d = dialog(CopyDirection::Export, "16.2");
+        d.view = true;
+        let text = |f: CopyField| match f {
+            CopyField::Path => "out.csv".to_string(),
+            _ => String::new(),
+        };
+        assert_eq!(
+            d.statement(text).unwrap(),
+            "COPY (SELECT * FROM public.orders) TO STDOUT (FORMAT csv, HEADER true)"
+        );
+        let mut d = dialog(CopyDirection::Import, "17.0");
+        d.options.log_verbosity = Some(kubiq_db::pg::copy::CopyLogVerbosity::Verbose);
+        assert!(!d.statement(text).unwrap().contains("LOG_VERBOSITY"));
+        d.options.on_error_ignore = true;
+        assert!(
+            d.statement(text)
+                .unwrap()
+                .ends_with("ON_ERROR ignore, LOG_VERBOSITY verbose)")
+        );
     }
 
     #[test]

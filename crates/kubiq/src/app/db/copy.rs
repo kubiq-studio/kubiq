@@ -12,7 +12,7 @@ use gpui::Window;
 use gpui_component::input::InputState;
 use kubiq_db::pg::copy::CopyDirection;
 use kubiq_db::pg::version::PgVersion;
-use kubiq_proto::db::{DbConnState, TableRef};
+use kubiq_proto::db::{DbConnState, ObjectKind, TableRef};
 use kubiq_proto::ids::DbJobId;
 use kubiq_proto::notifications::{Family, Level, NotificationRequest};
 
@@ -32,12 +32,21 @@ impl AppState {
         let NodeKind::Object(obj) = &found.kind else {
             return;
         };
+        // a view, a materialized view or a foreign table exports through a SELECT, and takes
+        // no import
+        let view = obj.kind != ObjectKind::Table;
+        if view && direction == CopyDirection::Import {
+            return;
+        }
         let table = TableRef {
             database,
             schema: obj.schema.clone(),
             name: obj.name.clone(),
         };
         self.open_db_copy_on(conn, table, direction, cx);
+        if let Some(dialog) = self.db_mut(cx).and_then(|db| db.copy.as_mut()) {
+            dialog.view = view;
+        }
     }
 
     /// A table tab's `Import…` and `Export…`.

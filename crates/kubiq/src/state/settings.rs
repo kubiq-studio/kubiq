@@ -66,6 +66,32 @@ pub const FIELD_GRANT_PATH: &str = "isolation-grant-path";
 pub const FIELD_SEARCH_EXCLUDES: &str = "search-excludes";
 /// The [`SettingsState::field_notices`] key of the Search section's fallback tools.
 pub const FIELD_SEARCH_FALLBACKS: &str = "search-fallbacks";
+/// The [`SettingsState::field_notices`] key of the Databases section's PostgreSQL tool folders.
+pub const FIELD_PG_TOOL_DIRS: &str = "pg-tool-dirs";
+
+/// The PostgreSQL tool folders as the field shows them: `16=/usr/lib/postgresql/16/bin;
+/// 17=/opt/pg17/bin`.
+pub fn pg_tool_dirs_text(dirs: &std::collections::BTreeMap<String, String>) -> String {
+    dirs.iter()
+        .map(|(major, dir)| format!("{major}={dir}"))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// The field's text read back: `<major>=<folder>` pairs, semicolon-separated. A pair whose
+/// version is not a number, or whose folder is empty, is an error that names it.
+pub fn parse_pg_tool_dirs(text: &str) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let mut dirs = std::collections::BTreeMap::new();
+    for pair in text.split(';').map(str::trim).filter(|p| !p.is_empty()) {
+        let (major, dir) = pair
+            .split_once('=')
+            .map(|(m, d)| (m.trim(), d.trim()))
+            .filter(|(m, d)| m.parse::<u32>().is_ok() && !d.is_empty())
+            .ok_or_else(|| format!("'{pair}' is not <version>=<folder>, as 16=/usr/lib/postgresql/16/bin"))?;
+        dirs.insert(major.to_string(), dir.to_string());
+    }
+    Ok(dirs)
+}
 /// The [`SettingsState::field_notices`] key of the Editor section's mission term.
 pub const FIELD_MISSION_TERM: &str = "editor-mission-term";
 /// The [`SettingsState::field_notices`] key of the Feedback section's URL override.
@@ -1754,6 +1780,21 @@ pub fn encode(value: &UiSettings) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pg_tool_folders_read_and_print_back() {
+        let dirs = parse_pg_tool_dirs(" 16 = /usr/lib/postgresql/16/bin ;17=C:\\PG\\17\\bin;; ").unwrap();
+        assert_eq!(dirs.get("16").map(String::as_str), Some("/usr/lib/postgresql/16/bin"));
+        assert_eq!(dirs.get("17").map(String::as_str), Some("C:\\PG\\17\\bin"));
+        assert_eq!(
+            pg_tool_dirs_text(&dirs),
+            "16=/usr/lib/postgresql/16/bin; 17=C:\\PG\\17\\bin"
+        );
+        assert!(parse_pg_tool_dirs("").unwrap().is_empty());
+        assert!(parse_pg_tool_dirs("sixteen=/x").is_err());
+        assert!(parse_pg_tool_dirs("16=").is_err());
+        assert!(parse_pg_tool_dirs("/usr/bin").is_err());
+    }
 
     const HOUR: i64 = 3_600_000;
     const DAY: i64 = 24 * HOUR;

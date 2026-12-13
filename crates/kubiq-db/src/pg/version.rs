@@ -96,6 +96,10 @@ pub const COPY_ON_ERROR: PgVersion = PgVersion::major(17);
 pub const COPY_FORCE_ALL: PgVersion = PgVersion::major(17);
 /// `COPY (REJECT_LIMIT n)`.
 pub const COPY_REJECT_LIMIT: PgVersion = PgVersion::major(18);
+/// `COPY (LOG_VERBOSITY default | verbose)`.
+pub const COPY_LOG_VERBOSITY: PgVersion = PgVersion::major(17);
+/// `COPY (LOG_VERBOSITY silent)`.
+pub const COPY_LOG_SILENT: PgVersion = PgVersion::major(18);
 
 /// The refusal of an option the server lacks.
 pub fn too_old(option: &str, gate: PgVersion, server: PgVersion) -> String {

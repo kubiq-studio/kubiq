@@ -279,6 +279,39 @@ pub struct PgFunction {
     pub owner: String,
     pub comment: Option<String>,
     pub privileges: Vec<PgPrivilege>,
+    /// An aggregate's `pg_aggregate` row (PostgreSQL 9.6 and later). `None` for any other kind.
+    #[serde(default)]
+    pub aggregate: Option<PgAggregate>,
+}
+
+/// An aggregate's own facts (`pg_aggregate`), as [`function_ddl`] writes its `CREATE AGGREGATE`.
+/// A function is named as `regproc` prints it: qualified when its schema is not on the search
+/// path. A modify flag is `r` read-only, `s` shareable, `w` read-write (PostgreSQL 11).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PgAggregate {
+    /// `n` normal, `o` ordered-set, `h` hypothetical-set.
+    pub kind: char,
+    pub sfunc: String,
+    pub stype: String,
+    /// `0` is the server's estimate.
+    pub sspace: i32,
+    pub finalfunc: Option<String>,
+    pub finalfunc_extra: bool,
+    pub finalfunc_modify: Option<char>,
+    pub combinefunc: Option<String>,
+    pub serialfunc: Option<String>,
+    pub deserialfunc: Option<String>,
+    pub initcond: Option<String>,
+    pub msfunc: Option<String>,
+    pub minvfunc: Option<String>,
+    pub mstype: Option<String>,
+    pub msspace: i32,
+    pub mfinalfunc: Option<String>,
+    pub mfinalfunc_extra: bool,
+    pub mfinalfunc_modify: Option<char>,
+    pub minitcond: Option<String>,
+    /// The sort operator of a `min`/`max`-like aggregate, as `regoper` prints it.
+    pub sortop: Option<String>,
 }
 
 impl PgFunction {
@@ -346,6 +379,15 @@ pub struct CreateDatabaseOptions {
     pub tablespace: Option<String>,
     pub connection_limit: Option<i32>,
     pub is_template: Option<bool>,
+    /// `ICU_RULES` (PostgreSQL 16): tailoring rules of an `icu` provider.
+    #[serde(default)]
+    pub icu_rules: Option<String>,
+    /// `STRATEGY` (PostgreSQL 15): `wal_log` or `file_copy`.
+    #[serde(default)]
+    pub strategy: Option<String>,
+    /// `OID` (PostgreSQL 15): the new database's object identifier.
+    #[serde(default)]
+    pub oid: Option<u32>,
 }
 
 /// The options of `ALTER DATABASE … WITH`. `None` leaves an option as it is.
@@ -373,6 +415,33 @@ pub struct SequenceOptions {
     pub owned_by: Option<Option<OwnedBy>>,
 }
 
+/// What a [`PgChange::ReplaceMaterializedView`] makes again after its drop, as the properties
+/// read it. A column's comment is not kept.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatviewKeep {
+    /// `None` is the database default.
+    pub tablespace: Option<String>,
+    /// `reloptions`, as `key=value`.
+    pub options: Vec<String>,
+    /// `WITH DATA`: the view was populated.
+    pub with_data: bool,
+    /// Each index as `pg_get_indexdef` gives it: one `CREATE [UNIQUE] INDEX` statement.
+    pub indexes: Vec<String>,
+    pub owner: String,
+    pub comment: Option<String>,
+    pub grants: Vec<KeptGrant>,
+}
+
+/// One grantee's privileges on a materialized view, as [`MatviewKeep`] keeps them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptGrant {
+    /// The role, or `PUBLIC`.
+    pub grantee: String,
+    pub privileges: Vec<String>,
+    /// The subset of `privileges` held with the grant option.
+    pub grantable: Vec<String>,
+}
+
 // ── The gates ───────────────────────────────────────────────────────
 
 /// `DROP DATABASE … WITH (FORCE)`.
@@ -381,6 +450,10 @@ pub const DROP_DATABASE_FORCE: PgVersion = PgVersion::major(13);
 pub const LOCALE_PROVIDER: PgVersion = PgVersion::major(15);
 /// The `builtin` locale provider.
 pub const BUILTIN_PROVIDER: PgVersion = PgVersion::major(17);
+/// `STRATEGY` and `OID` of `CREATE DATABASE`.
+pub const CREATE_DATABASE_STRATEGY: PgVersion = PgVersion::major(15);
+/// `ICU_RULES` of `CREATE DATABASE`.
+pub const ICU_RULES: PgVersion = PgVersion::major(16);
 /// `ALLOW_CONNECTIONS` and `IS_TEMPLATE` of `ALTER DATABASE`.
 pub const DATABASE_FLAGS: PgVersion = PgVersion(90500);
 /// The `security_invoker` view option.
@@ -417,7 +490,10 @@ pub fn gate(change: &PgChange, v: PgVersion) -> Result<(), String> {
                 provider == Some("builtin"),
                 "The builtin locale provider",
                 BUILTIN_PROVIDER,
-            )
+            )?;
+            need(options.strategy.is_some(), "STRATEGY", CREATE_DATABASE_STRATEGY)?;
+            need(options.oid.is_some(), "OID", CREATE_DATABASE_STRATEGY)?;
+            need(options.icu_rules.is_some(), "ICU_RULES", ICU_RULES)
         }
         PgChange::SetDatabaseOptions { options, .. } => need(
             options.is_template.is_some() || options.allow_connections.is_some(),
@@ -466,6 +542,14 @@ pub fn gate_batch(changes: &[PgChange], v: PgVersion) -> Result<(), (usize, Stri
 /// What to add to a failure of `change`, when the server refused it for a reason the user can
 /// act on: a session connected to the database it renames, moves or drops.
 pub fn failure_hint(change: &PgChange, message: &str) -> Option<&'static str> {
+    if matches!(change, PgChange::ReplaceMaterializedView { .. })
+        && message.contains("depend on")
+    {
+        return Some(
+            "Other objects depend on the materialized view, so it cannot be dropped and made \
+             again. Change them first, or edit the query in a SQL tab.",
+        );
+    }
     let database = matches!(
         change,
         PgChange::RenameDatabase { .. }
@@ -477,8 +561,8 @@ pub fn failure_hint(change: &PgChange, message: &str) -> Option<&'static str> {
     }
     if message.contains("being accessed by other users") {
         Some(
-            "Other sessions are connected to the database, Kubiq's own included. Open the \
-             Activity panel, end those sessions, then apply again.",
+            "Other sessions are connected to the database, Kubiq's own included. End them with \
+             Terminate the sessions or in the Activity panel, then apply again.",
         )
     } else if message.contains("current database") || message.contains("currently open database") {
         Some("The change ran in the database it changes. Run it from another database.")
@@ -495,6 +579,22 @@ pub fn maintenance_database(target: &str) -> &'static str {
     } else {
         "postgres"
     }
+}
+
+/// The database a database-level batch can run in when `tried` is missing or refuses the
+/// connection: `template1` in place of `postgres`. `None` when the batch acts on `template1`
+/// itself, or creates a database from it (a session on the template blocks the copy).
+pub fn fallback_database(changes: &[PgChange], tried: &str) -> Option<&'static str> {
+    if tried != "postgres" {
+        return None;
+    }
+    let blocked = changes.iter().any(|c| match c {
+        PgChange::CreateDatabase { options, .. } => {
+            options.template.as_deref().is_none_or(|t| t != "template0")
+        }
+        other => database_of(other) == Some("template1"),
+    });
+    (!blocked).then_some("template1")
 }
 
 /// The database a database-level change acts on: the one it creates, renames, drops, alters,
@@ -698,6 +798,11 @@ pub(super) fn render(change: &PgChange, _mode: Render) -> Result<Vec<String>, St
                 if *with_data { "" } else { " WITH NO DATA" }
             ))
         }
+        ReplaceMaterializedView {
+            view,
+            definition,
+            keep,
+        } => replace_matview(view, definition, keep),
         AlterSequence { sequence, options } => one(alter_sequence(sequence, options)?),
         SetSequenceValue {
             sequence,
@@ -741,7 +846,7 @@ pub(super) fn render(change: &PgChange, _mode: Render) -> Result<Vec<String>, St
             function,
             definition,
         } => {
-            let text = one_statement("function definition", definition)?;
+            let text = one_routine_statement("function definition", definition)?;
             same_routine(function, &text)?;
             one(text)
         }
@@ -819,6 +924,25 @@ fn create_database(name: &str, o: &CreateDatabaseOptions) -> Result<String, Stri
     if let Some(on) = o.is_template {
         parts.push(format!("IS_TEMPLATE = {on}"));
     }
+    if let Some(rules) = &o.icu_rules {
+        parts.push(format!(
+            "ICU_RULES = {}",
+            quote_literal(&nonempty("ICU rules", rules)?)
+        ));
+    }
+    if let Some(strategy) = &o.strategy {
+        let s = strategy.trim().to_ascii_lowercase();
+        if !matches!(s.as_str(), "wal_log" | "file_copy") {
+            return Err(format!("strategy: {strategy:?} is not wal_log or file_copy"));
+        }
+        parts.push(format!("STRATEGY = {s}"));
+    }
+    if let Some(oid) = o.oid {
+        if oid < 16384 {
+            return Err(format!("OID: {oid} is below 16384, the first one a user object takes"));
+        }
+        parts.push(format!("OID = {oid}"));
+    }
     let mut sql = format!("CREATE DATABASE {}", ident("database name", name)?);
     if !parts.is_empty() {
         sql.push_str(" WITH ");
@@ -858,6 +982,89 @@ fn view_option(name: &str, value: Option<&str>) -> Result<String, String> {
         return Err(format!("view option {key}: bad value {value:?}"));
     };
     Ok(format!("{key}={v}"))
+}
+
+/// The statements of [`PgChange::ReplaceMaterializedView`]: drop, create, then the indexes, the
+/// owner, the comment and the grants of `keep`.
+fn replace_matview(
+    view: &TableTarget,
+    definition: &str,
+    keep: &MatviewKeep,
+) -> Result<Vec<String>, String> {
+    let name = tbl(view)?;
+    let mut create = format!("CREATE MATERIALIZED VIEW {name}");
+    if !keep.options.is_empty() {
+        let simple = |s: &str, extra: &[char]| {
+            !s.is_empty()
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || extra.contains(&c))
+        };
+        let items = keep
+            .options
+            .iter()
+            .map(|o| match o.split_once('=') {
+                Some((k, v)) if simple(k.trim(), &['.']) && simple(v.trim(), &['.', '-']) => {
+                    Ok(format!("{}={}", k.trim(), v.trim()))
+                }
+                _ => Err(format!("materialized view option: {o:?} is not key=value")),
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        create.push_str(&format!(" WITH ({})", items.join(", ")));
+    }
+    if let Some(ts) = &keep.tablespace {
+        create.push_str(&format!(" TABLESPACE {}", ident("tablespace", ts)?));
+    }
+    let body = one_statement("materialized view definition", definition)?;
+    create.push_str(&format!(
+        " AS\n{body}\nWITH {}DATA",
+        if keep.with_data { "" } else { "NO " }
+    ));
+    let mut out = vec![format!("DROP MATERIALIZED VIEW {name}"), create];
+    for index in &keep.indexes {
+        let text = one_statement("index definition", index)?;
+        let head = text.trim_start().to_ascii_uppercase();
+        if !(head.starts_with("CREATE INDEX ") || head.starts_with("CREATE UNIQUE INDEX ")) {
+            return Err(format!("index definition: not a CREATE INDEX statement: {text}"));
+        }
+        out.push(text);
+    }
+    out.push(format!(
+        "ALTER MATERIALIZED VIEW {name} OWNER TO {}",
+        ident("owner", &keep.owner)?
+    ));
+    if keep.comment.is_some() {
+        out.push(format!(
+            "COMMENT ON MATERIALIZED VIEW {name} IS {}",
+            comment_text(&keep.comment)
+        ));
+    }
+    for g in &keep.grants {
+        if let Some(p) = g
+            .privileges
+            .iter()
+            .chain(&g.grantable)
+            .find(|p| !TABLE_PRIVILEGES.contains(&p.as_str()))
+        {
+            return Err(format!("privileges: {p:?} does not apply to a materialized view"));
+        }
+        let held = PgPrivilege {
+            // `grant_lines` quotes the name itself
+            grantee: if g.grantee.trim().eq_ignore_ascii_case("public") {
+                "PUBLIC".to_string()
+            } else {
+                nonempty("grantee", &g.grantee)?
+            },
+            grantor: String::new(),
+            privileges: g.privileges.clone(),
+            grantable: g.grantable.clone(),
+        };
+        out.extend(
+            grant_lines(&format!("TABLE {name}"), &TABLE_PRIVILEGES, &keep.owner, &held)
+                .into_iter()
+                .map(|line| line.trim_end_matches(';').to_string()),
+        );
+    }
+    Ok(out)
 }
 
 /// A boolean as the server reads one: `true`, `false`, `on`, `off`, `1`, `0`, and any prefix of
@@ -965,9 +1172,9 @@ fn routine(f: &FunctionTarget) -> Result<String, String> {
 /// Refuse a `CREATE OR REPLACE` text that does not replace `f`. A text with another schema, name
 /// or identity arguments creates another routine or another overload, and leaves `f` as it is.
 /// The schema must be written out. The comparison ignores the case of unquoted words, the white
-/// space, an `IN` mode, the argument defaults and, for a function, the `OUT` arguments. A type
-/// spelled another way (`int` for `integer`) is refused: the check cannot tell that it is the
-/// same type.
+/// space, an `IN` mode, the argument defaults, for a function the `OUT` arguments, and the
+/// spelling of a built-in type ([`canonical_types`]: `int` is `integer`). A type the check does
+/// not know is compared as it is written.
 fn same_routine(f: &FunctionTarget, text: &str) -> Result<(), String> {
     let word = if f.procedure { "PROCEDURE" } else { "FUNCTION" };
     let c: Vec<char> = text.chars().collect();
@@ -1118,10 +1325,83 @@ fn identity(tokens: &[Token], procedure: bool) -> Vec<Vec<Token>> {
             if is(arg.first(), "in") && arg.len() > 1 {
                 arg.remove(0);
             }
-            arg
+            canonical_types(arg)
         })
         .filter(|arg| !arg.is_empty() && (procedure || !is(arg.first(), "out")))
         .collect()
+}
+
+/// An argument's tokens with every type in the server's own spelling, as
+/// `pg_get_function_identity_arguments` writes it: `int` and `int4` are `integer`, `varchar` is
+/// `character varying`, a bare `timestamp` is `timestamp without time zone`, and so on. A
+/// `pg_catalog.` prefix and a type modifier (`(10)`) go: the server keeps neither. Both sides of
+/// the comparison pass here, so an argument named like a type compares the same way.
+fn canonical_types(arg: Vec<Token>) -> Vec<Token> {
+    let word = |t: Option<&Token>, w: &str| matches!(t, Some(Token::Word(x)) if x == w);
+    let mut out: Vec<Token> = Vec::new();
+    let mut k = 0;
+    while k < arg.len() {
+        // `pg_catalog.`
+        if word(arg.get(k), "pg_catalog") && arg.get(k + 1) == Some(&Token::Punct('.')) {
+            k += 2;
+            continue;
+        }
+        // a type modifier: `(` numbers and commas `)`
+        if arg[k] == Token::Punct('(') {
+            let close = arg[k + 1..]
+                .iter()
+                .position(|t| *t == Token::Punct(')'))
+                .map(|p| k + 1 + p);
+            let numeric = |t: &Token| match t {
+                Token::Word(w) => w.chars().all(|c| c.is_ascii_digit()),
+                Token::Punct(',') => true,
+                _ => false,
+            };
+            if let Some(close) = close
+                && close > k + 1
+                && arg[k + 1..close].iter().all(numeric)
+            {
+                k = close + 1;
+                continue;
+            }
+        }
+        // `with time zone` / `without time zone`, as it is
+        if (word(arg.get(k), "with") || word(arg.get(k), "without"))
+            && word(arg.get(k + 1), "time")
+            && word(arg.get(k + 2), "zone")
+        {
+            out.extend_from_slice(&arg[k..k + 3]);
+            k += 3;
+            continue;
+        }
+        let next = arg.get(k + 1);
+        let zone = word(next, "with") || word(next, "without");
+        let spelled: Option<&[&str]> = match &arg[k] {
+            Token::Word(w) => match w.as_str() {
+                "int" | "int4" => Some(&["integer"]),
+                "int2" => Some(&["smallint"]),
+                "int8" => Some(&["bigint"]),
+                "bool" => Some(&["boolean"]),
+                "float4" => Some(&["real"]),
+                "float8" | "float" => Some(&["double", "precision"]),
+                "varchar" => Some(&["character", "varying"]),
+                "char" | "bpchar" => Some(&["character"]),
+                "decimal" => Some(&["numeric"]),
+                "timestamptz" => Some(&["timestamp", "with", "time", "zone"]),
+                "timetz" => Some(&["time", "with", "time", "zone"]),
+                "timestamp" if !zone => Some(&["timestamp", "without", "time", "zone"]),
+                "time" if !zone => Some(&["time", "without", "time", "zone"]),
+                _ => None,
+            },
+            _ => None,
+        };
+        match spelled {
+            Some(words) => out.extend(words.iter().map(|w| Token::Word((*w).to_string()))),
+            None => out.push(arg[k].clone()),
+        }
+        k += 1;
+    }
+    out
 }
 
 fn grant_object(object: &GrantTarget) -> Result<String, String> {
@@ -1164,9 +1444,20 @@ fn privilege_list(object: &GrantTarget, privileges: &[String]) -> Result<String,
 /// The scan knows `'…'` literals, `"…"` identifiers and dollar quoting (`$$…$$`, `$tag$…$tag$`),
 /// so a body may hold any text. It refuses every form whose end it cannot find the way the server
 /// does: a `;` or a comment outside quotes, an `E'…'` escape string, a backslash inside a plain
-/// literal, and a `$` that starts no dollar quote. A `BEGIN ATOMIC` body has a `;` outside quotes
-/// and is refused: edit it in a SQL tab.
+/// literal, and a `$` that starts no dollar quote. A `BEGIN ATOMIC … END` body (a SQL-standard
+/// function body) is refused here: [`one_routine_statement`] takes it.
 pub fn one_statement(field: &str, text: &str) -> Result<String, String> {
+    scan_statement(field, text, false)
+}
+
+/// [`one_statement`] for a whole `CREATE OR REPLACE FUNCTION|PROCEDURE`: a `BEGIN ATOMIC … END`
+/// body may hold a `;` after each of its statements. The scan finds its `END` as psql does, by
+/// counting each `CASE … END` inside it.
+pub fn one_routine_statement(field: &str, text: &str) -> Result<String, String> {
+    scan_statement(field, text, true)
+}
+
+fn scan_statement(field: &str, text: &str, atomic_body: bool) -> Result<String, String> {
     let mut text = text.trim();
     while let Some(t) = text.strip_suffix(';') {
         text = t.trim_end();
@@ -1176,12 +1467,42 @@ pub fn one_statement(field: &str, text: &str) -> Result<String, String> {
     }
     let chars: Vec<char> = text.chars().collect();
     let ident_char = |c: char| c.is_alphanumeric() || c == '_' || c == '$' || !c.is_ascii();
+    let word_char = |c: char| c.is_alphanumeric() || c == '_' || !c.is_ascii();
     let mut i = 0;
     // the index just past the last dollar quote
     let mut quoted_until = 0;
+    // the open `BEGIN ATOMIC` and `CASE` blocks; 0 outside a `BEGIN ATOMIC` body
+    let mut atomic = 0usize;
+    // the word just before, with only white space after it
+    let mut last_word: Option<String> = None;
     while i < chars.len() {
         let c = chars[i];
         let prev = i.checked_sub(1).map(|p| chars[p]);
+        let word_start = word_char(c)
+            && !c.is_ascii_digit()
+            && (i == quoted_until || !prev.is_some_and(ident_char));
+        if word_start {
+            let start = i;
+            while chars.get(i + 1).is_some_and(|c| word_char(*c)) {
+                i += 1;
+            }
+            let word = chars[start..=i].iter().collect::<String>().to_ascii_lowercase();
+            if atomic > 0 {
+                match word.as_str() {
+                    "case" => atomic += 1,
+                    "end" => atomic -= 1,
+                    _ => {}
+                }
+            } else if atomic_body && word == "atomic" && last_word.as_deref() == Some("begin") {
+                atomic = 1;
+            }
+            last_word = Some(word);
+            i += 1;
+            continue;
+        }
+        if !c.is_whitespace() {
+            last_word = None;
+        }
         match c {
             '\'' => {
                 if prev.is_some_and(|p| p.eq_ignore_ascii_case(&'e'))
@@ -1248,6 +1569,7 @@ pub fn one_statement(field: &str, text: &str) -> Result<String, String> {
                 i = j + 1 + rest[..end].chars().count() + tag.chars().count() - 1;
                 quoted_until = i + 1;
             }
+            ';' if atomic > 0 => {}
             ';' => return Err(format!("{field}: a `;` outside quotes is not allowed")),
             '-' if chars.get(i + 1) == Some(&'-') => {
                 return Err(format!("{field}: a comment outside quotes is not allowed"));
@@ -1258,6 +1580,9 @@ pub fn one_statement(field: &str, text: &str) -> Result<String, String> {
             _ => {}
         }
         i += 1;
+    }
+    if atomic > 0 {
+        return Err(format!("{field}: a BEGIN ATOMIC body has no END"));
     }
     Ok(text.to_string())
 }
@@ -1423,19 +1748,102 @@ pub fn sequence_ddl(s: &PgSequence) -> String {
     out
 }
 
+/// The `CREATE AGGREGATE` statement of an aggregate, with its `;` and a line end. The identity
+/// arguments carry an ordered-set aggregate's `ORDER BY`.
+fn aggregate_ddl(f: &PgFunction, a: &PgAggregate) -> String {
+    let modify = |m: Option<char>| match m {
+        Some('r') => Some("READ_ONLY"),
+        Some('s') => Some("SHAREABLE"),
+        Some('w') => Some("READ_WRITE"),
+        _ => None,
+    };
+    let mut items = vec![
+        format!("SFUNC = {}", a.sfunc),
+        format!("STYPE = {}", a.stype),
+    ];
+    if a.sspace != 0 {
+        items.push(format!("SSPACE = {}", a.sspace));
+    }
+    if let Some(ff) = &a.finalfunc {
+        items.push(format!("FINALFUNC = {ff}"));
+        if a.finalfunc_extra {
+            items.push("FINALFUNC_EXTRA".into());
+        }
+        if let Some(m) = modify(a.finalfunc_modify) {
+            items.push(format!("FINALFUNC_MODIFY = {m}"));
+        }
+    }
+    for (word, value) in [
+        ("COMBINEFUNC", &a.combinefunc),
+        ("SERIALFUNC", &a.serialfunc),
+        ("DESERIALFUNC", &a.deserialfunc),
+    ] {
+        if let Some(v) = value {
+            items.push(format!("{word} = {v}"));
+        }
+    }
+    if let Some(init) = &a.initcond {
+        items.push(format!("INITCOND = {}", quote_literal(init)));
+    }
+    if let Some(msfunc) = &a.msfunc {
+        items.push(format!("MSFUNC = {msfunc}"));
+        if let Some(inv) = &a.minvfunc {
+            items.push(format!("MINVFUNC = {inv}"));
+        }
+        if let Some(mstype) = &a.mstype {
+            items.push(format!("MSTYPE = {mstype}"));
+        }
+        if a.msspace != 0 {
+            items.push(format!("MSSPACE = {}", a.msspace));
+        }
+        if let Some(mff) = &a.mfinalfunc {
+            items.push(format!("MFINALFUNC = {mff}"));
+            if a.mfinalfunc_extra {
+                items.push("MFINALFUNC_EXTRA".into());
+            }
+            if let Some(m) = modify(a.mfinalfunc_modify) {
+                items.push(format!("MFINALFUNC_MODIFY = {m}"));
+            }
+        }
+        if let Some(init) = &a.minitcond {
+            items.push(format!("MINITCOND = {}", quote_literal(init)));
+        }
+    }
+    if let Some(op) = &a.sortop {
+        items.push(format!("SORTOP = OPERATOR({op})"));
+    }
+    match f.parallel {
+        's' => items.push("PARALLEL = SAFE".into()),
+        'r' => items.push("PARALLEL = RESTRICTED".into()),
+        _ => {}
+    }
+    if a.kind == 'h' {
+        items.push("HYPOTHETICAL".into());
+    }
+    format!(
+        "CREATE AGGREGATE {}({}) (\n    {}\n);\n",
+        qualified(&f.schema, &f.name),
+        f.identity_arguments,
+        items.join(",\n    ")
+    )
+}
+
 /// The `CREATE OR REPLACE FUNCTION|PROCEDURE` script (`pg_get_functiondef`), with its owner,
-/// comment and grants. An aggregate has no definition and gets a comment that says so.
+/// comment and grants. An aggregate gets its `CREATE AGGREGATE` ([`aggregate_ddl`]), or a
+/// comment that says it has none when the server is older than 9.6.
 pub fn function_ddl(f: &PgFunction) -> String {
-    let word = if f.is_procedure() {
-        "PROCEDURE"
-    } else {
-        "FUNCTION"
+    let word = match f.kind {
+        'p' => "PROCEDURE",
+        'a' => "AGGREGATE",
+        _ => "FUNCTION",
     };
     let target = format!(
         "{word} {}({})",
         qualified(&f.schema, &f.name),
         f.identity_arguments
     );
+    // GRANT has no AGGREGATE form: an aggregate's grant names it a function
+    let grant_target = target.replacen("AGGREGATE ", "FUNCTION ", 1);
     let mut out = format!(
         "-- {word}: {}\n\n-- DROP {};\n\n",
         comment_safe(&format!(
@@ -1444,7 +1852,9 @@ pub fn function_ddl(f: &PgFunction) -> String {
         )),
         comment_safe(&target)
     );
-    if f.definition.trim().is_empty() {
+    if let (true, Some(a)) = (f.definition.trim().is_empty(), &f.aggregate) {
+        out.push_str(&aggregate_ddl(f, a));
+    } else if f.definition.trim().is_empty() {
         out.push_str("-- An aggregate has no CREATE text here.\n");
     } else {
         out.push_str(f.definition.trim_end().trim_end_matches(';'));
@@ -1456,7 +1866,7 @@ pub fn function_ddl(f: &PgFunction) -> String {
     ));
     out.push_str(&comment_line(&target, &f.comment));
     out.push_str(&grants(
-        &target,
+        &grant_target,
         &FUNCTION_PRIVILEGES,
         &FUNCTION_PRIVILEGES,
         &f.owner,
@@ -1515,6 +1925,25 @@ mod tests {
             "CREATE DATABASE \"Shop\" WITH OWNER = app TEMPLATE = template0 ENCODING = 'UTF8' \
              LOCALE_PROVIDER = icu LOCALE = 'en-US' CONNECTION LIMIT = 5"
         );
+        let later = CreateDatabase {
+            name: "s".into(),
+            options: CreateDatabaseOptions {
+                icu_rules: Some("&a < b".into()),
+                strategy: Some("FILE_COPY".into()),
+                oid: Some(20000),
+                ..Default::default()
+            },
+        };
+        assert_eq!(
+            sql(&later),
+            "CREATE DATABASE s WITH ICU_RULES = '&a < b' STRATEGY = file_copy OID = 20000"
+        );
+        assert!(gate(&later, PgVersion(150000)).unwrap_err().contains("ICU_RULES needs PostgreSQL 16"));
+        assert!(gate(&later, PgVersion(140000)).unwrap_err().contains("STRATEGY needs PostgreSQL 15"));
+        assert!(gate(&later, PgVersion(160000)).is_ok());
+        let bad = |options| render(&CreateDatabase { name: "s".into(), options }, Render::Run);
+        assert!(bad(CreateDatabaseOptions { strategy: Some("copy".into()), ..Default::default() }).is_err());
+        assert!(bad(CreateDatabaseOptions { oid: Some(100), ..Default::default() }).is_err());
         assert_eq!(
             sql(&DropDatabase {
                 name: "old".into(),
@@ -1603,6 +2032,90 @@ mod tests {
             }),
             "COMMENT ON SCHEMA a IS NULL"
         );
+    }
+
+    #[test]
+    fn an_aggregate_ddl_names_its_functions() {
+        let f = PgFunction {
+            schema: "app".into(),
+            name: "pct".into(),
+            kind: 'a',
+            identity_arguments: "double precision ORDER BY integer".into(),
+            parallel: 's',
+            owner: "app".into(),
+            aggregate: Some(PgAggregate {
+                kind: 'o',
+                sfunc: "ordered_set_transition".into(),
+                stype: "internal".into(),
+                finalfunc: Some("app.pct_final".into()),
+                finalfunc_extra: true,
+                finalfunc_modify: Some('w'),
+                initcond: Some("{}".into()),
+                sortop: Some(">".into()),
+                ..PgAggregate::default()
+            }),
+            ..PgFunction::default()
+        };
+        let ddl = function_ddl(&f);
+        assert!(ddl.contains(
+            "CREATE AGGREGATE app.pct(double precision ORDER BY integer) (\n    \
+             SFUNC = ordered_set_transition,\n    STYPE = internal,\n    \
+             FINALFUNC = app.pct_final,\n    FINALFUNC_EXTRA,\n    FINALFUNC_MODIFY = READ_WRITE,\n    \
+             INITCOND = '{}',\n    SORTOP = OPERATOR(>),\n    PARALLEL = SAFE\n);\n"
+        ), "{ddl}");
+        assert!(ddl.contains("ALTER AGGREGATE app.pct("));
+        let none = PgFunction {
+            aggregate: None,
+            ..f
+        };
+        assert!(function_ddl(&none).contains("has no CREATE text"));
+    }
+
+    #[test]
+    fn a_materialized_view_query_edit_drops_and_makes_it_again() {
+        let keep = MatviewKeep {
+            tablespace: Some("fast".into()),
+            options: vec!["fillfactor=70".into()],
+            with_data: true,
+            indexes: vec!["CREATE UNIQUE INDEX mv_id ON public.mv USING btree (id)".into()],
+            owner: "app".into(),
+            comment: Some("monthly".into()),
+            grants: vec![
+                KeptGrant {
+                    grantee: "app".into(),
+                    privileges: TABLE_PRIVILEGES.iter().map(|p| p.to_string()).collect(),
+                    grantable: Vec::new(),
+                },
+                KeptGrant {
+                    grantee: "Reader".into(),
+                    privileges: vec!["SELECT".into()],
+                    grantable: vec!["SELECT".into()],
+                },
+            ],
+        };
+        let change = |definition: &str, keep: MatviewKeep| ReplaceMaterializedView {
+            view: t("mv"),
+            definition: definition.into(),
+            keep,
+        };
+        assert_eq!(
+            render(&change("SELECT 2 AS id;", keep.clone()), Render::Run).unwrap(),
+            [
+                "DROP MATERIALIZED VIEW public.mv",
+                "CREATE MATERIALIZED VIEW public.mv WITH (fillfactor=70) TABLESPACE fast AS\nSELECT 2 AS id\nWITH DATA",
+                "CREATE UNIQUE INDEX mv_id ON public.mv USING btree (id)",
+                "ALTER MATERIALIZED VIEW public.mv OWNER TO app",
+                "COMMENT ON MATERIALIZED VIEW public.mv IS 'monthly'",
+                "GRANT SELECT ON TABLE public.mv TO \"Reader\" WITH GRANT OPTION",
+            ]
+        );
+        let bad = |keep: MatviewKeep| err(&change("SELECT 1", keep));
+        assert!(bad(MatviewKeep { indexes: vec!["DROP TABLE t".into()], ..keep.clone() }).contains("CREATE INDEX"));
+        assert!(bad(MatviewKeep { options: vec!["a=1); DROP".into()], ..keep.clone() }).contains("key=value"));
+        assert!(err(&change("SELECT 1; DROP TABLE t", keep.clone())).contains(";"));
+        let mut grants = keep.grants.clone();
+        grants[1].privileges = vec!["USAGE".into()];
+        assert!(bad(MatviewKeep { grants, ..keep }).contains("USAGE"));
     }
 
     #[test]
@@ -1878,6 +2391,24 @@ mod tests {
         assert!(!proc_ok(
             "CREATE OR REPLACE PROCEDURE public.add(a integer)"
         ));
+        // a type spelled another way is the same type
+        assert!(ok(f(), "CREATE OR REPLACE FUNCTION public.add(a int, b pg_catalog.int4)"));
+        let many = FunctionTarget {
+            args: "a character varying, b timestamp without time zone, c time with time zone, \
+                   d double precision, e boolean[], f numeric"
+                .into(),
+            ..f()
+        };
+        assert!(ok(
+            many.clone(),
+            "CREATE OR REPLACE FUNCTION public.add(a varchar(20), b timestamp, c timetz, \
+             d float8, e bool[], f decimal(10, 2))"
+        ));
+        assert!(!ok(
+            many,
+            "CREATE OR REPLACE FUNCTION public.add(a text, b timestamptz, c timetz, \
+             d float8, e bool[], f decimal)"
+        ));
     }
 
     #[test]
@@ -1983,6 +2514,15 @@ mod tests {
         assert!(!ok("SELECT 1 /* c */"));
         assert!(!ok("BEGIN ATOMIC SELECT 1; END"));
         assert!(!ok(";"));
+        // a routine's BEGIN ATOMIC body holds `;`, and a CASE … END inside it
+        let routine = |t: &str| one_routine_statement("x", t);
+        let body = "CREATE OR REPLACE FUNCTION s.f(a integer)\n RETURNS integer\n LANGUAGE sql\n\
+                    BEGIN ATOMIC\n SELECT CASE WHEN a > 0 THEN 1 ELSE 0 END;\n SELECT 'end;';\nEND";
+        assert_eq!(routine(&format!("{body};")).unwrap(), body);
+        assert!(routine("CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1;").is_err());
+        assert!(routine(&format!("{body}; DROP TABLE t")).is_err());
+        assert!(routine("SELECT 1; SELECT 2").is_err());
+        assert!(routine("SELECT begin_atomic; SELECT 2").is_err());
         // a `$` right after a dollar quote or a number starts a dollar quote, as the server reads it
         assert!(ok("SELECT $$a$$$$b$$"));
         assert!(!ok("SELECT $$x$$$$'$$; DROP TABLE t; --'"));
@@ -2119,8 +2659,32 @@ mod tests {
         let hint = failure_hint(&rename, "database \"a\" is being accessed by other users");
         assert!(hint.unwrap().contains("Activity panel"));
         assert!(failure_hint(&rename, "permission denied").is_none());
+        let matview = ReplaceMaterializedView {
+            view: t("mv"),
+            definition: "SELECT 1".into(),
+            keep: MatviewKeep::default(),
+        };
+        let refused = "cannot drop materialized view mv because other objects depend on it";
+        assert!(failure_hint(&matview, refused).unwrap().contains("depend on"));
         assert_eq!(maintenance_database("postgres"), "template1");
         assert_eq!(maintenance_database("shop"), "postgres");
+        // a batch that cannot reach postgres falls back to template1, unless it needs it free
+        assert_eq!(fallback_database(std::slice::from_ref(&rename), "postgres"), Some("template1"));
+        assert_eq!(fallback_database(std::slice::from_ref(&rename), "template1"), None);
+        let create = |template: Option<&str>| CreateDatabase {
+            name: "n".into(),
+            options: CreateDatabaseOptions {
+                template: template.map(String::from),
+                ..Default::default()
+            },
+        };
+        assert_eq!(fallback_database(&[create(None)], "postgres"), None);
+        assert_eq!(fallback_database(&[create(Some("template0"))], "postgres"), Some("template1"));
+        let on_template1 = SetDatabaseComment {
+            name: "template1".into(),
+            comment: None,
+        };
+        assert_eq!(fallback_database(&[on_template1], "postgres"), None);
     }
 
     #[test]

@@ -309,12 +309,14 @@ impl AgentDb {
     /// Run a batch of advanced-mode changes on `conn`, as one unit (one transaction unless a
     /// change cannot run in one, see `kubiq_db::pg::change::batch_is_transactional`). The host
     /// renders the changes itself. Needs a PostgreSQL connection with the advanced mode on and
-    /// agent access `rw`, and the connection must not be read-only. Each statement may take
-    /// `timeout`. With `database` `None`, a batch that holds a database-level change runs in its
+    /// agent access `rw`, and the connection must not be read-only. `timeout` is for the whole
+    /// batch, from this call: each statement may take what is left of it, and a statement with
+    /// no time left fails with `Timeout`, the batch rolled back when it is one transaction. With
+    /// `database` `None`, a batch that holds a database-level change runs in its
     /// maintenance database (`kubiq_db::pg::objects::batch_database`), any other batch in the
     /// connection's own. Answers the statements run, or the failure with the failing change's
-    /// index. Blocks for at most `timeout` plus a grace. After that the failure is `Timeout` with an empty
-    /// statement, and the batch's outcome is unknown.
+    /// index. Blocks for at most `timeout` plus a grace. After that the failure is `Timeout` with
+    /// an empty statement, and the batch's outcome is unknown.
     #[allow(clippy::too_many_arguments)]
     pub fn apply_changes(
         &self,
@@ -352,7 +354,7 @@ impl AgentDb {
             query,
             database,
             changes,
-            timeout,
+            deadline: std::time::Instant::now() + timeout,
             reply,
         };
         self.submit(agent_key, project, project_path, conn, None, job);
@@ -732,6 +734,24 @@ impl AgentDb {
         task: super::utility::Task,
         timeout: Duration,
     ) -> super::maintenance::MaintenanceReport {
+        self.utility_from(project, project_path, conn, database, file, None, task, timeout)
+    }
+
+    /// [`Self::utility`], the tool reading `copy` in place of `file`: a private copy of the
+    /// archive the caller made and checked ([`super::utility::Scratch::copy_of`]). `file` is still
+    /// checked to be inside the project.
+    #[allow(clippy::too_many_arguments)]
+    pub fn utility_from(
+        &self,
+        project: ProjectId,
+        project_path: &Path,
+        conn: DbConnId,
+        database: String,
+        file: &str,
+        copy: Option<&Path>,
+        task: super::utility::Task,
+        timeout: Duration,
+    ) -> super::maintenance::MaintenanceReport {
         let refused = super::maintenance::MaintenanceReport::refused;
         let stored = match self.eligible(project, project_path, conn) {
             Ok(stored) => stored,
@@ -749,7 +769,7 @@ impl AgentDb {
             super::utility::Task::Restore(_) => crate::files::path::resolve(project_path, file),
         };
         let file = match resolved {
-            Ok(file) => file,
+            Ok(file) => copy.map_or(file, Path::to_path_buf),
             Err(error) => {
                 return refused(DbFailure::new(
                     DbFailureKind::Config,
@@ -780,7 +800,7 @@ impl AgentDb {
         self.inner.submit_to(
             &Mailbox::nowhere(),
             project_path,
-            Key::Admin(None, conn),
+            Key::Utility(None, conn),
             project,
             conn,
             None,
@@ -988,11 +1008,14 @@ impl AgentDb {
             })
     }
 
-    /// Close the agents' sessions, theirs and the shared admin ones, idle for [`IDLE`]. A job
-    /// still running on a closed session runs to its end; the next one dials a new session.
+    /// Close the agents' sessions, theirs and the shared admin and utility ones, idle for
+    /// [`IDLE`]. A session with a job queued or running is never closed: a job that outlives
+    /// [`IDLE`] keeps its session, so the next job queues behind it rather than dial a second one.
     fn reap(&self) {
         self.inner.drop_where(|key, held| {
-            matches!(key, Key::Agent(..) | Key::Admin(None, _)) && held.used.elapsed() > IDLE
+            matches!(key, Key::Agent(..) | Key::Admin(None, _) | Key::Utility(None, _))
+                && held.idle()
+                && held.used.elapsed() > IDLE
         });
         self.inner.reap_signals();
     }

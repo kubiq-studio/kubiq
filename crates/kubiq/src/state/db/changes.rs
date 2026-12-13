@@ -165,7 +165,9 @@ fn object_key(change: &PgChange) -> &'static str {
         | PgChange::SetViewComment { .. }
         | PgChange::SetSequenceComment { .. }
         | PgChange::SetFunctionComment { .. } => "comment",
-        PgChange::ReplaceView { .. } | PgChange::ReplaceFunction { .. } => "definition",
+        PgChange::ReplaceView { .. }
+        | PgChange::ReplaceFunction { .. }
+        | PgChange::ReplaceMaterializedView { .. } => "definition",
         PgChange::SetDatabaseOptions { .. } => "options",
         PgChange::SetDatabaseTablespace { .. } => "tablespace",
         PgChange::AlterSequence { .. } => "sequence",
@@ -224,6 +226,10 @@ fn target(change: &PgChange) -> Option<String> {
             ..
         } => format!("the rows of materialized view {}", view.name),
         PgChange::ReplaceView { view, .. } => format!("the definition of view {}", view.name),
+        PgChange::ReplaceMaterializedView { view, .. } => format!(
+            "materialized view {} (dropped and made again with the new query)",
+            view.name
+        ),
         PgChange::ReplaceFunction { function, .. } => {
             format!("the definition of function {}", function.name)
         }
@@ -264,6 +270,9 @@ pub fn phase(change: &PgChange) -> u8 {
         | PgChange::SetColumnType { .. }
         | PgChange::SetNotNull { .. }
         | PgChange::SetColumnDefault { .. } => 2,
+        // the drop and the create come before the object panel's other changes, which then
+        // apply to the view made again
+        PgChange::ReplaceMaterializedView { .. } => 2,
         PgChange::AddConstraint { .. } | PgChange::CreateIndex { .. } => 3,
         PgChange::RenameTable { .. }
         | PgChange::RenameRole { .. }

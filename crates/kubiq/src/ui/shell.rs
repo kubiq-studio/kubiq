@@ -247,6 +247,19 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 .is_some_and(|db| db.utility.is_some())
                 .then(|| crate::ui::db::utility::render(app, window, cx)),
         )
+        // The "Analyze a plan" dialog, in `Layer`'s order after the Backup or Restore dialog.
+        .children(
+            app.db(cx)
+                .is_some_and(|db| db.plan_dialog.is_some())
+                .then(|| crate::ui::db::analyzer::dialog(app, window, cx)),
+        )
+        // The name question of a new database or schema, in `Layer`'s order after the plan
+        // dialog.
+        .children(
+            app.db(cx)
+                .is_some_and(|db| db.create.is_some())
+                .then(|| crate::ui::db::object::create_prompt(app, window, cx)),
+        )
         // The password a protected wiki asks for, in `Layer`'s order after the database's.
         .children(
             app.kb(cx)

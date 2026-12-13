@@ -1425,8 +1425,10 @@ import or export job, minted by the interface, the handle `DbJobCancel` stops it
 | `DbActivity` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `database?` (`None` = all) — runs on the window's tree session, catalog reads only; PostgreSQL with the advanced mode on; the panel polls it | `DbActivityResult` |
 | `DbSignalBackend` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `pid`, `terminate` (`false` = cancel the query) — PostgreSQL with the advanced mode on, not read-only | `DbBackendSignaled` |
 | `DbMaintenance` | UI → host | `project_id`, `conn`, `job` (`DbJobId`), `database?`, `target` (`MaintenanceTarget`), `action` (`MaintenanceAction`) — runs autocommitted on the window's admin session of the connection, in `database` (else the one the connection opened on), under `statement_timeout = 0`; PostgreSQL with the advanced mode on, not read-only | `DbJobStarted`, `DbJobOutput`s, `DbJobFinished` |
-| `DbBackup` | UI → host | `project_id`, `conn`, `job`, `database`, `file` (a host path; relative is in the project's folder), `options` (`DumpOptions`) — `pg_dump` on the window's admin session, connected as the session dialled (an SSH tunnel's port), the password in `PGPASSWORD` only; a `pg_dump` older than the server is refused; PostgreSQL with the advanced mode on | `DbJobStarted` (the command line, password masked), `DbJobOutput`s (the tool's lines, no severity), `DbJobFinished` |
-| `DbRestore` | UI → host | `project_id`, `conn`, `job`, `database` (the target), `file`, `options` (`RestoreOptions`) — an archive through `pg_restore`, a plain SQL file through a `psql` with `\restrict` (else refused); otherwise as `DbBackup` | as `DbBackup` |
+| `DbBackup` | UI → host | `project_id`, `conn`, `job`, `database`, `file` (a host path; relative is in the project's folder), `options` (`DumpOptions`) — `pg_dump` on the window's utility session of the connection (not the admin session, so a maintenance job does not wait behind it), connected as the session dialled (an SSH tunnel's port), the password in `PGPASSWORD` only; a `pg_dump` older than the server is refused; the statistics flags need PostgreSQL 18; PostgreSQL with the advanced mode on | `DbJobStarted` (the command line, password masked), `DbJobOutput`s (the tool's lines, no severity), `DbJobFinished` |
+| `DbRestore` | UI → host | `project_id`, `conn`, `job`, `database` (the target), `file`, `options` (`RestoreOptions`: also `functions`, `triggers`, `indexes` and `toc`, the dump ids to restore) — an archive through `pg_restore`, a plain SQL file through a `psql` with `\restrict` (else refused); a non-empty `toc` goes to `pg_restore --use-list` through a list file in a private temporary folder; otherwise as `DbBackup` | as `DbBackup` |
+| `DbUtilityTools` | UI → host | `project_id`, `conn`, `server` (`PgVersion`) — the tools the host picks for a server of that version: the per-major folders of the PostgreSQL tools setting first, then `PATH` and the install folders | `DbUtilityToolsFound` |
+| `DbRestoreFile` | UI → host | `project_id`, `conn`, `file` (a host path; relative is in the project's folder) — reads an archive's entries with `pg_restore --list`, or a plain SQL file's text (at most 8 MiB) | `DbRestoreFileRead` |
 | `DbCopy` | UI → host | `project_id`, `conn`, `job`, `database?`, `spec` (`CopySpec`: direction, a table with its columns, `CopyOptions`), `path` (a host path; relative is in the project's folder) — one `COPY … FROM STDIN` or `TO STDOUT` on the window's admin session; the host reads or writes the file and streams it over the driver's COPY protocol; an export writes a new `.<file>.<job>.part` beside the file and renames it on success; PostgreSQL with the advanced mode on, an import not read-only | `DbJobStarted`, `DbJobProgress`es, one `DbJobOutput` line (rows and bytes), `DbJobFinished` |
 | `DbJobCancel` | UI → host | `project_id`, `conn`, `job` | nothing — the job ends `Cancelled` through `pg_cancel_backend` (a backup or restore: the tool is killed), or without `DbJobStarted` when it was still queued |
 | `DbAdminApply` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `database?`, `changes[]` (`PgChange`) — the changes travel as structures and the host renders them; one transaction unless a change cannot run in one, and such a change (a `CONCURRENTLY` index change, `CREATE` or `DROP TABLESPACE`, `CREATE` or `DROP DATABASE`, `ALTER DATABASE … SET TABLESPACE`) must be alone in its batch; the host refuses a change the server's version cannot run (`Unsupported`); PostgreSQL with the advanced mode on, not read-only | `DbAdminApplied` |
@@ -1453,6 +1455,8 @@ import or export job, minted by the interface, the handle `DbJobCancel` stops it
 | `DbJobOutput` | host → UI | `project_id`, `job`, `lines[]` (`PgNotice`) — batched, at most every 250 ms, never after `DbJobFinished` | — |
 | `DbJobProgress` | host → UI | `project_id`, `job`, `done` (bytes), `total?` (the file's size on import, `None` on export until the end) — at most every 250 ms, the last one before `DbJobFinished` | — |
 | `DbJobFinished` | host → UI | `project_id`, `job`, `result` (`Result<(), DbFailure>`; `Cancelled` after `DbJobCancel`), `elapsed_ms` — `Unsupported` off PostgreSQL or with the mode off, `ReadOnly` on a read-only connection, `Unavailable` from a drone | — |
+| `DbUtilityToolsFound` | host → UI | `project_id`, `conn`, `tools[]` (`FoundTool`: the tool, its path, its version) — a tool the host cannot find is not in the list | — |
+| `DbRestoreFileRead` | host → UI | `project_id`, `conn`, `file`, `result` (`Result<RestoreFile, DbFailure>`: an archive's database name and `pg_restore --list` entries, or a script's text) | — |
 | `DbAdminApplied` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<u32 /* statements run */, DbEditFailure>`) — `index` is the failing change (rendering or running), and `statement` its failing statement, with a password masked | — |
 | `DbTablePageResult` | host → UI | `project_id`, `session`, `query`, `result` (`Result<DbPage, DbFailure>`), `elapsed_ms` | — |
 | `DbQueryResult` | host → UI | `project_id`, `session`, `query`, `index`, `last`, `result` (`Result<DbOutcome, DbFailure>`), `elapsed_ms` | — |
@@ -1482,7 +1486,7 @@ goes to the asker only.
 | `DbNode` | `Databases` · `Schemas { database }` · `Objects { database, schema? }` · `Columns { table }` |
 | `DbListing` | `Names[]` · `Objects[]` (`DbObject`) · `Columns[]` (`ColumnMeta`) |
 | `StructureScope` | `schema?` (`None` = every schema bar the system ones; ignored without a schema level), `tables[]` (empty = all; each `name` or `schema.name`) — defined in `kubiq_db::dbml` |
-| `DbRun` | `Query` · `Explain { analyze, buffers, confirmed }` (`buffers` and `confirmed` default to `false`; PostgreSQL only, other engines ignore them. `confirmed`: the user agreed that the analyze may write) |
+| `DbRun` | `Query` · `Explain { analyze, buffers, confirmed, generic_plan, memory, serialize, timing_off }` (every field but `analyze` defaults to `false`; PostgreSQL only, other engines ignore them. `confirmed`: the user agreed that the analyze may write. The last four ask for `GENERIC_PLAN`, `MEMORY`, `SERIALIZE` and `TIMING OFF`, and the capture drops each one the server version or the analyze flag does not allow) |
 | `DbRunOptions` | `read_only`, `timeout_ms?`, `row_limit?` |
 | `DbOutcome` | `Rows(ResultSet)` · `Affected(u64)` · `Plan(Plan)` |
 | `MaintenanceTarget` | `Database { name }` · `Schema { name }` · `Table { schema, name }` · `Index { schema, name }` — defined in `kubiq_db::pg::maintenance` |
@@ -4208,7 +4212,10 @@ sentence in `refused`, sent to the asker. A host sends one when no handler is re
 id, when the handler panics (the coordinator catches the panic and lives on), and when the host is
 a drone, which registers no handler. A refusal is never answered. **A window hands an inbound one
 to one receiver**, `kubiq::ext::message`, registered under the same id, refusals included, and
-drops and logs one with no receiver.
+drops and logs one with no receiver. The base registers one demo receiver, `kubiq.ext-demo`, and
+one demo panel, `kubiq.ext-demo-panel` (home region Bottom). The kitchen sink's extension page sends
+`kubiq.ext-demo`, which no host handler serves, so the refusal comes back to the receiver and the
+page shows it.
 
 ## The tunnel channel — not a family
 

@@ -805,6 +805,8 @@ impl AppState {
                     self.on_db_object_applied(project_id, request, result, cx)
                 } else if self.db_spaces_owns(project_id, request) {
                     self.on_db_spaces_applied(project_id, request, result, cx)
+                } else if self.db_create_owns(project_id, request) {
+                    self.on_db_create_applied(project_id, result, cx)
                 } else {
                     self.on_db_admin_applied(project_id, request, result, cx)
                 }
@@ -836,7 +838,13 @@ impl AppState {
                 conn,
                 request,
                 result,
-            } => self.on_db_activity_result(project_id, conn, request, result, cx),
+            } => {
+                if self.db_object_terminate_owns(project_id, request) {
+                    self.on_db_object_terminate_read(project_id, request, result, cx)
+                } else {
+                    self.on_db_activity_result(project_id, conn, request, result, cx)
+                }
+            }
 
             Message::DbBackendSignaled {
                 project_id,
@@ -910,6 +918,19 @@ impl AppState {
                 result,
                 elapsed_ms,
             } => self.on_db_job_finished(project_id, job, result, elapsed_ms, cx),
+
+            Message::DbUtilityToolsFound {
+                project_id,
+                conn,
+                tools,
+            } => self.on_db_utility_tools(project_id, conn, tools, cx),
+
+            Message::DbRestoreFileRead {
+                project_id,
+                conn,
+                file,
+                result,
+            } => self.on_db_restore_file(project_id, conn, file, result, cx),
 
             other => return Some(other),
         }

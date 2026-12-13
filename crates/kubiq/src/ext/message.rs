@@ -3,7 +3,8 @@
 //!
 //! The interface half of the envelope whose host half is `kubiq_host::ext`. A receiver keeps
 //! whatever it reads in state of its own (a `gpui::Global`, as every contribution does) and asks
-//! for a redraw. Empty in the base. A message whose id has no receiver is dropped and logged.
+//! for a redraw. The base holds only the kitchen sink's demo receiver. A message whose id has no
+//! receiver is dropped and logged.
 //!
 //! The order is resolved **once** and cached for the process, never walked in a draw path.
 
@@ -36,9 +37,12 @@ pub fn register(reg: &mut Registry<ExtReceiverSpec>, spec: ExtReceiverSpec) {
     reg.insert(ids::EXT_RECEIVER, spec);
 }
 
-/// The base's own receivers: none.
+/// The base's own receivers: the kitchen sink's demo receiver only. See
+/// `crate::ui::sink::ext_demo`.
 pub fn base_registry() -> Registry<ExtReceiverSpec> {
-    Registry::new()
+    let mut reg = Registry::new();
+    crate::ui::sink::ext_demo::receiver(&mut reg);
+    reg
 }
 
 static RESOLVED: OnceLock<Vec<&'static ExtReceiverSpec>> = OnceLock::new();

@@ -17,8 +17,8 @@
 //!   session (`Key::Admin`), its notices streamed as `DbJobOutput`
 //! - `copy` — an import or an export over `COPY`, the host streaming the file, on the same admin
 //!   session, its progress streamed as `DbJobProgress`
-//! - `utility` — a backup or a restore through `pg_dump`, `pg_restore` or `psql`, on the same
-//!   admin session, the tool's output streamed as `DbJobOutput`
+//! - `utility` — a backup or a restore through `pg_dump`, `pg_restore` or `psql`, on a session of
+//!   its own (`Key::Utility`), the tool's output streamed as `DbJobOutput`
 //! - `agent` — [`AgentDb`], the blocking handle the SQL MCP servers reach the family through
 //! - `reach` — [`DbReach`], the read-only handle an edition's extension handler dials a saved
 //!   connection through, its sealed password and its tunnel included
@@ -90,6 +90,10 @@ enum Key {
     /// A connection's maintenance jobs, per window (`None`: the agents'). Never a tab's or the
     /// tree's session, so a long job does not hold up the tree or the Activity poll.
     Admin(Option<ClientId>, DbConnId),
+    /// A connection's backups and restores, per window (`None`: the agents'). A session of its
+    /// own, so a maintenance job never waits behind a tool that runs for an hour. Two backups of
+    /// one window still run one after the other.
+    Utility(Option<ClientId>, DbConnId),
     /// A connection's backend signals (Cancel, Terminate), per window. A session of its own, so a
     /// signal never waits behind a slow statement on the tree's or a tab's session. Closed once
     /// idle for [`SIGNAL_IDLE`].
@@ -105,7 +109,7 @@ impl Key {
         match self {
             Key::Tab(owner, _) | Key::Meta(owner, _) | Key::Signal(owner, _) => Some(*owner),
             Key::Agent(..) => None,
-            Key::Admin(owner, _) => *owner,
+            Key::Admin(owner, _) | Key::Utility(owner, _) => *owner,
         }
     }
 }
@@ -553,6 +557,31 @@ impl Db {
                 file,
                 options,
             } => self.utility(&ctx, project_id, conn, job, database, file, utility::Task::Restore(options)),
+            // Both run the tools to read their versions or a file: a thread of their own each.
+            Message::DbUtilityTools {
+                project_id,
+                conn,
+                server,
+            } => one_off("kubiq-db-tools", move || {
+                ctx.asker.send(Message::DbUtilityToolsFound {
+                    project_id,
+                    conn,
+                    tools: utility::found_tools(server),
+                });
+            }),
+            Message::DbRestoreFile {
+                project_id,
+                conn,
+                file,
+            } => one_off("kubiq-db-restore-file", move || {
+                let result = utility::read_restore_file(&ctx.project_path, &file);
+                ctx.asker.send(Message::DbRestoreFileRead {
+                    project_id,
+                    conn,
+                    file,
+                    result,
+                });
+            }),
             Message::DbJobCancel { job, .. } => self.inner.runs.cancel_job(Some(ctx.client), job),
             Message::DbCancel { session, query, .. } => {
                 self.inner.runs.cancel(ctx.client, session, query)
@@ -689,6 +718,13 @@ impl Db {
     }
 }
 
+/// Run `work` on a thread of its own, named `name`.
+fn one_off(name: &str, work: impl FnOnce() + Send + 'static) {
+    if let Err(error) = std::thread::Builder::new().name(name.into()).spawn(work) {
+        tracing::warn!("{name} could not start a thread: {error}");
+    }
+}
+
 /// Create an empty SQLite file at a host path, on a thread of its own: it touches disk.
 fn create_file(ctx: Ctx, project_id: ProjectId, path: String) {
     let spawned = std::thread::Builder::new()
@@ -768,7 +804,7 @@ impl Inner {
         session: Option<DbSessionId>,
         mut job: Job,
     ) {
-        let announce = !matches!(key, Key::Admin(..) | Key::Signal(..));
+        let announce = !matches!(key, Key::Admin(..) | Key::Utility(..) | Key::Signal(..));
         let origin = |this: &Self| Origin {
             project,
             conn,

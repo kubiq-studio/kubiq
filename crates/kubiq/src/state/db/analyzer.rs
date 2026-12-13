@@ -14,11 +14,21 @@
 //!
 //! The graph layout, the key walk and the statistics are pure functions here, tested without a
 //! window.
+//!
+//! **A plan is read off the window's thread.** [`DbPlanTab::job`] marks the tab as reading and
+//! gives a [`PlanJob`]. The window runs [`PlanJob::run`] on the background executor and hands the
+//! answer to [`DbPlanTab::apply`], which drops an answer a newer job has replaced. The tab keeps
+//! the last plan on screen while it reads. [`DbPlanTab::set_plan`] does both on the caller's
+//! thread, for a plan the server just sent and for the tests.
 
 use std::collections::HashMap;
 
-use gpui::{App, Global, ScrollHandle};
-use kubiq_db::pg::plan::{Analysis, AnalyzeCheck, Format, PgNode, Severity, doc};
+use gpui::{App, Entity, Global, ScrollHandle, SharedString};
+use gpui_component::input::TextareaState;
+use kubiq_db::pg::plan::capture::ExplainGates;
+use kubiq_db::pg::plan::compare::{Comparison, compare};
+use kubiq_db::pg::plan::{Analysis, AnalyzeCheck, Format, PgNode, Severity, doc, redact};
+use kubiq_db::pg::version::PgVersion;
 use kubiq_proto::ids::{DbConnId, DbQueryId, DbSessionId, ProjectId};
 
 /// What every plan tab key starts with.
@@ -42,14 +52,17 @@ pub enum PlanView {
     Table,
     Stats,
     Raw,
+    /// Two plans side by side: offered only while the tab holds a comparison.
+    Compare,
 }
 
 impl PlanView {
-    pub const ALL: [PlanView; 4] = [
+    pub const ALL: [PlanView; 5] = [
         PlanView::Graph,
         PlanView::Table,
         PlanView::Stats,
         PlanView::Raw,
+        PlanView::Compare,
     ];
 
     pub fn label(self) -> &'static str {
@@ -58,6 +71,125 @@ impl PlanView {
             PlanView::Table => "Table",
             PlanView::Stats => "Stats",
             PlanView::Raw => "Raw",
+            PlanView::Compare => "Compare",
+        }
+    }
+}
+
+/// What the plan a job reads is compared with.
+#[derive(Clone, Debug)]
+pub enum Before {
+    /// Nothing given: a text with two plans or more compares its first two.
+    None,
+    /// Keep the tab's comparison: another plan of the same text is picked.
+    Keep,
+    /// A second text, whose first plan is the "after": a document's second `pgplan` block. The
+    /// labels are the two blocks' headings.
+    Raw(String, [String; 2]),
+    /// The plan the new one replaces: a Re-explain.
+    Plan(Box<Analysis>),
+}
+
+/// One plan read, to run off the window's thread ([`PlanJob::run`]).
+#[derive(Clone, Debug)]
+pub struct PlanJob {
+    pub raw: String,
+    /// The plan of the text to show.
+    pub index: usize,
+    /// The format override, `None` to detect.
+    pub format: Option<Format>,
+    pub before: Before,
+    /// Keep the selected node when it is still in the plan: an edit of a document.
+    pub keep_place: bool,
+}
+
+/// What a [`PlanJob`] gives: the plan and everything the views cache about it.
+#[derive(Clone, Debug)]
+pub struct Loaded {
+    pub count: usize,
+    pub index: usize,
+    pub analysis: Analysis,
+    pub layout: Vec<(f32, f32)>,
+    pub marks: Vec<NodeMarks>,
+    /// The Raw view's text: a JSON plan pretty-printed, any other plan as it came.
+    pub raw_text: String,
+    /// `None` with `keep` set: the tab keeps the comparison it has.
+    pub compare: Option<(Comparison, [String; 2])>,
+    pub keep: bool,
+    pub keep_place: bool,
+}
+
+/// The Raw view's text.
+pub fn raw_text(raw: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(raw)
+        .ok()
+        .and_then(|v| serde_json::to_string_pretty(&v).ok())
+        .unwrap_or_else(|| raw.to_string())
+}
+
+impl PlanJob {
+    /// Read, enrich, check, lay out and compare. Pure: it runs on any thread.
+    pub fn run(self) -> Result<Loaded, String> {
+        let mut all = kubiq_db::pg::plan::analyze_as(&self.raw, self.format)?;
+        let count = all.len();
+        let index = self.index.min(count - 1);
+        let two = |a: &str, b: &str| [a.to_string(), b.to_string()];
+        let (compare, keep) = match self.before {
+            Before::Keep => (None, true),
+            Before::Plan(old) => (Some((compare(&old, &all[index]), two("Before", "After"))), false),
+            Before::Raw(text, labels) => (
+                kubiq_db::pg::plan::analyze(&text)
+                    .ok()
+                    .map(|after| (compare(&all[index], &after), labels)),
+                false,
+            ),
+            Before::None if count >= 2 => {
+                (Some((compare(&all[0], &all[1]), two("Plan 1", "Plan 2"))), false)
+            }
+            Before::None => (None, false),
+        };
+        let analysis = all.swap_remove(index);
+        Ok(Loaded {
+            count,
+            index,
+            layout: layout(&analysis),
+            marks: marks(&analysis),
+            raw_text: raw_text(&self.raw),
+            analysis,
+            compare,
+            keep,
+            keep_place: self.keep_place,
+        })
+    }
+}
+
+/// The "Analyze a plan" dialog (`inbox-postgres-advanced.md` §11.6): the plan, its format, the
+/// statement, and the connection a Re-explain runs on. Only the plan is needed.
+pub struct AnalyzeDialog {
+    pub plan: Entity<TextareaState>,
+    pub query: Entity<TextareaState>,
+    /// The format override, `None` to detect.
+    pub format: Option<Format>,
+    /// The connection for Re-explain. `None`: the tab has no Re-explain.
+    pub conn: Option<DbConnId>,
+}
+
+/// The dialog's line under the plan field: the format detected, or the one forced.
+pub fn detected(plan: &str, forced: Option<Format>) -> String {
+    let t = plan.trim();
+    if t.is_empty() {
+        return "Paste EXPLAIN output: JSON, XML, YAML or text.".into();
+    }
+    match forced {
+        Some(f) => format!("Read as {}.", f.name()),
+        None => {
+            let chunks = kubiq_db::pg::plan::read::chunks(t);
+            let first = chunks.first().map_or(t, String::as_str);
+            let f = kubiq_db::pg::plan::read::detect(first);
+            match chunks.len() {
+                0 | 1 => format!("Detected: {}.", f.name()),
+                n => format!("Detected: {}, {n} plans.", f.name()),
+            }
         }
     }
 }
@@ -102,6 +234,26 @@ pub struct DbPlanTab {
     pub detail: bool,
     pub analyze: bool,
     pub buffers: bool,
+    /// The version-gated toggles ([`ExplainGates`]). `timing` on is the default `TIMING`.
+    pub generic_plan: bool,
+    pub memory: bool,
+    pub serialize: bool,
+    pub timing: bool,
+    /// The connection's server, when it was connected as the tab opened or re-explained. It
+    /// gates the toggles and goes into a saved document's `server_version`.
+    pub version: Option<PgVersion>,
+    /// The format the text is read as, `None` to detect each chunk's ("Analyze a plan").
+    pub forced: Option<Format>,
+    /// The job reading the plan now. The tab draws "Reading…" while it runs.
+    pub reading: Option<u64>,
+    /// The last job's number.
+    pub generation: u64,
+    /// The Raw view's text, made with the plan.
+    pub raw_text: SharedString,
+    /// The plan compared with another, and the two sides' labels.
+    pub compare: Option<(Comparison, [String; 2])>,
+    /// Save plan… replaces the literals with `$n` placeholders (§12.2).
+    pub redact: bool,
     /// The SQL tab this was opened from. Each Re-explain reads its lock again.
     pub source: Option<DbSessionId>,
     /// The read-only lock a Re-explain runs under: the source SQL tab's (or the connection's)
@@ -148,9 +300,17 @@ pub fn marks(a: &Analysis) -> Vec<NodeMarks> {
 }
 
 impl DbPlanTab {
+    /// A tab over `raw`, read on the caller's thread.
     pub fn new(conn: Option<DbConnId>, database: Option<String>, sql: String, raw: String) -> Self {
+        let mut tab = Self::empty(conn, database, sql);
+        tab.set_plan(raw);
+        tab
+    }
+
+    /// A tab with no plan yet: [`Self::job`] reads one.
+    pub fn empty(conn: Option<DbConnId>, database: Option<String>, sql: String) -> Self {
         let session = DbSessionId::generate();
-        let mut tab = Self {
+        Self {
             key: db_plan_key(session),
             session,
             conn,
@@ -169,6 +329,17 @@ impl DbPlanTab {
             detail: true,
             analyze: false,
             buffers: true,
+            generic_plan: false,
+            memory: false,
+            serialize: false,
+            timing: true,
+            version: None,
+            forced: None,
+            reading: None,
+            generation: 0,
+            raw_text: SharedString::default(),
+            compare: None,
+            redact: false,
             source: None,
             read_only: false,
             query: None,
@@ -176,50 +347,62 @@ impl DbPlanTab {
             scroll: ScrollHandle::new(),
             layout: Vec::new(),
             marks: Vec::new(),
-        };
-        tab.set_plan(raw);
-        tab
+        }
     }
 
-    /// A pasted plan, with no connection: `Plan · pasted`.
-    pub fn pasted(raw: String) -> Self {
-        let mut tab = Self::new(None, None, String::new(), raw);
+    /// A pasted plan, with no connection and no plan yet: `Plan · pasted`.
+    pub fn pasted() -> Self {
+        let mut tab = Self::empty(None, None, String::new());
         tab.title = "Plan · pasted".into();
         tab
     }
 
-    /// A plan arrived: read it, select the slowest node (else the costliest), and take the
-    /// Analyze toggle from what the plan holds.
-    pub fn set_plan(&mut self, raw: String) {
-        self.index = 0;
-        self.read(raw);
+    /// The toggles the tab's server takes, with the Analyze toggle as it is.
+    pub fn gates(&self) -> ExplainGates {
+        ExplainGates::of(self.version, self.analyze)
     }
 
-    /// Show another of the plans the text holds.
-    pub fn pick(&mut self, index: usize) {
-        if index < self.count && index != self.index {
-            self.index = index;
-            let raw = std::mem::take(&mut self.raw);
-            self.read(raw);
+    /// Start reading `raw`: the tab is marked as reading, and keeps the text for Save plan….
+    /// Run the job, then hand its answer to [`Self::apply`] with the number this gives.
+    pub fn job(&mut self, raw: String, before: Before) -> (u64, PlanJob) {
+        self.generation += 1;
+        self.reading = Some(self.generation);
+        self.raw = raw.clone();
+        let job = PlanJob {
+            raw,
+            index: self.index,
+            format: self.forced,
+            before,
+            keep_place: false,
+        };
+        (self.generation, job)
+    }
+
+    /// A job's answer. An answer of an older job is dropped. A plan selects its slowest node
+    /// (else the costliest), unless the job keeps the place, and sets the Analyze toggle from
+    /// what the plan holds.
+    pub fn apply(&mut self, generation: u64, read: Result<Loaded, String>) {
+        if self.reading != Some(generation) {
+            return;
         }
-    }
-
-    fn read(&mut self, raw: String) {
-        let read = kubiq_db::pg::plan::analyze_as(&raw, None).map(|mut all| {
-            self.count = all.len();
-            self.index = self.index.min(all.len() - 1);
-            let analysis = all.swap_remove(self.index);
-            self.format = Some(analysis.format);
-            analysis
-        });
+        self.reading = None;
         match read {
-            Ok(analysis) => {
-                let s = &analysis.plan.summary;
-                self.selected = s.slowest.or(s.costliest).unwrap_or(0);
+            Ok(l) => {
+                let s = &l.analysis.plan.summary;
+                if !l.keep_place || self.selected >= s.nodes {
+                    self.selected = s.slowest.or(s.costliest).unwrap_or(0);
+                }
                 self.analyze = s.analyzed;
-                self.layout = layout(&analysis);
-                self.marks = marks(&analysis);
-                self.analysis = Some(analysis);
+                self.count = l.count;
+                self.index = l.index;
+                self.format = Some(l.analysis.format);
+                self.layout = l.layout;
+                self.marks = l.marks;
+                self.raw_text = l.raw_text.into();
+                if !l.keep {
+                    self.compare = l.compare;
+                }
+                self.analysis = Some(l.analysis);
                 self.error = None;
             }
             Err(e) => {
@@ -227,29 +410,87 @@ impl DbPlanTab {
                 self.analysis = None;
                 self.layout.clear();
                 self.marks.clear();
+                self.raw_text = SharedString::default();
+                self.compare = None;
                 self.error = Some(format!("Plan not read: {e}"));
             }
         }
-        self.raw = raw;
+        if self.compare.is_none() && self.view == PlanView::Compare {
+            self.view = PlanView::Graph;
+        }
+    }
+
+    /// A plan arrived: read it on this thread.
+    pub fn set_plan(&mut self, raw: String) {
+        self.index = 0;
+        let (generation, job) = self.job(raw, Before::None);
+        self.apply(generation, job.run());
+    }
+
+    /// Show another of the plans the text holds, on this thread. The window runs the same job
+    /// off its thread (`AppState::db_plan_pick`).
+    pub fn pick(&mut self, index: usize) {
+        if let Some((generation, job)) = self.pick_job(index) {
+            self.apply(generation, job.run());
+        }
+    }
+
+    /// The job that shows another plan of the text, if `index` is another one.
+    pub fn pick_job(&mut self, index: usize) -> Option<(u64, PlanJob)> {
+        if index >= self.count || index == self.index {
+            return None;
+        }
+        self.index = index;
+        let raw = self.raw.clone();
+        Some(self.job(raw, Before::Keep))
+    }
+
+    /// The text of Export: the plan alone, verbatim, and a file name with its format's
+    /// extension (`.json`, `.xml`, `.yaml`, `.txt`).
+    pub fn export(&self) -> (String, String) {
+        let ext = match self.format.unwrap_or_default() {
+            Format::Json => "json",
+            Format::Xml => "xml",
+            Format::Yaml => "yaml",
+            Format::Text => "txt",
+        };
+        let name = doc::file_name(self.short_title());
+        let stem = name.strip_suffix(doc::SUFFIX).unwrap_or(&name);
+        (format!("{stem}.{ext}"), self.raw.clone())
+    }
+
+    /// The title without `Plan · ` and without a trailing `…`.
+    pub fn short_title(&self) -> &str {
+        self.title
+            .strip_prefix("Plan · ")
+            .unwrap_or(&self.title)
+            .trim_end_matches('…')
     }
 
     /// The `*.pgplan.md` text this plan saves as (§11.7): the plan verbatim, the statement, and
-    /// the front matter. `connection` is the connection's name.
+    /// the front matter. `connection` is the connection's name. With [`Self::redact`], the
+    /// literals of the statement and the plan are `$n` placeholders (§12.2).
     pub fn document(&self, connection: Option<String>, now_secs: u64) -> String {
         let mut options = Vec::new();
         if self.conn.is_some() {
-            if self.analyze {
-                options.push("analyze".to_string());
-            }
-            if self.buffers {
-                options.push("buffers".to_string());
+            let gates = self.gates();
+            for (on, name) in [
+                (self.analyze, "analyze"),
+                (self.buffers, "buffers"),
+                (self.generic_plan && gates.generic_plan, "generic_plan"),
+                (self.memory && gates.memory, "memory"),
+                (self.serialize && gates.serialize, "serialize"),
+                (!self.timing && gates.timing, "timing_off"),
+            ] {
+                if on {
+                    options.push(name.to_string());
+                }
             }
         }
-        let title = self
-            .title
-            .strip_prefix("Plan · ")
-            .unwrap_or(&self.title)
-            .trim_end_matches('…');
+        if self.redact {
+            options.push("redacted".to_string());
+        }
+        let title = self.short_title();
         let meta = doc::Meta {
             title: title.to_string(),
             format: self.format,
@@ -262,11 +503,16 @@ impl DbPlanTab {
             .into(),
             connection,
             database: self.database.clone(),
-            server_version: None,
+            server_version: self.version.map(|v| v.0),
             options,
         };
-        let sql = (!self.sql.trim().is_empty()).then_some(self.sql.as_str());
-        doc::write(&meta, sql, &self.raw)
+        let (sql, raw) = if self.redact {
+            redact::redact(&self.sql, &self.raw)
+        } else {
+            (self.sql.clone(), self.raw.clone())
+        };
+        let sql = (!sql.trim().is_empty()).then_some(sql.as_str());
+        doc::write(&meta, sql, &raw)
     }
 
     pub fn is_running(&self) -> bool {
@@ -359,46 +605,51 @@ impl PlanDocs {
     }
 }
 
-/// A plan tab for a `*.pgplan.md` text: its first `pgplan` block and its `sql` block. `previous`
-/// keeps the view, the selection and the picked plan across an edit.
-pub fn doc_tab(file: &str, text: &str, previous: Option<DbPlanTab>) -> DbPlanTab {
+/// A plan tab for a `*.pgplan.md` text, and the job that reads its first `pgplan` block. The
+/// document's second block, if any, is what Compare shows the first one against. `previous`
+/// keeps the view, the selection, the picked plan and the plan on screen across an edit, until
+/// the job answers. No job when the document has no `pgplan` block.
+pub fn doc_tab(
+    file: &str,
+    text: &str,
+    previous: Option<DbPlanTab>,
+) -> (DbPlanTab, Option<(u64, PlanJob)>) {
     let read = doc::read(text);
-    let raw = read
-        .plans
-        .first()
-        .map(|p| p.raw.clone())
-        .unwrap_or_default();
+    let keep_place = previous.is_some();
     let mut tab = match previous {
         Some(mut t) => {
             t.sql = read.sql.clone().unwrap_or_default();
-            let (view, selected, detail, index) = (t.view, t.selected, t.detail, t.index);
-            t.set_plan(raw);
-            t.pick(index);
-            t.view = view;
-            t.detail = detail;
-            if t.analysis
-                .as_ref()
-                .is_some_and(|a| selected < a.plan.summary.nodes)
-            {
-                t.selected = selected;
-            }
             t
         }
-        None => DbPlanTab::new(
+        None => DbPlanTab::empty(
             None,
             read.database.clone(),
             read.sql.clone().unwrap_or_default(),
-            raw,
         ),
     };
-    if read.plans.is_empty() {
-        tab.error = Some("No `pgplan` block in this document.".into());
-    }
     tab.title = read
         .title
         .map_or_else(|| "Plan".into(), |t| format!("Plan · {t}"));
     tab.file = Some(file.to_string());
-    tab
+    let Some(first) = read.plans.first() else {
+        tab.reading = None;
+        tab.analysis = None;
+        tab.compare = None;
+        tab.error = Some("No `pgplan` block in this document.".into());
+        return (tab, None);
+    };
+    let before = match read.plans.get(1) {
+        Some(second) => {
+            let label = |p: &doc::DocPlan, n: usize| {
+                p.heading.clone().unwrap_or_else(|| format!("Plan {n}"))
+            };
+            Before::Raw(second.raw.clone(), [label(first, 1), label(second, 2)])
+        }
+        None => Before::None,
+    };
+    let (generation, mut job) = tab.job(first.raw.clone(), before);
+    job.keep_place = keep_place;
+    (tab, Some((generation, job)))
 }
 
 /// `Plan · <first words of the statement>`, at most about 32 characters.
@@ -634,8 +885,13 @@ mod tests {
     #[test]
     fn a_paste_of_two_plans_picks_and_saves() {
         let text = "Seq Scan on a  (cost=0.00..1.00 rows=1 width=4)\n\nIndex Scan using i on b  (cost=0.00..2.00 rows=1 width=4)\n";
-        let mut t = DbPlanTab::pasted(text.into());
+        let mut t = DbPlanTab::pasted();
+        t.set_plan(text.into());
         assert_eq!((t.count, t.index, t.format), (2, 0, Some(Format::Text)));
+        // two plans: Compare has the first two
+        let (c, labels) = t.compare.clone().unwrap();
+        assert_eq!(labels, ["Plan 1", "Plan 2"]);
+        assert!(!c.nodes[0].same());
         assert!(t.conn.is_none());
         t.pick(1);
         assert_eq!(t.index, 1);
@@ -643,14 +899,111 @@ mod tests {
             t.analysis.as_ref().unwrap().plan.root.label(),
             "Index Scan using i on b"
         );
+        // picking keeps the comparison
+        assert!(t.compare.is_some());
         let saved = t.document(None, 0);
         assert!(saved.starts_with("---\nkind: pgplan\nformat: text\ncaptured: 1970-01-01T00:00:00Z\nsource: paste\ntitle: pasted\n---"));
-        let back = doc_tab("plans/x.pgplan.md", &saved, None);
+        let back = doc_now("plans/x.pgplan.md", &saved, None);
         assert_eq!(back.count, 2);
         assert_eq!(back.title, "Plan · pasted");
         assert_eq!(back.file.as_deref(), Some("plans/x.pgplan.md"));
-        let kept = doc_tab("plans/x.pgplan.md", &saved, Some(t));
+        let kept = doc_now("plans/x.pgplan.md", &saved, Some(t));
         assert_eq!(kept.index, 1);
+        assert_eq!(t_export(&kept), ("pasted.txt".to_string(), kept.raw.clone()));
+    }
+
+    /// A document's tab, its job run on this thread.
+    fn doc_now(file: &str, text: &str, previous: Option<DbPlanTab>) -> DbPlanTab {
+        let (mut tab, job) = doc_tab(file, text, previous);
+        if let Some((generation, job)) = job {
+            assert_eq!(tab.reading, Some(generation));
+            tab.apply(generation, job.run());
+        }
+        tab
+    }
+
+    fn t_export(t: &DbPlanTab) -> (String, String) {
+        t.export()
+    }
+
+    #[test]
+    fn a_document_compares_its_first_two_blocks() {
+        let text = "# t\n\n### before\n```pgplan\nSeq Scan on a  (cost=0.00..9.00 rows=1 width=4)\n```\n\n### after\n```pgplan\nIndex Scan using i on a  (cost=0.00..1.00 rows=1 width=4)\n```\n";
+        let t = doc_now("plans/t.pgplan.md", text, None);
+        let (c, labels) = t.compare.as_ref().unwrap();
+        assert_eq!(labels, &["before".to_string(), "after".to_string()]);
+        assert_eq!(c.totals[2].before, Some(9.0));
+        assert_eq!(c.totals[2].after, Some(1.0));
+        let none = doc_now("plans/t.pgplan.md", "# t\n", None);
+        assert!(none.analysis.is_none() && none.reading.is_none());
+        assert_eq!(
+            none.error.as_deref(),
+            Some("No `pgplan` block in this document.")
+        );
+    }
+
+    #[test]
+    fn an_older_job_is_dropped_and_reading_shows() {
+        let mut t = DbPlanTab::pasted();
+        let (old, old_job) = t.job(PLAN.into(), Before::None);
+        let (new, new_job) = t.job("Seq Scan on a  (cost=0.00..1.00 rows=1 width=4)".into(), Before::None);
+        assert_eq!(t.reading, Some(new));
+        t.apply(old, old_job.run());
+        assert!(t.analysis.is_none() && t.reading == Some(new));
+        t.apply(new, new_job.run());
+        assert_eq!(t.reading, None);
+        assert_eq!(t.analysis.as_ref().unwrap().plan.summary.nodes, 1);
+        assert!(t.raw_text.starts_with("Seq Scan"));
+    }
+
+    #[test]
+    fn a_reexplain_compares_with_the_plan_it_replaces() {
+        let mut t = tab();
+        let old = Box::new(t.analysis.clone().unwrap());
+        let (g, job) = t.job(PLAN.into(), Before::Plan(old));
+        t.apply(g, job.run());
+        let (c, labels) = t.compare.as_ref().unwrap();
+        assert_eq!(labels[0], "Before");
+        assert!(c.nodes.iter().all(|n| n.same()));
+        // a plan that does not read takes the comparison away, and the Compare view with it
+        t.view = PlanView::Compare;
+        t.set_plan("oops".into());
+        assert!(t.compare.is_none());
+        assert_eq!(t.view, PlanView::Graph);
+        // pretty JSON in the Raw view
+        t.set_plan(PLAN.into());
+        assert!(t.raw_text.contains("\n  {\n    \"Plan\""));
+    }
+
+    #[test]
+    fn the_toggles_follow_the_server_version() {
+        let mut t = tab();
+        assert!(!t.gates().memory);
+        t.version = PgVersion::from_server_version("17.2");
+        t.analyze = false;
+        let g = t.gates();
+        assert!(g.generic_plan && g.memory && !g.serialize && !g.timing);
+        t.analyze = true;
+        let g = t.gates();
+        assert!(!g.generic_plan && g.serialize && g.timing);
+        t.memory = true;
+        t.timing = false;
+        t.redact = true;
+        t.sql = "SELECT * FROM orders WHERE id = 42".into();
+        let saved = t.document(Some("prod".into()), 0);
+        assert!(saved.contains("server_version: 170002\n"), "{saved}");
+        assert!(saved.contains("options: [analyze, buffers, memory, timing_off, redacted]\n"));
+        assert!(saved.contains("WHERE id = $1"), "{saved}");
+        assert!(!saved.contains("42"));
+    }
+
+    #[test]
+    fn the_dialog_says_what_it_detected() {
+        assert!(detected("", None).starts_with("Paste"));
+        assert_eq!(detected("[{\"Plan\": {}}]", None), "Detected: json.");
+        assert_eq!(detected("x", Some(Format::Yaml)), "Read as yaml.");
+        let two = "Seq Scan on a  (cost=0.00..1.00 rows=1 width=4)\n(1 row)\nSeq Scan on b  (cost=0.00..1.00 rows=1 width=4)\n(1 row)\n";
+        assert_eq!(detected(two, None), "Detected: text, 2 plans.");
     }
 
     #[test]

@@ -37,11 +37,21 @@ impl CopyDirection {
 ///
 /// There is no query source. `copy_in_raw` and `copy_out_raw` send the statement over the simple
 /// protocol, so a query pasted into `COPY (…)` could carry more statements, also on a read-only
-/// connection.
+/// connection. A [`CopySource::View`] is safe: the builder writes its whole `SELECT` from quoted
+/// names.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CopySource {
     /// A table. An empty `columns` is every column, in table order.
     Table {
+        schema: String,
+        name: String,
+        #[serde(default)]
+        columns: Vec<String>,
+    },
+    /// A relation that `COPY … TO` cannot read by name: a view, a materialized view or a foreign
+    /// table. Export only, as `COPY (SELECT columns FROM schema.name) TO STDOUT`. An empty
+    /// `columns` is `*`.
+    View {
         schema: String,
         name: String,
         #[serde(default)]
@@ -53,7 +63,38 @@ impl CopySource {
     /// The source as a dialog and a job name it, quoted as SQL: `public.orders`.
     pub fn label(&self) -> String {
         match self {
-            CopySource::Table { schema, name, .. } => qualified(schema, name),
+            CopySource::Table { schema, name, .. } | CopySource::View { schema, name, .. } => {
+                qualified(schema, name)
+            }
+        }
+    }
+}
+
+/// `LOG_VERBOSITY`: what an import with `ON_ERROR ignore` says about the rows it skips.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CopyLogVerbosity {
+    /// One notice with the count of skipped rows.
+    #[default]
+    Default,
+    /// One notice for each skipped row too.
+    Verbose,
+    /// No notice (PostgreSQL 18).
+    Silent,
+}
+
+impl CopyLogVerbosity {
+    pub const ALL: [CopyLogVerbosity; 3] = [
+        CopyLogVerbosity::Default,
+        CopyLogVerbosity::Verbose,
+        CopyLogVerbosity::Silent,
+    ];
+
+    pub fn sql(self) -> &'static str {
+        match self {
+            CopyLogVerbosity::Default => "default",
+            CopyLogVerbosity::Verbose => "verbose",
+            CopyLogVerbosity::Silent => "silent",
         }
     }
 }
@@ -127,6 +168,8 @@ pub struct CopyOptions {
     pub on_error_ignore: bool,
     /// `REJECT_LIMIT n`: fail when more than `n` rows were skipped. Needs `on_error_ignore`.
     pub reject_limit: Option<u64>,
+    /// `LOG_VERBOSITY` (PostgreSQL 17). Import only. `None` is the server's default.
+    pub log_verbosity: Option<CopyLogVerbosity>,
 }
 
 /// One import or export, as the host runs it.
@@ -205,7 +248,8 @@ fn force(
     }
 }
 
-/// `COPY table [(columns)] FROM STDIN …` or `COPY table [(columns)] TO STDOUT …`.
+/// `COPY table [(columns)] FROM STDIN …`, `COPY table [(columns)] TO STDOUT …`, or for a view
+/// `COPY (SELECT columns FROM view) TO STDOUT …`.
 pub fn render_copy(spec: &CopySpec, v: PgVersion) -> Result<String, String> {
     if !v.has(PgVersion::MIN) {
         return Err(version::too_old("COPY options", PgVersion::MIN, v));
@@ -229,6 +273,25 @@ pub fn render_copy(spec: &CopySpec, v: PgVersion) -> Result<String, String> {
                 head.push_str(&column_list("The column list", columns)?);
             }
             head
+        }
+        CopySource::View {
+            schema,
+            name,
+            columns,
+        } => {
+            if import {
+                return Err("A view takes no import: COPY writes only into a table".into());
+            }
+            if name.trim().is_empty() {
+                return Err("COPY needs a view name".into());
+            }
+            let select = if columns.is_empty() {
+                "*".to_string()
+            } else {
+                let list = column_list("The column list", columns)?;
+                list[1..list.len() - 1].to_string()
+            };
+            format!("COPY (SELECT {select} FROM {})", qualified(schema, name))
         }
     };
 
@@ -271,6 +334,15 @@ pub fn render_copy(spec: &CopySpec, v: PgVersion) -> Result<String, String> {
     if o.reject_limit == Some(0) {
         return Err("REJECT_LIMIT takes a number of rows above 0".into());
     }
+    let verbosity = o.log_verbosity;
+    only(verbosity.is_some(), "LOG_VERBOSITY", import, "is available only on import")?;
+    gate(verbosity.is_some(), "LOG_VERBOSITY", version::COPY_LOG_VERBOSITY, v)?;
+    gate(
+        verbosity == Some(CopyLogVerbosity::Silent),
+        "LOG_VERBOSITY silent",
+        version::COPY_LOG_SILENT,
+        v,
+    )?;
 
     let mut opts = vec![format!("FORMAT {}", o.format.sql())];
     if o.header {
@@ -315,6 +387,9 @@ pub fn render_copy(spec: &CopySpec, v: PgVersion) -> Result<String, String> {
     }
     if let Some(n) = o.reject_limit {
         opts.push(format!("REJECT_LIMIT {n}"));
+    }
+    if let Some(level) = verbosity {
+        opts.push(format!("LOG_VERBOSITY {}", level.sql()));
     }
     let end = if import { "FROM STDIN" } else { "TO STDOUT" };
     Ok(format!("{head} {end} ({})", opts.join(", ")))
@@ -451,5 +526,55 @@ mod tests {
             ..Default::default()
         };
         assert!(at(fnull, 90300).unwrap_err().contains("9.4"));
+    }
+
+    #[test]
+    fn a_view_exports_through_a_generated_select() {
+        let view = |direction, columns: Vec<String>| CopySpec {
+            direction,
+            source: CopySource::View {
+                schema: "Sales".into(),
+                name: "by month".into(),
+                columns,
+            },
+            options: CopyOptions::default(),
+        };
+        assert_eq!(
+            view(CopyDirection::Export, Vec::new()).render(V16).unwrap(),
+            "COPY (SELECT * FROM \"Sales\".\"by month\") TO STDOUT (FORMAT csv)"
+        );
+        assert_eq!(
+            view(CopyDirection::Export, vec!["id".into(), "Total".into()])
+                .render(V16)
+                .unwrap(),
+            "COPY (SELECT id, \"Total\" FROM \"Sales\".\"by month\") TO STDOUT (FORMAT csv)"
+        );
+        assert!(view(CopyDirection::Import, Vec::new()).render(V16).unwrap_err().contains("no import"));
+        assert_eq!(view(CopyDirection::Export, Vec::new()).label(), "Export \"Sales\".\"by month\"");
+    }
+
+    #[test]
+    fn log_verbosity_follows_the_server_and_the_direction() {
+        let o = |level| CopyOptions {
+            on_error_ignore: true,
+            log_verbosity: Some(level),
+            ..Default::default()
+        };
+        let at = |o: CopyOptions, v: u32| table(CopyDirection::Import, o).render(PgVersion(v));
+        assert!(at(o(CopyLogVerbosity::Verbose), 170000)
+            .unwrap()
+            .ends_with("ON_ERROR ignore, LOG_VERBOSITY verbose)"));
+        let alone = CopyOptions {
+            log_verbosity: Some(CopyLogVerbosity::Verbose),
+            ..Default::default()
+        };
+        assert!(at(alone, 160000).unwrap_err().contains("LOG_VERBOSITY needs PostgreSQL 17"));
+        assert!(at(o(CopyLogVerbosity::Silent), 170000).unwrap_err().contains("silent needs PostgreSQL 18"));
+        assert!(at(o(CopyLogVerbosity::Silent), 180000).is_ok());
+        let export = table(CopyDirection::Export, CopyOptions {
+            log_verbosity: Some(CopyLogVerbosity::Default),
+            ..Default::default()
+        });
+        assert!(export.render(PgVersion(180000)).unwrap_err().contains("only on import"));
     }
 }

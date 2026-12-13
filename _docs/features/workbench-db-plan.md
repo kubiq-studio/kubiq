@@ -24,8 +24,13 @@ it, and so do a pasted plan and a `*.pgplan.md` file. The SQL tab and its **Expl
 ## Behaviour
 
 **Open in analyzer** on a PostgreSQL plan opens a centre tab, `Plan · <first words>`, on its own
-session (`D263`). Its toolbar has the views **Graph**, **Table**, **Stats** and **Raw**,
-**Re-explain**, the **Analyze** and **Buffers** toggles and **Ask agent**. The graph draws one card
+session (`D263`). Its toolbar has the views **Graph**, **Table**, **Stats** and **Raw** (and
+**Compare** when the tab holds two plans), **Re-explain**, the **Analyze** and **Buffers** toggles,
+the toggles the server version allows (**Generic plan** from 16 without Analyze, **Memory** from 17,
+**Serialize** from 17 with Analyze, **Timing** with Analyze), **Save plan…** with **Redact
+literals**, **Export…**, **Analyze a plan…** and **Ask agent**. The Raw view is selectable text. A
+re-explain keeps the plan it replaces, and **Compare** shows the totals and each node's figures
+side by side, before and after. The graph draws one card
 for each node, with its exclusive time, a meter and its findings. The left edge of a card has the
 colour of its worst finding (`danger`, `warning`, `info`). The detail pane shows the selected
 node's figures, its findings and every field, grouped. The findings list at the bottom selects a
@@ -39,7 +44,9 @@ The capture is `EXPLAIN (FORMAT JSON, …)` with the options the server version 
 (`pg::plan::capture::explain_options`: `SETTINGS` from 12, `WAL` and `BUFFERS` without `ANALYZE`
 from 13). The PostgreSQL driver's `explain_with` runs it. A statement that `capture::classify` finds
 read-only runs in `BEGIN READ ONLY`, and so does a plain plan under the read-only guard
-(`ExplainOptions::read_only`). Every analyze is rolled back. Re-explain reads the SQL tab's lock
+(`ExplainOptions::read_only`). `capture::ExplainGates` decides which of `GENERIC_PLAN`, `MEMORY`,
+`SERIALIZE` and `TIMING OFF` a server and the Analyze toggle allow, and the tab shows only those
+toggles. Every analyze is rolled back. Re-explain reads the SQL tab's lock
 again each time. The model, the enrichment and the rules are `kubiq-db`'s `pg/plan/` (`model.rs`,
 `enrich.rs`, `findings.rs`). The enrichment follows pev2: time × loops ÷ processes (the Gather's
 launched workers plus one), exclusive time and cost without InitPlan subtrees, and the estimate
@@ -60,22 +67,35 @@ The analyzer reads every `EXPLAIN` format (`pg/plan/read.rs`): JSON, XML (`quick
 (`serde-saphyr`, under depth and alias limits) and text (`pg/plan/text.rs`, a port of pev2's
 `fromText`). The format is detected for each chunk, and each plan keeps the format of its chunk. A
 paste is cleaned first: the psql `QUERY PLAN` header, the row count, `+` marks, table borders, a
-CSV-quoted cell or quoted lines, force-wrapped lines and an `auto_explain` log head. The text
+CSV-quoted cell or quoted lines, force-wrapped lines and an `auto_explain` log head. An
+`auto_explain` plan in a CSV log (`csvlog`) is read from the message field of each `duration:`
+record. The text reader gives each child the `Parent Relationship` JSON gives it (`Outer`, `Inner`,
+`Member`, `Subquery`), and reads an Aggregate's `Group Key`, `Hash Key` and `Sort Key` lines as
+`Grouping Sets`. The text
 reader mends a wrapped line by its parentheses, and a parenthesis inside a `'…'` literal does not
 count. A line that starts a node, an `InitPlan`, a `SubPlan`, a `CTE` or a `Worker` continues the
 line before only when it first closes a parenthesis that line left open. An Incremental Sort's
 `Full-sort Groups` and `Pre-sorted Groups` nest as in JSON. The text reader runs in linear time
-and takes at most 4 MiB (`text::MAX_TEXT`). The analysis runs on the UI thread. A paste with
-several plans gives one **Plan n** pill for each. **Analyze a pasted plan** (the DB explorer's
-header) and **Paste plan** (the analyzer's toolbar) open a tab over the clipboard's text, with no
-connection, so it has no Re-explain and no toggles. The
+and takes at most 4 MiB (`text::MAX_TEXT`). The analysis of a paste, a dropped file, a re-explain
+and a `*.pgplan.md` edit runs on a background executor (`PlanJob`). The tab shows **Reading the
+plan…** until it is done, and an answer older than the tab's last job is dropped. A paste with
+several plans gives one **Plan n** pill for each. **Analyze a plan…** (the DB explorer's header,
+the analyzer's toolbar, and the `⌘K` navigator's command) opens a dialog: a plan field filled from
+the clipboard, the detected format and a format override, a query field, and an optional
+connection that gives the tab Re-explain and the toggles. A file dropped on the analyzer's body
+replaces its plan, and a `*.pgplan.md` file gives its first `pgplan` block. The
 `analyze_plan` tool takes every format too. **Save plan…** writes the tab as a `*.pgplan.md`
-document (`pg/plan/doc.rs`): front matter, the `sql` block and the plan verbatim in a `pgplan`
-block. It opens an untitled tab and the Save as question, seeded with `plans/<title>.pgplan.md`.
+document (`pg/plan/doc.rs`): front matter with the connection's `server_version`, the `sql` block
+and the plan verbatim in a `pgplan` block. With **Redact literals** on, `pg/plan/redact.rs` replaces
+each literal in the statement and the plan's expressions with a `$n` parameter, and the front matter's
+`options` list says `redacted`. **Export…** writes the plan alone, in its own format. Save plan… opens an
+untitled tab and the Save as question, seeded with `plans/<title>.pgplan.md`.
 A second untitled tab of the same name is numbered before the compound suffix
 (`<title>-2.pgplan.md`), so the viewer still claims it. The front matter is read to the end of each
 line: a `#` in a title is text. A `*.pgplan.md` file opens in the **Plan analyzer** viewer
-(`ui/db/plan_doc.rs`, `D266`), which draws its first `pgplan` block. Its layouts are Preview, Split
+(`ui/db/plan_doc.rs`, `D266`), which draws its first `pgplan` block. A document with two or more
+`pgplan` blocks compares the first two (`pg/plan/compare.rs`, nodes paired in pre-order), with the
+headings above the blocks as labels. Its layouts are Preview, Split
 and Source, and an edit re-runs the analysis. The viewer keeps its plan tab in the `PlanDocs`
 global, keyed by the project and the file tab. The editor drops the entry when the file tab closes
 or Save as moves it to another path.

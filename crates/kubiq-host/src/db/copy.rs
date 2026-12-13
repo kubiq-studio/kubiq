@@ -11,7 +11,13 @@
 //! written to a new file beside the target, `.<file>.<job>.part`, made with `create_new` so it
 //! follows no link and meets no other export. It is renamed over the file only when the server has
 //! sent every row, so a failed or stopped export leaves the old file as it was. An agent's export
-//! (a job with a `reply`) never replaces a file: a target that is there is refused.
+//! (a job with a `reply`) never replaces a file: a target that is there is refused. An export of
+//! a view, a materialized view or a foreign table runs `COPY (SELECT …) TO STDOUT`: the host
+//! asks the catalog for the relation's kind.
+//!
+//! The server's notices during an import (the skipped-row lines of `ON_ERROR ignore`) are
+//! captured as a maintenance job captures them: the window gets them as job output, and an
+//! agent's report holds the first and the last of them.
 //!
 //! Progress goes to the window as [`Message::DbJobProgress`], at most every [`BATCH`]: the bytes
 //! sent of the file's size on import, the bytes written on export. A Stop is seen between two
@@ -24,14 +30,15 @@ use std::time::{Duration, Instant};
 
 use kubiq_db::DbError;
 use kubiq_db::driver::Connection;
-use kubiq_db::pg::copy::{CopyDirection, CopyOutcome, CopySpec};
+use kubiq_db::pg::copy::{CopyDirection, CopyOutcome, CopySource, CopySpec};
 use kubiq_db::pg::maintenance::PgNotice;
+use kubiq_db::pg::{qualified, quote_literal};
 use kubiq_proto::db::{DbFailure, DbFailureKind};
 use kubiq_proto::ids::{DbJobId, DbQueryId};
 use kubiq_proto::messages::Message;
 
 use super::jobs;
-use super::maintenance::server_version;
+use super::maintenance::{Lines, server_version};
 use super::session::Origin;
 
 /// How often a running copy says how far it is, and looks for a Stop.
@@ -60,6 +67,10 @@ pub struct CopyReport {
     pub statement: Option<String>,
     pub result: Result<CopyOutcome, DbFailure>,
     pub elapsed_ms: u64,
+    /// The server's notices, as [`super::maintenance::MaintenanceReport::lines`] keeps them.
+    pub lines: Vec<PgNotice>,
+    /// How many notices were dropped between the first and the last ones.
+    pub omitted: usize,
 }
 
 impl CopyReport {
@@ -68,6 +79,8 @@ impl CopyReport {
             statement: None,
             result: Err(failure),
             elapsed_ms: 0,
+            lines: Vec::new(),
+            omitted: 0,
         }
     }
 }
@@ -112,18 +125,23 @@ impl Copy {
 pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, c: Copy) -> bool {
     let started = Instant::now();
     let mut statement = None;
-    let result = execute(o, conn, &c, &mut statement);
+    let lines = Lines::new(o.project, c.job, o.reply.clone(), c.reply.is_some());
+    let result = execute(o, conn, &c, &lines, &mut statement);
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     o.runs.end_job(c.job);
     let keep = result
         .as_ref()
         .map_or_else(|e| e.kind != DbFailureKind::Disconnected, |_| true);
+    // A window's notices go out here, before the summary line.
+    let (kept, omitted) = lines.finish();
     match c.reply {
         Some(reply) => {
             let _ = reply.send(CopyReport {
                 statement,
                 result,
                 elapsed_ms,
+                lines: kept,
+                omitted,
             });
         }
         None => {
@@ -194,10 +212,51 @@ fn refuse_existing(path: &Path) -> Result<(), DbFailure> {
     Ok(())
 }
 
+/// An export of a relation that `COPY … TO` cannot read by name (a view, a materialized view, a
+/// foreign table) becomes a [`CopySource::View`]: the builder writes its `SELECT`. An agent names
+/// a view as a table, so the host asks the catalog. Any other spec is as it was.
+fn readable_source(conn: &mut Box<dyn Connection>, spec: &CopySpec) -> Result<CopySpec, DbFailure> {
+    let CopySource::Table {
+        schema,
+        name,
+        columns,
+    } = &spec.source
+    else {
+        return Ok(spec.clone());
+    };
+    if spec.direction != CopyDirection::Export {
+        return Ok(spec.clone());
+    }
+    let rows = conn
+        .query(
+            &format!(
+                "SELECT c.relkind::text FROM pg_catalog.pg_class c WHERE c.oid = to_regclass({})",
+                quote_literal(&qualified(schema, name))
+            ),
+            Some(1),
+        )
+        .map_err(|e| jobs::failure(&e))?;
+    let kind = rows
+        .rows
+        .first()
+        .and_then(|row| row.first())
+        .map(|cell| cell.to_string());
+    let mut out = spec.clone();
+    if matches!(kind.as_deref(), Some("v" | "m" | "f")) {
+        out.source = CopySource::View {
+            schema: schema.clone(),
+            name: name.clone(),
+            columns: columns.clone(),
+        };
+    }
+    Ok(out)
+}
+
 fn execute(
     o: &Origin,
     conn: &mut Box<dyn Connection>,
     c: &Copy,
+    lines: &Lines,
     statement: &mut Option<String>,
 ) -> Result<CopyOutcome, DbFailure> {
     jobs::require_advanced(o, &**conn)?;
@@ -220,8 +279,8 @@ fn execute(
     conn.execute(&format!("SET statement_timeout = {ms}"))
         .map_err(|e| jobs::failure(&e))?;
     let version = server_version(conn)?;
-    let sql = c
-        .spec
+    let spec = readable_source(conn, &c.spec)?;
+    let sql = spec
         .render(version)
         .map_err(|e| DbFailure::new(DbFailureKind::Query, e))?;
     *statement = Some(sql.clone());
@@ -279,6 +338,7 @@ fn execute(
         }
         last = Instant::now();
         if window {
+            lines.flush();
             o.say(Message::DbJobProgress {
                 project_id: o.project,
                 job: c.job,
@@ -293,7 +353,7 @@ fn execute(
         !o.runs.stopped(c.query)
     };
     let outcome = match (&mut source, &mut sink) {
-        (Some(file), _) => conn.copy_in(&sql, file, &mut progress),
+        (Some(file), _) => conn.copy_in(&sql, file, &mut progress, lines.handle()),
         (_, Some(file)) => conn.copy_out(&sql, file, &mut progress),
         _ => unreachable!("an import has a source, an export a sink"),
     };

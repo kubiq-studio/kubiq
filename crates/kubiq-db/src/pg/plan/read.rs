@@ -176,10 +176,63 @@ fn clean_line(line: &str, marks: bool) -> String {
     l.replace('↵', "\n")
 }
 
+/// The fields of each record of a CSV text: `,` between fields, a field in `"…"` with each inner
+/// quote doubled, and a line break outside quotes between records.
+fn csv_records(raw: &str) -> Vec<Vec<String>> {
+    let mut records = Vec::new();
+    let mut record = Vec::new();
+    let mut field = String::new();
+    let mut quoted = false;
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (quoted, c) {
+            (true, '"') if chars.peek() == Some(&'"') => {
+                chars.next();
+                field.push('"');
+            }
+            (true, '"') => quoted = false,
+            (true, _) => field.push(c),
+            (false, '"') => quoted = true,
+            (false, ',') => record.push(std::mem::take(&mut field)),
+            (false, '\n') => {
+                record.push(std::mem::take(&mut field));
+                records.push(std::mem::take(&mut record));
+            }
+            (false, '\r') => {}
+            (false, _) => field.push(c),
+        }
+    }
+    if !field.is_empty() || !record.is_empty() {
+        record.push(field);
+        records.push(record);
+    }
+    records
+}
+
+/// The plans of a PostgreSQL `csvlog` (`log_destination = csvlog`): the message field of each
+/// record that is an `auto_explain` entry, after its `duration: … plan:` head. `None` when the
+/// text holds no such field.
+fn csv_log(raw: &str) -> Option<Vec<String>> {
+    if !raw.contains(",\"duration: ") {
+        return None;
+    }
+    let plans: Vec<String> = csv_records(raw)
+        .into_iter()
+        .flatten()
+        .filter(|f| f.starts_with("duration: "))
+        .filter_map(|f| log_head(&f).map(str::to_string))
+        .filter(|plan| !plan.is_empty())
+        .collect();
+    (!plans.is_empty()).then_some(plans)
+}
+
 /// Cut a paste into chunks, one per plan the cleaning can see: a psql header or footer ends one,
 /// an `auto_explain` head starts one. The lines between two log entries that are not a plan are
-/// left out.
+/// left out. A `csvlog` gives one chunk for each `auto_explain` record.
 pub fn chunks(raw: &str) -> Vec<String> {
+    if let Some(plans) = csv_log(raw) {
+        return plans;
+    }
     let owned;
     let raw = match unquote_cell(raw) {
         Some(inner) => {

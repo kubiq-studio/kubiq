@@ -337,6 +337,15 @@ pub enum PgChange {
         concurrently: bool,
         with_data: bool,
     },
+    /// A materialized view's new query. PostgreSQL has no `CREATE OR REPLACE MATERIALIZED VIEW`:
+    /// this is a `DROP` (refused while another object depends on the view), a `CREATE … AS
+    /// definition`, then what the drop took, as `keep` holds it ([`MatviewKeep`]). It runs in
+    /// one transaction.
+    ReplaceMaterializedView {
+        view: TableTarget,
+        definition: String,
+        keep: MatviewKeep,
+    },
     AlterSequence {
         sequence: TableTarget,
         options: SequenceOptions,
@@ -393,7 +402,8 @@ pub enum PgChange {
 }
 
 pub use super::objects::{
-    CreateDatabaseOptions, DatabaseOptions, FunctionTarget, GrantTarget, SequenceOptions,
+    CreateDatabaseOptions, DatabaseOptions, FunctionTarget, GrantTarget, MatviewKeep,
+    SequenceOptions,
 };
 
 /// The parameters whose value is a list of names (`GUC_LIST_QUOTE`). `SET` takes each item as its

@@ -6,7 +6,8 @@
 //! length of one call. The statement runs on this thread (the runtime is current-thread), so
 //! every notice it causes reaches that subscriber. The subscriber hands each one to the sink, and
 //! forwards every other event and span to the subscriber that was the default before, so the
-//! host's own log loses nothing. A `WARNING` or an `ERROR` notice goes to both.
+//! host's own log loses nothing. It answers `current_span` from that subscriber too. A `WARNING`
+//! or an `ERROR` notice goes to both.
 //!
 //! A server `INFO` arrives at `TRACE`, so the capture must enable `TRACE` while it lives: its
 //! level hint is `TRACE`. That hint raises the process's global level filter. When the call ends,
@@ -136,6 +137,10 @@ impl Subscriber for Capture {
 
     fn try_close(&self, id: Id) -> bool {
         self.inner.try_close(id)
+    }
+
+    fn current_span(&self) -> tracing_core::span::Current {
+        self.inner.current_span()
     }
 }
 

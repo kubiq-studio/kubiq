@@ -11,8 +11,8 @@ use crate::pg::acl::{
     DATABASE_PRIVILEGES, FUNCTION_PRIVILEGES, SCHEMA_PRIVILEGES, SEQUENCE_PRIVILEGES,
 };
 use crate::pg::objects::{
-    self, OwnedBy, PROCEDURES, PgDatabase, PgFunction, PgObject, PgObjectProps, PgObjectRef,
-    PgSchema, PgSequence, SEQUENCE_AS,
+    self, OwnedBy, PROCEDURES, PgAggregate, PgDatabase, PgFunction, PgObject, PgObjectProps,
+    PgObjectRef, PgSchema, PgSequence, SEQUENCE_AS,
 };
 use crate::pg::version::{self, PgVersion};
 use crate::pg::{PgPrivilege, PgStat};
@@ -198,15 +198,24 @@ fn schema(name: &str, rows: &mut impl FnMut(&str) -> Result<Vec<Row>>) -> Result
            (SELECT count(*) FROM pg_class WHERE relnamespace = {oid} AND relkind = 'm')::text, \
            (SELECT count(*) FROM pg_class WHERE relnamespace = {oid} AND relkind = 'S')::text, \
            (SELECT count(*) FROM pg_class WHERE relnamespace = {oid} AND relkind = 'f')::text, \
-           (SELECT count(*) FROM pg_proc WHERE pronamespace = {oid})::text"
+           (SELECT count(*) FROM pg_proc WHERE pronamespace = {oid})::text, \
+           (SELECT count(*) FROM pg_type t WHERE t.typnamespace = {oid} \
+              AND t.typtype NOT IN ('d', 'p') \
+              AND (t.typrelid = 0 OR (SELECT c.relkind FROM pg_class c WHERE c.oid = t.typrelid) = 'c') \
+              AND NOT EXISTS (SELECT 1 FROM pg_type e WHERE e.oid = t.typelem AND e.typarray = t.oid))::text, \
+           (SELECT count(*) FROM pg_type WHERE typnamespace = {oid} AND typtype = 'd')::text"
     ))?;
-    const LABELS: [&str; 6] = [
+    // A type counts the composite, enum, range and base types made with CREATE TYPE: not a
+    // table's row type, not an array type.
+    const LABELS: [&str; 8] = [
         "Tables",
         "Views",
         "Materialized views",
         "Sequences",
         "Foreign tables",
         "Functions",
+        "Types",
+        "Domains",
     ];
     let counts = counts
         .first()
@@ -351,7 +360,14 @@ fn function(
         }
     };
     let oid = oid_of(r, 18, "function")?;
+    let kind = ch(r, 2).unwrap_or('f');
+    let aggregate = if kind == 'a' && v.has(AGGREGATE_DDL) {
+        aggregate(&oid, v, rows)?
+    } else {
+        None
+    };
     Ok(PgFunction {
+        aggregate,
         schema: st(r, 0),
         name: st(r, 1),
         kind: ch(r, 2).unwrap_or('f'),
@@ -380,6 +396,64 @@ fn function(
             &FUNCTION_PRIVILEGES,
         )?,
     })
+}
+
+/// `aggcombinefn` and the other columns [`aggregate`] reads.
+const AGGREGATE_DDL: PgVersion = PgVersion(90600);
+
+/// The `pg_aggregate` row of the aggregate `oid`. `None` when the catalog has none.
+fn aggregate(
+    oid: &str,
+    v: PgVersion,
+    rows: &mut impl FnMut(&str) -> Result<Vec<Row>>,
+) -> Result<Option<PgAggregate>> {
+    let modify = if v.has(PgVersion::major(11)) {
+        "a.aggfinalmodify::text, a.aggmfinalmodify::text"
+    } else {
+        "NULL::text, NULL::text"
+    };
+    let func = |col: &str| format!("NULLIF({col}::oid, 0)::regproc::text");
+    let found = rows(&format!(
+        "SELECT a.aggkind::text, a.aggtransfn::regproc::text, format_type(a.aggtranstype, NULL), \
+           a.aggtransspace::text, {}, a.aggfinalextra, {modify}, {}, {}, {}, a.agginitval, \
+           {}, {}, CASE WHEN a.aggmtranstype <> 0 THEN format_type(a.aggmtranstype, NULL) END, \
+           a.aggmtransspace::text, {}, a.aggmfinalextra, a.aggminitval, \
+           NULLIF(a.aggsortop, 0)::regoper::text \
+         FROM pg_aggregate a WHERE a.aggfnoid = {oid}",
+        func("a.aggfinalfn"),
+        func("a.aggcombinefn"),
+        func("a.aggserialfn"),
+        func("a.aggdeserialfn"),
+        func("a.aggmtransfn"),
+        func("a.aggminvtransfn"),
+        func("a.aggmfinalfn"),
+    ))?;
+    let Some(r) = found.first() else {
+        return Ok(None);
+    };
+    let num = |i: usize| s(r, i).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
+    Ok(Some(PgAggregate {
+        kind: ch(r, 0).unwrap_or('n'),
+        sfunc: st(r, 1),
+        stype: st(r, 2),
+        sspace: num(3),
+        finalfunc: s(r, 4),
+        finalfunc_extra: flag(r, 5),
+        finalfunc_modify: ch(r, 6),
+        mfinalfunc_modify: ch(r, 7),
+        combinefunc: s(r, 8),
+        serialfunc: s(r, 9),
+        deserialfunc: s(r, 10),
+        initcond: s(r, 11),
+        msfunc: s(r, 12),
+        minvfunc: s(r, 13),
+        mstype: s(r, 14),
+        msspace: num(15),
+        mfinalfunc: s(r, 16),
+        mfinalfunc_extra: flag(r, 17),
+        minitcond: s(r, 18),
+        sortop: s(r, 19),
+    }))
 }
 
 #[cfg(test)]

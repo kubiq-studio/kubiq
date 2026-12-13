@@ -2,17 +2,32 @@
 //! Re-explain and its confirm, the reply, the toolbar toggles, the selection and the key walk, and
 //! Ask agent.
 //!
-//! Paste to analyze opens a plan tab from the clipboard's text, with no connection, and "Save
-//! plan…" writes a tab's plan as a `*.pgplan.md` document through the editor's Save as.
+//! Paste plan, the "Analyze a plan" dialog and a dropped file open a plan tab over a text, read
+//! off the window's thread (`db_plan_spawn`). The dialog's tab has a connection when the user
+//! picks one. "Save plan…" writes a tab's plan as a `*.pgplan.md` document through the editor's
+//! Save as, and "Export…" writes the raw plan alone.
 //!
 //! Re-explain is a `DbQuery` on the tab's own session with `DbRun::Explain`, so the host's explain
 //! path (and its rollback of an analyze) is the SQL tab's. An analyze of a statement that is not
 //! read-only asks first, with the class `kubiq_db::pg::plan::classify` gives.
 
 use gpui::Window;
+use gpui_component::input::TextareaState;
 
 use super::*;
-use crate::state::db::analyzer::{DbPlanTab, PlanView, Step, plan_docs};
+use crate::state::db::analyzer::{
+    AnalyzeDialog, Before, DbPlanTab, PlanJob, PlanView, Step, plan_docs,
+};
+use kubiq_db::pg::version::PgVersion;
+use kubiq_proto::db::DbConnState;
+
+/// A connection's server version, while it is connected.
+fn conn_version(db: &DbState, conn: DbConnId) -> Option<PgVersion> {
+    match db.state_of(conn) {
+        DbConnState::Connected { server } => PgVersion::from_server_version(server),
+        _ => None,
+    }
+}
 use crate::state::db::sql::ResultBody;
 use crate::state::new_agent::NewAgentOpen;
 use crate::state::workbench::FileDialog;
@@ -36,25 +51,53 @@ impl AppState {
         plan_docs(cx).by_key_mut(key)
     }
 
-    /// "Analyze a pasted plan": a plan tab over the clipboard's text, in any format `EXPLAIN`
-    /// writes. It has no connection, so it does not re-explain.
-    pub fn db_plan_paste(&mut self, cx: &mut Context<Self>) {
-        let text = cx
-            .read_from_clipboard()
-            .and_then(|item| item.text())
-            .unwrap_or_default();
+    /// A plan tab by key in any project the window holds, else a `*.pgplan.md` document's: where
+    /// a background read lands, whatever project is on screen by then.
+    fn db_plan_any_mut<'a>(&'a mut self, key: &str, cx: &'a mut App) -> Option<&'a mut DbPlanTab> {
+        if self.projects.values().any(|o| o.db.plan_tab(key).is_some()) {
+            return self
+                .projects
+                .values_mut()
+                .find_map(|o| o.db.plan_tab_mut(key));
+        }
+        plan_docs(cx).by_key_mut(key)
+    }
+
+    /// Run a plan tab's read on the background executor and hand the answer to the tab. An
+    /// answer for a closed tab, or one a newer read replaced, is dropped.
+    pub(crate) fn db_plan_spawn(
+        &mut self,
+        key: String,
+        generation: u64,
+        job: PlanJob,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let read = cx.background_spawn(async move { job.run() }).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(tab) = this.db_plan_any_mut(&key, cx) {
+                    tab.apply(generation, read);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Open a plan tab in the project on screen, and read `raw` into it off the window's thread.
+    fn db_plan_open(&mut self, mut plan: DbPlanTab, raw: String, cx: &mut Context<Self>) {
         let Some(project) = self.project(cx) else {
             return;
         };
         let Some(open) = self.projects.get_mut(&project) else {
             return;
         };
-        let mut plan = DbPlanTab::pasted(text.clone());
-        if text.trim().is_empty() {
-            plan.error = Some("The clipboard holds no text. Copy an EXPLAIN output first.".into());
-        }
         let key = plan.key.clone();
+        let job = (!raw.trim().is_empty()).then(|| plan.job(raw, Before::None));
         open.db.plans.push(plan);
+        if let Some((generation, job)) = job {
+            self.db_plan_spawn(key.clone(), generation, job, cx);
+        }
         self.pending_panels
             .push(PanelEdit::Open(PanelKind::DbPlan(key.clone())));
         self.pending_panels
@@ -62,16 +105,171 @@ impl AppState {
         cx.notify();
     }
 
+    /// "Analyze a plan…": the dialog of §11.6, over the clipboard's text when it holds some.
+    /// The navigator's entry switches to DB mode first, where the plan tab is drawn.
+    pub fn open_db_plan_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let clip = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        let plan = cx.new(|cx| {
+            let mut s = TextareaState::new(window, cx)
+                .auto_grow(6, 14)
+                .placeholder("EXPLAIN output: JSON, XML, YAML or text");
+            if !clip.trim().is_empty() {
+                s.set_value(clip, window, cx);
+            }
+            s
+        });
+        let query = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(2, 6)
+                .placeholder("Optional: the statement the plan belongs to")
+        });
+        let focus = plan.read(cx).focus_handle(cx);
+        let Some(db) = self.db_mut(cx) else {
+            return;
+        };
+        db.plan_dialog = Some(AnalyzeDialog {
+            plan,
+            query,
+            format: None,
+            conn: None,
+        });
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// Change the dialog's format or connection.
+    pub fn edit_db_plan_dialog(
+        &mut self,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut AnalyzeDialog),
+    ) {
+        if let Some(dialog) = self.db_mut(cx).and_then(|db| db.plan_dialog.as_mut()) {
+            edit(dialog);
+        }
+        cx.notify();
+    }
+
+    pub fn close_db_plan_dialog(&mut self, cx: &mut Context<Self>) {
+        if let Some(db) = self.db_mut(cx) {
+            db.plan_dialog = None;
+        }
+        cx.notify();
+    }
+
+    /// Analyze: a plan tab over the dialog's plan, read as its format, with its statement and,
+    /// when one is picked, its connection for Re-explain. Nothing runs on the server.
+    pub fn submit_db_plan_dialog(&mut self, cx: &mut Context<Self>) {
+        let Some(db) = self.db_mut(cx) else {
+            return;
+        };
+        let Some(dialog) = db.plan_dialog.take() else {
+            return;
+        };
+        let raw = dialog.plan.read(cx).value().to_string();
+        let sql = dialog.query.read(cx).value().to_string();
+        let Some(db) = self.db(cx) else {
+            return;
+        };
+        let conn = dialog.conn.filter(|c| db.connection(*c).is_some());
+        let mut plan = DbPlanTab::empty(conn, None, sql.clone());
+        plan.forced = dialog.format;
+        if let Some(c) = conn {
+            plan.read_only = db.is_read_only(c);
+            plan.version = conn_version(db, c);
+        }
+        if sql.trim().is_empty() {
+            plan.title = "Plan · pasted".into();
+        }
+        if raw.trim().is_empty() {
+            plan.error = Some("The plan field is empty.".into());
+        }
+        self.db_plan_open(plan, raw, cx);
+    }
+
+    /// A file dropped on the analyzer: its text is read and analyzed off the window's thread,
+    /// in a new plan tab. The file is on this window's machine: the drop came from its desktop.
+    pub fn db_plan_drop(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
+        let Some(path) = paths.first().cloned() else {
+            return;
+        };
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let Some(open) = self.projects.get_mut(&project) else {
+            return;
+        };
+        let mut plan = DbPlanTab::pasted();
+        plan.title = format!("Plan · {name}");
+        // The job's text is the file's: an empty job marks the tab as reading.
+        let (generation, job) = plan.job(String::new(), Before::None);
+        let key = plan.key.clone();
+        open.db.plans.push(plan);
+        self.pending_panels
+            .push(PanelEdit::Open(PanelKind::DbPlan(key.clone())));
+        self.pending_panels
+            .push(PanelEdit::Reveal(PanelKind::DbPlan(key.clone())));
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_spawn(async move {
+                    let raw = std::fs::read(&path).map_err(|e| e.to_string())?;
+                    if raw.len() > kubiq_db::pg::plan::read::MAX_PASTE {
+                        return Err("the file is larger than the largest plan read".to_string());
+                    }
+                    let raw = String::from_utf8_lossy(&raw).into_owned();
+                    let raw = if kubiq_db::pg::plan::doc::is_plan_doc(&name) {
+                        let doc = kubiq_db::pg::plan::doc::read(&raw);
+                        doc.plans.first().map(|p| p.raw.clone()).unwrap_or_default()
+                    } else {
+                        raw
+                    };
+                    let loaded = PlanJob { raw: raw.clone(), ..job }.run();
+                    Ok((raw, loaded))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(tab) = this.db_plan_any_mut(&key, cx) {
+                    match read {
+                        Ok((raw, loaded)) => {
+                            tab.raw = raw;
+                            tab.apply(generation, loaded);
+                        }
+                        Err(e) => tab.apply(generation, Err(e)),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// Show another plan of a paste that holds several.
     pub fn db_plan_pick(&mut self, key: &str, index: usize, cx: &mut Context<Self>) {
+        let job = self.db_plan_mut(key, cx).and_then(|tab| tab.pick_job(index));
+        if let Some((generation, job)) = job {
+            self.db_plan_spawn(key.to_string(), generation, job, cx);
+        }
+        cx.notify();
+    }
+
+    /// A plan tab's toggle or option, flipped.
+    pub fn db_plan_toggle(&mut self, key: &str, flip: fn(&mut DbPlanTab), cx: &mut Context<Self>) {
         if let Some(tab) = self.db_plan_mut(key, cx) {
-            tab.pick(index);
+            flip(tab);
         }
         cx.notify();
     }
 
     /// "Save plan…": the plan as a `*.pgplan.md` document in an untitled tab, and the Save as
-    /// question seeded with `plans/<title>.pgplan.md`. The host makes the folder.
+    /// question seeded with `plans/<title>.pgplan.md`. The host makes the folder. The tab's
+    /// Redact option replaces the literals first.
     pub fn db_plan_save(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(db) = self.db(cx) else {
             return;
@@ -87,13 +285,28 @@ impl AppState {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let text = tab.document(name, now);
-        let title = tab
-            .title
-            .strip_prefix("Plan · ")
-            .unwrap_or(&tab.title)
-            .to_string();
-        let file = kubiq_db::pg::plan::doc::file_name(&title);
-        let Some(path) = self.open_untitled_named(&file, text, cx) else {
+        let file = kubiq_db::pg::plan::doc::file_name(tab.short_title());
+        self.db_plan_save_as(&file, text, window, cx);
+    }
+
+    /// "Export…": the raw plan alone, verbatim, as `.json`, `.xml`, `.yaml` or `.txt`.
+    pub fn db_plan_export(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.db_plan_mut(key, cx) else {
+            return;
+        };
+        let (file, text) = tab.export();
+        self.db_plan_save_as(&file, text, window, cx);
+    }
+
+    /// An untitled tab named `file` over `text`, and the Save as question in `plans/`.
+    fn db_plan_save_as(
+        &mut self,
+        file: &str,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.open_untitled_named(file, text, cx) else {
             return;
         };
         let key = crate::state::editor::tab_key(&path, crate::state::editor::Subject::File);
@@ -137,6 +350,7 @@ impl AppState {
         );
         plan.read_only = tab.effective_read_only(locked);
         plan.source = Some(session);
+        plan.version = conn_version(&open.db, conn);
         let key = plan.key.clone();
         open.db.plans.push(plan);
         self.pending_panels
@@ -199,8 +413,10 @@ impl AppState {
         let from_sql = source
             .and_then(|s| open.db.sql_by_session(s))
             .map(|sql| sql.effective_read_only(locked));
+        let version = conn_version(&open.db, conn);
         if let Some(tab) = open.db.plan_tab_mut(key) {
             tab.read_only = from_sql.unwrap_or(locked || tab.read_only);
+            tab.version = version.or(tab.version);
         }
     }
 
@@ -235,6 +451,10 @@ impl AppState {
                 analyze: tab.analyze,
                 buffers: tab.buffers,
                 confirmed,
+                generic_plan: tab.generic_plan,
+                memory: tab.memory,
+                serialize: tab.serialize,
+                timing_off: !tab.timing,
             },
             opts: DbRunOptions {
                 read_only: tab.read_only,
@@ -275,7 +495,17 @@ impl AppState {
         }
         tab.query = None;
         match reply.result.map(|outcome| *outcome) {
-            Ok(DbOutcome::Plan(plan)) => tab.set_plan(plan.raw),
+            // read off the window's thread, and compared with the plan it replaces
+            Ok(DbOutcome::Plan(plan)) => {
+                let before = match tab.analysis.clone() {
+                    Some(old) => Before::Plan(Box::new(old)),
+                    None => Before::None,
+                };
+                tab.index = 0;
+                let key = tab.key.clone();
+                let (generation, job) = tab.job(plan.raw, before);
+                self.db_plan_spawn(key, generation, job, cx);
+            }
             Ok(_) => tab.error = Some("Re-explain failed: no plan in the answer".into()),
             // an analyze inside an open read-write transaction: nothing ran, the confirm asks
             Err(failure) if failure.kind == kubiq_proto::db::DbFailureKind::NeedsConfirm => {
