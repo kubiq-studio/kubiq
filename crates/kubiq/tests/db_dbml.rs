@@ -132,6 +132,7 @@ fn tree(conn: DbConnId) -> Node {
         target: None,
         comment: None,
         approx_rows: None,
+        args: None,
     };
     let t = node("c/d/s/t", conn, NodeKind::Object(table), "users", vec![]);
     let s = node(

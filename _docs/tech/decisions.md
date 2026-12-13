@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-12-10
+updated: 2026-12-13
 verified: 2026-10-08
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -6465,6 +6465,167 @@ send a file that is not in the project, or to send the token or the key somewher
 Nothing survives a restart: a share the host could not delete stays on the server until its expiry
 or its download limit. The options are fixed lists that fit the default server's limits (20
 downloads, 72 hours). A link carries its key, so anyone who has it can download.
+
+### D262 — Every agent write to a database is confirmed by the user through an armed dialog
+
+A write tool of `kubiq-sql-write` (`execute`, `apply_changes`, `edit_rows`, and `run_editor` on
+text that fails the read-only gate) runs nothing when it is called. It checks its arguments,
+renders the SQL, files the write in `mcp/sql/confirm.rs` and arms a confirm dialog against the
+calling conversation (`D210`). The dialog rises when the turn ends and shows the connection, the
+database and every statement, with the options *Apply* and *Reject*. The coordinator records each
+answer before the armed table settles the row. When the batch is complete (`G362`), a thread of its
+own runs the applied writes in the order the dialogs were raised and prompts the agent once with
+the answers and each outcome. A rejected, dismissed or forgotten write runs nothing. A terminal
+pane cannot write, because it has no conversation to ask in.
+
+**Why:** a connection marked `rw` lets an agent change real data and schema, and a model's
+`DELETE` or `DROP` is not undone by a later turn. The user sees the exact SQL before it runs, in
+the dialog every other agent question uses, and the agent learns the outcome in the same
+place it learns every other answer. The write runs after the turn ended, so no tool call waits on a
+person and no harness tool timeout is in play (`D175`).
+
+**Cost:** a write takes two turns: one to ask, one to read the result. An agent cannot chain a
+write and a read of its effect in one turn. A user who types instead of answering cancels every
+write of that turn. The result reaches the agent as an ask answer does (`answer_as_turn`), so a
+turn the user started while the write ran holds it until that turn ends (`D234`).
+
+### D263 — The plan analyzer is the EXPLAIN view, on a session of its own
+
+A PostgreSQL plan is captured as `EXPLAIN (FORMAT JSON)` and read by one engine, `kubiq-db`'s
+`pg::plan`: the model, the enrichment and the rules. The SQL tab's plan result, the analyzer tab
+(`PanelKind::DbPlan`) and the `explain` and `analyze_plan` MCP tools all show that engine's
+output. No other plan reader exists. The analyzer tab holds its own host session, so a re-explain
+does not wait behind the SQL tab's runs. The full JSON is kept, and every field shows in the detail
+pane.
+
+**Why:** a user and an agent see the same findings with the same evidence. One parser and one rule
+set are tested once, against fixtures.
+
+**Cost:** the analyzer reads PostgreSQL only. Each open analyzer tab holds one more connection to
+the server.
+
+### D264 — Backup and restore run the PostgreSQL tools on the host, through the session's dial
+
+A backup or a restore runs `pg_dump`, `pg_restore` or `psql` as a child of the host, with no
+shell. It is a job on the connection's utility session, not the admin session, so a maintenance
+job does not wait behind it. The tool connects with the config that
+session dialled, so an SSH tunnel's local port carries it, and the password goes in `PGPASSWORD`
+on the child only. The file is a path on the host's machine. A window may name any path. An agent
+names a path relative to the project, and the host keeps it inside the project's folder. A plain
+SQL restore runs only through a `psql` that has `\restrict`, with a random key sent first, and
+only from a window: an agent restores an archive, which the confirm fingerprints. The host copies
+that archive into a private temporary folder, checks the copy against the fingerprint and restores
+from the copy, so a change to the file after the check does not reach the server. A restore acts on
+its target database only. A script that names another database is refused, and `--create` needs an
+archive of the target. The tool leads its own process group, and a stop ends the group and the
+job's server sessions. A backup replaces its file only when it succeeds.
+
+**Why:** the tools are the only complete dump format, and a port of them would be wrong in a new
+way each release. The session's dial holds the password and the tunnel, so nothing asks
+for them twice. An agent with write access to a database still must not write files outside its
+project, and a SQL script must not run shell commands. The confirm names one database and one
+file, so the job must not act on another database, a changed file or a file it did not name.
+
+**Cost:** the host needs the PostgreSQL client tools, at least as new as the server for a backup.
+A drone answers `Unavailable`. An agent's restore needs free disk equal to the archive, for the
+copy. A plain SQL restore cannot stop at the first error, because the
+file's own `\restrict` line fails against the host's key. A script whose text, or data, says
+`DROP DATABASE` is refused even when the words are harmless, and the user runs it in a SQL tab.
+
+### D265 — An edition's messages travel in one opaque envelope, and its panels and Admin rows are containers
+
+The contract carries one extension variant, `Message::Ext(ExtMessage)`. The envelope holds an
+owner-prefixed extension id, an optional project, an optional pane and a JSON payload. The base
+never reads the payload. The host hands the envelope to the `kubiq_host::ext::Handler` registered
+under its id, and a window hands it to the `ext::message` receiver registered under the same id.
+Three interface containers come with it. `ext::panel` draws an edition's panels as
+`PanelKind::Extension(key)`, and the key rides a saved layout. `ext::db_admin` holds the rows of the
+explorer's Admin group and an edition's right-click entries on an advanced PostgreSQL connection.
+The base's own four Admin rows are its seeded entries. A host handler reaches the saved connections
+through `DbReach`, which opens the sealed password and the SSH tunnel on the host and never crosses
+the bus. A message the host cannot hand to a handler is answered: no handler under the id, a
+handler that panics, or a drone host gives a refusal envelope (`ExtMessage::refused`), so the
+window never waits for an answer that cannot come.
+
+**Why:** an edition must add its own messages without a base commit, or the two codebases cannot
+evolve apart (the extension proposal). The payload is opaque for the reason terminal bytes are.
+`PanelKind` is the key of dock persistence, so one variant with a key serves every edition panel.
+The base consumes the Admin container first, so the container is proved by real use. A second dial
+path for an edition would ask for a password the base already holds.
+
+**Cost:** a drift between an edition's two halves is a decode error at run time, not a build error.
+The bus now carries traffic the base cannot describe. An extension panel names one home region
+(`ExtPanelSpec::home`): a centre panel is a centre tab, any other is a free panel. A panel whose spec the build lacks is dropped from a restored layout. A refusal names no edition
+request, so an edition matches it to its open requests by itself.
+
+### D266 — Every plan format reads into the JSON shape, and a kept plan is a `*.pgplan.md` file
+
+Each reader (`pg::plan::read`: JSON, XML, YAML, text) gives the JSON objects `EXPLAIN (FORMAT
+JSON)` writes, and `PgPlan` reads only those. A paste is cleaned and cut into one chunk for each
+plan before a reader sees it. A plan the user keeps is a Markdown file with the plan verbatim in a
+`pgplan` block, drawn by a contributed viewer (`D204`) that reuses the analyzer's body. The YAML
+reader is `serde-saphyr` 1.0.0, the version that `merman` puts in the lock, not the 3.0
+line the evaluation named.
+
+**Why:** one model keeps the enrichment, the rules, the views and the agent tools blind to the
+source format (`D263`). A file reads anywhere, diffs in Git and attaches to a chat. The locked
+version adds one small crate (`annotate-snippets`), and a second `serde-saphyr` would add two.
+
+**Cost:** a text plan lacks fields JSON carries, and the rules that need them stay silent. The
+workspace holds two YAML crates until the `serde_yaml` replacement check runs. A pasted plan
+re-explains only when the dialog names a connection.
+
+### D267 — The plans agents name live in the host, and the window follows one whole-state message
+
+The host keeps every plan an agent can name (`mcp/sql/plans.rs`): a `DbPlanId` for each, per
+project, in memory, at most 32. `explain` and `analyze_plan` keep theirs, a `*.pgplan.md` path
+keeps one entry for each file, and a plan tab's "Ask agent" sends its plan with `DbPlanPublish`.
+The store holds the bound agent (the first that touches the plan), the notes and the open
+proposals. `show_plan`, `annotate_plan`, `propose` and a settled proposal broadcast
+`DbPlanAgent` with the whole `DbPlanAgentState`, the plan text only the first time or on
+`reveal`. A settled proposal is reported to the agent that proposed it. The store keeps at most
+4 MiB for each plan and 32 MiB for each project, and drops a forgotten project's plans.
+`explain` with `analyze` is armed on both servers (`D262`), and a statement that may write needs
+`rw` access as well. A plain `explain` is not confirmed. It runs in `BEGIN READ ONLY`, but
+planning still evaluates `IMMUTABLE` and `STABLE` functions on constants, so what such a function
+does outside the transaction outlives the rollback: an advisory lock, a `set_config(…, false)`, a
+`dblink` call.
+
+**Why:** the agents run in the host and the analyzer is in the window, and the two talk only
+through messages (`D27`). A store in the host answers an agent's call without a round trip to a
+window that may be closed. The whole state in each message keeps a window that missed one right
+at the next, with no sequence numbers. An analyze executes the statement, so the user confirms it
+on the read server too.
+
+**Cost:** the plans are gone after a restart, and a window's tab keeps only what the last message
+said. A window that opens after the first message for a plan opens its tab only on `show_plan`.
+A plan longer than 4 MiB cannot go to an agent. A plain plan is as safe as the functions the
+statement calls at plan time.
+
+### D268 — An edition's MCP servers are a container, served as a host service
+
+`Contributions::mcp_servers` (`kubiq_host::mcp::ext::Registry`) holds an edition's servers, empty
+in the base. An `ExtServer` is a `'static` `ServerSpec` and a handler. The coordinator puts each
+spec into the catalogue (`catalogue::install`), after the built-in servers, so the settings panel,
+`tools/list` and the composer read it as they read a built-in one. A slug that a built-in server
+holds is refused. Each call is served as a `ServiceReach` is: on a thread of its own, with the
+caller's `AgentFacts`. The handler also gets every window's mailbox, the SQL servers' reach and
+`DbReach`. A tool resolves its connection with `sql::resolve_conn`, which applies the agent's
+access, and a write goes through `sql::file_write`, the armed confirm of `D262`. Besides the SQL
+servers' writes, the confirm takes `Write::File`: one text file inside the project, shown in full,
+written only when the user applies it. The dialog shows that text, whatever preview the tool
+gave. A structured answer is sent as TOON. `Write::File` has no base user: the seam exists for an
+edition's servers, and no base tool writes a file behind a confirm today (`save_plan` writes only a
+new file, with no confirm).
+
+**Why:** an edition's agents need tools the base does not name, and a closed catalogue would need a
+base commit for each one. The service shape already serves four built-in servers, so the edition
+gets the same threads and the same identity. Handing over the SQL servers' resolve and confirm
+keeps one access rule and one write gate for every agent.
+
+**Cost:** the catalogue has a process-wide list beside its constant table, filled once as the host
+starts. `DbReach` dials any saved connection, so an edition's handler must resolve through the
+agent's access first. The base cannot check that it does.
 
 ## Related docs
 

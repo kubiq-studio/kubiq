@@ -4,7 +4,9 @@
 //!
 //! - Every statement goes through `raw_sql`, i.e. the **simple query protocol**: all values come
 //!   back as text, so no `chrono`/`uuid`/`rust_decimal` feature is needed and [`cell`] converts by
-//!   the column's type name. A type it does not know stays [`Value::Text`].
+//!   the column's type name. A type it does not know stays [`Value::Text`]. The one exception is
+//!   `execute_one`: a user-written definition goes as an unnamed prepared statement, which the
+//!   server refuses when the text holds more than one command.
 //! - TLS (rustls, ring): `Disable` → plain, `Prefer` → TLS if the server offers it, `Require` → TLS
 //!   (certificate not checked unless `params["sslrootcert"]` names a CA file), `VerifyFull` → TLS
 //!   with chain and host name verified. `params["connect_timeout"]` is seconds (default 10).
@@ -12,11 +14,17 @@
 //!   `execute` and `ping` run on it. `schemas`, `objects` and `columns` for another database open
 //!   a second session on demand (a handful are kept). `use_database` makes another database's
 //!   session the current one; the SQL builder drops the database part for Postgres.
-//! - Read-only: the statement is prepared first (the extended protocol's Parse refuses a second
-//!   statement), then runs as `BEGIN READ ONLY` → stmt → `ROLLBACK`; if `BEGIN` landed inside a
-//!   read-write transaction the caller left open, the call is refused and that transaction is
-//!   left alone. A read-only connection also sets `default_transaction_read_only=on` on every
-//!   session it opens.
+//! - Read-only: a probe (`now() = statement_timestamp()`, no server error) first finds a
+//!   transaction the caller left open: the call is then refused and that transaction is left
+//!   alone (a `BEGIN READ ONLY` inside it would make it read-only, and the `ROLLBACK` would end
+//!   it). On a read-only connection that transaction is rolled back instead and the call goes on.
+//!   Then the statement is prepared (the extended protocol's Parse refuses a second statement),
+//!   and runs as `BEGIN READ ONLY` → stmt → `ROLLBACK`. A read-only connection also sets
+//!   `default_transaction_read_only=on` on every session it opens.
+//! - Explain: under the guard (`ExplainOptions::read_only`) a plain plan also runs in
+//!   `BEGIN READ ONLY`. An analyze outside a transaction runs in one of its own, rolled back. An
+//!   analyze inside the caller's open read-write transaction runs under a savepoint, and only with
+//!   `ExplainOptions::confirmed`: else it is [`DbError::NeedsConfirm`].
 //! - Timeout: `SET LOCAL statement_timeout` inside the read-only transaction, else
 //!   `SET statement_timeout` … `RESET statement_timeout`. Cancel: a short side session to the
 //!   home database runs `pg_cancel_backend(pid)` on the current session's backend.
@@ -29,7 +37,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::TryStreamExt;
 use sqlx_core::column::Column;
-use sqlx_core::connection::Connection as _;
+use sqlx_core::connection::{ConnectOptions as _, Connection as _};
 use sqlx_core::executor::Executor;
 use sqlx_core::raw_sql::raw_sql;
 use sqlx_core::row::Row;
@@ -42,11 +50,22 @@ use tokio::runtime::Runtime;
 
 use super::{
     CancelHandle, ColumnMeta, Connection, DbError, DbObject, ExecOptions, ExecOutcome, ObjectKind,
-    Plan, PlanFormat, Result, ResultSet, Structure, StructureScope, TableRef, canonical,
-    database_or_current, log_statement, plan, strip_terminator, structure,
+    Plan, PlanFormat, Result, ResultSet, Structure, StructureScope, TableProps, TableRef, canonical,
+    database_or_current, log_statement, loggable, plan, strip_terminator, structure,
 };
 use crate::conn::{ConnectionConfig, DbKind, SslMode};
 use crate::value::{DataType, Value};
+
+mod activity;
+mod copy;
+mod notice;
+#[cfg(test)]
+mod live;
+mod objects;
+mod props;
+mod roles;
+mod server;
+use crate::pg::PgRole;
 
 /// Sessions kept besides the current one.
 const EXTRA_SESSIONS: usize = 3;
@@ -108,6 +127,12 @@ struct PgCancel {
 
 impl CancelHandle for PgCancel {
     fn cancel(&self) -> Result<()> {
+        self.cancel_if(&|| true)
+    }
+
+    /// `still` is asked after the side session connected, the slow part, right before the
+    /// `pg_cancel_backend` goes out.
+    fn cancel_if(&self, still: &dyn Fn() -> bool) -> Result<()> {
         let Some(pid) = *self.pid.lock().unwrap_or_else(PoisonError::into_inner) else {
             return Ok(());
         };
@@ -117,6 +142,10 @@ impl CancelHandle for PgCancel {
             .map_err(|e| DbError::Connect(format!("cannot start the async runtime: {e}")))?;
         rt.block_on(async {
             let mut side = open_one(&self.cfg, &self.home).await?;
+            if !still() {
+                let _ = side.close().await;
+                return Ok(());
+            }
             let sent = raw_sql(AssertSqlSafe(format!("SELECT pg_cancel_backend({pid})")))
                 .execute(&mut side)
                 .await
@@ -162,7 +191,9 @@ fn options(cfg: &ConnectionConfig, db: &str) -> PgConnectOptions {
     if cfg.read_only {
         o = o.options([("default_transaction_read_only", "on")]);
     }
-    o
+    // `guarded` logs every statement itself, and withholds one that carries a secret. sqlx's own
+    // statement log (slow statements at `warn`) would write the clear text.
+    o.disable_statement_logging()
 }
 
 async fn open_one(cfg: &ConnectionConfig, db: &str) -> Result<PgConnection> {
@@ -172,6 +203,7 @@ async fn open_one(cfg: &ConnectionConfig, db: &str) -> Result<PgConnection> {
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(10);
     let opts = options(cfg, db);
+    let before = open_fds();
     let connecting = PgConnection::connect_with(&opts);
     match tokio::time::timeout(Duration::from_secs(secs), connecting).await {
         Err(_) => Err(DbError::Connect(format!("timed out after {secs}s"))),
@@ -180,8 +212,79 @@ async fn open_one(cfg: &ConnectionConfig, db: &str) -> Result<PgConnection> {
             Some("3D000") => DbError::NotFound(message(&e)),
             _ => DbError::Connect(message(&e)),
         }),
-        Ok(Ok(c)) => Ok(c),
+        Ok(Ok(c)) => {
+            if !cfg.effective_host().starts_with('/') {
+                keepalive(cfg.effective_port().unwrap_or(5432), &before);
+            }
+            Ok(c)
+        }
     }
+}
+
+/// The first keepalive probe after this much silence.
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(60);
+/// Between two probes.
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
+/// Probes with no answer before the kernel fails the socket: a dead network fails a waiting
+/// statement after about 2 minutes, never the kernel's 2 hours.
+const KEEPALIVE_RETRIES: u32 = 6;
+
+/// Turn TCP keepalives on for the session just opened, as libpq does by default.
+///
+/// `sqlx-postgres` 0.9 neither sets them nor gives the socket out, nor its local or peer address.
+/// So the process's open descriptors are read (`/dev/fd`) before the connect and after it. Only a
+/// descriptor that is new since `before`, is a connected TCP stream (it has a local and a peer
+/// address) and whose peer port is `port` gets them. That is the new session's socket. A
+/// descriptor another thread opened in the same moment to the same port is a session too, and
+/// wants them as well. A failure is left: the session works without keepalives. Unix only. On
+/// Windows the session has none. Through an SSH tunnel the socket is the local leg to the
+/// forward, so the leg from the SSH server to the database has no keepalive from Kubiq.
+#[cfg(unix)]
+fn keepalive(port: u16, before: &std::collections::HashSet<i32>) {
+    use std::os::fd::BorrowedFd;
+    let params = socket2::TcpKeepalive::new()
+        .with_time(KEEPALIVE_IDLE)
+        .with_interval(KEEPALIVE_INTERVAL)
+        .with_retries(KEEPALIVE_RETRIES);
+    for fd in open_fds().difference(before) {
+        // SAFETY: the descriptor is not owned here, and it is only borrowed for the calls below.
+        // Another thread can close it, and the number can be reused, between the listing and the
+        // calls. A closed one fails them (`EBADF`), and one that is not a socket fails them too
+        // (`ENOTSOCK`). A reused one is only changed if it is also a new, connected TCP socket to
+        // the server's port, and a keepalive on that socket does no harm.
+        let fd = unsafe { BorrowedFd::borrow_raw(*fd) };
+        let socket = socket2::SockRef::from(&fd);
+        let to_port = socket
+            .peer_addr()
+            .ok()
+            .and_then(|addr| addr.as_socket())
+            .is_some_and(|addr| addr.port() == port);
+        let bound = socket.local_addr().ok().and_then(|a| a.as_socket()).is_some();
+        let tcp = socket.r#type().is_ok_and(|t| t == socket2::Type::STREAM);
+        if to_port && bound && tcp && socket.keepalive().is_ok_and(|on| !on) {
+            let _ = socket.set_tcp_keepalive(&params);
+        }
+    }
+}
+
+/// The process's open descriptors, from `/dev/fd`. Empty where that cannot be read.
+#[cfg(unix)]
+fn open_fds() -> std::collections::HashSet<i32> {
+    std::fs::read_dir("/dev/fd")
+        .map(|dir| {
+            dir.flatten()
+                .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(not(unix))]
+fn keepalive(_port: u16, _before: &std::collections::HashSet<i32>) {}
+
+#[cfg(not(unix))]
+fn open_fds() -> std::collections::HashSet<i32> {
+    Default::default()
 }
 
 /// The SQLSTATE of a server error.
@@ -237,6 +340,54 @@ fn text(row: &PgRow, i: usize) -> Option<String> {
 
 fn flag(row: &PgRow, i: usize) -> bool {
     text(row, i).is_some_and(|t| t == "t")
+}
+
+/// The read-only guard's refusal when the caller left a transaction open.
+const OPEN_TRANSACTION: &str =
+    "a transaction is open on this connection. Commit or roll it back first";
+
+/// Whether a transaction is open on the session, so the read-only guard cannot start its own.
+///
+/// sqlx tracks the server's transaction status but does not expose it, so a probe asks the
+/// server. Outside a transaction the probe is its own transaction, and its start (`now()`) is the
+/// statement's start (`statement_timestamp()`). Inside a transaction `now()` is earlier. The probe
+/// raises no error on the server. In an aborted transaction it fails with 25P02: that is open too.
+///
+/// On a read-only connection (`conn_ro`) an open transaction holds no write to lose, so it is
+/// rolled back and the probe asks once more. A failed cleanup can then never lock the
+/// connection.
+fn open_transaction(rt: &Runtime, conn: &mut PgConnection, conn_ro: bool) -> Result<bool> {
+    let probe = |conn: &mut PgConnection| -> Result<bool> {
+        match rt.block_on(raw_sql("SELECT now() = statement_timestamp()").fetch_all(&mut *conn)) {
+            Ok(rows) => Ok(!rows.first().is_some_and(|r| flag(r, 0))),
+            // in_failed_sql_transaction
+            Err(e) if code(&e).as_deref() == Some("25P02") => Ok(true),
+            Err(e) => Err(err(e)),
+        }
+    };
+    if !probe(conn)? {
+        return Ok(false);
+    }
+    if !conn_ro {
+        return Ok(true);
+    }
+    rt.block_on(raw_sql("ROLLBACK").execute(&mut *conn)).map_err(err)?;
+    probe(conn)
+}
+
+/// `BEGIN READ ONLY`, with the timeout as `SET LOCAL`, in one round trip. Call it only when
+/// [`open_transaction`] said no. A failure rolls back what it began.
+fn begin_read_only(rt: &Runtime, conn: &mut PgConnection, ms: Option<u128>) -> Result<()> {
+    let timeout = ms.map_or(String::new(), |ms| format!("SET LOCAL statement_timeout = {ms}; "));
+    let sql = format!("BEGIN READ ONLY; {timeout}SELECT current_setting('transaction_read_only')");
+    let rows = rt.block_on(raw_sql(AssertSqlSafe(sql)).fetch_all(&mut *conn));
+    let read_only = matches!(&rows, Ok(r) if r.first().and_then(|r| text(r, 0)).as_deref() == Some("on"));
+    if read_only {
+        return Ok(());
+    }
+    let _ = rt.block_on(raw_sql("ROLLBACK").execute(&mut *conn));
+    rows.map_err(err)?;
+    Err(DbError::ReadOnly(OPEN_TRANSACTION.into()))
 }
 
 impl Postgres {
@@ -308,42 +459,25 @@ impl Postgres {
         body: impl FnOnce(&Runtime, &mut PgConnection) -> Result<T>,
     ) -> Result<T> {
         let ro = opts.read_only || self.cfg.read_only;
+        let conn_ro = self.cfg.read_only;
         let started = Instant::now();
         let result = (|| {
             self.arm_cancel()?;
             let (rt, conn) = self.sess(None)?;
             let ms = opts.timeout.map(|t| t.as_millis().max(1));
             if ro {
+                // the transaction status first: an aborted transaction refuses even the Parse
+                if open_transaction(rt, conn, conn_ro)? {
+                    return Err(DbError::ReadOnly(OPEN_TRANSACTION.into()));
+                }
                 // Parse takes exactly one statement: `SELECT 1; DELETE …` is refused here
                 rt.block_on((&mut *conn).prepare(AssertSqlSafe(sql.to_owned()).into_sql_str())).map_err(err)?;
-                let rows = rt
-                    .block_on(
-                        raw_sql("BEGIN READ ONLY; SELECT current_setting('transaction_read_only')")
-                            .fetch_all(&mut *conn),
-                    )
-                    .map_err(err)?;
-                if rows.first().and_then(|r| text(r, 0)).as_deref() != Some("on") {
-                    // BEGIN was a no-op inside the caller's read-write transaction
-                    return Err(DbError::ReadOnly(
-                        "a read-write transaction is open on this connection; \
-                         commit or roll it back first"
-                            .into(),
-                    ));
-                }
-            }
-            if let Some(ms) = ms {
-                let set = if ro { "SET LOCAL" } else { "SET" };
-                let r = rt
-                    .block_on(
-                        raw_sql(AssertSqlSafe(format!("{set} statement_timeout = {ms}"))).execute(&mut *conn),
-                    )
-                    .map_err(err);
-                if let Err(e) = r {
-                    if ro {
-                        let _ = rt.block_on(raw_sql("ROLLBACK").execute(&mut *conn));
-                    }
-                    return Err(e);
-                }
+                begin_read_only(rt, conn, ms)?;
+            } else if let Some(ms) = ms {
+                rt.block_on(
+                    raw_sql(AssertSqlSafe(format!("SET statement_timeout = {ms}"))).execute(&mut *conn),
+                )
+                .map_err(err)?;
             }
             let r = body(rt, conn);
             let cleanup = match (ro, ms) {
@@ -356,7 +490,7 @@ impl Postgres {
             }
             r
         })();
-        log_statement(DbKind::Postgres, what, sql, ro, started, result)
+        log_statement(DbKind::Postgres, what, loggable(sql, opts), ro, started, result)
     }
 }
 
@@ -406,9 +540,23 @@ impl Connection for Postgres {
                         obj_description(c.oid, 'pg_class'), \
                         CASE WHEN c.relkind IN ('r', 'p', 'm') AND c.reltuples >= 0 \
                              THEN c.reltuples::bigint::text END \
+                        , NULL::text \
                  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
-                 WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND {scope} \
-                 ORDER BY n.nspname, c.relname"
+                 WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S') AND {scope} \
+                   AND NOT EXISTS (SELECT 1 FROM pg_depend d \
+                                   WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid \
+                                     AND d.deptype = 'e') \
+                 UNION ALL \
+                 SELECT p.proname::text, 'fn', n.nspname::text, \
+                        obj_description(p.oid, 'pg_proc'), NULL, \
+                        pg_get_function_identity_arguments(p.oid) \
+                 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace \
+                 WHERE {scope} \
+                   AND NOT EXISTS (SELECT 1 FROM pg_aggregate a WHERE a.aggfnoid = p.oid) \
+                   AND NOT EXISTS (SELECT 1 FROM pg_depend d \
+                                   WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid \
+                                     AND d.deptype = 'e') \
+                 ORDER BY 3, 1, 6"
             ),
         )?;
         Ok(rows
@@ -417,6 +565,8 @@ impl Connection for Postgres {
                 let kind = match text(r, 1)?.as_str() {
                     "v" => ObjectKind::View,
                     "m" => ObjectKind::MaterializedView,
+                    "S" => ObjectKind::Sequence,
+                    "fn" => ObjectKind::Function,
                     _ => ObjectKind::Table, // tables, partitioned tables, foreign tables
                 };
                 Some(DbObject {
@@ -427,6 +577,7 @@ impl Connection for Postgres {
                     target: None,
                     comment: text(r, 3).filter(|c| !c.is_empty()),
                     approx_rows: text(r, 4).and_then(|n| n.parse().ok()),
+                    args: text(r, 5),
                 })
             })
             .collect())
@@ -468,7 +619,8 @@ impl Connection for Postgres {
                 c.nullable = flag(r, 2);
                 c.is_pk = flag(r, 3);
                 c.default = text(r, 4);
-                c.computed = text(r, 6).is_some_and(|g| g == "s");
+                // `s` stored, `v` virtual (PostgreSQL 18)
+                c.computed = text(r, 6).is_some_and(|g| g == "s" || g == "v");
                 c.auto_increment = text(r, 5).is_some_and(|i| i == "a" || i == "d")
                     || c.default
                         .as_deref()
@@ -493,6 +645,20 @@ impl Connection for Postgres {
 
     fn current_database(&self) -> Option<String> {
         Some(self.current.clone())
+    }
+
+    fn home_database(&self) -> Option<String> {
+        Some(self.home.clone())
+    }
+
+    fn close_database(&mut self, db: &str) {
+        if db != self.current {
+            self.pids.remove(db);
+            if let Some(conn) = self.sessions.remove(db) {
+                // a Terminate message, so the backend ends before the next statement runs
+                let _ = self.rt.block_on(conn.close());
+            }
+        }
     }
 
     fn query_with(&mut self, sql: &str, opts: &ExecOptions) -> Result<ResultSet> {
@@ -534,6 +700,45 @@ impl Connection for Postgres {
         })
     }
 
+    fn execute_one(&mut self, sql: &str, opts: &ExecOptions) -> Result<ExecOutcome> {
+        self.guarded("execute", sql, opts, |rt, conn| {
+            // an unnamed prepared statement: Parse refuses `CREATE …; DROP …`
+            let query = sqlx_core::query::query(AssertSqlSafe(sql.to_owned())).persistent(false);
+            let done = rt.block_on(query.execute(&mut *conn)).map_err(err)?;
+            Ok(ExecOutcome {
+                rows_affected: done.rows_affected(),
+            })
+        })
+    }
+
+    fn execute_noticed(
+        &mut self,
+        sql: &str,
+        opts: &ExecOptions,
+        notice: super::NoticeSink,
+    ) -> Result<ExecOutcome> {
+        notice::capture(notice, || self.execute_with(sql, opts))
+    }
+
+    fn copy_in(
+        &mut self,
+        sql: &str,
+        source: &mut dyn std::io::Read,
+        progress: &mut dyn FnMut(u64) -> bool,
+        notice: super::NoticeSink,
+    ) -> Result<Option<crate::pg::copy::CopyOutcome>> {
+        notice::capture(notice, || copy::copy_in(self, sql, source, progress)).map(Some)
+    }
+
+    fn copy_out(
+        &mut self,
+        sql: &str,
+        sink: &mut dyn std::io::Write,
+        progress: &mut dyn FnMut(u64) -> bool,
+    ) -> Result<Option<crate::pg::copy::CopyOutcome>> {
+        copy::copy_out(self, sql, sink, progress).map(Some)
+    }
+
     fn is_read_only(&self) -> bool {
         self.cfg.read_only
     }
@@ -543,44 +748,98 @@ impl Connection for Postgres {
     }
 
     fn explain(&mut self, sql: &str, analyze: bool) -> Result<Plan> {
-        let ro = self.cfg.read_only;
+        let opts = crate::plan::ExplainOptions {
+            analyze,
+            ..Default::default()
+        };
+        self.explain_with(sql, &opts)
+    }
+
+    fn explain_with(&mut self, sql: &str, opts: &crate::plan::ExplainOptions) -> Result<Plan> {
+        let analyze = opts.analyze;
+        let ro = opts.read_only || self.cfg.read_only;
+        let conn_ro = self.cfg.read_only;
         let started = Instant::now();
         let body = strip_terminator(sql);
         let result = (|| {
             self.arm_cancel()?;
             let (rt, conn) = self.sess(None)?;
+            let open = open_transaction(rt, conn, conn_ro)?;
+            if open && ro {
+                return Err(DbError::ReadOnly(OPEN_TRANSACTION.into()));
+            }
+            // the options are gated by version: SETTINGS from 12, WAL from 13
+            let version = rt
+                .block_on(raw_sql("SHOW server_version_num").fetch_all(&mut *conn))
+                .ok()
+                .and_then(|rows| rows.first().and_then(|r| text(r, 0)))
+                .and_then(|v| crate::pg::version::PgVersion::from_num(&v));
+            let options = crate::pg::plan::explain_options(version, *opts);
             // one statement only: `EXPLAIN SELECT 1; DELETE …` would run the DELETE
             rt.block_on((&mut *conn).prepare(AssertSqlSafe(body.to_owned()).into_sql_str())).map_err(err)?;
             let mut undo = None;
-            if analyze {
-                // ANALYZE executes: inside the caller's transaction a savepoint, else our own
-                // transaction, rolled back either way
-                match rt.block_on(raw_sql("SAVEPOINT dbx_explain").execute(&mut *conn)) {
-                    Ok(_) => {
-                        undo =
-                            Some("ROLLBACK TO SAVEPOINT dbx_explain; RELEASE SAVEPOINT dbx_explain")
+            if open && analyze {
+                // ANALYZE executes inside the caller's transaction, under a savepoint that is
+                // rolled back to. It is not read-only there, so unless that transaction is, the
+                // analyze needs the confirm whatever its class.
+                if !opts.confirmed {
+                    let rows = rt
+                        .block_on(raw_sql("SHOW transaction_read_only").fetch_all(&mut *conn))
+                        .map_err(err)?;
+                    if rows.first().and_then(|r| text(r, 0)).as_deref() != Some("on") {
+                        return Err(DbError::NeedsConfirm(
+                            crate::pg::plan::capture::IN_TRANSACTION.into(),
+                        ));
                     }
-                    // no_active_sql_transaction
-                    Err(e) if code(&e).as_deref() == Some("25P01") => {
-                        let begin = if ro { "BEGIN READ ONLY" } else { "BEGIN" };
-                        rt.block_on(raw_sql(begin).execute(&mut *conn))
-                            .map_err(err)?;
-                        undo = Some("ROLLBACK");
-                    }
-                    Err(e) => return Err(err(e)),
                 }
+                rt.block_on(raw_sql("SAVEPOINT dbx_explain").execute(&mut *conn)).map_err(err)?;
+                undo = Some("ROLLBACK TO SAVEPOINT dbx_explain; RELEASE SAVEPOINT dbx_explain");
+            } else if !open && (analyze || ro) {
+                // our own transaction, rolled back. A plain plan executes nothing, but planning
+                // can call a function, so under the guard it is read-only too. A statement
+                // classed read-only runs read-only, so a misclassification fails, not writes.
+                let reads = crate::pg::plan::classify(body, crate::sql::Dialect::Postgres).class
+                    == crate::pg::plan::WriteClass::ReadOnly;
+                let begin = if ro || !analyze || reads { "BEGIN READ ONLY" } else { "BEGIN" };
+                rt.block_on(raw_sql(begin).execute(&mut *conn)).map_err(err)?;
+                undo = Some("ROLLBACK");
             }
-            let stmt = if analyze {
-                format!("EXPLAIN (ANALYZE, FORMAT JSON) {body}")
-            } else {
-                format!("EXPLAIN (FORMAT JSON) {body}")
-            };
+            let stmt = format!("EXPLAIN {options} {body}");
             let rows = rt.block_on(raw_sql(AssertSqlSafe(stmt.as_str())).fetch_all(&mut *conn));
             if let Some(u) = undo {
                 let _ = rt.block_on(raw_sql(u).execute(&mut *conn));
             }
-            let raw = rows
-                .map_err(err)?
+            // A `$n` with no value (undefined_parameter): only a generic plan takes one, and
+            // never with Analyze, which runs the statement. A server older than 16 drops a
+            // Generic plan that was asked for, so the hint applies there too.
+            let generic_sent = opts.generic_plan
+                && crate::pg::plan::capture::ExplainGates::of(version, analyze).generic_plan;
+            let rows = rows.map_err(|e| {
+                if code(&e).as_deref() != Some("42P02") || generic_sent {
+                    return err(e);
+                }
+                DbError::Query(if analyze {
+                    format!(
+                        "{}. Analyze runs the statement, so a $n parameter needs a value. Turn \
+                         Analyze off and Generic plan on (PostgreSQL 16 and later), or write the \
+                         value in the statement",
+                        message(&e)
+                    )
+                } else if opts.generic_plan {
+                    format!(
+                        "{}. A statement with $n parameters needs a generic plan, and this server \
+                         is older than PostgreSQL 16. Write the values in the statement",
+                        message(&e)
+                    )
+                } else {
+                    format!(
+                        "{}. Turn Generic plan on (PostgreSQL 16 and later) to plan a statement \
+                         with $n parameters",
+                        message(&e)
+                    )
+                })
+            });
+            let raw = rows?
                 .iter()
                 .filter_map(|r| text(r, 0))
                 .collect::<Vec<_>>()
@@ -600,6 +859,111 @@ impl Connection for Postgres {
         log_statement(DbKind::Postgres, what, sql, ro, started, result)
     }
 
+    fn explain_hypothetical(
+        &mut self,
+        sql: &str,
+        index: &str,
+        opts: &crate::plan::ExplainOptions,
+    ) -> Result<Plan> {
+        use crate::pg::plan::hypo;
+        let started = Instant::now();
+        let body = strip_terminator(sql);
+        let conn_ro = self.cfg.read_only;
+        let result = (|| {
+            let index = hypo::check_index(index).map_err(DbError::Query)?;
+            self.arm_cancel()?;
+            let cancel = self.cancel.clone();
+            let (rt, conn) = self.sess(None)?;
+            // the plan runs in a read-only transaction of its own: never inside the caller's
+            if open_transaction(rt, conn, conn_ro)? {
+                return Err(DbError::ReadOnly(OPEN_TRANSACTION.into()));
+            }
+            let schema = rt
+                .block_on(raw_sql(hypo::SCHEMA).fetch_all(&mut *conn))
+                .map_err(err)?
+                .first()
+                .and_then(|r| text(r, 0))
+                .ok_or_else(|| DbError::Query(hypo::NOT_INSTALLED.into()))?;
+            let version = rt
+                .block_on(raw_sql("SHOW server_version_num").fetch_all(&mut *conn))
+                .ok()
+                .and_then(|rows| rows.first().and_then(|r| text(r, 0)))
+                .and_then(|v| crate::pg::version::PgVersion::from_num(&v));
+            // one statement only, as for every explain
+            let params = rt
+                .block_on((&mut *conn).prepare(AssertSqlSafe(body.to_owned()).into_sql_str()))
+                .map_err(err)?
+                .parameters()
+                .is_some_and(|p| p.either(|t| t.len(), |n| n) > 0);
+            // a `$n` takes a generic plan, where the server has one (PostgreSQL 16+)
+            let plain = crate::plan::ExplainOptions {
+                analyze: false,
+                serialize: false,
+                timing_off: false,
+                generic_plan: opts.generic_plan || params,
+                ..*opts
+            };
+            let options = crate::pg::plan::explain_options(version, plain);
+            let create = hypo::create(&schema, &index);
+            let stmt = format!("EXPLAIN {options} {body}");
+            rt.block_on(raw_sql("BEGIN READ ONLY").execute(&mut *conn)).map_err(err)?;
+            let created =
+                rt.block_on(raw_sql(AssertSqlSafe(create.as_str())).fetch_all(&mut *conn));
+            let oid = created
+                .as_ref()
+                .ok()
+                .and_then(|rows| rows.first().and_then(|r| text(r, 0)))
+                .and_then(|t| t.parse::<u32>().ok());
+            let made = created.is_ok();
+            let rows = created.and_then(|_| {
+                rt.block_on(raw_sql(AssertSqlSafe(stmt.as_str())).fetch_all(&mut *conn))
+            });
+            // a late cancel must not hit the clean-up
+            *cancel.pid.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            let _ = rt.block_on(raw_sql("ROLLBACK").execute(&mut *conn));
+            // a rollback keeps a hypothetical index: drop this one only, whatever happened
+            let run = |sql: String, conn: &mut PgConnection| {
+                rt.block_on(raw_sql(AssertSqlSafe(sql)).fetch_all(&mut *conn))
+                    .is_ok_and(|r| r.first().is_none_or(|r| text(r, 0).as_deref() != Some("f")))
+            };
+            let clean = !made
+                || oid.is_some_and(|o| run(hypo::drop_index(&schema, o), conn))
+                || run(hypo::reset(&schema), conn);
+            if !clean {
+                let why = rows
+                    .err()
+                    .map(|e| format!(" The plan failed too: {e}."))
+                    .unwrap_or_default();
+                return Err(DbError::Query(format!(
+                    "the hypothetical index was not dropped after the plan. This session can \
+                     still hold it, and later plans on it can use it. Reconnect to clear it.{why}"
+                )));
+            }
+            let raw = rows
+                .map_err(|e| {
+                    if code(&e).as_deref() != Some("42P02") {
+                        return err(e);
+                    }
+                    DbError::Query(format!(
+                        "{}. A what-if plan of a statement with $n parameters needs a generic \
+                         plan (PostgreSQL 16 and later), or the values written in the statement",
+                        message(&e)
+                    ))
+                })?
+                .iter()
+                .filter_map(|r| text(r, 0))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let root = plan::from_pg_json(&raw).map_err(DbError::Query)?;
+            Ok(Plan {
+                root,
+                raw,
+                format: PlanFormat::Json,
+            })
+        })();
+        log_statement(DbKind::Postgres, "explain hypothetical", sql, true, started, result)
+    }
+
     fn structure(&mut self, database: &str, scope: &StructureScope) -> Result<Structure> {
         let db = database_or_current(self.current_database(), database)?;
         structure::introspect(DbKind::Postgres, &db, scope, |sql| {
@@ -609,6 +973,100 @@ impl Connection for Postgres {
                 .map(|r| (0..r.len()).map(|i| text(r, i)).collect())
                 .collect())
         })
+    }
+
+    fn table_props(&mut self, table: &TableRef) -> Result<Option<TableProps>> {
+        let schema = table.schema.as_deref().unwrap_or("public");
+        let db = table.database.clone();
+        props::read(schema, &table.name, |sql| {
+            Ok(self
+                .rows(db.as_deref(), sql)?
+                .iter()
+                .map(|r| (0..r.len()).map(|i| text(r, i)).collect())
+                .collect())
+        })
+        .map(Some)
+    }
+
+    fn object_props(
+        &mut self,
+        object: &crate::pg::objects::PgObjectRef,
+    ) -> Result<Option<crate::pg::objects::PgObjectProps>> {
+        let db = object.database().map(str::to_string);
+        objects::read(object, |sql| {
+            Ok(self
+                .rows(db.as_deref(), sql)?
+                .iter()
+                .map(|r| (0..r.len()).map(|i| text(r, i)).collect())
+                .collect())
+        })
+        .map(Some)
+    }
+
+    fn roles(&mut self) -> Result<Option<Vec<PgRole>>> {
+        roles::read(|sql| {
+            Ok(self
+                .rows(None, sql)?
+                .iter()
+                .map(|r| (0..r.len()).map(|i| text(r, i)).collect())
+                .collect())
+        })
+        .map(Some)
+    }
+
+    fn tablespaces(&mut self) -> Result<Option<crate::pg::PgTablespaces>> {
+        server::tablespaces(|sql| {
+            Ok(self
+                .rows(None, sql)?
+                .iter()
+                .map(|r| (0..r.len()).map(|i| text(r, i)).collect())
+                .collect())
+        })
+        .map(Some)
+    }
+
+    fn settings(&mut self) -> Result<Option<Vec<crate::pg::PgSetting>>> {
+        server::settings(|sql| {
+            Ok(self
+                .rows(None, sql)?
+                .iter()
+                .map(|r| (0..r.len()).map(|i| text(r, i)).collect())
+                .collect())
+        })
+        .map(Some)
+    }
+
+    fn activity(
+        &mut self,
+        database: Option<&str>,
+    ) -> Result<Option<crate::pg::activity::PgActivity>> {
+        activity::read(database, |sql| {
+            Ok(self
+                .rows(None, sql)?
+                .iter()
+                .map(|r| (0..r.len()).map(|i| text(r, i)).collect())
+                .collect())
+        })
+        .map(Some)
+    }
+
+    fn signal_backend(
+        &mut self,
+        pid: i32,
+        terminate: bool,
+        backend_start: Option<&str>,
+        reader: Option<i32>,
+        database: Option<&str>,
+    ) -> Result<Option<bool>> {
+        use crate::pg::activity::{guarded_signal_sql, signal_outcome};
+        let sql = guarded_signal_sql(pid, terminate, backend_start, reader, database);
+        let started = Instant::now();
+        let result = self.rows(None, &sql).and_then(|rows| {
+            let row: Option<Vec<Option<String>>> =
+                rows.first().map(|r| (0..r.len()).map(|i| text(r, i)).collect());
+            signal_outcome(pid, row.as_deref()).map_err(DbError::Query)
+        });
+        log_statement(DbKind::Postgres, "signal", &sql, false, started, result).map(Some)
     }
 }
 
@@ -777,12 +1235,14 @@ mod tests {
         assert!(matches!(connect(&cfg), Err(DbError::Connect(_))));
     }
 
-    /// Needs a server: `DBX_TEST_PG_URL=postgres://postgres:pw@localhost/postgres`. Creates and
-    /// drops a schema named `dbx_test` in that database.
+    /// Needs a server: `DBX_TEST_PG_URL=postgres://postgres:pw@localhost/postgres`. Without it the
+    /// test returns at once. Creates and drops a schema named `dbx_test` in that database. The
+    /// rest of the live suite is in `live.rs`.
     #[test]
-    #[ignore = "needs DBX_TEST_PG_URL"]
     fn live_server() {
-        let url = std::env::var("DBX_TEST_PG_URL").expect("DBX_TEST_PG_URL");
+        let Some(url) = std::env::var("DBX_TEST_PG_URL").ok().filter(|u| !u.is_empty()) else {
+            return;
+        };
         let cfg = parse_connection_string(&url).unwrap();
         let mut c = connect(&cfg).unwrap();
         c.ping().unwrap();
@@ -829,7 +1289,11 @@ mod tests {
                 .any(|s| s == "pg_catalog" || s == "information_schema")
         );
         let objs = c.objects(&home, Some("dbx_test")).unwrap();
-        let kinds: Vec<_> = objs.iter().map(|o| (o.name.as_str(), o.kind)).collect();
+        let kinds: Vec<_> = objs
+            .iter()
+            .filter(|o| o.kind.is_relation())
+            .map(|o| (o.name.as_str(), o.kind))
+            .collect();
         assert_eq!(
             kinds,
             [
@@ -838,7 +1302,12 @@ mod tests {
                 ("v", ObjectKind::View)
             ]
         );
-        assert_eq!(objs[1].comment.as_deref(), Some("people"));
+        assert!(
+            objs.iter()
+                .any(|o| o.name == "person_id_seq" && o.kind == ObjectKind::Sequence)
+        );
+        let person = objs.iter().find(|o| o.name == "person").unwrap();
+        assert_eq!(person.comment.as_deref(), Some("people"));
 
         let scope = StructureScope {
             schema: Some("dbx_test".into()),
@@ -934,10 +1403,11 @@ mod tests {
         );
         assert_eq!(c.query_with("SELECT 1", &ro).unwrap().rows.len(), 1);
         c.execute("BEGIN").unwrap();
-        assert!(matches!(
-            c.query_with("SELECT 1", &ro),
-            Err(DbError::ReadOnly(_))
-        ));
+        let inside = c.query_with("SELECT 1", &ro);
+        assert!(matches!(inside, Err(DbError::ReadOnly(_))), "{inside:?}");
+        // the caller's transaction is still open and still read-write
+        c.execute("INSERT INTO dbx_test.person (name) VALUES ('kept')")
+            .unwrap();
         c.execute("ROLLBACK").unwrap();
         assert_eq!(count(&mut c), Value::Int(2));
         let mut ro_cfg = cfg.clone();
@@ -991,6 +1461,47 @@ mod tests {
             c.explain("SELECT 1; DELETE FROM dbx_test.person", false)
                 .is_err()
         );
+        // under the guard, a plain plan runs read-only too
+        let guarded = crate::plan::ExplainOptions {
+            read_only: true,
+            ..Default::default()
+        };
+        assert!(c.explain_with("SELECT 1", &guarded).is_ok());
+        // an analyze inside an open read-write transaction asks first, then runs under a
+        // savepoint and leaves that transaction open
+        let analyze = crate::plan::ExplainOptions {
+            analyze: true,
+            ..Default::default()
+        };
+        c.execute("BEGIN").unwrap();
+        let asks = c.explain_with("SELECT 1", &analyze);
+        assert!(matches!(asks, Err(DbError::NeedsConfirm(_))), "{asks:?}");
+        let confirmed = crate::plan::ExplainOptions {
+            confirmed: true,
+            ..analyze
+        };
+        c.explain_with("DELETE FROM dbx_test.person", &confirmed)
+            .unwrap();
+        assert_eq!(count(&mut c), Value::Int(2));
+        assert!(matches!(
+            c.explain_with("SELECT 1", &guarded),
+            Err(DbError::ReadOnly(_))
+        ));
+        c.execute("ROLLBACK").unwrap();
+        // inside a read-only transaction nothing can write: no confirm
+        c.execute("BEGIN READ ONLY").unwrap();
+        c.explain_with("SELECT 1", &analyze).unwrap();
+        c.execute("ROLLBACK").unwrap();
+        // an aborted transaction is the guard's refusal, not the server's 25P02
+        c.execute("BEGIN").unwrap();
+        assert!(c.query("SELECT 1/0", None).is_err());
+        let aborted = c.query_with("SELECT 1", &ro);
+        assert!(matches!(aborted, Err(DbError::ReadOnly(_))), "{aborted:?}");
+        c.execute("ROLLBACK").unwrap();
+        // a read-only connection never refuses ROLLBACK or COMMIT
+        rc.execute("ROLLBACK").unwrap();
+        rc.execute("COMMIT").unwrap();
+        assert_eq!(count(&mut rc), Value::Int(2));
 
         // approximate counts (`None` before ANALYZE on 14+, `Some(0)` on older servers)
         c.execute("ANALYZE dbx_test.person").unwrap();

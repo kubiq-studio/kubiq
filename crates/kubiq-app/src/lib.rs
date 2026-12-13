@@ -214,6 +214,16 @@ pub struct Contributions {
     /// the other host services. `register` substitutes by id. Unconditional, for the reason
     /// `task_providers` is.
     pub runbook_providers: kubiq_host::runbook::Registry,
+    /// The extension handlers (`kubiq_host::ext::Handler`, `D265`): what answers an edition's own
+    /// `Message::Ext` traffic on the host, by extension id. Empty in the base. Handed to the
+    /// coordinator with the other host services. `register` substitutes by id. Unconditional, for
+    /// the reason `task_providers` is.
+    pub ext_handlers: kubiq_host::ext::Registry,
+    /// The MCP servers an edition adds for its agents (`kubiq_host::mcp::ext`, `D268`): a slug,
+    /// its tools and a handler that gets the caller, the SQL servers' reach and `DbReach`. Empty in
+    /// the base. Handed to the coordinator, which puts each one in the catalogue. `register`
+    /// substitutes by slug. Unconditional, for the reason `task_providers` is.
+    pub mcp_servers: kubiq_host::mcp::ext::Registry,
     /// The settings container, both instances — the application overlay and the project dialog
     /// (`D180`). Seeded with the base's own 15 + 8.
     #[cfg(feature = "ui")]
@@ -262,6 +272,19 @@ pub struct Contributions {
     /// in the base. See `kubiq::ext::titlebar`.
     #[cfg(feature = "ui")]
     pub titlebar_items: kubiq::ext::Registry<kubiq::ext::titlebar::TitlebarItemSpec>,
+    /// The centre panels an edition draws, `PanelKind::Extension` (`D265`). Empty in the base.
+    /// See `kubiq::ext::panel`.
+    #[cfg(feature = "ui")]
+    pub ext_panels: kubiq::ext::Registry<kubiq::ext::panel::ExtPanelSpec>,
+    /// What a window does with an inbound `Message::Ext`, by extension id (`D265`) — the interface
+    /// half of [`Self::ext_handlers`]. Empty in the base. See `kubiq::ext::message`.
+    #[cfg(feature = "ui")]
+    pub ext_receivers: kubiq::ext::Registry<kubiq::ext::message::ExtReceiverSpec>,
+    /// The Admin group's rows and the right-click entries of an advanced PostgreSQL connection
+    /// (`D265`). Seeded with the base's own four rows — Activity, Roles, Tablespaces, Settings;
+    /// the menu group is empty in the base. See `kubiq::ext::db_admin`.
+    #[cfg(feature = "ui")]
+    pub db_admin_providers: kubiq::ext::Registry<kubiq::ext::db_admin::DbAdminSpec>,
 }
 
 impl Default for Contributions {
@@ -271,6 +294,8 @@ impl Default for Contributions {
             runner_sources: kubiq_host::runners::Registry::with_defaults(),
             drone_endpoints: kubiq_host::drone_modes::Registry::new(),
             runbook_providers: kubiq_host::runbook::Registry::new(),
+            ext_handlers: kubiq_host::ext::Registry::new(),
+            mcp_servers: kubiq_host::mcp::ext::Registry::new(),
             #[cfg(feature = "ui")]
             settings_sections: kubiq::ext::settings::base_registry(),
             #[cfg(feature = "ui")]
@@ -289,6 +314,12 @@ impl Default for Contributions {
             remote_blocks: kubiq::ext::remote::base_registry(),
             #[cfg(feature = "ui")]
             titlebar_items: kubiq::ext::titlebar::base_registry(),
+            #[cfg(feature = "ui")]
+            ext_panels: kubiq::ext::panel::base_registry(),
+            #[cfg(feature = "ui")]
+            ext_receivers: kubiq::ext::message::base_registry(),
+            #[cfg(feature = "ui")]
+            db_admin_providers: kubiq::ext::db_admin::base_registry(),
         }
     }
 }
@@ -473,6 +504,8 @@ pub fn run(boot: Boot) {
         pending,
         drones,
         boot.contributions.runbook_providers,
+        boot.contributions.ext_handlers,
+        boot.contributions.mcp_servers,
     );
 
     // After the coordinator, so a client that attaches in the same breath has something to talk to,
@@ -555,6 +588,9 @@ pub fn run(boot: Boot) {
         kubiq::ext::viewer::install(boot.contributions.viewers);
         kubiq::ext::remote::install(boot.contributions.remote_blocks);
         kubiq::ext::titlebar::install(boot.contributions.titlebar_items);
+        kubiq::ext::panel::install(boot.contributions.ext_panels);
+        kubiq::ext::message::install(boot.contributions.ext_receivers);
+        kubiq::ext::db_admin::install(boot.contributions.db_admin_providers);
         window(hub, paths, listener);
     }
 }
@@ -606,11 +642,13 @@ fn window(hub: bus::Hub, paths: Vec<PathBuf>, listener: Option<handoff::Listener
         app::BusHub::install(hub, cx);
 
         // The host's worker threads are not joined on quit, so the database SSH tunnels — `ssh`
-        // children in process groups of their own — are ended here, whichever path quits; and on
+        // children in process groups of their own — and the backup and restore tools are ended
+        // here, whichever path quits; and on
         // a panic of this thread, which takes the process with it. This binary is the one place
         // that names both halves, so it is where the host is told.
         cx.on_app_quit(|_| {
             kubiq_host::db::tunnel::kill_all_tunnels();
+            kubiq_host::db::utility::kill_all();
             async {}
         })
         .detach();
@@ -618,6 +656,7 @@ fn window(hub: bus::Hub, paths: Vec<PathBuf>, listener: Option<handoff::Listener
         std::panic::set_hook(Box::new(move |info| {
             if std::thread::current().name() == Some("main") {
                 kubiq_host::db::tunnel::kill_all_tunnels();
+                kubiq_host::db::utility::kill_all();
             }
             previous(info);
         }));

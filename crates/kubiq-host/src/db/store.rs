@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use kubiq_db::conn::ConnectionConfig;
+use kubiq_db::conn::{ConnectionConfig, DbKind};
 use kubiq_proto::db::{DbAgentAccess, DbAgentSettings};
 use kubiq_proto::ids::{DbConnId, ProjectId, SshProfileId};
 
@@ -47,6 +47,9 @@ pub struct StoredConnection {
     pub agent: DbAgentSettings,
     /// The SSH profile to tunnel through; `None` dials direct.
     pub ssh: Option<SshProfileId>,
+    /// The PostgreSQL advanced mode, shared in `db.toml`. [`normalise`] forces it off for any
+    /// other engine and for a read-only connection.
+    pub advanced: bool,
 }
 
 impl StoredConnection {
@@ -56,6 +59,7 @@ impl StoredConnection {
             config,
             agent: DbAgentSettings::default(),
             ssh: None,
+            advanced: false,
         }
     }
 }
@@ -89,6 +93,8 @@ struct SharedRow {
     id: DbConnId,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     description: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    advanced: bool,
     #[serde(flatten)]
     config: ConnectionConfig,
 }
@@ -132,6 +138,7 @@ fn split(connection: &StoredConnection) -> (SharedRow, Option<LocalRow>) {
     let shared = SharedRow {
         id: connection.id,
         description: agent.description.clone(),
+        advanced: connection.advanced,
         config: connection.config.clone(),
     };
     (shared, local)
@@ -148,6 +155,7 @@ fn join(shared: SharedRow, local: Option<&LocalRow>) -> StoredConnection {
             description: shared.description,
         },
         ssh: local.and_then(|l| l.ssh),
+        advanced: shared.advanced,
     }
 }
 
@@ -157,6 +165,8 @@ fn join(shared: SharedRow, local: Option<&LocalRow>) -> StoredConnection {
 pub fn normalise(list: &mut [StoredConnection]) {
     let mut seen_default = false;
     for connection in list {
+        connection.advanced &= connection.config.kind == DbKind::Postgres
+            && !connection.config.read_only;
         let agent = &mut connection.agent;
         if connection.config.read_only && agent.access == DbAgentAccess::Rw {
             agent.access = DbAgentAccess::Ro;
@@ -358,6 +368,25 @@ mod tests {
             default,
             description: description.into(),
         }
+    }
+
+    #[test]
+    fn advanced_is_kept_for_writable_postgres_only() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("db.toml");
+        let mut writable = postgres();
+        writable.config.read_only = false;
+        writable.advanced = true;
+        let mut read_only = postgres();
+        read_only.advanced = true;
+        let mut lite = sqlite(Path::new(":memory:"));
+        lite.advanced = true;
+        save(&files(&path), None, &[writable.clone(), read_only, lite]).expect("saves");
+        let raw = std::fs::read_to_string(&path).expect("reads");
+        assert_eq!(raw.matches("advanced = true").count(), 1);
+        let back = load(&files(&path), None).expect("loads");
+        assert_eq!(back.iter().filter(|c| c.advanced).count(), 1);
+        assert!(back[0].advanced && back[0].id == writable.id);
     }
 
     #[test]

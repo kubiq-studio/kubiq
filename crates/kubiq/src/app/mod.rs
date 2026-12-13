@@ -802,6 +802,10 @@ pub struct AppState {
     pinned_tabs: HashSet<PanelKind>,
     /// Panels waiting for the frame that can put them in the dock or take them out of it.
     pending_panels: Vec<PanelEdit>,
+    /// The project each extension panel was opened in, by panel key: the panel is drawn only
+    /// while that project is on screen. A panel restored from a saved layout has no entry and is
+    /// drawn with any project.
+    ext_projects: HashMap<String, ProjectId>,
     /// Whether the close question has already been answered yes, so the close that follows it is
     /// let through rather than asked about again.
     pub(super) closing: bool,
@@ -817,6 +821,9 @@ pub struct AppState {
     /// last project's search results. A blob that names them puts them back, which is the whole
     /// difference between remembered and inherited.
     reset_furniture: bool,
+    /// The Jobs panel's redraw loop runs: one per window, while any project has a job queued or
+    /// running (`app/db/maintenance.rs`).
+    db_jobs_ticking: bool,
     /// A rail-mode switch whose mode had no arrangement to restore: which edge regions that mode's
     /// defaults put on screen, for the frame that has a window to force them with.
     pending_regions: Option<(bool, bool, bool)>,
@@ -1159,6 +1166,9 @@ pub struct AppState {
     /// on Enter and on blur rather than on a keystroke: every commit writes a file on the host.
     pub search_excludes_input: Entity<InputState>,
     pub search_fallbacks_input: Entity<InputState>,
+    /// The Databases section's PostgreSQL tool folders, `<version>=<folder>` pairs, on the two
+    /// lists' commit rule.
+    pub pg_tool_dirs_input: Entity<InputState>,
     /// The Remote section's drone list URL, on the two lists' commit rule.
     pub drone_list_url_input: Entity<InputState>,
     /// The Isolation section's two host-owned fields: the name of the kept agent home, and the
@@ -1587,8 +1597,9 @@ pub use hosts::{
 mod db;
 mod devtools;
 mod drone_modes;
+mod extension;
 mod image_edit;
-pub use db::{DbPageRequest, DbQueryReply, DbQueryRequest};
+pub use db::{DbPageRequest, DbQueryReply, DbQueryRequest, UtilityRun};
 mod kb;
 mod mark;
 mod mission;

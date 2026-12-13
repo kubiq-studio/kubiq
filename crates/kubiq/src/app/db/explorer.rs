@@ -6,9 +6,11 @@
 //! because the filter asked — the filter reads what is already loaded.
 
 use super::*;
+use crate::ext::SlotId;
 use crate::state::MenuId;
 use crate::state::db::open_file::{SQLITE_HEADER, has_sqlite_header};
 use crate::state::db::tree::{DbAction, DbKey, DbMenu, DbTreeState, NodeKind, Toggled};
+use crate::state::db::utility::UtilityKind;
 use crate::state::db::{DbmlSink, SqliteOpen, SqliteStage, SqliteStep};
 use gpui::ClipboardItem;
 use kubiq_proto::db::{DbConnState, DbKind, DbListing};
@@ -61,7 +63,7 @@ impl AppState {
     // ── Opening and fetching ────────────────────────────────────────
 
     /// Run a tree mutation that may need a `DbTree` sent, and send it.
-    fn with_db_tree(
+    pub(super) fn with_db_tree(
         &mut self,
         conn: DbConnId,
         cx: &mut Context<Self>,
@@ -110,7 +112,24 @@ impl AppState {
             return;
         };
         let (relation, expandable) = (node.table_ref().is_some(), node.expandable());
+        let admin = node.admin_panel();
+        // A sequence or a function has no table: a double-click opens its object panel.
+        let leaf = (!relation && !expandable && db.tree.advanced.contains(&conn))
+            .then(|| crate::state::db::object::object_ref(node))
+            .flatten();
         self.focus_db_tree(window, cx);
+        if let Some(panel) = admin {
+            self.open_db_admin_panel(conn, panel, window, cx);
+            cx.notify();
+            return;
+        }
+        if let Some(object) = leaf {
+            if clicks >= 2 {
+                self.open_db_object(conn, object, cx);
+            }
+            cx.notify();
+            return;
+        }
         match relation {
             true if clicks >= 2 => self.open_db_node_table(conn, &id, cx),
             true => {}
@@ -118,6 +137,27 @@ impl AppState {
             false => {}
         }
         cx.notify();
+    }
+
+    /// Run the `ext::db_admin` entry an Admin row stands for — the base's own open a panel.
+    fn open_db_admin_panel(
+        &mut self,
+        conn: DbConnId,
+        entry: SlotId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(entry) = crate::ext::db_admin::entry(entry) else {
+            return;
+        };
+        let target = crate::ext::db_admin::DbAdminTarget {
+            project: self.project(cx),
+            conn,
+            label: entry.label.to_string(),
+            database: None,
+            table: None,
+        };
+        (entry.open)(self, target, window, cx);
     }
 
     /// Open the table or view a tree node stands for, and tell its tab what the tree knows that
@@ -214,12 +254,19 @@ impl AppState {
         let Some(node) = self
             .db(cx)
             .and_then(|db| db.tree.node(conn, &menu.node))
-            .map(|node| (node.label.clone(), node.database(), node.table_ref()))
+            .map(|node| {
+                (
+                    node.label.clone(),
+                    node.database(),
+                    node.table_ref(),
+                    crate::state::db::object::object_ref(node),
+                )
+            })
         else {
             cx.notify();
             return;
         };
-        let (label, database, table) = node;
+        let (label, database, table, object) = node;
 
         match action {
             DbAction::Connect => self.connect_db(conn, cx),
@@ -264,9 +311,66 @@ impl AppState {
                     self.open_db_node_table(conn, &menu.node, cx);
                 }
             }
+            // Properties: the object panel of a database, a schema, a view, a sequence or a
+            // function; the table tab, on its General view, of a table.
+            DbAction::Properties => {
+                if let Some(object) = object {
+                    self.open_db_object(conn, object, cx);
+                } else if let Some(table) = &table {
+                    self.open_db_node_table(conn, &menu.node, cx);
+                    let key = crate::state::db::db_table_key(conn, table);
+                    self.db_table_set_view(&key, crate::state::db::table::TableView::General, cx);
+                }
+            }
+            // Copy DDL: ask for the properties. Their reply puts the DDL on the clipboard.
+            DbAction::CopyDdl => {
+                if let Some(object) = object {
+                    let request = self.ask_db_object_props(project, conn, object);
+                    if let Some(open) = self.projects.get_mut(&project) {
+                        open.db.ddl_copies.push(request);
+                    }
+                } else if let Some(table) = table {
+                    let request = self.ask_db_table_props(project, conn, table);
+                    if let Some(open) = self.projects.get_mut(&project) {
+                        open.db.ddl_copies.push(request);
+                    }
+                }
+            }
             DbAction::CopyName => cx.write_to_clipboard(ClipboardItem::new_string(label)),
             DbAction::CopyDbml => self.export_dbml(conn, &menu.node, DbmlSink::Copy, cx),
             DbAction::OpenDbml => self.export_dbml(conn, &menu.node, DbmlSink::Open, cx),
+            DbAction::Maintenance(kind) => self.open_db_maintenance(conn, &menu.node, kind, cx),
+            DbAction::Copy(direction) => self.open_db_copy(conn, &menu.node, direction, cx),
+            DbAction::Backup => self.open_db_utility(conn, &menu.node, UtilityKind::Backup, cx),
+            DbAction::Restore => self.open_db_utility(conn, &menu.node, UtilityKind::Restore, cx),
+            DbAction::NewDatabase => self.open_db_create(
+                conn,
+                crate::state::db::object::CreateKind::Database,
+                None,
+                menu.node.clone(),
+                window,
+                cx,
+            ),
+            DbAction::NewSchema => self.open_db_create(
+                conn,
+                crate::state::db::object::CreateKind::Schema,
+                database,
+                menu.node.clone(),
+                window,
+                cx,
+            ),
+            DbAction::Ext(index) => {
+                if let Some(entry) = crate::ext::db_admin::menu_entries().get(index) {
+                    let target = crate::ext::db_admin::DbAdminTarget {
+                        project: Some(project),
+                        conn,
+                        label,
+                        database,
+                        table,
+                    };
+                    (entry.open)(self, target, window, cx);
+                }
+            }
             DbAction::Separator => {}
         }
         cx.notify();
@@ -330,7 +434,9 @@ impl AppState {
                         .quietly(),
                 );
             }
-            (Ok(text), DbmlSink::Open) => self.open_untitled_named(&name, text, cx),
+            (Ok(text), DbmlSink::Open) => {
+                self.open_untitled_named(&name, text, cx);
+            }
             (Err(failure), _) => self.raise_notification(
                 NotificationRequest::error(
                     Family::Kubiq,
@@ -453,6 +559,7 @@ impl AppState {
                 false,
                 Default::default(),
                 None,
+                false,
             ),
             SqliteStep::Reveal(conn) => {
                 if self.project(cx) == Some(project) {
@@ -546,10 +653,17 @@ impl AppState {
                 let Some((conn, id, _)) = self.db_cursor(cx) else {
                     return false;
                 };
-                let relation = self
+                let (relation, admin) = self
                     .db(cx)
                     .and_then(|db| db.tree.node(conn, &id))
-                    .is_some_and(|node| node.table_ref().is_some());
+                    .map_or((false, None), |node| {
+                        (node.table_ref().is_some(), node.admin_panel())
+                    });
+                if let Some(panel) = admin {
+                    self.open_db_admin_panel(conn, panel, window, cx);
+                    self.reveal_db_cursor(cx);
+                    return true;
+                }
                 match relation {
                     true => self.open_db_node_table(conn, &id, cx),
                     false => self.toggle_db_node(conn, id, cx),

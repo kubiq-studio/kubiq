@@ -243,6 +243,12 @@ impl WorkbenchPanel {
                 label: "Help".into(),
                 ..TabInfo::default()
             },
+            // An edition's panel names itself; a key with no spec shows the key.
+            PanelKind::Extension(key) => TabInfo {
+                label: crate::ext::panel::spec(key)
+                    .map_or_else(|| key.clone().into(), |spec| (spec.title)(app, key, cx)),
+                ..TabInfo::default()
+            },
             // A mission's tab names the mission the way a file's names its file: the project's
             // own word for one (M18) and the anchor task's key, which is what the reader knows it
             // by. A window no longer holding the task falls back to the term alone.
@@ -399,6 +405,13 @@ impl WorkbenchPanel {
             // dirty dot and their running pulse are the panel packages' to say.
             PanelKind::DbTable(key) => db::table::tab(app, key, cx),
             PanelKind::DbSql(key) => db::sql::tab(app, key),
+            PanelKind::DbRoles(key) => db::roles::tab(app, key, cx),
+            PanelKind::DbActivity(key) => db::activity::tab(app, key, cx),
+            PanelKind::DbTablespaces(key) => db::tablespaces::tab(app, key, cx),
+            PanelKind::DbSettings(key) => db::pg_settings::tab(app, key, cx),
+            PanelKind::DbPlan(key) => db::analyzer::tab(app, key),
+            PanelKind::DbObject(key) => db::object::tab(app, key, cx),
+            PanelKind::DbJobs => db::jobs::tab(app, cx),
             PanelKind::Browser(key) => browser::tab(app, key, cx),
             // One slot, two things in it: the tab says which, the way a file's tab says what it is
             // looking at.
@@ -657,6 +670,7 @@ impl BasePanel for WorkbenchPanel {
             && kind.db_key().is_none()
             && kind.browser_key().is_none()
             && kind.chat_id().is_none()
+            && kind.ext_key().is_none()
         {
             return;
         }
@@ -697,8 +711,18 @@ impl BasePanel for WorkbenchPanel {
                 }
                 PanelKind::File(key) => app.closed_file_panel(key, cx),
                 PanelKind::Kb(key) => app.closed_kb_panel(key, cx),
-                PanelKind::DbTable(_) | PanelKind::DbSql(_) => app.closed_db_panel(&kind, cx),
+                PanelKind::DbTable(_)
+                | PanelKind::DbSql(_)
+                | PanelKind::DbRoles(_)
+                | PanelKind::DbActivity(_)
+                | PanelKind::DbTablespaces(_)
+                | PanelKind::DbSettings(_)
+                | PanelKind::DbPlan(_)
+                | PanelKind::DbObject(_) => {
+                    app.closed_db_panel(&kind, cx)
+                }
                 PanelKind::Browser(_) => app.closed_browser_panel(&kind, cx),
+                PanelKind::Extension(_) => app.closed_ext_panel(&kind, cx),
                 PanelKind::Chat(id) => {
                     // The agent has to be read before the tab goes: `closed_chat_tab` takes the
                     // tab out of the project, and the attachment goes with it.
@@ -732,6 +756,7 @@ impl BasePanel for WorkbenchPanel {
             .or_else(|| self.kind.kb_key())
             .or_else(|| self.kind.db_key())
             .or_else(|| self.kind.board_key())
+            .or_else(|| self.kind.ext_key())
         {
             state.info = PanelInfo::panel(file_payload(key));
         }
@@ -833,8 +858,15 @@ fn body(
         PanelKind::KbExplorer => kb::render(app, cx),
         PanelKind::Kb(key) => drop_target(kb::render_doc(app, key, window, cx), cx),
         PanelKind::DbExplorer => db::explorer::render(app, cx),
-        PanelKind::DbTable(key) => db::table::render(app, key, cx),
+        PanelKind::DbTable(key) => db::table::render(app, key, window, cx),
         PanelKind::DbSql(key) => db::sql::render(app, key, cx),
+        PanelKind::DbRoles(key) => db::roles::render(app, key, window, cx),
+        PanelKind::DbActivity(key) => db::activity::render(app, key, window, cx),
+        PanelKind::DbTablespaces(key) => db::tablespaces::render(app, key, window, cx),
+        PanelKind::DbSettings(key) => db::pg_settings::render(app, key, cx),
+        PanelKind::DbPlan(key) => db::analyzer::render(app, key, window, cx),
+        PanelKind::DbObject(key) => db::object::render(app, key, window, cx),
+        PanelKind::DbJobs => db::jobs::render(app, window, cx),
         PanelKind::Browser(key) => browser::render(app, key, window, cx),
         PanelKind::Task => board::panel(app, window, cx),
         PanelKind::Board(_) => drop_target(centre(app, window, cx), cx),
@@ -842,6 +874,10 @@ fn body(
         PanelKind::Mission(task_id) => mission::render(app, *task_id, window, cx),
         PanelKind::MissionView(task_id) => mission::full::tab(app, *task_id, window, cx),
         PanelKind::Help => help::render(app, window, cx),
+        PanelKind::Extension(key) => match crate::ext::panel::spec(key) {
+            Some(spec) => (spec.render)(app, key, window, cx),
+            None => gpui::div().into_any_element(),
+        },
     }
 }
 
@@ -1609,6 +1645,14 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
         return mission_from_payload(payload)
             .and_then(|kind| kind.mission_id().map(PanelKind::MissionView));
     }
+    // An edition's panel rebuilds from its key, and only while this build has its spec.
+    if name == PanelKind::EXTENSION {
+        let PanelInfo::Panel(payload) = &state.info else {
+            return None;
+        };
+        let key = file_from_payload(payload)?.tab_key()?.to_string();
+        return crate::ext::panel::spec(&key).map(|_| PanelKind::Extension(key));
+    }
     let is_file = name == PanelKind::File(String::new()).name();
     let is_doc = name == PanelKind::Kb(String::new()).name();
     // The two database tabs write the same payload under names of their own, and rebuild from the
@@ -1617,7 +1661,18 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
     let is_table = name == PanelKind::DB_TABLE;
     let is_sql = name == PanelKind::DB_SQL;
     let is_board = name == PanelKind::BOARD;
-    if !is_file && !is_doc && !is_table && !is_sql && !is_board {
+    let is_roles = name == PanelKind::DB_ROLES;
+    let is_spaces = name == PanelKind::DB_TABLESPACES;
+    let is_settings = name == PanelKind::DB_SETTINGS;
+    let is_activity = name == PanelKind::DB_ACTIVITY;
+    // A plan tab keeps its place through a mode or project switch. After a restart its plan is
+    // gone, and the panel stays hidden like any database tab without its state.
+    let is_plan = name == PanelKind::DB_PLAN;
+    if !is_file && !is_doc && !is_table && !is_sql && !is_board && !is_roles && !is_spaces
+        && !is_settings
+        && !is_activity
+        && !is_plan
+    {
         return PanelKind::from_name(&name);
     }
     let PanelInfo::Panel(payload) = &state.info else {
@@ -1629,6 +1684,21 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
     // A knowledge-base document writes the same payload under its own panel name, so what the
     // key rebuilds into is the name's answer rather than the payload's.
     let key = || kind.tab_key().map(str::to_string);
+    if is_roles {
+        return Some(PanelKind::DbRoles(key()?));
+    }
+    if is_activity {
+        return Some(PanelKind::DbActivity(key()?));
+    }
+    if is_plan {
+        return Some(PanelKind::DbPlan(key()?));
+    }
+    if is_spaces {
+        return Some(PanelKind::DbTablespaces(key()?));
+    }
+    if is_settings {
+        return Some(PanelKind::DbSettings(key()?));
+    }
     match (is_doc, is_table, is_sql, is_board) {
         (true, ..) => Some(PanelKind::Kb(key()?)),
         (_, true, ..) => Some(PanelKind::DbTable(key()?)),

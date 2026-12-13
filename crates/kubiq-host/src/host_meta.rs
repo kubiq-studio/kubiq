@@ -125,7 +125,7 @@ fn nonzero(value: u64) -> Option<u64> {
 
 /// Free bytes on the volume holding `path`: the disk whose mount point is the longest prefix
 /// of it, or the first disk when nothing matches. `None` when the disk list cannot be read.
-fn disk_free(path: &std::path::Path) -> Option<u64> {
+pub(crate) fn disk_free(path: &std::path::Path) -> Option<u64> {
     let result = std::panic::catch_unwind(|| {
         use sysinfo::Disks;
         let disks = Disks::new_with_refreshed_list();

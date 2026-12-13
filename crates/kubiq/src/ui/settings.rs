@@ -303,6 +303,24 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
             |ctx, window, cx| search(ctx.app, window, cx),
         ),
     );
+    add(
+        ids::SETTINGS_APP_INTERFACE,
+        section(
+            ids::DATABASES,
+            "Databases",
+            &[
+                "database",
+                "postgresql",
+                "pg_dump",
+                "pg_restore",
+                "psql",
+                "backup",
+                "restore",
+            ],
+            || KubiqIcon::ModeDb.into(),
+            |ctx, window, cx| databases(ctx.app, window, cx),
+        ),
+    );
 
     add(
         ids::SETTINGS_APP_AGENTS,
@@ -1821,6 +1839,37 @@ fn search(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyEle
                 field_status(app, FIELD_SEARCH_FALLBACKS),
             ),
         ],
+    )
+}
+
+/// Where the host finds the PostgreSQL client tools a backup or restore runs: one folder per
+/// major version, as `<version>=<folder>` pairs. Commits on Enter and on blur, the Search lists'
+/// rule.
+fn databases(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    use crate::state::settings::FIELD_PG_TOOL_DIRS;
+    section_page(
+        "app-databases",
+        section_bar("app-databases", "Databases", None, None, None, None),
+        vec![setting_row_status(
+            "PostgreSQL tools",
+            "The folder of pg_dump, pg_restore and psql for each major version, as \
+             16=/usr/lib/postgresql/16/bin, semicolon-separated. A backup or restore looks \
+             here first, the newest version first, then in PATH and the install folders.",
+            div()
+                .flex()
+                .flex_1()
+                .min_w(px(220.))
+                .max_w(px(crate::ui::kit::TEXT_FIELD_MAX))
+                .child(text_field(
+                    "app-settings-pg-tool-dirs",
+                    &app.pg_tool_dirs_input,
+                    Width::Fill,
+                    window,
+                    cx,
+                ))
+                .into_any_element(),
+            field_status(app, FIELD_PG_TOOL_DIRS),
+        )],
     )
 }
 

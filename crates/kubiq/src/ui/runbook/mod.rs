@@ -346,7 +346,7 @@ fn button(
 // ── shared helpers ─────────────────────────────────────────────────────────────────────────
 
 /// Whether the buffer holds exactly `text`. Reads the buffer's rope chunk by chunk: no copy.
-fn holds(buffer: &Entity<EditorState>, text: &str, cx: &gpui::App) -> bool {
+pub(crate) fn holds(buffer: &Entity<EditorState>, text: &str, cx: &gpui::App) -> bool {
     let rope = buffer.read(cx).text();
     if rope.len() != text.len() {
         return false;

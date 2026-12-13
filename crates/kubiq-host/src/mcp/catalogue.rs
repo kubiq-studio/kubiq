@@ -362,7 +362,7 @@ const SQL_LIST_CONNECTIONS: ToolSpec = ToolSpec {
 };
 const SQL_LIST_OBJECTS: ToolSpec = ToolSpec {
     name: "list_objects",
-    description: "List what a connection holds: with no `database` its databases, with one its schemas, with a `schema` its tables and views. Cheap; use it before writing SQL against names you have guessed.",
+    description: "List what a connection holds: with no `database` its databases, with one its schemas, with a `schema` its tables, views, sequences and functions. A function's `args` (its identity arguments) tell its overloads apart. On PostgreSQL, aggregates and the functions of an extension are left out. Cheap; use it before writing SQL against names you have guessed.",
     schema: r#"{
         "type": "object",
         "properties": {
@@ -419,7 +419,7 @@ const SQL_QUERY: ToolSpec = ToolSpec {
 };
 const SQL_EXECUTE: ToolSpec = ToolSpec {
     name: "execute",
-    description: "Run up to 20 statements that may change data or schema, one after another, each committed on its own. Stops at the first failure and reports what ran. Only on connections with read-write access. Rows a statement returns (`returning`) obey `max_rows` and `max_field_size` as in query. Pass `panel` to also show the statements to the user in a named query panel.",
+    description: "Ask to run up to 20 statements that may change data or schema. Nothing runs at once: the user is asked to Apply or Reject them when your turn ends, so end your turn after this call. Once applied they run one after another, each committed on its own, stopping at the first failure, and the result arrives as your next message. Only on connections with read-write access. Rows a statement returns (`returning`) obey `max_rows` and `max_field_size` as in query. Pass `panel` to also show the statements to the user in a named query panel when they run.",
     schema: r#"{
         "type": "object",
         "properties": {
@@ -485,7 +485,7 @@ const SQL_EDIT_EDITOR: ToolSpec = ToolSpec {
 };
 const SQL_RUN_EDITOR: ToolSpec = ToolSpec {
     name: "run_editor",
-    description: "Run the text of a named editor (every statement in it, at most 20) on its connection and show the result in that editor's panel. Read-only on the read server; the write server runs it with write access. Output and limits as in query.",
+    description: "Run the text of a named editor (every statement in it, at most 20) on its connection and show the result in that editor's panel. Read-only on the read server. On the write server, text that only reads runs at once; text that may write waits for the user to Apply it when your turn ends, exactly as execute does, and the result arrives as your next message. Output and limits as in query.",
     schema: r#"{
         "type": "object",
         "properties": {
@@ -495,6 +495,354 @@ const SQL_RUN_EDITOR: ToolSpec = ToolSpec {
             "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
         },
         "required": ["name", "max_rows", "max_field_size"]
+    }"#,
+};
+
+const SQL_TABLE_PROPERTIES: ToolSpec = ToolSpec {
+    name: "table_properties",
+    description: "Everything about one PostgreSQL table, as the user's Properties tabs show it: general (owner, tablespace, comment, size), columns, constraints, indexes, privileges, statistics and the DDL. Needs a connection with the PostgreSQL advanced mode on (list_connections says `advanced`).",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Omit for the connection's own."},
+            "schema": {"type": "string", "default": "public"},
+            "table": {"type": "string"},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        },
+        "required": ["table"]
+    }"#,
+};
+/// The arguments `object_properties` and `object_ddl` share.
+macro_rules! pg_object_schema {
+    () => {
+        r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "kind": {"type": "string", "enum": ["database", "schema", "view", "sequence", "function"], "description": "view covers materialized views; function covers procedures."},
+            "database": {"type": "string", "description": "The database the object is in. Omit for the connection's own. Not used for kind database."},
+            "schema": {"type": "string", "default": "public", "description": "For view, sequence and function."},
+            "name": {"type": "string"},
+            "args": {"type": "string", "description": "A function's identity arguments, as `integer, text`. Needed only for an overloaded name."},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        },
+        "required": ["kind", "name"]
+    }"#
+    };
+}
+const SQL_OBJECT_PROPERTIES: ToolSpec = ToolSpec {
+    name: "object_properties",
+    description: "The properties of one PostgreSQL database, schema, view or materialized view, sequence, or function or procedure, as the user's object panel shows them, with its DDL. A database: owner, encoding, collation, locale provider, tablespace, connection limit, template and connection flags, size, comment, privileges. A schema: owner, comment, privileges, object counts. A view: owner, definition, options (check_option, security_barrier, security_invoker), comment, privileges, and for a materialized view populated, tablespace and indexes. A sequence: type, start, increment, bounds, cache, cycle, owning column, last value. A function: arguments, result, language, volatility, strict, security definer, parallel, cost, rows, settings, body. Needs a connection with the PostgreSQL advanced mode on.",
+    schema: pg_object_schema!(),
+};
+const SQL_OBJECT_DDL: ToolSpec = ToolSpec {
+    name: "object_ddl",
+    description: "The reverse-engineered DDL of one PostgreSQL database, schema, view or materialized view, sequence, or function or procedure: the CREATE statement, then its owner, comment and grants. Needs a connection with the PostgreSQL advanced mode on. For a table use table_properties.",
+    schema: pg_object_schema!(),
+};
+const SQL_LIST_ROLES: ToolSpec = ToolSpec {
+    name: "list_roles",
+    description: "Every role of a PostgreSQL server: its attributes (login, superuser, createdb, createrole, inherit, replication, bypassrls, connection limit, expiry), memberships, parameters and comment. Needs a connection with the PostgreSQL advanced mode on.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        }
+    }"#,
+};
+const SQL_LIST_TABLESPACES: ToolSpec = ToolSpec {
+    name: "list_tablespaces",
+    description: "Every tablespace of a PostgreSQL server: owner, location, size in bytes (null when you may not read it), options and comment. Needs a connection with the PostgreSQL advanced mode on.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        }
+    }"#,
+};
+const SQL_LIST_SETTINGS: ToolSpec = ToolSpec {
+    name: "list_settings",
+    description: "The server settings of a PostgreSQL server, as pg_settings shows them: name, setting, unit, category, short description, context (when a change takes effect), source and pending_restart. Read-only. Pass `filter` to narrow by name (e.g. \"vacuum\"): the full list is long. Needs a connection with the PostgreSQL advanced mode on.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "filter": {"type": "string", "description": "A part of the setting name, any case. Omit for every setting."},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        }
+    }"#,
+};
+const SQL_LIST_ACTIVITY: ToolSpec = ToolSpec {
+    name: "list_activity",
+    description: "What a PostgreSQL server is doing now, as the user's Activity panel shows it: the client sessions (pid, user, application, database, state, wait, seconds in the query or state, the query, blocked_by: the pids it waits for, own: Kubiq's own session), the locks (pid, relation, lock type, mode, granted), the prepared transactions, and the cumulative counters (transactions, blocks hit and read, temp files and bytes, sampled_at). A rate is the difference of two calls over their sampled_at. Needs a connection with the PostgreSQL advanced mode on.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Only this database's sessions, locks and counters. Omit for every database."},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        }
+    }"#,
+};
+const SQL_CANCEL_BACKEND: ToolSpec = ToolSpec {
+    name: "cancel_backend",
+    description: "Ask to cancel the running query of one PostgreSQL session (pg_cancel_backend). The session stays connected. Nothing runs at once: the user is asked to Apply or Reject it when your turn ends, so end your turn after this call. The outcome arrives as your next message. Find the pid with list_activity. Needs a connection with the PostgreSQL advanced mode on.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "pid": {"type": "integer", "minimum": 1},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        },
+        "required": ["pid"]
+    }"#,
+};
+const SQL_TERMINATE_BACKEND: ToolSpec = ToolSpec {
+    name: "terminate_backend",
+    description: "Ask to end one PostgreSQL session (pg_terminate_backend). Its open transaction rolls back and its client loses the connection. Nothing runs at once: the user is asked to Apply or Reject it when your turn ends, so end your turn after this call. The outcome arrives as your next message. Prefer cancel_backend when only a query must stop. Needs a connection with the PostgreSQL advanced mode on.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "pid": {"type": "integer", "minimum": 1},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        },
+        "required": ["pid"]
+    }"#,
+};
+const SQL_RUN_MAINTENANCE: ToolSpec = ToolSpec {
+    name: "run_maintenance",
+    description: "Ask to run one PostgreSQL maintenance statement: VACUUM, ANALYZE, REINDEX or CLUSTER. It runs in autocommit on an admin session, outside any transaction. Nothing runs at once: the user is asked to Apply or Reject the exact statement when your turn ends, so end your turn after this call. The outcome arrives as your next message, with the server's notices (VERBOSE output): the first 100 and the last 100 lines. VACUUM FULL, REINDEX without concurrently and CLUSTER lock the table for their whole run. Needs a connection with the PostgreSQL advanced mode on. An option the server version lacks is refused with the version it needs.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Omit for the connection's own. A database target runs in that database."},
+            "action": {"type": "string", "enum": ["vacuum", "analyze", "reindex", "cluster"]},
+            "target": {"type": "string", "enum": ["database", "schema", "table", "index"], "description": "VACUUM and ANALYZE take a table or the database; CLUSTER a table or the database; REINDEX any."},
+            "schema": {"type": "string", "description": "The schema of a table or an index, or the schema target. Default public."},
+            "name": {"type": "string", "description": "The table or index name. Omit for a database or schema target."},
+            "options": {"type": "object", "description": "vacuum: full, freeze, verbose, analyze, disable_page_skipping, skip_locked (booleans), index_cleanup (\"Auto\"|\"On\"|\"Off\"), process_toast, truncate (booleans), parallel (0-1024), buffer_usage_limit (\"256kB\"). analyze: verbose, skip_locked. reindex: concurrently, verbose, tablespace. cluster: verbose, index."},
+            "timeout_ms": {"type": "integer", "minimum": 1000, "maximum": 3600000, "default": 900000}
+        },
+        "required": ["action", "target"]
+    }"#,
+};
+/// The arguments `export_table` and `import_table` share.
+macro_rules! sql_copy_properties {
+    () => {
+        r#""connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Omit for the connection's own."},
+            "schema": {"type": "string", "description": "Default public."},
+            "table": {"type": "string"},
+            "columns": {"type": "array", "items": {"type": "string"}, "description": "Omit for every column, in table order."},
+            "path": {"type": "string", "description": "The file, relative to the project folder. It must be inside the project."},
+            "options": {"type": "object", "description": "COPY options: format (\"csv\"|\"text\"|\"binary\", default csv), header (boolean), delimiter, quote, escape (one character each), null, encoding (\"UTF8\"), force_quote (export), force_not_null and force_null (import): \"all\" or {\"columns\": [\"a\"]}; import only: default, on_error_ignore (boolean, PostgreSQL 17), reject_limit (PostgreSQL 18, needs on_error_ignore), log_verbosity (\"default\"|\"verbose\", PostgreSQL 17; \"silent\", PostgreSQL 18). An option the server lacks is refused with the version it needs."},
+            "timeout_ms": {"type": "integer", "minimum": 1000, "maximum": 3600000, "default": 900000}"#
+    };
+}
+const SQL_EXPORT_TABLE: ToolSpec = ToolSpec {
+    name: "export_table",
+    description: "Export a PostgreSQL table to a file inside the project, with COPY TO STDOUT: the host writes the file. A view, a materialized view or a foreign table exports too, through COPY (SELECT ...) TO STDOUT. Runs at once and answers the bytes written. It writes a new file only: a file that is there, or a path under .git, is refused. Needs a connection with the PostgreSQL advanced mode on.",
+    schema: concat!(
+        r#"{"type": "object", "properties": {"#,
+        sql_copy_properties!(),
+        r#"}, "required": ["table", "path"]}"#
+    ),
+};
+const SQL_IMPORT_TABLE: ToolSpec = ToolSpec {
+    name: "import_table",
+    description: "Ask to import a file inside the project into a PostgreSQL table, with COPY FROM STDIN: the host reads the file. It is one statement: every row goes in, or none. With on_error_ignore, a row that does not convert is skipped and the others go in. Nothing runs at once: the user is asked to Apply or Reject the exact statement, the table, the file and the database when your turn ends, so end your turn after this call. The outcome, with the rows imported and the server's notices, arrives as your next message. A file that changes between this call and the run is refused. Needs a connection with the PostgreSQL advanced mode on.",
+    schema: concat!(
+        r#"{"type": "object", "properties": {"#,
+        sql_copy_properties!(),
+        r#"}, "required": ["table", "path"]}"#
+    ),
+};
+const SQL_BACKUP_DATABASE: ToolSpec = ToolSpec {
+    name: "backup_database",
+    description: "Ask to back up one PostgreSQL database to a file inside the project, with pg_dump on the host. Nothing runs at once: the user is asked to Apply or Reject the command line, the database and the file when your turn ends, so end your turn after this call. The outcome, with the command run and pg_dump's output (the first 100 and the last 100 lines), arrives as your next message. The host refuses a pg_dump older than the server, and says which version it needs. Needs a connection with the PostgreSQL advanced mode on. An option the server or pg_dump lacks is refused with the version it needs.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Omit for the connection's own."},
+            "file": {"type": "string", "description": "The backup's path, relative to the project's folder, without '..'. Missing folders are made. A directory-format backup is a folder. A file that is already there is refused."},
+            "options": {"type": "object", "description": "pg_dump options, all optional: format (custom|directory|tar|plain, default custom), content (all|schema_only|data_only), sections ([pre_data|data|post_data], not with content), schemas, exclude_schemas, tables, exclude_tables (lists of pg_dump patterns), no_owner, no_privileges, clean, if_exists (needs clean), create, no_comments, large_objects, inserts, column_inserts, on_conflict_do_nothing (booleans), rows_per_insert, jobs (directory format only), compression (0-9, not tar) (integers), encoding (string)."},
+            "timeout_ms": {"type": "integer", "minimum": 1000, "maximum": 21600000, "default": 3600000}
+        },
+        "required": ["file"]
+    }"#,
+};
+const SQL_RESTORE_DATABASE: ToolSpec = ToolSpec {
+    name: "restore_database",
+    description: "Ask to restore a backup archive inside the project into one PostgreSQL database, with pg_restore. Custom, directory and tar archives only: a plain SQL file is refused, so read it and run its statements with execute. The archive the user confirms is the one that runs: if it changes after the confirm, the job is refused. Nothing runs at once: the user is asked to Apply or Reject the command line, the target database and the file when your turn ends, so end your turn after this call. The outcome, with the tool's output, arrives as your next message. Needs a connection with the PostgreSQL advanced mode on.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "The target database. Omit for the connection's own."},
+            "file": {"type": "string", "description": "The archive's path, relative to the project's folder, without '..'. It must exist, and its name must not end in .sql."},
+            "options": {"type": "object", "description": "pg_restore options, all optional: content (all|schema_only|data_only), sections ([pre_data|data|post_data], not with content), schemas, exclude_schemas, tables (lists of names), no_owner, no_privileges, clean, if_exists (needs clean), create (drops, with clean, and makes the database the archive names; 'database' must be that name), single_transaction, exit_on_error, no_data_for_failed_tables, no_comments (booleans), jobs (integer, not with single_transaction). Each statement waits at most 30 s for a lock."},
+            "timeout_ms": {"type": "integer", "minimum": 1000, "maximum": 21600000, "default": 3600000}
+        },
+        "required": ["file"]
+    }"#,
+};
+const SQL_EXPLAIN: ToolSpec = ToolSpec {
+    name: "explain",
+    description: "The plan of one PostgreSQL statement, analyzed and kept: the plan id, totals, the five slowest nodes (exclusive time, percent, rows, estimate) and the findings (id, severity, rule, node, title, hint, a candidate fix). Never the raw plan: read_plan gives it. Without `analyze` it runs at once, in a read-only transaction, and nothing executes. With `analyze` the statement executes inside a transaction that is rolled back, so nothing runs at once: the call answers a request id, the user is asked to run it when your turn ends, so end your turn after this call. The plan (with its plan id), or the refusal, arrives as your next message. A statement that writes, may write (a function the read-only check does not know) or does not parse needs read-write agent access to the connection as well. A rollback does not undo sequence values or work outside the database.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Omit for the connection's own."},
+            "sql": {"type": "string", "description": "One statement."},
+            "analyze": {"type": "boolean", "default": false, "description": "Execute and measure (EXPLAIN ANALYZE)."},
+            "buffers": {"type": "boolean", "default": true, "description": "Ask for block counts."},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        },
+        "required": ["sql"]
+    }"#,
+};
+const SQL_ANALYZE_PLAN: ToolSpec = ToolSpec {
+    name: "analyze_plan",
+    description: "Analyze a PostgreSQL plan you already hold (from a log, a ticket, a file): the output of EXPLAIN in any format (JSON, XML, YAML or text, as psql or an auto_explain log writes it), with or without ANALYZE and BUFFERS. Runs nothing on a server. Keeps the plan and answers like explain: the plan id, totals, the five slowest nodes and the findings.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "plan": {"type": "string", "description": "The EXPLAIN output, in any format. With several plans, the first is analyzed."},
+            "query": {"type": "string", "description": "The statement the plan is of, if you know it."}
+        },
+        "required": ["plan"]
+    }"#,
+};
+/// The `plan` argument every plan tool takes.
+macro_rules! plan_arg {
+    () => {
+        r#""plan": {"type": "string", "description": "A plan id from explain or analyze_plan, a kubiq://<project>/db/plan/<id>#node=<n> link, or a *.pgplan.md path in the project."}"#
+    };
+}
+const SQL_SAVE_PLAN: ToolSpec = ToolSpec {
+    name: "save_plan",
+    description: "Write a plan to a new *.pgplan.md document in the project: front matter, the statement and the plan verbatim. A file that is there is refused. Answers the path.",
+    schema: concat!(
+        r#"{"type": "object", "properties": {"#,
+        plan_arg!(),
+        r#", "path": {"type": "string", "description": "Relative to the project, ending in .pgplan.md. Omit for plans/<title>.pgplan.md."}}, "required": ["plan"]}"#
+    ),
+};
+const SQL_READ_PLAN: ToolSpec = ToolSpec {
+    name: "read_plan",
+    description: "Read a kept plan: one node (its figures, every field, its findings, its children and the notes on it), a subtree (one row for each node under it, at most 200), or the raw plan as EXPLAIN wrote it (at most 200000 characters). A plan the user sent with Redact literals has $n in place of literal values.",
+    schema: concat!(
+        r#"{"type": "object", "properties": {"#,
+        plan_arg!(),
+        r#", "node": {"type": "integer", "minimum": 0, "description": "The node id (pre-order, 0 is the root). Omit for the link's node, else the root."}, "view": {"type": "string", "enum": ["node", "subtree", "raw"], "default": "node"}}, "required": ["plan"]}"#
+    ),
+};
+const SQL_COMPARE_PLANS: ToolSpec = ToolSpec {
+    name: "compare_plans",
+    description: "The delta between two kept plans: each total before and after with the change in percent, the nodes that changed (paired by place in the tree), and the findings each plan has alone.",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "before": {"type": "string", "description": "A plan id, a plan link or a *.pgplan.md path."},
+            "after": {"type": "string", "description": "A plan id, a plan link or a *.pgplan.md path."}
+        },
+        "required": ["before", "after"]
+    }"#,
+};
+const SQL_SHOW_PLAN: ToolSpec = ToolSpec {
+    name: "show_plan",
+    description: "Open or show a kept plan in the user's plan analyzer, on a node. The tab is marked as yours and never takes the user's keyboard focus.",
+    schema: concat!(
+        r#"{"type": "object", "properties": {"#,
+        plan_arg!(),
+        r#", "node": {"type": "integer", "minimum": 0}}, "required": ["plan"]}"#
+    ),
+};
+const SQL_ANNOTATE_PLAN: ToolSpec = ToolSpec {
+    name: "annotate_plan",
+    description: "Put a short note on a node of a kept plan, or on the whole plan without `node`. The user sees it, with your name, in the analyzer's graph and node detail. At most 50 notes for each plan.",
+    schema: concat!(
+        r#"{"type": "object", "properties": {"#,
+        plan_arg!(),
+        r#", "node": {"type": "integer", "minimum": 0}, "note": {"type": "string", "maxLength": 500}}, "required": ["plan", "note"]}"#
+    ),
+};
+const SQL_PROPOSE: ToolSpec = ToolSpec {
+    name: "propose",
+    description: "Add a proposal card to the user's plan analyzer: an index, a rewrite, an ANALYZE, a VACUUM or a setting, with its SQL, the reason and the finding ids it answers. Nothing runs: the user applies it on their own connection, through the usual write confirm, or dismisses it, and you are told which in a later message. A rewrite also opens a shared query editor on the plan's connection with the statement, next to the original. Do not propose again what the user dismissed.",
+    schema: concat!(
+        r#"{"type": "object", "properties": {"#,
+        plan_arg!(),
+        r#", "kind": {"type": "string", "enum": ["index", "rewrite", "analyze", "vacuum", "setting"]}, "sql": {"type": "string", "maxLength": 20000}, "reason": {"type": "string", "maxLength": 2000}, "findings": {"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "Finding ids, as explain and read_plan give them."}}, "required": ["plan", "kind", "sql"]}"#
+    ),
+};
+const SQL_TRY_INDEX: ToolSpec = ToolSpec {
+    name: "try_index",
+    description: "Test an index without building it (PostgreSQL with the HypoPG extension): plan the kept plan's statement again, read-only, as the server stands and as if `index` existed, and answer the delta, whether the planner used the index, and the what-if plan's id. Estimates only: no ANALYZE, nothing is built. `index` is one CREATE INDEX statement. The plan needs its connection and an unredacted statement.",
+    schema: concat!(
+        r#"{"type": "object", "properties": {"#,
+        plan_arg!(),
+        r#", "index": {"type": "string", "maxLength": 20000, "description": "One CREATE INDEX statement, e.g. CREATE INDEX ON public.orders (customer_id)."}, "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}}, "required": ["plan", "index"]}"#
+    ),
+};
+/// The `PgChange` JSON shape, shared by the two change tools' descriptions.
+macro_rules! pg_change_shape {
+    () => {
+        " `changes` is a list (1 to 50) of PgChange objects. Each object has exactly one key, the change kind, whose value holds its fields. `table` is always {\"schema\": \"public\", \"name\": \"orders\"}. Optional fields may be left out or null; boolean fields are required. Kinds and fields: RenameTable{table,to}; SetOwner{table,owner}; SetTablespace{table,tablespace|null}; SetTableComment{table,comment|null}; AddColumn{table,column:{name,data_type,not_null,default?,comment?}}; DropColumn{table,name,cascade}; RenameColumn{table,from,to}; SetColumnType{table,name,data_type,using?}; SetNotNull{table,name,not_null}; SetColumnDefault{table,name,default|null}; SetColumnComment{table,name,comment|null}; AddConstraint{table,name?,definition} (definition like \"CHECK (qty > 0)\" or \"FOREIGN KEY (c) REFERENCES t (id)\"); DropConstraint{table,name,cascade}; CreateIndex{table,index:{name?,unique,method?,columns:[...],predicate?,concurrently}}; DropIndex{schema,name,concurrently}; Grant{table,grantee,privileges:[\"SELECT\",...],with_grant}; Revoke{table,grantee,privileges}; CreateRole{name,attrs}; AlterRole{name,attrs}; RenameRole{from,to}; DropRole{name}; SetRoleComment{name,comment|null}; GrantMembership{role,member,admin}; RevokeMembership{role,member,grantors?}; RevokeAdminOption{role,member,grantors?} (keeps the membership; grantors, PostgreSQL 16 and later, names each grant to revoke, as list_roles gives them: an empty list revokes only your own grant); SetRoleParameter{role,name,value|null,database?} (database: that database only; a list parameter such as search_path takes \"a, b\"); CreateTablespace{name,owner?,location,options:[\"seq_page_cost=1.1\",...]}; RenameTablespace{from,to}; SetTablespaceOwner{name,owner}; SetTablespaceComment{name,comment|null}; DropTablespace{name}; CreateDatabase{name,options:{owner?,template?,encoding?,locale_provider?,locale?,tablespace?,connection_limit?,is_template?,icu_rules?,strategy?,oid?}} (icu_rules: PostgreSQL 16; strategy \"wal_log\"|\"file_copy\": 15; oid: 15, 16384 or more); DropDatabase{name,force}; RenameDatabase{from,to}; SetDatabaseOwner{name,owner}; SetDatabaseOptions{name,options:{connection_limit?,is_template?,allow_connections?}}; SetDatabaseTablespace{name,tablespace}; SetDatabaseComment{name,comment|null}; CreateSchema{name,owner?}; RenameSchema{from,to}; SetSchemaOwner{name,owner}; SetSchemaComment{name,comment|null}; DropSchema{name,cascade}; ReplaceView{view:{schema,name},definition,options:[\"check_option=local\",...]} (definition is the SELECT; options replace the view's own); SetViewOption{view,name,value|null}; RenameView{view,materialized,to}; SetViewOwner{view,materialized,owner}; SetViewComment{view,materialized,comment|null}; RefreshMaterializedView{view,concurrently,with_data}; ReplaceMaterializedView{view,definition,keep:{tablespace?,options:[...],with_data,indexes:[\"CREATE INDEX ...\"],owner,comment?,grants:[{grantee,privileges,grantable}]}} (drops the view and makes it again with the new SELECT, then its indexes, owner, comment and grants; it fails while another object depends on it); AlterSequence{sequence:{schema,name},options:{data_type?,increment?,min?,max?,start?,restart?,cache?,cycle?,owned_by?}} (min, max: a number or null for NO MINVALUE/NO MAXVALUE; restart: a number or null for the start value; owned_by: {table,column} or null for NONE; leave a field out to keep it); SetSequenceValue{sequence,value,is_called}; RenameSequence{sequence,to}; SetSequenceOwner{sequence,owner}; SetSequenceComment{sequence,comment|null}; RenameFunction{function,to}; SetFunctionOwner{function,owner}; SetFunctionComment{function,comment|null}; ReplaceFunction{function,definition} (definition: one whole CREATE OR REPLACE FUNCTION or PROCEDURE statement, as object_ddl gives it); GrantOn{object,grantee,privileges,with_grant}; RevokeOn{object,grantee,privileges}. function is {schema,name,args,procedure} with args the identity arguments (\"integer, text\"). object is {\"Database\": {\"name\": ...}}, {\"Schema\": {\"name\": ...}}, {\"Sequence\": {schema,name}} or {\"Function\": function}; its privileges are CREATE, CONNECT, TEMPORARY for a database, USAGE, CREATE for a schema, USAGE, SELECT, UPDATE for a sequence and EXECUTE for a function. A view's grants are Grant and Revoke with the view as table. CreateDatabase, DropDatabase and SetDatabaseTablespace must each be the only change of its batch. A database rename, move or drop fails while another session is connected to it. A batch of database changes with no `database` runs in `postgres`, or in `template1` when it acts on `postgres` or when `postgres` is missing or refuses the connection. attrs holds optional login, superuser, createdb, createrole, inherit, replication, bypassrls (booleans), connection_limit (-1 is no limit), valid_until, password. A CreateIndex or DropIndex with concurrently true, a CreateTablespace and a DropTablespace must each be the only change of its batch. SQL fragments (data_type, default, an AddConstraint definition, predicate, using) may not hold a `;`, a comment, a `$` outside quotes, an E'...' string or a backslash in a string literal. A ReplaceView, ReplaceMaterializedView or ReplaceFunction definition is one statement: it may use dollar quotes ($$...$$), but may not hold a `;` or a comment outside quotes, an E'...' string or a backslash in a string literal. A ReplaceFunction body may also be BEGIN ATOMIC ... END, whose statements end with `;`. A ReplaceFunction definition must keep the function's schema, name and identity arguments; a type alias (int, int4, varchar, timestamptz) counts as its full name. Example: [{\"AddColumn\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"column\": {\"name\": \"note\", \"data_type\": \"text\", \"not_null\": false}}}, {\"CreateIndex\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"index\": {\"unique\": false, \"columns\": [\"customer_id\"], \"concurrently\": false}}}, {\"Grant\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"grantee\": \"reporting\", \"privileges\": [\"SELECT\"], \"with_grant\": false}}]"
+    };
+}
+const SQL_PREVIEW_CHANGES: ToolSpec = ToolSpec {
+    name: "preview_changes",
+    description: concat!(
+        "Render PostgreSQL advanced-mode changes to the SQL they would run, without running anything. Secrets (role passwords) are masked. Use it to check a batch before apply_changes. `transactional` says whether the batch can run in one transaction (a CONCURRENTLY index change, CREATE and DROP TABLESPACE, CREATE and DROP DATABASE and a database tablespace move cannot, and must be alone in their batch). A change the server's version lacks is refused when it runs.",
+        pg_change_shape!()
+    ),
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "changes": {"type": "array", "items": {"type": "object"}, "minItems": 1, "maxItems": 50}
+        },
+        "required": ["changes"]
+    }"#,
+};
+const SQL_APPLY_CHANGES: ToolSpec = ToolSpec {
+    name: "apply_changes",
+    description: concat!(
+        "Ask to apply PostgreSQL advanced-mode changes (tables, columns, constraints, indexes, privileges, roles, tablespaces, databases, schemas, views, sequences, functions) on a connection with the advanced mode on. Nothing runs at once: the user is shown the SQL and asked to Apply or Reject it when your turn ends, so end your turn after this call. Once applied the host renders the changes again and runs them as one transaction where it can, and the result (statements run, or the failing statement) arrives as your next message.",
+        pg_change_shape!()
+    ),
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Omit for the connection's own."},
+            "changes": {"type": "array", "items": {"type": "object"}, "minItems": 1, "maxItems": 50},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000, "description": "For the whole batch, not each statement."}
+        },
+        "required": ["changes"]
+    }"#,
+};
+const SQL_EDIT_ROWS: ToolSpec = ToolSpec {
+    name: "edit_rows",
+    description: "Ask to insert, update or delete rows of one table, as the user's table grid does. Nothing runs at once: the user is shown the SQL and asked to Apply or Reject it when your turn ends, so end your turn after this call. Once applied every edit runs in one transaction, and the result (rows changed, or the failing statement) arrives as your next message. Each edit is {\"op\": \"insert\", \"values\": {column: value}}, {\"op\": \"update\", \"key\": {column: value}, \"set\": {column: value}} or {\"op\": \"delete\", \"key\": {column: value}}. Values are JSON: null is NULL, strings are read as the column's type (dates as \"2024-05-01\", bytes as \"0x…\"). A key must name every primary key column; without a primary key it matches on the columns given and touches one row. Example: [{\"op\": \"update\", \"key\": {\"id\": 7}, \"set\": {\"status\": \"shipped\"}}, {\"op\": \"delete\", \"key\": {\"id\": 9}}]",
+    schema: r#"{
+        "type": "object",
+        "properties": {
+            "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "Omit for the connection's own."},
+            "schema": {"type": "string"},
+            "table": {"type": "string"},
+            "edits": {"type": "array", "items": {"type": "object"}, "minItems": 1, "maxItems": 200},
+            "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
+        },
+        "required": ["table", "edits"]
     }"#,
 };
 
@@ -1989,8 +2337,26 @@ pub const SERVERS: &[ServerSpec] = &[
             SQL_LIST_CONNECTIONS,
             SQL_LIST_OBJECTS,
             SQL_DESCRIBE_TABLE,
+            SQL_TABLE_PROPERTIES,
+            SQL_OBJECT_PROPERTIES,
+            SQL_OBJECT_DDL,
+            SQL_LIST_ROLES,
+            SQL_LIST_TABLESPACES,
+            SQL_LIST_SETTINGS,
+            SQL_LIST_ACTIVITY,
+            SQL_PREVIEW_CHANGES,
             SQL_EXPORT_DBML,
             SQL_QUERY,
+            SQL_EXPLAIN,
+            SQL_ANALYZE_PLAN,
+            SQL_SAVE_PLAN,
+            SQL_READ_PLAN,
+            SQL_COMPARE_PLANS,
+            SQL_SHOW_PLAN,
+            SQL_ANNOTATE_PLAN,
+            SQL_PROPOSE,
+            SQL_TRY_INDEX,
+            SQL_EXPORT_TABLE,
             SQL_GET_BLOB,
             SQL_OPEN_EDITOR,
             SQL_READ_EDITOR,
@@ -2001,14 +2367,40 @@ pub const SERVERS: &[ServerSpec] = &[
     ServerSpec {
         name: KUBIQ_SQL_WRITE,
         title: "SQL (read and write)",
-        description: "Read and change the project's databases, on the connections the user marked read-write. Everything the read server does, plus execute. Look before you write (list_objects, describe_table), keep statements narrow, and use a named editor when the user should see a change before it runs.",
+        description: "Read and change the project's databases, on the connections the user marked read-write. Everything the read server does, plus execute, apply_changes, edit_rows, cancel_backend, terminate_backend, run_maintenance, import_table, backup_database and restore_database. Every write waits for the user: they are asked to Apply or Reject it when your turn ends, and the outcome arrives as your next message. Look before you write (list_objects, describe_table), keep statements narrow, and end your turn after asking for a write.",
         tools: &[
             SQL_LIST_CONNECTIONS,
             SQL_LIST_OBJECTS,
             SQL_DESCRIBE_TABLE,
+            SQL_TABLE_PROPERTIES,
+            SQL_OBJECT_PROPERTIES,
+            SQL_OBJECT_DDL,
+            SQL_LIST_ROLES,
+            SQL_LIST_TABLESPACES,
+            SQL_LIST_SETTINGS,
+            SQL_LIST_ACTIVITY,
+            SQL_PREVIEW_CHANGES,
             SQL_EXPORT_DBML,
             SQL_QUERY,
+            SQL_EXPLAIN,
+            SQL_ANALYZE_PLAN,
+            SQL_SAVE_PLAN,
+            SQL_READ_PLAN,
+            SQL_COMPARE_PLANS,
+            SQL_SHOW_PLAN,
+            SQL_ANNOTATE_PLAN,
+            SQL_PROPOSE,
+            SQL_TRY_INDEX,
             SQL_EXECUTE,
+            SQL_APPLY_CHANGES,
+            SQL_EDIT_ROWS,
+            SQL_CANCEL_BACKEND,
+            SQL_TERMINATE_BACKEND,
+            SQL_RUN_MAINTENANCE,
+            SQL_EXPORT_TABLE,
+            SQL_IMPORT_TABLE,
+            SQL_BACKUP_DATABASE,
+            SQL_RESTORE_DATABASE,
             SQL_GET_BLOB,
             SQL_OPEN_EDITOR,
             SQL_READ_EDITOR,
@@ -2050,7 +2442,35 @@ pub fn canonical(name: &str) -> &str {
 /// The server a slug names, or `None` when this build offers none — which is a 404 on the wire and
 /// a dropped name at composition, never an error.
 pub fn server(name: &str) -> Option<&'static ServerSpec> {
-    SERVERS.iter().find(|spec| spec.name == name)
+    SERVERS
+        .iter()
+        .find(|spec| spec.name == name)
+        .or_else(|| extra().into_iter().find(|spec| spec.name == name))
+}
+
+/// The servers an edition contributed ([`super::ext`], `D268`), after the built-in ones. Filled
+/// once, as the host starts, before the first agent runs.
+static EXTRA: std::sync::RwLock<Vec<&'static ServerSpec>> = std::sync::RwLock::new(Vec::new());
+
+/// Add an edition's server to the catalogue. A slug already there is not added twice.
+pub fn install(spec: &'static ServerSpec) {
+    let mut extra = EXTRA
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let taken = SERVERS
+        .iter()
+        .chain(extra.iter().copied())
+        .any(|held| held.name == spec.name);
+    if !taken {
+        extra.push(spec);
+    }
+}
+
+fn extra() -> Vec<&'static ServerSpec> {
+    EXTRA
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
 }
 
 /// Whether this build knows the slug. What [`crate::agent::Agents`] asks before injecting one.
@@ -2062,6 +2482,7 @@ pub fn knows(name: &str) -> bool {
 pub fn catalogue() -> Vec<McpInfo> {
     SERVERS
         .iter()
+        .chain(extra())
         .map(|spec| McpInfo {
             name: spec.name.to_string(),
             title: spec.title.to_string(),
@@ -2145,8 +2566,29 @@ mod tests {
     fn only_the_write_sql_server_has_execute_and_both_require_their_sizes() {
         let tools =
             |name: &str| -> Vec<&'static ToolSpec> { server(name).unwrap().tools.iter().collect() };
-        assert!(!tools(KUBIQ_SQL_READ).iter().any(|t| t.name == "execute"));
-        assert!(tools(KUBIQ_SQL_WRITE).iter().any(|t| t.name == "execute"));
+        // Every write tool is the write server's alone, and the read server answers none of them.
+        for write in [
+            "execute",
+            "apply_changes",
+            "edit_rows",
+            "cancel_backend",
+            "terminate_backend",
+        ] {
+            #[cfg(feature = "db")]
+            assert!(crate::mcp::sql::write_only(write), "{write}");
+            assert!(
+                !tools(KUBIQ_SQL_READ).iter().any(|t| t.name == write),
+                "{write}"
+            );
+            assert!(
+                tools(KUBIQ_SQL_WRITE).iter().any(|t| t.name == write),
+                "{write}"
+            );
+        }
+        #[cfg(feature = "db")]
+        for read in tools(KUBIQ_SQL_READ) {
+            assert!(!crate::mcp::sql::write_only(read.name), "{}", read.name);
+        }
         for name in [KUBIQ_SQL_READ, KUBIQ_SQL_WRITE] {
             for tool in tools(name) {
                 if matches!(tool.name, "query" | "execute" | "run_editor") {

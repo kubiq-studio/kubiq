@@ -16,9 +16,9 @@
 //! **The output cap** is [`OUTPUT_CAP`] characters for the whole answer. Past it, rows are dropped
 //! from the end of the largest result until it fits, and that statement says `cut_by_output_cap`.
 
-use serde_json::{Map, Value as Json, json};
 use kubiq_db::model::ColumnMeta;
 use kubiq_db::value::Value;
+use serde_json::{Map, Value as Json, json};
 
 use super::blobs::{Blob, Blobs};
 

@@ -229,6 +229,37 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 .is_some_and(|db| db.password_prompt.is_some())
                 .then(|| crate::ui::db::explorer::password_prompt(app, window, cx)),
         )
+        // The Maintenance dialog of an advanced PostgreSQL connection.
+        .children(
+            app.db(cx)
+                .is_some_and(|db| db.maintenance.is_some())
+                .then(|| crate::ui::db::maintenance::render(app, window, cx)),
+        )
+        // The Import / Export dialog, in `Layer`'s order after the Maintenance dialog.
+        .children(
+            app.db(cx)
+                .is_some_and(|db| db.copy.is_some())
+                .then(|| crate::ui::db::copy::render(app, window, cx)),
+        )
+        // The Backup or Restore dialog, in `Layer`'s order after the Import / Export dialog.
+        .children(
+            app.db(cx)
+                .is_some_and(|db| db.utility.is_some())
+                .then(|| crate::ui::db::utility::render(app, window, cx)),
+        )
+        // The "Analyze a plan" dialog, in `Layer`'s order after the Backup or Restore dialog.
+        .children(
+            app.db(cx)
+                .is_some_and(|db| db.plan_dialog.is_some())
+                .then(|| crate::ui::db::analyzer::dialog(app, window, cx)),
+        )
+        // The name question of a new database or schema, in `Layer`'s order after the plan
+        // dialog.
+        .children(
+            app.db(cx)
+                .is_some_and(|db| db.create.is_some())
+                .then(|| crate::ui::db::object::create_prompt(app, window, cx)),
+        )
         // The password a protected wiki asks for, in `Layer`'s order after the database's.
         .children(
             app.kb(cx)

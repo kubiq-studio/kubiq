@@ -15,7 +15,7 @@
 //! sends them as `RowEdit`s; the host renders them with the functions the preview used.
 
 use super::*;
-use crate::state::db::table::{DbTableTab, EditMode, TableNote, describe_failure};
+use crate::state::db::table::{DbTableTab, EditMode, TableNote, TableView, describe_failure};
 use crate::state::db::{DbState, db_table_from_key, db_table_key};
 use crate::ui::db::table::cell_input::{CellInput, CellInputEvent};
 use crate::ui::db::table::grid::{GridEvent, ResultGrid};
@@ -25,7 +25,7 @@ use gpui::{App, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
 use kubiq_db::edit::{render_batch, validate_fragment};
 use kubiq_db::value::parse_input;
-use kubiq_proto::db::{DbConnState, DbEditFailure, DbKind, DbPage};
+use kubiq_proto::db::{DbConnState, DbEditFailure, DbKind, DbPage, TableProps};
 
 impl AppState {
     /// Open a table in a tab, or bring forward the one already open. A new tab is a session of
@@ -68,12 +68,12 @@ impl AppState {
 
     // ── Lookups ─────────────────────────────────────────────────────
 
-    fn db_tab_mut(&mut self, key: &str, cx: &App) -> Option<&mut DbTableTab> {
+    pub(super) fn db_tab_mut(&mut self, key: &str, cx: &App) -> Option<&mut DbTableTab> {
         let project = self.project(cx)?;
         self.projects.get_mut(&project)?.db.table_tab_mut(key)
     }
 
-    fn db_tab_with_db(&self, key: &str, cx: &App) -> Option<(&DbState, &DbTableTab)> {
+    pub(super) fn db_tab_with_db(&self, key: &str, cx: &App) -> Option<(&DbState, &DbTableTab)> {
         let db = &self.projects.get(&self.project(cx)?)?.db;
         Some((db, db.table_tab(key)?))
     }
@@ -85,7 +85,7 @@ impl AppState {
     }
 
     /// Whether the tab cannot write: its connection, the tab's kind and its lock.
-    fn db_tab_read_only(&self, key: &str, cx: &App) -> bool {
+    pub(super) fn db_tab_read_only(&self, key: &str, cx: &App) -> bool {
         self.db_tab_with_db(key, cx)
             .is_none_or(|(db, tab)| tab.read_only(db.is_read_only(tab.conn)))
     }
@@ -115,6 +115,126 @@ impl AppState {
             grid.update(cx, |grid, cx| grid.set_result(rows, cx));
         }
         cx.notify();
+    }
+
+    /// A `DbTablePropsResult`. The tab is found by its wanted request; a stale reply finds none.
+    pub(super) fn on_db_table_props(
+        &mut self,
+        project: ProjectId,
+        request: DbQueryId,
+        result: Result<Box<TableProps>, DbFailure>,
+        cx: &mut Context<Self>,
+    ) {
+        // The explorer's Copy DDL asked for these properties: their DDL goes to the clipboard.
+        if let Some(open) = self.projects.get_mut(&project)
+            && let Some(at) = open.db.ddl_copies.iter().position(|r| *r == request)
+        {
+            open.db.ddl_copies.remove(at);
+            match result {
+                Ok(props) => {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(props.ddl));
+                    self.toast(crate::state::settings::Status::Ok, "DDL copied.", cx);
+                }
+                Err(failure) => self.toast(
+                    crate::state::settings::Status::Error,
+                    &format!(
+                        "Cannot copy the DDL: {}",
+                        crate::state::db::table::describe_failure(&failure)
+                    ),
+                    cx,
+                ),
+            }
+            return;
+        }
+        let Some(tab) = self.projects.get_mut(&project).and_then(|open| {
+            open.db
+                .tables
+                .iter_mut()
+                .find(|tab| tab.props_request == Some(request))
+        }) else {
+            return;
+        };
+        if tab.accept_props(request, result) {
+            cx.notify();
+        }
+    }
+
+    // ── Property views (advanced mode) ──────────────────────────────
+
+    /// Show one of the tab's views. The first property view asks for the properties.
+    pub(crate) fn db_table_set_view(&mut self, key: &str, view: TableView, cx: &mut Context<Self>) {
+        let Some(tab) = self.db_tab_mut(key, cx) else {
+            return;
+        };
+        tab.view = view;
+        if tab.wants_props() {
+            self.db_table_props_reload(key, cx);
+        }
+        cx.notify();
+    }
+
+    /// Ask for the tab's properties again; a reply still on its way becomes stale.
+    pub(crate) fn db_table_props_reload(&mut self, key: &str, cx: &mut Context<Self>) {
+        if let Some(project) = self.project(cx) {
+            self.db_table_props_reload_in(project, key, cx);
+        }
+    }
+
+    /// [`Self::db_table_props_reload`] for a tab of `project`, which need not be the one on
+    /// screen: a reply to an Apply names the project it was sent for.
+    pub(super) fn db_table_props_reload_in(
+        &mut self,
+        project: ProjectId,
+        key: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((conn, table)) = self
+            .projects
+            .get(&project)
+            .and_then(|open| open.db.table_tab(key))
+            .map(|tab| (tab.conn, tab.table.clone()))
+        else {
+            return;
+        };
+        let request = self.ask_db_table_props(project, conn, table);
+        if let Some(tab) = self
+            .projects
+            .get_mut(&project)
+            .and_then(|open| open.db.table_tab_mut(key))
+        {
+            tab.props_request = Some(request);
+        }
+        cx.notify();
+    }
+
+    /// The DDL of the SQL view, once it has arrived.
+    fn db_table_ddl(&self, key: &str, cx: &App) -> Option<String> {
+        let (_, tab) = self.db_tab_with_db(key, cx)?;
+        match &tab.props {
+            Some(Ok(props)) => Some(props.ddl.clone()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn db_table_copy_ddl(&mut self, key: &str, cx: &mut Context<Self>) {
+        if let Some(ddl) = self.db_table_ddl(key, cx) {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(ddl));
+            self.toast(crate::state::settings::Status::Ok, "DDL copied.", cx);
+        }
+    }
+
+    /// Open the DDL in a new SQL tab on the table's connection and database.
+    pub(crate) fn db_table_ddl_to_sql(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(ddl) = self.db_table_ddl(key, cx) else {
+            return;
+        };
+        let Some((conn, database)) = self
+            .db_tab_with_db(key, cx)
+            .map(|(_, tab)| (tab.conn, tab.table.database.clone()))
+        else {
+            return;
+        };
+        self.open_db_sql_text(conn, database, ddl, cx);
     }
 
     /// A `DbEditsApplied`: the rows changed, or the statement that rolled the batch back.
@@ -175,9 +295,19 @@ impl AppState {
     /// Ask for the tab's current page (and, with `recount`, the exact count). A page asked for
     /// supersedes any still on its way.
     pub(crate) fn db_table_reload(&mut self, key: &str, recount: bool, cx: &mut Context<Self>) {
-        let Some(project) = self.project(cx) else {
-            return;
-        };
+        if let Some(project) = self.project(cx) {
+            self.db_table_reload_in(project, key, recount, cx);
+        }
+    }
+
+    /// [`Self::db_table_reload`] for a tab of `project`, which need not be the one on screen.
+    pub(super) fn db_table_reload_in(
+        &mut self,
+        project: ProjectId,
+        key: &str,
+        recount: bool,
+        cx: &mut Context<Self>,
+    ) {
         let request = {
             let Some(open) = self.projects.get(&project) else {
                 return;
@@ -199,7 +329,11 @@ impl AppState {
             }
         };
         let query = self.ask_db_table_page(project, request);
-        if let Some(tab) = self.db_tab_mut(key, cx) {
+        if let Some(tab) = self
+            .projects
+            .get_mut(&project)
+            .and_then(|open| open.db.table_tab_mut(key))
+        {
             tab.begin_load(query, recount);
         }
         cx.notify();
@@ -382,6 +516,10 @@ impl AppState {
         };
         let pending = grid.read(cx).pending_rows(cx);
         if let Some(tab) = self.db_tab_mut(key, cx) {
+            // The first pending edit opens the SQL preview, so the batch is in sight.
+            if tab.pending_rows == 0 && pending > 0 {
+                tab.show_sql = true;
+            }
             tab.pending_rows = pending;
         }
         cx.notify();
@@ -829,6 +967,21 @@ impl AppState {
         for key in stale_forms {
             self.refill_db_table_form(&key, window, cx);
         }
+        let stale_general: Vec<String> = self
+            .projects
+            .get(&project)
+            .map(|open| {
+                open.db
+                    .tables
+                    .iter()
+                    .filter(|tab| tab.props_refill && tab.widgets.is_some())
+                    .map(|tab| tab.key.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for key in stale_general {
+            self.refill_db_props_general(&key, window, cx);
+        }
     }
 
     /// A saved layout names table tabs this process has no state for: give each its state once the
@@ -898,6 +1051,8 @@ impl AppState {
             order_input,
             fields: Vec::new(),
             json: None,
+            general: None,
+            dialog: Vec::new(),
             _subscriptions: subscriptions,
         }
     }

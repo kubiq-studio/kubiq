@@ -29,7 +29,7 @@ fn join_detail(parts: Vec<String>) -> Option<String> {
 
 /// `EXPLAIN (FORMAT JSON[, ANALYZE])` output: `[{"Plan": {…}, …}]`.
 pub(super) fn from_pg_json(raw: &str) -> Result<PlanNode, String> {
-    let v: Json = serde_json::from_str(raw).map_err(|e| format!("plan is not JSON: {e}"))?;
+    let v: Json = crate::pg::plan::model::read_json(raw)?;
     let roots: Vec<PlanNode> = v
         .as_array()
         .ok_or("plan is not a JSON array")?

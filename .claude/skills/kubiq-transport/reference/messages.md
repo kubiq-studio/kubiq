@@ -304,7 +304,7 @@ subject.
 
 `DbConnections`/`DbConnectionsListed`, `SaveDbConnection`, `DeleteDbConnection`,
 `TestDbConnection`/`DbTested`, `DbPassword`, `DbDisconnect`/`DbConnectionState`,
-`DbTree`/`DbTreeListing`, `DbTablePage`/`DbTablePageResult`, `DbQuery`/`DbQueryResult`,
+`DbTree`/`DbTreeListing`, `DbTableProps`/`DbTablePropsResult`, `DbRoles`/`DbRolesResult`, `DbTablespaces`/`DbTablespacesResult`, `DbSettings`/`DbSettingsResult`, `DbActivity`/`DbActivityResult`, `DbSignalBackend`/`DbBackendSignaled`, `DbMaintenance`/`DbJobStarted`/`DbJobOutput`/`DbJobFinished`, `DbJobCancel`, `DbAdminApply`/`DbAdminApplied`, `DbTablePage`/`DbTablePageResult`, `DbQuery`/`DbQueryResult`,
 `DbApplyEdits`/`DbEditsApplied`, `DbCancel`, `DbCloseSession`, `CreateDbFile`/`DbFileCreated`/
 `DbFileError`. **Every variant names a project and none names a pane**, as the knowledge-base
 family. The model is `kubiq-db`'s, re-exported by `kubiq-proto/src/db.rs`. **A table page and a

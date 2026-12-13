@@ -16,6 +16,7 @@ pub mod dbml;
 pub mod driver;
 pub mod edit;
 pub mod model;
+pub mod pg;
 pub mod plan;
 pub mod sql;
 pub mod value;
@@ -24,4 +25,4 @@ pub use model::{
     ColumnMeta, DbError, DbObject, ExecOptions, ExecOutcome, ObjectKind, Result, ResultSet,
     TableRef,
 };
-pub use plan::{Plan, PlanFormat, PlanNode};
+pub use plan::{ExplainOptions, Plan, PlanFormat, PlanNode};

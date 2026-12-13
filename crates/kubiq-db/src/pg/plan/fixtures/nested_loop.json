@@ -1,0 +1,15 @@
+[{"Plan": {
+  "Node Type": "Nested Loop", "Join Type": "Inner",
+  "Startup Cost": 0.0, "Total Cost": 155000.0, "Plan Rows": 5000, "Plan Width": 8,
+  "Actual Startup Time": 0.1, "Actual Total Time": 940.0, "Actual Rows": 5000, "Actual Loops": 1,
+  "Plans": [
+    {"Node Type": "Seq Scan", "Parent Relationship": "Outer", "Relation Name": "accounts", "Alias": "a",
+     "Startup Cost": 0.0, "Total Cost": 80.0, "Plan Rows": 5000, "Plan Width": 4,
+     "Actual Startup Time": 0.01, "Actual Total Time": 10.0, "Actual Rows": 5000, "Actual Loops": 1},
+    {"Node Type": "Seq Scan", "Parent Relationship": "Inner", "Relation Name": "items", "Alias": "b",
+     "Startup Cost": 0.0, "Total Cost": 30.0, "Plan Rows": 1, "Plan Width": 4,
+     "Actual Startup Time": 0.1, "Actual Total Time": 0.18, "Actual Rows": 1, "Actual Loops": 5000,
+     "Filter": "(b.a_id = a.id)", "Rows Removed by Filter": 2000}
+  ]},
+  "Planning Time": 0.3, "Triggers": [], "Execution Time": 941.0
+}]

@@ -441,9 +441,7 @@ fn confirm_bar(
             kinds.dedup();
             format!("{} may change data or schema. Run?", kinds.join(", "))
         }
-        Confirm::Analyze(job) => {
-            format!("Explain analyze executes the {} for real. Run?", job.kind)
-        }
+        Confirm::Analyze { check, .. } => format!("{} Run?", check.question()),
     };
     div()
         .flex()

@@ -48,6 +48,7 @@ pub const SIZE: SlotId = SlotId::new("kubiq.settings.size");
 pub const FILE_EXPLORER: SlotId = SlotId::new("kubiq.settings.file-explorer");
 pub const EDITOR: SlotId = SlotId::new("kubiq.settings.editor");
 pub const SEARCH: SlotId = SlotId::new("kubiq.settings.search");
+pub const DATABASES: SlotId = SlotId::new("kubiq.settings.databases");
 pub const HARNESSES: SlotId = SlotId::new("kubiq.settings.harnesses");
 pub const AGENT_DEFINITIONS: SlotId = SlotId::new("kubiq.settings.agent-definitions");
 pub const SKILLS: SlotId = SlotId::new("kubiq.settings.skills");
@@ -178,6 +179,8 @@ pub const ARCHIFY_VIEWER: SlotId = SlotId::new("viewer.archify");
 pub const NOTEBOOK_VIEWER: SlotId = SlotId::new("viewer.notebook");
 /// The runbook viewer (`ui::runbook`): `*.runbook.md`, claimed over the Markdown view.
 pub const RUNBOOK_VIEWER: SlotId = SlotId::new("viewer.runbook");
+/// The plan document viewer (`ui::db::plan_doc`): `*.pgplan.md`, claimed over the Markdown view.
+pub const PGPLAN_VIEWER: SlotId = SlotId::new("viewer.pgplan");
 /// The Archify "Diagrams" section of the app settings (`ui::archify::settings`).
 pub const ARCHIFY_SETTINGS: SlotId = SlotId::new("kubiq.app.archify");
 /// The "Cells" section of the app settings: notebooks and runbooks (`ui::cells::settings`).
@@ -194,6 +197,12 @@ pub const CELLS_SETTINGS: SlotId = SlotId::new("kubiq.app.cells");
 pub const EXT_DEMO_SETTINGS: SlotId = SlotId::new("kubiq.settings.ext-demo");
 /// The demo rail mode, gated by `Availability::When` reading the switch the section above draws.
 pub const EXT_DEMO_RAIL: SlotId = SlotId::new("kubiq.rail.ext-demo");
+/// The demo extension panel (`ext::panel`), in the bottom dock: a panel whose home is not the
+/// centre.
+pub const EXT_DEMO_PANEL: SlotId = SlotId::new("kubiq.ext-demo-panel");
+/// The demo receiver (`ext::message`): the extension id the demo's `Message::Ext` carries. No
+/// host handler serves it, so the host answers with a refusal, and this receiver takes it.
+pub const EXT_DEMO_RECEIVER: SlotId = SlotId::new("kubiq.ext-demo");
 
 // ── The drone-mode-kind container ───────────────────────────────────
 
@@ -224,3 +233,28 @@ pub const REMOTE_DRONE_LIST: SlotId = SlotId::new("kubiq.remote.drone-list");
 /// Controls an edition adds to the titlebar's left group, after the remote-host split button —
 /// one group, and empty in the base.
 pub const TITLEBAR_ITEM: SlotId = SlotId::new("titlebar-item");
+
+// ── The extension panel container (`ext::panel`, `D265`) ────────────
+
+/// The panels an edition draws (`PanelKind::Extension`) — one group. The base holds only the
+/// kitchen sink's demo panel.
+pub const EXT_PANEL: SlotId = SlotId::new("ext-panel");
+
+// ── The extension receiver container (`ext::message`, `D265`) ───────
+
+/// What a window does with an inbound `Message::Ext`, by extension id — one group. The base holds
+/// only the kitchen sink's demo receiver.
+pub const EXT_RECEIVER: SlotId = SlotId::new("ext-receiver");
+
+// ── The database admin container (`ext::db_admin`, `D265`) ──────────
+
+/// The rows of the explorer's Admin group under an advanced PostgreSQL connection.
+pub const DB_ADMIN_GROUP: SlotId = SlotId::new("db-admin/group");
+/// The right-click entries an edition adds to an advanced PostgreSQL connection's rows, after the
+/// base's own.
+pub const DB_ADMIN_MENU: SlotId = SlotId::new("db-admin/menu");
+
+pub const DB_ADMIN_ACTIVITY: SlotId = SlotId::new("kubiq.db.admin.activity");
+pub const DB_ADMIN_ROLES: SlotId = SlotId::new("kubiq.db.admin.roles");
+pub const DB_ADMIN_TABLESPACES: SlotId = SlotId::new("kubiq.db.admin.tablespaces");
+pub const DB_ADMIN_SETTINGS: SlotId = SlotId::new("kubiq.db.admin.settings");

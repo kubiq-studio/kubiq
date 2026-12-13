@@ -19,14 +19,29 @@ drivers = [
     "dep:chrono",
     "dep:sqlx-core",
     "dep:sqlx-postgres",
+    "dep:tracing-core",
+    "dep:socket2",
 ]
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1"
+# `unbounded_depth`: a deep `EXPLAIN` plan passes serde_json's 128 levels (`pg::plan::read_json`).
+serde_json = { version = "1", features = ["unbounded_depth"] }
 thiserror = "2"
 tracing = "0.1"
 sqlparser = { version = "=0.63.0", default-features = false, features = ["std", "visitor"] }
+# The SCRAM-SHA-256 verifier of a role password (`pg::scram`). The versions sqlx-postgres already
+# pulls: no new crate in the graph.
+sha2 = { version = "0.11", default-features = false }
+hmac = { version = "0.13", default-features = false }
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+rand = { version = "0.10", default-features = false, features = ["thread_rng"] }
+stringprep = "0.1"
+# The plan analyzer's XML reader (`pg::plan::read`). Already in the lock: no new crate.
+quick-xml = "0.42"
+# The plan analyzer's YAML reader (`pg::plan::read`). The version the lock already holds (through
+# merman), so the graph keeps one serde-saphyr. `deserialize` adds `annotate-snippets` only.
+serde-saphyr = { version = "=1.0.0", default-features = false, features = ["deserialize"] }
 
 # ---- `drivers` ----
 rusqlite = { version = "0.40", optional = true, features = ["bundled", "column_decltype"] }
@@ -41,3 +56,9 @@ chrono = { version = "0.4", optional = true, default-features = false, features 
 # 0.8.6 only: 0.9 pulls crates the base lock lacks.
 sqlx-core = { version = "=0.9.0", optional = true, default-features = false, features = ["_rt-tokio", "_tls-rustls-ring-native-roots"] }
 sqlx-postgres = { version = "=0.9.0", optional = true, default-features = false }
+# The notice capture hands `current_span` on to the subscriber it wraps (`Span::Current` is not
+# re-exported by `tracing`). Already in the lock through `tracing`: no new crate.
+tracing-core = { version = "0.1", optional = true }
+# TCP keepalives on a PostgreSQL session's socket, set after the connect (`sqlx-postgres` 0.9 has
+# no option for them). Already in the lock through `tokio`: no new crate.
+socket2 = { version = "0.6", optional = true }

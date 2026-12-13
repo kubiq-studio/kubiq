@@ -6,26 +6,35 @@
 //! engine refuse a write itself. (3) A timeout, a row cap and a statement log. A session is
 //! read-only when its connection is or when the message says so.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use kubiq_db::conn::DbKind;
 use kubiq_db::dbml::{StructureScope, to_dbml};
 use kubiq_db::driver::Connection;
+use kubiq_db::pg::change::{self, Render};
+use kubiq_db::pg::objects;
 use kubiq_db::sql::{self, StatementClass};
 use kubiq_db::value::Value;
 use kubiq_db::{DbError, ExecOptions, ResultSet, TableRef, edit};
 use kubiq_proto::db::{
     DbEditFailure, DbFailure, DbFailureKind, DbListing, DbNode, DbOutcome, DbPage, DbRun,
-    DbRunOptions, RowEdit,
+    DbRunOptions, PgActivity, PgChange, PgRole, RowEdit, TableProps,
 };
+use kubiq_proto::db::{PgObjectProps, PgObjectRef, PgSetting, PgTablespaces};
 use kubiq_proto::ids::{DbExportId, DbQueryId, DbSessionId};
 use kubiq_proto::messages::Message;
 
 use super::agent::{Panel, StmtResult};
 use super::session::Origin;
+use super::store;
 
 /// A page and a tree listing give up after this.
 const META_TIMEOUT: Duration = Duration::from_secs(30);
+/// Each statement of a window's advanced-mode batch gives up after this. `CREATE INDEX` and
+/// `ALTER TABLE … TYPE` on a large table take minutes. The window's Cancel stops it sooner.
+const ADMIN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// The SQL editor's, unless the tab sets another.
 const EDITOR_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// Rows a run returns when the tab does not say.
@@ -80,6 +89,18 @@ pub enum Job {
         panel: Option<Panel>,
         reply: flume::Sender<Vec<StmtResult>>,
     },
+    /// An agent's plan of one statement (the `explain` tool). `read_only` gates an analyze through
+    /// layer 1, as a window's read-only run is.
+    AgentExplain {
+        query: DbQueryId,
+        database: Option<String>,
+        sql: String,
+        explain: kubiq_db::ExplainOptions,
+        /// A `CREATE INDEX` to plan with as a hypothetical index (the `try_index` tool).
+        hypothetical: Option<String>,
+        read_only: bool,
+        reply: flume::Sender<Result<kubiq_db::Plan, DbFailure>>,
+    },
     /// An agent's look at the structure tree.
     AgentTree {
         node: DbNode,
@@ -91,12 +112,143 @@ pub enum Job {
         database: Option<String>,
         scope: StructureScope,
     },
+    /// A table's property tabs, for a window. PostgreSQL advanced mode only; catalog reads.
+    TableProps {
+        request: DbQueryId,
+        table: TableRef,
+    },
+    /// An object's properties (a database, a schema, a view, a sequence, a function), for a
+    /// window. PostgreSQL advanced mode only; catalog reads.
+    ObjectProps {
+        request: DbQueryId,
+        object: PgObjectRef,
+    },
+    /// The same, for an agent.
+    AgentObjectProps {
+        object: PgObjectRef,
+        reply: flume::Sender<Result<Box<PgObjectProps>, DbFailure>>,
+    },
+    /// A batch of advanced-mode changes, for a window. PostgreSQL advanced mode only.
+    AdminApply {
+        request: DbQueryId,
+        database: Option<String>,
+        changes: Vec<PgChange>,
+    },
+    /// Every role, for a window. PostgreSQL advanced mode only; catalog reads.
+    Roles {
+        request: DbQueryId,
+    },
+    /// Every tablespace, for a window. PostgreSQL advanced mode only; catalog reads.
+    Tablespaces {
+        request: DbQueryId,
+    },
+    /// Every server setting, for a window. PostgreSQL advanced mode only; catalog reads.
+    Settings {
+        request: DbQueryId,
+    },
+    /// One round of the Activity panel, for a window. PostgreSQL advanced mode only; catalog reads.
+    Activity {
+        request: DbQueryId,
+        database: Option<String>,
+    },
+    /// Cancel a backend's query or end its session, for a window. PostgreSQL advanced mode only.
+    Signal {
+        request: DbQueryId,
+        pid: i32,
+        terminate: bool,
+        /// The target's start as the panel read it: a pid used again is refused.
+        backend_start: Option<String>,
+        /// The backend pid of the window's tree session, which reads the Activity panel: refused
+        /// like the signal session's own.
+        reader: Option<i32>,
+        /// The database the target must still be on, when the window names one.
+        database: Option<String>,
+    },
+    /// One round of the Activity panel, for an agent.
+    AgentActivity {
+        database: Option<String>,
+        reply: flume::Sender<Result<Box<PgActivity>, DbFailure>>,
+    },
+    /// Cancel a backend's query or end its session, for an agent the user confirmed. Runs only
+    /// if it wins `claim` before the caller gives up.
+    AgentSignal {
+        pid: i32,
+        terminate: bool,
+        backend_start: Option<String>,
+        claim: Claim,
+        reply: flume::Sender<Result<bool, DbFailure>>,
+    },
+    /// A batch of advanced-mode changes, for an agent. The whole batch ends by `deadline`: each
+    /// statement may take what is left of it.
+    AgentApply {
+        query: DbQueryId,
+        database: Option<String>,
+        changes: Vec<PgChange>,
+        deadline: Instant,
+        reply: flume::Sender<Result<u32, DbEditFailure>>,
+    },
+    /// A batch of row edits, for an agent: the window's `Edits`, answered on `reply`.
+    AgentEdits {
+        query: DbQueryId,
+        table: TableRef,
+        edits: Vec<RowEdit>,
+        reply: flume::Sender<Result<u64, DbEditFailure>>,
+    },
+    /// Every role, for an agent.
+    AgentRoles {
+        reply: flume::Sender<Result<Vec<PgRole>, DbFailure>>,
+    },
+    /// Every tablespace, for an agent.
+    AgentTablespaces {
+        reply: flume::Sender<Result<PgTablespaces, DbFailure>>,
+    },
+    /// Every server setting, for an agent.
+    AgentSettings {
+        reply: flume::Sender<Result<Vec<PgSetting>, DbFailure>>,
+    },
+    /// A table's property tabs, for an agent.
+    AgentTableProps {
+        table: TableRef,
+        reply: flume::Sender<Result<Box<TableProps>, DbFailure>>,
+    },
     /// The same, for an agent.
     AgentDbml {
         database: Option<String>,
         scope: StructureScope,
         reply: flume::Sender<Result<String, DbFailure>>,
     },
+    /// One maintenance statement, on the admin session, for a window or an agent. PostgreSQL
+    /// advanced mode only.
+    Maintenance(super::maintenance::Maintenance),
+    /// An import or an export over `COPY`, on the connection's admin session.
+    Copy(super::copy::Copy),
+    /// A backup or a restore through an external tool, on the connection's admin session.
+    Utility(super::utility::Utility),
+}
+
+/// Who goes first on an agent's signal: the job starting it, or the caller giving up. Exactly one
+/// of [`Claim::start`] and [`Claim::abandon`] answers `true`.
+#[derive(Clone, Default)]
+pub struct Claim(Arc<AtomicU8>);
+
+const WAITING: u8 = 0;
+const STARTED: u8 = 1;
+const ABANDONED: u8 = 2;
+
+impl Claim {
+    /// The job may run: the caller still waits.
+    pub fn start(&self) -> bool {
+        self.0
+            .compare_exchange(WAITING, STARTED, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+
+    /// The caller gives up. `false`: the job has started already.
+    pub fn abandon(&self) -> bool {
+        self.0
+            .compare_exchange(WAITING, ABANDONED, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
 }
 
 impl Job {
@@ -167,10 +319,123 @@ impl Job {
                 request: *request,
                 result: Err(failure),
             },
+            Job::TableProps { request, .. } => Message::DbTablePropsResult {
+                project_id,
+                conn: o.conn,
+                request: *request,
+                result: Err(failure),
+            },
+            Job::ObjectProps { request, .. } => Message::DbObjectPropsResult {
+                project_id,
+                conn: o.conn,
+                request: *request,
+                result: Err(failure),
+            },
+            Job::AdminApply { request, .. } => Message::DbAdminApplied {
+                project_id,
+                conn: o.conn,
+                request: *request,
+                result: Err(DbEditFailure {
+                    index: 0,
+                    statement: String::new(),
+                    failure,
+                }),
+            },
+            Job::Roles { request } => Message::DbRolesResult {
+                project_id,
+                conn: o.conn,
+                request: *request,
+                result: Err(failure),
+            },
+            Job::Tablespaces { request } => Message::DbTablespacesResult {
+                project_id,
+                conn: o.conn,
+                request: *request,
+                result: Err(failure),
+            },
+            Job::Settings { request } => Message::DbSettingsResult {
+                project_id,
+                conn: o.conn,
+                request: *request,
+                result: Err(failure),
+            },
+            Job::Activity { request, .. } => Message::DbActivityResult {
+                project_id,
+                conn: o.conn,
+                request: *request,
+                result: Err(failure),
+            },
+            Job::Signal {
+                request,
+                pid,
+                terminate,
+                ..
+            } => Message::DbBackendSignaled {
+                project_id,
+                conn: o.conn,
+                request: *request,
+                pid: *pid,
+                terminate: *terminate,
+                result: Err(failure),
+            },
+            Job::AgentActivity { reply, .. } => {
+                let _ = reply.send(Err(failure));
+                return None;
+            }
+            Job::AgentExplain { query, reply, .. } => {
+                let _ = reply.send(Err(failure));
+                o.runs.end(*query);
+                return None;
+            }
+            Job::AgentSignal { reply, .. } => {
+                let _ = reply.send(Err(failure));
+                return None;
+            }
+            Job::AgentApply { query, reply, .. } => {
+                let _ = reply.send(Err(DbEditFailure {
+                    index: 0,
+                    statement: String::new(),
+                    failure,
+                }));
+                o.runs.end(*query);
+                return None;
+            }
+            Job::AgentEdits { query, reply, .. } => {
+                let _ = reply.send(Err(DbEditFailure {
+                    index: 0,
+                    statement: String::new(),
+                    failure,
+                }));
+                o.runs.end(*query);
+                return None;
+            }
+            Job::AgentRoles { reply } => {
+                let _ = reply.send(Err(failure));
+                return None;
+            }
+            Job::AgentTablespaces { reply } => {
+                let _ = reply.send(Err(failure));
+                return None;
+            }
+            Job::AgentSettings { reply } => {
+                let _ = reply.send(Err(failure));
+                return None;
+            }
+            Job::AgentTableProps { reply, .. } => {
+                let _ = reply.send(Err(failure));
+                return None;
+            }
+            Job::AgentObjectProps { reply, .. } => {
+                let _ = reply.send(Err(failure));
+                return None;
+            }
             Job::AgentDbml { reply, .. } => {
                 let _ = reply.send(Err(failure));
                 return None;
             }
+            Job::Maintenance(m) => return m.refuse(o, failure),
+            Job::Copy(c) => return c.refuse(o, failure),
+            Job::Utility(u) => return u.refuse(o, failure),
         })
     }
 }
@@ -187,6 +452,7 @@ pub fn failure(error: &DbError) -> DbFailure {
         DbError::Cancelled => DbFailureKind::Cancelled,
         DbError::Timeout => DbFailureKind::Timeout,
         DbError::ReadOnly(_) => DbFailureKind::ReadOnly,
+        DbError::NeedsConfirm(_) => DbFailureKind::NeedsConfirm,
     };
     DbFailure::new(kind, error.to_string())
 }
@@ -286,6 +552,7 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
                 read_only: read_only || conn.is_read_only(),
                 timeout: Some(timeout),
                 row_limit: Some(row_limit.clamp(1, MAX_ROWS)),
+                secret: false,
             };
             let (results, keep) = agent_run(
                 o,
@@ -320,6 +587,252 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
             });
             keep
         }
+        Job::TableProps { request, table } => {
+            let result = table_props(o, conn, &table);
+            let keep = keeps(&result);
+            o.say(Message::DbTablePropsResult {
+                project_id: o.project,
+                conn: o.conn,
+                request,
+                result,
+            });
+            keep
+        }
+        Job::AdminApply {
+            request,
+            database,
+            changes,
+        } => {
+            let _end = EndRun::new(o, request);
+            let limit = Limit::Each(ADMIN_TIMEOUT);
+            let result = apply_changes(o, conn, request, database.as_deref(), &changes, limit);
+            let keep = result
+                .as_ref()
+                .map_or_else(|e| e.failure.kind != DbFailureKind::Disconnected, |_| true);
+            o.say(Message::DbAdminApplied {
+                project_id: o.project,
+                conn: o.conn,
+                request,
+                result,
+            });
+            keep
+        }
+        Job::Roles { request } => {
+            let result = roles(o, conn);
+            let keep = keeps(&result);
+            o.say(Message::DbRolesResult {
+                project_id: o.project,
+                conn: o.conn,
+                request,
+                result,
+            });
+            keep
+        }
+        Job::Tablespaces { request } => {
+            let result = tablespaces(o, conn);
+            let keep = keeps(&result);
+            o.say(Message::DbTablespacesResult {
+                project_id: o.project,
+                conn: o.conn,
+                request,
+                result,
+            });
+            keep
+        }
+        Job::Settings { request } => {
+            let result = settings(o, conn);
+            let keep = keeps(&result);
+            o.say(Message::DbSettingsResult {
+                project_id: o.project,
+                conn: o.conn,
+                request,
+                result,
+            });
+            keep
+        }
+        Job::Activity { request, database } => {
+            let result = activity(o, conn, database.as_deref());
+            let own = result
+                .as_ref()
+                .ok()
+                .and_then(|a| a.sessions.iter().find(|s| s.own));
+            if let Some(own) = own {
+                o.activity_pid.store(own.pid, Ordering::Release);
+            }
+            let keep = keeps(&result);
+            o.say(Message::DbActivityResult {
+                project_id: o.project,
+                conn: o.conn,
+                request,
+                result,
+            });
+            keep
+        }
+        Job::Signal {
+            request,
+            pid,
+            terminate,
+            backend_start,
+            reader,
+            database,
+        } => {
+            let (start, database) = (backend_start.as_deref(), database.as_deref());
+            let result = signal(o, conn, pid, terminate, start, reader, database);
+            let keep = keeps(&result);
+            o.say(Message::DbBackendSignaled {
+                project_id: o.project,
+                conn: o.conn,
+                request,
+                pid,
+                terminate,
+                result,
+            });
+            keep
+        }
+        Job::AgentActivity { database, reply } => {
+            let result = activity(o, conn, database.as_deref());
+            let keep = keeps(&result);
+            let _ = reply.send(result);
+            keep
+        }
+        Job::AgentExplain {
+            query,
+            database,
+            sql: text,
+            explain,
+            hypothetical,
+            read_only,
+            reply,
+        } => {
+            let _end = EndRun::new(o, query);
+            let exec = ExecOptions {
+                read_only: read_only || conn.is_read_only(),
+                timeout: None,
+                row_limit: Some(1),
+                secret: false,
+            };
+            let run = match hypothetical {
+                Some(index) => DbRun::WhatIf {
+                    index,
+                    buffers: explain.buffers,
+                    generic_plan: explain.generic_plan,
+                },
+                None => DbRun::Explain {
+                    analyze: explain.analyze,
+                    buffers: explain.buffers,
+                    confirmed: explain.confirmed,
+                    generic_plan: explain.generic_plan,
+                    memory: explain.memory,
+                    serialize: explain.serialize,
+                    timing_off: explain.timing_off,
+                },
+            };
+            let result = select_database(conn, database.as_deref())
+                .and_then(|()| statement(o, conn, query, &text, &run, &exec))
+                .and_then(|outcome| match outcome {
+                    DbOutcome::Plan(plan) => Ok(plan),
+                    _ => Err(DbFailure::new(
+                        DbFailureKind::Query,
+                        "no plan in the answer",
+                    )),
+                });
+            let keep = keeps(&result);
+            let _ = reply.send(result);
+            keep
+        }
+        Job::AgentSignal {
+            pid,
+            terminate,
+            backend_start,
+            claim,
+            reply,
+        } => {
+            if !claim.start() {
+                // The agent was told it timed out; nothing runs late.
+                let _ = reply.send(Err(DbFailure::new(
+                    DbFailureKind::Cancelled,
+                    "the agent stopped waiting; nothing was signalled",
+                )));
+                return true;
+            }
+            // The agent's activity and signal share its session: the driver refuses that one.
+            let start = backend_start.as_deref();
+            let result = signal(o, conn, pid, terminate, start, None, None);
+            let keep = keeps(&result);
+            let _ = reply.send(result);
+            keep
+        }
+        Job::AgentApply {
+            query,
+            database,
+            changes,
+            deadline,
+            reply,
+        } => {
+            let _end = EndRun::new(o, query);
+            let limit = Limit::Until(deadline);
+            let result = apply_changes(o, conn, query, database.as_deref(), &changes, limit);
+            let keep = result
+                .as_ref()
+                .map_or_else(|e| e.failure.kind != DbFailureKind::Disconnected, |_| true);
+            let _ = reply.send(result);
+            keep
+        }
+        Job::AgentEdits {
+            query,
+            table,
+            edits,
+            reply,
+        } => {
+            let _end = EndRun::new(o, query);
+            let result = apply_edits(o, conn, query, &table, &edits);
+            let keep = result
+                .as_ref()
+                .map_or_else(|e| e.failure.kind != DbFailureKind::Disconnected, |_| true);
+            let _ = reply.send(result);
+            keep
+        }
+        Job::AgentRoles { reply } => {
+            let result = roles(o, conn);
+            let keep = keeps(&result);
+            let _ = reply.send(result);
+            keep
+        }
+        Job::AgentTablespaces { reply } => {
+            let result = tablespaces(o, conn);
+            let keep = keeps(&result);
+            let _ = reply.send(result);
+            keep
+        }
+        Job::AgentSettings { reply } => {
+            let result = settings(o, conn);
+            let keep = keeps(&result);
+            let _ = reply.send(result);
+            keep
+        }
+        Job::AgentTableProps { table, reply } => {
+            let result = table_props(o, conn, &table);
+            let keep = keeps(&result);
+            let _ = reply.send(result);
+            keep
+        }
+        Job::ObjectProps { request, object } => {
+            let result = object_props(o, conn, &object);
+            let keep = keeps(&result);
+            o.say(Message::DbObjectPropsResult {
+                project_id: o.project,
+                conn: o.conn,
+                request,
+                result,
+            });
+            keep
+        }
+        Job::AgentObjectProps { object, reply } => {
+            let result = object_props(o, conn, &object);
+            let keep = keeps(&result);
+            let _ = reply.send(result);
+            keep
+        }
         Job::AgentDbml {
             database,
             scope,
@@ -330,7 +843,274 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
             let _ = reply.send(result);
             keep
         }
+        Job::Maintenance(m) => super::maintenance::run(o, conn, m),
+        Job::Copy(c) => super::copy::run(o, conn, c),
+        Job::Utility(u) => super::utility::run(o, conn, u),
     }
+}
+
+/// The advanced mode's gate: the switch is read from the stored record each time, so it cannot be
+/// bypassed from a window or by an agent.
+pub(super) fn require_advanced(o: &Origin, conn: &dyn Connection) -> Result<(), DbFailure> {
+    let unsupported = |why: &str| DbFailure::new(DbFailureKind::Unsupported, why);
+    let root = Some(o.project_path.as_path()).filter(|p| !p.as_os_str().is_empty());
+    let on = store::load(&o.files, root)
+        .is_ok_and(|list| list.iter().any(|c| c.id == o.conn && c.advanced));
+    if !on {
+        return Err(unsupported(
+            "The advanced mode is not on for this connection.",
+        ));
+    }
+    if conn.kind() != DbKind::Postgres {
+        return Err(unsupported("This engine has no advanced mode."));
+    }
+    Ok(())
+}
+
+/// The property read of `table`. Only a PostgreSQL connection with the advanced mode on has it.
+fn table_props(
+    o: &Origin,
+    conn: &mut Box<dyn Connection>,
+    table: &TableRef,
+) -> Result<Box<TableProps>, DbFailure> {
+    require_advanced(o, &**conn)?;
+    match conn.table_props(table) {
+        Ok(Some(props)) => Ok(Box::new(props)),
+        Ok(None) => Err(DbFailure::new(
+            DbFailureKind::Unsupported,
+            "This engine has no advanced mode.",
+        )),
+        Err(e) => Err(failure(&e)),
+    }
+}
+
+/// The property read of a database, a schema, a view, a sequence or a function. Same gate as
+/// [`table_props`].
+fn object_props(
+    o: &Origin,
+    conn: &mut Box<dyn Connection>,
+    object: &PgObjectRef,
+) -> Result<Box<PgObjectProps>, DbFailure> {
+    require_advanced(o, &**conn)?;
+    match conn.object_props(object) {
+        Ok(Some(props)) => Ok(Box::new(props)),
+        Ok(None) => Err(DbFailure::new(
+            DbFailureKind::Unsupported,
+            "This engine has no advanced mode.",
+        )),
+        Err(e) => Err(failure(&e)),
+    }
+}
+
+/// Every role, for the Roles panel. Same gate as [`table_props`].
+fn roles(o: &Origin, conn: &mut Box<dyn Connection>) -> Result<Vec<PgRole>, DbFailure> {
+    require_advanced(o, &**conn)?;
+    match conn.roles() {
+        Ok(Some(roles)) => Ok(roles),
+        Ok(None) => Err(DbFailure::new(
+            DbFailureKind::Unsupported,
+            "This engine has no advanced mode.",
+        )),
+        Err(e) => Err(failure(&e)),
+    }
+}
+
+/// Every tablespace, for the Tablespaces panel. Same gate as [`table_props`].
+fn tablespaces(o: &Origin, conn: &mut Box<dyn Connection>) -> Result<PgTablespaces, DbFailure> {
+    require_advanced(o, &**conn)?;
+    match conn.tablespaces() {
+        Ok(Some(list)) => Ok(list),
+        Ok(None) => Err(DbFailure::new(
+            DbFailureKind::Unsupported,
+            "This engine has no advanced mode.",
+        )),
+        Err(e) => Err(failure(&e)),
+    }
+}
+
+/// Every server setting, for the Settings panel. Same gate as [`table_props`].
+fn settings(o: &Origin, conn: &mut Box<dyn Connection>) -> Result<Vec<PgSetting>, DbFailure> {
+    require_advanced(o, &**conn)?;
+    match conn.settings() {
+        Ok(Some(list)) => Ok(list),
+        Ok(None) => Err(DbFailure::new(
+            DbFailureKind::Unsupported,
+            "This engine has no advanced mode.",
+        )),
+        Err(e) => Err(failure(&e)),
+    }
+}
+
+/// One round of the Activity panel. Same gate as [`table_props`].
+fn activity(
+    o: &Origin,
+    conn: &mut Box<dyn Connection>,
+    database: Option<&str>,
+) -> Result<Box<PgActivity>, DbFailure> {
+    require_advanced(o, &**conn)?;
+    match conn.activity(database.filter(|d| !d.is_empty())) {
+        Ok(Some(activity)) => Ok(Box::new(activity)),
+        Ok(None) => Err(DbFailure::new(
+            DbFailureKind::Unsupported,
+            "This engine has no advanced mode.",
+        )),
+        Err(e) => Err(failure(&e)),
+    }
+}
+
+/// Cancel the query of `pid`, or end its session. Same gate as [`table_props`], plus the
+/// read-only refusal: a read-only connection signals nothing. The driver signals only a client
+/// backend that is not this session and not `reader`, started at `backend_start` and connected to
+/// `database` when given.
+fn signal(
+    o: &Origin,
+    conn: &mut Box<dyn Connection>,
+    pid: i32,
+    terminate: bool,
+    backend_start: Option<&str>,
+    reader: Option<i32>,
+    database: Option<&str>,
+) -> Result<bool, DbFailure> {
+    require_advanced(o, &**conn)?;
+    if conn.is_read_only() {
+        return Err(DbFailure::new(
+            DbFailureKind::ReadOnly,
+            "read-only: this connection is read-only",
+        ));
+    }
+    match conn.signal_backend(pid, terminate, backend_start, reader, database) {
+        Ok(Some(sent)) => Ok(sent),
+        Ok(None) => Err(DbFailure::new(
+            DbFailureKind::Unsupported,
+            "This engine has no advanced mode.",
+        )),
+        Err(e) => Err(failure(&e)),
+    }
+}
+
+/// Render the changes with [`Render::Run`] and run them: as one transaction when
+/// [`change::batch_is_transactional`] allows it, else statement by statement in autocommit, within
+/// `limit`. Gate as [`table_props`], plus the read-only refusal and
+/// [`change::validate_batch`]. A failure carries the index of the failing change. A change that
+/// [`change::carries_secret`] is logged and reported as its [`Render::Preview`] text, and the
+/// driver withholds it from its own log. Answers the statements run.
+fn apply_changes(
+    o: &Origin,
+    conn: &mut Box<dyn Connection>,
+    query: DbQueryId,
+    database: Option<&str>,
+    changes: &[PgChange],
+    limit: Limit,
+) -> Result<u32, DbEditFailure> {
+    let at = |index: usize, statement: &str, failure: DbFailure| DbEditFailure {
+        index: u32::try_from(index).unwrap_or(u32::MAX),
+        statement: statement.to_string(),
+        failure,
+    };
+    require_advanced(o, &**conn).map_err(|f| at(0, "", f))?;
+    if conn.is_read_only() {
+        return Err(at(
+            0,
+            "",
+            DbFailure::new(
+                DbFailureKind::ReadOnly,
+                "read-only: this connection is read-only",
+            ),
+        ));
+    }
+    change::validate_batch(changes)
+        .map_err(|(index, e)| at(index, "", DbFailure::new(DbFailureKind::Query, e)))?;
+    let version = super::maintenance::server_version(conn).map_err(|f| at(0, "", f))?;
+    kubiq_db::pg::objects::gate_batch(changes, version)
+        .map_err(|(index, e)| at(index, "", DbFailure::new(DbFailureKind::Unsupported, e)))?;
+    let mut steps = Vec::new();
+    for (item, c) in changes.iter().enumerate() {
+        let render = |mode| {
+            change::render(c, mode)
+                .map_err(|e| at(item, "", DbFailure::new(DbFailureKind::Query, e)))
+        };
+        let run = render(Render::Run)?;
+        let secret = change::carries_secret(c);
+        let one = change::runs_user_text(c);
+        let shown = if secret {
+            render(Render::Preview)?
+        } else {
+            run.clone()
+        };
+        steps.extend(run.into_iter().zip(shown).map(|(run, shown)| Step {
+            run,
+            shown,
+            item,
+            secret,
+            one,
+        }));
+    }
+    if steps.is_empty() {
+        return Ok(0);
+    }
+    // A database-level batch: the connection's own pooled sessions must not hold a database it
+    // renames, moves or drops. After it, the session on the maintenance database closes too: a
+    // session on `template1` blocks a later CREATE DATABASE. When `postgres` is missing or
+    // refuses the connection, the batch runs from `template1` ([`objects::fallback_database`]).
+    let database_batch = changes.iter().any(|c| objects::database_of(c).is_some());
+    let before = conn.current_database();
+    let mut database = database;
+    if database_batch {
+        let picked = match select_database(conn, database) {
+            Ok(()) => Ok(database),
+            Err(f) => match database.and_then(|d| objects::fallback_database(changes, d)) {
+                Some(other) if select_database(conn, Some(other)).is_ok() => Ok(Some(other)),
+                _ => Err(f),
+            },
+        };
+        database = picked.map_err(|mut f| {
+            f.message = format!(
+                "{} A database change runs from the database {}. Kubiq cannot connect to it: \
+                 make it exist and allow your connection, or run the change in a SQL tab.",
+                f.message,
+                database.unwrap_or("of the connection")
+            );
+            at(0, "", f)
+        })?;
+        for name in changes.iter().filter_map(objects::database_left) {
+            conn.close_database(name);
+        }
+    }
+    let ran = run_statements(
+        o,
+        conn,
+        query,
+        database,
+        &steps,
+        change::batch_is_transactional(changes),
+        limit,
+    );
+    // `pg_stat_activity` shows a session's last statement to its peers: a harmless one replaces
+    // the statement that carried the password.
+    if steps.iter().any(|s| s.secret) {
+        let _ = conn.query("SELECT 1", Some(1));
+    }
+    if database_batch
+        && let Some(maintenance) = database
+        && let Some(before) = before.filter(|b| conn.current_database().as_deref() != Some(b))
+    {
+        // back to the database the connection was on, or its home if the batch took that away
+        let home = conn.home_database();
+        if conn.use_database(&before).is_ok() || home.is_some_and(|h| conn.use_database(&h).is_ok())
+        {
+            conn.close_database(maintenance);
+        }
+    }
+    ran.map_err(|mut e| {
+        let hint = changes
+            .get(e.index as usize)
+            .and_then(|c| kubiq_db::pg::objects::failure_hint(c, &e.failure.message));
+        if let Some(hint) = hint {
+            e.failure.message = format!("{} {hint}", e.failure.message);
+        }
+        e
+    })?;
+    Ok(u32::try_from(steps.len()).unwrap_or(u32::MAX))
 }
 
 /// `database` (`None` or empty: the session's current one) within `scope`, as DBML. Reads the
@@ -430,7 +1210,13 @@ fn arm(o: &Origin, conn: &dyn Connection, query: DbQueryId) -> Result<(), DbFail
 
 /// Layer 3's log: one line per executed statement, project and connection and session and time and
 /// rows beside it, the SQL cut. No connection string and no password ever reaches here.
-fn log(o: &Origin, text: &str, started: Instant, rows: Option<u64>, error: Option<&DbFailure>) {
+pub(super) fn log(
+    o: &Origin,
+    text: &str,
+    started: Instant,
+    rows: Option<u64>,
+    error: Option<&DbFailure>,
+) {
     let cut: String = text.chars().take(LOG_CUT).collect();
     let session = o
         .session
@@ -535,6 +1321,7 @@ fn page(
         read_only: read_only || conn.is_read_only(),
         timeout: Some(META_TIMEOUT),
         row_limit: Some(limit),
+        secret: false,
     };
     let columns = conn.columns(table).map_err(|e| failure(&e))?;
     let select = edit::select_table(
@@ -607,6 +1394,7 @@ fn statements_run(
                 .map_or(DEFAULT_ROWS, |n| n as usize)
                 .clamp(1, MAX_ROWS),
         ),
+        secret: false,
     };
     let reply =
         |index: usize, last: bool, started: Instant, result: Result<DbOutcome, DbFailure>| {
@@ -634,7 +1422,7 @@ fn statements_run(
         let started = Instant::now();
         let result = match &setup {
             Err(failure) => Err(failure.clone()),
-            Ok(()) => statement(o, conn, query, text, run, &exec),
+            Ok(()) => statement(o, conn, query, text, &run, &exec),
         };
         let failed = result.is_err();
         let lost = result
@@ -662,10 +1450,10 @@ fn statement(
     conn: &mut Box<dyn Connection>,
     query: DbQueryId,
     text: &str,
-    run: DbRun,
+    run: &DbRun,
     opts: &ExecOptions,
 ) -> Result<DbOutcome, DbFailure> {
-    match run {
+    match run.clone() {
         DbRun::Query => {
             let class = sql::analyze(text, conn.kind().into())
                 .statements
@@ -692,14 +1480,52 @@ fn statement(
             );
             outcome.map(|r| DbOutcome::Affected(r.rows_affected))
         }
-        DbRun::Explain { analyze } => {
+        DbRun::Explain {
+            analyze,
+            buffers,
+            confirmed,
+            generic_plan,
+            memory,
+            serialize,
+            timing_off,
+        } => {
             // `analyze` executes the statement; a plain plan does not.
             if analyze && opts.read_only {
                 gate(text, conn.kind())?;
             }
             arm(o, &**conn, query)?;
             let started = Instant::now();
-            let plan = conn.explain(text, analyze).map_err(|e| failure(&e));
+            let explain = kubiq_db::ExplainOptions {
+                analyze,
+                buffers,
+                read_only: opts.read_only,
+                confirmed,
+                generic_plan,
+                memory,
+                serialize,
+                timing_off,
+            };
+            let plan = conn.explain_with(text, &explain).map_err(|e| failure(&e));
+            log(o, text, started, None, plan.as_ref().err());
+            plan.map(DbOutcome::Plan)
+        }
+        // A plain plan with a hypothetical index: read-only whatever the lock says, so no gate.
+        DbRun::WhatIf {
+            index,
+            buffers,
+            generic_plan,
+        } => {
+            arm(o, &**conn, query)?;
+            let started = Instant::now();
+            let explain = kubiq_db::ExplainOptions {
+                buffers,
+                read_only: true,
+                generic_plan,
+                ..Default::default()
+            };
+            let plan = conn
+                .explain_hypothetical(text, &index, &explain)
+                .map_err(|e| failure(&e));
             log(o, text, started, None, plan.as_ref().err());
             plan.map(DbOutcome::Plan)
         }
@@ -744,7 +1570,7 @@ fn agent_run(
             .unwrap_or_default();
         let outcome = match &setup {
             Err(failure) => Err(failure.clone()),
-            Ok(()) => statement(o, conn, query, text, DbRun::Query, exec),
+            Ok(()) => statement(o, conn, query, text, &DbRun::Query, exec),
         };
         let elapsed_ms = ms(started);
         let failed = outcome.is_err();
@@ -810,34 +1636,130 @@ fn apply_edits(
             DbFailure::new(DbFailureKind::Query, e.to_string()),
         )
     })?;
-    if statements.is_empty() {
+    // one statement per edit, so a step's item is its edit
+    let steps: Vec<Step> = statements
+        .into_iter()
+        .enumerate()
+        .map(|(item, run)| Step {
+            shown: run.clone(),
+            run,
+            item,
+            secret: false,
+            one: false,
+        })
+        .collect();
+    if steps.is_empty() {
         return Ok(0);
     }
-    select_database(conn, table.database.as_deref()).map_err(|f| at(0, "", f))?;
+    let limit = Limit::Each(META_TIMEOUT);
+    run_statements(
+        o,
+        conn,
+        query,
+        table.database.as_deref(),
+        &steps,
+        true,
+        limit,
+    )
+}
+
+/// How long the statements of a batch may take.
+#[derive(Clone, Copy, Debug)]
+enum Limit {
+    /// Each statement this long: a window's batch, which its Cancel stops sooner.
+    Each(Duration),
+    /// The whole batch by this instant: an agent's, whose caller waits until it and a grace.
+    Until(Instant),
+}
+
+impl Limit {
+    /// The next statement's timeout. `None`: the batch's time is spent.
+    fn next(self) -> Option<Duration> {
+        match self {
+            Limit::Each(each) => Some(each),
+            Limit::Until(deadline) => {
+                Some(deadline.saturating_duration_since(Instant::now())).filter(|d| !d.is_zero())
+            }
+        }
+    }
+}
+
+/// One statement of a batch.
+struct Step {
+    /// The text sent to the server.
+    run: String,
+    /// The text logged and reported: `run`, or the masked text when `secret`.
+    shown: String,
+    /// The index of the change or row edit it was rendered from.
+    item: usize,
+    /// `run` carries a secret: the driver must not log it.
+    secret: bool,
+    /// `run` is a definition the user wrote ([`change::runs_user_text`]): it goes through
+    /// `execute_one`, which refuses a second command.
+    one: bool,
+}
+
+/// Run rendered statements on `database`: between `BEGIN` and `COMMIT` when `transactional` (the
+/// first error rolls the whole batch back), else one by one in autocommit (the first error stops
+/// the rest, and what ran stays). Each statement may take what `limit` leaves it; a batch whose
+/// time is spent fails with `Timeout` at the next statement. `BEGIN` and `COMMIT` get what the
+/// batch has left, and at least [`CONTROL_FLOOR`]. A `COMMIT` that times out or loses the
+/// connection has an unknown outcome, and its failure says so. A failure carries the failing
+/// step's `item` and `shown` text, never its `run` text. Answers the rows affected.
+fn run_statements(
+    o: &Origin,
+    conn: &mut Box<dyn Connection>,
+    query: DbQueryId,
+    database: Option<&str>,
+    steps: &[Step],
+    transactional: bool,
+    limit: Limit,
+) -> Result<u64, DbEditFailure> {
+    let at = |index: usize, statement: &str, failure: DbFailure| DbEditFailure {
+        index: u32::try_from(index).unwrap_or(u32::MAX),
+        statement: statement.to_string(),
+        failure,
+    };
+    let kind = conn.kind();
+    select_database(conn, database).map_err(|f| at(0, "", f))?;
 
     let begin = match kind {
         DbKind::MsSql => "BEGIN TRANSACTION",
         DbKind::MySql => "START TRANSACTION",
         DbKind::Postgres | DbKind::Sqlite => "BEGIN",
     };
-    if let Err(error) = conn.execute(begin) {
+    if transactional && let Err(error) = control(conn, begin, limit.control()) {
         rollback(conn);
         return Err(at(0, begin, failure(&error)));
     }
 
-    let opts = ExecOptions {
-        read_only: false,
-        timeout: Some(META_TIMEOUT),
-        row_limit: None,
-    };
     let mut affected = 0u64;
-    for (index, text) in statements.iter().enumerate() {
+    for step in steps {
+        let Some(timeout) = limit.next() else {
+            if transactional {
+                rollback(conn);
+            }
+            let spent = DbFailure::new(DbFailureKind::Timeout, DbError::Timeout.to_string());
+            return Err(at(step.item, &step.shown, spent));
+        };
+        let opts = ExecOptions {
+            read_only: false,
+            timeout: Some(timeout),
+            row_limit: None,
+            secret: step.secret,
+        };
         let started = Instant::now();
-        let outcome = arm(o, &**conn, query)
-            .and_then(|()| conn.execute_with(text, &opts).map_err(|e| failure(&e)));
+        let outcome = arm(o, &**conn, query).and_then(|()| {
+            let done = if step.one {
+                conn.execute_one(&step.run, &opts)
+            } else {
+                conn.execute_with(&step.run, &opts)
+            };
+            done.map_err(|e| failure(&e))
+        });
         log(
             o,
-            text,
+            &step.shown,
             started,
             outcome.as_ref().ok().map(|r| r.rows_affected),
             outcome.as_ref().err(),
@@ -845,16 +1767,53 @@ fn apply_edits(
         match outcome {
             Ok(done) => affected += done.rows_affected,
             Err(error) => {
-                rollback(conn);
-                return Err(at(index, text, error));
+                if transactional {
+                    rollback(conn);
+                }
+                return Err(at(step.item, &step.shown, error));
             }
         }
     }
-    if let Err(error) = conn.execute("COMMIT") {
+    if transactional && let Err(error) = control(conn, "COMMIT", limit.control()) {
+        let last = steps.last().map_or(0, |s| s.item);
+        // A COMMIT with no answer in time, or on a lost connection, may have committed on the
+        // server, or not: the outcome is unknown, and the failure says so.
+        if matches!(error, DbError::Timeout | DbError::Cancelled | DbError::Disconnected(_)) {
+            rollback(conn);
+            let unknown = DbFailure::new(
+                DbFailureKind::Timeout,
+                "COMMIT did not answer. The batch may or may not be committed. Read the data to \
+                 know",
+            );
+            return Err(at(last, "COMMIT", unknown));
+        }
         rollback(conn);
-        return Err(at(statements.len() - 1, "COMMIT", failure(&error)));
+        return Err(at(last, "COMMIT", failure(&error)));
     }
     Ok(affected)
+}
+
+/// The least time `BEGIN` and `COMMIT` get, even when the batch's time is spent.
+const CONTROL_FLOOR: Duration = Duration::from_secs(5);
+
+impl Limit {
+    /// The timeout of `BEGIN` or `COMMIT`: what the batch has left, and at least
+    /// [`CONTROL_FLOOR`].
+    fn control(self) -> Duration {
+        self.next().unwrap_or_default().max(CONTROL_FLOOR)
+    }
+}
+
+/// `BEGIN` or `COMMIT`, with a timeout. `ROLLBACK` takes none: a driver can set its timeout with
+/// a statement of its own, which an aborted transaction refuses.
+fn control(conn: &mut Box<dyn Connection>, sql: &str, timeout: Duration) -> Result<(), DbError> {
+    let opts = ExecOptions {
+        read_only: false,
+        timeout: Some(timeout),
+        row_limit: None,
+        secret: false,
+    };
+    conn.execute_with(sql, &opts).map(|_| ())
 }
 
 fn rollback(conn: &mut Box<dyn Connection>) {

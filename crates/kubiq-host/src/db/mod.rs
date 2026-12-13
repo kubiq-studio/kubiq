@@ -13,18 +13,30 @@
 //!   `(window, connection)` for the tree; the cancel registry
 //! - `tunnel` — the SSH local forward a connection naming an SSH profile is dialled through
 //! - `jobs` — each message turned into a job, and the three read-only layers
+//! - `maintenance` — a `VACUUM`, `ANALYZE`, `REINDEX` or `CLUSTER` job on the connection's admin
+//!   session (`Key::Admin`), its notices streamed as `DbJobOutput`
+//! - `copy` — an import or an export over `COPY`, the host streaming the file, on the same admin
+//!   session, its progress streamed as `DbJobProgress`
+//! - `utility` — a backup or a restore through `pg_dump`, `pg_restore` or `psql`, on a session of
+//!   its own (`Key::Utility`), the tool's output streamed as `DbJobOutput`
 //! - `agent` — [`AgentDb`], the blocking handle the SQL MCP servers reach the family through
+//! - `reach` — [`DbReach`], the read-only handle an edition's extension handler dials a saved
+//!   connection through, its sealed password and its tunnel included
 //! - `editors` — the shared query editors, in memory
 //!
 //! See `_docs/features/workbench-db.md`.
 
 pub mod agent;
+pub mod copy;
 pub mod editors;
 pub mod jobs;
+pub mod maintenance;
+pub mod reach;
 pub mod secrets;
 pub mod session;
 pub mod store;
 pub mod tunnel;
+pub mod utility;
 
 #[cfg(test)]
 mod tests;
@@ -47,6 +59,8 @@ use crate::connectors::store::Store;
 use crate::store::project_dir::ProjectDirs;
 pub use agent::{AgentConn, AgentDb, AgentRun, StmtResult};
 pub use editors::{EditMode, EditedBy, EditorReport};
+pub use kubiq_db::driver::Connection;
+pub use reach::{DbReach, Opened, ReachConn};
 use editors::{Editors, UserEdit};
 use jobs::Job;
 use secrets::{KeySource, Secrets};
@@ -73,13 +87,29 @@ enum Key {
     Tab(ClientId, DbSessionId),
     Meta(ClientId, DbConnId),
     Agent(String, DbConnId),
+    /// A connection's maintenance jobs, per window (`None`: the agents'). Never a tab's or the
+    /// tree's session, so a long job does not hold up the tree or the Activity poll.
+    Admin(Option<ClientId>, DbConnId),
+    /// A connection's backups and restores, per window (`None`: the agents'). A session of its
+    /// own, so a maintenance job never waits behind a tool that runs for an hour. Two backups of
+    /// one window still run one after the other.
+    Utility(Option<ClientId>, DbConnId),
+    /// A connection's backend signals (Cancel, Terminate), per window. A session of its own, so a
+    /// signal never waits behind a slow statement on the tree's or a tab's session. Closed once
+    /// idle for [`SIGNAL_IDLE`].
+    Signal(ClientId, DbConnId),
 }
+
+/// How long a signal session ([`Key::Signal`]) stays open with no signal. A signal is rare, and
+/// the session holds a server connection while it is open.
+const SIGNAL_IDLE: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl Key {
     fn owner(&self) -> Option<ClientId> {
         match self {
-            Key::Tab(owner, _) | Key::Meta(owner, _) => Some(*owner),
+            Key::Tab(owner, _) | Key::Meta(owner, _) | Key::Signal(owner, _) => Some(*owner),
             Key::Agent(..) => None,
+            Key::Admin(owner, _) | Key::Utility(owner, _) => *owner,
         }
     }
 }
@@ -103,6 +133,8 @@ struct Inner {
     editors: Editors,
     /// The SSH profiles a connection may tunnel through, as the host's settings hold them.
     ssh: SshLookup,
+    /// The reach generation of each connection ([`reach`]).
+    reaches: Mutex<HashMap<DbConnId, u64>>,
 }
 
 impl Db {
@@ -128,6 +160,7 @@ impl Db {
             runs: Arc::new(Runs::default()),
             editors: Editors::default(),
             ssh,
+            reaches: Mutex::default(),
         });
         let (admin, queue) = flume::unbounded::<Admin>();
         let worker = inner.clone();
@@ -146,6 +179,7 @@ impl Db {
 
     /// Answer one message of the family. Never blocks.
     pub fn handle(&self, ctx: Ctx, message: Message) {
+        self.inner.reap_signals();
         match message {
             Message::DbConnections { project_id } => self.on_admin(move |db| {
                 ctx.asker.send(db.listed(project_id, &ctx.project_path));
@@ -158,6 +192,7 @@ impl Db {
                 remember,
                 agent,
                 ssh,
+                advanced,
             } => self.on_admin(move |db| {
                 let edit = Edit {
                     id,
@@ -166,6 +201,7 @@ impl Db {
                     remember,
                     agent,
                     ssh,
+                    advanced,
                 };
                 db.save(project_id, &ctx.project_path, edit);
                 ctx.everyone.send(db.listed(project_id, &ctx.project_path));
@@ -230,6 +266,136 @@ impl Db {
                     scope,
                 },
             ),
+            Message::DbTableProps {
+                project_id,
+                conn,
+                request,
+                table,
+            } => self.inner.submit(
+                &ctx,
+                Key::Meta(ctx.client, conn),
+                project_id,
+                conn,
+                None,
+                Job::TableProps { request, table },
+            ),
+            Message::DbObjectProps {
+                project_id,
+                conn,
+                request,
+                object,
+            } => self.inner.submit(
+                &ctx,
+                Key::Meta(ctx.client, conn),
+                project_id,
+                conn,
+                None,
+                Job::ObjectProps { request, object },
+            ),
+            Message::DbRoles {
+                project_id,
+                conn,
+                request,
+            } => self.inner.submit(
+                &ctx,
+                Key::Meta(ctx.client, conn),
+                project_id,
+                conn,
+                None,
+                Job::Roles { request },
+            ),
+            Message::DbTablespaces {
+                project_id,
+                conn,
+                request,
+            } => self.inner.submit(
+                &ctx,
+                Key::Meta(ctx.client, conn),
+                project_id,
+                conn,
+                None,
+                Job::Tablespaces { request },
+            ),
+            Message::DbSettings {
+                project_id,
+                conn,
+                request,
+            } => self.inner.submit(
+                &ctx,
+                Key::Meta(ctx.client, conn),
+                project_id,
+                conn,
+                None,
+                Job::Settings { request },
+            ),
+            Message::DbActivity {
+                project_id,
+                conn,
+                request,
+                database,
+            } => self.inner.submit(
+                &ctx,
+                Key::Meta(ctx.client, conn),
+                project_id,
+                conn,
+                None,
+                Job::Activity { request, database },
+            ),
+            Message::DbSignalBackend {
+                project_id,
+                conn,
+                request,
+                pid,
+                terminate,
+                backend_start,
+                database,
+            } => {
+                // The signal runs on its own session: it refuses the tree's, which reads the
+                // Activity panel.
+                let reader = self
+                    .inner
+                    .sessions()
+                    .get(&Key::Meta(ctx.client, conn))
+                    .and_then(Session::activity_pid);
+                self.inner.submit(
+                    &ctx,
+                    Key::Signal(ctx.client, conn),
+                    project_id,
+                    conn,
+                    None,
+                    Job::Signal {
+                        request,
+                        pid,
+                        terminate,
+                        backend_start,
+                        reader,
+                        database: database.filter(|d| !d.is_empty()),
+                    },
+                )
+            }
+            Message::DbAdminApply {
+                project_id,
+                conn,
+                request,
+                database,
+                changes,
+            } => {
+                self.inner
+                    .runs
+                    .begin(ctx.client, DbSessionId::generate(), request);
+                self.inner.submit(
+                    &ctx,
+                    Key::Meta(ctx.client, conn),
+                    project_id,
+                    conn,
+                    None,
+                    Job::AdminApply {
+                        request,
+                        database,
+                        changes,
+                    },
+                );
+            }
             Message::DbTablePage {
                 project_id,
                 conn,
@@ -313,6 +479,132 @@ impl Db {
                     },
                 );
             }
+            Message::DbMaintenance {
+                project_id,
+                conn,
+                job,
+                database,
+                target,
+                action,
+            } => {
+                let query = self.inner.runs.begin_job(Some(ctx.client), job);
+                self.inner.submit(
+                    &ctx,
+                    Key::Admin(Some(ctx.client), conn),
+                    project_id,
+                    conn,
+                    None,
+                    Job::Maintenance(maintenance::Maintenance {
+                        job,
+                        query,
+                        database,
+                        target,
+                        action,
+                        timeout: None,
+                        reply: None,
+                    }),
+                );
+            }
+            Message::DbCopy {
+                project_id,
+                conn,
+                job,
+                database,
+                spec,
+                path,
+            } => {
+                let path = match copy::resolve_path(&ctx.project_path, &path) {
+                    Ok(path) => path,
+                    Err(failure) => {
+                        ctx.asker.send(Message::DbJobFinished {
+                            project_id,
+                            job,
+                            result: Err(failure),
+                            elapsed_ms: 0,
+                        });
+                        return;
+                    }
+                };
+                let query = self.inner.runs.begin_job(Some(ctx.client), job);
+                self.inner.submit(
+                    &ctx,
+                    Key::Admin(Some(ctx.client), conn),
+                    project_id,
+                    conn,
+                    None,
+                    Job::Copy(copy::Copy {
+                        job,
+                        query,
+                        database,
+                        spec,
+                        path,
+                        timeout: None,
+                        reply: None,
+                        digest: None,
+                    }),
+                );
+            }
+            Message::DbBackup {
+                project_id,
+                conn,
+                job,
+                database,
+                file,
+                options,
+            } => self.utility(&ctx, project_id, conn, job, database, file, utility::Task::Backup(options)),
+            Message::DbRestore {
+                project_id,
+                conn,
+                job,
+                database,
+                file,
+                options,
+            } => self.utility(&ctx, project_id, conn, job, database, file, utility::Task::Restore(options)),
+            // Both run the tools to read their versions or a file: a thread of their own each, one
+            // in flight for each window and kind. A second ask while one runs is dropped for the
+            // tools (the first answers), and refused for a file.
+            Message::DbUtilityTools {
+                project_id,
+                conn,
+                server,
+            } => {
+                let asker = ctx.asker.clone();
+                one_off_for(ctx.client, "kubiq-db-tools", move || {
+                    asker.send(Message::DbUtilityToolsFound {
+                        project_id,
+                        conn,
+                        tools: utility::found_tools(server),
+                    });
+                });
+            }
+            Message::DbRestoreFile {
+                project_id,
+                conn,
+                file,
+            } => {
+                let (asker, path, name) = (ctx.asker.clone(), ctx.project_path.clone(), file.clone());
+                let started = one_off_for(ctx.client, "kubiq-db-restore-file", move || {
+                    let result = utility::read_restore_file(&path, &name);
+                    asker.send(Message::DbRestoreFileRead {
+                        project_id,
+                        conn,
+                        file: name,
+                        result,
+                    });
+                });
+                if !started {
+                    ctx.asker.send(Message::DbRestoreFileRead {
+                        project_id,
+                        conn,
+                        file,
+                        result: Err(DbFailure::new(
+                            DbFailureKind::Config,
+                            "another file is still being read; try again when it is done",
+                        )),
+                    });
+                }
+            }
+            Message::DbJobCancel { job, .. } => self.inner.runs.cancel_job(Some(ctx.client), job),
             Message::DbCancel { session, query, .. } => {
                 self.inner.runs.cancel(ctx.client, session, query)
             }
@@ -325,6 +617,7 @@ impl Db {
                 let client = ctx.client;
                 self.inner
                     .drop_where(|key, held| held.conn == conn && key.owner() == Some(client));
+                self.inner.close_reaches(conn);
                 ctx.asker.send(Message::DbConnectionState {
                     project_id,
                     conn,
@@ -377,6 +670,12 @@ impl Db {
     /// editors and the runs shown in them are broadcast.
     pub fn agent_handle(&self, everyone: Mailbox) -> AgentDb {
         AgentDb::new(self.inner.clone(), everyone)
+    }
+
+    /// The read-only handle an edition's extension handler reaches the saved connections through
+    /// ([`reach`]). Host side only.
+    pub fn reach(&self) -> DbReach {
+        DbReach::new(self.inner.clone())
     }
 
     /// A window has gone: its sessions go, and what they were running is stopped.
@@ -441,6 +740,42 @@ impl Db {
     }
 }
 
+/// Run `work` on a thread of its own, named `name`.
+fn one_off(name: &str, work: impl FnOnce() + Send + 'static) {
+    if let Err(error) = std::thread::Builder::new().name(name.into()).spawn(work) {
+        tracing::warn!("{name} could not start a thread: {error}");
+    }
+}
+
+/// The [`one_off_for`] threads running, by window and name.
+static IN_FLIGHT: std::sync::LazyLock<Mutex<std::collections::HashSet<(ClientId, &'static str)>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// [`one_off`], at most one for each window and `name`. Answers false, and runs nothing, while
+/// one is in flight.
+fn one_off_for(client: ClientId, name: &'static str, work: impl FnOnce() + Send + 'static) -> bool {
+    let in_flight = || IN_FLIGHT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !in_flight().insert((client, name)) {
+        return false;
+    }
+    /// Takes the entry out when the work ends, or when the thread could not start.
+    struct Done(ClientId, &'static str);
+    impl Drop for Done {
+        fn drop(&mut self) {
+            IN_FLIGHT
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&(self.0, self.1));
+        }
+    }
+    let done = Done(client, name);
+    one_off(name, move || {
+        let _done = done;
+        work();
+    });
+    true
+}
+
 /// Create an empty SQLite file at a host path, on a thread of its own: it touches disk.
 fn create_file(ctx: Ctx, project_id: ProjectId, path: String) {
     let spawned = std::thread::Builder::new()
@@ -464,6 +799,26 @@ fn create_file(ctx: Ctx, project_id: ProjectId, path: String) {
 impl Inner {
     fn sessions(&self) -> MutexGuard<'_, HashMap<Key, Session>> {
         self.sessions.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The reach generation of `conn` ([`reach`]): an [`Opened`] dialled at another one is closed.
+    fn reach_generation(&self, conn: DbConnId) -> u64 {
+        let gens = self.reaches.lock().unwrap_or_else(|e| e.into_inner());
+        gens.get(&conn).copied().unwrap_or(0)
+    }
+
+    /// Close the signal sessions idle for [`SIGNAL_IDLE`]. Runs on every message of the family
+    /// and on every agent job, so no timer is needed.
+    fn reap_signals(&self) {
+        self.drop_where(|key, held| {
+            matches!(key, Key::Signal(..)) && held.used.elapsed() > SIGNAL_IDLE
+        });
+    }
+
+    /// Close every [`Opened`] of `conn`: the saved connection was edited, deleted or disconnected.
+    fn close_reaches(&self, conn: DbConnId) {
+        let mut gens = self.reaches.lock().unwrap_or_else(|e| e.into_inner());
+        *gens.entry(conn).or_default() += 1;
     }
 
     /// Queue a job on a session, starting the session if it is not there. A session whose thread
@@ -500,6 +855,7 @@ impl Inner {
         session: Option<DbSessionId>,
         mut job: Job,
     ) {
+        let announce = !matches!(key, Key::Admin(..) | Key::Utility(..) | Key::Signal(..));
         let origin = |this: &Self| Origin {
             project,
             conn,
@@ -512,6 +868,9 @@ impl Inner {
             ssh: this.ssh.clone(),
             config_root: this.root.clone(),
             closed: Default::default(),
+            announce,
+            dialled: None,
+            activity_pid: Default::default(),
         };
         for _ in 0..2 {
             let sent = {
@@ -581,6 +940,7 @@ impl Inner {
                     password,
                     agent: stored.agent,
                     ssh: stored.ssh,
+                    advanced: stored.advanced,
                 })
                 .collect(),
             keystore: self.secrets.keystore(),
@@ -618,6 +978,7 @@ impl Inner {
             remember,
             agent,
             ssh,
+            advanced,
         } = edit;
         let existing = id.is_some();
         let id = id.unwrap_or_else(DbConnId::generate);
@@ -639,6 +1000,7 @@ impl Inner {
             list[index].agent = agent;
         }
         list[index].ssh = ssh;
+        list[index].advanced = advanced;
         // The saved one's invariants first, so a default it cannot hold clears nobody else's.
         store::normalise(std::slice::from_mut(&mut list[index]));
         if list[index].agent.default {
@@ -668,11 +1030,13 @@ impl Inner {
         }
         if existing {
             self.drop_where(|_, held| held.conn == id);
+            self.close_reaches(id);
         }
     }
 
     fn delete(&self, project: ProjectId, project_path: &Path, id: DbConnId) {
         self.drop_where(|_, held| held.conn == id);
+        self.close_reaches(id);
         if let Err(error) = self.secrets.forget(project, id) {
             tracing::warn!("a database password could not be forgotten: {error}");
         }
@@ -690,6 +1054,7 @@ struct Edit {
     remember: bool,
     agent: Option<DbAgentSettings>,
     ssh: Option<SshProfileId>,
+    advanced: bool,
 }
 
 fn root_of(project_path: &Path) -> Option<&Path> {

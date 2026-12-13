@@ -161,7 +161,7 @@ depended on by `dev`, `verbose`, `build`, `bundle` and `bundle-win` (except `hel
 `bundle`/`clean` take `--out-dir DIR`, default `target/help`. Kubiq Studio compiles both `kubiq` and
 `kubiq-studio` into its own `target/`, one level up from this checkout, so its Justfile calls this
 same script with `--out-dir target/help` pointed there instead — the packer itself knows nothing
-about Studio (`_docs/tech/operations.md` in `kubiq-studio`).
+about Studio.
 
 Validation is the whole value of the step, and it fails the build rather than warning:
 

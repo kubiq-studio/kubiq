@@ -113,6 +113,13 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
                 }),
             ))
             .child(icon_button_if(
+                "db-plan-paste",
+                IconName::ChartPie,
+                "Analyze a plan…",
+                true,
+                cx.listener(|this, _, window, cx| this.open_db_plan_dialog(window, cx)),
+            ))
+            .child(icon_button_if(
                 "db-settings",
                 IconName::Settings,
                 "Database settings",
@@ -266,11 +273,20 @@ fn mark(node: &Node, state: &DbConnState) -> (Icon, Rgba) {
         NodeKind::Object(obj) => match obj.kind {
             ObjectKind::Table => (Icon::new(IconName::LayoutDashboard), theme::accent()),
             ObjectKind::Synonym => (Icon::new(IconName::ExternalLink), theme::text_muted()),
+            ObjectKind::Sequence => (Icon::new(IconName::SortAscending), theme::text_muted()),
+            ObjectKind::Function => (Icon::new(IconName::SquareTerminal), theme::text_muted()),
             _ => (Icon::new(IconName::Eye), theme::info()),
         },
         NodeKind::Column { pk: true } => (Icon::new(IconName::Asterisk), theme::warning()),
         NodeKind::Column { pk: false } => (Icon::new(IconName::Dash), theme::text_faint()),
         NodeKind::Note => (Icon::new(IconName::Dash), theme::text_faint()),
+        NodeKind::Admin => (Icon::new(IconName::Settings), theme::text_faint()),
+        // The entry's own mark (`ext::db_admin`), in the one colour every Admin row takes.
+        NodeKind::AdminPanel(id) => (
+            crate::ext::db_admin::entry(*id)
+                .map_or_else(|| Icon::new(IconName::User), |entry| (entry.icon)()),
+            theme::accent(),
+        ),
     }
 }
 
@@ -349,7 +365,7 @@ fn line(
         (NodeKind::Connection, _, DbConnState::Connected { server }) if !server.is_empty() => {
             (theme::text(), format!("{} \u{b7} {server}", node.label))
         }
-        (NodeKind::Column { .. } | NodeKind::Group(_) | NodeKind::Note, _, _) => {
+        (NodeKind::Column { .. } | NodeKind::Group(_) | NodeKind::Note | NodeKind::Admin, _, _) => {
             (theme::text_muted(), node.label.clone())
         }
         _ => (theme::text(), node.label.clone()),
@@ -414,6 +430,14 @@ fn line(
                     .px_1()
                     .bg(theme::db_read_only_soft())
                     .child(badge("read-only", theme::db_read_only())),
+            );
+        }
+        if db.connection(conn).is_some_and(|c| c.is_advanced()) {
+            line = line.child(
+                div()
+                    .flex_none()
+                    .px_1()
+                    .child(badge("ADVANCED", theme::accent())),
             );
         }
         if matches!(state, DbConnState::Failed(_)) {

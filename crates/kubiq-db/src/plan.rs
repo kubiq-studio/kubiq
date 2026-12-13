@@ -15,6 +15,38 @@ pub struct Plan {
     pub format: PlanFormat,
 }
 
+/// What an explain asks for. `analyze` executes the statement (in a transaction that is rolled
+/// back). `buffers` asks for block counts; an engine without them ignores it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExplainOptions {
+    pub analyze: bool,
+    pub buffers: bool,
+    /// PostgreSQL: run under the read-only guard. The explain runs in a `BEGIN READ ONLY`
+    /// transaction, and an open transaction refuses it. A read-only connection is read-only
+    /// whatever this says.
+    #[serde(default)]
+    pub read_only: bool,
+    /// PostgreSQL: the user (or the agent's confirm) agreed that the analyze may write. Without
+    /// it, an analyze inside an open read-write transaction is refused with
+    /// [`DbError::NeedsConfirm`](crate::DbError::NeedsConfirm).
+    #[serde(default)]
+    pub confirmed: bool,
+    /// PostgreSQL 16+: `GENERIC_PLAN`, a plan for a statement with `$n` parameters. Not with
+    /// `analyze`.
+    #[serde(default)]
+    pub generic_plan: bool,
+    /// PostgreSQL 17+: `MEMORY`, the planner's memory use.
+    #[serde(default)]
+    pub memory: bool,
+    /// PostgreSQL 17+: `SERIALIZE`, the cost of sending the rows. With `analyze` only.
+    #[serde(default)]
+    pub serialize: bool,
+    /// `TIMING OFF`: no per-node clock reads, for a statement whose timing overhead distorts the
+    /// plan. With `analyze` only.
+    #[serde(default)]
+    pub timing_off: bool,
+}
+
 /// What [`Plan::raw`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlanFormat {

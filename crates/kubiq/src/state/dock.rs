@@ -195,6 +195,29 @@ pub enum PanelKind {
     /// One SQL editor tab, named by its session — `dbsql:<session id>`. A bottom-dock tab, several
     /// at once.
     DbSql(String),
+    /// One connection's Roles panel (PostgreSQL advanced mode), named by its key —
+    /// `state/db`'s `db_roles_key`, `dbroles:<conn>`. A centre tab, one per connection.
+    DbRoles(String),
+    /// One connection's Activity panel (PostgreSQL advanced mode), named by its key —
+    /// `state/db`'s `db_activity_key`, `dbactivity:<conn>`. A centre tab, one per connection.
+    DbActivity(String),
+    /// One connection's Tablespaces panel (PostgreSQL advanced mode), named by its key —
+    /// `dbtablespaces:<conn>`. A centre tab, one per connection.
+    DbTablespaces(String),
+    /// One connection's read-only Settings panel (PostgreSQL advanced mode), named by its key —
+    /// `dbsettings:<conn>`. A centre tab, one per connection.
+    DbSettings(String),
+    /// One plan analyzer tab (`state/db/analyzer.rs`), named by its key — `dbplan:<session>`.
+    /// A centre tab, several at once. Never saved into a layout, like [`Self::Browser`].
+    DbPlan(String),
+    /// One object panel (`state/db/object.rs`) of an advanced PostgreSQL connection: a database,
+    /// a schema, a view, a sequence or a function, named by its key — `dbobject:<conn>:<object>`.
+    /// A centre tab, several at once. Never saved into a layout, like [`Self::DbPlan`].
+    DbObject(String),
+    /// The window's database jobs (PostgreSQL advanced mode): a list and the log of the one
+    /// selected. One per window. A bottom panel beside the SQL tabs, read while the work goes on.
+    /// Never rebuilt from a saved layout: the jobs live in memory only.
+    DbJobs,
     /// One internal-browser tab, named by its key — `state/browser`'s `browser:<n>`. A centre tab,
     /// several at once, in every rail mode. Never saved into a layout: a page is not something a
     /// saved arrangement can put back.
@@ -206,6 +229,10 @@ pub enum PanelKind {
     /// Kubiq's own documentation. **Not mode-owned**: the reader opens it to understand the screen
     /// they are looking at, so it has to survive the rail-mode change that takes them there.
     Help,
+    /// One panel an edition draws (`ext::panel`, `D265`), named by its key: the spec's id, or the
+    /// id and `/` and the edition's own suffix. A centre tab, drawn in every mode while a project is
+    /// open. The key rides a saved layout; a key whose spec this build lacks is dropped on restore.
+    Extension(String),
 }
 
 impl PanelKind {
@@ -234,9 +261,26 @@ impl PanelKind {
     /// The name every SQL tab answers, on [`Self::DB_TABLE`]'s terms.
     pub const DB_SQL: &'static str = "kubiq.db.sql";
 
+    /// The name every Roles panel answers, on [`Self::DB_TABLE`]'s terms.
+    pub const DB_ROLES: &'static str = "kubiq.db.roles";
+    /// The name every Activity panel answers, on [`Self::DB_TABLE`]'s terms.
+    pub const DB_ACTIVITY: &'static str = "kubiq.db.activity";
+    /// The name every Tablespaces panel answers, on [`Self::DB_TABLE`]'s terms.
+    pub const DB_TABLESPACES: &'static str = "kubiq.db.tablespaces";
+    /// The name every Settings panel answers, on [`Self::DB_TABLE`]'s terms.
+    pub const DB_SETTINGS: &'static str = "kubiq.db.settings";
+    /// The name every plan analyzer tab answers, on [`Self::DB_TABLE`]'s terms.
+    pub const DB_PLAN: &'static str = "kubiq.db.plan";
+    /// The name every object panel answers, on [`Self::DB_TABLE`]'s terms.
+    pub const DB_OBJECT: &'static str = "kubiq.db.object";
+
     /// The name every named-board tab answers, on [`Self::DB_TABLE`]'s terms: the slug travels in
     /// the payload.
     pub const BOARD: &'static str = "kubiq.board";
+
+    /// The name every extension panel answers, on [`Self::DB_TABLE`]'s terms: the key travels in
+    /// the payload.
+    pub const EXTENSION: &'static str = "kubiq.ext";
 
     /// Where this kind may sit. One function, consulted in one place.
     pub fn class(&self) -> PanelClass {
@@ -252,6 +296,7 @@ impl PanelKind {
             | PanelKind::GitChanges
             | PanelKind::GitHistory
             | PanelKind::GitDiff
+            | PanelKind::DbJobs
             | PanelKind::Help => PanelClass::Free,
             PanelKind::Explorer
             | PanelKind::KbExplorer
@@ -263,9 +308,20 @@ impl PanelKind {
             | PanelKind::Kb(_)
             | PanelKind::DbTable(_)
             | PanelKind::DbSql(_)
+            | PanelKind::DbRoles(_)
+            | PanelKind::DbActivity(_)
+            | PanelKind::DbTablespaces(_)
+            | PanelKind::DbSettings(_)
+            | PanelKind::DbPlan(_)
+            | PanelKind::DbObject(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
             | PanelKind::MissionView(_) => PanelClass::Centre,
+            // An edition's panel: a centre tab when its spec says the centre, else free.
+            PanelKind::Extension(key) => match crate::ext::panel::home(key) {
+                Region::Centre => PanelClass::Centre,
+                _ => PanelClass::Free,
+            },
         }
     }
 
@@ -276,7 +332,8 @@ impl PanelKind {
             PanelKind::Terminal(_)
             | PanelKind::Logs
             | PanelKind::Search
-            | PanelKind::References => Region::Bottom,
+            | PanelKind::References
+            | PanelKind::DbJobs => Region::Bottom,
             PanelKind::Explorer
             | PanelKind::Outline
             | PanelKind::KbExplorer
@@ -290,9 +347,16 @@ impl PanelKind {
             | PanelKind::Kb(_)
             | PanelKind::DbTable(_)
             | PanelKind::DbSql(_)
+            | PanelKind::DbRoles(_)
+            | PanelKind::DbActivity(_)
+            | PanelKind::DbTablespaces(_)
+            | PanelKind::DbSettings(_)
+            | PanelKind::DbPlan(_)
+            | PanelKind::DbObject(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
             | PanelKind::MissionView(_) => Region::Centre,
+            PanelKind::Extension(key) => crate::ext::panel::home(key),
             // Git panels default to left/right edges for IDE-like layout
             PanelKind::GitRefs => Region::Left,
             PanelKind::GitChanges => Region::Right,
@@ -352,11 +416,19 @@ impl PanelKind {
             PanelKind::DbExplorer => "kubiq.db.explorer",
             PanelKind::DbTable(_) => Self::DB_TABLE,
             PanelKind::DbSql(_) => Self::DB_SQL,
+            PanelKind::DbRoles(_) => Self::DB_ROLES,
+            PanelKind::DbActivity(_) => Self::DB_ACTIVITY,
+            PanelKind::DbTablespaces(_) => Self::DB_TABLESPACES,
+            PanelKind::DbSettings(_) => Self::DB_SETTINGS,
+            PanelKind::DbPlan(_) => Self::DB_PLAN,
+            PanelKind::DbObject(_) => Self::DB_OBJECT,
+            PanelKind::DbJobs => "kubiq.db.jobs",
             PanelKind::Browser(_) => "kubiq.browser",
             PanelKind::Board(_) => Self::BOARD,
             PanelKind::Task => "kubiq.task",
             PanelKind::AgentsExplorer => "kubiq.agents.explorer",
             PanelKind::Help => "kubiq.help",
+            PanelKind::Extension(_) => Self::EXTENSION,
         }
     }
 
@@ -426,7 +498,14 @@ impl PanelKind {
     /// list a database tab is not in.
     pub fn db_key(&self) -> Option<&str> {
         match self {
-            PanelKind::DbTable(key) | PanelKind::DbSql(key) => Some(key.as_str()),
+            PanelKind::DbTable(key)
+            | PanelKind::DbSql(key)
+            | PanelKind::DbRoles(key)
+            | PanelKind::DbActivity(key)
+            | PanelKind::DbTablespaces(key)
+            | PanelKind::DbSettings(key)
+            | PanelKind::DbPlan(key)
+            | PanelKind::DbObject(key) => Some(key.as_str()),
             _ => None,
         }
     }
@@ -435,6 +514,14 @@ impl PanelKind {
     pub fn browser_key(&self) -> Option<&str> {
         match self {
             PanelKind::Browser(key) => Some(key.as_str()),
+            _ => None,
+        }
+    }
+
+    /// The extension panel this panel is, if it is one — its key.
+    pub fn ext_key(&self) -> Option<&str> {
+        match self {
+            PanelKind::Extension(key) => Some(key.as_str()),
             _ => None,
         }
     }
@@ -532,7 +619,16 @@ impl PanelKind {
             // The database explorer is DB's furniture; the two tab kinds are drawn while their tab
             // is open (`file_open` carries that, as it does for a document) and only in DB mode.
             PanelKind::DbExplorer => at.has_project && matches!(at.rail_mode, Some(RailMode::DB)),
-            PanelKind::DbTable(_) | PanelKind::DbSql(_) => {
+            // The jobs are DB mode's too, but furniture rather than a tab: no `file_open` clause.
+            PanelKind::DbJobs => at.has_project && matches!(at.rail_mode, Some(RailMode::DB)),
+            PanelKind::DbTable(_)
+            | PanelKind::DbSql(_)
+            | PanelKind::DbRoles(_)
+            | PanelKind::DbActivity(_)
+            | PanelKind::DbTablespaces(_)
+            | PanelKind::DbSettings(_)
+            | PanelKind::DbPlan(_)
+            | PanelKind::DbObject(_) => {
                 at.has_project && matches!(at.rail_mode, Some(RailMode::DB)) && at.file_open
             }
             // A browser tab is drawn in every mode, while the project still holds it
@@ -562,6 +658,9 @@ impl PanelKind {
             // along. It wants a project for the panel's reason: the record is the project's.
             PanelKind::MissionView(_) => at.has_project,
             PanelKind::Help => true,
+            // A document an edition draws: in every mode, while the project it was opened in is on
+            // screen (`file_open` carries that, as for a browser tab).
+            PanelKind::Extension(_) => at.has_project && at.file_open,
         }
     }
 
@@ -595,6 +694,12 @@ impl PanelKind {
                     | PanelKind::DbExplorer
                     | PanelKind::DbTable(_)
                     | PanelKind::DbSql(_)
+                    | PanelKind::DbRoles(_)
+            | PanelKind::DbActivity(_)
+                    | PanelKind::DbTablespaces(_)
+                    | PanelKind::DbSettings(_)
+                    | PanelKind::DbPlan(_)
+                    | PanelKind::DbObject(_)
                     | PanelKind::Board(_)
                     | PanelKind::Task
                     | PanelKind::AgentsExplorer
@@ -613,6 +718,13 @@ impl PanelKind {
                 | PanelKind::Kb(_)
                 | PanelKind::DbTable(_)
                 | PanelKind::DbSql(_)
+                | PanelKind::DbRoles(_)
+            | PanelKind::DbActivity(_)
+                | PanelKind::DbTablespaces(_)
+                | PanelKind::DbSettings(_)
+                | PanelKind::DbPlan(_)
+                | PanelKind::DbObject(_)
+                | PanelKind::DbJobs
                 | PanelKind::Browser(_)
                 | PanelKind::Logs
                 | PanelKind::Search
@@ -626,6 +738,7 @@ impl PanelKind {
                 | PanelKind::GitHistory
                 | PanelKind::GitDiff
                 | PanelKind::Help
+                | PanelKind::Extension(_)
         )
     }
 }

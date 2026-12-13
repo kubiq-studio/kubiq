@@ -222,11 +222,14 @@ pub fn start(
         pending,
         drones,
         crate::runbook::Registry::new(),
+        crate::ext::Registry::new(),
+        crate::mcp::ext::Registry::new(),
     )
 }
 
 /// [`start`], with the runbook providers an edition registered (templating and history,
-/// `crate::runbook`). The base binary hands in an empty registry.
+/// `crate::runbook`), its extension handlers (`crate::ext`, `D265`) and its MCP servers
+/// (`crate::mcp::ext`, `D268`). The base binary hands in three empty registries.
 #[allow(clippy::too_many_arguments)]
 pub fn start_with(
     host: HostEnd,
@@ -239,13 +242,17 @@ pub fn start_with(
     pending: Vec<Reply>,
     drones: crate::drone_modes::DroneModes,
     runbooks: crate::runbook::Registry,
+    exts: crate::ext::Registry,
+    mcp_servers: crate::mcp::ext::Registry,
 ) {
     thread::Builder::new()
         .name("kubiq-coordinator".to_string())
         .spawn(move || {
             let mut coordinator = Coordinator::new(
-                host, root, projects, work, settings, providers, runners, pending, drones, runbooks,
+                host, root, projects, work, settings, providers, runners, pending, drones,
+                runbooks, mcp_servers,
             );
+            coordinator.exts = exts;
             coordinator.sync_drone_modes();
             coordinator.run()
         })
@@ -310,6 +317,8 @@ struct Coordinator {
     /// The runbooks: their worker, the queue window requests are served from, the providers an
     /// edition registered. Shared with the MCP listener's `kubiq-runbook` server.
     runbooks: crate::runbook::Handle,
+    /// The extension handlers an edition registered (`D265`). Empty in the base.
+    exts: crate::ext::Registry,
     /// The notebooks: one document and at most one kernel per open `.ipynb`, shared by every
     /// window and by the `kubiq-notebook` server.
     notebooks: crate::notebook::Notebooks,
@@ -485,6 +494,13 @@ struct Coordinator {
     /// one (`D234`), by agent, with the window that answered — sent as one turn by the run loop
     /// once that turn ends, dropped if the conversation goes first.
     held_answers: HashMap<AgentId, (ClientId, Vec<String>)>,
+    /// The outcome reports of confirmed database writes (`D262`), by agent: the settling thread
+    /// sends each one here and wakes the run loop. [`Self::collect_settled_writes`] delivers it as
+    /// an ask answer is delivered ([`Self::answer_as_turn`]), so a turn in flight holds it.
+    settled_writes: (
+        flume::Sender<(AgentId, String)>,
+        flume::Receiver<(AgentId, String)>,
+    ),
     /// Every question an agent has put to the user and not yet had an answer to. `Arc` because
     /// the MCP listener parks its tool calls on the same table this thread answers into — the two
     /// halves of an ask never meet anywhere else (`D138`, [`crate::ask`]).
@@ -494,6 +510,9 @@ struct Coordinator {
     /// a row, the conversation's pump raises it at the turn boundary, and this thread turns the
     /// answer into the next turn's prompt (`D175`, [`crate::armed`]).
     armed: Arc<crate::armed::Armed>,
+    /// The SQL servers' reach, kept for the database writes an agent filed for the user's
+    /// confirmation (`D262`): an answer decides one, and a settled batch runs the applied ones.
+    sql: crate::mcp::SqlReach,
     /// Armed dialogs that are a cell document's run gate: the answer is also that document's
     /// decision (`Message::ArmCellGate`).
     cell_gates: HashMap<kubiq_proto::ids::AskId, (ProjectId, AgentId, String, String, String)>,
@@ -1107,6 +1126,7 @@ impl Coordinator {
         pending: Vec<Reply>,
         mut drones: crate::drone_modes::DroneModes,
         runbook_providers: crate::runbook::Registry,
+        mcp_servers: crate::mcp::ext::Registry,
     ) -> Self {
         drones.bind(host.mailbox(To::Everyone));
         let runners = Arc::new(runners);
@@ -1182,6 +1202,15 @@ impl Coordinator {
                 .find(|profile| profile.id == id)
         });
         let db = crate::db::Db::new(root.path.clone(), ssh_profile.clone());
+        // The PostgreSQL tool folders per major version, read from the settings at each search.
+        let tool_settings = settings.clone();
+        crate::db::utility::set_tool_dirs(Arc::new(move || {
+            tool_settings.host_shared().pg_tool_dirs.clone()
+        }));
+        // The private copies a host that ended left behind, removed off this thread.
+        let _ = std::thread::Builder::new()
+            .name("kubiq-db-sweep".into())
+            .spawn(crate::db::utility::Scratch::sweep);
         // The runbooks, built before the listener so `kubiq-runbook` reaches the same worker a
         // window does. A connection is an SSH profile of these settings, read at run time; a
         // secret's value is in the keychain, through the connector family's store.
@@ -1205,6 +1234,12 @@ impl Coordinator {
         let workspace_asks = flume::unbounded();
         // The agents' code navigation tools reach the run loop through this one.
         let code_asks = flume::unbounded();
+        // The SQL servers' reach, kept here as well: a database write an agent asks for is armed
+        // as its confirm dialog, and this thread decides it and runs it once applied (`D262`).
+        let sql = crate::mcp::SqlReach::new(
+            db.agent_handle(host.mailbox(To::Everyone)),
+            armed.clone(),
+        );
         let mcp = crate::mcp::start(
             mcp_agents.clone(),
             host.voice(),
@@ -1233,20 +1268,26 @@ impl Coordinator {
                 asks: asks.clone(),
                 armed: armed.clone(),
             }),
-            Some(crate::mcp::SqlReach::new(
-                db.agent_handle(host.mailbox(To::Everyone)),
-            )),
+            Some(sql.clone()),
             Some(crate::mcp::ArchifyReach {
                 everyone: host.mailbox(To::Everyone),
             }),
             Some(crate::mcp::BrowserReach::new(browser_commands.clone())),
             Some(crate::mcp::RemoteReach::new(remote_calls.clone())),
-            vec![
+            [
                 crate::mcp::runbook_reach(runbooks.clone()),
                 crate::mcp::notebook_reach(notebooks.clone()),
                 crate::mcp::workspaces_reach(workspace_asks.0.clone(), host.voice()),
                 crate::mcp::code_reach(code_asks.0.clone(), host.voice()),
-            ],
+            ]
+            .into_iter()
+            // An edition's servers (`D268`): into the catalogue, and served the same way.
+            .chain(mcp_servers.services(crate::mcp::ext::Reach {
+                everyone: host.mailbox(To::Everyone),
+                sql: sql.clone(),
+                db: db.reach(),
+            }))
+            .collect(),
         )
         .inspect_err(|error| {
             tracing::warn!("Kubiq's own MCP servers are not available: {error:#}");
@@ -1482,6 +1523,7 @@ impl Coordinator {
             web_assets,
             help,
             runbooks,
+            exts: crate::ext::Registry::new(),
             notebooks,
             shared_workarea,
             agents,
@@ -1529,8 +1571,10 @@ impl Coordinator {
             doc_queue: Default::default(),
             doc_backoff: HashMap::new(),
             held_answers: HashMap::new(),
+            settled_writes: flume::unbounded(),
             asks,
             armed,
+            sql,
             cell_gates: HashMap::new(),
             browser_commands,
             remote_calls,
@@ -1641,6 +1685,7 @@ impl Coordinator {
             self.adopt_harness_titles();
             self.reap_conversations();
             self.flush_doc_queue();
+            self.collect_settled_writes();
             self.flush_held_answers();
             self.flush_mission_feedback();
             self.register_clones();
@@ -2297,6 +2342,8 @@ impl Coordinator {
                 // tasks on disk are already gone. This is the memory that was left, and this
                 // is the only place that knows both services.
                 self.work.lock().forget(project_id);
+                // The plans agents named (`D267`) live in memory only.
+                self.sql.plans.forget(project_id);
                 self.git_forget(client, project_id);
                 // Dropping a watch stops its `notify` handle and ends its debounce thread — the
                 // catalogue no longer holds this project, so nothing should still be sending
@@ -4547,7 +4594,7 @@ impl Coordinator {
                 // table is holding this ask. An answer naming an ask nobody is holding — one that
                 // timed out while the dialog was still open, or a second answer — is dropped
                 // quietly by both.
-                if !self.drives(client, agent_id) {
+                if !self.drives(client, agent_id) || !self.ask_belongs(ask_id, agent_id) {
                     return;
                 }
                 // The two modes differ only here. A parked call is released with the outcome and
@@ -4568,11 +4615,12 @@ impl Coordinator {
                 if let Some(gate) = self.cell_gates.remove(&ask_id) {
                     self.decide_cell_gate(gate, &outcome);
                 }
+                // A database write's confirm dialog is decided before the armed table settles the
+                // row, so the write is never left without its decision (`D262`).
+                self.sql.writes.decide(ask_id, &outcome);
                 match self.armed.answer(ask_id, &outcome) {
                     crate::armed::Answering::Settled(settled) => {
-                        if let Some(text) = crate::armed::prose(&settled) {
-                            self.answer_as_turn(client, agent_id, text);
-                        }
+                        self.settle_batch(client, agent_id, settled);
                     }
                     crate::armed::Answering::Waiting { .. } => {}
                     crate::armed::Answering::NotOurs => {
@@ -4591,6 +4639,7 @@ impl Coordinator {
                 ask_id,
                 why,
             } => match self.conversation_owners.get(&agent_id).copied() {
+                Some((owner, _)) if owner == client && !self.ask_belongs(ask_id, agent_id) => {}
                 Some((owner, _)) if owner == client => {
                     // An id the host is no longer holding — one that timed out first — is
                     // dropped quietly by the table. Both tables: a window that cannot draw a
@@ -4601,10 +4650,9 @@ impl Coordinator {
                     // contributes nothing, and if it was the last one still open the rest is
                     // submitted here (`G362`).
                     self.asks.end(ask_id, why);
-                    if let crate::armed::Answering::Settled(settled) = self.armed.close(ask_id)
-                        && let Some(text) = crate::armed::prose(&settled)
-                    {
-                        self.answer_as_turn(client, agent_id, text);
+                    self.sql.writes.dismiss(ask_id);
+                    if let crate::armed::Answering::Settled(settled) = self.armed.close(ask_id) {
+                        self.settle_batch(client, agent_id, settled);
                     }
                 }
                 Some((owner, _)) => self.host.send(
@@ -5274,6 +5322,21 @@ impl Coordinator {
             | Message::DbPassword { .. }
             | Message::DbTree { .. }
             | Message::DbExportDbml { .. }
+            | Message::DbTableProps { .. }
+            | Message::DbObjectProps { .. }
+            | Message::DbRoles { .. }
+            | Message::DbTablespaces { .. }
+            | Message::DbSettings { .. }
+            | Message::DbActivity { .. }
+            | Message::DbSignalBackend { .. }
+            | Message::DbMaintenance { .. }
+            | Message::DbCopy { .. }
+            | Message::DbBackup { .. }
+            | Message::DbRestore { .. }
+            | Message::DbUtilityTools { .. }
+            | Message::DbRestoreFile { .. }
+            | Message::DbJobCancel { .. }
+            | Message::DbAdminApply { .. }
             | Message::DbTablePage { .. }
             | Message::DbQuery { .. }
             | Message::DbApplyEdits { .. }
@@ -5296,6 +5359,98 @@ impl Coordinator {
                     },
                     message,
                 );
+            }
+
+            // ── the plans agents name (`D267`) ───────────────────────
+            // In memory, beside the SQL servers' writes: answered here, without a thread.
+            Message::DbPlanPublish { project_id, plan } => {
+                // the window checks the size first: a refusal here is only logged
+                if let Err(e) = self.sql.plans.keep(project_id, *plan) {
+                    tracing::warn!("a plan was not kept for agents: {e}");
+                }
+            }
+            Message::DbPlanProposalDone {
+                project_id,
+                plan,
+                proposal,
+                applied,
+            } => {
+                let Some(settled) = self.sql.plans.settle(project_id, plan, proposal) else {
+                    return;
+                };
+                self.host.mailbox(To::Everyone).send(Message::DbPlanAgent {
+                    project_id,
+                    state: Box::new(settled.state),
+                    reveal: false,
+                    node: None,
+                });
+                let p = &settled.proposal;
+                // Apply only opens the SQL in a SQL tab: the user runs it there, or does not.
+                // When it ran, the window explains again and reports the delta.
+                let text = if applied {
+                    format!(
+                        "The user opened your {} proposal {} on plan {plan} in a SQL tab:\n{}\n\
+                         Nothing has run yet. If the user runs it, Kubiq explains the statement \
+                         again and sends you the change in a later message.",
+                        p.kind.label(),
+                        p.id,
+                        p.sql
+                    )
+                } else {
+                    format!(
+                        "The user dismissed your {} proposal {} on plan {plan}. Nothing ran. Do \
+                         not propose it again.",
+                        p.kind.label(),
+                        p.id
+                    )
+                };
+                if let Some(agent) = settled.agent
+                    && let Some((owner, _)) = self.conversation_owners.get(&agent).copied()
+                {
+                    self.answer_as_turn(owner, agent, text);
+                }
+            }
+
+            // ── the extension family (`D265`) ───────────────────────
+            // Opaque: the handler registered under its id reads it. None registered is a build
+            // that does not have the edition the window speaks for: the window gets a refusal.
+            // A handler that panics is caught here, so it cannot take the coordinator down, and
+            // the window gets a refusal too. A refusal itself is never answered.
+            Message::Ext(ext) if ext.refused.is_some() => {
+                tracing::warn!("a window sent an extension refusal for {}", ext.ext);
+            }
+            Message::Ext(ext) => {
+                let project_path = ext
+                    .project_id
+                    .map(|project_id| self.kb_project_path(project_id))
+                    .unwrap_or_default();
+                let ctx = crate::ext::Ctx {
+                    client,
+                    asker: self.host.mailbox(To::Client(client)),
+                    everyone: self.host.mailbox(To::Everyone),
+                    project_path,
+                    db: self.db.reach(),
+                };
+                let asker = ctx.asker.clone();
+                match self.exts.get_mut(&ext.ext) {
+                    Some(handler) => {
+                        let refusal =
+                            ext.refusal(format!("the handler for {} failed on this host", ext.ext));
+                        let handled =
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                handler.handle(ctx, ext)
+                            }));
+                        if handled.is_err() {
+                            tracing::error!("the extension handler for {} panicked", refusal.ext);
+                            asker.send(Message::Ext(refusal));
+                        }
+                    }
+                    None => {
+                        tracing::warn!("no extension handler is registered for {}", ext.ext);
+                        let reason = format!("this host has no handler for {}", ext.ext);
+                        asker.send(Message::Ext(ext.refusal(reason)));
+                    }
+                }
             }
 
             // Response-direction variants are never received here. Dropping one silently would
@@ -6693,6 +6848,8 @@ impl Coordinator {
     /// alone. What a prompt from the window does: the user answered by typing.
     fn close_armed_dialogs(&mut self, agent_id: AgentId) {
         let closed = self.armed.close_for_agent(agent_id);
+        // A write waiting on one of those dialogs runs nothing now (`D262`).
+        self.sql.writes.forget_agent(agent_id);
         self.tell_asks_closed(agent_id, closed, AskClosed::Gone);
     }
 
@@ -6702,6 +6859,7 @@ impl Coordinator {
         // screen must stop offering an answer that would open a turn on a conversation that has
         // gone. A row still armed is simply forgotten — nothing was ever drawn for it.
         closed.extend(self.armed.close_for_agent(agent_id));
+        self.sql.writes.forget_agent(agent_id);
         self.tell_asks_closed(agent_id, closed, why);
     }
 
@@ -6738,6 +6896,29 @@ impl Coordinator {
             }
             // The agent has already gone; its last messages are in flight behind it.
             None => false,
+        }
+    }
+
+    /// Whether `ask_id` is not held for a conversation other than `agent_id`. Every table that can
+    /// hold it is asked: the armed rows, the parked calls and the database writes. An id none of
+    /// them holds passes, and each table then drops it quietly. A window drives only its own
+    /// conversations ([`Self::drives`]), so without this check it could approve another
+    /// conversation's database write by naming its id.
+    fn ask_belongs(&self, ask_id: AskId, agent_id: AgentId) -> bool {
+        let owner = self
+            .armed
+            .owner(ask_id)
+            .or_else(|| self.asks.owner(ask_id))
+            .or_else(|| self.sql.writes.owner(ask_id));
+        match owner {
+            Some(owner) if owner != agent_id => {
+                tracing::warn!(
+                    ask = %ask_id,
+                    "an answer for agent {agent_id} named an ask that agent {owner} holds"
+                );
+                false
+            }
+            _ => true,
         }
     }
 
@@ -7715,6 +7896,59 @@ impl Coordinator {
         };
         let effects = change(&mut self.missions.lock(), &ctx);
         self.apply_effects(Some(client), effects);
+    }
+
+    /// A batch of armed dialogs is complete (`G362`): prompt the agent with what was said.
+    ///
+    /// **A batch with a database write in it is settled off this thread** (`D262`). The writes the
+    /// user applied run on a thread of their own, in the order their dialogs were raised, because
+    /// a write waits on a server. That thread then prompts the agent once, through the host's own
+    /// voice, with the answers and every write's outcome. A batch with no write is the plain
+    /// answer, as before.
+    fn settle_batch(&mut self, client: ClientId, agent_id: AgentId, settled: crate::armed::Settled) {
+        let said = crate::armed::prose(&settled);
+        let writes = self.sql.writes.take(&settled.rows);
+        if writes.is_empty() {
+            if let Some(text) = said {
+                self.answer_as_turn(client, agent_id, text);
+            }
+            return;
+        }
+        let reach = self.sql.clone();
+        let voice = self.host.voice();
+        let done = self.settled_writes.0.clone();
+        let spawned = std::thread::Builder::new()
+            .name("kubiq-sql-confirm".to_string())
+            .spawn(move || {
+                let report = crate::mcp::sql::confirm::settle(writes, |write| {
+                    crate::mcp::sql::run_confirmed(&reach, write)
+                });
+                let text = match said {
+                    Some(said) => format!("{said}\n{report}"),
+                    None => report,
+                };
+                // Back to the run loop, which delivers it as an answer (held while a turn runs,
+                // `D234`). The ping only wakes the loop.
+                if done.send((agent_id, text)).is_ok() {
+                    voice.say(Message::Ping { nonce: 0 });
+                }
+            });
+        if let Err(error) = spawned {
+            tracing::error!("confirmed database writes could not be run on a thread of their own: {error}");
+        }
+    }
+
+    /// Deliver the outcome reports of confirmed database writes, each to the window that owns its
+    /// conversation now, as [`Self::answer_as_turn`] delivers an answer. A conversation that has
+    /// gone drops its report.
+    fn collect_settled_writes(&mut self) {
+        while let Ok((agent_id, text)) = self.settled_writes.1.try_recv() {
+            let Some((client, _)) = self.conversation_owners.get(&agent_id).copied() else {
+                tracing::info!("a database write's outcome found its conversation gone");
+                continue;
+            };
+            self.answer_as_turn(client, agent_id, text);
+        }
     }
 
     /// An answered ask's prose, as the turn it opens (`D175`) — now where the conversation can take
@@ -11280,9 +11514,66 @@ mod tests {
             pending,
             crate::drone_modes::DroneModes::new(None, Default::default()),
             crate::runbook::Registry::new(),
+            crate::mcp::ext::Registry::new(),
         );
         let client = hub.connect();
         (coordinator, client)
+    }
+
+    /// An extension handler that answers every message with its own payload.
+    struct Echo;
+
+    impl crate::ext::Handler for Echo {
+        fn id(&self) -> &str {
+            "test.echo"
+        }
+
+        fn handle(&mut self, ctx: crate::ext::Ctx, message: kubiq_proto::ext::ExtMessage) {
+            ctx.asker.send(Message::Ext(message));
+        }
+    }
+
+    /// An extension handler that panics on every message.
+    struct Boom;
+
+    impl crate::ext::Handler for Boom {
+        fn id(&self) -> &str {
+            "test.boom"
+        }
+
+        fn handle(&mut self, _: crate::ext::Ctx, _: kubiq_proto::ext::ExtMessage) {
+            panic!("boom");
+        }
+    }
+
+    /// `D265`: an `Ext` message reaches the handler registered under its id, which answers the
+    /// window that asked. A message for an id nobody registered, and one whose handler panics,
+    /// is answered with a refusal, and the coordinator lives on. A refusal is never answered.
+    #[test]
+    fn an_ext_message_reaches_its_handler_and_the_answer_reaches_the_asker() {
+        let (mut coordinator, client) = test_coordinator();
+        coordinator.exts.register(Box::new(Echo));
+        coordinator.exts.register(Box::new(Boom));
+        let ext = kubiq_proto::ext::ExtMessage::new("test.echo", &42u32).unwrap();
+        coordinator.dispatch(client.id(), Message::Ext(ext.clone()));
+        let other = kubiq_proto::ext::ExtMessage::new("test.nobody", &1u32).unwrap();
+        coordinator.dispatch(client.id(), Message::Ext(other.clone()));
+        coordinator.dispatch(client.id(), Message::Ext(other.refusal("x")));
+        let boom = kubiq_proto::ext::ExtMessage::new("test.boom", &1u32).unwrap();
+        coordinator.dispatch(client.id(), Message::Ext(boom));
+        let answers: Vec<_> = drain_all(&client)
+            .into_iter()
+            .filter_map(|message| match message {
+                Message::Ext(ext) => Some(ext),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(answers.len(), 3, "{answers:?}");
+        assert_eq!(answers[0], ext);
+        assert_eq!(answers[1].ext, "test.nobody");
+        assert!(answers[1].refused.is_some());
+        assert_eq!(answers[2].ext, "test.boom");
+        assert!(answers[2].refused.is_some());
     }
 
     #[test]
@@ -12788,6 +13079,50 @@ mod tests {
             .remove(&agent_id)
             .unwrap()
             .stop(true);
+    }
+
+    /// A window answers only the asks of the conversation it names. Naming its own conversation
+    /// with another conversation's ask id settles nothing: not the row, not a database write.
+    #[test]
+    fn an_answer_cannot_settle_another_conversations_ask() {
+        let (mut coordinator, client) = test_coordinator();
+        let (mine, _project, written) =
+            seed_live_conversation_writing(&mut coordinator, &client, 0);
+        let (theirs, _other, their_written) =
+            seed_live_conversation_writing(&mut coordinator, &client, 0);
+
+        let ask_id = coordinator.armed.arm(theirs, vec![armed_question()]);
+        coordinator.armed.fire(theirs);
+
+        coordinator.dispatch(
+            client.id(),
+            Message::AnswerAsk {
+                agent_id: mine,
+                ask_id,
+                outcome: AskOutcome::Answered(vec![kubiq_proto::ask::AskAnswer {
+                    question: 0,
+                    chosen: vec!["Left".to_string()],
+                    other: None,
+                    notes: None,
+                }]),
+            },
+        );
+        coordinator.dispatch(
+            client.id(),
+            Message::AskEnded {
+                agent_id: mine,
+                ask_id,
+                why: AskClosed::Gone,
+            },
+        );
+
+        assert!(coordinator.armed.holds(ask_id), "the row is untouched");
+        assert!(prompts(&written).is_empty());
+        assert!(prompts(&their_written).is_empty());
+
+        for agent in [mine, theirs] {
+            coordinator.conversations.remove(&agent).unwrap().stop(true);
+        }
     }
 
     /// `G362`: two dialogs registered in one turn are raised together and answered one at a time,

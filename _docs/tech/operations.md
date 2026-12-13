@@ -7,7 +7,7 @@ summary: Prerequisites, the complete command reference, what a first build costs
 read_when: you are setting the project up, running or testing it, adding a command, or an agent reports that it cannot run a tool
 updated: 2026-12-12
 verified: 2026-12-12
-code_anchors: [Justfile, _tools/ux-shots.py, crates/kubiq/src/app/tour.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/src/io/structured.rs, _tools/docs.py, _tools/dump.py, _tools/icns.py, _tools/webassets.py, _tools/drone.py, _tools/helpbundle.py, _tools/licenses.py, _tools/Info.plist, _devops/scripts/bundle-version.sh, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/handoff.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-app/build.rs, crates/kubiq-app/res/kubiq-app.rc, .github/workflows/create-release.yml, .github/workflows/release-macos.yml, .github/workflows/release-windows.yml, .github/workflows/release-linux.yml, _devops/scripts/channel-manifest.py, _devops/windows/kubiq.iss]
+code_anchors: [Justfile, _tools/ux-shots.py, crates/kubiq/src/app/tour.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/src/io/structured.rs, _tools/docs.py, _tools/dump.py, _tools/icns.py, _tools/webassets.py, _tools/drone.py, _tools/helpbundle.py, _tools/licenses.py, _tools/Info.plist, _devops/scripts/bundle-version.sh, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/handoff.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-app/build.rs, crates/kubiq-app/res/kubiq-app.rc, .github/workflows/create-release.yml, .github/workflows/release-macos.yml, .github/workflows/release-windows.yml, .github/workflows/release-linux.yml, .github/workflows/postgres-live.yml, _devops/scripts/channel-manifest.py, _devops/windows/kubiq.iss]
 depends_on: [tech-structure]
 review_cycle: monthly
 ---
@@ -152,6 +152,7 @@ naming `just drone-build`.
 | `just clippy` | Lint, warnings as errors |
 | `just fmt` | Format |
 | `just test` | Test the workspace with stdin closed |
+| `just pg-matrix [args]` | `_devops/scripts/pg-matrix.sh`: the live PostgreSQL suite against each major version (default 13 to 18), one Docker container for each. Prints a table of version, server, extensions and result, and fails if a version fails. `--keep`, `--no-base`, `--cmd '…'`. "The live PostgreSQL suite" below has the detail |
 | `just slots-check` | Every extension container or item id in the base is a `const SlotId` in `crates/kubiq/src/ext/ids.rs` (`D178`) — a string literal anywhere else in `crates/kubiq/src` fails the check |
 | `just settings-lint` | `_tools/settings-lint.sh`: fails on a hit under `crates/kubiq/src/ui/` in the settings files — a dimmed button (`.opacity(0.4)` or `.opacity(0.5)`), `px(52.)`, a `field(..)` with a literal `false` focus, `confirm_modal(` or `modal(`, an id (`(A7)`, `Gnn`, `Dnn`) in a user-facing string, a `Settings › <label>` pointer that names no nav label, and `framed_active` outside `ui/sink/` |
 | `just verify` | `check`, `clippy`, `test`, `host`, `relay`, `ui`, `apple`, `docs-lint`, `help-check`, `slots-check`, `settings-lint` — what a change has to pass |
@@ -185,9 +186,38 @@ graphics device"), so neither the headless capture nor a real window works there
 `just test` closes stdin deliberately. The passthrough tests and the application's tests spawn real
 pseudo-terminals, and an interactive stdin makes them hang rather than fail. They need no display.
 
-`crates/kubiq-db`'s tests run in `just test` against SQLite files. The three that need a server are
-`#[ignore]`d and read `DBX_TEST_PG_URL`, `DBX_TEST_MYSQL_URL` and `DBX_TEST_MSSQL_URL`. Run them
+`crates/kubiq-db`'s tests run in `just test` against SQLite files. The MySQL and SQL Server tests
+that need a server are `#[ignore]`d and read `DBX_TEST_MYSQL_URL` and `DBX_TEST_MSSQL_URL`. Run them
 with `cargo test -p kubiq-db --features drivers -- --ignored`. Each creates and drops its own objects.
+
+**The live PostgreSQL suite** (`crates/kubiq-db/src/driver/postgres/live.rs`, the driver's
+`live_server`, the host's `postgres_advanced_mode_end_to_end`) runs only when `DBX_TEST_PG_URL`
+names a superuser. Unset, each test passes at once. Its objects are named `kubiq_live_*`, and a run
+drops what an earlier run left. The tablespace part needs `DBX_TEST_PG_TABLESPACE_DIR`, an empty
+directory the server's user owns, and the prepared-transaction part needs
+`max_prepared_transactions` above 0. Without them, those parts are skipped. The `postgres-live`
+workflow runs the suite on the `postgres:13` to `postgres:18` images.
+
+`just pg-matrix` runs the same suite on a local machine with Docker, one container for each major
+version. `_devops/docker/pg-test/` builds the image: the official `postgres:<major>` image with
+`hypopg` and `pg_cron` from the PGDG repository, `pg_cron` and `pg_stat_statements` preloaded,
+`cron.database_name = 'postgres'`, `max_prepared_transactions = 10` and an empty tablespace
+directory. When the repository has no package for a version, or cannot be reached, the image has no
+such extension and the tests that need it skip that part. The script exports `DBX_TEST_PG_URL` and
+`DBX_TEST_PG_TABLESPACE_DIR`, runs the two `cargo test` lines below, then each `--cmd` command, and
+removes the container. `PG_IMAGE` replaces the image name `postgres`, for example with a registry
+mirror when Docker Hub limits the pulls.
+
+On Ubuntu, without Docker:
+
+```bash
+apt-get install -y postgresql postgresql-contrib
+echo "max_prepared_transactions = 10" > /etc/postgresql/16/main/conf.d/kubiq.conf && pg_ctlcluster 16 main restart
+su postgres -c "psql -c \"ALTER USER postgres PASSWORD 'pw'\""
+mkdir -p /var/lib/postgresql/kubiq_ts && chown postgres:postgres /var/lib/postgresql/kubiq_ts
+export DBX_TEST_PG_URL='postgres://postgres:pw@127.0.0.1:5432/postgres?sslmode=disable' DBX_TEST_PG_TABLESPACE_DIR=/var/lib/postgresql/kubiq_ts
+cargo test -p kubiq-db --features drivers --lib postgres && cargo test -p kubiq-host --lib postgres_advanced_mode_end_to_end
+```
 
 `assist-apple` is off in `kubiq-app`'s `default`, so `check`, `clippy`, `test` and `verify` build the
 host's stub assist backend and never touch `foundation-models` or its Swift bridge. `just assist`

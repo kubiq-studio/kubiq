@@ -24,9 +24,9 @@ use crate::app::AppState;
 use crate::state::db::form::{DbConnForm, DbFormInputs};
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::{
-    Status, Width, check_box, check_label, choice_group, delete_control, detail_footer,
-    detail_page, elided, form_group, ghost_button, hint_row, inline_confirm, label_hint,
-    status_line, text_field, text_field_with, toggle_pill,
+    Status, Width, check_box, check_box_if, check_label, choice_group, delete_control,
+    detail_footer, detail_page, elided, form_group, ghost_button, hint_row, inline_confirm,
+    label_hint, status_line, text_field, text_field_with, toggle_pill,
 };
 
 /// How wide every control in the right-hand column is drawn. One width, so the column reads as a
@@ -55,27 +55,45 @@ pub fn page(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
         window,
         cx,
     )];
-    body.push(form_group(
+    let mut access = vec![hint_row(
+        "db-form-readonly-hint",
         "Access",
-        vec![hint_row(
-            "db-form-readonly-hint",
-            "Access",
-            "A read-only connection refuses every statement that writes, whatever a tab says.",
+        "A read-only connection refuses every statement that writes, whatever a tab says.",
+        div()
+            .flex_none()
+            .w(px(CONTROL_WIDTH))
+            .child(toggle_pill(
+                "db-form-readonly",
+                "Read-only",
+                theme::db_read_only(),
+                form.config.read_only,
+                cx.listener(|this, _, _, cx| {
+                    this.edit_db_form(cx, |form| form.set_read_only(!form.config.read_only))
+                }),
+            ))
+            .into_any_element(),
+    )];
+    if form.kind() == DbKind::Postgres {
+        access.push(hint_row(
+            "db-form-advanced-hint",
+            "Advanced mode",
+            "Administration features for PostgreSQL: object properties, activity, maintenance.",
             div()
                 .flex_none()
                 .w(px(CONTROL_WIDTH))
-                .child(toggle_pill(
-                    "db-form-readonly",
-                    "Read-only",
-                    theme::db_read_only(),
-                    form.config.read_only,
+                .child(check_box_if(
+                    "db-form-advanced",
+                    form.collect_advanced(),
+                    form.can_advance(),
+                    "A read-only connection has no advanced mode.",
                     cx.listener(|this, _, _, cx| {
-                        this.edit_db_form(cx, |form| form.set_read_only(!form.config.read_only))
+                        this.edit_db_form(cx, |form| form.advanced = !form.advanced)
                     }),
                 ))
                 .into_any_element(),
-        )],
-    ));
+        ));
+    }
+    body.push(form_group("Access", access));
     body.push(agents_group(form, inputs, window, cx));
 
     // Test's answer, looked up by the probe the form sent, and what Parse or Save refused.

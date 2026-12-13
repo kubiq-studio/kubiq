@@ -57,8 +57,8 @@ pub use controls::{
     disclosure, elided, elided_with, field, ghost_button, ghost_button_if, hex_mark, icon_button,
     icon_button_if, keycap, loading, meter, mono, pill, primary_button, primary_button_if,
     progress_ring, progress_ring_in, progress_ring_pair, pulse_animation, removable_tag,
-    row_action, row_verb, secondary_button, section_label, slab, state_chip, status_dot, stepper,
-    tag, toggle_pill, toggle_pill_if, type_tag,
+    row_action, row_verb, secondary_button, section_label, slab, spark, state_chip, status_dot,
+    stepper, tag, toggle_pill, toggle_pill_if, type_tag,
 };
 pub use controls::{
     TEXT_FIELD_MAX, Width, choice_group, pill_row, text_area, text_field, text_field_with,

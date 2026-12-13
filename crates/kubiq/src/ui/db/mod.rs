@@ -5,7 +5,9 @@
 //! panel, [`table`] a centre tab, [`sql`] a bottom tab, [`settings`] the section's body. Each
 //! package declares the modules under its own file (`table.rs` its grid and cell editors, `sql.rs`
 //! its plan view, `explorer.rs` the connection form), so this file does not grow with them.
-//! [`keys`] holds the actions and bindings of both tab kinds.
+//! [`roles`] is the Roles panel of an advanced connection, a centre tab, and [`tablespaces`] and
+//! [`pg_settings`] its Tablespaces and Settings panels, and [`activity`] its Activity panel. [`keys`] holds the actions
+//! and bindings of both tab kinds.
 
 use gpui::{AnyElement, Context, IntoElement, Styled, Window, div, px};
 
@@ -14,11 +16,22 @@ use crate::theme;
 use crate::ui::kit::KubiqIcon;
 use crate::ui::{empty, mark};
 
+pub mod activity;
+pub mod analyzer;
+pub mod copy;
 pub mod explorer;
+pub mod jobs;
 pub mod keys;
+pub mod maintenance;
+pub mod object;
+pub mod pg_settings;
+pub mod plan_doc;
+pub mod roles;
 pub mod settings;
 pub mod sql;
 pub mod table;
+pub mod tablespaces;
+pub mod utility;
 
 /// The centre with no table open: the explorer is what opens one, so that is what it points at.
 /// As soon as a table is open the table panels *are* the centre and this steps aside, as

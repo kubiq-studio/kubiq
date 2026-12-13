@@ -7,7 +7,8 @@
 //! interface never receives a decrypted one.
 //!
 //! The pieces are split by who owns them: [`tree`] the explorer's rows and filter, [`table`] one
-//! table tab, [`pending`] the pure edit buffer a table tab keeps, [`sql`] one SQL tab, [`form`] the
+//! table tab, [`pending`] the pure edit buffer a table tab keeps, [`changes`] the pending batch of
+//! its property views, [`roles`] the Roles panel of an advanced connection, [`sql`] one SQL tab, [`form`] the
 //! connection form, [`open_file`] a project file opened as SQLite from the IDE explorer. This file
 //! holds what they share — the list, the keystore, the connection
 //! states, the open tabs and the password prompt — and the two tab-key spellings.
@@ -21,15 +22,30 @@ use std::collections::HashMap;
 use kubiq_proto::db::{DbConnState, DbConnection, DbFailure, DbKeystore, PasswordState, TableRef};
 use kubiq_proto::ids::{DbConnId, DbExportId, DbProbeId, DbSessionId};
 
+pub mod activity;
+pub mod analyzer;
+pub mod changes;
+pub mod copy;
 pub mod form;
+pub mod jobs;
+pub mod maintenance;
+pub mod object;
 pub mod open_file;
 pub mod pending;
+pub mod pg_settings;
+pub mod roles;
 pub mod sql;
 pub mod table;
+pub mod tablespaces;
 pub mod tree;
+pub mod utility;
 
+pub use activity::{DbActivityTab, db_activity_from_key, db_activity_key};
 pub use form::DbConnForm;
 pub use open_file::{SqliteOpen, SqliteStage, SqliteStep};
+pub use pg_settings::{DbSettingsTab, db_settings_from_key, db_settings_key};
+pub use roles::{DbRolesTab, db_roles_from_key, db_roles_key};
+pub use tablespaces::{DbTablespacesTab, db_tablespaces_from_key, db_tablespaces_key};
 pub use sql::{AgentMark, DbSqlTab};
 pub use table::DbTableTab;
 pub use tree::{DbMenu, DbTreeState};
@@ -74,10 +90,15 @@ pub fn db_sql_from_key(key: &str) -> Option<DbSessionId> {
     key.strip_prefix(SQL_PREFIX)?.parse::<DbSessionId>().ok()
 }
 
-/// What a tab is called when its state has gone: the table's name, or `SQL`.
+/// What a tab is called when its state has gone: the table's name, `Roles`, or `SQL`.
 pub fn db_tab_label(key: &str) -> String {
     match db_table_from_key(key) {
         Some((_, table)) => table.name,
+        None if db_roles_from_key(key).is_some() => "Roles".to_string(),
+        None if db_activity_from_key(key).is_some() => "Activity".to_string(),
+        None if db_tablespaces_from_key(key).is_some() => "Tablespaces".to_string(),
+        None if db_settings_from_key(key).is_some() => "Settings".to_string(),
+        None if object::db_object_from_key(key).is_some() => "Properties".to_string(),
         None => "SQL".to_string(),
     }
 }
@@ -103,6 +124,35 @@ pub struct DbState {
     pub tables: Vec<DbTableTab>,
     /// The SQL tabs open, in the order they were opened.
     pub sqls: Vec<DbSqlTab>,
+    /// The Roles panels open, one per connection at most.
+    pub roles: Vec<DbRolesTab>,
+    /// The Activity panels open, one per connection at most.
+    pub activity: Vec<DbActivityTab>,
+    /// The Tablespaces panels open, one per connection at most.
+    pub tablespaces: Vec<DbTablespacesTab>,
+    /// The Settings panels open, one per connection at most.
+    pub settings: Vec<DbSettingsTab>,
+    /// The plan analyzer tabs open, in the order they were opened.
+    pub plans: Vec<analyzer::DbPlanTab>,
+    /// The agents' plans whose tab the user closed in this window. An agent's note or proposal
+    /// does not open them again. Only `show_plan` does.
+    pub dismissed_plans: std::collections::HashSet<kubiq_proto::ids::DbPlanId>,
+    /// The object panels open, in the order they were opened.
+    pub objects: Vec<object::DbObjectTab>,
+    /// The maintenance jobs this window started, for the Jobs panel. In memory only.
+    pub jobs: jobs::DbJobs,
+    /// The Maintenance dialog, while it is up.
+    pub maintenance: Option<maintenance::MaintenanceDialog>,
+    /// The Import / Export dialog, while it is up.
+    pub copy: Option<copy::CopyDialog>,
+    /// The Backup or Restore dialog, while it is up.
+    pub utility: Option<utility::UtilityDialog>,
+    /// The "Analyze a plan" dialog, while it is up.
+    pub plan_dialog: Option<analyzer::AnalyzeDialog>,
+    /// The name question of *New database…* or *New schema…*, while it is up.
+    pub create: Option<object::DbCreatePrompt>,
+    /// The `DbTableProps` asked by the explorer's *Copy DDL*: the reply goes to the clipboard.
+    pub ddl_copies: Vec<kubiq_proto::ids::DbQueryId>,
     /// The prompt a connection raised by answering `NeedsPassword`, while it is up.
     pub password_prompt: Option<DbPasswordPrompt>,
     /// The connection form, while the modal is up.
@@ -226,10 +276,65 @@ impl DbState {
         self.sqls.iter_mut().find(|tab| tab.session == session)
     }
 
+    pub fn roles_tab(&self, key: &str) -> Option<&DbRolesTab> {
+        self.roles.iter().find(|tab| tab.key == key)
+    }
+
+    pub fn roles_tab_mut(&mut self, key: &str) -> Option<&mut DbRolesTab> {
+        self.roles.iter_mut().find(|tab| tab.key == key)
+    }
+
+    pub fn activity_tab(&self, key: &str) -> Option<&DbActivityTab> {
+        self.activity.iter().find(|tab| tab.key == key)
+    }
+
+    pub fn activity_tab_mut(&mut self, key: &str) -> Option<&mut DbActivityTab> {
+        self.activity.iter_mut().find(|tab| tab.key == key)
+    }
+
+    pub fn tablespaces_tab(&self, key: &str) -> Option<&DbTablespacesTab> {
+        self.tablespaces.iter().find(|tab| tab.key == key)
+    }
+
+    pub fn tablespaces_tab_mut(&mut self, key: &str) -> Option<&mut DbTablespacesTab> {
+        self.tablespaces.iter_mut().find(|tab| tab.key == key)
+    }
+
+    pub fn settings_tab(&self, key: &str) -> Option<&DbSettingsTab> {
+        self.settings.iter().find(|tab| tab.key == key)
+    }
+
+    pub fn settings_tab_mut(&mut self, key: &str) -> Option<&mut DbSettingsTab> {
+        self.settings.iter_mut().find(|tab| tab.key == key)
+    }
+
+    pub fn plan_tab(&self, key: &str) -> Option<&analyzer::DbPlanTab> {
+        self.plans.iter().find(|tab| tab.key == key)
+    }
+
+    pub fn plan_tab_mut(&mut self, key: &str) -> Option<&mut analyzer::DbPlanTab> {
+        self.plans.iter_mut().find(|tab| tab.key == key)
+    }
+
+    pub fn object_tab(&self, key: &str) -> Option<&object::DbObjectTab> {
+        self.objects.iter().find(|tab| tab.key == key)
+    }
+
+    pub fn object_tab_mut(&mut self, key: &str) -> Option<&mut object::DbObjectTab> {
+        self.objects.iter_mut().find(|tab| tab.key == key)
+    }
+
     /// Whether a panel key names a tab this project has open — the dock's `file_open` answer for
-    /// the two database kinds.
+    /// the database kinds.
     pub fn holds_tab(&self, key: &str) -> bool {
-        self.table_tab(key).is_some() || self.sql_tab(key).is_some()
+        self.table_tab(key).is_some()
+            || self.sql_tab(key).is_some()
+            || self.roles_tab(key).is_some()
+            || self.activity_tab(key).is_some()
+            || self.tablespaces_tab(key).is_some()
+            || self.settings_tab(key).is_some()
+            || self.plan_tab(key).is_some()
+            || self.object_tab(key).is_some()
     }
 
     /// Every open tab's key, tables first.
@@ -241,9 +346,14 @@ impl DbState {
             .collect()
     }
 
-    /// Whether a table tab is open — what the centre page steps aside for.
+    /// Whether a table tab or a Roles panel is open — what the centre page steps aside for.
     pub fn any_table_open(&self) -> bool {
         !self.tables.is_empty()
+            || !self.roles.is_empty()
+            || !self.tablespaces.is_empty()
+            || !self.settings.is_empty()
+            || !self.plans.is_empty()
+            || !self.objects.is_empty()
     }
 }
 

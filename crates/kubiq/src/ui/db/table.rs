@@ -17,6 +17,10 @@
 //! lock is on. Then the grid does not edit, the form is a row inspector, and `+ Row` / Delete /
 //! Apply are hidden. The host enforces it as well (`DbTablePage.read_only`).
 //!
+//! **Property views.** On an advanced PostgreSQL connection a view strip sits on top: `Data` is
+//! everything above, and the other views are drawn by [`table_props`], with their pending batch,
+//! dialogs and apply confirm by [`table_edit`].
+//!
 //! This file draws; every gesture is a method of [`AppState`] in `app/db/table.rs`, and every
 //! widget this tab needs a `Window` for is built there too, into [`TableWidgets`].
 
@@ -33,7 +37,7 @@ use kubiq_proto::db::DbKind;
 
 use crate::app::AppState;
 use crate::state::db::pending::RowMark;
-use crate::state::db::table::{DbTableTab, EditMode};
+use crate::state::db::table::{DbTableTab, EditMode, TableView};
 use crate::state::db::{DbState, db_tab_label};
 use crate::theme::{self, Family, Role};
 use crate::ui::dock::TabInfo;
@@ -48,6 +52,10 @@ pub mod cell_input;
 pub mod grid;
 #[path = "json.rs"]
 pub mod json;
+#[path = "table_edit.rs"]
+mod table_edit;
+#[path = "table_props.rs"]
+mod table_props;
 
 use cell_input::CellInput;
 use grid::ResultGrid;
@@ -84,6 +92,18 @@ pub struct TableWidgets {
     pub order_input: Entity<InputState>,
     pub fields: Vec<FormField>,
     pub json: Option<JsonOpen>,
+    /// The General view's Name and Comment fields, built when the properties arrive.
+    pub general: Option<GeneralInputs>,
+    /// The text fields of the open property dialog, in the dialog's order.
+    pub dialog: Vec<Entity<InputState>>,
+    pub _subscriptions: Vec<Subscription>,
+}
+
+/// The General view's text fields, with the subscriptions that turn a keystroke into a pending
+/// change.
+pub struct GeneralInputs {
+    pub name: Entity<InputState>,
+    pub comment: Entity<InputState>,
     pub _subscriptions: Vec<Subscription>,
 }
 
@@ -99,13 +119,14 @@ impl TableWidgets {
 
 // ── The tab strip ───────────────────────────────────────────────────
 
-/// The tab's label, tooltip and marks (a dirty dot while edits are pending).
+/// The tab's label, tooltip and marks (a dirty dot while row edits or property changes are
+/// pending).
 pub fn tab(app: &AppState, key: &str, cx: &App) -> TabInfo {
     match app.db(cx).and_then(|db| db.table_tab(key)) {
         Some(tab) => TabInfo {
             label: tab.table.name.clone().into(),
             tooltip: Some(SharedString::from(tab.table.to_string())),
-            dot_colour: (tab.pending_rows > 0).then(theme::warning),
+            dot_colour: tab.close_blocked().then(theme::warning),
             ..TabInfo::default()
         },
         None => TabInfo {
@@ -167,7 +188,12 @@ pub fn button(
 // ── The body ────────────────────────────────────────────────────────
 
 /// The panel body for the table tab named by `key`.
-pub fn render(app: &AppState, key: &str, cx: &mut Context<AppState>) -> AnyElement {
+pub fn render(
+    app: &AppState,
+    key: &str,
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let Some(db) = app.db(cx) else {
         return note("No project", theme::text_faint());
     };
@@ -177,6 +203,43 @@ pub fn render(app: &AppState, key: &str, cx: &mut Context<AppState>) -> AnyEleme
     let Some(widgets) = TableWidgets::of(tab) else {
         return note(format!("Opening {}…", tab.table.name), theme::text_faint());
     };
+    let advanced = db
+        .connection(tab.conn)
+        .is_some_and(|conn| conn.is_advanced());
+    // A tab whose connection left the advanced mode keeps its batch on screen, read-only, with
+    // Apply refused, so no pending change is hidden.
+    let props_shown = advanced || tab.batch_dirty();
+    let shown = if props_shown {
+        tab.view
+    } else {
+        TableView::Data
+    };
+    let edit_key = key.to_string();
+    let root = div()
+        .id(ElementId::Name(format!("db-table:{key}").into()))
+        .key_context(TABLE_CONTEXT)
+        .on_action(cx.listener(move |this, _: &DbEditCell, window, cx| {
+            this.db_table_edit_cell(&edit_key, window, cx)
+        }))
+        .relative()
+        .flex()
+        .flex_col()
+        .size_full()
+        .min_w(px(0.))
+        .min_h(px(0.))
+        .bg(theme::pane_bg())
+        .when(props_shown, |this| {
+            this.child(table_props::strip(tab, key, cx))
+        });
+    if shown != TableView::Data {
+        let can_edit = advanced && tab.can_edit(db.is_read_only(tab.conn));
+        return root
+            .child(table_props::render(tab, widgets, shown, key, can_edit, cx))
+            .children(table_edit::pending(tab, key, can_edit, advanced, cx))
+            .children(table_edit::dialog(tab, widgets, key, window, cx))
+            .children(table_edit::confirm(tab, key, window, cx))
+            .into_any_element();
+    }
     let view = View::new(db, tab, widgets, key);
 
     let filter_bar = filter_bar(&view, cx);
@@ -211,21 +274,7 @@ pub fn render(app: &AppState, key: &str, cx: &mut Context<AppState>) -> AnyEleme
         .overflow_y_scroll()
     });
 
-    let edit_key = key.to_string();
-    div()
-        .id(ElementId::Name(format!("db-table:{key}").into()))
-        .key_context(TABLE_CONTEXT)
-        .on_action(cx.listener(move |this, _: &DbEditCell, window, cx| {
-            this.db_table_edit_cell(&edit_key, window, cx)
-        }))
-        .relative()
-        .flex()
-        .flex_col()
-        .size_full()
-        .min_w(px(0.))
-        .min_h(px(0.))
-        .bg(theme::pane_bg())
-        .child(filter_bar)
+    root.child(filter_bar)
         .when_some(tab.fragment_error.clone(), |this, error| {
             this.child(strip("db-tbl-fragment", theme::danger(), error))
         })
@@ -279,7 +328,7 @@ impl<'a> View<'a> {
 }
 
 /// A click handler that calls `f` on the root view with this tab's key.
-fn click<F>(
+pub(super) fn click<F>(
     cx: &mut Context<AppState>,
     key: &str,
     f: F,
@@ -291,12 +340,16 @@ where
     cx.listener(move |this, _: &ClickEvent, window, cx| f(this, &key, window, cx))
 }
 
-fn eid(tag: &'static str, key: &str) -> ElementId {
+pub(super) fn eid(tag: &'static str, key: &str) -> ElementId {
     ElementId::Name(format!("{tag}:{key}").into())
 }
 
 /// A message strip under the bars.
-fn strip(id: &'static str, colour: gpui::Rgba, text: impl Into<SharedString>) -> Stateful<Div> {
+pub(super) fn strip(
+    id: &'static str,
+    colour: gpui::Rgba,
+    text: impl Into<SharedString>,
+) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
@@ -310,7 +363,7 @@ fn strip(id: &'static str, colour: gpui::Rgba, text: impl Into<SharedString>) ->
 }
 
 /// A toolbar row: flush, full height, a rule under it.
-fn bar() -> Div {
+pub(super) fn bar() -> Div {
     div()
         .flex()
         .flex_row()
@@ -325,7 +378,7 @@ fn bar() -> Div {
         .text_size(theme::font(Family::Chrome, Role::Label))
 }
 
-fn muted(text: impl Into<SharedString>) -> Div {
+pub(super) fn muted(text: impl Into<SharedString>) -> Div {
     div()
         .flex_none()
         .text_color(theme::text_muted())
@@ -723,9 +776,11 @@ fn row_form(view: &View, cx: &mut Context<AppState>) -> Div {
         )
 }
 
-/// The SQL the pending edits would run: each as a statement, or the reason it has none.
+/// The SQL the pending edits would run: each as a statement, or the reason it has none. Copy SQL
+/// and *Open in SQL editor* take the whole batch; the editor runs it on its own, apart from Apply.
 fn preview(view: &View, cx: &mut Context<AppState>) -> impl IntoElement {
     let edits = view.widgets.grid.read(cx).edits(cx);
+    let has_edits = !edits.is_empty();
     let lines: Vec<(String, bool)> = if edits.is_empty() {
         vec![("-- no pending changes".to_string(), false)]
     } else {
@@ -751,7 +806,32 @@ fn preview(view: &View, cx: &mut Context<AppState>) -> impl IntoElement {
         .border_color(theme::border())
         .font_family(theme::MONO_FONT)
         .text_size(theme::font(Family::Content, Role::Body))
-        .child(section_label("SQL preview"))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .child(div().flex_1().child(section_label("SQL preview")))
+                .child(icon_button_if(
+                    eid("db-tbl-preview-copy", view.key),
+                    IconName::Copy,
+                    "Copy SQL",
+                    has_edits,
+                    click(cx, view.key, |this, key, _, cx| {
+                        this.db_table_copy_preview(key, cx)
+                    }),
+                ))
+                .child(icon_button_if(
+                    eid("db-tbl-preview-open", view.key),
+                    IconName::ExternalLink,
+                    "Open in SQL editor, to run there on its own",
+                    has_edits,
+                    click(cx, view.key, |this, key, _, cx| {
+                        this.db_table_preview_to_sql(key, cx)
+                    }),
+                )),
+        )
         .children(lines.into_iter().map(|(text, error)| {
             div()
                 .text_color(if error {

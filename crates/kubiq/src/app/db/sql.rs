@@ -54,20 +54,16 @@ impl AppState {
     }
 
     /// [`Self::open_db_sql`] with the editor's first text — an explorer's *Open in SQL editor*
-    /// seeds a `SELECT`.
+    /// seeds a `SELECT`. The new tab's session.
     pub fn open_db_sql_text(
         &mut self,
         conn: DbConnId,
         database: Option<String>,
         text: String,
         cx: &mut Context<Self>,
-    ) {
-        let Some(project) = self.project(cx) else {
-            return;
-        };
-        let Some(open) = self.projects.get_mut(&project) else {
-            return;
-        };
+    ) -> Option<DbSessionId> {
+        let project = self.project(cx)?;
+        let open = self.projects.get_mut(&project)?;
         let mut tab = DbSqlTab::new(conn, database);
         tab.text = text;
         let (key, session) = (tab.key(), tab.session);
@@ -78,6 +74,7 @@ impl AppState {
             .push(PanelEdit::Reveal(PanelKind::DbSql(key)));
         self.save_db_sql_draft(project, session);
         cx.notify();
+        Some(session)
     }
 
     // ── Widgets ─────────────────────────────────────────────────────
@@ -619,7 +616,7 @@ impl AppState {
             }
             cx.notify();
         } else {
-            self.db_sql_execute(project, session, jobs, keep_all, None, cx);
+            self.db_sql_execute(project, session, jobs, keep_all, None, false, cx);
         }
     }
 
@@ -640,7 +637,9 @@ impl AppState {
         Some((project, tab.effective_read_only(locked_conn)))
     }
 
-    /// Send the run. `explain` is `Some(analyze)` for a plan.
+    /// Send the run. `explain` is `Some(analyze)` for a plan. `confirmed`: the user said yes to
+    /// an analyze that may write.
+    #[allow(clippy::too_many_arguments)]
     fn db_sql_execute(
         &mut self,
         project: ProjectId,
@@ -648,6 +647,7 @@ impl AppState {
         jobs: Vec<Job>,
         keep_all: bool,
         explain: Option<bool>,
+        confirmed: bool,
         cx: &mut Context<Self>,
     ) {
         let Some(open) = self.projects.get_mut(&project) else {
@@ -666,7 +666,15 @@ impl AppState {
             database: tab.database.clone(),
             statements: jobs.iter().map(|job| job.sql.clone()).collect(),
             run: match explain {
-                Some(analyze) => DbRun::Explain { analyze },
+                Some(analyze) => DbRun::Explain {
+                    analyze,
+                    buffers: true,
+                    confirmed,
+                    generic_plan: false,
+                    memory: false,
+                    serialize: false,
+                    timing_off: false,
+                },
                 None => DbRun::Query,
             },
             opts: DbRunOptions {
@@ -780,15 +788,21 @@ impl AppState {
         let Some((project, ro)) = self.db_sql_read_only(session, cx) else {
             return;
         };
-        // A plain plan only plans; analyze really executes, so a writing statement asks first.
-        if analyze && !ro && job.class.mutates() {
+        // A plain plan only plans; analyze really executes, so a statement that is not read-only
+        // asks first, naming its class (`pg::plan::classify`).
+        let dialect = self
+            .projects
+            .get(&project)
+            .map_or(Dialect::Generic, |open| dialect_of_ref(open, session));
+        let check = kubiq_db::pg::plan::classify(&job.sql, dialect);
+        if analyze && !ro && check.needs_confirm() {
             if let Some(tab) = self.db_sql_tab_mut(session, cx) {
-                tab.confirm = Some(Confirm::Analyze(job));
+                tab.confirm = Some(Confirm::Analyze { job, check });
                 tab.notice = None;
             }
             cx.notify();
         } else {
-            self.db_sql_execute(project, session, vec![job], false, Some(analyze), cx);
+            self.db_sql_execute(project, session, vec![job], false, Some(analyze), false, cx);
         }
     }
 
@@ -806,10 +820,10 @@ impl AppState {
         if yes {
             match confirm {
                 Confirm::Run { jobs, keep_all } => {
-                    self.db_sql_execute(project, session, jobs, keep_all, None, cx)
+                    self.db_sql_execute(project, session, jobs, keep_all, None, false, cx)
                 }
-                Confirm::Analyze(job) => {
-                    self.db_sql_execute(project, session, vec![job], false, Some(true), cx)
+                Confirm::Analyze { job, .. } => {
+                    self.db_sql_execute(project, session, vec![job], false, Some(true), true, cx)
                 }
             }
         }
@@ -981,6 +995,21 @@ impl AppState {
         reply: DbQueryReply,
         cx: &mut Context<Self>,
     ) {
+        // A plan analyzer tab's Re-explain comes back on the tab's own session.
+        let to_plan = self
+            .projects
+            .get(&project)
+            .is_some_and(|open| open.db.plans.iter().any(|tab| tab.session == reply.session));
+        if to_plan {
+            self.on_db_plan_result(project, reply, cx);
+            return;
+        }
+        // The end of a run in a SQL tab an applied proposal went to (§12.3): the plan tab
+        // explains again, or reports the failure.
+        if reply.last || reply.result.is_err() {
+            let error = reply.result.as_ref().err().map(|f| f.message.clone());
+            self.db_plan_applied_ran(project, reply.session, error, cx);
+        }
         let Some(open) = self.projects.get_mut(&project) else {
             return;
         };
@@ -998,6 +1027,22 @@ impl AppState {
         let Some(run) = tab.run.clone() else {
             return;
         };
+        // An analyze inside an open read-write transaction: nothing ran, the confirm asks first.
+        if let (Err(failure), Some(job)) = (&reply.result, run.jobs.first())
+            && failure.kind == kubiq_proto::db::DbFailureKind::NeedsConfirm
+        {
+            let check = kubiq_db::pg::plan::classify(&job.sql, Dialect::Postgres).in_transaction();
+            tab.confirm = Some(Confirm::Analyze {
+                job: job.clone(),
+                check,
+            });
+            tab.query = None;
+            tab.run = None;
+            tab.started = None;
+            tab.stopping = false;
+            cx.notify();
+            return;
+        }
         let index = reply.index as usize;
         let mark = reply.result.as_ref().err().and_then(|failure| {
             let job = run.jobs.get(index)?;

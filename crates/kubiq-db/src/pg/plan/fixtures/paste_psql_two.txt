@@ -1,0 +1,25 @@
+                                                        QUERY PLAN                                                         
+---------------------------------------------------------------------------------------------------------------------------
+ Index Scan using customers_pkey on customers  (cost=0.28..8.29 rows=1 width=12) (actual time=0.011..0.011 rows=1 loops=1)
+   Index Cond: (id = 7)
+   Buffers: shared hit=3
+ Planning:
+   Buffers: shared hit=67
+ Planning Time: 0.293 ms
+ Execution Time: 0.043 ms
+(7 rows)
+
+                                           QUERY PLAN                                            
+-------------------------------------------------------------------------------------------------
+ Finalize Aggregate  (cost=5331.27..5331.28 rows=1 width=8)
+   ->  Gather  (cost=5331.16..5331.27 rows=1 width=8)
+         Workers Planned: 1
+         ->  Partial Aggregate  (cost=4331.16..4331.17 rows=1 width=8)
+               ->  Hash Join  (cost=44.33..4184.25 rows=58765 width=0)
+                     Hash Cond: (o.customer_id = c.id)
+                     ->  Parallel Seq Scan on orders o  (cost=0.00..3675.71 rows=176471 width=4)
+                     ->  Hash  (cost=36.00..36.00 rows=666 width=4)
+                           ->  Seq Scan on customers c  (cost=0.00..36.00 rows=666 width=4)
+                                 Filter: (region = 'eu'::text)
+(10 rows)
+
