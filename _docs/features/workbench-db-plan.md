@@ -175,13 +175,13 @@ expressions with a `$n` parameter, and the front matter's `options` list says `r
 literal is `'…'`, `E'…'`, `$tag$…$tag$` or a number (also `0x`, `0o`, `0b`, `_`). A literal with
 a line break is one parameter. A comment keeps its marks and loses its words. The expression keys
 include `Conflict Filter` and `Remote SQL`. **Export…** writes the plan alone, in its own format,
-redacted when Redact literals is on. Save plan… opens an untitled tab and the Save as question, seeded with `plans/<title>.pgplan.md`.
-A second untitled tab of the same name is numbered before the compound suffix
-(`<title>-2.pgplan.md`), so the viewer still claims it. The front matter is read to the end of each
-line: a `#` in a title is text. A `*.pgplan.md` file opens in the **Plan analyzer** viewer
-(`ui/db/plan_doc.rs`, `D266`), which draws its first `pgplan` block. A document with two or more
-`pgplan` blocks compares the first two (`pg/plan/compare.rs`, nodes paired in pre-order), with the
-headings above the blocks as labels. Its layouts are Preview, Split
+redacted when Redact literals is on. Save plan… opens an untitled tab and the Save as question,
+seeded with `plans/<title>.pgplan.md`. A second untitled tab of the same name is numbered before
+the compound suffix (`<title>-2.pgplan.md`), so the viewer still claims it. The front matter is
+read to the end of each line: a `#` in a title is text. A `*.pgplan.md` file opens in the **Plan
+analyzer** viewer (`ui/db/plan_doc.rs`, `D266`), which draws its first `pgplan` block. A document
+with two or more `pgplan` blocks compares the first two (`pg/plan/compare.rs`, nodes paired in
+pre-order), with the headings above the blocks as labels. Its layouts are Preview, Split
 and Source, and an edit re-runs the analysis. The viewer keeps its plan tab in the `PlanDocs`
 global, keyed by the project and the file tab. The editor drops the entry when the file tab closes
 or Save as moves it to another path.
