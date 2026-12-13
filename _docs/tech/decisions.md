@@ -6613,7 +6613,10 @@ caller's `AgentFacts`. The handler also gets every window's mailbox, the SQL ser
 `DbReach`. A tool resolves its connection with `sql::resolve_conn`, which applies the agent's
 access, and a write goes through `sql::file_write`, the armed confirm of `D262`. Besides the SQL
 servers' writes, the confirm takes `Write::File`: one text file inside the project, shown in full,
-written only when the user applies it. A structured answer is sent as TOON.
+written only when the user applies it. The dialog shows that text, whatever preview the tool
+gave. A structured answer is sent as TOON. `Write::File` has no base user: the seam exists for an
+edition's servers, and no base tool writes a file behind a confirm today (`save_plan` writes only a
+new file, with no confirm).
 
 **Why:** an edition's agents need tools the base does not name, and a closed catalogue would need a
 base commit for each one. The service shape already serves four built-in servers, so the edition

@@ -800,7 +800,8 @@ pub fn resolve_conn(
 
 /// File `write` on `conn` for the user's confirmation, as a write tool of the SQL servers does
 /// (`D262`). `conn` must come from [`resolve_conn`] with `write` on. `preview` is what the dialog
-/// shows. The outcome reaches the agent as its next prompt. Answers the tool's TOON reply.
+/// shows, except for a [`Write::File`]: its dialog shows the file's text. The outcome reaches
+/// the agent as its next prompt. Answers the tool's TOON reply.
 pub fn file_write(
     facts: &AgentFacts,
     reach: &SqlReach,
@@ -817,6 +818,11 @@ pub fn file_write(
         ));
     }
     let caller = Who::new(facts)?.caller()?;
+    // A file write shows exactly the text it writes, whatever preview the tool gave.
+    let preview = match &write {
+        Write::File { text, .. } => vec![text.clone()],
+        _ => preview,
+    };
     file(
         reach,
         PendingWrite {

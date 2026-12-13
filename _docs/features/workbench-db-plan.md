@@ -164,17 +164,18 @@ the clipboard (up to `read::MAX_PASTE`), the detected format (read again only wh
 override changes) and a format override, a query field, and an optional connection that gives the
 tab Re-explain and the toggles. Escape closes it. An empty plan field with a query and a
 connection explains the query (`AppState::db_plan_explain`): a plain plan, generic when the query
-has a `$n` parameter (`capture::has_parameters`) and the server takes `GENERIC_PLAN`. A regular file dropped on the analyzer's body
-replaces its plan, read only up to `MAX_PASTE`, and a `*.pgplan.md` file gives its first `pgplan` block. The
-`analyze_plan` tool takes every format too. **Save plan…** writes the tab as a `*.pgplan.md`
-document (`pg/plan/doc.rs`): front matter with the connection's `server_version`, the `sql` block
-and the plan verbatim in a `pgplan` block. With **Redact literals** on, `pg/plan/redact.rs` replaces
-each literal in the statement and the plan's expressions with a `$n` parameter, and the front matter's
-`options` list says `redacted`. A literal is `'…'`, `E'…'`, `$tag$…$tag$` or a number (also `0x`,
-`0o`, `0b`, `_`). A literal with a line break is one parameter. A comment keeps its marks and loses
-its words. The expression keys include `Conflict Filter` and `Remote SQL`. **Export…** writes the
-plan alone, in its own format, redacted when Redact literals is on. Save plan… opens an
-untitled tab and the Save as question, seeded with `plans/<title>.pgplan.md`.
+has a `$n` parameter (`capture::has_parameters`) and the server takes `GENERIC_PLAN`. On a server
+older than 16 such a query fails with a hint: write the values in the statement. A regular file
+dropped on the analyzer's body replaces its plan, read only up to `MAX_PASTE`, and a `*.pgplan.md`
+file gives its first `pgplan` block. The `analyze_plan` tool takes every format too. **Save
+plan…** writes the tab as a `*.pgplan.md` document (`pg/plan/doc.rs`): front matter with the
+connection's `server_version`, the `sql` block and the plan verbatim in a `pgplan` block. With
+**Redact literals** on, `pg/plan/redact.rs` replaces each literal in the statement and the plan's
+expressions with a `$n` parameter, and the front matter's `options` list says `redacted`. A
+literal is `'…'`, `E'…'`, `$tag$…$tag$` or a number (also `0x`, `0o`, `0b`, `_`). A literal with
+a line break is one parameter. A comment keeps its marks and loses its words. The expression keys
+include `Conflict Filter` and `Remote SQL`. **Export…** writes the plan alone, in its own format,
+redacted when Redact literals is on. Save plan… opens an untitled tab and the Save as question, seeded with `plans/<title>.pgplan.md`.
 A second untitled tab of the same name is numbered before the compound suffix
 (`<title>-2.pgplan.md`), so the viewer still claims it. The front matter is read to the end of each
 line: a `#` in a title is text. A `*.pgplan.md` file opens in the **Plan analyzer** viewer

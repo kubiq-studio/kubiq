@@ -810,9 +810,12 @@ impl Connection for Postgres {
                 let _ = rt.block_on(raw_sql(u).execute(&mut *conn));
             }
             // A `$n` with no value (undefined_parameter): only a generic plan takes one, and
-            // never with Analyze, which runs the statement.
+            // never with Analyze, which runs the statement. A server older than 16 drops a
+            // Generic plan that was asked for, so the hint applies there too.
+            let generic_sent = opts.generic_plan
+                && crate::pg::plan::capture::ExplainGates::of(version, analyze).generic_plan;
             let rows = rows.map_err(|e| {
-                if code(&e).as_deref() != Some("42P02") || opts.generic_plan {
+                if code(&e).as_deref() != Some("42P02") || generic_sent {
                     return err(e);
                 }
                 DbError::Query(if analyze {
@@ -820,6 +823,12 @@ impl Connection for Postgres {
                         "{}. Analyze runs the statement, so a $n parameter needs a value. Turn \
                          Analyze off and Generic plan on (PostgreSQL 16 and later), or write the \
                          value in the statement",
+                        message(&e)
+                    )
+                } else if opts.generic_plan {
+                    format!(
+                        "{}. A statement with $n parameters needs a generic plan, and this server \
+                         is older than PostgreSQL 16. Write the values in the statement",
                         message(&e)
                     )
                 } else {
