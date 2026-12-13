@@ -229,7 +229,11 @@ impl AppState {
                     } else {
                         raw
                     };
-                    let loaded = PlanJob { raw: raw.clone(), ..job }.run();
+                    let loaded = PlanJob {
+                        raw: raw.clone(),
+                        ..job
+                    }
+                    .run();
                     Ok((raw, loaded))
                 })
                 .await;
@@ -252,7 +256,9 @@ impl AppState {
 
     /// Show another plan of a paste that holds several.
     pub fn db_plan_pick(&mut self, key: &str, index: usize, cx: &mut Context<Self>) {
-        let job = self.db_plan_mut(key, cx).and_then(|tab| tab.pick_job(index));
+        let job = self
+            .db_plan_mut(key, cx)
+            .and_then(|tab| tab.pick_job(index));
         if let Some((generation, job)) = job {
             self.db_plan_spawn(key.to_string(), generation, job, cx);
         }

@@ -377,7 +377,11 @@ fn table_props_read_every_tab_and_the_ddl_runs_again() {
     assert_eq!(seq.name, "app.\"Ticket Line_n_seq\"");
     assert_eq!(seq.data_type, "integer");
     assert_eq!((seq.start, seq.increment, seq.max), (1, 1, i32::MAX as i64));
-    assert!(serial.ddl.contains("CREATE SEQUENCE app.\"Ticket Line_n_seq\"\n    AS integer"));
+    assert!(
+        serial
+            .ddl
+            .contains("CREATE SEQUENCE app.\"Ticket Line_n_seq\"\n    AS integer")
+    );
     let before: Vec<TableProps> = names.iter().map(|n| props(&mut c, db, "app", n)).collect();
     let mut s = fresh_db(&mut admin, &cfg, scratch);
     s.execute("CREATE SCHEMA app").unwrap();
@@ -1269,7 +1273,7 @@ fn activity_reads_and_the_signal_is_guarded() {
             holder_row.backend_start.as_deref(),
             None
         )
-            .unwrap(),
+        .unwrap(),
         Some(true)
     );
     assert!(holder.execute("SELECT 1").is_err());
@@ -1383,7 +1387,8 @@ fn copy_round_trips_and_a_failed_import_keeps_nothing() {
     assert_eq!(int(&mut c, "SELECT count(*) FROM public.items"), 0);
 
     // A stop part way through an export cancels the server's statement.
-    c.copy_in(&sql, &mut file.as_slice(), &mut |_| true, quiet()).unwrap();
+    c.copy_in(&sql, &mut file.as_slice(), &mut |_| true, quiet())
+        .unwrap();
     c.execute(
         "CREATE TABLE public.big AS SELECT n, repeat('x', 200) AS r FROM generate_series(1, 300000) n",
     )
@@ -1404,12 +1409,18 @@ fn copy_round_trips_and_a_failed_import_keeps_nothing() {
     assert_eq!(int(&mut c, "SELECT count(*) FROM public.items"), 2000);
 
     // A view and a materialized view export through the generated SELECT.
-    c.execute("CREATE VIEW public.\"Cheap items\" AS SELECT id, name FROM public.items WHERE id <= 3")
-        .unwrap();
+    c.execute(
+        "CREATE VIEW public.\"Cheap items\" AS SELECT id, name FROM public.items WHERE id <= 3",
+    )
+    .unwrap();
     c.execute("CREATE MATERIALIZED VIEW public.mv AS SELECT id FROM public.items WHERE id <= 2")
         .unwrap();
     for (name, columns, expect) in [
-        ("Cheap items", vec!["name".to_string()], "name\nitem 1\nitem 2\nitem 3\n"),
+        (
+            "Cheap items",
+            vec!["name".to_string()],
+            "name\nitem 1\nitem 2\nitem 3\n",
+        ),
         ("mv", Vec::new(), "id\n1\n2\n"),
     ] {
         let view = CopySpec {
@@ -1451,7 +1462,10 @@ fn copy_round_trips_and_a_failed_import_keeps_nothing() {
             .unwrap();
         assert_eq!(done.rows, Some(2000));
         let notices = notices.lock().unwrap();
-        assert!(notices.iter().any(|m| m.contains("1 row was skipped")), "{notices:?}");
+        assert!(
+            notices.iter().any(|m| m.contains("1 row was skipped")),
+            "{notices:?}"
+        );
     }
 
     drop(c);
@@ -1566,7 +1580,14 @@ mod objects {
             panic!("a schema")
         };
         assert_eq!(s.comment.as_deref(), Some("the app"));
-        let count = |label: &str| s.counts.iter().find(|r| r.label == label).unwrap().value.clone();
+        let count = |label: &str| {
+            s.counts
+                .iter()
+                .find(|r| r.label == label)
+                .unwrap()
+                .value
+                .clone()
+        };
         assert_eq!(count("Tables"), "1");
         assert_eq!(count("Sequences"), "1");
         assert_eq!(count("Functions"), "3");
@@ -1582,7 +1603,15 @@ mod objects {
             panic!("a sequence")
         };
         assert_eq!(
-            (q.data_type.as_str(), q.start, q.increment, q.min, q.max, q.cache, q.cycle),
+            (
+                q.data_type.as_str(),
+                q.start,
+                q.increment,
+                q.min,
+                q.max,
+                q.cache,
+                q.cycle
+            ),
             ("integer", 10, 5, 1, 1000, 2, true)
         );
         assert_eq!(
@@ -1597,7 +1626,10 @@ mod objects {
 
         // the functions: an overloaded name asks for its arguments
         let overloaded = c.object_props(&function(db, "add", None)).unwrap_err();
-        assert!(overloaded.to_string().contains("overloaded"), "{overloaded}");
+        assert!(
+            overloaded.to_string().contains("overloaded"),
+            "{overloaded}"
+        );
         let p = read(&mut c, function(db, "add", Some("a integer, b integer")));
         let PgObject::Function(f) = &p.object else {
             panic!("a function")
@@ -1626,7 +1658,12 @@ mod objects {
         };
         assert_eq!(v.general.relkind, 'v');
         assert!(v.general.options.iter().any(|o| o == "check_option=local"));
-        assert!(v.general.options.iter().any(|o| o == "security_barrier=true"));
+        assert!(
+            v.general
+                .options
+                .iter()
+                .any(|o| o == "security_barrier=true")
+        );
         let p = read(&mut c, view(db, "mv"));
         let PgObject::View(mv) = &p.object else {
             panic!("a materialized view")
@@ -1725,8 +1762,12 @@ mod objects {
         drop_roles(&mut admin, &cfg, &["kubiq_live_obj_owner"], &[db]);
         admin.execute("CREATE ROLE kubiq_live_obj_owner").unwrap();
         let mut c = fresh_db(&mut admin, &cfg, db);
-        c.execute(FIXTURE.replace("kubiq_live_obj_reader", "kubiq_live_obj_owner").as_str())
-            .unwrap();
+        c.execute(
+            FIXTURE
+                .replace("kubiq_live_obj_reader", "kubiq_live_obj_owner")
+                .as_str(),
+        )
+        .unwrap();
         let v = version(&mut c);
         let owner = "kubiq_live_obj_owner".to_string();
 
@@ -1781,7 +1822,12 @@ mod objects {
             panic!("a database")
         };
         assert_eq!(
-            (d.connection_limit, d.is_template, d.allow_connections, d.owner.as_str()),
+            (
+                d.connection_limit,
+                d.is_template,
+                d.allow_connections,
+                d.owner.as_str()
+            ),
             (7, true, false, "postgres")
         );
         assert_eq!(d.comment.as_deref(), Some("made"));
@@ -1861,7 +1907,10 @@ mod objects {
         let PgObject::Schema(s) = &p.object else {
             panic!("a schema")
         };
-        assert_eq!((s.owner.as_str(), s.comment.as_deref()), ("postgres", Some("more")));
+        assert_eq!(
+            (s.owner.as_str(), s.comment.as_deref()),
+            ("postgres", Some("more"))
+        );
         assert!(s.privileges.iter().any(|g| g.grantee == "PUBLIC"));
         ok(
             &mut c,
@@ -1912,8 +1961,18 @@ mod objects {
             panic!("a view")
         };
         assert_eq!(vp.columns.len(), 3);
-        assert!(vp.general.options.iter().any(|o| o == "check_option=cascaded"));
-        assert!(vp.general.options.iter().any(|o| o == "security_barrier=true"));
+        assert!(
+            vp.general
+                .options
+                .iter()
+                .any(|o| o == "check_option=cascaded")
+        );
+        assert!(
+            vp.general
+                .options
+                .iter()
+                .any(|o| o == "security_barrier=true")
+        );
         assert_eq!(vp.general.comment.as_deref(), Some("shouting"));
         assert_eq!(vp.general.owner, owner);
         if v >= 150000 {
@@ -2065,7 +2124,10 @@ mod objects {
         let PgObject::Function(f) = &p.object else {
             panic!("a function")
         };
-        assert_eq!((f.owner.as_str(), f.comment.as_deref()), (owner.as_str(), Some("asks")));
+        assert_eq!(
+            (f.owner.as_str(), f.comment.as_deref()),
+            (owner.as_str(), Some("asks"))
+        );
         assert!(!f.privileges.iter().any(|g| g.grantee == "PUBLIC"));
         let proc = FunctionTarget {
             schema: "app".into(),
@@ -2114,7 +2176,10 @@ mod objects {
         admin.use_database(&home).unwrap();
         let rename = format!("ALTER DATABASE {db} RENAME TO {to}");
         let refused = admin.execute(&rename).unwrap_err().to_string();
-        assert!(refused.contains("being accessed by other users"), "{refused}");
+        assert!(
+            refused.contains("being accessed by other users"),
+            "{refused}"
+        );
         admin.close_database(db);
         admin.execute(&rename).unwrap();
         admin.execute(&format!("DROP DATABASE {to}")).unwrap();
@@ -2130,7 +2195,9 @@ mod objects {
         let mut admin = connect(&cfg).unwrap();
         let (db, gone) = ("kubiq_live_objmore", "kubiq_live_objmore_gone");
         drop_roles(&mut admin, &cfg, &["kubiq_live_objmore_reader"], &[db]);
-        admin.execute("CREATE ROLE kubiq_live_objmore_reader").unwrap();
+        admin
+            .execute("CREATE ROLE kubiq_live_objmore_reader")
+            .unwrap();
         let v = {
             let mut c = fresh_db(&mut admin, &cfg, db);
             version(&mut c)
@@ -2144,7 +2211,11 @@ mod objects {
                 name: gone.into(),
                 force: false,
             };
-            assert!(apply(&mut admin, &[plain]).unwrap_err().contains("other users"));
+            assert!(
+                apply(&mut admin, &[plain])
+                    .unwrap_err()
+                    .contains("other users")
+            );
             ok(
                 &mut admin,
                 &[PgChange::DropDatabase {
@@ -2217,7 +2288,8 @@ mod objects {
             .expect("the grant is kept");
         assert_eq!(reader.grantable, ["SELECT"]);
         // a view that depends on it: the drop is refused, and the transaction keeps it
-        c.execute("CREATE VIEW app.on_mv AS SELECT id FROM app.mv").unwrap();
+        c.execute("CREATE VIEW app.on_mv AS SELECT id FROM app.mv")
+            .unwrap();
         let refused = apply(&mut c, &[rewrite]).unwrap_err();
         assert!(refused.contains("depend on"), "{refused}");
         assert_eq!(int(&mut c, "SELECT count(*) FROM app.mv"), 3);
@@ -2266,8 +2338,11 @@ mod objects {
                 .find(|block| block.starts_with("CREATE AGGREGATE"))
                 .expect("the CREATE block")
                 .to_string();
-            c.execute(&format!("DROP AGGREGATE app.{name}({})", f.identity_arguments))
-                .unwrap();
+            c.execute(&format!(
+                "DROP AGGREGATE app.{name}({})",
+                f.identity_arguments
+            ))
+            .unwrap();
             c.execute(&create).unwrap();
         }
         assert_eq!(int(&mut c, "SELECT app.total(n) FROM app.t"), 150);

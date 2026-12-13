@@ -144,7 +144,11 @@ impl AppState {
     }
 
     /// Change the dialog's choices.
-    pub fn edit_db_utility(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut UtilityDialog)) {
+    pub fn edit_db_utility(
+        &mut self,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut UtilityDialog),
+    ) {
         if let Some(dialog) = self.db_mut(cx).and_then(|db| db.utility.as_mut()) {
             edit(dialog);
             dialog.confirming = false;
@@ -249,7 +253,11 @@ impl AppState {
             cx.notify();
             return;
         }
-        let (conn, database, file) = (dialog.conn, dialog.target(&fields), fields.file.trim().to_string());
+        let (conn, database, file) = (
+            dialog.conn,
+            dialog.target(&fields),
+            fields.file.trim().to_string(),
+        );
         let job = DbJobId::generate();
         let message = match dialog.kind {
             UtilityKind::Backup => Message::DbBackup {
@@ -274,7 +282,8 @@ impl AppState {
             db.jobs.start(job, conn, command);
         }
         self.bus.send(message);
-        self.pending_panels.push(PanelEdit::Reveal(PanelKind::DbJobs));
+        self.pending_panels
+            .push(PanelEdit::Reveal(PanelKind::DbJobs));
         self.tick_db_jobs(cx);
         cx.notify();
     }
@@ -286,7 +295,9 @@ impl AppState {
         };
         if dialog.file.is_some() {
             // A listed archive's database name goes in the Create database field.
-            if let (Some(name), Some(field)) = (dialog.archive_database.take(), dialog.create_name.clone()) {
+            if let (Some(name), Some(field)) =
+                (dialog.archive_database.take(), dialog.create_name.clone())
+            {
                 field.update(cx, |state, cx| state.set_value(name, window, cx));
             }
             return;
@@ -295,7 +306,11 @@ impl AppState {
         let database = dialog.database.clone();
         let file = cx.new(|cx| {
             let state = InputState::new(window, cx).placeholder("backups/shop.dump");
-            if default.is_empty() { state } else { state.default_value(default) }
+            if default.is_empty() {
+                state
+            } else {
+                state.default_value(default)
+            }
         });
         let schemas = cx.new(|cx| InputState::new(window, cx).placeholder("Every schema"));
         let tables = cx.new(|cx| InputState::new(window, cx).placeholder("Every table"));
@@ -306,8 +321,8 @@ impl AppState {
         let functions = restore_field("None", cx);
         let triggers = restore_field("None", cx);
         let indexes = restore_field("None", cx);
-        let create_name = (!backup)
-            .then(|| cx.new(|cx| InputState::new(window, cx).default_value(database)));
+        let create_name =
+            (!backup).then(|| cx.new(|cx| InputState::new(window, cx).default_value(database)));
         // Every keystroke redraws the preview.
         let watch = [
             Some(&file),

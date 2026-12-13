@@ -172,7 +172,8 @@ impl AppState {
             spec,
             path,
         });
-        self.pending_panels.push(PanelEdit::Reveal(PanelKind::DbJobs));
+        self.pending_panels
+            .push(PanelEdit::Reveal(PanelKind::DbJobs));
         self.tick_db_jobs(cx);
         cx.notify();
     }

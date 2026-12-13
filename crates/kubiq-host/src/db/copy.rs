@@ -89,7 +89,10 @@ impl CopyReport {
 pub fn resolve_path(project: &Path, path: &str) -> Result<PathBuf, DbFailure> {
     let path = path.trim();
     if path.is_empty() {
-        return Err(DbFailure::new(DbFailureKind::Query, "the copy needs a file"));
+        return Err(DbFailure::new(
+            DbFailureKind::Query,
+            "the copy needs a file",
+        ));
     }
     let path = Path::new(path);
     if path.is_absolute() {
@@ -289,7 +292,10 @@ fn execute(
     let keep_target = c.reply.is_some();
     let part = c.path.with_file_name(format!(
         ".{}.{}.part",
-        c.path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(),
+        c.path
+            .file_name()
+            .map(|n| n.to_string_lossy())
+            .unwrap_or_default(),
         c.job
     ));
     let (mut source, mut sink, total) = if import {
@@ -391,7 +397,13 @@ fn execute(
             total: total.or(Some(done.bytes)),
         });
     }
-    jobs::log(o, &sql, begun, outcome.as_ref().ok().and_then(|d| d.rows), outcome.as_ref().err());
+    jobs::log(
+        o,
+        &sql,
+        begun,
+        outcome.as_ref().ok().and_then(|d| d.rows),
+        outcome.as_ref().err(),
+    );
     outcome
 }
 
@@ -425,7 +437,13 @@ mod tests {
             "120 rows imported, 1.5 MB read"
         );
         assert_eq!(
-            summary(CopyDirection::Export, &CopyOutcome { bytes: 12, rows: None }),
+            summary(
+                CopyDirection::Export,
+                &CopyOutcome {
+                    bytes: 12,
+                    rows: None
+                }
+            ),
             "12 B written"
         );
     }

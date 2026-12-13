@@ -187,8 +187,8 @@ impl CopyDialog {
         }
         if options.on_error_ignore {
             // A text that is not a number reaches the builder as 0, which it refuses.
-            options.reject_limit = value(CopyField::RejectLimit)
-                .map(|t| t.trim().parse::<u64>().unwrap_or(0));
+            options.reject_limit =
+                value(CopyField::RejectLimit).map(|t| t.trim().parse::<u64>().unwrap_or(0));
         }
         if !options.on_error_ignore || binary {
             options.log_verbosity = None;

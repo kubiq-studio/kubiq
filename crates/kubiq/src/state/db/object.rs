@@ -802,7 +802,9 @@ impl DbObjectTab {
     pub fn drop_option(&self) -> Option<(&'static str, bool)> {
         match self.batch.get(&Slot::Object("drop".into()))? {
             PgChange::DropDatabase { force, .. }
-                if self.read().is_some_and(|p| p.version >= DROP_DATABASE_FORCE) =>
+                if self
+                    .read()
+                    .is_some_and(|p| p.version >= DROP_DATABASE_FORCE) =>
             {
                 Some(("Force: end the other sessions first", *force))
             }
@@ -964,7 +966,15 @@ impl DbObjectTab {
     fn pending_option(&self, grantee: &str) -> bool {
         matches!(
             self.batch.get(&Slot::Grant(grantee.to_string())),
-            Some(PgChange::GrantOn { with_grant: true, .. } | PgChange::Grant { with_grant: true, .. })
+            Some(
+                PgChange::GrantOn {
+                    with_grant: true,
+                    ..
+                } | PgChange::Grant {
+                    with_grant: true,
+                    ..
+                }
+            )
         )
     }
 
@@ -1947,7 +1957,10 @@ mod tests {
             panic!("no ReplaceMaterializedView");
         };
         assert!(!keep.with_data);
-        assert_eq!(keep.indexes, vec!["CREATE INDEX mv_x ON public.mv USING btree (x)"]);
+        assert_eq!(
+            keep.indexes,
+            vec!["CREATE INDEX mv_x ON public.mv USING btree (x)"]
+        );
         assert_eq!(keep.comment.as_deref(), Some("totals"));
         assert_eq!(
             keep.grants,
@@ -2075,7 +2088,10 @@ mod tests {
             ],
             ..PgActivity::default()
         });
-        assert!(!t.accept_terminate_read(request, Ok(activity.clone())), "not asked");
+        assert!(
+            !t.accept_terminate_read(request, Ok(activity.clone())),
+            "not asked"
+        );
         t.terminate_request = Some(request);
         assert!(t.accept_terminate_read(request, Ok(activity)));
         assert_eq!(t.terminate_targets, Some(vec![(1, Some("t1".into()))]));

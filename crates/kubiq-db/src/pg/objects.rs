@@ -491,7 +491,11 @@ pub fn gate(change: &PgChange, v: PgVersion) -> Result<(), String> {
                 "The builtin locale provider",
                 BUILTIN_PROVIDER,
             )?;
-            need(options.strategy.is_some(), "STRATEGY", CREATE_DATABASE_STRATEGY)?;
+            need(
+                options.strategy.is_some(),
+                "STRATEGY",
+                CREATE_DATABASE_STRATEGY,
+            )?;
             need(options.oid.is_some(), "OID", CREATE_DATABASE_STRATEGY)?;
             need(options.icu_rules.is_some(), "ICU_RULES", ICU_RULES)
         }
@@ -542,9 +546,7 @@ pub fn gate_batch(changes: &[PgChange], v: PgVersion) -> Result<(), (usize, Stri
 /// What to add to a failure of `change`, when the server refused it for a reason the user can
 /// act on: a session connected to the database it renames, moves or drops.
 pub fn failure_hint(change: &PgChange, message: &str) -> Option<&'static str> {
-    if matches!(change, PgChange::ReplaceMaterializedView { .. })
-        && message.contains("depend on")
-    {
+    if matches!(change, PgChange::ReplaceMaterializedView { .. }) && message.contains("depend on") {
         return Some(
             "Other objects depend on the materialized view, so it cannot be dropped and made \
              again. Change them first, or edit the query in a SQL tab.",
@@ -933,13 +935,17 @@ fn create_database(name: &str, o: &CreateDatabaseOptions) -> Result<String, Stri
     if let Some(strategy) = &o.strategy {
         let s = strategy.trim().to_ascii_lowercase();
         if !matches!(s.as_str(), "wal_log" | "file_copy") {
-            return Err(format!("strategy: {strategy:?} is not wal_log or file_copy"));
+            return Err(format!(
+                "strategy: {strategy:?} is not wal_log or file_copy"
+            ));
         }
         parts.push(format!("STRATEGY = {s}"));
     }
     if let Some(oid) = o.oid {
         if oid < 16384 {
-            return Err(format!("OID: {oid} is below 16384, the first one a user object takes"));
+            return Err(format!(
+                "OID: {oid} is below 16384, the first one a user object takes"
+            ));
         }
         parts.push(format!("OID = {oid}"));
     }
@@ -1024,7 +1030,9 @@ fn replace_matview(
         let text = one_statement("index definition", index)?;
         let head = text.trim_start().to_ascii_uppercase();
         if !(head.starts_with("CREATE INDEX ") || head.starts_with("CREATE UNIQUE INDEX ")) {
-            return Err(format!("index definition: not a CREATE INDEX statement: {text}"));
+            return Err(format!(
+                "index definition: not a CREATE INDEX statement: {text}"
+            ));
         }
         out.push(text);
     }
@@ -1045,7 +1053,9 @@ fn replace_matview(
             .chain(&g.grantable)
             .find(|p| !TABLE_PRIVILEGES.contains(&p.as_str()))
         {
-            return Err(format!("privileges: {p:?} does not apply to a materialized view"));
+            return Err(format!(
+                "privileges: {p:?} does not apply to a materialized view"
+            ));
         }
         let held = PgPrivilege {
             // `grant_lines` quotes the name itself
@@ -1059,9 +1069,14 @@ fn replace_matview(
             grantable: g.grantable.clone(),
         };
         out.extend(
-            grant_lines(&format!("TABLE {name}"), &TABLE_PRIVILEGES, &keep.owner, &held)
-                .into_iter()
-                .map(|line| line.trim_end_matches(';').to_string()),
+            grant_lines(
+                &format!("TABLE {name}"),
+                &TABLE_PRIVILEGES,
+                &keep.owner,
+                &held,
+            )
+            .into_iter()
+            .map(|line| line.trim_end_matches(';').to_string()),
         );
     }
     Ok(out)
@@ -1486,7 +1501,10 @@ fn scan_statement(field: &str, text: &str, atomic_body: bool) -> Result<String, 
             while chars.get(i + 1).is_some_and(|c| word_char(*c)) {
                 i += 1;
             }
-            let word = chars[start..=i].iter().collect::<String>().to_ascii_lowercase();
+            let word = chars[start..=i]
+                .iter()
+                .collect::<String>()
+                .to_ascii_lowercase();
             if atomic > 0 {
                 match word.as_str() {
                     "case" => atomic += 1,
@@ -1938,12 +1956,40 @@ mod tests {
             sql(&later),
             "CREATE DATABASE s WITH ICU_RULES = '&a < b' STRATEGY = file_copy OID = 20000"
         );
-        assert!(gate(&later, PgVersion(150000)).unwrap_err().contains("ICU_RULES needs PostgreSQL 16"));
-        assert!(gate(&later, PgVersion(140000)).unwrap_err().contains("STRATEGY needs PostgreSQL 15"));
+        assert!(
+            gate(&later, PgVersion(150000))
+                .unwrap_err()
+                .contains("ICU_RULES needs PostgreSQL 16")
+        );
+        assert!(
+            gate(&later, PgVersion(140000))
+                .unwrap_err()
+                .contains("STRATEGY needs PostgreSQL 15")
+        );
         assert!(gate(&later, PgVersion(160000)).is_ok());
-        let bad = |options| render(&CreateDatabase { name: "s".into(), options }, Render::Run);
-        assert!(bad(CreateDatabaseOptions { strategy: Some("copy".into()), ..Default::default() }).is_err());
-        assert!(bad(CreateDatabaseOptions { oid: Some(100), ..Default::default() }).is_err());
+        let bad = |options| {
+            render(
+                &CreateDatabase {
+                    name: "s".into(),
+                    options,
+                },
+                Render::Run,
+            )
+        };
+        assert!(
+            bad(CreateDatabaseOptions {
+                strategy: Some("copy".into()),
+                ..Default::default()
+            })
+            .is_err()
+        );
+        assert!(
+            bad(CreateDatabaseOptions {
+                oid: Some(100),
+                ..Default::default()
+            })
+            .is_err()
+        );
         assert_eq!(
             sql(&DropDatabase {
                 name: "old".into(),
@@ -2110,8 +2156,20 @@ mod tests {
             ]
         );
         let bad = |keep: MatviewKeep| err(&change("SELECT 1", keep));
-        assert!(bad(MatviewKeep { indexes: vec!["DROP TABLE t".into()], ..keep.clone() }).contains("CREATE INDEX"));
-        assert!(bad(MatviewKeep { options: vec!["a=1); DROP".into()], ..keep.clone() }).contains("key=value"));
+        assert!(
+            bad(MatviewKeep {
+                indexes: vec!["DROP TABLE t".into()],
+                ..keep.clone()
+            })
+            .contains("CREATE INDEX")
+        );
+        assert!(
+            bad(MatviewKeep {
+                options: vec!["a=1); DROP".into()],
+                ..keep.clone()
+            })
+            .contains("key=value")
+        );
         assert!(err(&change("SELECT 1; DROP TABLE t", keep.clone())).contains(";"));
         let mut grants = keep.grants.clone();
         grants[1].privileges = vec!["USAGE".into()];
@@ -2392,7 +2450,10 @@ mod tests {
             "CREATE OR REPLACE PROCEDURE public.add(a integer)"
         ));
         // a type spelled another way is the same type
-        assert!(ok(f(), "CREATE OR REPLACE FUNCTION public.add(a int, b pg_catalog.int4)"));
+        assert!(ok(
+            f(),
+            "CREATE OR REPLACE FUNCTION public.add(a int, b pg_catalog.int4)"
+        ));
         let many = FunctionTarget {
             args: "a character varying, b timestamp without time zone, c time with time zone, \
                    d double precision, e boolean[], f numeric"
@@ -2519,7 +2580,9 @@ mod tests {
         let body = "CREATE OR REPLACE FUNCTION s.f(a integer)\n RETURNS integer\n LANGUAGE sql\n\
                     BEGIN ATOMIC\n SELECT CASE WHEN a > 0 THEN 1 ELSE 0 END;\n SELECT 'end;';\nEND";
         assert_eq!(routine(&format!("{body};")).unwrap(), body);
-        assert!(routine("CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1;").is_err());
+        assert!(
+            routine("CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1;").is_err()
+        );
         assert!(routine(&format!("{body}; DROP TABLE t")).is_err());
         assert!(routine("SELECT 1; SELECT 2").is_err());
         assert!(routine("SELECT begin_atomic; SELECT 2").is_err());
@@ -2665,12 +2728,22 @@ mod tests {
             keep: MatviewKeep::default(),
         };
         let refused = "cannot drop materialized view mv because other objects depend on it";
-        assert!(failure_hint(&matview, refused).unwrap().contains("depend on"));
+        assert!(
+            failure_hint(&matview, refused)
+                .unwrap()
+                .contains("depend on")
+        );
         assert_eq!(maintenance_database("postgres"), "template1");
         assert_eq!(maintenance_database("shop"), "postgres");
         // a batch that cannot reach postgres falls back to template1, unless it needs it free
-        assert_eq!(fallback_database(std::slice::from_ref(&rename), "postgres"), Some("template1"));
-        assert_eq!(fallback_database(std::slice::from_ref(&rename), "template1"), None);
+        assert_eq!(
+            fallback_database(std::slice::from_ref(&rename), "postgres"),
+            Some("template1")
+        );
+        assert_eq!(
+            fallback_database(std::slice::from_ref(&rename), "template1"),
+            None
+        );
         let create = |template: Option<&str>| CreateDatabase {
             name: "n".into(),
             options: CreateDatabaseOptions {
@@ -2679,7 +2752,10 @@ mod tests {
             },
         };
         assert_eq!(fallback_database(&[create(None)], "postgres"), None);
-        assert_eq!(fallback_database(&[create(Some("template0"))], "postgres"), Some("template1"));
+        assert_eq!(
+            fallback_database(&[create(Some("template0"))], "postgres"),
+            Some("template1")
+        );
         let on_template1 = SetDatabaseComment {
             name: "template1".into(),
             comment: None,

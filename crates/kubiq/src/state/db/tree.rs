@@ -648,7 +648,9 @@ pub fn db_menu_entries(row: DbMenuRow) -> Vec<DbAction> {
         ],
         DbMenuRow::AdvancedSchema => vec![
             vec![DbAction::NewSql, DbAction::RefreshCounts],
-            vec![DbAction::Maintenance(super::maintenance::MaintKind::Reindex)],
+            vec![DbAction::Maintenance(
+                super::maintenance::MaintKind::Reindex,
+            )],
             vec![DbAction::Properties, DbAction::CopyDdl],
             DBML.to_vec(),
         ],
@@ -1325,7 +1327,13 @@ mod tests {
         let conn = DbConnId::generate();
         let mut function = object(ObjectKind::Function, "add", None);
         function.args = Some("integer, integer".into());
-        let node = Node::new("p", "o", conn, NodeKind::Object(function), "add(integer, integer)");
+        let node = Node::new(
+            "p",
+            "o",
+            conn,
+            NodeKind::Object(function),
+            "add(integer, integer)",
+        );
         assert!(!node.expandable());
         assert_eq!(node.load, Load::Done);
         assert!(node.request(DbKind::Postgres).is_none());
@@ -1404,7 +1412,10 @@ mod tests {
                 OpenDbml
             ]
         );
-        assert_eq!(Maintenance(M::Vacuum).label(), "Maintenance: Vacuum\u{2026}");
+        assert_eq!(
+            Maintenance(M::Vacuum).label(),
+            "Maintenance: Vacuum\u{2026}"
+        );
         assert_eq!(
             db_menu_entries(DbMenuRow::AdvancedSchema),
             [

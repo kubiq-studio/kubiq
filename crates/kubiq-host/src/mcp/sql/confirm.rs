@@ -168,14 +168,17 @@ impl PendingWrite {
     /// What the write does, in a few words.
     fn summary(&self) -> String {
         let n = self.preview.len();
-        let plural = |n: usize, one: &str, many: &str| {
-            format!("{n} {}", if n == 1 { one } else { many })
-        };
+        let plural =
+            |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
         match &self.write {
             Write::Statements { .. } => format!("run {}", plural(n, "statement", "statements")),
             Write::Changes { changes, .. } => format!(
                 "apply {} ({})",
-                plural(changes.len(), "schema or role change", "schema or role changes"),
+                plural(
+                    changes.len(),
+                    "schema or role change",
+                    "schema or role changes"
+                ),
                 plural(n, "statement", "statements")
             ),
             Write::Rows { table, edits, .. } => format!(
@@ -293,7 +296,12 @@ impl Writes {
         let mut rows = self.lock();
         rows.retain(|id, row| row.decision.is_some() || armed.holds(*id));
         let agent = write.caller.agent;
-        if rows.values().filter(|row| row.caller.agent == agent).count() >= MAX_PENDING {
+        if rows
+            .values()
+            .filter(|row| row.caller.agent == agent)
+            .count()
+            >= MAX_PENDING
+        {
             return Err(format!(
                 "this conversation already has {MAX_PENDING} database writes waiting for the \
                  user. End your turn so the user can answer them, then ask again"
@@ -417,7 +425,12 @@ pub fn settle(writes: Vec<PendingWrite>, mut run: impl FnMut(&PendingWrite) -> S
 /// `failure.index` counts (`change`, `edit`). A `Timeout` with no statement is the wait running
 /// out ([`crate::db::agent::AgentDb::apply_changes`]): the batch may have run, so the report says
 /// the outcome is unknown.
-pub fn failed_batch(failure: &DbEditFailure, transactional: bool, unit: &str, text: &str) -> String {
+pub fn failed_batch(
+    failure: &DbEditFailure,
+    transactional: bool,
+    unit: &str,
+    text: &str,
+) -> String {
     if failure.statement.is_empty() && failure.failure.kind == DbFailureKind::Timeout {
         return format!(
             "The outcome is unknown: the batch did not answer in time, and some or all of it may \
@@ -501,7 +514,11 @@ mod tests {
         let writes = Writes::default();
         let agent = AgentId::generate();
         let ask_id = writes.file(&armed, pending(agent)).unwrap();
-        assert_eq!(armed.fire(agent).len(), 1, "the dialog is raised at the turn end");
+        assert_eq!(
+            armed.fire(agent).len(),
+            1,
+            "the dialog is raised at the turn end"
+        );
         let answering = match &outcome {
             Some(outcome) => {
                 assert!(writes.decide(ask_id, outcome));
@@ -536,8 +553,16 @@ mod tests {
         let raised = armed.fire(agent);
         let question = &raised[0].questions[0];
         kubiq_proto::ask::check(std::slice::from_ref(question)).expect("drawable");
-        assert!(question.question.contains("'main'"), "{}", question.question);
-        assert!(question.question.contains("'shop'"), "{}", question.question);
+        assert!(
+            question.question.contains("'main'"),
+            "{}",
+            question.question
+        );
+        assert!(
+            question.question.contains("'shop'"),
+            "{}",
+            question.question
+        );
         assert_eq!(question.options[0].label, APPLY);
         assert_eq!(question.options[1].label, REJECT);
         assert_eq!(
@@ -567,7 +592,11 @@ mod tests {
         assert!(armed.holds(ask_id));
         let raised = armed.fire(agent);
         let question = &raised[0].questions[0];
-        assert!(question.question.contains("pid 4133"), "{}", question.question);
+        assert!(
+            question.question.contains("pid 4133"),
+            "{}",
+            question.question
+        );
         assert!(
             question.question.contains("application api") && question.question.contains("SELECT 1"),
             "{}",
@@ -660,7 +689,12 @@ mod tests {
             statement: statement.to_string(),
             failure: DbFailure::new(kind, "x"),
         };
-        let text = failed_batch(&at(1, "DROP ROLE a", DbFailureKind::Query), true, "change", "boom");
+        let text = failed_batch(
+            &at(1, "DROP ROLE a", DbFailureKind::Query),
+            true,
+            "change",
+            "boom",
+        );
         assert!(text.contains("at change 2: DROP ROLE a"), "{text}");
         assert!(text.contains("rolled back"), "{text}");
         let text = failed_batch(&at(0, "", DbFailureKind::Timeout), true, "change", "late");

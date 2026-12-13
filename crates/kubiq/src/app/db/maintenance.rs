@@ -54,7 +54,9 @@ impl AppState {
             DbConnState::Connected { server } => PgVersion::from_server_version(server),
             _ => None,
         };
-        db.maintenance = Some(MaintenanceDialog::new(conn, database, target, kind, version));
+        db.maintenance = Some(MaintenanceDialog::new(
+            conn, database, target, kind, version,
+        ));
         cx.notify();
     }
 
@@ -79,7 +81,12 @@ impl AppState {
     }
 
     /// The dialog's Run. A statement that locks the table asks first; `confirmed` is the answer.
-    pub fn run_db_maintenance(&mut self, confirmed: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn run_db_maintenance(
+        &mut self,
+        confirmed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(project) = self.project(cx) else {
             return;
         };
@@ -128,7 +135,8 @@ impl AppState {
             target,
             action,
         });
-        self.pending_panels.push(PanelEdit::Reveal(PanelKind::DbJobs));
+        self.pending_panels
+            .push(PanelEdit::Reveal(PanelKind::DbJobs));
         self.tick_db_jobs(cx);
         let _ = window;
         cx.notify();
@@ -181,7 +189,10 @@ impl AppState {
             loop {
                 cx.background_executor().timer(TICK).await;
                 let alive = this.update(cx, |this, cx| {
-                    let running = this.projects.values().any(|open| open.db.jobs.running() > 0);
+                    let running = this
+                        .projects
+                        .values()
+                        .any(|open| open.db.jobs.running() > 0);
                     if this.db(cx).is_some_and(|db| db.jobs.running() > 0) {
                         cx.notify();
                     }
@@ -280,11 +291,9 @@ impl AppState {
             JobState::Failed(cause) => {
                 NotificationRequest::new(Level::Error, Family::Host, format!("{what}: {cause}"))
             }
-            JobState::Cancelled => NotificationRequest::new(
-                Level::Info,
-                Family::Host,
-                format!("{what}: cancelled"),
-            ),
+            JobState::Cancelled => {
+                NotificationRequest::new(Level::Info, Family::Host, format!("{what}: cancelled"))
+            }
             _ => NotificationRequest::new(
                 Level::Info,
                 Family::Host,

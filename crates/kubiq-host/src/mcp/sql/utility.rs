@@ -62,9 +62,7 @@ fn options_of<T: serde::de::DeserializeOwned>(args: &Args) -> Result<T, String> 
 fn rel_file(args: &Args) -> Result<String, String> {
     let rel = args.required_text("file")?.trim().to_string();
     let path = Path::new(&rel);
-    if rel.is_empty()
-        || path.is_absolute()
-        || path.components().any(|c| c == Component::ParentDir)
+    if rel.is_empty() || path.is_absolute() || path.components().any(|c| c == Component::ParentDir)
     {
         return Err("'file' is a path relative to the project's folder, without '..'".to_string());
     }
@@ -89,7 +87,9 @@ pub(super) fn backup_database(who: &Who, args: &Args, reach: &SqlReach) -> Resul
     let path = crate::files::path::resolve_for_create(&who.path, &rel)
         .map_err(|e| format!("'file' must name a file inside the project: {e}"))?;
     if path.exists() {
-        return Err(format!("'{rel}' is already there; a backup goes to a new file"));
+        return Err(format!(
+            "'{rel}' is already there; a backup goes to a new file"
+        ));
     }
     let endpoint = reach
         .db
@@ -128,10 +128,12 @@ pub(super) fn restore_database(who: &Who, args: &Args, reach: &SqlReach) -> Resu
     let path = crate::files::path::resolve(&who.path, &rel)
         .map_err(|e| format!("'file' must name a file inside the project: {e}"))?;
     if crate::db::utility::what_file(&path).map_err(|f| failure_text(&f))? == Archive::PlainSql {
-        return Err("the file is a plain SQL script: it can hold any statement, and the confirm \
+        return Err(
+            "the file is a plain SQL script: it can hold any statement, and the confirm \
                     would not show them; read it, and run its statements with execute, which \
                     shows each one"
-            .to_string());
+                .to_string(),
+        );
     }
     let endpoint = reach
         .db
@@ -222,7 +224,8 @@ pub(super) fn run(
         let copied = crate::db::utility::Scratch::new()
             .map_err(|f| failure_text(&f))
             .and_then(|s| {
-                let path = crate::files::path::resolve(&who.path, rel).map_err(|e| e.to_string())?;
+                let path =
+                    crate::files::path::resolve(&who.path, rel).map_err(|e| e.to_string())?;
                 let made = s.copy_of(&path).map_err(|f| failure_text(&f))?;
                 scratch = Some(s);
                 Ok(made)

@@ -2460,8 +2460,14 @@ mod tests {
         ] {
             #[cfg(feature = "db")]
             assert!(crate::mcp::sql::write_only(write), "{write}");
-            assert!(!tools(KUBIQ_SQL_READ).iter().any(|t| t.name == write), "{write}");
-            assert!(tools(KUBIQ_SQL_WRITE).iter().any(|t| t.name == write), "{write}");
+            assert!(
+                !tools(KUBIQ_SQL_READ).iter().any(|t| t.name == write),
+                "{write}"
+            );
+            assert!(
+                tools(KUBIQ_SQL_WRITE).iter().any(|t| t.name == write),
+                "{write}"
+            );
         }
         #[cfg(feature = "db")]
         for read in tools(KUBIQ_SQL_READ) {

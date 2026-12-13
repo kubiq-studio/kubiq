@@ -25,7 +25,6 @@ use crate::state::db::db_tab_label;
 use crate::state::db::object::{
     CreateKind, DbObjectTab, ObjectField, ObjectFlag, ObjectView, SEQUENCE_TYPES, facts,
 };
-use kubiq_db::pg::change::Render;
 use crate::theme::{self, Family, Role};
 use crate::ui::dock::TabInfo;
 use crate::ui::indexed;
@@ -35,6 +34,7 @@ use crate::ui::kit::{
     ghost_button, ghost_button_if, icon_button_if, loading, primary_button_if, section_label,
 };
 use crate::ui::viewer::note;
+use kubiq_db::pg::change::Render;
 
 use super::table::{bar, click, eid, muted, strip};
 
@@ -539,7 +539,11 @@ fn choice_row(
     cx: &mut Context<AppState>,
 ) -> AnyElement {
     if !row.editable || row.items.is_empty() {
-        return labelled(row.label, value_box(eid(row.id, key), row.value), Vec::new());
+        return labelled(
+            row.label,
+            value_box(eid(row.id, key), row.value),
+            Vec::new(),
+        );
     }
     let entity = cx.entity();
     let (toggle_key, pick_key, dismiss) = (key.to_string(), key.to_string(), key.to_string());
@@ -875,7 +879,9 @@ fn pending(
                 "Terminate the sessions",
                 advanced && !busy && tab.terminate_request.is_none(),
                 "The advanced mode is off, or a read is running",
-                click(cx, key, |this, key, _, cx| this.db_object_terminate(key, cx)),
+                click(cx, key, |this, key, _, cx| {
+                    this.db_object_terminate(key, cx)
+                }),
             ))
         })
         .child(ghost_button(
@@ -1043,21 +1049,29 @@ pub fn create_prompt(app: &AppState, window: &Window, cx: &mut Context<AppState>
     let name = prompt.input.read(cx).value().to_string();
     let plan = prompt.plan(&name);
     let (title, place) = match prompt.kind {
-        CreateKind::Database => ("New database", "The database is a copy of template1.".to_string()),
+        CreateKind::Database => (
+            "New database",
+            "The database is a copy of template1.".to_string(),
+        ),
         CreateKind::Schema => (
             "New schema",
             format!(
                 "The schema goes in {}. You are its owner.",
-                prompt.database.as_deref().unwrap_or("the connection's database")
+                prompt
+                    .database
+                    .as_deref()
+                    .unwrap_or("the connection's database")
             ),
         ),
     };
     let statement = plan
         .as_ref()
-        .map(|(change, _, _)| match kubiq_db::pg::change::render(change, Render::Preview) {
-            Ok(lines) => lines.join(";\n") + ";",
-            Err(error) => error,
-        })
+        .map(
+            |(change, _, _)| match kubiq_db::pg::change::render(change, Render::Preview) {
+                Ok(lines) => lines.join(";\n") + ";",
+                Err(error) => error,
+            },
+        )
         .unwrap_or_default();
     let mut note = place;
     if !statement.is_empty() {

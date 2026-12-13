@@ -6,12 +6,12 @@
 //! because the filter asked — the filter reads what is already loaded.
 
 use super::*;
+use crate::ext::SlotId;
 use crate::state::MenuId;
 use crate::state::db::open_file::{SQLITE_HEADER, has_sqlite_header};
-use crate::ext::SlotId;
 use crate::state::db::tree::{DbAction, DbKey, DbMenu, DbTreeState, NodeKind, Toggled};
-use crate::state::db::{DbmlSink, SqliteOpen, SqliteStage, SqliteStep};
 use crate::state::db::utility::UtilityKind;
+use crate::state::db::{DbmlSink, SqliteOpen, SqliteStage, SqliteStep};
 use gpui::ClipboardItem;
 use kubiq_proto::db::{DbConnState, DbKind, DbListing};
 use kubiq_proto::ids::DbExportId;

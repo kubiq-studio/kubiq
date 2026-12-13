@@ -13,10 +13,10 @@ use std::time::{Duration, Instant};
 use kubiq_db::conn::DbKind;
 use kubiq_db::dbml::{StructureScope, to_dbml};
 use kubiq_db::driver::Connection;
-use kubiq_db::sql::{self, StatementClass};
-use kubiq_db::value::Value;
 use kubiq_db::pg::change::{self, Render};
 use kubiq_db::pg::objects;
+use kubiq_db::sql::{self, StatementClass};
+use kubiq_db::value::Value;
 use kubiq_db::{DbError, ExecOptions, ResultSet, TableRef, edit};
 use kubiq_proto::db::{
     DbEditFailure, DbFailure, DbFailureKind, DbListing, DbNode, DbOutcome, DbPage, DbRun,
@@ -133,11 +133,17 @@ pub enum Job {
         changes: Vec<PgChange>,
     },
     /// Every role, for a window. PostgreSQL advanced mode only; catalog reads.
-    Roles { request: DbQueryId },
+    Roles {
+        request: DbQueryId,
+    },
     /// Every tablespace, for a window. PostgreSQL advanced mode only; catalog reads.
-    Tablespaces { request: DbQueryId },
+    Tablespaces {
+        request: DbQueryId,
+    },
     /// Every server setting, for a window. PostgreSQL advanced mode only; catalog reads.
-    Settings { request: DbQueryId },
+    Settings {
+        request: DbQueryId,
+    },
     /// One round of the Activity panel, for a window. PostgreSQL advanced mode only; catalog reads.
     Activity {
         request: DbQueryId,
@@ -642,7 +648,10 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
         }
         Job::Activity { request, database } => {
             let result = activity(o, conn, database.as_deref());
-            let own = result.as_ref().ok().and_then(|a| a.sessions.iter().find(|s| s.own));
+            let own = result
+                .as_ref()
+                .ok()
+                .and_then(|a| a.sessions.iter().find(|s| s.own));
             if let Some(own) = own {
                 o.activity_pid.store(own.pid, Ordering::Release);
             }
@@ -708,7 +717,10 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
                 .and_then(|()| statement(o, conn, query, &text, run, &exec))
                 .and_then(|outcome| match outcome {
                     DbOutcome::Plan(plan) => Ok(plan),
-                    _ => Err(DbFailure::new(DbFailureKind::Query, "no plan in the answer")),
+                    _ => Err(DbFailure::new(
+                        DbFailureKind::Query,
+                        "no plan in the answer",
+                    )),
                 });
             let keep = keeps(&result);
             let _ = reply.send(result);
@@ -830,7 +842,9 @@ pub(super) fn require_advanced(o: &Origin, conn: &dyn Connection) -> Result<(), 
     let on = store::load(&o.files, root)
         .is_ok_and(|list| list.iter().any(|c| c.id == o.conn && c.advanced));
     if !on {
-        return Err(unsupported("The advanced mode is not on for this connection."));
+        return Err(unsupported(
+            "The advanced mode is not on for this connection.",
+        ));
     }
     if conn.kind() != DbKind::Postgres {
         return Err(unsupported("This engine has no advanced mode."));
@@ -995,11 +1009,16 @@ fn apply_changes(
     let mut steps = Vec::new();
     for (item, c) in changes.iter().enumerate() {
         let render = |mode| {
-            change::render(c, mode).map_err(|e| at(item, "", DbFailure::new(DbFailureKind::Query, e)))
+            change::render(c, mode)
+                .map_err(|e| at(item, "", DbFailure::new(DbFailureKind::Query, e)))
         };
         let run = render(Render::Run)?;
         let secret = change::carries_secret(c);
-        let shown = if secret { render(Render::Preview)? } else { run.clone() };
+        let shown = if secret {
+            render(Render::Preview)?
+        } else {
+            run.clone()
+        };
         steps.extend(run.into_iter().zip(shown).map(|(run, shown)| Step {
             run,
             shown,
@@ -1172,7 +1191,13 @@ fn arm(o: &Origin, conn: &dyn Connection, query: DbQueryId) -> Result<(), DbFail
 
 /// Layer 3's log: one line per executed statement, project and connection and session and time and
 /// rows beside it, the SQL cut. No connection string and no password ever reaches here.
-pub(super) fn log(o: &Origin, text: &str, started: Instant, rows: Option<u64>, error: Option<&DbFailure>) {
+pub(super) fn log(
+    o: &Origin,
+    text: &str,
+    started: Instant,
+    rows: Option<u64>,
+    error: Option<&DbFailure>,
+) {
     let cut: String = text.chars().take(LOG_CUT).collect();
     let session = o
         .session
@@ -1587,7 +1612,15 @@ fn apply_edits(
         return Ok(0);
     }
     let limit = Limit::Each(META_TIMEOUT);
-    run_statements(o, conn, query, table.database.as_deref(), &steps, true, limit)
+    run_statements(
+        o,
+        conn,
+        query,
+        table.database.as_deref(),
+        &steps,
+        true,
+        limit,
+    )
 }
 
 /// How long the statements of a batch may take.

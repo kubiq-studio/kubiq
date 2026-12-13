@@ -218,7 +218,9 @@ fn one_char(option: &str, text: &str) -> Result<String, String> {
 
 fn column_list(option: &str, columns: &[String]) -> Result<String, String> {
     if columns.is_empty() || columns.iter().any(|c| c.trim().is_empty()) {
-        return Err(format!("{option} needs at least one column name, and no empty name"));
+        return Err(format!(
+            "{option} needs at least one column name, and no empty name"
+        ));
     }
     Ok(format!(
         "({})",
@@ -301,15 +303,55 @@ pub fn render_copy(spec: &CopySpec, v: PgVersion) -> Result<String, String> {
         }
         Ok(())
     };
-    only(o.header, "HEADER", !binary, "is not available in binary format")?;
-    gate(o.header && !csv, "HEADER in text format", version::COPY_TEXT_HEADER, v)?;
-    only(o.delimiter.is_some(), "DELIMITER", !binary, "is not available in binary format")?;
-    only(o.null.is_some(), "NULL", !binary, "is not available in binary format")?;
-    only(o.quote.is_some(), "QUOTE", csv, "is available only in CSV format")?;
-    only(o.escape.is_some(), "ESCAPE", csv, "is available only in CSV format")?;
+    only(
+        o.header,
+        "HEADER",
+        !binary,
+        "is not available in binary format",
+    )?;
+    gate(
+        o.header && !csv,
+        "HEADER in text format",
+        version::COPY_TEXT_HEADER,
+        v,
+    )?;
+    only(
+        o.delimiter.is_some(),
+        "DELIMITER",
+        !binary,
+        "is not available in binary format",
+    )?;
+    only(
+        o.null.is_some(),
+        "NULL",
+        !binary,
+        "is not available in binary format",
+    )?;
+    only(
+        o.quote.is_some(),
+        "QUOTE",
+        csv,
+        "is available only in CSV format",
+    )?;
+    only(
+        o.escape.is_some(),
+        "ESCAPE",
+        csv,
+        "is available only in CSV format",
+    )?;
     gate(o.encoding.is_some(), "ENCODING", version::COPY_ENCODING, v)?;
-    only(o.force_quote.is_set(), "FORCE_QUOTE", !import, "is available only on export")?;
-    only(o.force_quote.is_set(), "FORCE_QUOTE", csv, "is available only in CSV format")?;
+    only(
+        o.force_quote.is_set(),
+        "FORCE_QUOTE",
+        !import,
+        "is available only on export",
+    )?;
+    only(
+        o.force_quote.is_set(),
+        "FORCE_QUOTE",
+        csv,
+        "is available only in CSV format",
+    )?;
     for (set, option) in [
         (o.force_not_null.is_set(), "FORCE_NOT_NULL"),
         (o.force_null.is_set(), "FORCE_NULL"),
@@ -317,14 +359,44 @@ pub fn render_copy(spec: &CopySpec, v: PgVersion) -> Result<String, String> {
         only(set, option, import, "is available only on import")?;
         only(set, option, csv, "is available only in CSV format")?;
     }
-    gate(o.force_null.is_set(), "FORCE_NULL", version::COPY_FORCE_NULL, v)?;
-    only(o.default.is_some(), "DEFAULT", import, "is available only on import")?;
-    only(o.default.is_some(), "DEFAULT", !binary, "is not available in binary format")?;
+    gate(
+        o.force_null.is_set(),
+        "FORCE_NULL",
+        version::COPY_FORCE_NULL,
+        v,
+    )?;
+    only(
+        o.default.is_some(),
+        "DEFAULT",
+        import,
+        "is available only on import",
+    )?;
+    only(
+        o.default.is_some(),
+        "DEFAULT",
+        !binary,
+        "is not available in binary format",
+    )?;
     gate(o.default.is_some(), "DEFAULT", version::COPY_DEFAULT, v)?;
-    only(o.on_error_ignore, "ON_ERROR", import, "is available only on import")?;
-    only(o.on_error_ignore, "ON_ERROR", !binary, "is not available in binary format")?;
+    only(
+        o.on_error_ignore,
+        "ON_ERROR",
+        import,
+        "is available only on import",
+    )?;
+    only(
+        o.on_error_ignore,
+        "ON_ERROR",
+        !binary,
+        "is not available in binary format",
+    )?;
     gate(o.on_error_ignore, "ON_ERROR", version::COPY_ON_ERROR, v)?;
-    gate(o.reject_limit.is_some(), "REJECT_LIMIT", version::COPY_REJECT_LIMIT, v)?;
+    gate(
+        o.reject_limit.is_some(),
+        "REJECT_LIMIT",
+        version::COPY_REJECT_LIMIT,
+        v,
+    )?;
     only(
         o.reject_limit.is_some(),
         "REJECT_LIMIT",
@@ -335,8 +407,18 @@ pub fn render_copy(spec: &CopySpec, v: PgVersion) -> Result<String, String> {
         return Err("REJECT_LIMIT takes a number of rows above 0".into());
     }
     let verbosity = o.log_verbosity;
-    only(verbosity.is_some(), "LOG_VERBOSITY", import, "is available only on import")?;
-    gate(verbosity.is_some(), "LOG_VERBOSITY", version::COPY_LOG_VERBOSITY, v)?;
+    only(
+        verbosity.is_some(),
+        "LOG_VERBOSITY",
+        import,
+        "is available only on import",
+    )?;
+    gate(
+        verbosity.is_some(),
+        "LOG_VERBOSITY",
+        version::COPY_LOG_VERBOSITY,
+        v,
+    )?;
     gate(
         verbosity == Some(CopyLogVerbosity::Silent),
         "LOG_VERBOSITY silent",
@@ -455,7 +537,16 @@ mod tests {
             format: CopyFormat::Binary,
             ..o
         };
-        assert!(err(CopyDirection::Export, binary(CopyOptions { header: true, ..Default::default() })).contains("binary"));
+        assert!(
+            err(
+                CopyDirection::Export,
+                binary(CopyOptions {
+                    header: true,
+                    ..Default::default()
+                })
+            )
+            .contains("binary")
+        );
         let text = CopyOptions {
             format: CopyFormat::Text,
             quote: Some("\"".into()),
@@ -481,7 +572,12 @@ mod tests {
             reject_limit: Some(5),
             ..Default::default()
         };
-        assert!(table(CopyDirection::Import, limit).render(PgVersion(180000)).unwrap_err().contains("needs ON_ERROR"));
+        assert!(
+            table(CopyDirection::Import, limit)
+                .render(PgVersion(180000))
+                .unwrap_err()
+                .contains("needs ON_ERROR")
+        );
     }
 
     #[test]
@@ -495,24 +591,44 @@ mod tests {
             at(ignore.clone(), 160000).unwrap_err(),
             "ON_ERROR needs PostgreSQL 17 or later; the server is 16"
         );
-        assert!(at(ignore.clone(), 170000).unwrap().ends_with("(FORMAT csv, ON_ERROR ignore)"));
+        assert!(
+            at(ignore.clone(), 170000)
+                .unwrap()
+                .ends_with("(FORMAT csv, ON_ERROR ignore)")
+        );
         let limit = CopyOptions {
             reject_limit: Some(10),
             ..ignore
         };
-        assert!(at(limit.clone(), 170000).unwrap_err().contains("REJECT_LIMIT needs PostgreSQL 18"));
-        assert!(at(limit, 180000).unwrap().ends_with("ON_ERROR ignore, REJECT_LIMIT 10)"));
+        assert!(
+            at(limit.clone(), 170000)
+                .unwrap_err()
+                .contains("REJECT_LIMIT needs PostgreSQL 18")
+        );
+        assert!(
+            at(limit, 180000)
+                .unwrap()
+                .ends_with("ON_ERROR ignore, REJECT_LIMIT 10)")
+        );
         let default = CopyOptions {
             default: Some("D".into()),
             ..Default::default()
         };
-        assert!(at(default.clone(), 150000).unwrap_err().contains("DEFAULT needs PostgreSQL 16"));
+        assert!(
+            at(default.clone(), 150000)
+                .unwrap_err()
+                .contains("DEFAULT needs PostgreSQL 16")
+        );
         assert!(at(default, 160000).is_ok());
         let all = CopyOptions {
             force_not_null: ForceColumns::All,
             ..Default::default()
         };
-        assert!(at(all.clone(), 160000).unwrap_err().contains("FORCE_NOT_NULL * needs PostgreSQL 17"));
+        assert!(
+            at(all.clone(), 160000)
+                .unwrap_err()
+                .contains("FORCE_NOT_NULL * needs PostgreSQL 17")
+        );
         assert!(at(all, 170000).unwrap().contains("FORCE_NOT_NULL *"));
         let text_header = CopyOptions {
             format: CopyFormat::Text,
@@ -549,8 +665,16 @@ mod tests {
                 .unwrap(),
             "COPY (SELECT id, \"Total\" FROM \"Sales\".\"by month\") TO STDOUT (FORMAT csv)"
         );
-        assert!(view(CopyDirection::Import, Vec::new()).render(V16).unwrap_err().contains("no import"));
-        assert_eq!(view(CopyDirection::Export, Vec::new()).label(), "Export \"Sales\".\"by month\"");
+        assert!(
+            view(CopyDirection::Import, Vec::new())
+                .render(V16)
+                .unwrap_err()
+                .contains("no import")
+        );
+        assert_eq!(
+            view(CopyDirection::Export, Vec::new()).label(),
+            "Export \"Sales\".\"by month\""
+        );
     }
 
     #[test]
@@ -561,20 +685,38 @@ mod tests {
             ..Default::default()
         };
         let at = |o: CopyOptions, v: u32| table(CopyDirection::Import, o).render(PgVersion(v));
-        assert!(at(o(CopyLogVerbosity::Verbose), 170000)
-            .unwrap()
-            .ends_with("ON_ERROR ignore, LOG_VERBOSITY verbose)"));
+        assert!(
+            at(o(CopyLogVerbosity::Verbose), 170000)
+                .unwrap()
+                .ends_with("ON_ERROR ignore, LOG_VERBOSITY verbose)")
+        );
         let alone = CopyOptions {
             log_verbosity: Some(CopyLogVerbosity::Verbose),
             ..Default::default()
         };
-        assert!(at(alone, 160000).unwrap_err().contains("LOG_VERBOSITY needs PostgreSQL 17"));
-        assert!(at(o(CopyLogVerbosity::Silent), 170000).unwrap_err().contains("silent needs PostgreSQL 18"));
+        assert!(
+            at(alone, 160000)
+                .unwrap_err()
+                .contains("LOG_VERBOSITY needs PostgreSQL 17")
+        );
+        assert!(
+            at(o(CopyLogVerbosity::Silent), 170000)
+                .unwrap_err()
+                .contains("silent needs PostgreSQL 18")
+        );
         assert!(at(o(CopyLogVerbosity::Silent), 180000).is_ok());
-        let export = table(CopyDirection::Export, CopyOptions {
-            log_verbosity: Some(CopyLogVerbosity::Default),
-            ..Default::default()
-        });
-        assert!(export.render(PgVersion(180000)).unwrap_err().contains("only on import"));
+        let export = table(
+            CopyDirection::Export,
+            CopyOptions {
+                log_verbosity: Some(CopyLogVerbosity::Default),
+                ..Default::default()
+            },
+        );
+        assert!(
+            export
+                .render(PgVersion(180000))
+                .unwrap_err()
+                .contains("only on import")
+        );
     }
 }

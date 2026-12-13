@@ -6,7 +6,10 @@
 //! cannot run. Run starts a job in the Jobs panel. State is `state/db/copy.rs`, gestures
 //! `app/db/copy.rs`.
 
-use gpui::{AnyElement, Context, Focusable as _, IntoElement, ParentElement as _, Styled as _, Window, div, px};
+use gpui::{
+    AnyElement, Context, Focusable as _, IntoElement, ParentElement as _, Styled as _, Window, div,
+    px,
+};
 use gpui_component::input::{Input, InputState};
 
 use kubiq_db::pg::copy::{CopyFormat, CopyLogVerbosity, ForceColumns};
@@ -80,7 +83,8 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
     let binary = o.format == CopyFormat::Binary;
     let target = format!("{}.{}", dialog.schema, dialog.table);
 
-    let mut rows: Vec<AnyElement> = vec![modal_note(&if import {
+    let mut rows: Vec<AnyElement> =
+        vec![modal_note(&if import {
         format!(
             "Read a file on the host into {target}, PostgreSQL {}. It is one statement: {}. \
              The job shows in the Jobs panel.",
@@ -144,19 +148,29 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
 
     let mut boxes = Vec::new();
     if !binary && (o.format == CopyFormat::Csv || dialog.has(COPY_TEXT_HEADER)) {
-        boxes.push(check(&view, "db-copy-header", "Header line", o.header, |d| {
-            d.options.header ^= true
-        }));
+        boxes.push(check(
+            &view,
+            "db-copy-header",
+            "Header line",
+            o.header,
+            |d| d.options.header ^= true,
+        ));
     }
     if !import && o.format == CopyFormat::Csv {
         let all = o.force_quote == ForceColumns::All;
-        boxes.push(check(&view, "db-copy-quote-all", "Quote every value", all, |d| {
-            d.options.force_quote = if d.options.force_quote == ForceColumns::All {
-                ForceColumns::None
-            } else {
-                ForceColumns::All
-            }
-        }));
+        boxes.push(check(
+            &view,
+            "db-copy-quote-all",
+            "Quote every value",
+            all,
+            |d| {
+                d.options.force_quote = if d.options.force_quote == ForceColumns::All {
+                    ForceColumns::None
+                } else {
+                    ForceColumns::All
+                }
+            },
+        ));
     }
     if import && !binary && dialog.has(COPY_ON_ERROR) {
         boxes.push(check(
@@ -181,7 +195,8 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
     }
 
     if !binary {
-        let labels: Vec<(&str, Option<&str>)> = DELIMITERS.iter().map(|(l, _)| (*l, None)).collect();
+        let labels: Vec<(&str, Option<&str>)> =
+            DELIMITERS.iter().map(|(l, _)| (*l, None)).collect();
         let at = DELIMITERS
             .iter()
             .position(|(_, d)| d.map(str::to_string) == o.delimiter)
@@ -192,14 +207,32 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             "",
             choice_group("db-copy-delimiter", &labels, at, true, move |ix, _, cx| {
                 let value = DELIMITERS.get(ix).and_then(|(_, d)| *d).map(str::to_string);
-                view.update(cx, |this, cx| this.edit_db_copy(cx, |d| d.options.delimiter = value));
+                view.update(cx, |this, cx| {
+                    this.edit_db_copy(cx, |d| d.options.delimiter = value)
+                });
             })
             .into_any_element(),
         ));
     }
     if o.format == CopyFormat::Csv {
-        field_row(&mut rows, CopyField::Quote, "Quote", "One character.", 60.0, window, cx);
-        field_row(&mut rows, CopyField::Escape, "Escape", "One character.", 60.0, window, cx);
+        field_row(
+            &mut rows,
+            CopyField::Quote,
+            "Quote",
+            "One character.",
+            60.0,
+            window,
+            cx,
+        );
+        field_row(
+            &mut rows,
+            CopyField::Escape,
+            "Escape",
+            "One character.",
+            60.0,
+            window,
+            cx,
+        );
     }
     field_row(
         &mut rows,
@@ -211,9 +244,25 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         cx,
     );
     if !binary {
-        field_row(&mut rows, CopyField::Null, "NULL text", "", 220.0, window, cx);
+        field_row(
+            &mut rows,
+            CopyField::Null,
+            "NULL text",
+            "",
+            220.0,
+            window,
+            cx,
+        );
     }
-    field_row(&mut rows, CopyField::Encoding, "Encoding", "", 220.0, window, cx);
+    field_row(
+        &mut rows,
+        CopyField::Encoding,
+        "Encoding",
+        "",
+        220.0,
+        window,
+        cx,
+    );
     if import && !binary && dialog.has(COPY_DEFAULT) {
         field_row(
             &mut rows,

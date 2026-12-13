@@ -999,9 +999,10 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         // A plan analyzer tab's Re-explain comes back on the tab's own session.
-        let to_plan = self.projects.get(&project).is_some_and(|open| {
-            open.db.plans.iter().any(|tab| tab.session == reply.session)
-        });
+        let to_plan = self
+            .projects
+            .get(&project)
+            .is_some_and(|open| open.db.plans.iter().any(|tab| tab.session == reply.session));
         if to_plan {
             self.on_db_plan_result(project, reply, cx);
             return;

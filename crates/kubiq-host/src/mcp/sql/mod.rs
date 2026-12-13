@@ -35,22 +35,22 @@
 pub mod blobs;
 pub mod confirm;
 mod copy;
-mod utility;
 pub mod encode;
+mod utility;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use serde_json::{Map, Value, json};
 use kubiq_db::conn::DbKind;
 use kubiq_db::pg::change::{PgChange, Render, render_batch};
 use kubiq_proto::db::{
     DbAgentAccess, DbFailure, DbFailureKind, DbListing, DbNode, DbOutcome, RowEdit,
 };
-use kubiq_proto::ids::{DbConnId, ProjectId};
 use kubiq_proto::db::{MaintenanceAction, MaintenanceTarget};
+use kubiq_proto::ids::{DbConnId, ProjectId};
 use kubiq_proto::work::AgentId;
+use serde_json::{Map, Value, json};
 
 use super::registry::AgentFacts;
 use crate::armed::Armed;
@@ -826,7 +826,9 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
             match answer(conn, false, results, &limits, &who, reach) {
                 Ok(Value::String(text)) => text,
                 Ok(other) => other.to_string(),
-                Err(text) => format!("A statement failed. What ran before it stays applied.\n{text}"),
+                Err(text) => {
+                    format!("A statement failed. What ran before it stays applied.\n{text}")
+                }
             }
         }
         Write::Changes { changes, timeout } => {
@@ -910,8 +912,13 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
                 false,
                 *timeout,
             );
-            match plan.map_err(|f| failure_text(&f)).and_then(|p| plan_answer(&p.raw, Some(&conn.name))) {
-                Ok(Value::String(text)) => format!("Done: the statement ran and was rolled back.\n{text}"),
+            match plan
+                .map_err(|f| failure_text(&f))
+                .and_then(|p| plan_answer(&p.raw, Some(&conn.name)))
+            {
+                Ok(Value::String(text)) => {
+                    format!("Done: the statement ran and was rolled back.\n{text}")
+                }
                 Ok(other) => other.to_string(),
                 Err(text) => format!("The explain failed: {text}"),
             }
@@ -929,11 +936,9 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
             action.clone(),
             *timeout,
         )),
-        Write::Import {
-            path,
-            digest,
-            ..
-        } if utility::fingerprint(path).as_deref() != Ok(digest.as_slice()) => {
+        Write::Import { path, digest, .. }
+            if utility::fingerprint(path).as_deref() != Ok(digest.as_slice()) =>
+        {
             "The import did not run: the file changed after the confirm.".to_string()
         }
         Write::Import {
@@ -993,10 +998,16 @@ fn maintenance_of(
         "cluster" => MaintenanceAction::Cluster(
             serde_json::from_value(options).map_err(|e| format!("{}: {e}", read("cluster")))?,
         ),
-        other => return Err(format!("'action' is vacuum, analyze, reindex or cluster, not '{other}'")),
+        other => {
+            return Err(format!(
+                "'action' is vacuum, analyze, reindex or cluster, not '{other}'"
+            ));
+        }
     };
     let schema = || -> Result<String, String> {
-        Ok(args.optional("schema")?.unwrap_or_else(|| "public".to_string()))
+        Ok(args
+            .optional("schema")?
+            .unwrap_or_else(|| "public".to_string()))
     };
     let name = || -> Result<String, String> { Ok(args.required_text("name")?.trim().to_string()) };
     let target = match args.required_text("target")? {
@@ -1060,10 +1071,7 @@ fn run_maintenance(who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, St
 /// The outcome of a confirmed `run_maintenance`: the statement, how it ended, the notices.
 fn maintenance_report(report: &crate::db::maintenance::MaintenanceReport) -> String {
     let mut text = match &report.result {
-        Ok(()) => format!(
-            "Done in {:.1} s.",
-            report.elapsed_ms as f64 / 1_000.0
-        ),
+        Ok(()) => format!("Done in {:.1} s.", report.elapsed_ms as f64 / 1_000.0),
         Err(failure) => format!("The maintenance failed: {}", failure_text(failure)),
     };
     if let Some(statement) = &report.statement {
@@ -1110,7 +1118,10 @@ fn table_properties(
     let conn = advanced(write, who, args, reach)?;
     let table = kubiq_db::TableRef {
         database: args.optional("database")?,
-        schema: Some(args.optional("schema")?.unwrap_or_else(|| "public".to_string())),
+        schema: Some(
+            args.optional("schema")?
+                .unwrap_or_else(|| "public".to_string()),
+        ),
         name: args.required_text("table")?.trim().to_string(),
     };
     let props = reach
@@ -1138,7 +1149,9 @@ fn object_ref(args: &Args) -> Result<kubiq_proto::db::PgObjectRef, String> {
     let name = args.required_text("name")?.trim().to_string();
     let database = args.optional("database")?;
     let schema = || -> Result<String, String> {
-        Ok(args.optional("schema")?.unwrap_or_else(|| "public".to_string()))
+        Ok(args
+            .optional("schema")?
+            .unwrap_or_else(|| "public".to_string()))
     };
     Ok(match args.required_text("kind")?.trim() {
         "database" => PgObjectRef::Database { name },
@@ -1295,7 +1308,15 @@ fn explain(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result<Valu
     let plan = reach
         .db
         .explain(
-            who.key, who.project, &who.path, conn.id, database, sql, opts, true, timeout,
+            who.key,
+            who.project,
+            &who.path,
+            conn.id,
+            database,
+            sql,
+            opts,
+            true,
+            timeout,
         )
         .map_err(|failure| failure_text(&failure))?;
     plan_answer(&plan.raw, Some(&conn.name))
@@ -1331,7 +1352,11 @@ fn signal_target(s: &kubiq_db::pg::activity::PgSession) -> String {
         or_unknown(Some(&s.application)),
         or_unknown(s.database.as_deref()),
         or_unknown(s.state.as_deref()),
-        if query.is_empty() { "?".to_string() } else { query }
+        if query.is_empty() {
+            "?".to_string()
+        } else {
+            query
+        }
     )
 }
 
@@ -1406,7 +1431,11 @@ fn list_tablespaces(
 /// `filter`: a case-insensitive part of the setting's name. Without it, every setting.
 fn list_settings(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, String> {
     let conn = advanced(write, who, args, reach)?;
-    let needle = args.optional("filter")?.unwrap_or_default().trim().to_lowercase();
+    let needle = args
+        .optional("filter")?
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
     let settings: Vec<_> = reach
         .db
         .settings(who.key, who.project, &who.path, conn.id, timeout_of(args)?)
@@ -1444,8 +1473,8 @@ fn changes_of(args: &Args) -> Result<Vec<PgChange>, String> {
 
 fn preview_changes(args: &Args) -> Result<Value, String> {
     let changes = changes_of(args)?;
-    let statements =
-        render_batch(&changes, Render::Preview).map_err(|error| format!("invalid change: {error}"))?;
+    let statements = render_batch(&changes, Render::Preview)
+        .map_err(|error| format!("invalid change: {error}"))?;
     toon_of(&json!({
         "statements": statements,
         "transactional": confirm::transactional(&changes),
@@ -1457,8 +1486,8 @@ fn apply_changes(who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, Stri
     let timeout = timeout_of(args)?;
     let caller = who.caller()?;
     let conn = advanced(true, who, args, reach)?;
-    let preview =
-        render_batch(&changes, Render::Preview).map_err(|error| format!("invalid change: {error}"))?;
+    let preview = render_batch(&changes, Render::Preview)
+        .map_err(|error| format!("invalid change: {error}"))?;
     file(
         reach,
         PendingWrite {
@@ -1540,9 +1569,7 @@ fn row_edits_of(args: &Args, columns: &[kubiq_db::ColumnMeta]) -> Result<Vec<Row
                     key: cells("key", at, item.get("key"), columns)?,
                 },
                 _ => {
-                    return Err(format!(
-                        "edit {at}: 'op' must be insert, update or delete"
-                    ));
+                    return Err(format!("edit {at}: 'op' must be insert, update or delete"));
                 }
             };
             match &edit {
@@ -1884,7 +1911,10 @@ mod tests {
         assert!(text.starts_with(
             "user app, application ?, database shop, idle in transaction, query: SELECT xxx"
         ));
-        assert!(text.ends_with('\u{2026}') && text.chars().count() < 300, "{text}");
+        assert!(
+            text.ends_with('\u{2026}') && text.chars().count() < 300,
+            "{text}"
+        );
     }
 
     #[test]
@@ -1907,7 +1937,9 @@ mod tests {
         assert!(statements_of(&Args(&json!({"statements": []}))).is_err());
         assert!(statements_of(&Args(&json!({"statements": ["  "]}))).is_err());
         assert!(statements_of(&Args(&json!({"statements": [1]}))).is_err());
-        let many: Vec<String> = (0..=MAX_STATEMENTS).map(|i| format!("SELECT {i}")).collect();
+        let many: Vec<String> = (0..=MAX_STATEMENTS)
+            .map(|i| format!("SELECT {i}"))
+            .collect();
         assert!(statements_of(&Args(&json!({"statements": many}))).is_err());
     }
 
@@ -1922,10 +1954,17 @@ mod tests {
             panic!("TOON text expected");
         };
         assert!(text.contains("Rows removed by filter"), "{text}");
-        assert!(text.contains("CREATE INDEX ON orders (customer_id);"), "{text}");
+        assert!(
+            text.contains("CREATE INDEX ON orders (customer_id);"),
+            "{text}"
+        );
         assert!(analyze_plan(&Args(&json!({ "plan": "nope" }))).is_err());
         assert!(analyze_plan(&Args(&json!({}))).is_err());
-        assert!(Args(&json!({"analyze": "yes"})).flag("analyze", false).is_err());
+        assert!(
+            Args(&json!({"analyze": "yes"}))
+                .flag("analyze", false)
+                .is_err()
+        );
         assert!(Args(&json!({})).flag("buffers", true).unwrap());
     }
 
@@ -1952,7 +1991,11 @@ mod tests {
             {"DropIndex": {"schema": "public", "name": "orders_idx", "concurrently": true}},
             {"DropRole": {"name": "old"}}
         ]});
-        assert!(changes_of(&Args(&mixed)).unwrap_err().contains("on its own"));
+        assert!(
+            changes_of(&Args(&mixed))
+                .unwrap_err()
+                .contains("on its own")
+        );
 
         assert!(changes_of(&Args(&json!({}))).is_err());
         assert!(changes_of(&Args(&json!({"changes": []}))).is_err());
@@ -1962,7 +2005,11 @@ mod tests {
         let missing = json!({"changes": [{"DropColumn": {
             "table": {"schema": "public", "name": "t"}, "name": "c"
         }}]});
-        assert!(changes_of(&Args(&missing)).unwrap_err().contains("change 1"));
+        assert!(
+            changes_of(&Args(&missing))
+                .unwrap_err()
+                .contains("change 1")
+        );
     }
 
     fn columns() -> Vec<kubiq_db::ColumnMeta> {
@@ -1998,12 +2045,18 @@ mod tests {
     fn a_row_edit_must_be_well_formed() {
         let bad = |edit: Value| row_edits_of(&Args(&json!({"edits": [edit]})), &columns());
         assert!(bad(json!({"op": "upsert"})).is_err());
-        assert!(bad(json!({"op": "insert", "values": {"nope": 1}})).unwrap_err().contains("nope"));
+        assert!(
+            bad(json!({"op": "insert", "values": {"nope": 1}}))
+                .unwrap_err()
+                .contains("nope")
+        );
         assert!(bad(json!({"op": "insert", "values": {"id": "x"}})).is_err());
         // A key that leaves out the primary key could touch many rows.
-        assert!(bad(json!({"op": "delete", "key": {"status": "new"}}))
-            .unwrap_err()
-            .contains("primary key"));
+        assert!(
+            bad(json!({"op": "delete", "key": {"status": "new"}}))
+                .unwrap_err()
+                .contains("primary key")
+        );
         assert!(bad(json!({"op": "delete", "key": {}})).is_err());
         assert!(row_edits_of(&Args(&json!({"edits": []})), &columns()).is_err());
     }
