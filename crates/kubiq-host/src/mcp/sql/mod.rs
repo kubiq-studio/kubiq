@@ -1039,6 +1039,13 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
             digest.as_deref(),
             *timeout,
         ),
+        Write::File { file, text } => match crate::files::path::resolve_for_create(&who.path, file)
+            .map_err(|e| e.to_string())
+            .and_then(|path| std::fs::write(path, text).map_err(|e| e.to_string()))
+        {
+            Ok(()) => format!("Wrote '{file}' ({} bytes).", text.len()),
+            Err(error) => format!("'{file}' was not written: {error}"),
+        },
     }
 }
 

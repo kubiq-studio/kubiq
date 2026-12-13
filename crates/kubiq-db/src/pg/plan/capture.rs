@@ -39,6 +39,15 @@ impl ExplainGates {
     }
 }
 
+/// Whether `sql` has a `$n` parameter, so that only a generic plan (`GENERIC_PLAN`, 16 and later)
+/// can plan it. A rough test: a `$` and a digit, wherever they are. A `$1` inside a literal
+/// gives a generic plan where a plain one would do, which plans the same statement.
+pub fn has_parameters(sql: &str) -> bool {
+    sql.split('$')
+        .skip(1)
+        .any(|s| s.starts_with(|c: char| c.is_ascii_digit()))
+}
+
 /// The option list of `EXPLAIN (…)` for a server of `version` (`None` when unknown, which gates
 /// like the oldest server).
 ///

@@ -6611,8 +6611,9 @@ spec into the catalogue (`catalogue::install`), after the built-in servers, so t
 holds is refused. Each call is served as a `ServiceReach` is: on a thread of its own, with the
 caller's `AgentFacts`. The handler also gets every window's mailbox, the SQL servers' reach and
 `DbReach`. A tool resolves its connection with `sql::resolve_conn`, which applies the agent's
-access, and a write goes through `sql::file_write`, the armed confirm of `D262`. A structured
-answer is sent as TOON.
+access, and a write goes through `sql::file_write`, the armed confirm of `D262`. Besides the SQL
+servers' writes, the confirm takes `Write::File`: one text file inside the project, shown in full,
+written only when the user applies it. A structured answer is sent as TOON.
 
 **Why:** an edition's agents need tools the base does not name, and a closed catalogue would need a
 base commit for each one. The service shape already serves four built-in servers, so the edition

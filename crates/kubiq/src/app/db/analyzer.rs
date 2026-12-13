@@ -192,6 +192,14 @@ impl AppState {
             plan.read_only = db.is_read_only(c);
             plan.version = conn_version(db, c);
         }
+        // A query and a connection without a plan: explain the query.
+        if raw.trim().is_empty()
+            && let Some(c) = conn
+            && !sql.trim().is_empty()
+        {
+            self.db_plan_explain(c, None, sql, cx);
+            return;
+        }
         if sql.trim().is_empty() {
             plan.title = "Plan · pasted".into();
         }
@@ -199,6 +207,36 @@ impl AppState {
             plan.error = Some("The plan field is empty.".into());
         }
         self.db_plan_open(plan, raw, cx);
+    }
+
+    /// Open a plan tab on `conn` for `sql` and explain it at once: a plain plan, generic when
+    /// the statement has a `$n` parameter and the server takes `GENERIC_PLAN`. Answers the tab's
+    /// key. The "Analyze a plan" dialog uses it for a query with no plan, and an edition's panel
+    /// for a query it lists.
+    pub fn db_plan_explain(
+        &mut self,
+        conn: DbConnId,
+        database: Option<String>,
+        sql: String,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let project = self.project(cx)?;
+        let open = self.projects.get_mut(&project)?;
+        open.db.connection(conn)?;
+        let mut plan = DbPlanTab::empty(Some(conn), database, sql);
+        plan.read_only = open.db.is_read_only(conn);
+        plan.version = conn_version(&open.db, conn);
+        plan.generic_plan = kubiq_db::pg::plan::capture::has_parameters(&plan.sql)
+            && kubiq_db::pg::plan::capture::ExplainGates::of(plan.version, false).generic_plan;
+        let key = plan.key.clone();
+        open.db.plans.push(plan);
+        self.db_plan_probe(project, &key);
+        self.pending_panels
+            .push(PanelEdit::Open(PanelKind::DbPlan(key.clone())));
+        self.pending_panels
+            .push(PanelEdit::Reveal(PanelKind::DbPlan(key.clone())));
+        self.db_plan_send(project, &key, cx);
+        Some(key)
     }
 
     /// A file dropped on the analyzer: its text is read and analyzed off the window's thread,

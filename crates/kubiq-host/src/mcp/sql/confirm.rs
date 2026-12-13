@@ -130,6 +130,13 @@ pub enum Write {
         digest: Option<Vec<u8>>,
         timeout: Duration,
     },
+    /// An edition's tool (`D268`) that writes one text file inside the project, new or in place
+    /// of the file there. The preview is the text. Nothing reaches a server.
+    File {
+        /// The file as the tool named it, relative to the project.
+        file: String,
+        text: String,
+    },
 }
 
 /// What the user said about one write.
@@ -241,13 +248,16 @@ impl PendingWrite {
                 "restore the archive '{file}' into the database (what the archive holds replaces \
                  or adds to what is there)"
             ),
+            Write::File { file, .. } => format!(
+                "write the file '{file}' in the project (it replaces the file there, if any)"
+            ),
         }
     }
 
     /// The confirm dialog: one single-select question, the SQL in the *Apply* preview. A backup or
-    /// a restore shows its command line.
+    /// a restore shows its command line, and a file write the file's text.
     pub fn question(&self) -> AskQuestion {
-        let command = matches!(self.write, Write::Utility { .. });
+        let command = matches!(self.write, Write::Utility { .. } | Write::File { .. });
         let sql = self
             .preview
             .iter()
@@ -265,7 +275,9 @@ impl PendingWrite {
             options: vec![
                 AskOption {
                     label: APPLY.to_string(),
-                    description: if command {
+                    description: if matches!(self.write, Write::File { .. }) {
+                        "Write this file now.".to_string()
+                    } else if command {
                         "Run this command now.".to_string()
                     } else {
                         "Run this SQL now.".to_string()

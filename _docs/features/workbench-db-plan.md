@@ -162,7 +162,9 @@ several plans gives one **Plan n** pill for each. **Analyze a plan…** (the DB 
 the analyzer's toolbar, and the `⌘K` navigator's command) opens a dialog: a plan field filled from
 the clipboard (up to `read::MAX_PASTE`), the detected format (read again only when the text or the
 override changes) and a format override, a query field, and an optional connection that gives the
-tab Re-explain and the toggles. Escape closes it. A regular file dropped on the analyzer's body
+tab Re-explain and the toggles. Escape closes it. An empty plan field with a query and a
+connection explains the query (`AppState::db_plan_explain`): a plain plan, generic when the query
+has a `$n` parameter (`capture::has_parameters`) and the server takes `GENERIC_PLAN`. A regular file dropped on the analyzer's body
 replaces its plan, read only up to `MAX_PASTE`, and a `*.pgplan.md` file gives its first `pgplan` block. The
 `analyze_plan` tool takes every format too. **Save plan…** writes the tab as a `*.pgplan.md`
 document (`pg/plan/doc.rs`): front matter with the connection's `server_version`, the `sql` block

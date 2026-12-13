@@ -515,7 +515,9 @@ pub fn dialog(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 .into_any_element(),
         ))
         .into_any_element();
-    let ready = !text.trim().is_empty();
+    // A query and a connection without a plan: Analyze explains the query.
+    let ready = !text.trim().is_empty()
+        || (d.conn.is_some() && !d.query.read(cx).value().trim().is_empty());
     let footer = div()
         .flex()
         .flex_1()
@@ -532,7 +534,7 @@ pub fn dialog(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             None,
             "Analyze",
             ready,
-            "Paste a plan first.",
+            "Paste a plan, or give a query and a connection.",
             cx.listener(|this, _, _, cx| this.submit_db_plan_dialog(cx)),
         ))
         .into_any_element();

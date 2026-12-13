@@ -300,11 +300,7 @@ pub(super) fn try_index(who: &Who, args: &Args, reach: &SqlReach) -> Result<Valu
         .ok_or("the plan's connection is not open to agents")?;
     // a `$n` takes a generic plan (PostgreSQL 16+). Older servers answer with the driver's hint.
     let opts = kubiq_db::ExplainOptions {
-        generic_plan: plan
-            .sql
-            .split('$')
-            .skip(1)
-            .any(|s| s.starts_with(|c: char| c.is_ascii_digit())),
+        generic_plan: kubiq_db::pg::plan::capture::has_parameters(&plan.sql),
         ..Default::default()
     };
     let run = |hypothetical: Option<String>| {
