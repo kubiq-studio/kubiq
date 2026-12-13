@@ -5,12 +5,17 @@
 //! The store keeps what agents leave on a plan: the bound agent (the first one that touched it),
 //! its notes and its open proposals. The window draws them from `DbPlanAgent`, which carries the
 //! whole [`DbPlanAgentState`] each time, so a window that missed one message is right at the next.
-//! A project keeps at most [`MAX_PLANS`]. The oldest goes first.
+//! Only the plan text is left out after the first message, unless the message reveals the plan
+//! ([`Plans::for_window`]). A settled proposal is reported to the agent that proposed it.
+//! A project keeps at most [`MAX_PLANS`] and [`MAX_PROJECT_BYTES`] of plan text, and one plan at
+//! most `MAX_SHARED_PLAN` bytes. The oldest goes first. A forgotten project's plans go.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
-use kubiq_proto::db::{DbPlanAgentState, DbPlanNote, DbPlanProposal, DbPlanShared, DbProposalKind};
+use kubiq_proto::db::{
+    DbPlanAgentState, DbPlanNote, DbPlanProposal, DbPlanShared, DbProposalKind, MAX_SHARED_PLAN,
+};
 use kubiq_proto::ids::{DbPlanId, ProjectId};
 use kubiq_proto::work::AgentId;
 
@@ -20,12 +25,16 @@ pub const MAX_PLANS: usize = 32;
 pub const MAX_NOTES: usize = 50;
 /// The most open proposals one plan keeps.
 pub const MAX_PROPOSALS: usize = 20;
+/// The most plan text one project keeps, in bytes. The oldest plans go first past it.
+pub const MAX_PROJECT_BYTES: usize = 32 * 1024 * 1024;
 
 struct Entry {
     state: DbPlanAgentState,
-    /// The `*.pgplan.md` file it was read from, relative to the project.
+    /// The `*.pgplan.md` file it was read from, as its resolved path.
     file: Option<String>,
     next_proposal: u32,
+    /// A `DbPlanAgent` carried the plan text once: later ones carry only what agents left.
+    announced: bool,
 }
 
 /// Who acts on a plan: the conversation (none for a terminal pane) and the title.
@@ -35,8 +44,9 @@ pub struct Actor {
     pub title: String,
 }
 
-/// A proposal the user settled, and whom to tell.
+/// A proposal the user settled, and whom to tell: the agent that proposed it.
 pub struct Settled {
+    /// The plan as a window gets it ([`Plans::for_window`]).
     pub state: DbPlanAgentState,
     pub agent: Option<AgentId>,
     pub proposal: DbPlanProposal,
@@ -49,13 +59,19 @@ pub struct Plans {
 
 impl Plans {
     /// Keep `plan`. A plan with the same id keeps its notes, proposals and agent, and takes the
-    /// new text. The id is `plan.id`.
-    pub fn keep(&self, project: ProjectId, plan: DbPlanShared) -> DbPlanId {
+    /// new text. The id is `plan.id`. A text longer than [`MAX_SHARED_PLAN`] is refused.
+    pub fn keep(&self, project: ProjectId, plan: DbPlanShared) -> Result<DbPlanId, String> {
         self.keep_with(project, plan, None)
     }
 
-    /// Keep the plan of a `*.pgplan.md` file: one entry for each file, its text replaced.
-    pub fn keep_file(&self, project: ProjectId, file: &str, mut plan: DbPlanShared) -> DbPlanId {
+    /// Keep the plan of a `*.pgplan.md` file: one entry for each file, by its resolved path, its
+    /// text replaced.
+    pub fn keep_file(
+        &self,
+        project: ProjectId,
+        file: &str,
+        mut plan: DbPlanShared,
+    ) -> Result<DbPlanId, String> {
         if let Some(id) = self
             .lock()
             .get(&project)
@@ -67,13 +83,25 @@ impl Plans {
         self.keep_with(project, plan, Some(file.to_string()))
     }
 
-    fn keep_with(&self, project: ProjectId, plan: DbPlanShared, file: Option<String>) -> DbPlanId {
+    fn keep_with(
+        &self,
+        project: ProjectId,
+        plan: DbPlanShared,
+        file: Option<String>,
+    ) -> Result<DbPlanId, String> {
+        if plan.raw.len() > MAX_SHARED_PLAN {
+            return Err(format!(
+                "the plan is {} bytes, and the host keeps plans of at most {MAX_SHARED_PLAN} bytes",
+                plan.raw.len()
+            ));
+        }
         let id = plan.id;
         let mut rows = self.lock();
         let list = rows.entry(project).or_default();
         match list.iter().position(|e| e.state.plan.id == id) {
             Some(at) => {
                 let mut entry = list.remove(at);
+                entry.announced &= entry.state.plan.raw == plan.raw;
                 entry.state.plan = plan;
                 entry.file = file.or(entry.file);
                 list.push(entry);
@@ -89,13 +117,42 @@ impl Plans {
                     },
                     file,
                     next_proposal: 1,
+                    announced: false,
                 });
-                if list.len() > MAX_PLANS {
-                    list.remove(0);
-                }
             }
         }
-        id
+        // the oldest go first, past the count or the bytes; the newest always stays
+        let bytes = |list: &Vec<Entry>| list.iter().map(|e| e.state.plan.raw.len()).sum::<usize>();
+        while list.len() > 1 && (list.len() > MAX_PLANS || bytes(list) > MAX_PROJECT_BYTES) {
+            list.remove(0);
+        }
+        Ok(id)
+    }
+
+    /// Drop every plan of a project the catalogue forgot.
+    pub fn forget(&self, project: ProjectId) {
+        self.lock().remove(&project);
+    }
+
+    /// `state` as a `DbPlanAgent` carries it: the plan text the first time, and when the message
+    /// reveals the plan (a window may have closed its tab). Else only what agents left.
+    pub fn for_window(
+        &self,
+        project: ProjectId,
+        mut state: DbPlanAgentState,
+        reveal: bool,
+    ) -> DbPlanAgentState {
+        let mut rows = self.lock();
+        let entry = rows
+            .get_mut(&project)
+            .and_then(|list| list.iter_mut().find(|e| e.state.plan.id == state.plan.id));
+        if let Some(entry) = entry {
+            if entry.announced && !reveal {
+                state.plan.raw = String::new();
+            }
+            entry.announced = true;
+        }
+        state
     }
 
     /// The plan as it stands.
@@ -151,6 +208,7 @@ impl Plans {
         findings: Vec<u32>,
     ) -> Result<(DbPlanAgentState, u32), String> {
         let title = who.title.clone();
+        let agent_id = who.agent;
         self.edit(project, id, who, move |e| {
             if e.state.proposals.len() >= MAX_PROPOSALS {
                 return Err(format!(
@@ -166,6 +224,7 @@ impl Plans {
                 reason,
                 findings,
                 agent: title,
+                agent_id,
             });
             Ok(n)
         })
@@ -184,9 +243,14 @@ impl Plans {
             .iter()
             .position(|p| p.id == proposal)?;
         let proposal = entry.state.proposals.remove(at);
+        let mut state = entry.state.clone();
+        if entry.announced {
+            state.plan.raw = String::new();
+        }
+        entry.announced = true;
         Some(Settled {
-            state: entry.state.clone(),
-            agent: entry.state.agent,
+            state,
+            agent: proposal.agent_id,
             proposal,
         })
     }
@@ -252,7 +316,7 @@ mod tests {
     fn the_first_agent_binds_and_notes_and_proposals_stay_with_a_new_text() {
         let plans = Plans::default();
         let project = ProjectId::generate();
-        let id = plans.keep(project, plan(DbPlanId::generate(), "a"));
+        let id = plans.keep(project, plan(DbPlanId::generate(), "a")).unwrap();
         let (claude, other) = (who("claude"), who("codex"));
         plans
             .annotate(project, id, &claude, Some(1), "no index".into())
@@ -272,12 +336,13 @@ mod tests {
         assert_eq!(state.agent_title, "claude", "the first agent stays bound");
         assert_eq!(state.agent, claude.agent);
         assert_eq!(state.proposals[0].agent, "codex");
-        plans.keep(project, plan(id, "b"));
+        plans.keep(project, plan(id, "b")).unwrap();
         let state = plans.get(project, id).unwrap();
         assert_eq!(state.plan.raw, "b");
         assert_eq!(state.notes.len(), 1);
         let settled = plans.settle(project, id, 1).unwrap();
-        assert_eq!(settled.agent, claude.agent);
+        assert_eq!(settled.agent, other.agent, "the proposer is told, not the bound agent");
+        assert_eq!(settled.proposal.agent_id, other.agent);
         assert!(settled.state.proposals.is_empty());
         assert!(plans.settle(project, id, 1).is_none());
         // the next proposal does not reuse the settled one's id
@@ -299,21 +364,17 @@ mod tests {
     fn a_project_keeps_the_newest_plans_and_a_file_one_entry() {
         let plans = Plans::default();
         let project = ProjectId::generate();
-        let first = plans.keep(project, plan(DbPlanId::generate(), "0"));
+        let first = plans.keep(project, plan(DbPlanId::generate(), "0")).unwrap();
         for _ in 0..MAX_PLANS {
-            plans.keep(project, plan(DbPlanId::generate(), "x"));
+            plans.keep(project, plan(DbPlanId::generate(), "x")).unwrap();
         }
         assert!(plans.get(project, first).is_none(), "the oldest went");
-        let a = plans.keep_file(
-            project,
-            "plans/a.pgplan.md",
-            plan(DbPlanId::generate(), "1"),
-        );
-        let b = plans.keep_file(
-            project,
-            "plans/a.pgplan.md",
-            plan(DbPlanId::generate(), "2"),
-        );
+        let a = plans
+            .keep_file(project, "/p/plans/a.pgplan.md", plan(DbPlanId::generate(), "1"))
+            .unwrap();
+        let b = plans
+            .keep_file(project, "/p/plans/a.pgplan.md", plan(DbPlanId::generate(), "2"))
+            .unwrap();
         assert_eq!(a, b);
         assert_eq!(plans.get(project, a).unwrap().plan.raw, "2");
         assert!(
@@ -324,5 +385,35 @@ mod tests {
             .annotate(project, first, &who("x"), None, "n".into())
             .unwrap_err();
         assert!(err.contains("no plan"));
+    }
+
+    #[test]
+    fn the_store_is_bounded_and_a_forgotten_project_is_dropped() {
+        let plans = Plans::default();
+        let project = ProjectId::generate();
+        let big = "x".repeat(MAX_SHARED_PLAN + 1);
+        assert!(plans.keep(project, plan(DbPlanId::generate(), &big)).is_err());
+        let near = "x".repeat(MAX_SHARED_PLAN);
+        let first = plans.keep(project, plan(DbPlanId::generate(), &near)).unwrap();
+        for _ in 0..(MAX_PROJECT_BYTES / MAX_SHARED_PLAN) {
+            plans.keep(project, plan(DbPlanId::generate(), &near)).unwrap();
+        }
+        assert!(plans.get(project, first).is_none(), "the bytes bound the project");
+        plans.forget(project);
+        assert!(plans.lock().get(&project).is_none());
+    }
+
+    #[test]
+    fn a_window_gets_the_text_once_unless_the_plan_is_revealed() {
+        let plans = Plans::default();
+        let project = ProjectId::generate();
+        let id = plans.keep(project, plan(DbPlanId::generate(), "a")).unwrap();
+        let state = || plans.get(project, id).unwrap();
+        assert_eq!(plans.for_window(project, state(), false).plan.raw, "a");
+        assert_eq!(plans.for_window(project, state(), false).plan.raw, "");
+        assert_eq!(plans.for_window(project, state(), true).plan.raw, "a");
+        // a new text is sent once again
+        plans.keep(project, plan(id, "b")).unwrap();
+        assert_eq!(plans.for_window(project, state(), false).plan.raw, "b");
     }
 }

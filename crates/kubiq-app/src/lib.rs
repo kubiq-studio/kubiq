@@ -219,6 +219,11 @@ pub struct Contributions {
     /// coordinator with the other host services. `register` substitutes by id. Unconditional, for
     /// the reason `task_providers` is.
     pub ext_handlers: kubiq_host::ext::Registry,
+    /// The MCP servers an edition adds for its agents (`kubiq_host::mcp::ext`, `D268`): a slug,
+    /// its tools and a handler that gets the caller, the SQL servers' reach and `DbReach`. Empty in
+    /// the base. Handed to the coordinator, which puts each one in the catalogue. `register`
+    /// substitutes by slug. Unconditional, for the reason `task_providers` is.
+    pub mcp_servers: kubiq_host::mcp::ext::Registry,
     /// The settings container, both instances — the application overlay and the project dialog
     /// (`D180`). Seeded with the base's own 15 + 8.
     #[cfg(feature = "ui")]
@@ -290,6 +295,7 @@ impl Default for Contributions {
             drone_endpoints: kubiq_host::drone_modes::Registry::new(),
             runbook_providers: kubiq_host::runbook::Registry::new(),
             ext_handlers: kubiq_host::ext::Registry::new(),
+            mcp_servers: kubiq_host::mcp::ext::Registry::new(),
             #[cfg(feature = "ui")]
             settings_sections: kubiq::ext::settings::base_registry(),
             #[cfg(feature = "ui")]
@@ -499,6 +505,7 @@ pub fn run(boot: Boot) {
         drones,
         boot.contributions.runbook_providers,
         boot.contributions.ext_handlers,
+        boot.contributions.mcp_servers,
     );
 
     // After the coordinator, so a client that attaches in the same breath has something to talk to,

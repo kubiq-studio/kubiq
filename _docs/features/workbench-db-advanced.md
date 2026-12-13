@@ -219,9 +219,9 @@ them again with `Render::Run` and runs the result, so the host stays the authori
 type, a default, a constraint body, an index predicate, a `USING`) must not be empty and must not
 hold a `;`, a comment marker, a `$`, an `E'…'` string or an open quote outside quotes, nor a
 backslash inside a string literal: the simple protocol runs every statement it is given. A privilege
-must be in `acl::TABLE_PRIVILEGES` or be `ALL`. The grantee `PUBLIC` is never quoted. `quote_ident`
-quotes every key word that is not unreserved. `quote_literal` writes a text with a backslash as
-`E'…'`, backslashes doubled.
+must be in `acl::TABLE_PRIVILEGES` or be `ALL`. A grantee is a `Grantee`: `Public` renders `PUBLIC`,
+a `Role` is quoted verbatim, also one named `PUBLIC`. `quote_ident` quotes non-unreserved key words.
+`quote_literal` writes a text with a backslash as `E'…'`, backslashes doubled.
 
 **The transaction rule.** A batch runs between `BEGIN` and `COMMIT`, and the first failure rolls all
 of it back. A `CONCURRENTLY` index change cannot run in a transaction, so it must be alone in its

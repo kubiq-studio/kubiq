@@ -6582,8 +6582,14 @@ project, in memory, at most 32. `explain` and `analyze_plan` keep theirs, a `*.p
 keeps one entry for each file, and a plan tab's "Ask agent" sends its plan with `DbPlanPublish`.
 The store holds the bound agent (the first that touches the plan), the notes and the open
 proposals. `show_plan`, `annotate_plan`, `propose` and a settled proposal broadcast
-`DbPlanAgent` with the whole `DbPlanAgentState`. `explain` with `analyze` is armed on both
-servers (`D262`), and a statement that may write needs `rw` access as well.
+`DbPlanAgent` with the whole `DbPlanAgentState`, the plan text only the first time or on
+`reveal`. A settled proposal is reported to the agent that proposed it. The store keeps at most
+4 MiB for each plan and 32 MiB for each project, and drops a forgotten project's plans.
+`explain` with `analyze` is armed on both servers (`D262`), and a statement that may write needs
+`rw` access as well. A plain `explain` is not confirmed. It runs in `BEGIN READ ONLY`, but
+planning still evaluates `IMMUTABLE` and `STABLE` functions on constants, so what such a function
+does outside the transaction outlives the rollback: an advisory lock, a `set_config(…, false)`, a
+`dblink` call.
 
 **Why:** the agents run in the host and the analyzer is in the window, and the two talk only
 through messages (`D27`). A store in the host answers an agent's call without a round trip to a
@@ -6592,7 +6598,30 @@ at the next, with no sequence numbers. An analyze executes the statement, so the
 on the read server too.
 
 **Cost:** the plans are gone after a restart, and a window's tab keeps only what the last message
-said. A plan text is sent again with each message, so a large plan costs its size each time.
+said. A window that opens after the first message for a plan opens its tab only on `show_plan`.
+A plan longer than 4 MiB cannot go to an agent. A plain plan is as safe as the functions the
+statement calls at plan time.
+
+### D268 — An edition's MCP servers are a container, served as a host service
+
+`Contributions::mcp_servers` (`kubiq_host::mcp::ext::Registry`) holds an edition's servers, empty
+in the base. An `ExtServer` is a `'static` `ServerSpec` and a handler. The coordinator puts each
+spec into the catalogue (`catalogue::install`), after the built-in servers, so the settings panel,
+`tools/list` and the composer read it as they read a built-in one. A slug that a built-in server
+holds is refused. Each call is served as a `ServiceReach` is: on a thread of its own, with the
+caller's `AgentFacts`. The handler also gets every window's mailbox, the SQL servers' reach and
+`DbReach`. A tool resolves its connection with `sql::resolve_conn`, which applies the agent's
+access, and a write goes through `sql::file_write`, the armed confirm of `D262`. A structured
+answer is sent as TOON.
+
+**Why:** an edition's agents need tools the base does not name, and a closed catalogue would need a
+base commit for each one. The service shape already serves four built-in servers, so the edition
+gets the same threads and the same identity. Handing over the SQL servers' resolve and confirm
+keeps one access rule and one write gate for every agent.
+
+**Cost:** the catalogue has a process-wide list beside its constant table, filled once as the host
+starts. `DbReach` dials any saved connection, so an edition's handler must resolve through the
+agent's access first. The base cannot check that it does.
 
 ## Related docs
 

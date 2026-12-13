@@ -7,7 +7,7 @@ summary: DB mode's plan analyzer — the centre tab a PostgreSQL plan opens in (
 read_when: you are changing the plan analyzer — its tab, the plan capture, the enrichment or the finding rules, a plan format reader, the plan tools and "Ask agent", or a `*.pgplan.md` document
 updated: 2026-12-13
 verified: 2026-11-10
-code_anchors: [crates/kubiq-db/src/pg/plan/mod.rs, crates/kubiq-db/src/pg/plan/compare.rs, crates/kubiq-db/src/pg/plan/redact.rs, crates/kubiq-db/src/pg/plan/answer.rs, crates/kubiq-host/src/mcp/sql/plan_tools.rs, crates/kubiq-host/src/mcp/sql/plans.rs, crates/kubiq/src/ui/db/analyzer.rs]
+code_anchors: [crates/kubiq-db/src/pg/plan/mod.rs, crates/kubiq-db/src/pg/plan/compare.rs, crates/kubiq-db/src/pg/plan/hypo.rs, crates/kubiq-db/src/pg/plan/redact.rs, crates/kubiq-db/src/pg/plan/answer.rs, crates/kubiq-host/src/mcp/sql/plan_tools.rs, crates/kubiq-host/src/mcp/sql/plans.rs, crates/kubiq/src/ui/db/analyzer.rs]
 depends_on: [feat-workbench-db, tech-decisions]
 review_cycle: monthly
 ---
@@ -39,24 +39,44 @@ node's figures, its findings and every field, grouped. The findings list at the 
 node on click. The arrow keys walk the tree, Enter opens or closes the detail, and cmd/ctrl-Enter
 re-explains (key context `DbPlan`).
 
-**Agents** work on the same plan (`D267`). **Ask agent** sends the plan to the host under a plan
-id, redacted when **Redact literals** is on, and a short prompt with a
-`kubiq://<project>/db/plan/<id>#node=<selected>` link. The prompt never pastes the plan. The agent
-bound to the plan gets it, queued while its turn runs. With no bound agent, the new-agent dialog
-opens with the prompt and `kubiq-sql-read` ticked. The first agent that reads, shows, annotates or
-proposes on a plan binds it. A tab with a bound agent is marked agent-controlled: a left edge and
-a ◆ in `agent_controlled`, and an **Agent · <title>** chip. A card counts the notes on its node
-(`✎ n`). The detail pane shows the notes with each agent's name, and the open proposals: the kind,
-the SQL, the reason, the finding ids, and **Apply** and **Dismiss**. **Apply** opens the SQL in a
-SQL tab on the plan's connection, where the user runs it under the tab's own lock and write
-confirm. Either button drops the card, and the host prompts the agent once: an applied proposal
-asks it to explain again and `compare_plans`, a dismissed one tells it not to propose that again.
-An agent's plan that has no tab in the window opens one and never takes focus. `show_plan` also
-shows the tab and selects its node.
+**Agents** work on the same plan (`D267`). **Ask agent** is in the toolbar (the whole plan), in a
+node card's context menu (**Ask agent about this node**), on each finding (to fix it) and on the
+SQL tab's plan summary, which opens the plan in the analyzer first. It sends the plan to the host
+under a plan id, redacted when **Redact literals** is on (the title too), and a short prompt with
+a `kubiq://<project>/db/plan/<id>#node=<n>` link. The prompt never pastes the plan. A plan over
+4 MiB is not sent. The running agent bound to the plan gets the prompt, queued while its turn
+runs. With no bound agent, a send panel opens on the tab. It says that the plan goes to the
+agent's model provider and what Redact literals does, lists the project's running agents, and
+offers **New agent…**, which opens the new-agent dialog with the prompt and `kubiq-sql-read`
+ticked. On a connection closed to agents the panel sends nothing: it says so, and **Open
+connection settings** opens the connection's form, whose Agents section gives access. The first
+agent that reads, shows, annotates or proposes on a plan binds it. A tab with a bound agent is
+marked agent-controlled: a left edge and a ◆ in `agent_controlled`, and an **Agent · <title>**
+chip. A card counts the notes on its node (`✎ n`), and its tooltip holds each note in full. The
+detail pane shows the notes with each agent's name, and the open proposals: the kind, the SQL,
+the reason, the finding ids, **Try** (an index, with HypoPG), **Apply** (with a connection) and
+**Dismiss**. **Apply** opens the SQL in a SQL tab on the plan's connection, where the user runs it
+under the tab's own lock and write confirm. Either button drops the card, and the host prompts
+the agent that proposed it once: an applied proposal is "opened in a SQL tab", a dismissed one is
+not to be proposed again. Then the loop (§12.3) waits for that SQL tab's next run. When it
+succeeds, the plan tab explains again and opens Compare, sends the new plan to the host under the
+same plan id, and reports to the proposer: what ran and the delta of the totals and the findings
+(`compare::summary`). A failed run or Re-explain is reported instead. An agent's plan that has no
+tab in the window opens one and never takes focus. A plan whose tab the user closed opens again
+only on `show_plan`, which also shows the tab and selects its node.
+
+**Try** tests an index without building it, with the HypoPG extension. A plan tab with a connected
+connection asks once, read-only, whether `hypopg` is in its database, and offers **Try** only then:
+on an `index` proposal, on a finding with a `CreateIndex` suggestion, and in a node's context menu.
+Try runs `DbRun::WhatIf` on the tab's session and shows Compare: the plan on screen against the
+plain plan with the hypothetical index, with a line that says nothing was built. The plan on screen
+stays. `try_index` is the same for agents.
 
 The tools are on both SQL servers (`mcp/sql/plan_tools.rs`, the store `mcp/sql/plans.rs`). A plan
 is named by its id, by the link, or by a `*.pgplan.md` path in the project, which keeps one entry
-for each file. The host keeps at most 32 plans for each project, in memory. A plan captured on a
+for each file by its resolved path. The host keeps at most 32 plans and 32 MiB of plan text for
+each project, in memory, and a plan of at most 4 MiB. A forgotten project's plans go. A plan
+captured on a
 connection the agent cannot see is refused. `explain` and `analyze_plan` answer the plan id and the
 digest (`pg::plan::digest`), whose findings carry an `id`: their place in the plan's findings.
 `explain` with `analyze` is armed (`D262`): the plan id and digest, or the refusal, are the next
@@ -67,7 +87,12 @@ each side has alone (`pg::plan::answer`). `save_plan` writes a new file only, by
 `plans/<title>.pgplan.md`. `annotate_plan` takes a note of at most 500 characters, 50 for each
 plan. `propose` takes a kind (`index`, `rewrite`, `analyze`, `vacuum`, `setting`), the SQL, a reason
 and finding ids, at most 20 open proposals for each plan. A `rewrite` on a plan with a connection
-also opens a shared editor (`rewrite · <title>`) with the statement.
+also opens a shared editor (`rewrite · <title>`) with the statement. `try_index` takes a kept plan
+with a connection and an unredacted statement, and one `CREATE INDEX`. It runs two plain plans,
+read-only: as the server stands and with the hypothetical index. It keeps the second under a new
+plan id and answers the comparison, `index_used` (the plan names a HypoPG index) and its id.
+The Activity snapshot an agent reads is `list_activity`, on the read server: §12.4's
+`read_activity` is that tool.
 
 ## Implementation
 
@@ -78,7 +103,22 @@ read-only runs in `BEGIN READ ONLY`, and so does a plain plan under the read-onl
 (`ExplainOptions::read_only`). `capture::ExplainGates` decides which of `GENERIC_PLAN`, `MEMORY`,
 `SERIALIZE` and `TIMING OFF` a server and the Analyze toggle allow, and the tab shows only those
 toggles. Every analyze is rolled back. Re-explain reads the SQL tab's lock
-again each time. The model, the enrichment and the rules are `kubiq-db`'s `pg/plan/` (`model.rs`,
+again each time. `BEGIN READ ONLY` does not make a plain plan free of effects: planning evaluates
+`IMMUTABLE` and `STABLE` functions on constants, and what such a function does outside the
+transaction stays (an advisory lock, `set_config(…, false)`, a `dblink` call). An agent's plain
+`explain` is not confirmed for that reason alone (`D267`).
+
+A what-if plan is `Connection::explain_hypothetical` (`pg/plan/hypo.rs`). On one session, outside
+any open transaction: the extension's schema from `pg_extension` (none: an error that says to
+install HypoPG), `BEGIN READ ONLY`, `hypopg_create_index('<CREATE INDEX …>')`, the plain
+`EXPLAIN`, `ROLLBACK`, then `hypopg_reset()` whatever happened. HypoPG keeps a hypothetical index
+in the backend's memory only, so the read-only transaction allows it, also on a read-only
+connection. A rollback does not drop it, so the reset does. The index text is checked first
+(`hypo::check_index`: exactly one `CREATE INDEX`, which parses) and goes as one quoted literal.
+HypoPG itself refuses any other statement. A Try's index comes from Kubiq's own `CreateIndex`
+suggestion or from an agent's `index` proposal, and both pass the same check.
+
+The model, the enrichment and the rules are `kubiq-db`'s `pg/plan/` (`model.rs`,
 `enrich.rs`, `findings.rs`). The enrichment follows pev2: time × loops ÷ processes (the Gather's
 launched workers plus one), exclusive time and cost without InitPlan subtrees, and the estimate
 factor. A CTE's time and buffers are subtracted from the `CTE Scan` nodes that read it, the first

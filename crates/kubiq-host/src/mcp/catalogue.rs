@@ -783,6 +783,15 @@ const SQL_PROPOSE: ToolSpec = ToolSpec {
         r#", "kind": {"type": "string", "enum": ["index", "rewrite", "analyze", "vacuum", "setting"]}, "sql": {"type": "string", "maxLength": 20000}, "reason": {"type": "string", "maxLength": 2000}, "findings": {"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "Finding ids, as explain and read_plan give them."}}, "required": ["plan", "kind", "sql"]}"#
     ),
 };
+const SQL_TRY_INDEX: ToolSpec = ToolSpec {
+    name: "try_index",
+    description: "Test an index without building it (PostgreSQL with the HypoPG extension): plan the kept plan's statement again, read-only, as the server stands and as if `index` existed, and answer the delta, whether the planner used the index, and the what-if plan's id. Estimates only: no ANALYZE, nothing is built. `index` is one CREATE INDEX statement. The plan needs its connection and an unredacted statement.",
+    schema: concat!(
+        r#"{"type": "object", "properties": {"#,
+        plan_arg!(),
+        r#", "index": {"type": "string", "maxLength": 20000, "description": "One CREATE INDEX statement, e.g. CREATE INDEX ON public.orders (customer_id)."}, "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}}, "required": ["plan", "index"]}"#
+    ),
+};
 /// The `PgChange` JSON shape, shared by the two change tools' descriptions.
 macro_rules! pg_change_shape {
     () => {
@@ -2346,6 +2355,7 @@ pub const SERVERS: &[ServerSpec] = &[
             SQL_SHOW_PLAN,
             SQL_ANNOTATE_PLAN,
             SQL_PROPOSE,
+            SQL_TRY_INDEX,
             SQL_EXPORT_TABLE,
             SQL_GET_BLOB,
             SQL_OPEN_EDITOR,
@@ -2380,6 +2390,7 @@ pub const SERVERS: &[ServerSpec] = &[
             SQL_SHOW_PLAN,
             SQL_ANNOTATE_PLAN,
             SQL_PROPOSE,
+            SQL_TRY_INDEX,
             SQL_EXECUTE,
             SQL_APPLY_CHANGES,
             SQL_EDIT_ROWS,
@@ -2431,7 +2442,35 @@ pub fn canonical(name: &str) -> &str {
 /// The server a slug names, or `None` when this build offers none — which is a 404 on the wire and
 /// a dropped name at composition, never an error.
 pub fn server(name: &str) -> Option<&'static ServerSpec> {
-    SERVERS.iter().find(|spec| spec.name == name)
+    SERVERS
+        .iter()
+        .find(|spec| spec.name == name)
+        .or_else(|| extra().into_iter().find(|spec| spec.name == name))
+}
+
+/// The servers an edition contributed ([`super::ext`], `D268`), after the built-in ones. Filled
+/// once, as the host starts, before the first agent runs.
+static EXTRA: std::sync::RwLock<Vec<&'static ServerSpec>> = std::sync::RwLock::new(Vec::new());
+
+/// Add an edition's server to the catalogue. A slug already there is not added twice.
+pub fn install(spec: &'static ServerSpec) {
+    let mut extra = EXTRA
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let taken = SERVERS
+        .iter()
+        .chain(extra.iter().copied())
+        .any(|held| held.name == spec.name);
+    if !taken {
+        extra.push(spec);
+    }
+}
+
+fn extra() -> Vec<&'static ServerSpec> {
+    EXTRA
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
 }
 
 /// Whether this build knows the slug. What [`crate::agent::Agents`] asks before injecting one.
@@ -2443,6 +2482,7 @@ pub fn knows(name: &str) -> bool {
 pub fn catalogue() -> Vec<McpInfo> {
     SERVERS
         .iter()
+        .chain(extra())
         .map(|spec| McpInfo {
             name: spec.name.to_string(),
             title: spec.title.to_string(),

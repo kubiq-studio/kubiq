@@ -96,6 +96,8 @@ pub enum Job {
         database: Option<String>,
         sql: String,
         explain: kubiq_db::ExplainOptions,
+        /// A `CREATE INDEX` to plan with as a hypothetical index (the `try_index` tool).
+        hypothetical: Option<String>,
         read_only: bool,
         reply: flume::Sender<Result<kubiq_db::Plan, DbFailure>>,
     },
@@ -698,6 +700,7 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
             database,
             sql: text,
             explain,
+            hypothetical,
             read_only,
             reply,
         } => {
@@ -708,17 +711,24 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
                 row_limit: Some(1),
                 secret: false,
             };
-            let run = DbRun::Explain {
-                analyze: explain.analyze,
-                buffers: explain.buffers,
-                confirmed: explain.confirmed,
-                generic_plan: explain.generic_plan,
-                memory: explain.memory,
-                serialize: explain.serialize,
-                timing_off: explain.timing_off,
+            let run = match hypothetical {
+                Some(index) => DbRun::WhatIf {
+                    index,
+                    buffers: explain.buffers,
+                    generic_plan: explain.generic_plan,
+                },
+                None => DbRun::Explain {
+                    analyze: explain.analyze,
+                    buffers: explain.buffers,
+                    confirmed: explain.confirmed,
+                    generic_plan: explain.generic_plan,
+                    memory: explain.memory,
+                    serialize: explain.serialize,
+                    timing_off: explain.timing_off,
+                },
             };
             let result = select_database(conn, database.as_deref())
-                .and_then(|()| statement(o, conn, query, &text, run, &exec))
+                .and_then(|()| statement(o, conn, query, &text, &run, &exec))
                 .and_then(|outcome| match outcome {
                     DbOutcome::Plan(plan) => Ok(plan),
                     _ => Err(DbFailure::new(
@@ -1412,7 +1422,7 @@ fn statements_run(
         let started = Instant::now();
         let result = match &setup {
             Err(failure) => Err(failure.clone()),
-            Ok(()) => statement(o, conn, query, text, run, &exec),
+            Ok(()) => statement(o, conn, query, text, &run, &exec),
         };
         let failed = result.is_err();
         let lost = result
@@ -1440,10 +1450,10 @@ fn statement(
     conn: &mut Box<dyn Connection>,
     query: DbQueryId,
     text: &str,
-    run: DbRun,
+    run: &DbRun,
     opts: &ExecOptions,
 ) -> Result<DbOutcome, DbFailure> {
-    match run {
+    match run.clone() {
         DbRun::Query => {
             let class = sql::analyze(text, conn.kind().into())
                 .statements
@@ -1499,6 +1509,26 @@ fn statement(
             log(o, text, started, None, plan.as_ref().err());
             plan.map(DbOutcome::Plan)
         }
+        // A plain plan with a hypothetical index: read-only whatever the lock says, so no gate.
+        DbRun::WhatIf {
+            index,
+            buffers,
+            generic_plan,
+        } => {
+            arm(o, &**conn, query)?;
+            let started = Instant::now();
+            let explain = kubiq_db::ExplainOptions {
+                buffers,
+                read_only: true,
+                generic_plan,
+                ..Default::default()
+            };
+            let plan = conn
+                .explain_hypothetical(text, &index, &explain)
+                .map_err(|e| failure(&e));
+            log(o, text, started, None, plan.as_ref().err());
+            plan.map(DbOutcome::Plan)
+        }
     }
 }
 
@@ -1540,7 +1570,7 @@ fn agent_run(
             .unwrap_or_default();
         let outcome = match &setup {
             Err(failure) => Err(failure.clone()),
-            Ok(()) => statement(o, conn, query, text, DbRun::Query, exec),
+            Ok(()) => statement(o, conn, query, text, &DbRun::Query, exec),
         };
         let elapsed_ms = ms(started);
         let failed = outcome.is_err();

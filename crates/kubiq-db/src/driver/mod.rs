@@ -230,6 +230,21 @@ pub trait Connection: Send {
         self.explain(sql, opts.analyze)
     }
 
+    /// The plain plan of `sql` as if the index `index` (one `CREATE INDEX`) existed, without
+    /// building it (`crate::pg::plan::hypo`). Read-only, on one session, and the hypothetical
+    /// index is gone when it returns. `opts.analyze` is ignored. Only PostgreSQL with HypoPG has
+    /// it.
+    fn explain_hypothetical(
+        &mut self,
+        _sql: &str,
+        _index: &str,
+        _opts: &crate::plan::ExplainOptions,
+    ) -> Result<Plan> {
+        Err(DbError::Unsupported(
+            "a hypothetical index needs PostgreSQL with HypoPG".into(),
+        ))
+    }
+
     /// The structure of `database` within `scope` — tables, columns, indexes, foreign keys, enums
     /// and comments — for [`crate::dbml::to_dbml`]. Catalog queries only, unlogged; what each
     /// engine covers is the `structure` module's table. `database` empty is the current one.

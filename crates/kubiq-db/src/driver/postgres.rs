@@ -850,6 +850,73 @@ impl Connection for Postgres {
         log_statement(DbKind::Postgres, what, sql, ro, started, result)
     }
 
+    fn explain_hypothetical(
+        &mut self,
+        sql: &str,
+        index: &str,
+        opts: &crate::plan::ExplainOptions,
+    ) -> Result<Plan> {
+        use crate::pg::plan::hypo;
+        let started = Instant::now();
+        let body = strip_terminator(sql);
+        let conn_ro = self.cfg.read_only;
+        let result = (|| {
+            let index = hypo::check_index(index).map_err(DbError::Query)?;
+            self.arm_cancel()?;
+            let (rt, conn) = self.sess(None)?;
+            // the plan runs in a read-only transaction of its own: never inside the caller's
+            if open_transaction(rt, conn, conn_ro)? {
+                return Err(DbError::ReadOnly(OPEN_TRANSACTION.into()));
+            }
+            let schema = rt
+                .block_on(raw_sql(hypo::SCHEMA).fetch_all(&mut *conn))
+                .map_err(err)?
+                .first()
+                .and_then(|r| text(r, 0))
+                .ok_or_else(|| DbError::Query(hypo::NOT_INSTALLED.into()))?;
+            let version = rt
+                .block_on(raw_sql("SHOW server_version_num").fetch_all(&mut *conn))
+                .ok()
+                .and_then(|rows| rows.first().and_then(|r| text(r, 0)))
+                .and_then(|v| crate::pg::version::PgVersion::from_num(&v));
+            let plain = crate::plan::ExplainOptions {
+                analyze: false,
+                serialize: false,
+                timing_off: false,
+                ..*opts
+            };
+            let options = crate::pg::plan::explain_options(version, plain);
+            // one statement only, as for every explain
+            rt.block_on((&mut *conn).prepare(AssertSqlSafe(body.to_owned()).into_sql_str()))
+                .map_err(err)?;
+            let create = hypo::create(&schema, &index);
+            let stmt = format!("EXPLAIN {options} {body}");
+            rt.block_on(raw_sql("BEGIN READ ONLY").execute(&mut *conn)).map_err(err)?;
+            let rows = rt
+                .block_on(raw_sql(AssertSqlSafe(create.as_str())).fetch_all(&mut *conn))
+                .and_then(|_| {
+                    rt.block_on(raw_sql(AssertSqlSafe(stmt.as_str())).fetch_all(&mut *conn))
+                });
+            let _ = rt.block_on(raw_sql("ROLLBACK").execute(&mut *conn));
+            // a rollback keeps a hypothetical index: the reset drops it, whatever happened
+            let reset = hypo::reset(&schema);
+            let _ = rt.block_on(raw_sql(AssertSqlSafe(reset.as_str())).execute(&mut *conn));
+            let raw = rows
+                .map_err(err)?
+                .iter()
+                .filter_map(|r| text(r, 0))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let root = plan::from_pg_json(&raw).map_err(DbError::Query)?;
+            Ok(Plan {
+                root,
+                raw,
+                format: PlanFormat::Json,
+            })
+        })();
+        log_statement(DbKind::Postgres, "explain hypothetical", sql, true, started, result)
+    }
+
     fn structure(&mut self, database: &str, scope: &StructureScope) -> Result<Structure> {
         let db = database_or_current(self.current_database(), database)?;
         structure::introspect(DbKind::Postgres, &db, scope, |sql| {

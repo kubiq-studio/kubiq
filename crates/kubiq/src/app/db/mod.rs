@@ -442,6 +442,14 @@ impl AppState {
     fn drop_db_tab_state(&mut self, project: ProjectId, key: &str) {
         if let Some(session) = crate::state::db::analyzer::db_plan_from_key(key) {
             if let Some(open) = self.projects.get_mut(&project) {
+                // an agent's later note or proposal does not open it again (`D267`)
+                let id = open
+                    .db
+                    .plans
+                    .iter()
+                    .find(|tab| tab.key == key)
+                    .and_then(|tab| tab.plan_id);
+                open.db.dismissed_plans.extend(id);
                 open.db.plans.retain(|tab| tab.key != key);
             }
             self.close_db_session(project, session);

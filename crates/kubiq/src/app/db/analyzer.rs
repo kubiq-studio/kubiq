@@ -10,14 +10,21 @@
 //! Re-explain is a `DbQuery` on the tab's own session with `DbRun::Explain`, so the host's explain
 //! path (and its rollback of an analyze) is the SQL tab's. An analyze of a statement that is not
 //! read-only asks first, with the class `kubiq_db::pg::plan::classify` gives.
+//!
+//! A tab with a connection probes for HypoPG on the same session (`hypo::PROBE`, read-only).
+//! **Try** sends `DbRun::WhatIf` with the index and shows Compare: the plan on screen against the
+//! what-if plan, which replaces nothing. Apply's loop (§12.3) waits for the applied SQL to run in
+//! its SQL tab, explains again, and reports the delta to the agent that proposed it.
 
 use gpui::Window;
 use gpui_component::input::TextareaState;
 
 use super::*;
 use crate::state::db::analyzer::{
-    AnalyzeDialog, Before, DbPlanTab, PlanJob, PlanView, Step, plan_docs,
+    AnalyzeDialog, Applying, AskAbout, AskDialog, Before, DbPlanTab, PlanJob, PlanView, Step,
+    loop_failed, loop_report, plan_docs,
 };
+use kubiq_db::pg::plan::hypo;
 use kubiq_db::pg::version::PgVersion;
 use kubiq_proto::db::DbConnState;
 
@@ -79,6 +86,7 @@ impl AppState {
                 if let Some(tab) = this.db_plan_any_mut(&key, cx) {
                     tab.apply(generation, read);
                 }
+                this.db_plan_loop_report(&key, cx);
                 cx.notify();
             });
         })
@@ -99,6 +107,7 @@ impl AppState {
         if let Some((generation, job)) = job {
             self.db_plan_spawn(key.clone(), generation, job, cx);
         }
+        self.db_plan_probe(project, &key);
         self.pending_panels
             .push(PanelEdit::Open(PanelKind::DbPlan(key.clone())));
         self.pending_panels
@@ -341,29 +350,35 @@ impl AppState {
         );
     }
 
+    /// "Ask agent" on a SQL tab's plan summary: the plan opens in the analyzer, and its send
+    /// panel asks about the whole plan.
+    pub fn db_sql_ask_agent(
+        &mut self,
+        session: DbSessionId,
+        result: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(key) = self.db_sql_open_analyzer(session, result, cx) {
+            self.db_plan_ask(&key, AskAbout::Plan, window, cx);
+        }
+    }
+
     /// "Open in analyzer" on a SQL tab's plan result: a plan tab over that plan, on the SQL tab's
-    /// connection, database and read-only lock.
+    /// connection, database and read-only lock. The new tab's key.
     pub fn db_sql_open_analyzer(
         &mut self,
         session: DbSessionId,
         result: usize,
         cx: &mut Context<Self>,
-    ) {
-        let Some(project) = self.project(cx) else {
-            return;
-        };
-        let Some(open) = self.projects.get_mut(&project) else {
-            return;
-        };
-        let Some(conn) = open.db.sql_by_session(session).map(|tab| tab.conn) else {
-            return;
-        };
+    ) -> Option<String> {
+        let project = self.project(cx)?;
+        let open = self.projects.get_mut(&project)?;
+        let conn = open.db.sql_by_session(session).map(|tab| tab.conn)?;
         let locked = open.db.is_read_only(conn);
-        let Some(tab) = open.db.sql_by_session(session) else {
-            return;
-        };
+        let tab = open.db.sql_by_session(session)?;
         let Some(ResultBody::Plan(state)) = tab.results.get(result).map(|r| &r.body) else {
-            return;
+            return None;
         };
         let mut plan = DbPlanTab::new(
             Some(conn),
@@ -376,11 +391,143 @@ impl AppState {
         plan.version = conn_version(&open.db, conn);
         let key = plan.key.clone();
         open.db.plans.push(plan);
+        self.db_plan_probe(project, &key);
         self.pending_panels
             .push(PanelEdit::Open(PanelKind::DbPlan(key.clone())));
         self.pending_panels
-            .push(PanelEdit::Reveal(PanelKind::DbPlan(key)));
+            .push(PanelEdit::Reveal(PanelKind::DbPlan(key.clone())));
         cx.notify();
+        Some(key)
+    }
+
+    /// Ask the server whether HypoPG is in the plan's database, once, on the tab's own session
+    /// and read-only. The answer decides whether **Try** is offered.
+    pub(super) fn db_plan_probe(&mut self, project: ProjectId, key: &str) {
+        let Some(tab) = self
+            .projects
+            .get_mut(&project)
+            .and_then(|open| open.db.plan_tab_mut(key))
+        else {
+            return;
+        };
+        // only on a connected PostgreSQL connection: the version says it is one
+        let Some(conn) = tab.conn.filter(|_| tab.version.is_some()) else {
+            return;
+        };
+        if tab.hypopg.is_some() || tab.probe.is_some() {
+            return;
+        }
+        let request = DbQueryRequest {
+            conn,
+            session: tab.session,
+            database: tab.database.clone(),
+            statements: vec![hypo::PROBE.into()],
+            run: DbRun::Query,
+            opts: DbRunOptions {
+                read_only: true,
+                timeout_ms: Some(10_000),
+                row_limit: Some(1),
+            },
+        };
+        let query = self.run_db_query(project, request);
+        if let Some(tab) = self
+            .projects
+            .get_mut(&project)
+            .and_then(|open| open.db.plan_tab_mut(key))
+        {
+            tab.probe = Some(query);
+        }
+    }
+
+    /// **Try** (§12.3): the plan of the tab's statement with `index` as a hypothetical index
+    /// (HypoPG), shown in Compare against the plan on screen. Nothing is built, and the plan on
+    /// screen stays. Read-only whatever the tab's lock says.
+    pub fn db_plan_try(&mut self, key: &str, index: String, cx: &mut Context<Self>) {
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let Some(tab) = self
+            .projects
+            .get_mut(&project)
+            .and_then(|open| open.db.plan_tab_mut(key))
+        else {
+            return;
+        };
+        if !tab.can_try() {
+            return;
+        }
+        let Some(conn) = tab.conn else {
+            return;
+        };
+        let index = match hypo::check_index(&index) {
+            Ok(index) => index,
+            Err(e) => {
+                tab.error = Some(format!("Try failed: {e}"));
+                cx.notify();
+                return;
+            }
+        };
+        let request = DbQueryRequest {
+            conn,
+            session: tab.session,
+            database: tab.database.clone(),
+            statements: vec![tab.sql.clone()],
+            run: DbRun::WhatIf {
+                index: index.clone(),
+                buffers: tab.buffers,
+                generic_plan: tab.generic_plan && tab.gates().generic_plan,
+            },
+            opts: DbRunOptions {
+                read_only: true,
+                timeout_ms: None,
+                row_limit: None,
+            },
+        };
+        tab.error = None;
+        let query = self.run_db_query(project, request);
+        if let Some(tab) = self
+            .projects
+            .get_mut(&project)
+            .and_then(|open| open.db.plan_tab_mut(key))
+        {
+            tab.trying = Some((query, index));
+        }
+        cx.notify();
+    }
+
+    /// The what-if plan arrived: compare it with the plan on screen, off the window's thread.
+    fn db_plan_what_if(&mut self, key: String, index: String, raw: String, cx: &mut Context<Self>) {
+        let Some(current) = self
+            .db_plan_any_mut(&key, cx)
+            .and_then(|tab| tab.analysis.clone())
+        else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let compared = cx
+                .background_spawn(async move {
+                    kubiq_db::pg::plan::analyze(&raw)
+                        .map(|after| kubiq_db::pg::plan::compare::compare(&current, &after))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(tab) = this.db_plan_any_mut(&key, cx) {
+                    match compared {
+                        Ok(c) => {
+                            tab.compare = Some((
+                                c,
+                                ["Current".to_string(), "Hypothetical index".to_string()],
+                            ));
+                            tab.what_if = Some(index);
+                            tab.view = PlanView::Compare;
+                        }
+                        Err(e) => tab.error = Some(format!("Try failed: {e}")),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Re-explain on the tab's connection and database, with its toggles. An analyze of a
@@ -513,10 +660,43 @@ impl AppState {
         }) else {
             return;
         };
+        // the HypoPG probe: one row when the extension is there. A failure leaves it unknown.
+        if tab.probe == Some(reply.query) {
+            tab.probe = None;
+            if let Ok(outcome) = &reply.result
+                && let DbOutcome::Rows(rows) = &**outcome
+            {
+                tab.hypopg = Some(!rows.rows.is_empty());
+            }
+            cx.notify();
+            return;
+        }
+        // a Try: the what-if plan goes to Compare, the plan on screen stays
+        if let Some((query, index)) = tab.trying.clone()
+            && query == reply.query
+        {
+            tab.trying = None;
+            match reply.result.map(|outcome| *outcome) {
+                Ok(DbOutcome::Plan(plan)) => {
+                    let key = tab.key.clone();
+                    self.db_plan_what_if(key, index, plan.raw, cx);
+                }
+                Ok(_) => tab.error = Some("Try failed: no plan in the answer".into()),
+                Err(failure) => {
+                    if failure.message.contains(hypo::NOT_INSTALLED) {
+                        tab.hypopg = Some(false);
+                    }
+                    tab.error = Some(format!("Try failed: {}", failure.message));
+                }
+            }
+            cx.notify();
+            return;
+        }
         if tab.query != Some(reply.query) {
             return;
         }
         tab.query = None;
+        let mut tell = None;
         match reply.result.map(|outcome| *outcome) {
             // read off the window's thread, and compared with the plan it replaces
             Ok(DbOutcome::Plan(plan)) => {
@@ -527,7 +707,8 @@ impl AppState {
                 tab.index = 0;
                 let key = tab.key.clone();
                 let (generation, job) = tab.job(plan.raw, before);
-                self.db_plan_spawn(key, generation, job, cx);
+                self.db_plan_spawn(key.clone(), generation, job, cx);
+                self.db_plan_probe(project, &key);
             }
             Ok(_) => tab.error = Some("Re-explain failed: no plan in the answer".into()),
             // an analyze inside an open read-write transaction: nothing ran, the confirm asks
@@ -535,7 +716,124 @@ impl AppState {
                 let check = kubiq_db::pg::plan::classify(&tab.sql, Dialect::Postgres);
                 tab.confirm = Some(check.in_transaction());
             }
-            Err(failure) => tab.error = Some(format!("Re-explain failed: {}", failure.message)),
+            Err(failure) => {
+                tab.error = Some(format!("Re-explain failed: {}", failure.message));
+                // the loop's Re-explain failed: the agent hears that, not a delta
+                if let (Some(applying), Some(plan)) = (
+                    tab.applying.take_if(|a| a.ran),
+                    tab.plan_id,
+                ) {
+                    let why = format!(
+                        "the statement ran, but explaining it again failed: {}",
+                        failure.message
+                    );
+                    tell = Some((applying.agent, loop_failed(&applying, plan, &why)));
+                }
+            }
+        }
+        if let Some((agent, text)) = tell {
+            self.db_plan_tell(project, agent, text);
+        }
+        cx.notify();
+    }
+
+    /// Send `text` to an agent of the project as a prompt, queued while its turn runs. Nothing
+    /// when there is no agent or it is gone.
+    fn db_plan_tell(&mut self, project: ProjectId, agent: Option<AgentId>, text: String) {
+        let Some(agent) = agent else {
+            return;
+        };
+        let Some(conversation) = self
+            .projects
+            .get(&project)
+            .and_then(|open| open.conversations.get(&agent))
+        else {
+            return;
+        };
+        if self.holds_prompts(conversation) {
+            if let Some(conversation) = self
+                .projects
+                .get_mut(&project)
+                .and_then(|open| open.conversations.get_mut(&agent))
+            {
+                conversation.enqueue(text);
+            }
+        } else {
+            self.send_prompt(agent, text);
+        }
+    }
+
+    /// A plan read landed: when it is the loop's Re-explain, the new plan goes to the host under
+    /// the plan's id and the delta goes to the agent (§12.3).
+    fn db_plan_loop_report(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(project) = self.projects.iter().find_map(|(id, open)| {
+            open.db.plan_tab(key).map(|_| *id)
+        }) else {
+            return;
+        };
+        let Some(tab) = self
+            .projects
+            .get_mut(&project)
+            .and_then(|open| open.db.plan_tab_mut(key))
+        else {
+            return;
+        };
+        if tab.reading.is_some() || !tab.applying.as_ref().is_some_and(|a| a.ran) {
+            return;
+        }
+        let (Some(applying), Some(plan)) = (tab.applying.take(), tab.plan_id) else {
+            return;
+        };
+        let text = match &tab.compare {
+            Some((c, _)) => loop_report(&applying, plan, c),
+            None => loop_failed(&applying, plan, "the plan could not be compared"),
+        };
+        if tab.raw.len() <= kubiq_proto::db::MAX_SHARED_PLAN {
+            let shared = tab.shared(plan);
+            self.bus.send(Message::DbPlanPublish {
+                project_id: project,
+                plan: Box::new(shared),
+            });
+        }
+        self.db_plan_tell(project, applying.agent, text);
+        cx.notify();
+    }
+
+    /// A SQL tab's run ended: when it is the run of an applied proposal (§12.3), the plan tab
+    /// explains again on success, and reports the failure otherwise. `error` is the failure.
+    pub(super) fn db_plan_applied_ran(
+        &mut self,
+        project: ProjectId,
+        session: DbSessionId,
+        error: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.projects.get_mut(&project) else {
+            return;
+        };
+        let Some(tab) = open.db.plans.iter_mut().find(|t| {
+            t.applying
+                .as_ref()
+                .is_some_and(|a| a.session == session && !a.ran)
+        }) else {
+            return;
+        };
+        let key = tab.key.clone();
+        match error {
+            Some(e) => {
+                let (Some(applying), Some(plan)) = (tab.applying.take(), tab.plan_id) else {
+                    return;
+                };
+                let text = loop_failed(&applying, plan, &e);
+                self.db_plan_tell(project, applying.agent, text);
+            }
+            None => {
+                if let Some(a) = tab.applying.as_mut() {
+                    a.ran = true;
+                }
+                // an analyze that asks first keeps the loop waiting on the confirm
+                self.db_plan_reexplain(&key, cx);
+            }
         }
         cx.notify();
     }
@@ -585,43 +883,137 @@ impl AppState {
         cx.notify();
     }
 
-    /// Ask agent (§12.2): the plan goes to the host for the agents' plan tools, redacted when
-    /// Redact literals is on, and a short prompt with its link goes to an agent. The agent bound
-    /// to the plan gets it (queued while its turn runs). Else the new-agent dialog opens with the
-    /// prompt and the SQL read server ticked, and the first agent that reads the plan binds it.
-    pub fn db_plan_ask_agent(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// Ask agent (§12.2), from the toolbar, a node's context menu or a finding. The agent bound
+    /// to the plan gets the prompt at once (queued while its turn runs). Else the send panel opens
+    /// on the tab: it says the plan goes to the agent's provider, lists the running agents, and
+    /// offers a new agent. A plan on a connection closed to agents sends nothing: the panel opens
+    /// the connection's settings instead.
+    pub fn db_plan_ask(
+        &mut self,
+        key: &str,
+        about: AskAbout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let targets: Vec<(AgentId, String)> = self
+            .projects
+            .get(&project)
+            .map(|open| {
+                open.agents
+                    .live_agents(&open.work)
+                    .into_iter()
+                    .map(|a| (a.id, a.title_or_handle().to_string()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let conn = self.db(cx).and_then(|db| {
+            let id = db.plan_tab(key).and_then(|t| t.conn)?;
+            let c = db.connection(id)?;
+            Some((
+                id,
+                c.config.name.clone(),
+                c.agent.access != kubiq_proto::db::DbAgentAccess::None,
+            ))
+        });
+        let Some(tab) = self.db_plan_mut(key, cx) else {
+            return;
+        };
+        tab.menu = None;
+        if tab.analysis.is_none() {
+            return;
+        }
+        if tab.raw.len() > kubiq_proto::db::MAX_SHARED_PLAN {
+            tab.error = Some("This plan is too large to send to an agent.".into());
+            cx.notify();
+            return;
+        }
+        let bound = tab
+            .agent
+            .filter(|a| targets.iter().any(|(id, _)| id == a));
+        match bound {
+            Some(agent) => self.db_plan_send_ask(key, about, Some(agent), window, cx),
+            None => {
+                let pick = targets.first().map(|(id, _)| *id);
+                tab.ask = Some(AskDialog {
+                    about,
+                    targets,
+                    pick,
+                    conn,
+                });
+                cx.notify();
+            }
+        }
+    }
+
+    /// The send panel's pick: a running agent, or `None` for a new agent.
+    pub fn db_plan_ask_pick(&mut self, key: &str, pick: Option<AgentId>, cx: &mut Context<Self>) {
+        if let Some(ask) = self.db_plan_mut(key, cx).and_then(|t| t.ask.as_mut()) {
+            ask.pick = pick;
+        }
+        cx.notify();
+    }
+
+    pub fn db_plan_ask_cancel(&mut self, key: &str, cx: &mut Context<Self>) {
+        if let Some(tab) = self.db_plan_mut(key, cx) {
+            tab.ask = None;
+        }
+        cx.notify();
+    }
+
+    /// The send panel's "Open connection settings": the connection's form, where its Agents
+    /// section gives access. Nothing is granted here.
+    pub fn db_plan_ask_access(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.db_plan_mut(key, cx) else {
+            return;
+        };
+        let conn = tab.ask.take().and_then(|a| a.conn).map(|(id, _, _)| id);
+        if let Some(conn) = conn {
+            self.open_db_conn_form(Some(conn), window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The send panel's Send.
+    pub fn db_plan_ask_send(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ask) = self.db_plan_mut(key, cx).and_then(|t| t.ask.take()) else {
+            return;
+        };
+        if ask.no_access() {
+            return;
+        }
+        self.db_plan_send_ask(key, ask.about, ask.pick, window, cx);
+    }
+
+    /// The plan goes to the host for the agents' plan tools, redacted when Redact literals is on,
+    /// and a short prompt with its link goes to `agent`. With no agent the new-agent dialog opens
+    /// with the prompt and the SQL read server ticked. The first agent that reads the plan binds
+    /// it.
+    fn db_plan_send_ask(
+        &mut self,
+        key: &str,
+        about: AskAbout,
+        agent: Option<AgentId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(project) = self.project(cx) else {
             return;
         };
         let Some(tab) = self.db_plan_mut(key, cx) else {
             return;
         };
-        if tab.analysis.is_none() {
-            return;
-        }
         let id = *tab.plan_id.get_or_insert_with(DbPlanId::generate);
         let shared = tab.shared(id);
-        let prompt = tab.ask_prompt(project, id);
-        let bound = tab.agent;
+        let prompt = tab.ask_prompt(project, id, about);
         self.bus.send(Message::DbPlanPublish {
             project_id: project,
             plan: Box::new(shared),
         });
-        if let Some(agent) = bound
-            && let Some(open) = self.projects.get(&project)
-            && let Some(conversation) = open.conversations.get(&agent)
-        {
-            if self.holds_prompts(conversation) {
-                if let Some(conversation) = self
-                    .projects
-                    .get_mut(&project)
-                    .and_then(|open| open.conversations.get_mut(&agent))
-                {
-                    conversation.enqueue(prompt);
-                }
-            } else {
-                self.send_prompt(agent, prompt);
-            }
+        if agent.is_some() {
+            self.db_plan_tell(project, agent, prompt);
             cx.notify();
             return;
         }
@@ -635,6 +1027,22 @@ impl AppState {
             window,
             cx,
         );
+    }
+
+    /// A node's context menu, opened where the pointer went down; `None` closes it.
+    pub fn db_plan_menu(
+        &mut self,
+        key: &str,
+        menu: Option<(usize, (f32, f32))>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(tab) = self.db_plan_mut(key, cx) {
+            if let Some((node, _)) = menu {
+                tab.selected = node;
+            }
+            tab.menu = menu;
+        }
+        cx.notify();
     }
 
     /// An agent showed, annotated or proposed on a plan (`DbPlanAgent`). The plan's tab takes
@@ -662,7 +1070,15 @@ impl AppState {
                 }
                 tab.key.clone()
             }
+            // A plan the user closed opens again only on `show_plan`. A message with no plan text
+            // (the host sends it once) cannot open one.
+            None if (!reveal && open.db.dismissed_plans.contains(&id))
+                || state.plan.raw.is_empty() =>
+            {
+                return;
+            }
             None => {
+                open.db.dismissed_plans.remove(&id);
                 let p = &state.plan;
                 let mut tab = DbPlanTab::empty(p.conn, p.database.clone(), p.sql.clone());
                 tab.title = format!("Plan · {}", p.title);
@@ -678,6 +1094,7 @@ impl AppState {
                 }
                 open.db.plans.push(tab);
                 self.db_plan_spawn(key.clone(), generation, job, cx);
+                self.db_plan_probe(project, &key);
                 key
             }
         };
@@ -694,8 +1111,10 @@ impl AppState {
     }
 
     /// A proposal card's Apply or Dismiss. Apply opens the SQL in a SQL tab on the plan's
-    /// connection, where the user runs it under the tab's own lock and write confirm. Either way
-    /// the host drops the card and tells the agent.
+    /// connection, where the user runs it under the tab's own lock and write confirm. It needs
+    /// the connection: a plan without one offers Dismiss only. Either way the host drops the card
+    /// and tells the agent that proposed it. After Apply the loop (§12.3) waits for that SQL tab's
+    /// next run ([`Self::db_plan_applied_ran`]).
     pub fn db_plan_proposal(
         &mut self,
         key: &str,
@@ -712,11 +1131,15 @@ impl AppState {
         let Some(plan) = tab.plan_id else {
             return;
         };
+        if apply && tab.conn.is_none() {
+            return;
+        }
         let Some(at) = tab.proposals.iter().position(|p| p.id == proposal) else {
             return;
         };
         let card = tab.proposals.remove(at);
         let (conn, database) = (tab.conn, tab.database.clone());
+        let agent = card.agent_id.or(tab.agent);
         self.bus.send(Message::DbPlanProposalDone {
             project_id: project,
             plan,
@@ -724,7 +1147,17 @@ impl AppState {
             applied: apply,
         });
         if apply && let Some(conn) = conn {
-            self.open_db_sql_text(conn, database, card.sql, cx);
+            let session = self.open_db_sql_text(conn, database, card.sql.clone(), cx);
+            if let (Some(session), Some(tab)) = (session, self.db_plan_mut(key, cx)) {
+                tab.applying = Some(Applying {
+                    proposal,
+                    kind: card.kind.label(),
+                    sql: card.sql,
+                    agent,
+                    session,
+                    ran: false,
+                });
+            }
         }
         cx.notify();
     }

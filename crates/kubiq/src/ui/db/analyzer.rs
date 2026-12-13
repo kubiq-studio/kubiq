@@ -21,7 +21,8 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, ClipboardItem, Context, ExternalPaths, Focusable as _, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Rgba, SharedString,
+    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Rgba,
+    SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, point, px,
 };
 use gpui_component::IconName;
@@ -186,6 +187,12 @@ pub fn body(
         .when_some(tab.confirm.as_ref(), |this, check| {
             this.child(confirm_bar(key, &check.question(), cx))
         })
+        .when_some(tab.ask.as_ref(), |this, ask| {
+            this.child(ask_panel(tab, ask, key, cx))
+        })
+        .when_some(tab.menu, |this, (node, at)| {
+            this.child(node_menu(tab, node, at, key, cx))
+        })
         .when(tab.analysis.is_some(), |this| {
             this.when_some(tab.error.as_ref(), |this, e| {
                 this.child(strip("db-plan-error", theme::danger(), e.clone()))
@@ -275,7 +282,7 @@ fn toolbar(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> AnyElement
                 Some(IconName::Bot),
                 "Ask agent",
                 click(cx, key, |this, k, window, cx| {
-                    this.db_plan_ask_agent(k, window, cx)
+                    this.db_plan_ask(k, plan::AskAbout::Plan, window, cx)
                 }),
             ))
         })
@@ -538,6 +545,155 @@ pub fn dialog(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
     )
 }
 
+/// The "Ask agent" send panel (§12.2): what goes where, the agent picked among the running ones
+/// or a new one, and Send. A connection closed to agents sends nothing: the panel says so and
+/// opens the connection's settings, whose Agents section gives access.
+fn ask_panel(
+    tab: &DbPlanTab,
+    ask: &plan::AskDialog,
+    key: &str,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let what = match ask.about {
+        plan::AskAbout::Plan => "the plan".to_string(),
+        plan::AskAbout::Node(n) => format!("node {n}"),
+        plan::AskAbout::Finding(i) => format!("finding {i}"),
+    };
+    let head = div()
+        .text_color(theme::text())
+        .child(format!("Ask an agent about {what}."));
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap_1()
+        .px_2()
+        .py_1()
+        .bg(theme::surface_raised())
+        .border_b(px(theme::hairline()))
+        .border_color(theme::agent_controlled())
+        .text_size(theme::font(Family::Chrome, Role::Body))
+        .child(head);
+    if ask.no_access() {
+        let name = ask.conn.as_ref().map_or("", |(_, n, _)| n.as_str());
+        return body
+            .child(div().text_color(theme::warning()).child(format!(
+                "Agents cannot see the connection \"{name}\", so an agent cannot read this \
+                 plan. Give agents access in the connection's Agents section."
+            )))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(ghost_button(
+                        crate::ui::eid("db-plan-ask-cancel", tab.session),
+                        None,
+                        "Cancel",
+                        click(cx, key, |this, k, _, cx| this.db_plan_ask_cancel(k, cx)),
+                    ))
+                    .child(primary_button(
+                        crate::ui::eid("db-plan-ask-access", tab.session),
+                        None,
+                        "Open connection settings",
+                        click(cx, key, |this, k, window, cx| {
+                            this.db_plan_ask_access(k, window, cx)
+                        }),
+                    )),
+            )
+            .into_any_element();
+    }
+    let redact = if tab.redact {
+        "Its literals are replaced with $n placeholders (Redact literals is on)."
+    } else {
+        "A plan can hold literal values from filters. Turn on Redact literals to send $n \
+         placeholders instead."
+    };
+    body = body.child(div().text_size(meta()).text_color(theme::text_muted()).child(format!(
+        "The plan goes to the agent's model provider. {redact}"
+    )));
+    let mut picks = div().flex().flex_row().flex_wrap().gap_1();
+    for (id, title) in &ask.targets {
+        let id = *id;
+        picks = picks.child(choice_pill(
+            crate::ui::eid2("db-plan-ask-pick", tab.session, id.to_string()),
+            title.clone(),
+            ask.pick == Some(id),
+            click(cx, key, move |this, k, _, cx| this.db_plan_ask_pick(k, Some(id), cx)),
+        ));
+    }
+    picks = picks.child(choice_pill(
+        crate::ui::eid("db-plan-ask-new", tab.session),
+        "New agent…",
+        ask.pick.is_none(),
+        click(cx, key, |this, k, _, cx| this.db_plan_ask_pick(k, None, cx)),
+    ));
+    body.child(picks)
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .child(ghost_button(
+                    crate::ui::eid("db-plan-ask-cancel", tab.session),
+                    None,
+                    "Cancel",
+                    click(cx, key, |this, k, _, cx| this.db_plan_ask_cancel(k, cx)),
+                ))
+                .child(primary_button(
+                    crate::ui::eid("db-plan-ask-send", tab.session),
+                    Some(IconName::Bot),
+                    "Send",
+                    click(cx, key, |this, k, window, cx| {
+                        this.db_plan_ask_send(k, window, cx)
+                    }),
+                )),
+        )
+        .into_any_element()
+}
+
+/// A node's context menu: Ask agent about it, and Try its suggested index when HypoPG is there.
+fn node_menu(
+    tab: &DbPlanTab,
+    node: usize,
+    at: (f32, f32),
+    key: &str,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let index = tab.analysis.as_ref().and_then(|a| {
+        (0..a.findings.len())
+            .find(|i| a.findings[*i].node == Some(node) && tab.finding_index(*i).is_some())
+    });
+    let mut items = vec![crate::ui::kit::ContextItem::new("Ask agent about this node")];
+    let try_finding = index.filter(|_| tab.can_try());
+    if try_finding.is_some() {
+        items.push(crate::ui::kit::ContextItem::new("Try the suggested index"));
+    }
+    let entity = cx.entity();
+    let (k1, k2) = (key.to_string(), key.to_string());
+    crate::ui::kit::context_menu(
+        crate::ui::eid("db-plan-menu", tab.session),
+        point(px(at.0), px(at.1)),
+        items,
+        crate::ui::indexed(&entity, move |this, pick, window, cx| {
+            this.db_plan_menu(&k1, None, cx);
+            match pick {
+                0 => this.db_plan_ask(&k1, plan::AskAbout::Node(node), window, cx),
+                _ => {
+                    let index = try_finding.and_then(|i| {
+                        this.db_plan_lookup(&k1).and_then(|t| t.finding_index(i))
+                    });
+                    if let Some(index) = index {
+                        this.db_plan_try(&k1, index, cx);
+                    }
+                }
+            }
+        }),
+        crate::ui::handler(&entity, move |this, _, cx| this.db_plan_menu(&k2, None, cx)),
+    )
+    .into_any_element()
+}
+
 fn confirm_bar(key: &str, text: &str, cx: &mut Context<AppState>) -> AnyElement {
     div()
         .flex()
@@ -649,6 +805,14 @@ fn graph(
         .on_click(click(cx, key, move |this, k, _, cx| {
             this.db_plan_select(k, id, cx)
         }))
+        .on_mouse_down(MouseButton::Right, {
+            let k = key.to_string();
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                let at = (f32::from(event.position.x), f32::from(event.position.y));
+                this.db_plan_menu(&k, Some((id, at)), cx);
+            })
+        })
         .child(
             elided(
                 crate::ui::eid2("db-plan-node-title", tab.session, id),
@@ -676,7 +840,7 @@ fn graph(
                     worst.map_or_else(theme::accent, severity_colour),
                 ))),
         )
-        .child(badges(marks, tab.notes_on(id).count()));
+        .child(badges(tab, id, marks));
         board.block((x, y, CARD.0, CARD.1), card);
     }
     blocks::scroller(crate::ui::eid("db-plan-graph", tab.session), &tab.scroll)
@@ -685,10 +849,17 @@ fn graph(
 }
 
 /// `▲ High ▲ Medium ◆ 2`: one mark per severity above Info, then how many more, then the agents'
-/// notes on the node in `agent_controlled` ink (`✎ 1`).
-fn badges(marks: &NodeMarks, notes: usize) -> AnyElement {
+/// notes on the node in `agent_controlled` ink (`✎ 1`). The notes mark's tooltip holds every
+/// note in full, with its agent's name.
+fn badges(tab: &DbPlanTab, node: usize, marks: &NodeMarks) -> AnyElement {
     let sevs = &marks.severities;
     let total = marks.count;
+    let texts: Vec<String> = tab
+        .notes_on(node)
+        .map(|n| format!("{}: {}", n.agent, n.text))
+        .collect();
+    let notes = texts.len();
+    let full: SharedString = texts.join("\n\n").into();
     div()
         .flex()
         .flex_row()
@@ -702,7 +873,16 @@ fn badges(marks: &NodeMarks, notes: usize) -> AnyElement {
             this.child(mono(format!("◆ {total}"), theme::text_faint()).text_size(meta()))
         })
         .when(notes > 0, |this| {
-            this.child(mono(format!("✎ {notes}"), theme::agent_controlled()).text_size(meta()))
+            this.child(
+                div()
+                    .id(crate::ui::eid2("db-plan-notes", tab.session, node))
+                    .child(
+                        mono(format!("✎ {notes}"), theme::agent_controlled()).text_size(meta()),
+                    )
+                    .tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(full.clone()).build(window, cx)
+                    }),
+            )
         })
         .into_any_element()
 }
@@ -1169,6 +1349,18 @@ fn compare_view(tab: &DbPlanTab) -> AnyElement {
         .min_h(px(0.))
         .overflow_scroll()
         .p_2()
+        .when_some(tab.what_if.as_ref(), |d, index| {
+            d.child(
+                div()
+                    .pb_2()
+                    .text_size(meta())
+                    .text_color(theme::agent_controlled())
+                    .child(format!(
+                        "What-if with a hypothetical index (HypoPG). Estimates only: nothing \
+                         was built. {index}"
+                    )),
+            )
+        })
         .child(head(vec![
             cell("Total", 180.0, false, faint()),
             cell(labels[0].clone(), 120.0, true, faint()),
@@ -1268,6 +1460,21 @@ fn proposals(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> Vec<AnyE
                         .flex()
                         .flex_row()
                         .gap_2()
+                        // Try: the index as a hypothetical one (HypoPG), nothing built
+                        .when(
+                            p.kind == kubiq_proto::db::DbProposalKind::Index && tab.can_try(),
+                            |d| {
+                                let sql = p.sql.clone();
+                                d.child(ghost_button(
+                                    crate::ui::eid2("db-plan-try", tab.session, id),
+                                    Some(IconName::Eye),
+                                    "Try",
+                                    click(cx, key, move |this, k, _, cx| {
+                                        this.db_plan_try(k, sql.clone(), cx)
+                                    }),
+                                ))
+                            },
+                        )
                         .when(tab.conn.is_some(), |d| {
                             d.child(ghost_button(
                                 crate::ui::eid2("db-plan-apply", tab.session, id),
@@ -1514,6 +1721,27 @@ fn findings_list(
             crate::ui::eid2("db-plan-finding", tab.session, i),
             f.node == Some(tab.selected),
         );
+        // Ask agent to fix it, and Try its suggested index when HypoPG is there
+        let index = tab.finding_index(i).filter(|_| tab.can_try());
+        let row = row
+            .when_some(index, |row, sql| {
+                row.child(ghost_button(
+                    crate::ui::eid2("db-plan-finding-try", tab.session, i),
+                    Some(IconName::Eye),
+                    "Try",
+                    click(cx, key, move |this, k, _, cx| {
+                        this.db_plan_try(k, sql.clone(), cx)
+                    }),
+                ))
+            })
+            .child(ghost_button(
+                crate::ui::eid2("db-plan-finding-ask", tab.session, i),
+                Some(IconName::Bot),
+                "Ask agent",
+                click(cx, key, move |this, k, window, cx| {
+                    this.db_plan_ask(k, plan::AskAbout::Finding(i), window, cx)
+                }),
+            ));
         match f.node {
             Some(id) => row
                 .cursor_pointer()

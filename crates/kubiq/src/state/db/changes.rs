@@ -17,7 +17,7 @@
 
 use kubiq_db::pg::acl::{TABLE_PRIVILEGES, rank};
 use kubiq_db::pg::change::{
-    ColumnDef, PgChange, Render, TableTarget, batch_is_transactional, carries_secret, render,
+    ColumnDef, Grantee, PgChange, Render, TableTarget, batch_is_transactional, carries_secret, render,
     render_batch,
 };
 use kubiq_db::pg::{PgColumn, TableProps};
@@ -112,8 +112,8 @@ pub fn slot(change: &PgChange) -> Slot {
                 .unwrap_or_else(|| index.columns.join(", ")),
         ),
         PgChange::DropIndex { name, .. } => Slot::DropIndex(name.clone()),
-        PgChange::Grant { grantee, .. } => Slot::Grant(grantee.clone()),
-        PgChange::Revoke { grantee, .. } => Slot::Revoke(grantee.clone()),
+        PgChange::Grant { grantee, .. } => Slot::Grant(grantee.to_string()),
+        PgChange::Revoke { grantee, .. } => Slot::Revoke(grantee.to_string()),
         PgChange::CreateRole { name, .. } => Slot::CreateRole(name.clone()),
         PgChange::AlterRole { name, attrs } if attrs.password.is_some() => {
             Slot::RolePassword(name.clone())
@@ -140,8 +140,8 @@ pub fn slot(change: &PgChange) -> Slot {
         PgChange::SetTablespaceOwner { name, .. } => Slot::TablespaceOwner(name.clone()),
         PgChange::SetTablespaceComment { name, .. } => Slot::TablespaceComment(name.clone()),
         PgChange::DropTablespace { name } => Slot::DropTablespace(name.clone()),
-        PgChange::GrantOn { grantee, .. } => Slot::Grant(grantee.clone()),
-        PgChange::RevokeOn { grantee, .. } => Slot::Revoke(grantee.clone()),
+        PgChange::GrantOn { grantee, .. } => Slot::Grant(grantee.to_string()),
+        PgChange::RevokeOn { grantee, .. } => Slot::Revoke(grantee.to_string()),
         PgChange::SetViewOption { name, .. } => Slot::Object(format!("option:{name}")),
         other => Slot::Object(object_key(other).to_string()),
     }
@@ -860,7 +860,7 @@ impl ChangeBatch {
             Slot::Revoke(grantee.to_string()),
             (!removed.is_empty()).then(|| PgChange::Revoke {
                 table: table.clone(),
-                grantee: grantee.to_string(),
+                grantee: Grantee::from_listed(grantee),
                 privileges: removed,
             }),
         );
@@ -868,7 +868,7 @@ impl ChangeBatch {
             Slot::Grant(grantee.to_string()),
             (!granted.is_empty()).then(|| PgChange::Grant {
                 table: table.clone(),
-                grantee: grantee.to_string(),
+                grantee: Grantee::from_listed(grantee),
                 privileges: granted,
                 with_grant,
             }),
@@ -880,8 +880,8 @@ impl ChangeBatch {
         self.changes
             .iter()
             .filter_map(|c| match c {
-                PgChange::Grant { grantee, .. } if !held.contains(&grantee.as_str()) => {
-                    Some(grantee.as_str())
+                PgChange::Grant { grantee, .. } if !held.contains(&grantee.listed()) => {
+                    Some(grantee.listed())
                 }
                 _ => None,
             })
@@ -1202,7 +1202,7 @@ mod tests {
             batch.get(&Slot::Revoke("app".into())),
             Some(&PgChange::Revoke {
                 table: table(),
-                grantee: "app".into(),
+                grantee: Grantee::Role("app".into()),
                 privileges: vec!["INSERT".into()],
             })
         );
@@ -1219,7 +1219,7 @@ mod tests {
             batch.get(&Slot::Grant("app".into())),
             Some(&PgChange::Grant {
                 table: table(),
-                grantee: "app".into(),
+                grantee: Grantee::Role("app".into()),
                 privileges: have.privileges.clone(),
                 with_grant: true,
             })
@@ -1259,7 +1259,7 @@ mod tests {
             batch.get(&Slot::Grant("app".into())),
             Some(&PgChange::Grant {
                 table: table(),
-                grantee: "app".into(),
+                grantee: Grantee::Role("app".into()),
                 privileges: vec!["UPDATE".into()],
                 with_grant: false,
             })
@@ -1274,7 +1274,7 @@ mod tests {
             batch.get(&Slot::Grant("app".into())),
             Some(&PgChange::Grant {
                 table: table(),
-                grantee: "app".into(),
+                grantee: Grantee::Role("app".into()),
                 privileges: vec!["INSERT".into(), "UPDATE".into(), "DELETE".into()],
                 with_grant: true,
             })

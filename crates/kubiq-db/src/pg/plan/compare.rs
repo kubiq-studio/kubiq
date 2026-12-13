@@ -115,6 +115,40 @@ pub fn compare(before: &Analysis, after: &Analysis) -> Comparison {
     }
 }
 
+/// The delta in a few lines, for the report to an agent after a proposal ran (§12.3): each total
+/// both sides have and that changed, then the findings gone and the new ones.
+pub fn summary(c: &Comparison) -> String {
+    let fmt = |v: f64| {
+        if v.fract() == 0.0 {
+            format!("{v:.0}")
+        } else {
+            format!("{v:.2}")
+        }
+    };
+    let mut lines: Vec<String> = c
+        .totals
+        .iter()
+        .filter_map(|t| match (t.before, t.after) {
+            (Some(b), Some(a)) if b != a => {
+                let pct = change(t.before, t.after)
+                    .map_or_else(String::new, |p| format!(" ({p:+.0} %)"));
+                Some(format!("{}: {} → {}{pct}", t.label, fmt(b), fmt(a)))
+            }
+            _ => None,
+        })
+        .collect();
+    if lines.is_empty() {
+        lines.push("No total changed.".into());
+    }
+    for (head, list) in [("Findings gone:", &c.gone), ("New findings:", &c.new)] {
+        if !list.is_empty() {
+            lines.push(head.into());
+            lines.extend(list.iter().map(|f| format!("- {f}")));
+        }
+    }
+    lines.join("\n")
+}
+
 /// The change from `before` to `after` in percent, when both are there and `before` is not zero.
 pub fn change(before: Option<f64>, after: Option<f64>) -> Option<f64> {
     match (before, after) {

@@ -1308,7 +1308,7 @@ fn an_agents_editor_run_is_shown_to_everyone_and_any_window_may_stop_it() {
 /// The driver's own live suite is `kubiq_db::driver::postgres::live`.
 #[test]
 fn postgres_advanced_mode_end_to_end() {
-    use kubiq_db::pg::change::{PgChange, RoleAttrs, RolePassword, TableTarget};
+    use kubiq_db::pg::change::{Grantee, PgChange, RoleAttrs, RolePassword, TableTarget};
     let Some(url) = std::env::var("DBX_TEST_PG_URL").ok().filter(|u| !u.is_empty()) else {
         return;
     };
@@ -1407,7 +1407,7 @@ fn postgres_advanced_mode_end_to_end() {
             create,
             PgChange::Grant {
                 table: t.clone(),
-                grantee: role.into(),
+                grantee: Grantee::Role(role.into()),
                 privileges: vec!["SELECT".into()],
                 with_grant: false,
             },

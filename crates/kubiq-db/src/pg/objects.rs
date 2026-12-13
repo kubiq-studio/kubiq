@@ -1072,12 +1072,8 @@ fn replace_matview(
             ));
         }
         let held = PgPrivilege {
-            // `grant_lines` quotes the name itself
-            grantee: if g.grantee.trim().eq_ignore_ascii_case("public") {
-                "PUBLIC".to_string()
-            } else {
-                nonempty("grantee", &g.grantee)?
-            },
+            // `grant_lines` quotes the name itself, and reads the listed `PUBLIC` as the keyword.
+            grantee: nonempty("grantee", &g.grantee)?,
             grantor: String::new(),
             privileges: g.privileges.clone(),
             grantable: g.grantable.clone(),
@@ -1987,6 +1983,7 @@ pub fn function_ddl(f: &PgFunction) -> String {
 mod tests {
     use super::super::change::{render, render_batch, validate_batch};
     use super::*;
+    use crate::pg::change::Grantee;
     use PgChange::*;
 
     fn sql(c: &PgChange) -> String {
@@ -2737,7 +2734,7 @@ mod tests {
                 object: GrantTarget::Database {
                     name: "shop".into()
                 },
-                grantee: "public".into(),
+                grantee: Grantee::Public,
                 privileges: vec!["connect".into(), "temp".into()],
                 with_grant: false
             }),
@@ -2746,7 +2743,7 @@ mod tests {
         assert_eq!(
             sql(&RevokeOn {
                 object: GrantTarget::Function(f()),
-                grantee: "app".into(),
+                grantee: Grantee::Role("app".into()),
                 privileges: vec!["EXECUTE".into()],
             }),
             "REVOKE EXECUTE ON FUNCTION public.add(a integer, b integer) FROM app"
@@ -2754,7 +2751,7 @@ mod tests {
         assert_eq!(
             sql(&GrantOn {
                 object: GrantTarget::Sequence(t("s")),
-                grantee: "app".into(),
+                grantee: Grantee::Role("app".into()),
                 privileges: vec!["ALL".into()],
                 with_grant: true
             }),
@@ -2763,7 +2760,7 @@ mod tests {
         assert!(
             err(&GrantOn {
                 object: GrantTarget::Schema { name: "s".into() },
-                grantee: "app".into(),
+                grantee: Grantee::Role("app".into()),
                 privileges: vec!["SELECT".into()],
                 with_grant: false
             })

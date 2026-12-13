@@ -19,7 +19,7 @@ use crate::conn::{ConnectionConfig, parse_connection_string};
 use crate::driver::{Connection, DbError, TableRef, connect};
 use crate::pg::TableProps;
 use crate::pg::change::{
-    ColumnDef, IndexDef, PgChange, Render, RoleAttrs, RolePassword, TableTarget,
+    ColumnDef, Grantee, IndexDef, PgChange, Render, RoleAttrs, RolePassword, TableTarget,
     batch_is_transactional, render, render_batch,
 };
 use crate::value::Value;
@@ -540,19 +540,19 @@ fn every_table_change_applies() {
             },
             PgChange::Grant {
                 table: t.clone(),
-                grantee: "kubiq_live_grantee".into(),
+                grantee: Grantee::Role("kubiq_live_grantee".into()),
                 privileges: vec!["SELECT".into(), "UPDATE".into()],
                 with_grant: true,
             },
             PgChange::Grant {
                 table: t.clone(),
-                grantee: "public".into(),
+                grantee: Grantee::Public,
                 privileges: vec!["ALL".into()],
                 with_grant: false,
             },
             PgChange::Revoke {
                 table: t.clone(),
-                grantee: "PUBLIC".into(),
+                grantee: Grantee::Public,
                 privileges: vec!["DELETE".into(), "TRUNCATE".into()],
             },
         ],
@@ -1143,6 +1143,60 @@ fn settings_read() {
         all.iter()
             .any(|s| s.name == "max_connections" && s.context == "postmaster")
     );
+}
+
+// ---- what-if indexes (HypoPG) -------------------------------------------------------------------
+
+/// A hypothetical index changes the plan, leaves nothing behind, and needs the extension. The
+/// HypoPG part is skipped when the server has no `hypopg` package.
+#[test]
+fn a_hypothetical_index_changes_the_plan_and_leaves_nothing() {
+    let Some(cfg) = server() else { return };
+    let mut admin = connect(&cfg).unwrap();
+    let mut c = fresh_db(&mut admin, &cfg, "kubiq_live_hypo");
+    c.execute("CREATE TABLE t (id int, v int)").unwrap();
+    c.execute("INSERT INTO t SELECT g, g % 1000 FROM generate_series(1, 50000) g")
+        .unwrap();
+    c.execute("ANALYZE t").unwrap();
+    let sql = "SELECT * FROM t WHERE v = 5";
+    let index = "CREATE INDEX ON public.t (v);";
+    let opts = crate::plan::ExplainOptions::default();
+    let missing = c.explain_hypothetical(sql, index, &opts);
+    assert!(
+        matches!(&missing, Err(DbError::Query(m)) if m.contains("HypoPG is not installed")),
+        "{missing:?}"
+    );
+    if c.execute("CREATE EXTENSION hypopg").is_err() {
+        eprintln!("skipped: the server has no hypopg package");
+        return;
+    }
+    let before = c.explain_with(sql, &opts).unwrap();
+    assert!(before.raw.contains("Seq Scan"), "{}", before.raw);
+    let after = c.explain_hypothetical(sql, index, &opts).unwrap();
+    assert!(after.raw.contains("btree_t_v"), "{}", after.raw);
+    assert_eq!(
+        int(&mut c, "SELECT count(*) FROM hypopg_list_indexes"),
+        0,
+        "the reset dropped the index"
+    );
+    assert_eq!(int(&mut c, "SELECT count(*) FROM pg_indexes WHERE tablename = 't'"), 0);
+    // the session is clean and usable: a plain plan is the old one again
+    assert!(c.explain_with(sql, &opts).unwrap().raw.contains("Seq Scan"));
+    // anything but one CREATE INDEX is refused before the server sees it
+    for bad in ["DROP TABLE t", "CREATE INDEX ON t (v); DROP TABLE t"] {
+        assert!(c.explain_hypothetical(sql, bad, &opts).is_err(), "{bad}");
+    }
+    assert_eq!(int(&mut c, "SELECT count(*) FROM t"), 50000);
+    // a read-only connection runs it too: HypoPG writes backend memory only
+    let mut ro_cfg = on(&cfg, "kubiq_live_hypo");
+    ro_cfg.read_only = true;
+    let mut ro = connect(&ro_cfg).unwrap();
+    assert!(ro.explain_hypothetical(sql, index, &opts).unwrap().raw.contains("btree_t_v"));
+    drop(ro);
+    drop(c);
+    admin
+        .execute("DROP DATABASE IF EXISTS kubiq_live_hypo WITH (FORCE)")
+        .unwrap();
 }
 
 // ---- activity and the guarded signal -----------------------------------------------------------
@@ -1857,12 +1911,12 @@ mod objects {
                 },
                 PgChange::RevokeOn {
                     object: GrantTarget::Database { name: made.into() },
-                    grantee: "PUBLIC".into(),
+                    grantee: Grantee::Public,
                     privileges: vec!["TEMPORARY".into()],
                 },
                 PgChange::GrantOn {
                     object: GrantTarget::Database { name: made.into() },
-                    grantee: owner.clone(),
+                    grantee: Grantee::Role(owner.clone()),
                     privileges: vec!["CREATE".into()],
                     with_grant: true,
                 },
@@ -1940,7 +1994,7 @@ mod objects {
                     object: GrantTarget::Schema {
                         name: "extra".into(),
                     },
-                    grantee: "PUBLIC".into(),
+                    grantee: Grantee::Public,
                     privileges: vec!["USAGE".into()],
                     with_grant: false,
                 },
@@ -2099,7 +2153,7 @@ mod objects {
                 },
                 PgChange::GrantOn {
                     object: GrantTarget::Sequence(st.clone()),
-                    grantee: owner.clone(),
+                    grantee: Grantee::Role(owner.clone()),
                     privileges: vec!["SELECT".into(), "UPDATE".into()],
                     with_grant: false,
                 },
@@ -2157,7 +2211,7 @@ mod objects {
                 },
                 PgChange::RevokeOn {
                     object: GrantTarget::Function(target_fn.clone()),
-                    grantee: "PUBLIC".into(),
+                    grantee: Grantee::Public,
                     privileges: vec!["EXECUTE".into()],
                 },
                 PgChange::SetFunctionOwner {

@@ -349,13 +349,24 @@ pub fn view(
                 .child(SharedString::from(summary)),
         )
         .when(state.analysis.is_some(), |this| {
-            let view = cx.entity();
+            let (view, ask) = (cx.entity(), cx.entity());
             this.child(ghost_button(
                 ("db-plan-analyzer", result),
                 None,
                 "Open in analyzer",
                 move |_, _, cx| {
-                    view.update(cx, |this, cx| this.db_sql_open_analyzer(session, result, cx))
+                    view.update(cx, |this, cx| {
+                        this.db_sql_open_analyzer(session, result, cx);
+                    })
+                },
+            ))
+            // the plan opens in the analyzer, with its "Ask agent" send panel up (§12.2)
+            .child(ghost_button(
+                ("db-plan-ask", result),
+                Some(gpui_component::IconName::Bot),
+                "Ask agent",
+                move |_, window, cx| {
+                    ask.update(cx, |this, cx| this.db_sql_ask_agent(session, result, window, cx))
                 },
             ))
         });

@@ -127,8 +127,14 @@ pub struct DbEditor {
     pub agent_title: Option<String>,
 }
 
+/// The longest plan text the host keeps for agents, in bytes.
+pub const MAX_SHARED_PLAN: usize = 4 * 1024 * 1024;
+
 /// One PostgreSQL plan the host keeps for agents (`inbox-postgres-advanced.md` §12): the text as
 /// it came, in its own format, and what it is of. A redacted plan has `$n` in place of literals.
+/// The host refuses a `raw` longer than [`MAX_SHARED_PLAN`]. After the first
+/// [`Message::DbPlanAgent`](crate::messages::Message::DbPlanAgent) for a plan, `raw` is empty
+/// unless the message reveals the plan.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DbPlanShared {
     pub id: DbPlanId,
@@ -187,6 +193,10 @@ pub struct DbPlanProposal {
     pub findings: Vec<u32>,
     /// The agent's title.
     pub agent: String,
+    /// The proposing agent's conversation: the one told when the user settles it. `None` for a
+    /// terminal pane.
+    #[serde(default)]
+    pub agent_id: Option<crate::work::AgentId>,
 }
 
 /// A plan as agents left it: the plan, the agent bound to it, its notes and its open proposals.
@@ -253,7 +263,7 @@ pub enum DbListing {
 }
 
 /// What a SQL run does with its statements.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DbRun {
     Query,
     /// `analyze` executes the statement in a transaction that is rolled back. `buffers` asks
@@ -278,6 +288,16 @@ pub enum DbRun {
         serialize: bool,
         #[serde(default)]
         timing_off: bool,
+    },
+    /// PostgreSQL with HypoPG: the plain plan of each statement as if `index` (one
+    /// `CREATE INDEX`) existed, without building it (`kubiq_db::pg::plan::hypo`). It runs
+    /// read-only whatever the lock says, and the answer is [`DbOutcome::Plan`].
+    WhatIf {
+        index: String,
+        #[serde(default)]
+        buffers: bool,
+        #[serde(default)]
+        generic_plan: bool,
     },
 }
 
@@ -506,6 +526,20 @@ mod tests {
                     timeout_ms: Some(30_000),
                     row_limit: Some(1_000),
                 },
+            },
+            Message::DbQuery {
+                project_id,
+                conn,
+                session,
+                query,
+                database: None,
+                statements: vec!["select * from t where v = 5".into()],
+                run: DbRun::WhatIf {
+                    index: "CREATE INDEX ON t (v)".into(),
+                    buffers: true,
+                    generic_plan: false,
+                },
+                opts: DbRunOptions::default(),
             },
             Message::DbApplyEdits {
                 project_id,
@@ -924,6 +958,7 @@ mod tests {
                         reason: "filter".into(),
                         findings: vec![0],
                         agent: "Claude".into(),
+                        agent_id: Some(crate::work::AgentId::generate()),
                     }],
                 }),
                 reveal: true,

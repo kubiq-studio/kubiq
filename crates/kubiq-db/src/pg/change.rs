@@ -159,17 +159,16 @@ pub enum PgChange {
         concurrently: bool,
     },
     // ── Privileges ───────────────────────────────────────────────────
-    /// `grantee` is a role name or `PUBLIC`; `privileges` are keywords from
-    /// [`super::acl::TABLE_PRIVILEGES`].
+    /// `privileges` are keywords from [`super::acl::TABLE_PRIVILEGES`].
     Grant {
         table: TableTarget,
-        grantee: String,
+        grantee: Grantee,
         privileges: Vec<String>,
         with_grant: bool,
     },
     Revoke {
         table: TableTarget,
-        grantee: String,
+        grantee: Grantee,
         privileges: Vec<String>,
     },
     // ── Roles ────────────────────────────────────────────────────────
@@ -390,15 +389,50 @@ pub enum PgChange {
     /// [`GrantTarget::privileges`], or `ALL`.
     GrantOn {
         object: GrantTarget,
-        grantee: String,
+        grantee: Grantee,
         privileges: Vec<String>,
         with_grant: bool,
     },
     RevokeOn {
         object: GrantTarget,
-        grantee: String,
+        grantee: Grantee,
         privileges: Vec<String>,
     },
+}
+
+/// Who a privilege goes to: the `PUBLIC` pseudo-role, or one role by its exact name. A role may
+/// be named `PUBLIC` or `Public`: it is a [`Grantee::Role`], and only [`Grantee::Public`] renders
+/// the keyword.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Grantee {
+    Public,
+    Role(String),
+}
+
+impl Grantee {
+    /// A grantee as the privilege readers list it ([`super::PgPrivilege::grantee`]): the text
+    /// `PUBLIC` is the pseudo-role, anything else is a role name.
+    pub fn from_listed(text: &str) -> Self {
+        if text == "PUBLIC" {
+            Self::Public
+        } else {
+            Self::Role(text.to_string())
+        }
+    }
+
+    /// The text the privilege readers list: `PUBLIC`, or the role name.
+    pub fn listed(&self) -> &str {
+        match self {
+            Self::Public => "PUBLIC",
+            Self::Role(name) => name,
+        }
+    }
+}
+
+impl fmt::Display for Grantee {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.listed())
+    }
 }
 
 pub use super::objects::{
@@ -889,11 +923,11 @@ pub(super) fn comment_text(comment: &Option<String>) -> String {
         .map_or_else(|| "NULL".to_string(), quote_literal)
 }
 
-pub(super) fn grantee_name(grantee: &str) -> Result<String, String> {
-    if grantee.trim().eq_ignore_ascii_case("public") {
-        Ok("PUBLIC".into())
-    } else {
-        ident("grantee", grantee)
+/// `PUBLIC` for the pseudo-role, else the role name quoted verbatim.
+pub(super) fn grantee_name(grantee: &Grantee) -> Result<String, String> {
+    match grantee {
+        Grantee::Public => Ok("PUBLIC".into()),
+        Grantee::Role(name) => ident("grantee", name),
     }
 }
 
@@ -1375,7 +1409,7 @@ mod tests {
         assert_eq!(
             sql(&Grant {
                 table: t(),
-                grantee: "app".into(),
+                grantee: Grantee::Role("app".into()),
                 privileges: vec!["select".into(), "UPDATE".into()],
                 with_grant: true
             }),
@@ -1384,7 +1418,7 @@ mod tests {
         assert_eq!(
             sql(&Grant {
                 table: t(),
-                grantee: "PUBLIC".into(),
+                grantee: Grantee::Public,
                 privileges: vec!["ALL".into()],
                 with_grant: false
             }),
@@ -1393,10 +1427,30 @@ mod tests {
         assert_eq!(
             sql(&Revoke {
                 table: t(),
-                grantee: "Bob".into(),
+                grantee: Grantee::Role("Bob".into()),
                 privileges: vec!["INSERT".into()]
             }),
             "REVOKE INSERT ON TABLE public.orders FROM \"Bob\""
+        );
+        // A role named like the pseudo-role is a role, quoted verbatim.
+        for (role, quoted) in [
+            ("PUBLIC", "\"PUBLIC\""),
+            ("Public", "\"Public\""),
+            (" public ", "\" public \""),
+        ] {
+            assert_eq!(
+                sql(&Revoke {
+                    table: t(),
+                    grantee: Grantee::Role(role.into()),
+                    privileges: vec!["SELECT".into()]
+                }),
+                format!("REVOKE SELECT ON TABLE public.orders FROM {quoted}")
+            );
+        }
+        assert_eq!(Grantee::from_listed("PUBLIC"), Grantee::Public);
+        assert_eq!(
+            Grantee::from_listed("public"),
+            Grantee::Role("public".into())
         );
     }
 
@@ -1890,7 +1944,7 @@ mod tests {
         assert!(err(&idx("a; b")).contains("predicate"));
         let grant = |p: &[&str]| Grant {
             table: t(),
-            grantee: "x".into(),
+            grantee: Grantee::Role("x".into()),
             privileges: p.iter().map(|s| s.to_string()).collect(),
             with_grant: false,
         };
@@ -1900,7 +1954,7 @@ mod tests {
         assert!(
             err(&Grant {
                 table: t(),
-                grantee: "".into(),
+                grantee: Grantee::Role("".into()),
                 privileges: vec!["SELECT".into()],
                 with_grant: false
             })

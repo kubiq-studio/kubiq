@@ -544,3 +544,14 @@ fn formats() {
     assert_eq!(model::number(3.0), "3");
     assert_eq!(model::number(401.33), "401.33");
 }
+
+#[test]
+fn the_compare_summary_names_what_changed() {
+    let (before, after) = (analyze(ORDERS).unwrap(), analyze(ESTIMATE).unwrap());
+    let text = compare::summary(&compare::compare(&before, &after));
+    assert!(text.contains("Total cost: "), "{text}");
+    assert!(text.contains(" → "), "{text}");
+    assert!(text.contains("Findings gone:\n- "), "{text}");
+    let same = compare::summary(&compare::compare(&before, &before));
+    assert_eq!(same, "No total changed.");
+}

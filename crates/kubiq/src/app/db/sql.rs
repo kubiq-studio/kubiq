@@ -54,20 +54,16 @@ impl AppState {
     }
 
     /// [`Self::open_db_sql`] with the editor's first text — an explorer's *Open in SQL editor*
-    /// seeds a `SELECT`.
+    /// seeds a `SELECT`. The new tab's session.
     pub fn open_db_sql_text(
         &mut self,
         conn: DbConnId,
         database: Option<String>,
         text: String,
         cx: &mut Context<Self>,
-    ) {
-        let Some(project) = self.project(cx) else {
-            return;
-        };
-        let Some(open) = self.projects.get_mut(&project) else {
-            return;
-        };
+    ) -> Option<DbSessionId> {
+        let project = self.project(cx)?;
+        let open = self.projects.get_mut(&project)?;
         let mut tab = DbSqlTab::new(conn, database);
         tab.text = text;
         let (key, session) = (tab.key(), tab.session);
@@ -78,6 +74,7 @@ impl AppState {
             .push(PanelEdit::Reveal(PanelKind::DbSql(key)));
         self.save_db_sql_draft(project, session);
         cx.notify();
+        Some(session)
     }
 
     // ── Widgets ─────────────────────────────────────────────────────
@@ -1006,6 +1003,12 @@ impl AppState {
         if to_plan {
             self.on_db_plan_result(project, reply, cx);
             return;
+        }
+        // The end of a run in a SQL tab an applied proposal went to (§12.3): the plan tab
+        // explains again, or reports the failure.
+        if reply.last || reply.result.is_err() {
+            let error = reply.result.as_ref().err().map(|f| f.message.clone());
+            self.db_plan_applied_ran(project, reply.session, error, cx);
         }
         let Some(open) = self.projects.get_mut(&project) else {
             return;

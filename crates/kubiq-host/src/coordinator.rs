@@ -223,12 +223,13 @@ pub fn start(
         drones,
         crate::runbook::Registry::new(),
         crate::ext::Registry::new(),
+        crate::mcp::ext::Registry::new(),
     )
 }
 
 /// [`start`], with the runbook providers an edition registered (templating and history,
-/// `crate::runbook`) and its extension handlers (`crate::ext`, `D265`). The base binary hands in
-/// two empty registries.
+/// `crate::runbook`), its extension handlers (`crate::ext`, `D265`) and its MCP servers
+/// (`crate::mcp::ext`, `D268`). The base binary hands in three empty registries.
 #[allow(clippy::too_many_arguments)]
 pub fn start_with(
     host: HostEnd,
@@ -242,12 +243,14 @@ pub fn start_with(
     drones: crate::drone_modes::DroneModes,
     runbooks: crate::runbook::Registry,
     exts: crate::ext::Registry,
+    mcp_servers: crate::mcp::ext::Registry,
 ) {
     thread::Builder::new()
         .name("kubiq-coordinator".to_string())
         .spawn(move || {
             let mut coordinator = Coordinator::new(
-                host, root, projects, work, settings, providers, runners, pending, drones, runbooks,
+                host, root, projects, work, settings, providers, runners, pending, drones,
+                runbooks, mcp_servers,
             );
             coordinator.exts = exts;
             coordinator.sync_drone_modes();
@@ -1123,6 +1126,7 @@ impl Coordinator {
         pending: Vec<Reply>,
         mut drones: crate::drone_modes::DroneModes,
         runbook_providers: crate::runbook::Registry,
+        mcp_servers: crate::mcp::ext::Registry,
     ) -> Self {
         drones.bind(host.mailbox(To::Everyone));
         let runners = Arc::new(runners);
@@ -1270,12 +1274,20 @@ impl Coordinator {
             }),
             Some(crate::mcp::BrowserReach::new(browser_commands.clone())),
             Some(crate::mcp::RemoteReach::new(remote_calls.clone())),
-            vec![
+            [
                 crate::mcp::runbook_reach(runbooks.clone()),
                 crate::mcp::notebook_reach(notebooks.clone()),
                 crate::mcp::workspaces_reach(workspace_asks.0.clone(), host.voice()),
                 crate::mcp::code_reach(code_asks.0.clone(), host.voice()),
-            ],
+            ]
+            .into_iter()
+            // An edition's servers (`D268`): into the catalogue, and served the same way.
+            .chain(mcp_servers.services(crate::mcp::ext::Reach {
+                everyone: host.mailbox(To::Everyone),
+                sql: sql.clone(),
+                db: db.reach(),
+            }))
+            .collect(),
         )
         .inspect_err(|error| {
             tracing::warn!("Kubiq's own MCP servers are not available: {error:#}");
@@ -2330,6 +2342,8 @@ impl Coordinator {
                 // tasks on disk are already gone. This is the memory that was left, and this
                 // is the only place that knows both services.
                 self.work.lock().forget(project_id);
+                // The plans agents named (`D267`) live in memory only.
+                self.sql.plans.forget(project_id);
                 self.git_forget(client, project_id);
                 // Dropping a watch stops its `notify` handle and ends its debounce thread — the
                 // catalogue no longer holds this project, so nothing should still be sending
@@ -5350,7 +5364,10 @@ impl Coordinator {
             // ── the plans agents name (`D267`) ───────────────────────
             // In memory, beside the SQL servers' writes: answered here, without a thread.
             Message::DbPlanPublish { project_id, plan } => {
-                self.sql.plans.keep(project_id, *plan);
+                // the window checks the size first: a refusal here is only logged
+                if let Err(e) = self.sql.plans.keep(project_id, *plan) {
+                    tracing::warn!("a plan was not kept for agents: {e}");
+                }
             }
             Message::DbPlanProposalDone {
                 project_id,
@@ -5368,11 +5385,13 @@ impl Coordinator {
                     node: None,
                 });
                 let p = &settled.proposal;
+                // Apply only opens the SQL in a SQL tab: the user runs it there, or does not.
+                // When it ran, the window explains again and reports the delta.
                 let text = if applied {
                     format!(
-                        "The user applied your {} proposal {} on plan {plan}:\n{}\nCheck that it \
-                         helped: explain the statement again, then compare_plans {plan} with the \
-                         new plan id.",
+                        "The user opened your {} proposal {} on plan {plan} in a SQL tab:\n{}\n\
+                         Nothing has run yet. If the user runs it, Kubiq explains the statement \
+                         again and sends you the change in a later message.",
                         p.kind.label(),
                         p.id,
                         p.sql
@@ -11495,6 +11514,7 @@ mod tests {
             pending,
             crate::drone_modes::DroneModes::new(None, Default::default()),
             crate::runbook::Registry::new(),
+            crate::mcp::ext::Registry::new(),
         );
         let client = hub.connect();
         (coordinator, client)

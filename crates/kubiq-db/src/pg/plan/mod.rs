@@ -12,6 +12,7 @@
 //! - [`compare`]: two plans of one statement, side by side
 //! - [`redact`]: the literals of a statement and its plan, replaced by `$n` placeholders
 //! - [`answer`]: the plan tools' answers — one node, a subtree, a comparison
+//! - [`hypo`]: what-if indexes with HypoPG — the index check and the SQL around it
 //!
 //! [`analyze`] reads, enriches and checks in one call. [`digest`] is what an agent gets from
 //! `explain` and `analyze_plan`: a compact summary with the finding ids. All of it is pure: no
@@ -25,6 +26,7 @@ pub mod compare;
 pub mod doc;
 pub mod enrich;
 pub mod findings;
+pub mod hypo;
 pub mod model;
 pub mod read;
 pub mod redact;

@@ -15,7 +15,7 @@
 use std::any::Any;
 
 use kubiq_db::pg::acl::rank_in;
-use kubiq_db::pg::change::{PgChange, TableTarget};
+use kubiq_db::pg::change::{Grantee, PgChange, TableTarget};
 use kubiq_db::pg::objects::{
     DROP_DATABASE_FORCE, DatabaseOptions, GrantTarget, KeptGrant, MatviewKeep, OwnedBy, PgObject,
     PgObjectProps, PgObjectRef, SECURITY_INVOKER, SequenceOptions, maintenance_database, pg_bool,
@@ -1434,7 +1434,7 @@ fn grant_change(
     grant: bool,
     with_grant: bool,
 ) -> PgChange {
-    let grantee = grantee.to_string();
+    let grantee = Grantee::from_listed(grantee);
     let target = match object {
         PgObject::View(v) => {
             let table = view_target(v).0;

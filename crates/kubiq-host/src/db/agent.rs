@@ -219,6 +219,7 @@ impl AgentDb {
         database: Option<String>,
         sql: String,
         explain: kubiq_db::ExplainOptions,
+        hypothetical: Option<String>,
         read_only: bool,
         timeout: Duration,
     ) -> Result<kubiq_db::Plan, DbFailure> {
@@ -232,6 +233,7 @@ impl AgentDb {
             database: database.or(stored.config.database),
             sql,
             explain,
+            hypothetical,
             read_only: read_only || !may_write,
             reply,
         };

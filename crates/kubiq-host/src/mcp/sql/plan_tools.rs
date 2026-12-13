@@ -1,6 +1,7 @@
 //! The plan tools (`inbox-postgres-advanced.md` §12.1), on the read server and so on both:
-//! `analyze_plan`, `save_plan`, `read_plan`, `compare_plans`, `show_plan`, `annotate_plan` and
-//! `propose`. `explain` is in the parent module, with the other tools that reach a server.
+//! `analyze_plan`, `save_plan`, `read_plan`, `compare_plans`, `show_plan`, `annotate_plan`,
+//! `propose` and `try_index` (HypoPG). `explain` is in the parent module, with the other tools
+//! that reach a server.
 //!
 //! A plan is named by the [`DbPlanId`] `explain` or `analyze_plan` gave, by the
 //! `kubiq://<project>/db/plan/<id>#node=<n>` link of an "Ask agent" prompt, or by a `*.pgplan.md`
@@ -60,7 +61,7 @@ pub(super) fn keep(
     database: Option<String>,
     sql: &str,
     raw: String,
-) -> DbPlanId {
+) -> Result<DbPlanId, String> {
     let id = reach.plans.keep(
         who.project,
         DbPlanShared {
@@ -72,9 +73,9 @@ pub(super) fn keep(
             database,
             redacted: false,
         },
-    );
+    )?;
     reach.plans.bind(who.project, id, &actor(who));
-    id
+    Ok(id)
 }
 
 /// The digest of `explain` and `analyze_plan`: the plan id, the totals, the slowest nodes and the
@@ -176,7 +177,7 @@ fn from_file(who: &Who, reach: &SqlReach, rel: &str) -> Result<DbPlanId, String>
     let title = parsed.title.unwrap_or_else(|| title_of(&sql));
     let id = reach.plans.keep_file(
         who.project,
-        rel,
+        &path.to_string_lossy(),
         DbPlanShared {
             id: DbPlanId::generate(),
             title,
@@ -186,7 +187,7 @@ fn from_file(who: &Who, reach: &SqlReach, rel: &str) -> Result<DbPlanId, String>
             database: parsed.database,
             redacted: false,
         },
-    );
+    )?;
     Ok(id)
 }
 
@@ -204,6 +205,7 @@ fn announce(
     reveal: bool,
     node: Option<usize>,
 ) {
+    let state = reach.plans.for_window(who.project, state, reveal);
     reach.db.announce(Message::DbPlanAgent {
         project_id: who.project,
         state: Box::new(state),
@@ -218,7 +220,7 @@ pub(super) fn analyze_plan(who: &Who, args: &Args, reach: &SqlReach) -> Result<V
     let raw = args.required_text("plan")?.to_string();
     let sql = args.optional("query")?.unwrap_or_default();
     let a = analyze(&raw)?;
-    let id = keep(reach, who, None, None, &sql, raw);
+    let id = keep(reach, who, None, None, &sql, raw)?;
     digest_answer(&a, id, None)
 }
 
@@ -270,6 +272,70 @@ pub(super) fn compare_plans(who: &Who, args: &Args, reach: &SqlReach) -> Result<
     if let Value::Object(map) = &mut value {
         map.insert("before".into(), json!(before.plan.id.to_string()));
         map.insert("after".into(), json!(after.plan.id.to_string()));
+    }
+    toon_of(&value)
+}
+
+/// `try_index`: the plan's statement planned again as if an index existed (HypoPG), without
+/// building it. Two plain plans on the plan's connection, both read-only: one as the server
+/// stands, one with the hypothetical index. The second is kept under a new plan id. Answers the
+/// delta, and whether the planner used the index.
+pub(super) fn try_index(who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, String> {
+    let (state, _) = resolve_plan(who, args, "plan", reach)?;
+    let index = kubiq_db::pg::plan::hypo::check_index(args.required_text("index")?)?;
+    let timeout = super::timeout_of(args)?;
+    let plan = &state.plan;
+    let conn_id = plan
+        .conn
+        .ok_or("this plan has no connection: it was pasted or read from a file")?;
+    if plan.redacted {
+        return Err("this plan's statement is redacted, so it cannot be planned again".into());
+    }
+    if plan.sql.trim().is_empty() {
+        return Err("this plan has no statement to plan again".into());
+    }
+    let conn = eligible(false, who, reach)
+        .into_iter()
+        .find(|c| c.id == conn_id)
+        .ok_or("the plan's connection is not open to agents")?;
+    let run = |hypothetical: Option<String>| {
+        reach
+            .db
+            .explain(
+                who.key,
+                who.project,
+                &who.path,
+                conn.id,
+                plan.database.clone(),
+                plan.sql.clone(),
+                kubiq_db::ExplainOptions::default(),
+                hypothetical,
+                true,
+                timeout,
+            )
+            .map_err(|f| super::failure_text(&f))
+    };
+    let before = run(None)?;
+    let after = run(Some(index.clone()))?;
+    let c = compare(&analyze(&before.raw)?, &analyze(&after.raw)?);
+    // HypoPG names a hypothetical index `<oid>name`
+    let used = after.raw.contains("\"Index Name\": \"<");
+    let mut shared = plan.clone();
+    shared.id = DbPlanId::generate();
+    shared.title = title_of(&format!("what-if · {}", plan.title));
+    shared.raw = after.raw;
+    let id = reach.plans.keep(who.project, shared)?;
+    reach.plans.bind(who.project, id, &actor(who));
+    let mut value = answer::comparison(&c);
+    if let Value::Object(map) = &mut value {
+        map.insert("plan".into(), json!(id.to_string()));
+        map.insert("from".into(), json!(plan.id.to_string()));
+        map.insert("index".into(), json!(index));
+        map.insert("index_used".into(), json!(used));
+        map.insert(
+            "summary".into(),
+            json!("Estimates only: a hypothetical index changes the plan, not the data. Nothing was built. Propose the index if it helps."),
+        );
     }
     toon_of(&value)
 }

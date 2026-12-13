@@ -164,6 +164,7 @@ pub fn call(
         "show_plan" => plan_tools::show_plan(&who, &args, reach),
         "annotate_plan" => plan_tools::annotate_plan(&who, &args, reach),
         "propose" => plan_tools::propose(&who, &args, reach),
+        "try_index" => plan_tools::try_index(&who, &args, reach),
         "cancel_backend" => signal_backend(&who, &args, reach, false),
         "terminate_backend" => signal_backend(&who, &args, reach, true),
         "run_maintenance" => run_maintenance(&who, &args, reach),
@@ -783,6 +784,53 @@ fn file(reach: &SqlReach, write: PendingWrite) -> Result<Value, String> {
     }))
 }
 
+// ── for an edition's server (`super::super::ext`, `D268`) ─────────────────────────────────────
+
+/// The connection `named` (`None`: the agent's default) as the agent in `facts` may use it: `ro`
+/// or `rw` access to read, `rw` to write (`write`).
+pub fn resolve_conn(
+    write: bool,
+    facts: &AgentFacts,
+    reach: &SqlReach,
+    named: Option<String>,
+) -> Result<AgentConn, String> {
+    let who = Who::new(facts)?;
+    resolve(write, &who, reach, named)
+}
+
+/// File `write` on `conn` for the user's confirmation, as a write tool of the SQL servers does
+/// (`D262`). `conn` must come from [`resolve_conn`] with `write` on. `preview` is what the dialog
+/// shows. The outcome reaches the agent as its next prompt. Answers the tool's TOON reply.
+pub fn file_write(
+    facts: &AgentFacts,
+    reach: &SqlReach,
+    tool: &'static str,
+    conn: AgentConn,
+    database: Option<String>,
+    preview: Vec<String>,
+    write: Write,
+) -> Result<Value, String> {
+    if conn.agent.access != DbAgentAccess::Rw || conn.read_only {
+        return Err(format!(
+            "connection '{}' is read-only for agents: nothing can be written",
+            conn.name
+        ));
+    }
+    let caller = Who::new(facts)?.caller()?;
+    file(
+        reach,
+        PendingWrite {
+            caller,
+            tool,
+            conn,
+            database,
+            preview,
+            write,
+            decision: None,
+        },
+    )
+}
+
 // ── running a confirmed write ─────────────────────────────────────────────────────────────────
 
 /// Run one write the user applied, and say how it went. Called on the coordinator's settling
@@ -924,13 +972,14 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
                 write.database.clone(),
                 sql.clone(),
                 opts,
+                None,
                 *read_only,
                 *timeout,
             );
             let answer = plan.map_err(|f| failure_text(&f)).and_then(|p| {
                 let a = kubiq_db::pg::plan::analyze(&p.raw)?;
                 let id =
-                    plan_tools::keep(reach, &who, Some(conn), write.database.clone(), sql, p.raw);
+                    plan_tools::keep(reach, &who, Some(conn), write.database.clone(), sql, p.raw)?;
                 plan_tools::digest_answer(&a, id, Some(&conn.name))
             });
             match answer {
@@ -1337,12 +1386,13 @@ fn explain(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result<Valu
             database.clone(),
             sql.clone(),
             opts,
+            None,
             true,
             timeout,
         )
         .map_err(|failure| failure_text(&failure))?;
     let a = kubiq_db::pg::plan::analyze(&plan.raw)?;
-    let id = plan_tools::keep(reach, who, Some(&conn), database, &sql, plan.raw);
+    let id = plan_tools::keep(reach, who, Some(&conn), database, &sql, plan.raw)?;
     plan_tools::digest_answer(&a, id, Some(&conn.name))
 }
 

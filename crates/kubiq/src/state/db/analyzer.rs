@@ -27,7 +27,7 @@ use gpui::{App, Entity, Global, ScrollHandle, SharedString};
 use gpui_component::input::TextareaState;
 use kubiq_db::pg::plan::capture::ExplainGates;
 use kubiq_db::pg::plan::compare::{Comparison, compare};
-use kubiq_db::pg::plan::{Analysis, AnalyzeCheck, Format, PgNode, Severity, doc, redact};
+use kubiq_db::pg::plan::{Analysis, AnalyzeCheck, Format, PgNode, Severity, doc, hypo, redact};
 use kubiq_db::pg::version::PgVersion;
 use kubiq_proto::db::{DbPlanAgentState, DbPlanNote, DbPlanProposal, DbPlanShared};
 use kubiq_proto::ids::{DbConnId, DbPlanId, DbQueryId, DbSessionId, ProjectId};
@@ -218,6 +218,73 @@ pub fn detected(plan: &str, forced: Option<Format>) -> String {
     }
 }
 
+/// What an "Ask agent" is about (§12.2): the plan (from the toolbar or the SQL tab's plan
+/// summary), one node (its context menu) or one finding (by its place in the findings).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AskAbout {
+    Plan,
+    Node(usize),
+    Finding(usize),
+}
+
+/// The send panel of an "Ask agent" with no bound agent (§12.2), drawn at the top of the plan
+/// tab: what is asked, the running agents the user can pick, and the one picked (`None`: a new
+/// agent).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AskDialog {
+    pub about: AskAbout,
+    /// The running agents of the project, by id and title.
+    pub targets: Vec<(AgentId, String)>,
+    pub pick: Option<AgentId>,
+    /// The connection's name and whether agents can see it, `None` for a plan with no connection.
+    pub conn: Option<(DbConnId, String, bool)>,
+}
+
+impl AskDialog {
+    /// The connection is closed to agents: the dialog sends nothing and offers its Agents section.
+    pub fn no_access(&self) -> bool {
+        self.conn.as_ref().is_some_and(|(_, _, open)| !open)
+    }
+}
+
+/// A proposal the user applied (§12.3): its SQL is in a SQL tab, and the loop waits for it to run
+/// there. Then the plan tab explains again and reports the delta to the agent that proposed it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Applying {
+    pub proposal: u32,
+    pub kind: &'static str,
+    pub sql: String,
+    /// The agent to report to: the proposer, else the plan's agent.
+    pub agent: Option<AgentId>,
+    /// The SQL tab the statement went to.
+    pub session: DbSessionId,
+    /// The statement ran, and the Re-explain is out: the report goes when the new plan is read.
+    pub ran: bool,
+}
+
+/// The report to the agent once an applied proposal ran and the plan was explained again
+/// (§12.3): what ran, and the delta from `kubiq_db::pg::plan::compare::summary`.
+pub fn loop_report(applying: &Applying, plan: DbPlanId, comparison: &Comparison) -> String {
+    format!(
+        "The user ran your {} proposal {} on plan {plan}:\n{}\nKubiq explained the statement \
+         again. Plan {plan} now holds the new plan. The change:\n{}\nAnswer in one or two \
+         sentences whether it helped. Read the new plan with read_plan if you need more.",
+        applying.kind,
+        applying.proposal,
+        applying.sql.trim(),
+        kubiq_db::pg::plan::compare::summary(comparison),
+    )
+}
+
+/// The report when an applied proposal failed in its SQL tab.
+pub fn loop_failed(applying: &Applying, plan: DbPlanId, error: &str) -> String {
+    format!(
+        "The user ran your {} proposal {} on plan {plan}, and it failed: {error}\nNothing \
+         changed in the plan.",
+        applying.kind, applying.proposal,
+    )
+}
+
 /// An arrow key, as the walk reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -303,6 +370,21 @@ pub struct DbPlanTab {
     /// The agents' notes on the nodes, and their open proposals, as the host last sent them.
     pub notes: Vec<DbPlanNote>,
     pub proposals: Vec<DbPlanProposal>,
+    /// HypoPG is installed in the plan's database: **Try** is offered. `None` until the probe
+    /// answers ([`hypo::PROBE`]).
+    pub hypopg: Option<bool>,
+    /// The HypoPG probe in flight.
+    pub probe: Option<DbQueryId>,
+    /// The what-if plan in flight, and the index it tries.
+    pub trying: Option<(DbQueryId, String)>,
+    /// The index the Compare view's "after" side has as a hypothetical one, when it shows a Try.
+    pub what_if: Option<String>,
+    /// An applied proposal the loop waits on (§12.3).
+    pub applying: Option<Applying>,
+    /// A node's context menu: the node and where the pointer went down.
+    pub menu: Option<(usize, (f32, f32))>,
+    /// The "Ask agent" send panel, while it is up.
+    pub ask: Option<AskDialog>,
 }
 
 /// The findings on one node, as the graph and the table draw them.
@@ -386,6 +468,13 @@ impl DbPlanTab {
             agent_title: String::new(),
             notes: Vec::new(),
             proposals: Vec::new(),
+            hypopg: None,
+            probe: None,
+            trying: None,
+            what_if: None,
+            applying: None,
+            menu: None,
+            ask: None,
         }
     }
 
@@ -396,9 +485,20 @@ impl DbPlanTab {
         } else {
             (self.sql.clone(), self.raw.clone())
         };
+        // The tab's title holds the statement's first words: with Redact on, it is made again
+        // from the redacted statement, so no literal leaves in it.
+        let title = if self.redact && !sql.trim().is_empty() {
+            let t = plan_title(&sql);
+            t.strip_prefix("Plan · ")
+                .unwrap_or(&t)
+                .trim_end_matches('…')
+                .to_string()
+        } else {
+            self.short_title().to_string()
+        };
         DbPlanShared {
             id,
-            title: self.short_title().to_string(),
+            title,
             sql,
             raw,
             conn: self.conn,
@@ -419,21 +519,66 @@ impl DbPlanTab {
     }
 
     /// The "Ask agent" prompt (§12.2): short, with a link the agent reads through `read_plan`.
-    /// It never pastes the plan.
-    pub fn ask_prompt(&self, project: ProjectId, id: DbPlanId) -> String {
+    /// It never pastes the plan. A finding is named by its id and title, which the agent's
+    /// `read_plan` gives too.
+    pub fn ask_prompt(&self, project: ProjectId, id: DbPlanId, about: AskAbout) -> String {
         let redacted = if self.redact {
             " Its literals are redacted to $n placeholders."
         } else {
             ""
         };
+        let finding = |i: usize| {
+            self.analysis
+                .as_ref()
+                .and_then(|a| a.findings.get(i))
+                .map(|f| (f.title.clone(), f.node))
+        };
+        let (question, node) = match about {
+            AskAbout::Plan => (
+                "Why is this PostgreSQL plan slow, and what would make it faster?".to_string(),
+                self.selected,
+            ),
+            AskAbout::Node(n) => (
+                format!("Why is node {n} of this PostgreSQL plan slow, and what would help it?"),
+                n,
+            ),
+            AskAbout::Finding(i) => {
+                let (title, node) = finding(i).unwrap_or_default();
+                (
+                    format!("Fix finding {i} (\"{title}\") of this PostgreSQL plan."),
+                    node.unwrap_or(self.selected),
+                )
+            }
+        };
+        let hypo = if self.hypopg == Some(true) {
+            " HypoPG is installed: try_index tests an index without building it."
+        } else {
+            ""
+        };
         format!(
-            "Why is this PostgreSQL plan slow, and what would make it faster?\n\n\
-             Plan: kubiq://{project}/db/plan/{id}#node={}\n\n\
+            "{question}\n\n\
+             Plan: kubiq://{project}/db/plan/{id}#node={node}\n\n\
              Read it with read_plan on kubiq-sql-read (the link's node is the one I am looking \
-             at).{redacted} Put short notes on nodes with annotate_plan and changes with propose. \
-             Do not apply anything.",
-            self.selected
+             at).{redacted} Put short notes on nodes with annotate_plan and changes with \
+             propose.{hypo} Do not apply anything."
         )
+    }
+
+    /// The index statement **Try** runs for a finding, by its place in the findings: its
+    /// `CreateIndex` suggestion, which Kubiq built from the plan.
+    pub fn finding_index(&self, finding: usize) -> Option<String> {
+        let f = self.analysis.as_ref()?.findings.get(finding)?;
+        hypo::of_suggestion(f.suggestion.as_ref()?).map(str::to_string)
+    }
+
+    /// **Try** is offered: HypoPG is there, the tab has a connection and a statement, and nothing
+    /// runs.
+    pub fn can_try(&self) -> bool {
+        self.hypopg == Some(true)
+            && self.conn.is_some()
+            && !self.sql.trim().is_empty()
+            && self.query.is_none()
+            && self.trying.is_none()
     }
 
     /// The notes on one node.
@@ -494,6 +639,7 @@ impl DbPlanTab {
                 self.raw_text = l.raw_text.into();
                 if !l.keep {
                     self.compare = l.compare;
+                    self.what_if = None;
                 }
                 self.analysis = Some(l.analysis);
                 self.error = None;
@@ -908,10 +1054,71 @@ mod tests {
         assert!(!shared.sql.contains("secret"), "{}", shared.sql);
         assert!(!shared.raw.contains("secret"), "{}", shared.raw);
         assert_eq!(shared.conn, t.conn);
-        let prompt = t.ask_prompt(project, id);
+        assert!(!shared.title.contains("secret"), "{}", shared.title);
+        let prompt = t.ask_prompt(project, id, AskAbout::Plan);
         assert!(prompt.contains(&format!("kubiq://{project}/db/plan/{id}#node=1")));
         assert!(prompt.contains("redacted"));
         assert!(!prompt.contains("orders"), "the prompt never pastes the plan");
+        let node = t.ask_prompt(project, id, AskAbout::Node(3));
+        assert!(node.contains("node 3") && node.contains("#node=3"), "{node}");
+        assert!(!node.contains("try_index"), "no HypoPG, no try_index");
+        t.hypopg = Some(true);
+        assert!(t.ask_prompt(project, id, AskAbout::Plan).contains("try_index"));
+        if let Some(first) = t.analysis.as_ref().unwrap().findings.first().cloned() {
+            let fix = t.ask_prompt(project, id, AskAbout::Finding(0));
+            assert!(fix.contains(&format!("Fix finding 0 (\"{}\")", first.title)), "{fix}");
+            assert!(fix.contains(&format!("#node={}", first.node.unwrap_or(1))), "{fix}");
+        }
+    }
+
+    #[test]
+    fn try_needs_hypopg_and_takes_a_kubiq_built_index() {
+        let mut t = tab();
+        assert!(!t.can_try(), "not before the probe");
+        t.hypopg = Some(true);
+        assert!(t.can_try());
+        t.trying = Some((DbQueryId::generate(), "CREATE INDEX ON t (v)".into()));
+        assert!(!t.can_try(), "one at a time");
+        t.trying = None;
+        t.conn = None;
+        assert!(!t.can_try(), "a pasted plan has nowhere to try");
+        let a = t.analysis.as_ref().unwrap();
+        let with_index = a.findings.iter().position(|f| {
+            matches!(
+                f.suggestion,
+                Some(kubiq_db::pg::plan::Suggestion::CreateIndex(_))
+            )
+        });
+        if let Some(i) = with_index {
+            assert!(t.finding_index(i).unwrap().starts_with("CREATE INDEX"));
+        }
+        assert_eq!(t.finding_index(999), None);
+    }
+
+    #[test]
+    fn the_loop_reports_the_delta_to_the_agent() {
+        let before = tab();
+        let after_raw = PLAN.replace("\"Execution Time\": 51", "\"Execution Time\": 9");
+        let after = DbPlanTab::new(None, None, String::new(), after_raw);
+        let c = compare(
+            before.analysis.as_ref().unwrap(),
+            after.analysis.as_ref().unwrap(),
+        );
+        let applying = Applying {
+            proposal: 2,
+            kind: "index",
+            sql: "CREATE INDEX ON orders (customer_id);".into(),
+            agent: None,
+            session: DbSessionId::generate(),
+            ran: true,
+        };
+        let id = DbPlanId::generate();
+        let text = loop_report(&applying, id, &c);
+        assert!(text.contains("index proposal 2"), "{text}");
+        assert!(text.contains("Execution ms: 51 → 9"), "{text}");
+        assert!(text.contains(&id.to_string()));
+        let failed = loop_failed(&applying, id, "permission denied");
+        assert!(failed.contains("failed: permission denied"));
     }
 
     #[test]

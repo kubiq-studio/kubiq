@@ -134,6 +134,9 @@ pub struct DbState {
     pub settings: Vec<DbSettingsTab>,
     /// The plan analyzer tabs open, in the order they were opened.
     pub plans: Vec<analyzer::DbPlanTab>,
+    /// The agents' plans whose tab the user closed in this window. An agent's note or proposal
+    /// does not open them again. Only `show_plan` does.
+    pub dismissed_plans: std::collections::HashSet<kubiq_proto::ids::DbPlanId>,
     /// The object panels open, in the order they were opened.
     pub objects: Vec<object::DbObjectTab>,
     /// The maintenance jobs this window started, for the Jobs panel. In memory only.
