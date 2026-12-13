@@ -51,8 +51,18 @@ struct Reader {
     query_text: bool,
 }
 
+/// The largest text chunk the reader takes. A real text plan of this size has tens of thousands
+/// of nodes.
+pub const MAX_TEXT: usize = 4 * 1024 * 1024;
+
 /// Read a text chunk: every plan in it.
 pub fn read_text(chunk: &str) -> Result<Vec<Value>, String> {
+    if chunk.len() > MAX_TEXT {
+        return Err(format!(
+            "the text plan is larger than {} MiB",
+            MAX_TEXT >> 20
+        ));
+    }
     let lines: Vec<String> = chunk.lines().map(unquote).collect();
     let lines = join_wrapped(lines);
     let mut r = Reader {
@@ -120,40 +130,81 @@ fn starts_something(line: &str) -> bool {
         "Query Text",
         "Query Identifier",
         "Serialization",
+        "InitPlan",
+        "SubPlan",
+        "CTE ",
+        "Worker ",
     ];
     t.starts_with("->") || metrics_at(t).is_some() || TOP.iter().any(|k| t.starts_with(k))
 }
 
-fn count(s: &str, c: char) -> usize {
-    s.chars().filter(|x| *x == c).count()
+/// The parentheses a line leaves open, outside `'…'` literals and `"…"` names.
+#[derive(Clone, Copy, Default)]
+struct Balance {
+    depth: i64,
+    quote: Option<char>,
+}
+
+impl Balance {
+    /// Read `s` on from this state. Answers the first parenthesis outside a quote.
+    fn feed(&mut self, s: &str) -> Option<char> {
+        let mut first = None;
+        for c in s.chars() {
+            match (self.quote, c) {
+                (Some(q), _) if c == q => self.quote = None,
+                (Some(_), _) => {}
+                (None, '\'' | '"') => self.quote = Some(c),
+                (None, '(') => {
+                    self.depth += 1;
+                    first.get_or_insert(c);
+                }
+                (None, ')') => {
+                    self.depth -= 1;
+                    first.get_or_insert(c);
+                }
+                _ => {}
+            }
+        }
+        first
+    }
+
+    fn open(&self) -> bool {
+        self.depth > 0
+    }
 }
 
 /// Mend lines that something force-wrapped (pev2 `splitIntoLines`): a line that closes a
 /// parenthesis it never opened, a line after one that left a parenthesis open, and a line at
-/// column 0 that starts nothing, each continue the line before.
+/// column 0 that starts nothing, each continue the line before. A parenthesis inside a literal
+/// (`'a(b'`) does not count. A line that starts a node, a heading or a worker continues one only
+/// when it closes a parenthesis first. The balance of the line being built is kept as it grows,
+/// so the time is linear.
 fn join_wrapped(lines: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
+    let mut balance = Balance::default();
     for line in lines {
         if line.trim().is_empty() {
             continue;
         }
-        let Some(prev) = out.last_mut() else {
+        if out.is_empty() {
+            balance.feed(&line);
             out.push(line);
             continue;
-        };
-        let open_before = count(prev, '(') > count(prev, ')');
-        let closes_first = match (line.find(')'), line.find('(')) {
-            (Some(c), Some(o)) => c < o,
-            (Some(_), None) => true,
-            _ => false,
-        };
+        }
+        let open_before = balance.open();
+        let mut after = balance;
+        let closes_first = after.feed(&line) == Some(')');
         let at_zero = !line.starts_with(char::is_whitespace);
-        let joins = (closes_first && open_before)
-            || (open_before && !starts_something(&line))
-            || (at_zero && !starts_something(&line));
+        let starts = starts_something(&line);
+        let joins = (closes_first && open_before) || (!starts && (open_before || at_zero));
         if joins {
-            prev.push_str(&line);
+            balance = after;
+            if let Some(prev) = out.last_mut() {
+                prev.push_str(&line);
+            }
         } else {
+            balance = Balance::default();
+            balance.feed(&line);
             out.push(line);
         }
     }
@@ -309,7 +360,8 @@ fn split_list(s: &str) -> Vec<String> {
 }
 
 /// Split a detail line into its `Key: value` pairs: two spaces before a capitalised `Key:` start
-/// the next pair.
+/// the next pair. A key holds no two spaces, so its `: ` is looked for only up to the next gap:
+/// each part of the line is read a fixed number of times.
 fn pairs(line: &str) -> Vec<(String, String)> {
     let mut parts: Vec<&str> = Vec::new();
     let mut start = 0;
@@ -318,8 +370,9 @@ fn pairs(line: &str) -> Vec<(String, String)> {
         let gap = at + i;
         let next = line[gap..].trim_start();
         let next_at = line.len() - next.len();
+        let word = &next[..next.find("  ").unwrap_or(next.len())];
         let is_key = next.chars().next().is_some_and(|c| c.is_ascii_uppercase())
-            && next.find(": ").is_some_and(|k| {
+            && word.find(": ").is_some_and(|k| {
                 next[..k]
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || " -/".contains(c))
@@ -488,6 +541,41 @@ fn field(key: &str, v: &str, node_type: Option<&str>, m: &mut Map<String, Value>
     }
 }
 
+/// One detail line's pairs into a node's (or a worker's) fields. An Incremental Sort's
+/// `Full-sort Groups: 5  Sort Methods: quicksort  Average Memory: 26kB  Peak Memory: 26kB` is one
+/// object, as JSON writes it.
+fn fields(ps: Vec<(String, String)>, node_type: Option<&str>, m: &mut Map<String, Value>) {
+    if let Some((group, count)) = ps.first()
+        && matches!(group.as_str(), "Full-sort Groups" | "Pre-sorted Groups")
+    {
+        let mut g = Map::new();
+        g.insert("Group Count".into(), typed(count));
+        for (k, v) in &ps[1..] {
+            if matches!(k.as_str(), "Sort Method" | "Sort Methods") {
+                let used = split_list(v).into_iter().map(Value::String).collect();
+                g.insert("Sort Methods Used".into(), Value::Array(used));
+                continue;
+            }
+            let (figure, space) = match k.split_once(' ') {
+                Some(("Average", s)) => ("Average Sort Space Used", s),
+                Some(("Peak", s)) => ("Peak Sort Space Used", s),
+                _ => continue,
+            };
+            if let Value::Object(s) = g
+                .entry(format!("Sort Space {space}"))
+                .or_insert_with(|| Value::Object(Map::new()))
+            {
+                s.insert(figure.into(), typed(v));
+            }
+        }
+        m.insert(group.clone(), Value::Object(g));
+        return;
+    }
+    for (k, v) in ps {
+        field(&k, &v, node_type, m);
+    }
+}
+
 /// The node type line, without its figures, into the JSON fields: `Parallel Seq Scan on
 /// public.orders o`, `Index Scan Backward using idx on t`, `Hash Left Join`, `HashAggregate`.
 /// A text node name's JSON form: the node type, an extra field, and the strategy.
@@ -590,6 +678,13 @@ fn head(text: &str, m: &mut Map<String, Value>) {
             Some((sc, b)) if !name.starts_with('"') => (Some(sc), b),
             _ => (None, name),
         };
+        // A quoted name (`"*VALUES*"`) is the name without its quotes, as in JSON.
+        let unquoted = |n: &str| match n.strip_prefix('"').and_then(|n| n.strip_suffix('"')) {
+            Some(inner) => inner.replace("\"\"", "\""),
+            None => n.to_string(),
+        };
+        let bare = &unquoted(bare);
+        let alias = alias.map(unquoted);
         let name_key = match kind.as_str() {
             "Bitmap Index Scan" => Some("Index Name"),
             "CTE Scan" | "WorkTable Scan" => Some("CTE Name"),
@@ -608,7 +703,7 @@ fn head(text: &str, m: &mut Map<String, Value>) {
             }
         }
         if kind != "Bitmap Index Scan" {
-            m.insert("Alias".into(), s(alias.unwrap_or(bare)));
+            m.insert("Alias".into(), s(alias.as_deref().unwrap_or(bare)));
         }
     }
     m.insert("Node Type".into(), Value::String(kind));
@@ -725,9 +820,7 @@ impl Reader {
                 .and_then(Value::as_str)
                 .map(str::to_string);
             if !rest.is_empty() {
-                for (k, v) in pairs(rest) {
-                    field(&k, &v, kind.as_deref(), &mut w);
-                }
+                fields(pairs(rest), kind.as_deref(), &mut w);
             }
             self.nodes[node].workers.push(w);
             let at = self.nodes[node].workers.len() - 1;
@@ -825,9 +918,7 @@ impl Reader {
             Some(w) => w,
             None => &mut n.fields,
         };
-        for (k, v) in pairs(t) {
-            field(&k, &v, kind.as_deref(), m);
-        }
+        fields(pairs(t), kind.as_deref(), m);
     }
 
     /// A line outside every node: the summary of the plan.

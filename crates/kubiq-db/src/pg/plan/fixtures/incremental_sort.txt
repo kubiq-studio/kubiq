@@ -1,0 +1,11 @@
+                                                       QUERY PLAN                                                       
+------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=5.90..349.72 rows=5000 width=8) (actual rows=5000 loops=1)
+   ->  Incremental Sort  (cost=5.90..6882.22 rows=100000 width=8) (actual rows=5000 loops=1)
+         Sort Key: a, b
+         Presorted Key: a
+         Full-sort Groups: 51  Sort Methods: top-N heapsort, quicksort  Average Memory: 27kB  Peak Memory: 27kB
+         Pre-sorted Groups: 51  Sort Methods: top-N heapsort, quicksort  Average Memory: 28kB  Peak Memory: 28kB
+         ->  Index Scan using inc_t_a_idx on inc_t  (cost=0.29..2290.29 rows=100000 width=8) (actual rows=5100 loops=1)
+(7 rows)
+

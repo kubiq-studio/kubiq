@@ -4189,20 +4189,26 @@ An edition's own messages, in one opaque envelope (`D265`). The base names no ed
 
 | Message | Direction | Payload | Responds with |
 |---|---|---|---|
-| `Ext` | either → either | `ExtMessage { ext, project_id?, pane_id?, payload }` | whatever the edition's handler sends |
+| `Ext` | either → either | `ExtMessage { ext, project_id?, pane_id?, payload, refused? }` | whatever the edition's handler sends, or a refusal |
 
-**The base reads three fields and never the payload.** `ext` is an owner-prefixed extension id
+**The base reads four fields and never the payload.** `ext` is an owner-prefixed extension id
 (`studio.pg`). `project_id` routes the message to the host that serves the project, through
-`Message::project_id()`, and the host resolves the project's folder for the handler. `pane_id`
-routes it to the host that owns the pane, through `pane_id_of`. `payload` is a JSON value. The
-edition writes it with `ExtMessage::new` and reads it with `ExtMessage::decode`.
+`Message::project_id()`, and the host resolves the project's folder for the handler. A message
+with no project goes to the window's active host. `pane_id` routes it to the host that owns the
+pane, through `pane_id_of`. `payload` is a JSON value. The edition writes it with
+`ExtMessage::new` and reads it with `ExtMessage::decode`. `refused` is the base's own: only a host
+sets it.
 
 **The host hands it to one handler.** `kubiq_host::ext::Registry` holds the edition's handlers by
 id, empty in the base. The handler gets the asker's and every window's mailbox, the project's
 folder and `DbReach`, and it chooses the address of its answer. It runs on the coordinator's thread
-and must not block. A message for an id with no handler is dropped and logged. **A window hands an
-inbound one to one receiver**, `kubiq::ext::message`, registered under the same id, and drops and
-logs one with no receiver.
+and must not block. **A message the host cannot hand on gets a refusal**
+(`ExtMessage::refusal`): the same `ext`, `project_id` and `pane_id`, a `null` payload and a
+sentence in `refused`, sent to the asker. A host sends one when no handler is registered under the
+id, when the handler panics (the coordinator catches the panic and lives on), and when the host is
+a drone, which registers no handler. A refusal is never answered. **A window hands an inbound one
+to one receiver**, `kubiq::ext::message`, registered under the same id, refusals included, and
+drops and logs one with no receiver.
 
 ## The tunnel channel — not a family
 

@@ -7,6 +7,14 @@
 //! host. It reads every saved connection, whatever its agent access, because an edition's
 //! handler acts for the user in a window, not for an agent. [`DbReach::open`] **blocks**, so a
 //! handler calls it on a thread of its own.
+//!
+//! An [`Opened`] is closed when its saved connection is edited, deleted or disconnected: the
+//! service moves the connection's reach generation on, and every [`Opened`] of an older
+//! generation then refuses further use with `Disconnected`. A **read-only** connection is dialled
+//! from its read-only config, so the driver runs every `query` and `execute` read-only (layer 2
+//! in `kubiq_db::driver`) and a PostgreSQL session has `default_transaction_read_only` on.
+//! The handler runs no layer-1 check: it must not call a method the driver does not guard
+//! (`signal_backend`, `copy_in`) on an [`Opened`] whose [`Opened::read_only`] is true.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -14,7 +22,7 @@ use std::sync::Arc;
 use kubiq_db::conn::{ConnectionConfig, DbKind};
 use kubiq_db::driver::{self, Connection};
 use kubiq_proto::bus::Mailbox;
-use kubiq_proto::db::DbFailure;
+use kubiq_proto::db::{DbFailure, DbFailureKind};
 use kubiq_proto::ids::{DbConnId, ProjectId};
 
 use super::Inner;
@@ -34,28 +42,90 @@ pub struct ReachConn {
     pub advanced: bool,
 }
 
-/// A connection dialled as the base dials it. Dropping it closes the connection and ends the
-/// tunnel.
+/// A connection dialled as the base dials it. Dropping it closes the connection. The SSH tunnel
+/// ends when the last [`Opened`] that shares it is dropped.
 pub struct Opened {
-    /// The live connection, on the configured database.
-    pub connection: Box<dyn Connection>,
-    /// The server's version string.
-    pub server: String,
+    connection: Box<dyn Connection>,
+    server: String,
     /// The config as dialled: the password filled in, and a tunnel's local host and port in place
-    /// of the server's. Credential material: never log it and never send it to a window.
-    pub config: ConnectionConfig,
-    /// Held so the tunnel lives as long as this value.
-    _tunnel: Option<Tunnel>,
+    /// of the server's. Credential material: it never leaves this value.
+    config: ConnectionConfig,
+    advanced: bool,
+    /// Shared with every [`Opened`] that [`Opened::connect`] makes, so no connection outlives
+    /// the tunnel it runs through.
+    tunnel: Option<Arc<Tunnel>>,
+    inner: Arc<Inner>,
+    conn: DbConnId,
+    /// The connection's reach generation when this was dialled.
+    generation: u64,
 }
 
 impl Opened {
-    /// One more connection through the same route, on `database` (`None`: the configured one).
-    pub fn connect(&self, database: Option<&str>) -> Result<Box<dyn Connection>, DbFailure> {
+    /// The live connection, on the configured database. `Disconnected` once the saved connection
+    /// was edited, deleted or disconnected.
+    pub fn connection(&mut self) -> Result<&mut dyn Connection, DbFailure> {
+        self.check()?;
+        Ok(&mut *self.connection)
+    }
+
+    /// The server's version string.
+    pub fn server(&self) -> &str {
+        &self.server
+    }
+
+    /// The saved connection is read-only (module docs).
+    pub fn read_only(&self) -> bool {
+        self.config.read_only
+    }
+
+    /// The PostgreSQL advanced mode is in effect.
+    pub fn advanced(&self) -> bool {
+        self.advanced
+    }
+
+    /// The config as dialled, without the password. A tunnel's local host and port stand in place
+    /// of the server's.
+    pub fn config(&self) -> ConnectionConfig {
+        ConnectionConfig {
+            password: None,
+            ..self.config.clone()
+        }
+    }
+
+    /// The saved connection was edited, deleted or disconnected since this was dialled.
+    pub fn is_closed(&self) -> bool {
+        self.inner.reach_generation(self.conn) != self.generation
+    }
+
+    /// One more connection through the same route and tunnel, on `database` (`None`: the
+    /// configured one). **Blocks** until the server answers.
+    pub fn connect(&self, database: Option<&str>) -> Result<Opened, DbFailure> {
+        self.check()?;
         let mut config = self.config.clone();
         if let Some(database) = database {
             config.database = Some(database.to_string());
         }
-        driver::connect(&config).map_err(|error| super::jobs::failure(&error))
+        let connection = driver::connect(&config).map_err(|error| super::jobs::failure(&error))?;
+        Ok(Opened {
+            connection,
+            server: self.server.clone(),
+            config,
+            advanced: self.advanced,
+            tunnel: self.tunnel.clone(),
+            inner: self.inner.clone(),
+            conn: self.conn,
+            generation: self.generation,
+        })
+    }
+
+    fn check(&self) -> Result<(), DbFailure> {
+        if self.is_closed() {
+            return Err(DbFailure::new(
+                DbFailureKind::Disconnected,
+                "the connection was edited, deleted or disconnected",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -96,6 +166,11 @@ impl DbReach {
         conn: DbConnId,
     ) -> Result<Opened, DbFailure> {
         let inner = &self.inner;
+        let generation = inner.reach_generation(conn);
+        let advanced = inner
+            .load(project, project_path)
+            .iter()
+            .any(|c| c.id == conn && c.advanced);
         let origin = Origin {
             project,
             conn,
@@ -112,11 +187,18 @@ impl DbReach {
             dialled: None,
         };
         let (connection, tunnel, server, config) = session::dial(&origin)?;
-        Ok(Opened {
+        let opened = Opened {
             connection,
             server,
             config,
-            _tunnel: tunnel,
-        })
+            advanced,
+            tunnel: tunnel.map(Arc::new),
+            inner: inner.clone(),
+            conn,
+            generation,
+        };
+        // An edit that landed during the dial closes what it dialled.
+        opened.check()?;
+        Ok(opened)
     }
 }

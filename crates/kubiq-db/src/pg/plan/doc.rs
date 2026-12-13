@@ -144,7 +144,9 @@ pub fn read(text: &str) -> PlanDoc {
             let Some((k, v)) = line.split_once(':') else {
                 continue;
             };
-            let v = v.split(" #").next().unwrap_or(v).trim().to_string();
+            // The value is the rest of the line, as `write` puts it: a `#` in a title is text,
+            // not a comment.
+            let v = v.trim().to_string();
             match k.trim() {
                 "title" if !v.is_empty() => doc.title = Some(v),
                 "format" => doc.format = Format::from_name(&v),

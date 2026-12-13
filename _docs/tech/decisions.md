@@ -6539,17 +6539,20 @@ Three interface containers come with it. `ext::panel` draws an edition's centre 
 explorer's Admin group and an edition's right-click entries on an advanced PostgreSQL connection.
 The base's own four Admin rows are its seeded entries. A host handler reaches the saved connections
 through `DbReach`, which opens the sealed password and the SSH tunnel on the host and never crosses
-the bus.
+the bus. A message the host cannot hand to a handler is answered: no handler under the id, a
+handler that panics, or a drone host gives a refusal envelope (`ExtMessage::refused`), so the
+window never waits for an answer that cannot come.
 
 **Why:** an edition must add its own messages without a base commit, or the two codebases cannot
-evolve apart (`inbox-studio-extension` §6). The payload is opaque for the reason terminal bytes are.
+evolve apart (the extension proposal). The payload is opaque for the reason terminal bytes are.
 `PanelKind` is the key of dock persistence, so one variant with a key serves every edition panel.
 The base consumes the Admin container first, so the container is proved by real use. A second dial
 path for an edition would ask for a password the base already holds.
 
 **Cost:** a drift between an edition's two halves is a decode error at run time, not a build error.
 The bus now carries traffic the base cannot describe. An extension panel is a centre tab only, and
-a panel whose spec the build lacks is dropped from a restored layout.
+a panel whose spec the build lacks is dropped from a restored layout. A refusal names no edition
+request, so an edition matches it to its open requests by itself.
 
 ### D266 — Every plan format reads into the JSON shape, and a kept plan is a `*.pgplan.md` file
 

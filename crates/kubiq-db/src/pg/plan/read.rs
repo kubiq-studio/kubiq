@@ -14,8 +14,9 @@ use serde_json::{Map, Number, Value};
 use super::model::{MAX_JSON_DEPTH, json_depth};
 
 /// The format of one `EXPLAIN` output.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Format {
+    #[default]
     Json,
     Xml,
     Yaml,
@@ -61,19 +62,17 @@ pub fn detect(chunk: &str) -> Format {
     }
 }
 
-/// Read a paste: every plan it holds, as JSON objects, and the format of the first chunk.
-/// `format` overrides the detection for every chunk.
-pub fn read(raw: &str, format: Option<Format>) -> Result<(Format, Vec<Value>), String> {
+/// Read a paste: every plan it holds, as JSON objects, each with the format of the chunk it came
+/// from. `format` overrides the detection for every chunk.
+pub fn read(raw: &str, format: Option<Format>) -> Result<Vec<(Format, Value)>, String> {
     if raw.len() > MAX_PASTE {
         return Err(format!("the plan is larger than {} MiB", MAX_PASTE >> 20));
     }
     let chunks = chunks(raw);
-    let mut first = None;
     let mut plans = Vec::new();
     let mut error = None;
     for chunk in &chunks {
         let f = format.unwrap_or_else(|| detect(chunk));
-        first.get_or_insert(f);
         let read = match f {
             Format::Json => read_json(chunk),
             Format::Xml => read_xml(chunk),
@@ -81,17 +80,16 @@ pub fn read(raw: &str, format: Option<Format>) -> Result<(Format, Vec<Value>), S
             Format::Text => super::text::read_text(chunk),
         };
         match read {
-            Ok(mut found) => plans.append(&mut found),
+            Ok(found) => plans.extend(found.into_iter().map(|v| (f, v))),
             Err(e) => {
                 error.get_or_insert(e);
             }
         }
     }
-    let format = first.unwrap_or(Format::Text);
     if plans.is_empty() {
         return Err(error.unwrap_or_else(|| "no plan in the text".into()));
     }
-    Ok((format, plans))
+    Ok(plans)
 }
 
 // ── cleaning ───────────────────────────────────────────────────────────────────────────────────

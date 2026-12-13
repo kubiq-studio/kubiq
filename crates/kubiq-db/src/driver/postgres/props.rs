@@ -6,7 +6,9 @@
 use super::lit;
 use crate::model::{DbError, Result};
 use crate::pg::ddl::render_table;
-use crate::pg::{PgColumn, PgConstraint, PgIndex, PgPrivilege, PgStat, TableGeneral, TableProps};
+use crate::pg::{
+    PgColumn, PgConstraint, PgIndex, PgOwnedSequence, PgPrivilege, PgStat, TableGeneral, TableProps,
+};
 
 pub(super) type Row = Vec<Option<String>>;
 
@@ -34,6 +36,24 @@ pub(super) fn list(r: &Row, i: usize) -> Vec<String> {
         .filter(|t| !t.is_empty())
         .map(|t| t.split(SEP).map(String::from).collect())
         .unwrap_or_default()
+}
+
+/// The owned sequence the column query folds into one cell: the name, the type, start,
+/// increment, min, max, cache and cycle. `None` when a field is missing or is not a number.
+fn owned_sequence(f: &[String]) -> Option<PgOwnedSequence> {
+    let [name, data_type, start, increment, min, max, cache, cycle] = f else {
+        return None;
+    };
+    Some(PgOwnedSequence {
+        name: name.clone(),
+        data_type: data_type.clone(),
+        start: start.parse().ok()?,
+        increment: increment.parse().ok()?,
+        min: min.parse().ok()?,
+        max: max.parse().ok()?,
+        cache: cache.parse().ok()?,
+        cycle: cycle == "t",
+    })
 }
 
 /// Read the properties of `schema.name` and render its DDL.
@@ -117,9 +137,12 @@ pub(super) fn read(
            EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = a.attrelid \
                    AND i.indisprimary AND a.attnum = ANY (i.indkey)), \
            a.attgenerated::text = 'v', array_to_string(a.attfdwoptions, chr(31)), \
-           (SELECT quote_ident(sn.nspname) || '.' || quote_ident(sc.relname) \
+           (SELECT concat_ws(chr(31), quote_ident(sn.nspname) || '.' || quote_ident(sc.relname), \
+                     format_type(sq.seqtypid, NULL), sq.seqstart, sq.seqincrement, sq.seqmin, \
+                     sq.seqmax, sq.seqcache, sq.seqcycle) \
             FROM pg_depend dp JOIN pg_class sc ON sc.oid = dp.objid AND sc.relkind = 'S' \
             JOIN pg_namespace sn ON sn.oid = sc.relnamespace \
+            JOIN pg_sequence sq ON sq.seqrelid = sc.oid \
             WHERE dp.classid = 'pg_class'::regclass AND dp.refclassid = 'pg_class'::regclass \
               AND dp.refobjid = a.attrelid AND dp.refobjsubid = a.attnum AND dp.deptype = 'a' \
             LIMIT 1) \
@@ -142,7 +165,7 @@ pub(super) fn read(
         primary_key: flag(r, 8),
         generated_virtual: flag(r, 9),
         fdw_options: list(r, 10),
-        owned_sequence: s(r, 11),
+        owned_sequence: owned_sequence(&list(r, 11)),
     })
     .collect();
 

@@ -1512,8 +1512,30 @@ fn refusal(message: &Message) -> Option<Message> {
             partial: false,
         },
 
+        // ── the extension family: a drone registers no handler, and the base refuses for it ──
+        Ext(ext) if ext.refused.is_none() => Ext(ext.refusal(NOT_HERE)),
+
         // Everything left is either something only a host says — an answer arriving at the wrong
         // end of the wire — or a family with no error variant to refuse with. The caller logs it.
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kubiq_proto::ext::ExtMessage;
+
+    /// A drone registers no extension handler: an `Ext` gets the base's refusal, and a refusal
+    /// gets nothing.
+    #[test]
+    fn an_ext_message_is_refused_once() {
+        let ext = ExtMessage::new("test.echo", &1u32).unwrap();
+        let Some(Message::Ext(refusal)) = refusal(&Message::Ext(ext.clone())) else {
+            panic!("no refusal");
+        };
+        assert_eq!(refusal.ext, ext.ext);
+        assert!(refusal.refused.is_some());
+        assert!(super::refusal(&Message::Ext(refusal)).is_none());
+    }
 }

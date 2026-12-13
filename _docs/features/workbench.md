@@ -2151,7 +2151,7 @@ The panels, each one a `PanelKind` in `state/dock.rs`:
 | Browser | `ui/browser.rs`, `ui/web_view.rs` | Centre | The centre, one per open tab | The `BrowserTab` its key (`browser:<n>`) names, in the project's `BrowserState` (`state/browser.rs`); `app/browser.rs` holds its lifecycle and the API the MCP handler calls |
 | Terminal | `ui/terminal.rs` | Free | Bottom, at `DOCK_HEIGHT` | The pane it names, and the window's emulator for it |
 | Log console | `ui/logs.rs` | Free | Bottom, beside the terminals | `LogState` over the process-wide sink |
-| Extension | `ext/panel.rs`, drawn by the edition's spec | Centre | The centre, one per key, in every mode while a project is open | The edition's own (`D265`). The dock holds only the key (`<spec id>[/<suffix>]`), which rides a saved layout as a payload; a key with no spec in this build is dropped on restore. `AppState::open_ext_panel` opens one, and `ExtPanelSpec::closed` hears its close. Empty in the base |
+| Extension | `ext/panel.rs`, drawn by the edition's spec | Centre | The centre, one per key, in every mode while the project it was opened in is on screen (`AppState::ext_projects`; a panel restored from a saved layout shows with any project) | The edition's own (`D265`). The dock holds only the key (`<spec id>[/<suffix>]`), which rides a saved layout as a payload; a key with no spec in this build is dropped on restore. `AppState::open_ext_panel` opens one, and `ExtPanelSpec::closed` hears its close. Empty in the base |
 
 What the centre panel draws, and what each of those brings with it. In IDE mode it is only the page
 saying no file is open, because the files are panels of their own:

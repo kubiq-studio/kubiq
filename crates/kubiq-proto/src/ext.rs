@@ -28,14 +28,21 @@ pub struct ExtMessage {
     /// only routing key the base reads besides the two ids below.
     pub ext: String,
     /// The project the message is about. A window sends it to the host that serves the project,
-    /// and the host resolves the project's folder for the handler. `None`: the local host.
+    /// and the host resolves the project's folder for the handler. `None`: the window's active
+    /// host.
     #[serde(default)]
     pub project_id: Option<ProjectId>,
     /// The pane the message is about, if any. A window sends it to the host that owns the pane.
     #[serde(default)]
     pub pane_id: Option<PaneId>,
-    /// The edition's own message, as JSON. Opaque to the base.
+    /// The edition's own message, as JSON. Opaque to the base. `null` in a refusal.
     pub payload: serde_json::Value,
+    /// Set by the base, never by an edition: the host did not hand the message to a handler, or
+    /// the handler failed, and this sentence says why ([`Self::refusal`]). A host answers with a
+    /// refusal when no handler is registered under the id, when the handler panics, and when it
+    /// is a drone. A refusal is never answered.
+    #[serde(default)]
+    pub refused: Option<String>,
 }
 
 impl ExtMessage {
@@ -47,7 +54,20 @@ impl ExtMessage {
             project_id: None,
             pane_id: None,
             payload: serde_json::to_value(body).map_err(|error| error.to_string())?,
+            refused: None,
         })
+    }
+
+    /// The base's answer to a message it could not hand to a handler: the same extension, project
+    /// and pane, no payload, and `reason` in [`Self::refused`].
+    pub fn refusal(&self, reason: impl Into<String>) -> Self {
+        Self {
+            ext: self.ext.clone(),
+            project_id: self.project_id,
+            pane_id: self.pane_id,
+            payload: serde_json::Value::Null,
+            refused: Some(reason.into()),
+        }
     }
 
     /// The same envelope, about `project`.
@@ -68,6 +88,7 @@ impl ExtMessage {
             project_id: self.project_id,
             pane_id: self.pane_id,
             payload: serde_json::to_value(body).map_err(|error| error.to_string())?,
+            refused: None,
         })
     }
 }
@@ -101,6 +122,21 @@ mod tests {
         assert_eq!(back, ext);
         assert_eq!(back.decode::<Body>().unwrap(), body);
         assert_eq!(Message::Ext(back).project_id(), ext.project_id);
+    }
+
+    #[test]
+    fn a_refusal_round_trips_and_keeps_the_routing() {
+        let ext = ExtMessage::new("test.echo", &1u32)
+            .unwrap()
+            .for_project(ProjectId::generate());
+        let refusal = ext.refusal("no handler");
+        let bytes = crate::wire::encode(&Message::Ext(refusal.clone())).unwrap();
+        let Message::Ext(back) = crate::wire::decode(&bytes).unwrap() else {
+            panic!("not an ext message");
+        };
+        assert_eq!(back, refusal);
+        assert_eq!(back.refused.as_deref(), Some("no handler"));
+        assert_eq!((back.ext, back.project_id), (ext.ext, ext.project_id));
     }
 
     #[test]

@@ -873,6 +873,7 @@ impl AppState {
         // A web panel is a session over this buffer, so it goes with the buffer. The browser
         // window may still be on screen; nothing it posts is read from here on.
         self.close_web_session(key);
+        crate::state::db::analyzer::plan_docs(cx).forget(project, key);
         // The tab and its panel go together, and the panel leaves through a `Window` this does not
         // have — so it queues, like every other edit to the dock.
         self.pending_panels
@@ -946,6 +947,7 @@ impl AppState {
         }
         self.drop_code_nav_if(|_, of| of == key);
         self.close_web_session(key);
+        crate::state::db::analyzer::plan_docs(cx).forget(project, key);
         self.panels.remove(&PanelKind::File(key.to_string()));
         self.remember(project, cx);
         cx.notify();
@@ -2129,8 +2131,9 @@ impl AppState {
     }
 
     /// An untitled text buffer named `name` and holding `text` — numbered past a name already
-    /// open (`a.dbml`, `a-2.dbml`), so two exports of the same node are two tabs. Answers the
-    /// path it opened.
+    /// open (`a.dbml`, `a-2.dbml`), so two exports of the same node are two tabs. A compound
+    /// suffix a viewer claims stays whole (`x.pgplan.md`, `x-2.pgplan.md`). Answers the path it
+    /// opened.
     pub(super) fn open_untitled_named(
         &mut self,
         name: &str,
@@ -2139,12 +2142,8 @@ impl AppState {
     ) -> Option<String> {
         let project = self.project(cx)?;
         let open = self.projects.get(&project)?;
-        let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
         let path = std::iter::once(name.to_string())
-            .chain((2..).map(|n| match ext.is_empty() {
-                true => format!("{stem}-{n}"),
-                false => format!("{stem}-{n}.{ext}"),
-            }))
+            .chain((2..).map(|n| numbered(name, n)))
             .find(|path| open.editor.index_of(path).is_none())
             .expect("the numbering grows without bound");
         let bytes = text.into_bytes();
@@ -2401,6 +2400,8 @@ impl AppState {
         // A rename can make a markdown file of what was not one.
         attach_md_view(file, config, cx);
         let fresh = file.key();
+        // A plan document's tab is keyed by the old file key: the viewer builds it again.
+        crate::state::db::analyzer::plan_docs(cx).forget(project, key);
         self.pending_panels
             .push(PanelEdit::Close(PanelKind::File(key.to_string())));
         self.pending_panels
@@ -2885,5 +2886,33 @@ fn save_payload(file: &OpenFile, cx: &App) -> (Option<Vec<u8>>, String) {
             None => (None, String::new()),
         },
         _ => (None, String::new()),
+    }
+}
+
+/// The suffixes a viewer claims as a whole: a number goes before them, not inside them.
+const COMPOUND_SUFFIXES: [&str; 2] = [kubiq_db::pg::plan::doc::SUFFIX, kubiq_runbook::SUFFIX];
+
+/// `name` numbered `n`: `a.dbml` → `a-2.dbml`, `x.pgplan.md` → `x-2.pgplan.md`, `a` → `a-2`.
+fn numbered(name: &str, n: usize) -> String {
+    let lower = name.to_ascii_lowercase();
+    let cut = COMPOUND_SUFFIXES
+        .iter()
+        .find(|s| lower.len() > s.len() && lower.ends_with(*s))
+        .map(|s| name.len() - s.len())
+        .or_else(|| name.rfind('.'));
+    match cut {
+        Some(at) => format!("{}-{n}{}", &name[..at], &name[at..]),
+        None => format!("{name}-{n}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn untitled_names_keep_compound_suffixes() {
+        assert_eq!(super::numbered("a.dbml", 2), "a-2.dbml");
+        assert_eq!(super::numbered("x.pgplan.md", 2), "x-2.pgplan.md");
+        assert_eq!(super::numbered("ops.runbook.md", 3), "ops-3.runbook.md");
+        assert_eq!(super::numbered("a", 2), "a-2");
     }
 }

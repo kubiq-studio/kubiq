@@ -9,12 +9,16 @@ use kubiq_proto::ext::ExtMessage;
 
 impl AppState {
     /// Open the extension panel named `key` in the centre, or bring it forward when it is open.
-    /// A key whose spec this build lacks opens nothing.
+    /// A key whose spec this build lacks opens nothing. The panel belongs to the project on
+    /// screen: it is drawn only while that project is (`PanelKind::is_drawn`).
     pub fn open_ext_panel(&mut self, key: impl Into<String>, cx: &mut Context<Self>) {
         let key = key.into();
         if crate::ext::panel::spec(&key).is_none() {
             tracing::warn!("no extension panel is registered for {key}");
             return;
+        }
+        if let Some(project) = self.project(cx) {
+            self.ext_projects.insert(key.clone(), project);
         }
         let kind = PanelKind::Extension(key);
         if !self.panels.contains_key(&kind) {
@@ -31,12 +35,16 @@ impl AppState {
         {
             closed(self, key, cx);
         }
+        if let Some(key) = kind.ext_key() {
+            self.ext_projects.remove(key);
+        }
         self.panels.remove(kind);
         cx.notify();
     }
 
-    /// Send an edition's message to the host that serves its project (the local host when it
-    /// names none).
+    /// Send an edition's message to the host that serves its project (the window's active host
+    /// when it names none). The host answers with a refusal ([`ExtMessage::refused`]) when it has
+    /// no handler for the id, or the handler fails.
     pub fn send_ext(&self, message: ExtMessage) {
         self.bus.send(Message::Ext(message));
     }

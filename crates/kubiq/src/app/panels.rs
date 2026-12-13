@@ -1014,6 +1014,12 @@ impl AppState {
                 pane_on_screen: kind.pane().is_some_and(|id| on_screen.contains(&id)),
                 file_open: match db_tab {
                     Some(key) => db.is_some_and(|db| db.holds_tab(key)),
+                    // An extension panel is "open" in the project it was opened in.
+                    None if kind.ext_key().is_some() => kind.ext_key().is_some_and(|key| {
+                        self.ext_projects
+                            .get(key)
+                            .is_none_or(|project| Some(*project) == self.project(cx))
+                    }),
                     None if kind.board_key().is_some() => board_enabled,
                     None if kind.browser_key().is_some() => browser_open,
                     None => key.is_some_and(|key| files.contains_key(key)),

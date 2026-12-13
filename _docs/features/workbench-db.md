@@ -167,12 +167,20 @@ option, a warning toast names the grant that remains. The password lives only in
 **The Admin group is a container** (`ext::db_admin`, `Contributions::db_admin_providers`, `D265`).
 Its rows are the container's group entries in registration order: the base seeds Activity, Roles,
 Tablespaces and Settings, and an edition's rows follow them. A press runs the entry's `open` with a
-`DbAdminTarget` (project, connection, label, database, table). The container's menu group is empty
+`DbAdminTarget` (project, connection, label, database, table). The project is `None` when the
+window shows none: the base's rows still open their panels. The container's menu group is empty
 in the base. An edition's menu entries follow the base's own on every advanced row below the
 connection, after a separator, as `DbAction::Ext(index)`. An edition's host code reaches a saved
 connection through `kubiq_host::db::DbReach`: `connections` lists them without secrets, and `open`
 dials one as a session does, the sealed password opened and the SSH tunnel up. It blocks, and it
-never crosses the bus.
+never crosses the bus. The `Opened` it gives has private fields: `connection()` lends the
+connection, `config()` is the dialled config without the password, and `read_only()` and
+`advanced()` say what the saved connection says. `connect()` dials one more `Opened` through the
+same tunnel, which ends when the last of them is dropped. A read-only connection is dialled from
+its read-only config, so the driver runs every query and statement read-only. The handler must
+not call `signal_backend` or `copy_in` on it, which the driver does not guard. An edit, a delete
+or a disconnect of the saved connection closes every `Opened` of it: each later call answers
+`Disconnected`.
 
 The Admin rows **Tablespaces** and **Settings** open two more panels per connection. The
 **Tablespaces panel** (`dbtablespaces:<conn>`, `state/db/tablespaces.rs`) reads `DbTablespaces`:
@@ -230,7 +238,8 @@ samples of the same database. A blocked row names its blocker (`prepared` for a 
 transaction), and a row open for 60 s is marked. A request with no reply is given up after three
 intervals (at least 30 s), or when the connection goes down. A list draws 2 000 rows and counts the
 rest (`G536`). **Cancel** and **Terminate** send `DbSignalBackend` behind a confirm. The host runs it on a
-session of its own (`Key::Signal`), so it never waits behind the tree or a slow statement. It carries the
+session of its own (`Key::Signal`), so it never waits behind the tree or a slow statement. That
+session is closed after 60 s with no signal. It carries the
 session's `backend_start`. Before it sends, the panel checks that the latest round still lists that
 pid with that start. Kubiq's own session has no actions. **Ask agent** opens a new agent with the
 read SQL server and the session's facts.
@@ -521,8 +530,10 @@ column is written `STORED` or, when `PgColumn::generated_virtual` (`attgenerated
 18), `VIRTUAL`. An index no constraint owns is written `CREATE INDEX`. A partition's index made
 from its parent's index (`PgIndex::inherited`, from `pg_inherits`) is written `CREATE INDEX IF NOT
 EXISTS`, because creating the partition makes it again. A column whose default calls `nextval` and that owns the sequence (`PgColumn::owned_sequence`,
-`pg_depend` type `a`) gets `CREATE SEQUENCE IF NOT EXISTS` before the table and `ALTER SEQUENCE … OWNED
-BY` after it. The sequence options stay at their defaults. The live suite runs
+`pg_depend` type `a`) gets `CREATE SEQUENCE` before the table and `ALTER SEQUENCE … OWNED
+BY` after it. The `CREATE` writes the type, increment, minimum, maximum, start, cache and cycle from
+`pg_sequence` (`PgOwnedSequence`). It has no `IF NOT EXISTS`: a sequence of the same name makes the
+script fail, rather than being owned by the new table. The live suite runs
 the DDL of every relation kind again in an empty database and reads back the same properties.
 
 `DbObjectProps` names a `PgObjectRef` (database, schema, view, sequence or function) and has the
@@ -608,9 +619,13 @@ reaches the same code through `AgentDb::apply_changes`, `AgentDb::roles` and `Ag
 `pg::activity::PgActivity`: client backends of `pg_stat_activity`, the locks of `pg_locks` without
 the panel's own, `pg_prepared_xacts`, and the sums of `pg_stat_database` with the server's
 `clock_timestamp`. A database name filters all four. `pg_blocking_pids` is read only for a
-session that waits for a lock. A query is cut at 2 000 characters on the server, and `redact_passwords` replaces the literal
-after each `PASSWORD` with `'xxxxxx'`. The literal is quoted, `E''` or dollar-quoted (`$$…$$`,
-`$tag$…$tag$`). A secret in any other place of a query is not found. `in_transaction` is an idle-in-transaction state, or an
+session that waits for a lock. A query is cut at 2 000 characters on the server, and
+`redact_passwords` replaces the value after each `PASSWORD` keyword with `'xxxxxx'`. It reads the
+query as tokens: a `password` inside a string, a quoted identifier or a comment is not the keyword,
+and comments may stand between the keyword and the value. The value is a literal of any kind
+(`'…'`, `E''`, `U&''`, dollar-quoted with any tag), together with the literals that continue it.
+`NULL`, a parameter (`$1`), `,`, `)` and `;` stay. Any other value is replaced to the end of the
+statement. A secret in any other place of a query is not found. `in_transaction` is an idle-in-transaction state, or an
 active one with `xact_start < query_start`. At most 2 000 locks come, and `locks_more` counts the
 rest. A lock of a prepared transaction has pid 0 and its `gid`. The match is on the virtual
 transaction of the prepared transaction's own `transactionid` lock. After a batch that `carries_secret`, the session runs `SELECT 1`, so the password is not
@@ -783,8 +798,9 @@ again each time. The model, the enrichment and the rules are `kubiq-db`'s `pg/pl
 `enrich.rs`, `findings.rs`). The enrichment follows pev2: time × loops ÷ processes (the Gather's
 launched workers plus one), exclusive time and cost without InitPlan subtrees, and the estimate
 factor. A CTE's time and buffers are subtracted from the `CTE Scan` nodes that read it, the first
-scan first, so the CTE counts once. A plan reads up to 1 000 JSON levels (`model::MAX_JSON_DEPTH`);
-a deep one is read on a thread with a large stack. A `CreateIndex` suggestion names only columns a
+scan first, so the CTE counts once. A plan reads up to 1 000 JSON levels (`model::MAX_JSON_DEPTH`).
+Every analysis runs on a thread with a 256 MiB stack, reserved and not committed, because a paste
+can mix formats and its depth is known only once it is read. A `CreateIndex` suggestion names only columns a
 condition compares directly, quoted by `pg::quote_ident`: a column only inside a function call
 (`lower(email)`) gives none. The tab caches the graph layout and each node's findings when the plan
 arrives, and the graph builds only the cards in sight. A saved layout keeps the tab's place
@@ -796,17 +812,27 @@ that no node accounts for. The tab's state is `state/db/analyzer.rs`, its handle
 
 The analyzer reads every `EXPLAIN` format (`pg/plan/read.rs`): JSON, XML (`quick-xml`), YAML
 (`serde-saphyr`, under depth and alias limits) and text (`pg/plan/text.rs`, a port of pev2's
-`fromText`). The format is detected. A paste is cleaned first: the psql `QUERY PLAN` header, the
-row count, `+` marks, table borders, a CSV-quoted cell or quoted lines, force-wrapped lines and an
-`auto_explain` log head. A paste with several plans gives one **Plan n** pill for each. **Analyze
-a pasted plan** (the DB explorer's header) and **Paste plan** (the analyzer's toolbar) open a tab
-over the clipboard's text, with no connection, so it has no Re-explain and no toggles. The
+`fromText`). The format is detected for each chunk, and each plan keeps the format of its chunk. A
+paste is cleaned first: the psql `QUERY PLAN` header, the row count, `+` marks, table borders, a
+CSV-quoted cell or quoted lines, force-wrapped lines and an `auto_explain` log head. The text
+reader mends a wrapped line by its parentheses, and a parenthesis inside a `'…'` literal does not
+count. A line that starts a node, an `InitPlan`, a `SubPlan`, a `CTE` or a `Worker` continues the
+line before only when it first closes a parenthesis that line left open. An Incremental Sort's
+`Full-sort Groups` and `Pre-sorted Groups` nest as in JSON. The text reader runs in linear time
+and takes at most 4 MiB (`text::MAX_TEXT`). The analysis runs on the UI thread. A paste with
+several plans gives one **Plan n** pill for each. **Analyze a pasted plan** (the DB explorer's
+header) and **Paste plan** (the analyzer's toolbar) open a tab over the clipboard's text, with no
+connection, so it has no Re-explain and no toggles. The
 `analyze_plan` tool takes every format too. **Save plan…** writes the tab as a `*.pgplan.md`
 document (`pg/plan/doc.rs`): front matter, the `sql` block and the plan verbatim in a `pgplan`
 block. It opens an untitled tab and the Save as question, seeded with `plans/<title>.pgplan.md`.
-A `*.pgplan.md` file opens in the **Plan analyzer** viewer (`ui/db/plan_doc.rs`, `D266`), which
-draws its first `pgplan` block. Its layouts are Preview, Split and Source, and an edit re-runs the
-analysis.
+A second untitled tab of the same name is numbered before the compound suffix
+(`<title>-2.pgplan.md`), so the viewer still claims it. The front matter is read to the end of each
+line: a `#` in a title is text. A `*.pgplan.md` file opens in the **Plan analyzer** viewer
+(`ui/db/plan_doc.rs`, `D266`), which draws its first `pgplan` block. Its layouts are Preview, Split
+and Source, and an edit re-runs the analysis. The viewer keeps its plan tab in the `PlanDocs`
+global, keyed by the project and the file tab. The editor drops the entry when the file tab closes
+or Save as moves it to another path.
 
 ## Failure
 

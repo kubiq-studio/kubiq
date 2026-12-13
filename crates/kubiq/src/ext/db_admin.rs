@@ -35,7 +35,9 @@ pub enum DbAdminPlace {
 /// What an entry acts on: the row it was opened from.
 #[derive(Clone, Debug)]
 pub struct DbAdminTarget {
-    pub project: ProjectId,
+    /// The project on screen. `None` when the window shows none: the base's own rows still open
+    /// their panels, and an entry that needs a project does nothing.
+    pub project: Option<ProjectId>,
     pub conn: DbConnId,
     /// The row's label.
     pub label: String,
@@ -150,13 +152,17 @@ pub fn group_entries() -> impl Iterator<Item = &'static DbAdminSpec> {
         .filter(|spec| matches!(spec.place, DbAdminPlace::Group))
 }
 
-/// The menu entries, in draw order. A `DbAction::Ext` names one by its index here.
-pub fn menu_entries() -> Vec<&'static DbAdminSpec> {
-    all()
-        .iter()
-        .copied()
-        .filter(|spec| matches!(spec.place, DbAdminPlace::Menu(_)))
-        .collect()
+static MENU: OnceLock<Vec<&'static DbAdminSpec>> = OnceLock::new();
+
+/// The menu entries, in draw order, resolved once. A `DbAction::Ext` names one by its index here.
+pub fn menu_entries() -> &'static [&'static DbAdminSpec] {
+    MENU.get_or_init(|| {
+        all()
+            .iter()
+            .copied()
+            .filter(|spec| matches!(spec.place, DbAdminPlace::Menu(_)))
+            .collect()
+    })
 }
 
 /// The entry registered under `id`.

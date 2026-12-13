@@ -40,6 +40,8 @@ pub use read::Format;
 /// One plan, read and checked.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Analysis {
+    /// The format of the chunk the plan was read from.
+    pub format: Format,
     pub plan: PgPlan,
     /// Sorted by severity, highest first.
     pub findings: Vec<Finding>,
@@ -60,47 +62,44 @@ impl Analysis {
 /// Read one `EXPLAIN` output in any format, enrich it and run the rules. A paste with several
 /// plans gives the first.
 pub fn analyze(raw: &str) -> Result<Analysis, String> {
-    analyze_as(raw, None).map(|(_, mut all)| all.swap_remove(0))
+    analyze_as(raw, None).map(|mut all| all.swap_remove(0))
 }
 
-/// Read every plan in a paste, in the format given or the one detected, and analyze each. The
-/// format is the first chunk's. Never an empty list.
-pub fn analyze_as(raw: &str, format: Option<Format>) -> Result<(Format, Vec<Analysis>), String> {
-    // Reading a node recurses with large frames (serde's `flatten` buffers each node). A deep
-    // plan is read on a thread whose stack holds `model::MAX_JSON_DEPTH` levels. A format other
-    // than JSON is always read there: its depth is known only once it is read.
-    let json = format.unwrap_or_else(|| read::detect(raw.trim_start())) == Format::Json;
-    if !json || model::json_depth(raw) > DEEP {
-        return std::thread::scope(|s| {
-            std::thread::Builder::new()
-                .name("kubiq-plan".into())
-                .stack_size(DEEP_STACK)
-                .spawn_scoped(s, || analyze_here(raw, format))
-                .map_err(|e| format!("plan not read: {e}"))?
-                .join()
-                .map_err(|_| "plan not read: the reader failed".to_string())?
-        });
-    }
-    analyze_here(raw, format)
+/// Read every plan in a paste, in the format given or the one detected for each chunk, and
+/// analyze each. Never an empty list.
+pub fn analyze_as(raw: &str, format: Option<Format>) -> Result<Vec<Analysis>, String> {
+    // Reading a node recurses with large frames (serde's `flatten` buffers each node), and a
+    // paste can mix formats, so its depth is known only once it is read. Every read runs on a
+    // thread whose stack holds `model::MAX_JSON_DEPTH` levels. The stack is reserved, not
+    // committed: a shallow plan touches only a few pages of it.
+    std::thread::scope(|s| {
+        std::thread::Builder::new()
+            .name("kubiq-plan".into())
+            .stack_size(DEEP_STACK)
+            .spawn_scoped(s, || analyze_here(raw, format))
+            .map_err(|e| format!("plan not read: {e}"))?
+            .join()
+            .map_err(|_| "plan not read: the reader failed".to_string())?
+    })
 }
 
-/// The JSON depth above which [`analyze_as`] reads on a thread of its own.
-const DEEP: usize = 64;
-/// That thread's stack: enough for `model::MAX_JSON_DEPTH` in a debug build.
+/// The reading thread's stack: enough for `model::MAX_JSON_DEPTH` in a debug build.
 const DEEP_STACK: usize = 256 * 1024 * 1024;
 
-fn analyze_here(raw: &str, format: Option<Format>) -> Result<(Format, Vec<Analysis>), String> {
-    let (format, values) = read::read(raw, format)?;
-    let analyses = values
+fn analyze_here(raw: &str, format: Option<Format>) -> Result<Vec<Analysis>, String> {
+    read::read(raw, format)?
         .into_iter()
-        .map(|v| {
+        .map(|(format, v)| {
             let mut plan = PgPlan::from_value(v)?;
             enrich::enrich(&mut plan);
             let findings = findings::findings(&plan);
-            Ok(Analysis { plan, findings })
+            Ok(Analysis {
+                format,
+                plan,
+                findings,
+            })
         })
-        .collect::<Result<Vec<_>, String>>()?;
-    Ok((format, analyses))
+        .collect()
 }
 
 fn round(v: f64) -> f64 {

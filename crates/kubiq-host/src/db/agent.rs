@@ -994,6 +994,7 @@ impl AgentDb {
         self.inner.drop_where(|key, held| {
             matches!(key, Key::Agent(..) | Key::Admin(None, _)) && held.used.elapsed() > IDLE
         });
+        self.inner.reap_signals();
     }
 
     fn submit(

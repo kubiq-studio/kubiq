@@ -174,7 +174,9 @@ fn fixture(c: &mut Box<dyn Connection>, v: i64) {
         COMMENT ON VIEW app.v_parent IS 'big ones';
         CREATE MATERIALIZED VIEW app.mv_parent AS SELECT code, qty FROM app.parent;
         CREATE UNLOGGED TABLE app.scratch (k integer) WITH (fillfactor = 70);
-        CREATE TABLE app.\"Ticket Line\" (n serial PRIMARY KEY, big bigserial);";
+        CREATE TABLE app.\"Ticket Line\" (n serial PRIMARY KEY, big bigserial);
+        ALTER SEQUENCE app.\"Ticket Line_big_seq\"
+          INCREMENT BY 5 MINVALUE 10 MAXVALUE 900 START WITH 100 RESTART CACHE 3 CYCLE;";
     c.execute(sql).unwrap();
     if v >= 180000 {
         c.execute("ALTER TABLE app.parent ADD COLUMN thrice integer GENERATED ALWAYS AS (qty * 3) VIRTUAL")
@@ -366,11 +368,11 @@ fn table_props_read_every_tab_and_the_ddl_runs_again() {
         names.push("remote");
     }
     let serial = props(&mut c, db, "app", "Ticket Line");
-    assert_eq!(
-        serial.columns[0].owned_sequence.as_deref(),
-        Some("app.\"Ticket Line_n_seq\"")
-    );
-    assert!(serial.ddl.contains("CREATE SEQUENCE IF NOT EXISTS app.\"Ticket Line_n_seq\";"));
+    let seq = serial.columns[0].owned_sequence.as_ref().unwrap();
+    assert_eq!(seq.name, "app.\"Ticket Line_n_seq\"");
+    assert_eq!(seq.data_type, "integer");
+    assert_eq!((seq.start, seq.increment, seq.max), (1, 1, i32::MAX as i64));
+    assert!(serial.ddl.contains("CREATE SEQUENCE app.\"Ticket Line_n_seq\"\n    AS integer"));
     let before: Vec<TableProps> = names.iter().map(|n| props(&mut c, db, "app", n)).collect();
     let mut s = fresh_db(&mut admin, &cfg, scratch);
     s.execute("CREATE SCHEMA app").unwrap();

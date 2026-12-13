@@ -91,9 +91,14 @@ enum Key {
     /// tree's session, so a long job does not hold up the tree or the Activity poll.
     Admin(Option<ClientId>, DbConnId),
     /// A connection's backend signals (Cancel, Terminate), per window. A session of its own, so a
-    /// signal never waits behind a slow statement on the tree's or a tab's session.
+    /// signal never waits behind a slow statement on the tree's or a tab's session. Closed once
+    /// idle for [`SIGNAL_IDLE`].
     Signal(ClientId, DbConnId),
 }
+
+/// How long a signal session ([`Key::Signal`]) stays open with no signal. A signal is rare, and
+/// the session holds a server connection while it is open.
+const SIGNAL_IDLE: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl Key {
     fn owner(&self) -> Option<ClientId> {
@@ -124,6 +129,8 @@ struct Inner {
     editors: Editors,
     /// The SSH profiles a connection may tunnel through, as the host's settings hold them.
     ssh: SshLookup,
+    /// The reach generation of each connection ([`reach`]).
+    reaches: Mutex<HashMap<DbConnId, u64>>,
 }
 
 impl Db {
@@ -149,6 +156,7 @@ impl Db {
             runs: Arc::new(Runs::default()),
             editors: Editors::default(),
             ssh,
+            reaches: Mutex::default(),
         });
         let (admin, queue) = flume::unbounded::<Admin>();
         let worker = inner.clone();
@@ -167,6 +175,7 @@ impl Db {
 
     /// Answer one message of the family. Never blocks.
     pub fn handle(&self, ctx: Ctx, message: Message) {
+        self.inner.reap_signals();
         match message {
             Message::DbConnections { project_id } => self.on_admin(move |db| {
                 ctx.asker.send(db.listed(project_id, &ctx.project_path));
@@ -547,6 +556,7 @@ impl Db {
                 let client = ctx.client;
                 self.inner
                     .drop_where(|key, held| held.conn == conn && key.owner() == Some(client));
+                self.inner.close_reaches(conn);
                 ctx.asker.send(Message::DbConnectionState {
                     project_id,
                     conn,
@@ -692,6 +702,26 @@ fn create_file(ctx: Ctx, project_id: ProjectId, path: String) {
 impl Inner {
     fn sessions(&self) -> MutexGuard<'_, HashMap<Key, Session>> {
         self.sessions.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The reach generation of `conn` ([`reach`]): an [`Opened`] dialled at another one is closed.
+    fn reach_generation(&self, conn: DbConnId) -> u64 {
+        let gens = self.reaches.lock().unwrap_or_else(|e| e.into_inner());
+        gens.get(&conn).copied().unwrap_or(0)
+    }
+
+    /// Close the signal sessions idle for [`SIGNAL_IDLE`]. Runs on every message of the family
+    /// and on every agent job, so no timer is needed.
+    fn reap_signals(&self) {
+        self.drop_where(|key, held| {
+            matches!(key, Key::Signal(..)) && held.used.elapsed() > SIGNAL_IDLE
+        });
+    }
+
+    /// Close every [`Opened`] of `conn`: the saved connection was edited, deleted or disconnected.
+    fn close_reaches(&self, conn: DbConnId) {
+        let mut gens = self.reaches.lock().unwrap_or_else(|e| e.into_inner());
+        *gens.entry(conn).or_default() += 1;
     }
 
     /// Queue a job on a session, starting the session if it is not there. A session whose thread
@@ -902,11 +932,13 @@ impl Inner {
         }
         if existing {
             self.drop_where(|_, held| held.conn == id);
+            self.close_reaches(id);
         }
     }
 
     fn delete(&self, project: ProjectId, project_path: &Path, id: DbConnId) {
         self.drop_where(|_, held| held.conn == id);
+        self.close_reaches(id);
         if let Err(error) = self.secrets.forget(project, id) {
             tracing::warn!("a database password could not be forgotten: {error}");
         }

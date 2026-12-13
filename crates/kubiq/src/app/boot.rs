@@ -1996,6 +1996,7 @@ impl AppState {
             tab_names: HashMap::new(),
             pinned_tabs: HashSet::new(),
             pending_panels: Vec::new(),
+            ext_projects: HashMap::new(),
             closing: false,
             pending_layout: None,
             reset_furniture: false,

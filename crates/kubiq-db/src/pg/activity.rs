@@ -234,74 +234,184 @@ pub fn signal_outcome(pid: i32, row: Option<&[Option<String>]>) -> Result<bool, 
     }
 }
 
+/// One lexical token of SQL text, as [`redact_passwords`] needs it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tok {
+    /// Whitespace or a comment.
+    Blank,
+    /// A keyword or an unquoted identifier.
+    Word,
+    /// A string literal: `'…'`, `E'…'`, `U&'…'`, `B'…'`, `X'…'`, `N'…'` or dollar-quoted.
+    Str,
+    /// A quoted identifier, `"…"` or `U&"…"`.
+    Quoted,
+    /// A parameter, `$1`.
+    Param,
+    /// Any other single byte.
+    Other,
+}
+
+/// A byte of an identifier or a dollar tag: a letter, `_` or any byte of a non-ASCII character.
+fn ident_byte(c: u8) -> bool {
+    c.is_ascii_alphabetic() || c == b'_' || c >= 0x80
+}
+
 /// The opening dollar tag (`$$` or `$tag$`) at the start of `b`, with both dollars.
 fn dollar_tag(b: &[u8]) -> Option<&[u8]> {
     let name = b.get(1..)?;
     let len = name
         .iter()
         .enumerate()
-        .take_while(|(n, c)| c.is_ascii_alphabetic() || **c == b'_' || (*n > 0 && c.is_ascii_digit()))
+        .take_while(|(n, c)| ident_byte(**c) || (*n > 0 && c.is_ascii_digit()))
         .count();
     (name.get(len) == Some(&b'$')).then(|| &b[..len + 2])
 }
 
-/// `sql` with the literal after each `PASSWORD` keyword (and so `ENCRYPTED PASSWORD`) replaced
-/// by `'xxxxxx'`. Knows doubled quotes, `E''` strings with backslash escapes and dollar-quoted
-/// strings (`$$…$$`, `$tag$…$tag$`). A literal the
-/// text cuts off is replaced to the end. The keyword is matched in any case, as a whole word.
-pub fn redact_passwords(sql: &str) -> String {
-    const KEY: &[u8] = b"password";
-    let b = sql.as_bytes();
-    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
-    let mut out = String::with_capacity(sql.len());
-    let (mut copied, mut i) = (0, 0);
-    while i + KEY.len() <= b.len() {
-        let hit = b[i..i + KEY.len()].eq_ignore_ascii_case(KEY)
-            && (i == 0 || !word(b[i - 1]))
-            && b.get(i + KEY.len()).is_none_or(|c| !word(*c));
-        if !hit {
-            i += 1;
-            continue;
+/// The end of the quoted text that opens with the `quote` byte at `at`. A doubled quote stays
+/// inside. With `escaped`, a backslash escapes the next byte. Text the input cuts off ends at
+/// the end of the input.
+fn quoted_end(b: &[u8], at: usize, quote: u8, escaped: bool) -> usize {
+    let mut k = at + 1;
+    loop {
+        match b.get(k) {
+            None => break b.len(),
+            Some(b'\\') if escaped => k += 2,
+            Some(c) if *c == quote && b.get(k + 1) == Some(&quote) => k += 2,
+            Some(c) if *c == quote => break k + 1,
+            Some(_) => k += 1,
         }
-        let mut j = i + KEY.len();
-        while b.get(j).is_some_and(|c| c.is_ascii_whitespace()) {
-            j += 1;
+    }
+    .min(b.len())
+}
+
+/// The token that starts at `i` (`i < b.len()`), and where it ends.
+fn token(b: &[u8], i: usize) -> (Tok, usize) {
+    let at = |k: usize| b.get(k).copied();
+    let c = b[i];
+    if c.is_ascii_whitespace() {
+        let n = b[i..]
+            .iter()
+            .take_while(|c| c.is_ascii_whitespace())
+            .count();
+        return (Tok::Blank, i + n);
+    }
+    if c == b'-' && at(i + 1) == Some(b'-') {
+        let end = b[i..]
+            .iter()
+            .position(|c| *c == b'\n')
+            .map_or(b.len(), |n| i + n + 1);
+        return (Tok::Blank, end);
+    }
+    if c == b'/' && at(i + 1) == Some(b'*') {
+        let (mut k, mut depth) = (i + 2, 1);
+        while k < b.len() && depth > 0 {
+            if b[k] == b'/' && at(k + 1) == Some(b'*') {
+                depth += 1;
+                k += 2;
+            } else if b[k] == b'*' && at(k + 1) == Some(b'/') {
+                depth -= 1;
+                k += 2;
+            } else {
+                k += 1;
+            }
         }
-        let literal = j;
-        let escaped = matches!(b.get(j), Some(b'E' | b'e')) && b.get(j + 1) == Some(&b'\'');
-        if escaped {
-            j += 1;
+        return (Tok::Blank, k.min(b.len()));
+    }
+    match c {
+        b'\'' => return (Tok::Str, quoted_end(b, i, b'\'', false)),
+        b'"' => return (Tok::Quoted, quoted_end(b, i, b'"', false)),
+        b'$' if at(i + 1).is_some_and(|c| c.is_ascii_digit()) => {
+            let n = b[i + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
+            return (Tok::Param, i + 1 + n);
         }
-        let end = if b.get(j) == Some(&b'$') && !escaped {
-            let Some(tag) = dollar_tag(&b[j..]) else {
-                i += KEY.len();
-                continue;
+        b'$' => {
+            let Some(tag) = dollar_tag(&b[i..]) else {
+                return (Tok::Other, i + 1);
             };
-            let body = j + tag.len();
-            b[body..]
+            let body = i + tag.len();
+            let end = b[body..]
                 .windows(tag.len())
                 .position(|w| w == tag)
-                .map_or(b.len(), |at| body + at + tag.len())
-        } else if b.get(j) == Some(&b'\'') {
-            let mut k = j + 1;
-            loop {
-                match b.get(k) {
-                    None => break b.len(),
-                    Some(b'\\') if escaped => k += 2,
-                    Some(b'\'') if b.get(k + 1) == Some(&b'\'') => k += 2,
-                    Some(b'\'') => break k + 1,
-                    Some(_) => k += 1,
+                .map_or(b.len(), |n| body + n + tag.len());
+            return (Tok::Str, end);
+        }
+        _ => {}
+    }
+    if !ident_byte(c) {
+        return (Tok::Other, i + 1);
+    }
+    match (c.to_ascii_lowercase(), at(i + 1), at(i + 2)) {
+        (b'e', Some(b'\''), _) => return (Tok::Str, quoted_end(b, i + 1, b'\'', true)),
+        (b'b' | b'x' | b'n', Some(b'\''), _) => {
+            return (Tok::Str, quoted_end(b, i + 1, b'\'', false));
+        }
+        (b'u', Some(b'&'), Some(b'\'')) => return (Tok::Str, quoted_end(b, i + 2, b'\'', false)),
+        (b'u', Some(b'&'), Some(b'"')) => return (Tok::Quoted, quoted_end(b, i + 2, b'"', false)),
+        _ => {}
+    }
+    let n = b[i..]
+        .iter()
+        .take_while(|c| ident_byte(**c) || c.is_ascii_digit() || **c == b'$')
+        .count();
+    (Tok::Word, i + n)
+}
+
+/// The first position at or after `i` that is not whitespace or a comment.
+fn skip_blank(b: &[u8], mut i: usize) -> usize {
+    while i < b.len() {
+        match token(b, i) {
+            (Tok::Blank, end) => i = end,
+            _ => break,
+        }
+    }
+    i
+}
+
+/// `sql` with the value after each `PASSWORD` keyword (and so `ENCRYPTED PASSWORD`) replaced
+/// by `'xxxxxx'`. The text is read as tokens: a `password` inside a string literal, a quoted
+/// identifier or a comment is not the keyword. Comments may stand between the keyword and the
+/// value. The value is a string literal of any kind (`'…'`, `E'…'`, `U&'…'`, dollar-quoted with
+/// any tag), with the literals that continue it. `NULL`, a parameter (`$1`) and a `,`, `)` or
+/// `;` stay as they are. Any other value is replaced to the end of the statement. A literal the
+/// text cuts off is replaced to the end.
+pub fn redact_passwords(sql: &str) -> String {
+    let b = sql.as_bytes();
+    let mut out = String::with_capacity(sql.len());
+    let (mut copied, mut i) = (0, 0);
+    while i < b.len() {
+        let (tok, end) = token(b, i);
+        let keyword = tok == Tok::Word && b[i..end].eq_ignore_ascii_case(b"password");
+        i = end;
+        if !keyword {
+            continue;
+        }
+        let value = skip_blank(b, end);
+        if value >= b.len() {
+            break;
+        }
+        let (tok, mut stop) = token(b, value);
+        match tok {
+            Tok::Str => loop {
+                let next = skip_blank(b, stop);
+                match (next < b.len()).then(|| token(b, next)) {
+                    Some((Tok::Str, end)) => stop = end,
+                    _ => break,
+                }
+            },
+            Tok::Param => continue,
+            Tok::Word if b[value..stop].eq_ignore_ascii_case(b"null") => continue,
+            Tok::Other if matches!(b[value], b',' | b')' | b';') => continue,
+            _ => {
+                stop = value;
+                while stop < b.len() && b[stop] != b';' {
+                    stop = token(b, stop).1;
                 }
             }
-            .min(b.len())
-        } else {
-            i += KEY.len();
-            continue;
-        };
-        out.push_str(&sql[copied..literal]);
+        }
+        out.push_str(&sql[copied..value]);
         out.push_str("'xxxxxx'");
-        copied = end;
-        i = end;
+        copied = stop;
+        i = stop;
     }
     out.push_str(&sql[copied..]);
     out
@@ -392,8 +502,47 @@ mod tests {
             r("ALTER ROLE a PASSWORD NULL"),
             "ALTER ROLE a PASSWORD NULL"
         );
-        assert_eq!(r("WHERE password = 'x'"), "WHERE password = 'x'");
+        assert_eq!(r("SELECT password, a FROM t"), "SELECT password, a FROM t");
         assert_eq!(r("password"), "password");
+        // an unknown value is replaced to the end of the statement
+        assert_eq!(
+            r("WHERE password = 'x'; SELECT 1"),
+            "WHERE password 'xxxxxx'; SELECT 1"
+        );
+    }
+
+    #[test]
+    fn password_redaction_is_not_bypassed() {
+        let r = redact_passwords;
+        // a dollar tag with a non-ASCII character
+        assert_eq!(
+            r("ALTER ROLE a PASSWORD $é$secret$é$"),
+            "ALTER ROLE a PASSWORD 'xxxxxx'"
+        );
+        // a Unicode-escape string
+        assert_eq!(
+            r("ALTER ROLE a PASSWORD U&'secret'"),
+            "ALTER ROLE a PASSWORD 'xxxxxx'"
+        );
+        // a comment between the keyword and the literal
+        assert_eq!(
+            r("ALTER ROLE a PASSWORD /* x */ -- y\n 'secret'"),
+            "ALTER ROLE a PASSWORD /* x */ -- y\n 'xxxxxx'"
+        );
+        // literals that continue across a newline
+        assert_eq!(
+            r("ALTER ROLE a PASSWORD 'sec'\n'ret' VALID UNTIL 'y'"),
+            "ALTER ROLE a PASSWORD 'xxxxxx' VALID UNTIL 'y'"
+        );
+        // the word inside an earlier string, identifier or comment is not the keyword
+        assert_eq!(
+            r("SELECT 'password'; ALTER ROLE a PASSWORD 'secret'"),
+            "SELECT 'password'; ALTER ROLE a PASSWORD 'xxxxxx'"
+        );
+        assert_eq!(
+            r("SELECT \"password\" /* password ' */; ALTER ROLE a PASSWORD 'secret'"),
+            "SELECT \"password\" /* password ' */; ALTER ROLE a PASSWORD 'xxxxxx'"
+        );
     }
 
     #[test]

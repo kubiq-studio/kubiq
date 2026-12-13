@@ -654,8 +654,9 @@ impl PanelKind {
             // along. It wants a project for the panel's reason: the record is the project's.
             PanelKind::MissionView(_) => at.has_project,
             PanelKind::Help => true,
-            // A document an edition draws: wherever it was opened, while a project is on screen.
-            PanelKind::Extension(_) => at.has_project,
+            // A document an edition draws: in every mode, while the project it was opened in is on
+            // screen (`file_open` carries that, as for a browser tab).
+            PanelKind::Extension(_) => at.has_project && at.file_open,
         }
     }
 

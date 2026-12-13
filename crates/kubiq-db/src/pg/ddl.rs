@@ -45,6 +45,8 @@ pub fn render_table(props: &TableProps) -> String {
     );
 
     // The sequences a `serial` column owns, made before the table that calls them.
+    // A plain `CREATE SEQUENCE` fails when the name is taken, so a sequence of the same name is
+    // never silently owned by the new table.
     let owned: Vec<(&PgColumn, &str)> = if matches!(g.relkind, 'v' | 'm') {
         Vec::new()
     } else {
@@ -52,12 +54,24 @@ pub fn render_table(props: &TableProps) -> String {
             .columns
             .iter()
             .filter(|c| c.default.as_deref().is_some_and(|d| d.starts_with("nextval(")))
-            .filter_map(|c| Some((c, c.owned_sequence.as_deref()?)))
+            .filter_map(|c| Some((c, c.owned_sequence.as_ref()?)))
+            .map(|(c, seq)| {
+                out.push_str(&format!(
+                    "CREATE SEQUENCE {}\n    AS {}\n    INCREMENT BY {}\n    MINVALUE {}\n    \
+                     MAXVALUE {}\n    START WITH {}\n    CACHE {}\n    {}CYCLE;\n\n",
+                    seq.name,
+                    seq.data_type,
+                    seq.increment,
+                    seq.min,
+                    seq.max,
+                    seq.start,
+                    seq.cache,
+                    if seq.cycle { "" } else { "NO " }
+                ));
+                (c, seq.name.as_str())
+            })
             .collect()
     };
-    for (_, seq) in &owned {
-        out.push_str(&format!("CREATE SEQUENCE IF NOT EXISTS {seq};\n\n"));
-    }
 
     // CREATE
     let unlogged = if g.persistence == 'u' {
@@ -310,7 +324,7 @@ pub(super) fn grant_lines(on: &str, all: &[&str], owner: &str, p: &PgPrivilege) 
 
 #[cfg(test)]
 mod tests {
-    use super::super::{PgConstraint, PgIndex, TableGeneral};
+    use super::super::{PgConstraint, PgIndex, PgOwnedSequence, TableGeneral};
     use super::*;
 
     fn col(name: &str, ty: &str) -> PgColumn {
@@ -407,13 +421,27 @@ mod tests {
         let mut props = sample();
         let mut id = col("Id", "integer");
         id.default = Some("nextval('\"My Seq\"'::regclass)".into());
-        id.owned_sequence = Some("public.\"My Seq\"".into());
+        id.owned_sequence = Some(PgOwnedSequence {
+            name: "public.\"My Seq\"".into(),
+            data_type: "bigint".into(),
+            start: 100,
+            increment: -2,
+            min: 1,
+            max: 1000,
+            cache: 4,
+            cycle: true,
+        });
         // a default that calls nextval on a sequence the column does not own
         let mut other = col("n", "integer");
         other.default = Some("nextval('shared'::regclass)".into());
         props.columns = vec![id, other];
         let ddl = render_table(&props);
-        let create = ddl.find("CREATE SEQUENCE IF NOT EXISTS public.\"My Seq\";").unwrap();
+        let create = ddl
+            .find(
+                "CREATE SEQUENCE public.\"My Seq\"\n    AS bigint\n    INCREMENT BY -2\n    \
+                 MINVALUE 1\n    MAXVALUE 1000\n    START WITH 100\n    CACHE 4\n    CYCLE;",
+            )
+            .unwrap();
         let table = ddl.find("CREATE UNLOGGED TABLE").unwrap();
         let owned = ddl
             .find("ALTER SEQUENCE public.\"My Seq\" OWNED BY public.orders.\"Id\";")

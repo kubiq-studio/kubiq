@@ -10,6 +10,8 @@ const PSQL_TWO: &str = include_str!("fixtures/paste_psql_two.txt");
 const PSQL_YAML: &str = include_str!("fixtures/paste_psql.yaml");
 const BORDER: &str = include_str!("fixtures/paste_border.txt");
 const LOG: &str = include_str!("fixtures/auto_explain.log");
+const LITERAL: &str = include_str!("fixtures/literal_subplan.txt");
+const INCREMENTAL: &str = include_str!("fixtures/incremental_sort.txt");
 
 /// What every format of one plan must agree on, node by node.
 fn shape(
@@ -37,9 +39,10 @@ fn shape(
 }
 
 fn one(raw: &str) -> (Format, Analysis) {
-    let (f, mut all) = analyze_as(raw, None).unwrap();
+    let mut all = analyze_as(raw, None).unwrap();
     assert_eq!(all.len(), 1, "one plan");
-    (f, all.remove(0))
+    let a = all.remove(0);
+    (a.format, a)
 }
 
 #[test]
@@ -137,8 +140,8 @@ fn text_reads_details_workers_and_subplans() {
 
 #[test]
 fn psql_output_with_two_plans_gives_a_list() {
-    let (f, all) = analyze_as(PSQL_TWO, None).unwrap();
-    assert_eq!(f, Format::Text);
+    let all = analyze_as(PSQL_TWO, None).unwrap();
+    assert!(all.iter().all(|a| a.format == Format::Text));
     assert_eq!(all.len(), 2);
     assert_eq!(
         all[0].plan.root.label(),
@@ -172,7 +175,7 @@ fn table_borders() {
 
 #[test]
 fn auto_explain_log_lines() {
-    let (_, all) = analyze_as(LOG, None).unwrap();
+    let all = analyze_as(LOG, None).unwrap();
     assert_eq!(all.len(), 2);
     let first = &all[0].plan;
     assert_eq!(first.root.kind(), "Aggregate");
@@ -224,6 +227,104 @@ fn force_wrapped_lines() {
     assert_eq!(shape(&a), shape(&plain));
 }
 
+/// A wrap inside an open parenthesis, just before a space: the rest starts with whitespace and
+/// still continues the line. Outside a parenthesis, an indented line is a line of its own.
+#[test]
+fn wrapped_before_a_space_inside_a_parenthesis() {
+    let raw = "Seq Scan on t  (cost=0.00..1.00 rows=1 width=4)\n  Filter: ((a = 1) AND\n (b = 2))\n  Rows Removed by Filter: 3\n";
+    let (_, a) = one(raw);
+    assert_eq!(a.plan.root.filter.as_deref(), Some("((a = 1) AND (b = 2))"));
+    assert_eq!(a.plan.root.removed_by_filter, Some(3.0));
+}
+
+#[test]
+fn a_parenthesis_in_a_literal_and_a_subplan() {
+    let (_, a) = one(LITERAL);
+    let root = &a.plan.root;
+    assert_eq!(
+        root.filter.as_deref(),
+        Some("((name <> 'a(b'::text) AND (NOT (hashed SubPlan 1)))")
+    );
+    assert_eq!(root.removed_by_filter, Some(40.0));
+    assert_eq!(a.plan.summary.nodes, 2);
+    let sub = &root.plans[0];
+    assert_eq!(sub.label(), "Seq Scan on lit_u u");
+    assert_eq!(sub.subplan_name.as_deref(), Some("SubPlan 1"));
+    assert_eq!(sub.parent_relationship.as_deref(), Some("SubPlan"));
+    assert_eq!(sub.filter.as_deref(), Some("(id > 10)"));
+    assert_eq!(a.plan.execution_ms, Some(0.145));
+}
+
+#[test]
+fn incremental_sort_groups_nest_as_in_json() {
+    let (_, a) = one(INCREMENTAL);
+    let sort = &a.plan.root.plans[0];
+    assert_eq!(sort.kind(), "Incremental Sort");
+    assert_eq!(sort.sort_method, None);
+    assert_eq!(
+        sort.extra["Full-sort Groups"],
+        serde_json::json!({
+            "Group Count": 51,
+            "Sort Methods Used": ["top-N heapsort", "quicksort"],
+            "Sort Space Memory": {"Average Sort Space Used": 27, "Peak Sort Space Used": 27},
+        })
+    );
+    assert_eq!(
+        sort.extra["Pre-sorted Groups"]["Sort Space Memory"]["Peak Sort Space Used"],
+        28
+    );
+}
+
+#[test]
+fn a_quoted_values_alias() {
+    let a = analyze("Values Scan on \"*VALUES*\"  (cost=0.00..0.03 rows=2 width=4)").unwrap();
+    assert_eq!(a.plan.root.alias.as_deref(), Some("*VALUES*"));
+}
+
+/// A paste that starts with JSON and goes on with a deep text plan: each chunk keeps its format,
+/// and the deep one is read on the big stack, not the caller's.
+#[test]
+fn a_mixed_paste_with_a_deep_text_plan() {
+    let json = r#"[{"Plan": {"Node Type": "Result", "Total Cost": 0.01, "Plan Rows": 1}}]"#;
+    let mut raw = format!("{json}\n(1 row)\n\n");
+    let depth = 400;
+    for level in 0..depth {
+        raw.push_str(&" ".repeat(level));
+        if level > 0 {
+            raw.push_str("->  ");
+        }
+        raw.push_str("Limit  (cost=0.00..1.00 rows=1 width=4)\n");
+    }
+    let all = analyze_as(&raw, None).unwrap();
+    assert_eq!(all.len(), 2);
+    assert_eq!((all[0].format, all[1].format), (Format::Json, Format::Text));
+    assert_eq!(all[1].plan.summary.nodes, depth);
+}
+
+/// Hostile text that was quadratic: lines that each leave a parenthesis open, and a detail line
+/// with many gaps and one `: ` at its end. 200 KB of each reads at once.
+#[test]
+fn hostile_text_reads_in_linear_time() {
+    let started = std::time::Instant::now();
+    let open = format!(
+        "Seq Scan on t  (cost=0.00..1.00 rows=1 width=4)\n{}",
+        "(\n".repeat(100_000)
+    );
+    let _ = analyze_as(&open, Some(Format::Text));
+    let gaps = format!(
+        "Seq Scan on t  (cost=0.00..1.00 rows=1 width=4)\n  Filter: x{}: y\n",
+        "  Ab".repeat(50_000)
+    );
+    let _ = analyze_as(&gaps, Some(Format::Text));
+    let too_big = "a".repeat(text::MAX_TEXT + 1);
+    assert!(analyze_as(&too_big, Some(Format::Text)).is_err());
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
 #[test]
 fn a_text_plan_without_costs() {
     let raw = "Hash Join\n  Hash Cond: (a.id = b.id)\n  ->  Seq Scan on a\n  ->  Hash\n        ->  Seq Scan on b\n";
@@ -247,11 +348,11 @@ fn junk_and_bombs_are_refused() {
 #[test]
 fn a_plan_document_round_trips() {
     let meta = doc::Meta {
-        title: "orders by customer".into(),
+        title: "orders #2 by customer".into(),
         format: Some(Format::Text),
         captured: doc::timestamp(1_797_072_120),
         source: "paste".into(),
-        connection: Some("prod-db".into()),
+        connection: Some("prod #1".into()),
         options: vec!["analyze".into(), "buffers".into()],
         ..doc::Meta::default()
     };
@@ -259,13 +360,13 @@ fn a_plan_document_round_trips() {
     let text = doc::write(&meta, Some("SELECT 1"), body);
     assert!(text.starts_with("---\nkind: pgplan\nformat: text\ncaptured: 2026-12-12T10:42:00Z\n"));
     assert!(text.contains(
-        "options: [analyze, buffers]\ntitle: orders by customer\n---\n\n# orders by customer\n"
+        "options: [analyze, buffers]\ntitle: orders #2 by customer\n---\n\n# orders #2 by customer\n"
     ));
     assert!(text.contains("````pgplan\n"));
     let read = doc::read(&text);
-    assert_eq!(read.title.as_deref(), Some("orders by customer"));
+    assert_eq!(read.title.as_deref(), Some("orders #2 by customer"));
     assert_eq!(read.format, Some(Format::Text));
-    assert_eq!(read.connection.as_deref(), Some("prod-db"));
+    assert_eq!(read.connection.as_deref(), Some("prod #1"));
     assert_eq!(read.sql.as_deref(), Some("SELECT 1"));
     assert_eq!(read.plans.len(), 1);
     assert_eq!(read.plans[0].raw, body);

@@ -5338,7 +5338,12 @@ impl Coordinator {
 
             // ── the extension family (`D265`) ───────────────────────
             // Opaque: the handler registered under its id reads it. None registered is a build
-            // that does not have the edition the window speaks for.
+            // that does not have the edition the window speaks for: the window gets a refusal.
+            // A handler that panics is caught here, so it cannot take the coordinator down, and
+            // the window gets a refusal too. A refusal itself is never answered.
+            Message::Ext(ext) if ext.refused.is_some() => {
+                tracing::warn!("a window sent an extension refusal for {}", ext.ext);
+            }
             Message::Ext(ext) => {
                 let project_path = ext
                     .project_id
@@ -5351,9 +5356,25 @@ impl Coordinator {
                     project_path,
                     db: self.db.reach(),
                 };
+                let asker = ctx.asker.clone();
                 match self.exts.get_mut(&ext.ext) {
-                    Some(handler) => handler.handle(ctx, ext),
-                    None => tracing::warn!("no extension handler is registered for {}", ext.ext),
+                    Some(handler) => {
+                        let refusal =
+                            ext.refusal(format!("the handler for {} failed on this host", ext.ext));
+                        let handled =
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                handler.handle(ctx, ext)
+                            }));
+                        if handled.is_err() {
+                            tracing::error!("the extension handler for {} panicked", refusal.ext);
+                            asker.send(Message::Ext(refusal));
+                        }
+                    }
+                    None => {
+                        tracing::warn!("no extension handler is registered for {}", ext.ext);
+                        let reason = format!("this host has no handler for {}", ext.ext);
+                        asker.send(Message::Ext(ext.refusal(reason)));
+                    }
                 }
             }
 
@@ -11436,16 +11457,34 @@ mod tests {
         }
     }
 
+    /// An extension handler that panics on every message.
+    struct Boom;
+
+    impl crate::ext::Handler for Boom {
+        fn id(&self) -> &str {
+            "test.boom"
+        }
+
+        fn handle(&mut self, _: crate::ext::Ctx, _: kubiq_proto::ext::ExtMessage) {
+            panic!("boom");
+        }
+    }
+
     /// `D265`: an `Ext` message reaches the handler registered under its id, which answers the
-    /// window that asked. A message for an id nobody registered is dropped.
+    /// window that asked. A message for an id nobody registered, and one whose handler panics,
+    /// is answered with a refusal, and the coordinator lives on. A refusal is never answered.
     #[test]
     fn an_ext_message_reaches_its_handler_and_the_answer_reaches_the_asker() {
         let (mut coordinator, client) = test_coordinator();
         coordinator.exts.register(Box::new(Echo));
+        coordinator.exts.register(Box::new(Boom));
         let ext = kubiq_proto::ext::ExtMessage::new("test.echo", &42u32).unwrap();
         coordinator.dispatch(client.id(), Message::Ext(ext.clone()));
         let other = kubiq_proto::ext::ExtMessage::new("test.nobody", &1u32).unwrap();
-        coordinator.dispatch(client.id(), Message::Ext(other));
+        coordinator.dispatch(client.id(), Message::Ext(other.clone()));
+        coordinator.dispatch(client.id(), Message::Ext(other.refusal("x")));
+        let boom = kubiq_proto::ext::ExtMessage::new("test.boom", &1u32).unwrap();
+        coordinator.dispatch(client.id(), Message::Ext(boom));
         let answers: Vec<_> = drain_all(&client)
             .into_iter()
             .filter_map(|message| match message {
@@ -11453,7 +11492,12 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(answers, vec![ext]);
+        assert_eq!(answers.len(), 3, "{answers:?}");
+        assert_eq!(answers[0], ext);
+        assert_eq!(answers[1].ext, "test.nobody");
+        assert!(answers[1].refused.is_some());
+        assert_eq!(answers[2].ext, "test.boom");
+        assert!(answers[2].refused.is_some());
     }
 
     #[test]

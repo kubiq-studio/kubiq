@@ -6,7 +6,7 @@
 //! lock, read again each time.
 //! A plan tab can also hold a pasted plan (any format `EXPLAIN` writes) or a `*.pgplan.md`
 //! document's plan. Neither has a connection, so Re-explain is not offered. A document's tab lives
-//! in [`PlanDocs`], keyed by the file tab, not in the project's database state.
+//! in [`PlanDocs`], keyed by the project and the file tab, not in the project's database state.
 //! It mints a [`DbSessionId`] of its own: a Re-explain is a `DbQuery` on that session, and the reply
 //! is routed here by it. A saved layout keeps the panel's key (`PanelKind::DB_PLAN`), so a mode or
 //! project switch puts it back in its place. The plan itself is not saved: after a restart the
@@ -19,7 +19,7 @@ use std::collections::HashMap;
 
 use gpui::{App, Global, ScrollHandle};
 use kubiq_db::pg::plan::{Analysis, AnalyzeCheck, Format, PgNode, Severity, doc};
-use kubiq_proto::ids::{DbConnId, DbQueryId, DbSessionId};
+use kubiq_proto::ids::{DbConnId, DbQueryId, DbSessionId, ProjectId};
 
 /// What every plan tab key starts with.
 const PREFIX: &str = "dbplan:";
@@ -85,7 +85,7 @@ pub struct DbPlanTab {
     pub analysis: Option<Analysis>,
     /// The plan as it came, in its own format.
     pub raw: String,
-    /// The format the plan was read in.
+    /// The format the shown plan was read in: its own chunk's, in a paste that mixes formats.
     pub format: Option<Format>,
     /// The plan shown, when the text holds several (a paste of several statements).
     pub index: usize,
@@ -205,11 +205,12 @@ impl DbPlanTab {
     }
 
     fn read(&mut self, raw: String) {
-        let read = kubiq_db::pg::plan::analyze_as(&raw, None).map(|(format, mut all)| {
-            self.format = Some(format);
+        let read = kubiq_db::pg::plan::analyze_as(&raw, None).map(|mut all| {
             self.count = all.len();
             self.index = self.index.min(all.len() - 1);
-            all.swap_remove(self.index)
+            let analysis = all.swap_remove(self.index);
+            self.format = Some(analysis.format);
+            analysis
         });
         match read {
             Ok(analysis) => {
@@ -322,11 +323,13 @@ pub fn walk(a: &Analysis, from: usize, step: Step) -> usize {
     }
 }
 
-/// The plan tabs drawn inside `*.pgplan.md` file tabs, by the file tab's key. The viewer
-/// (`ui::db::plan_doc`) builds one when it first draws the file, and again when the text moves.
+/// The plan tabs drawn inside `*.pgplan.md` file tabs, by the project and the file tab's key. The
+/// viewer (`ui::db::plan_doc`) builds one when it first draws the file, and again when the text
+/// moves. The editor drops the entry when the file tab closes or takes another path
+/// ([`PlanDocs::forget`]).
 #[derive(Default)]
 pub struct PlanDocs {
-    pub tabs: HashMap<String, PlanDoc>,
+    pub tabs: HashMap<(ProjectId, String), PlanDoc>,
 }
 
 /// One document's plan tab, and the text it was read from.
@@ -348,6 +351,11 @@ impl PlanDocs {
             .values_mut()
             .map(|d| &mut d.tab)
             .find(|t| t.key == key)
+    }
+
+    /// Drop a file tab's plan tab: the tab closed, or Save as moved it to another path.
+    pub fn forget(&mut self, project: ProjectId, file: &str) {
+        self.tabs.remove(&(project, file.to_string()));
     }
 }
 

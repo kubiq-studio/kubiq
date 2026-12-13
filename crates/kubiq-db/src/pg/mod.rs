@@ -95,10 +95,25 @@ pub struct PgColumn {
     /// `attfdwoptions` of a foreign table's column, as `key=value`.
     #[serde(default)]
     pub fdw_options: Vec<String>,
-    /// The sequence this column owns (`OWNED BY`), as quoted qualified SQL. A `serial` column has
-    /// one, and its default calls `nextval` on it.
+    /// The sequence this column owns (`OWNED BY`). A `serial` column has one, and its default
+    /// calls `nextval` on it.
     #[serde(default)]
-    pub owned_sequence: Option<String>,
+    pub owned_sequence: Option<PgOwnedSequence>,
+}
+
+/// A sequence a column owns, with its parameters from `pg_sequence`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PgOwnedSequence {
+    /// Quoted qualified SQL (`app."Ticket Line_n_seq"`).
+    pub name: String,
+    /// `format_type(seqtypid)`: `smallint`, `integer` or `bigint`.
+    pub data_type: String,
+    pub start: i64,
+    pub increment: i64,
+    pub min: i64,
+    pub max: i64,
+    pub cache: i64,
+    pub cycle: bool,
 }
 
 /// One constraint (`pg_constraint`).

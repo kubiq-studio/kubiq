@@ -802,6 +802,10 @@ pub struct AppState {
     pinned_tabs: HashSet<PanelKind>,
     /// Panels waiting for the frame that can put them in the dock or take them out of it.
     pending_panels: Vec<PanelEdit>,
+    /// The project each extension panel was opened in, by panel key: the panel is drawn only
+    /// while that project is on screen. A panel restored from a saved layout has no entry and is
+    /// drawn with any project.
+    ext_projects: HashMap<String, ProjectId>,
     /// Whether the close question has already been answered yes, so the close that follows it is
     /// let through rather than asked about again.
     pub(super) closing: bool,

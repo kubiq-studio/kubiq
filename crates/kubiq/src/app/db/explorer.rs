@@ -147,12 +147,11 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(project), Some(entry)) = (self.project(cx), crate::ext::db_admin::entry(entry))
-        else {
+        let Some(entry) = crate::ext::db_admin::entry(entry) else {
             return;
         };
         let target = crate::ext::db_admin::DbAdminTarget {
-            project,
+            project: self.project(cx),
             conn,
             label: entry.label.to_string(),
             database: None,
@@ -347,7 +346,7 @@ impl AppState {
             DbAction::Ext(index) => {
                 if let Some(entry) = crate::ext::db_admin::menu_entries().get(index) {
                     let target = crate::ext::db_admin::DbAdminTarget {
-                        project,
+                        project: Some(project),
                         conn,
                         label,
                         database,
