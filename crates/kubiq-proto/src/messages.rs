@@ -4626,6 +4626,12 @@ pub enum Message {
     Pong {
         nonce: u64,
     },
+
+    // ── Extension family: both directions (`D265`) ──────────────────
+    /// An edition's own message, opaque to the base. The host hands it to the handler registered
+    /// under [`ExtMessage::ext`]; a window hands it to the receiver registered under the same id.
+    /// Routed by its project and its pane like any other message.
+    Ext(crate::ext::ExtMessage),
 }
 
 impl Message {
@@ -4882,6 +4888,7 @@ impl Message {
             } => Some(*project_id),
             // A board's envelope is about whatever project the message inside it is.
             Message::OnBoard { message, .. } => message.project_id(),
+            Message::Ext(ext) => ext.project_id,
             Message::PublishStarted { publish } | Message::PublishMoved { publish } => {
                 Some(publish.project_id)
             }

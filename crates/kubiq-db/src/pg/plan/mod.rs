@@ -6,6 +6,9 @@
 //!   the estimate factor, the slowest, costliest and largest nodes
 //! - [`findings`]: the rules of §11.4, each with a severity, a title, a hint and a suggestion
 //! - [`capture`]: the `EXPLAIN` options by version, and the class of a statement `ANALYZE` runs
+//! - [`read`]: every format `EXPLAIN` writes (JSON, XML, YAML, text) and what people paste, read
+//!   into the JSON shape; [`text`] is the text reader, a port of pev2's `fromText`
+//! - [`doc`]: the `*.pgplan.md` document, a plan kept as a file
 //!
 //! [`analyze`] reads, enriches and checks in one call. [`digest`] and [`brief`] are what an agent
 //! gets: a compact summary for the MCP tools, and the prompt of "Ask agent". All of it is pure: no
@@ -14,10 +17,15 @@
 //! pev2 is `dalibo/pev2` at `cade6313b56be7dc412b1f413eb4c712cc0c1503`, PostgreSQL License.
 
 pub mod capture;
+pub mod doc;
 pub mod enrich;
 pub mod findings;
 pub mod model;
+pub mod read;
+pub mod text;
 
+#[cfg(test)]
+mod read_tests;
 #[cfg(test)]
 mod tests;
 
@@ -27,6 +35,7 @@ pub use capture::{AnalyzeCheck, WriteClass, classify, explain_options};
 pub use enrich::{Blocks, Calc, Direction, Estimate, Summary};
 pub use findings::{Finding, Rule, Severity, Suggestion};
 pub use model::{Group, PgNode, PgPlan};
+pub use read::Format;
 
 /// One plan, read and checked.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -48,34 +57,50 @@ impl Analysis {
     }
 }
 
-/// Read one `EXPLAIN (FORMAT JSON)` output, enrich it and run the rules.
+/// Read one `EXPLAIN` output in any format, enrich it and run the rules. A paste with several
+/// plans gives the first.
 pub fn analyze(raw: &str) -> Result<Analysis, String> {
+    analyze_as(raw, None).map(|(_, mut all)| all.swap_remove(0))
+}
+
+/// Read every plan in a paste, in the format given or the one detected, and analyze each. The
+/// format is the first chunk's. Never an empty list.
+pub fn analyze_as(raw: &str, format: Option<Format>) -> Result<(Format, Vec<Analysis>), String> {
     // Reading a node recurses with large frames (serde's `flatten` buffers each node). A deep
-    // plan is read on a thread whose stack holds `model::MAX_JSON_DEPTH` levels.
-    if model::json_depth(raw) > DEEP {
+    // plan is read on a thread whose stack holds `model::MAX_JSON_DEPTH` levels. A format other
+    // than JSON is always read there: its depth is known only once it is read.
+    let json = format.unwrap_or_else(|| read::detect(raw.trim_start())) == Format::Json;
+    if !json || model::json_depth(raw) > DEEP {
         return std::thread::scope(|s| {
             std::thread::Builder::new()
                 .name("kubiq-plan".into())
                 .stack_size(DEEP_STACK)
-                .spawn_scoped(s, || analyze_here(raw))
+                .spawn_scoped(s, || analyze_here(raw, format))
                 .map_err(|e| format!("plan not read: {e}"))?
                 .join()
                 .map_err(|_| "plan not read: the reader failed".to_string())?
         });
     }
-    analyze_here(raw)
+    analyze_here(raw, format)
 }
 
-/// The JSON depth above which [`analyze`] reads on a thread of its own.
+/// The JSON depth above which [`analyze_as`] reads on a thread of its own.
 const DEEP: usize = 64;
 /// That thread's stack: enough for `model::MAX_JSON_DEPTH` in a debug build.
 const DEEP_STACK: usize = 256 * 1024 * 1024;
 
-fn analyze_here(raw: &str) -> Result<Analysis, String> {
-    let mut plan = PgPlan::parse(raw)?;
-    enrich::enrich(&mut plan);
-    let findings = findings::findings(&plan);
-    Ok(Analysis { plan, findings })
+fn analyze_here(raw: &str, format: Option<Format>) -> Result<(Format, Vec<Analysis>), String> {
+    let (format, values) = read::read(raw, format)?;
+    let analyses = values
+        .into_iter()
+        .map(|v| {
+            let mut plan = PgPlan::from_value(v)?;
+            enrich::enrich(&mut plan);
+            let findings = findings::findings(&plan);
+            Ok(Analysis { plan, findings })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok((format, analyses))
 }
 
 fn round(v: f64) -> f64 {
@@ -89,9 +114,19 @@ pub fn digest(a: &Analysis, top: usize) -> Value {
     let s = &p.summary;
     let mut nodes: Vec<&PgNode> = p.nodes();
     if s.analyzed {
-        nodes.sort_by(|x, y| y.calc.exclusive_ms.unwrap_or(0.0).total_cmp(&x.calc.exclusive_ms.unwrap_or(0.0)));
+        nodes.sort_by(|x, y| {
+            y.calc
+                .exclusive_ms
+                .unwrap_or(0.0)
+                .total_cmp(&x.calc.exclusive_ms.unwrap_or(0.0))
+        });
     } else {
-        nodes.sort_by(|x, y| y.calc.exclusive_cost.unwrap_or(0.0).total_cmp(&x.calc.exclusive_cost.unwrap_or(0.0)));
+        nodes.sort_by(|x, y| {
+            y.calc
+                .exclusive_cost
+                .unwrap_or(0.0)
+                .total_cmp(&x.calc.exclusive_cost.unwrap_or(0.0))
+        });
     }
     let slowest: Vec<Value> = nodes
         .iter()
@@ -146,10 +181,14 @@ pub fn digest(a: &Analysis, top: usize) -> Value {
 pub fn brief(sql: &str, connection: &str, a: &Analysis) -> String {
     let p = &a.plan;
     let s = &p.summary;
-    let mut out = format!(
-        "Help me understand and speed up this PostgreSQL query on the connection \"{connection}\".\n\n```sql\n{}\n```\n\n",
-        sql.trim()
-    );
+    let on = match connection {
+        "" => String::new(),
+        name => format!(" on the connection \"{name}\""),
+    };
+    let mut out = format!("Help me understand and speed up this PostgreSQL query{on}.\n\n");
+    if !sql.trim().is_empty() {
+        out.push_str(&format!("```sql\n{}\n```\n\n", sql.trim()));
+    }
     let mut totals = Vec::new();
     if let Some(e) = p.execution_ms {
         totals.push(format!("execution {}", findings::ms(e)));
@@ -192,7 +231,12 @@ pub fn brief(sql: &str, connection: &str, a: &Analysis) -> String {
                 .and_then(|id| p.node(id))
                 .map(|n| format!(" on #{} {}", n.calc.id, n.label()))
                 .unwrap_or_default();
-            out.push_str(&format!("- {}: {}{on}. {}\n", f.severity.label(), f.title, f.hint));
+            out.push_str(&format!(
+                "- {}: {}{on}. {}\n",
+                f.severity.label(),
+                f.title,
+                f.hint
+            ));
             if let Some(s) = &f.suggestion {
                 out.push_str(&format!("  Candidate: {}\n", s.text()));
             }

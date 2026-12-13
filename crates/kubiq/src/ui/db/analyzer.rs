@@ -8,6 +8,10 @@
 //! colour of its worst finding, from the status tokens (`info`, `warning`, `danger`). Arrow keys
 //! walk the nodes, Enter opens or closes the detail, cmd/ctrl-Enter re-explains: the key context is
 //! [`PLAN_CONTEXT`]. The state is `state/db/analyzer.rs`, the handlers `app/db/analyzer.rs`.
+//!
+//! A plan without a connection (pasted, or a `*.pgplan.md` document's) has no Re-explain and no
+//! toggles. A text with several plans shows one pill for each. [`body`] draws any plan tab, so the
+//! document viewer (`ui::db::plan_doc`) draws its own with it.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -69,7 +73,9 @@ fn meta() -> gpui::Pixels {
 pub fn tab(app: &AppState, key: &str) -> TabInfo {
     let tab = app.db_plan_lookup(key);
     TabInfo {
-        label: tab.map_or_else(|| "Plan".to_string(), |t| t.title.clone()).into(),
+        label: tab
+            .map_or_else(|| "Plan".to_string(), |t| t.title.clone())
+            .into(),
         dot_colour: tab.filter(|t| t.is_running()).map(|_| theme::info()),
         dot_pulse: tab.is_some_and(DbPlanTab::is_running),
         tooltip: tab.map(|t| SharedString::from(t.sql.clone())),
@@ -86,6 +92,16 @@ pub fn render(
     let Some(tab) = app.db_plan_lookup(key) else {
         return note("This plan is closed.", theme::text_faint());
     };
+    body(tab, key, window, cx)
+}
+
+/// One plan tab's whole body: the toolbar, the confirm, the view and its detail, the findings.
+pub fn body(
+    tab: &DbPlanTab,
+    key: &str,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
     let k = key.to_string();
     let on = |f: fn(&mut AppState, &str, &mut Context<AppState>)| {
         let k = k.clone();
@@ -161,9 +177,24 @@ fn toolbar(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> AnyElement
             crate::ui::eid2("db-plan-view", tab.session, view.label()),
             view.label(),
             tab.view == view,
-            click(cx, key, move |this, k, _, cx| this.db_plan_set_view(k, view, cx)),
+            click(cx, key, move |this, k, _, cx| {
+                this.db_plan_set_view(k, view, cx)
+            }),
         ));
     }
+    if tab.count > 1 {
+        row = row.child(div().w(px(theme::hairline())).h_full().bg(theme::border()));
+        for i in 0..tab.count {
+            let label = format!("Plan {}", i + 1);
+            row = row.child(choice_pill(
+                crate::ui::eid2("db-plan-pick", tab.session, label.clone()),
+                label,
+                tab.index == i,
+                click(cx, key, move |this, k, _, cx| this.db_plan_pick(k, i, cx)),
+            ));
+        }
+    }
+    let live = tab.conn.is_some();
     let totals = tab.analysis.as_ref().map(|a| {
         let p = &a.plan;
         match (p.execution_ms, p.planning_ms) {
@@ -176,34 +207,54 @@ fn toolbar(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> AnyElement
         }
     });
     row.child(div().w(px(theme::hairline())).h_full().bg(theme::border()))
-        .child(ghost_button(
-            crate::ui::eid("db-plan-reexplain", tab.session),
-            Some(IconName::Redo),
-            "Re-explain",
-            click(cx, key, |this, k, _, cx| this.db_plan_reexplain(k, cx)),
-        ))
-        .child(toggle_pill(
-            crate::ui::eid("db-plan-analyze", tab.session),
-            "Analyze",
-            theme::accent(),
-            tab.analyze,
-            click(cx, key, |this, k, _, cx| this.db_plan_toggle_analyze(k, cx)),
-        ))
-        .child(toggle_pill(
-            crate::ui::eid("db-plan-buffers", tab.session),
-            "Buffers",
-            theme::accent(),
-            tab.buffers,
-            click(cx, key, |this, k, _, cx| this.db_plan_toggle_buffers(k, cx)),
-        ))
+        .when(live, |row| {
+            row.child(ghost_button(
+                crate::ui::eid("db-plan-reexplain", tab.session),
+                Some(IconName::Redo),
+                "Re-explain",
+                click(cx, key, |this, k, _, cx| this.db_plan_reexplain(k, cx)),
+            ))
+            .child(toggle_pill(
+                crate::ui::eid("db-plan-analyze", tab.session),
+                "Analyze",
+                theme::accent(),
+                tab.analyze,
+                click(cx, key, |this, k, _, cx| this.db_plan_toggle_analyze(k, cx)),
+            ))
+            .child(toggle_pill(
+                crate::ui::eid("db-plan-buffers", tab.session),
+                "Buffers",
+                theme::accent(),
+                tab.buffers,
+                click(cx, key, |this, k, _, cx| this.db_plan_toggle_buffers(k, cx)),
+            ))
+        })
         .when(tab.analysis.is_some(), |this| {
             this.child(ghost_button(
                 crate::ui::eid("db-plan-ask", tab.session),
                 Some(IconName::Bot),
                 "Ask agent",
-                click(cx, key, |this, k, window, cx| this.db_plan_ask_agent(k, window, cx)),
+                click(cx, key, |this, k, window, cx| {
+                    this.db_plan_ask_agent(k, window, cx)
+                }),
             ))
         })
+        .when(tab.file.is_none() && !tab.raw.trim().is_empty(), |this| {
+            this.child(ghost_button(
+                crate::ui::eid("db-plan-save", tab.session),
+                Some(IconName::FileText),
+                "Save plan…",
+                click(cx, key, |this, k, window, cx| {
+                    this.db_plan_save(k, window, cx)
+                }),
+            ))
+        })
+        .child(ghost_button(
+            crate::ui::eid("db-plan-paste", tab.session),
+            Some(IconName::Copy),
+            "Paste plan",
+            click(cx, key, |this, _, _, cx| this.db_plan_paste(cx)),
+        ))
         .when(tab.is_running(), |this| {
             this.child(loading(
                 crate::ui::eid("db-plan-loading", tab.session),
@@ -211,6 +262,14 @@ fn toolbar(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> AnyElement
             ))
         })
         .child(div().flex_1())
+        .when_some(tab.format, |this, f| {
+            this.child(
+                div()
+                    .px_1()
+                    .text_color(theme::text_faint())
+                    .child(f.name().to_uppercase()),
+            )
+        })
         .when_some(totals, |this, t| {
             this.child(
                 div()
@@ -331,7 +390,9 @@ fn graph(
             1.0,
         )
         .cursor_pointer()
-        .on_click(click(cx, key, move |this, k, _, cx| this.db_plan_select(k, id, cx)))
+        .on_click(click(cx, key, move |this, k, _, cx| {
+            this.db_plan_select(k, id, cx)
+        }))
         .child(
             elided(
                 crate::ui::eid2("db-plan-node-title", tab.session, id),
@@ -392,7 +453,11 @@ fn estimate_text(n: &PgNode) -> String {
         Some(e) if e.factor >= 2.0 => format!(
             "×{:.0} {}",
             e.factor,
-            if e.direction == Direction::Over { "over" } else { "under" }
+            if e.direction == Direction::Over {
+                "over"
+            } else {
+                "under"
+            }
         ),
         _ => "—".into(),
     }
@@ -410,7 +475,11 @@ fn buffers_text(n: &PgNode) -> String {
     if b.temp() > 0.0 {
         parts.push(format!("temp {}", blocks(b.temp())));
     }
-    if parts.is_empty() { "—".into() } else { parts.join(" · ") }
+    if parts.is_empty() {
+        "—".into()
+    } else {
+        parts.join(" · ")
+    }
 }
 
 /// One cell of a table row, `w` wide, right-aligned when it is a number.
@@ -421,7 +490,9 @@ fn cell(text: impl Into<SharedString>, w: f32, number: bool, colour: Rgba) -> gp
         .px_1()
         .overflow_hidden()
         .whitespace_nowrap()
-        .when(number, |d| d.flex().justify_end().font_family(theme::MONO_FONT))
+        .when(number, |d| {
+            d.flex().justify_end().font_family(theme::MONO_FONT)
+        })
         .text_color(colour)
         .child(text.into())
 }
@@ -448,7 +519,11 @@ fn table(tab: &DbPlanTab, a: &Analysis, key: &str, cx: &mut Context<AppState>) -
         .text_size(meta())
         .text_color(theme::text_faint())
         .child(cell("Node", 320.0, false, theme::text_faint()))
-        .children(TABLE_COLUMNS.iter().map(|(h, w, n)| cell(*h, *w, *n, theme::text_faint())));
+        .children(
+            TABLE_COLUMNS
+                .iter()
+                .map(|(h, w, n)| cell(*h, *w, *n, theme::text_faint())),
+        );
     let rows = a.plan.nodes().into_iter().map(|n| {
         let id = n.calc.id;
         let selected = tab.selected == id;
@@ -469,7 +544,9 @@ fn table(tab: &DbPlanTab, a: &Analysis, key: &str, cx: &mut Context<AppState>) -
             .cursor_pointer()
             .when(selected, |d| d.bg(theme::accent_soft()))
             .when(!selected, |d| d.hover(|s| s.bg(theme::hover())))
-            .on_click(click(cx, key, move |this, k, _, cx| this.db_plan_select(k, id, cx)))
+            .on_click(click(cx, key, move |this, k, _, cx| {
+                this.db_plan_select(k, id, cx)
+            }))
             .child(
                 div()
                     .flex_none()
@@ -554,7 +631,12 @@ fn stat_table(title: &str, rows: Vec<StatRow>, a: &Analysis) -> AnyElement {
                 .text_size(meta())
                 .child(cell(title, 240.0, false, theme::text_faint()))
                 .child(cell("Nodes", 64.0, true, theme::text_faint()))
-                .child(cell(if analyzed { "Exclusive" } else { "Cost" }, 100.0, true, theme::text_faint()))
+                .child(cell(
+                    if analyzed { "Exclusive" } else { "Cost" },
+                    100.0,
+                    true,
+                    theme::text_faint(),
+                ))
                 .child(cell("%", 52.0, true, theme::text_faint()))
                 .child(cell("Shared read", 110.0, true, theme::text_faint())),
         )
@@ -622,7 +704,7 @@ fn stats(tab: &DbPlanTab, a: &Analysis) -> AnyElement {
         .into_any_element()
 }
 
-/// The JSON as captured, pretty-printed, with a Copy.
+/// The plan as captured (JSON pretty-printed, any other format as it came), with a Copy.
 fn raw(tab: &DbPlanTab) -> AnyElement {
     let pretty = serde_json::from_str::<serde_json::Value>(&tab.raw)
         .ok()
@@ -635,14 +717,20 @@ fn raw(tab: &DbPlanTab) -> AnyElement {
         .flex_1()
         .min_h(px(0.))
         .child(
-            div().flex().flex_row().flex_none().px_2().py_1().child(ghost_button(
-                crate::ui::eid("db-plan-copy", tab.session),
-                Some(IconName::Copy),
-                "Copy JSON",
-                move |_: &ClickEvent, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
-                },
-            )),
+            div()
+                .flex()
+                .flex_row()
+                .flex_none()
+                .px_2()
+                .py_1()
+                .child(ghost_button(
+                    crate::ui::eid("db-plan-copy", tab.session),
+                    Some(IconName::Copy),
+                    "Copy",
+                    move |_: &ClickEvent, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
+                    },
+                )),
         )
         .child(
             div()
@@ -729,7 +817,10 @@ fn detail(tab: &DbPlanTab, a: &Analysis) -> AnyElement {
         rows.push(kv("Loops", count(l), theme::text()));
     }
     if let Some(r) = c.removed.filter(|r| *r > 0.0) {
-        let pct = c.removed_pct.map(|p| format!(" · {p:.0} %")).unwrap_or_default();
+        let pct = c
+            .removed_pct
+            .map(|p| format!(" · {p:.0} %"))
+            .unwrap_or_default();
         rows.push(kv("Removed", format!("{}{pct}", count(r)), theme::danger()));
     }
     if let Some(f) = &n.filter {
@@ -846,7 +937,11 @@ fn finding_row(
             div()
                 .flex_none()
                 .w(px(theme::scaled(76.0)))
-                .child(state_chip(f.severity.label(), severity_colour(f.severity), 0.85)),
+                .child(state_chip(
+                    f.severity.label(),
+                    severity_colour(f.severity),
+                    0.85,
+                )),
         )
         .child(
             div()
@@ -894,7 +989,9 @@ fn findings_list(
             Some(id) => row
                 .cursor_pointer()
                 .hover(|s| s.bg(theme::hover()))
-                .on_click(click(cx, key, move |this, k, _, cx| this.db_plan_select(k, id, cx))),
+                .on_click(click(cx, key, move |this, k, _, cx| {
+                    this.db_plan_select(k, id, cx)
+                })),
             None => row,
         }
     });
@@ -951,8 +1048,12 @@ pub fn top_findings(a: &Analysis, n: usize, result: usize) -> AnyElement {
                     .child("No rule matched this plan."),
             )
         })
-        .children(a.findings.iter().take(n).enumerate().map(|(i, f)| {
-            finding_row(f, a, crate::ui::eid2("db-plan-top", result, i), false)
-        }))
+        .children(
+            a.findings
+                .iter()
+                .take(n)
+                .enumerate()
+                .map(|(i, f)| finding_row(f, a, crate::ui::eid2("db-plan-top", result, i), false)),
+        )
         .into_any_element()
 }

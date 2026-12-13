@@ -4,6 +4,9 @@
 //! The tab is opened from a SQL tab's plan result ("Open in analyzer") with that plan, and keeps
 //! the statement, the connection and the database. Re-explain needs only the SQL tab's read-only
 //! lock, read again each time.
+//! A plan tab can also hold a pasted plan (any format `EXPLAIN` writes) or a `*.pgplan.md`
+//! document's plan. Neither has a connection, so Re-explain is not offered. A document's tab lives
+//! in [`PlanDocs`], keyed by the file tab, not in the project's database state.
 //! It mints a [`DbSessionId`] of its own: a Re-explain is a `DbQuery` on that session, and the reply
 //! is routed here by it. A saved layout keeps the panel's key (`PanelKind::DB_PLAN`), so a mode or
 //! project switch puts it back in its place. The plan itself is not saved: after a restart the
@@ -12,8 +15,10 @@
 //! The graph layout, the key walk and the statistics are pure functions here, tested without a
 //! window.
 
-use gpui::ScrollHandle;
-use kubiq_db::pg::plan::{Analysis, AnalyzeCheck, PgNode, Severity};
+use std::collections::HashMap;
+
+use gpui::{App, Global, ScrollHandle};
+use kubiq_db::pg::plan::{Analysis, AnalyzeCheck, Format, PgNode, Severity, doc};
 use kubiq_proto::ids::{DbConnId, DbQueryId, DbSessionId};
 
 /// What every plan tab key starts with.
@@ -40,7 +45,12 @@ pub enum PlanView {
 }
 
 impl PlanView {
-    pub const ALL: [PlanView; 4] = [PlanView::Graph, PlanView::Table, PlanView::Stats, PlanView::Raw];
+    pub const ALL: [PlanView; 4] = [
+        PlanView::Graph,
+        PlanView::Table,
+        PlanView::Stats,
+        PlanView::Raw,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -64,7 +74,8 @@ pub enum Step {
 pub struct DbPlanTab {
     pub key: String,
     pub session: DbSessionId,
-    pub conn: DbConnId,
+    /// `None` for a pasted plan or a document's: nothing to re-explain on.
+    pub conn: Option<DbConnId>,
     pub database: Option<String>,
     /// The statement the plan is of.
     pub sql: String,
@@ -72,8 +83,16 @@ pub struct DbPlanTab {
     pub title: String,
     /// The plan as read, `None` while the first one is out or when it did not read.
     pub analysis: Option<Analysis>,
-    /// The JSON as the server gave it.
+    /// The plan as it came, in its own format.
     pub raw: String,
+    /// The format the plan was read in.
+    pub format: Option<Format>,
+    /// The plan shown, when the text holds several (a paste of several statements).
+    pub index: usize,
+    /// How many plans the text holds.
+    pub count: usize,
+    /// The `*.pgplan.md` tab this plan is drawn in, by its file key.
+    pub file: Option<String>,
     /// The last Re-explain failed, or the plan did not read.
     pub error: Option<String>,
     pub view: PlanView,
@@ -129,7 +148,7 @@ pub fn marks(a: &Analysis) -> Vec<NodeMarks> {
 }
 
 impl DbPlanTab {
-    pub fn new(conn: DbConnId, database: Option<String>, sql: String, raw: String) -> Self {
+    pub fn new(conn: Option<DbConnId>, database: Option<String>, sql: String, raw: String) -> Self {
         let session = DbSessionId::generate();
         let mut tab = Self {
             key: db_plan_key(session),
@@ -140,6 +159,10 @@ impl DbPlanTab {
             sql,
             analysis: None,
             raw: String::new(),
+            format: None,
+            index: 0,
+            count: 0,
+            file: None,
             error: None,
             view: PlanView::Graph,
             selected: 0,
@@ -158,10 +181,37 @@ impl DbPlanTab {
         tab
     }
 
+    /// A pasted plan, with no connection: `Plan · pasted`.
+    pub fn pasted(raw: String) -> Self {
+        let mut tab = Self::new(None, None, String::new(), raw);
+        tab.title = "Plan · pasted".into();
+        tab
+    }
+
     /// A plan arrived: read it, select the slowest node (else the costliest), and take the
     /// Analyze toggle from what the plan holds.
     pub fn set_plan(&mut self, raw: String) {
-        match kubiq_db::pg::plan::analyze(&raw) {
+        self.index = 0;
+        self.read(raw);
+    }
+
+    /// Show another of the plans the text holds.
+    pub fn pick(&mut self, index: usize) {
+        if index < self.count && index != self.index {
+            self.index = index;
+            let raw = std::mem::take(&mut self.raw);
+            self.read(raw);
+        }
+    }
+
+    fn read(&mut self, raw: String) {
+        let read = kubiq_db::pg::plan::analyze_as(&raw, None).map(|(format, mut all)| {
+            self.format = Some(format);
+            self.count = all.len();
+            self.index = self.index.min(all.len() - 1);
+            all.swap_remove(self.index)
+        });
+        match read {
             Ok(analysis) => {
                 let s = &analysis.plan.summary;
                 self.selected = s.slowest.or(s.costliest).unwrap_or(0);
@@ -172,6 +222,7 @@ impl DbPlanTab {
                 self.error = None;
             }
             Err(e) => {
+                self.count = 0;
                 self.analysis = None;
                 self.layout.clear();
                 self.marks.clear();
@@ -179,6 +230,42 @@ impl DbPlanTab {
             }
         }
         self.raw = raw;
+    }
+
+    /// The `*.pgplan.md` text this plan saves as (§11.7): the plan verbatim, the statement, and
+    /// the front matter. `connection` is the connection's name.
+    pub fn document(&self, connection: Option<String>, now_secs: u64) -> String {
+        let mut options = Vec::new();
+        if self.conn.is_some() {
+            if self.analyze {
+                options.push("analyze".to_string());
+            }
+            if self.buffers {
+                options.push("buffers".to_string());
+            }
+        }
+        let title = self
+            .title
+            .strip_prefix("Plan · ")
+            .unwrap_or(&self.title)
+            .trim_end_matches('…');
+        let meta = doc::Meta {
+            title: title.to_string(),
+            format: self.format,
+            captured: doc::timestamp(now_secs),
+            source: if self.conn.is_some() {
+                "kubiq"
+            } else {
+                "paste"
+            }
+            .into(),
+            connection,
+            database: self.database.clone(),
+            server_version: None,
+            options,
+        };
+        let sql = (!self.sql.trim().is_empty()).then_some(self.sql.as_str());
+        doc::write(&meta, sql, &self.raw)
     }
 
     pub fn is_running(&self) -> bool {
@@ -233,6 +320,77 @@ pub fn walk(a: &Analysis, from: usize, step: Step) -> usize {
             next.map_or(from, |n| row[n])
         }
     }
+}
+
+/// The plan tabs drawn inside `*.pgplan.md` file tabs, by the file tab's key. The viewer
+/// (`ui::db::plan_doc`) builds one when it first draws the file, and again when the text moves.
+#[derive(Default)]
+pub struct PlanDocs {
+    pub tabs: HashMap<String, PlanDoc>,
+}
+
+/// One document's plan tab, and the text it was read from.
+pub struct PlanDoc {
+    pub text: String,
+    pub tab: DbPlanTab,
+}
+
+impl Global for PlanDocs {}
+
+pub fn plan_docs(cx: &mut App) -> &mut PlanDocs {
+    cx.default_global::<PlanDocs>()
+}
+
+impl PlanDocs {
+    /// The document plan tab a plan key names.
+    pub fn by_key_mut(&mut self, key: &str) -> Option<&mut DbPlanTab> {
+        self.tabs
+            .values_mut()
+            .map(|d| &mut d.tab)
+            .find(|t| t.key == key)
+    }
+}
+
+/// A plan tab for a `*.pgplan.md` text: its first `pgplan` block and its `sql` block. `previous`
+/// keeps the view, the selection and the picked plan across an edit.
+pub fn doc_tab(file: &str, text: &str, previous: Option<DbPlanTab>) -> DbPlanTab {
+    let read = doc::read(text);
+    let raw = read
+        .plans
+        .first()
+        .map(|p| p.raw.clone())
+        .unwrap_or_default();
+    let mut tab = match previous {
+        Some(mut t) => {
+            t.sql = read.sql.clone().unwrap_or_default();
+            let (view, selected, detail, index) = (t.view, t.selected, t.detail, t.index);
+            t.set_plan(raw);
+            t.pick(index);
+            t.view = view;
+            t.detail = detail;
+            if t.analysis
+                .as_ref()
+                .is_some_and(|a| selected < a.plan.summary.nodes)
+            {
+                t.selected = selected;
+            }
+            t
+        }
+        None => DbPlanTab::new(
+            None,
+            read.database.clone(),
+            read.sql.clone().unwrap_or_default(),
+            raw,
+        ),
+    };
+    if read.plans.is_empty() {
+        tab.error = Some("No `pgplan` block in this document.".into());
+    }
+    tab.title = read
+        .title
+        .map_or_else(|| "Plan".into(), |t| format!("Plan · {t}"));
+    tab.file = Some(file.to_string());
+    tab
 }
 
 /// `Plan · <first words of the statement>`, at most about 32 characters.
@@ -369,7 +527,12 @@ mod tests {
         ]}, "Execution Time": 51}]"#;
 
     fn tab() -> DbPlanTab {
-        DbPlanTab::new(DbConnId::generate(), None, "SELECT 1".into(), PLAN.into())
+        DbPlanTab::new(
+            Some(DbConnId::generate()),
+            None,
+            "SELECT 1".into(),
+            PLAN.into(),
+        )
     }
 
     #[test]
@@ -384,9 +547,12 @@ mod tests {
 
     #[test]
     fn a_bad_plan_says_so() {
-        let t = DbPlanTab::new(DbConnId::generate(), None, "x".into(), "oops".into());
+        let t = DbPlanTab::new(Some(DbConnId::generate()), None, "x".into(), "oops".into());
         assert!(t.analysis.is_none());
-        assert!(t.error.as_deref().unwrap().starts_with("Plan not read: plan is not JSON"));
+        assert_eq!(
+            t.error.as_deref(),
+            Some("Plan not read: no plan node in the text")
+        );
     }
 
     #[test]
@@ -458,10 +624,37 @@ mod tests {
     }
 
     #[test]
-    fn titles() {
-        assert_eq!(plan_title("SELECT *\nFROM orders"), "Plan · SELECT * FROM orders");
+    fn a_paste_of_two_plans_picks_and_saves() {
+        let text = "Seq Scan on a  (cost=0.00..1.00 rows=1 width=4)\n\nIndex Scan using i on b  (cost=0.00..2.00 rows=1 width=4)\n";
+        let mut t = DbPlanTab::pasted(text.into());
+        assert_eq!((t.count, t.index, t.format), (2, 0, Some(Format::Text)));
+        assert!(t.conn.is_none());
+        t.pick(1);
+        assert_eq!(t.index, 1);
         assert_eq!(
-            plan_title("-- top customers\nSELECT c.name, o.id, o.total, o.created_at FROM orders o"),
+            t.analysis.as_ref().unwrap().plan.root.label(),
+            "Index Scan using i on b"
+        );
+        let saved = t.document(None, 0);
+        assert!(saved.starts_with("---\nkind: pgplan\nformat: text\ncaptured: 1970-01-01T00:00:00Z\nsource: paste\ntitle: pasted\n---"));
+        let back = doc_tab("plans/x.pgplan.md", &saved, None);
+        assert_eq!(back.count, 2);
+        assert_eq!(back.title, "Plan · pasted");
+        assert_eq!(back.file.as_deref(), Some("plans/x.pgplan.md"));
+        let kept = doc_tab("plans/x.pgplan.md", &saved, Some(t));
+        assert_eq!(kept.index, 1);
+    }
+
+    #[test]
+    fn titles() {
+        assert_eq!(
+            plan_title("SELECT *\nFROM orders"),
+            "Plan · SELECT * FROM orders"
+        );
+        assert_eq!(
+            plan_title(
+                "-- top customers\nSELECT c.name, o.id, o.total, o.created_at FROM orders o"
+            ),
             "Plan · SELECT c.name, o.id, o.total,…"
         );
         assert_eq!(plan_title("  "), "Plan");

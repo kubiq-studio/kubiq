@@ -242,6 +242,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "annotate-snippets"
+version = "0.12.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0258346f92c78dbc5b336b9a5b27c64447aa10643bc64e651db2edb145361564"
+dependencies = [
+ "anstyle",
+ "memchr",
+ "unicode-width",
+]
+
+[[package]]
 name = "anstream"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5531,9 +5542,11 @@ dependencies = [
  "futures-util",
  "hmac 0.13.0",
  "mysql",
+ "quick-xml 0.42.0",
  "rand 0.10.3",
  "rusqlite",
  "serde",
+ "serde-saphyr",
  "serde_json",
  "sha2 0.11.0",
  "sqlparser",
@@ -10107,10 +10120,14 @@ version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5bb49c0aa8a5bb88c00b833c11bae50d1611fb89e01336f53b05f7c643b1c883"
 dependencies = [
+ "annotate-snippets",
  "base64 0.23.1",
+ "encoding_rs_io",
+ "granit-parser",
  "nohash-hasher",
  "num-traits",
  "serde_core",
+ "smallvec",
  "zmij",
 ]
 

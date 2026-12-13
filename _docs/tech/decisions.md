@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-12-12
+updated: 2026-12-13
 verified: 2026-10-08
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -6527,6 +6527,46 @@ file, so the job must not act on another database, a changed file or a file it d
 A drone answers `Unavailable`. A plain SQL restore cannot stop at the first error, because the
 file's own `\restrict` line fails against the host's key. A script whose text, or data, says
 `DROP DATABASE` is refused even when the words are harmless, and the user runs it in a SQL tab.
+
+### D265 — An edition's messages travel in one opaque envelope, and its panels and Admin rows are containers
+
+The contract carries one extension variant, `Message::Ext(ExtMessage)`. The envelope holds an
+owner-prefixed extension id, an optional project, an optional pane and a JSON payload. The base
+never reads the payload. The host hands the envelope to the `kubiq_host::ext::Handler` registered
+under its id, and a window hands it to the `ext::message` receiver registered under the same id.
+Three interface containers come with it. `ext::panel` draws an edition's centre panels as
+`PanelKind::Extension(key)`, and the key rides a saved layout. `ext::db_admin` holds the rows of the
+explorer's Admin group and an edition's right-click entries on an advanced PostgreSQL connection.
+The base's own four Admin rows are its seeded entries. A host handler reaches the saved connections
+through `DbReach`, which opens the sealed password and the SSH tunnel on the host and never crosses
+the bus.
+
+**Why:** an edition must add its own messages without a base commit, or the two codebases cannot
+evolve apart (`inbox-studio-extension` §6). The payload is opaque for the reason terminal bytes are.
+`PanelKind` is the key of dock persistence, so one variant with a key serves every edition panel.
+The base consumes the Admin container first, so the container is proved by real use. A second dial
+path for an edition would ask for a password the base already holds.
+
+**Cost:** a drift between an edition's two halves is a decode error at run time, not a build error.
+The bus now carries traffic the base cannot describe. An extension panel is a centre tab only, and
+a panel whose spec the build lacks is dropped from a restored layout.
+
+### D266 — Every plan format reads into the JSON shape, and a kept plan is a `*.pgplan.md` file
+
+Each reader (`pg::plan::read`: JSON, XML, YAML, text) gives the JSON objects `EXPLAIN (FORMAT
+JSON)` writes, and `PgPlan` reads only those. A paste is cleaned and cut into one chunk for each
+plan before a reader sees it. A plan the user keeps is a Markdown file with the plan verbatim in a
+`pgplan` block, drawn by a contributed viewer (`D204`) that reuses the analyzer's body. The YAML
+reader is `serde-saphyr` 1.0.0, the version that `merman` puts in the lock, not the 3.0
+line the evaluation named.
+
+**Why:** one model keeps the enrichment, the rules, the views and the agent tools blind to the
+source format (`D263`). A file reads anywhere, diffs in Git and attaches to a chat. The locked
+version adds one small crate (`annotate-snippets`), and a second `serde-saphyr` would add two.
+
+**Cost:** a text plan lacks fields JSON carries, and the rules that need them stay silent. The
+workspace holds two YAML crates until the `serde_yaml` replacement check runs. A pasted plan has no
+connection, so it cannot re-explain.
 
 ## Related docs
 

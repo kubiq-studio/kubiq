@@ -173,7 +173,8 @@ fn fixture(c: &mut Box<dyn Connection>, v: i64) {
         CREATE VIEW app.v_parent AS SELECT id, code FROM app.parent WHERE qty > 1;
         COMMENT ON VIEW app.v_parent IS 'big ones';
         CREATE MATERIALIZED VIEW app.mv_parent AS SELECT code, qty FROM app.parent;
-        CREATE UNLOGGED TABLE app.scratch (k integer) WITH (fillfactor = 70);";
+        CREATE UNLOGGED TABLE app.scratch (k integer) WITH (fillfactor = 70);
+        CREATE TABLE app.\"Ticket Line\" (n serial PRIMARY KEY, big bigserial);";
     c.execute(sql).unwrap();
     if v >= 180000 {
         c.execute("ALTER TABLE app.parent ADD COLUMN thrice integer GENERATED ALWAYS AS (qty * 3) VIRTUAL")
@@ -352,6 +353,7 @@ fn table_props_read_every_tab_and_the_ddl_runs_again() {
         "v_parent",
         "mv_parent",
         "scratch",
+        "Ticket Line",
     ];
     if has_fdw {
         let remote = props(&mut c, db, "app", "remote");
@@ -363,6 +365,12 @@ fn table_props_read_every_tab_and_the_ddl_runs_again() {
         assert_eq!(remote.columns[0].fdw_options, ["column_name=rid"]);
         names.push("remote");
     }
+    let serial = props(&mut c, db, "app", "Ticket Line");
+    assert_eq!(
+        serial.columns[0].owned_sequence.as_deref(),
+        Some("app.\"Ticket Line_n_seq\"")
+    );
+    assert!(serial.ddl.contains("CREATE SEQUENCE IF NOT EXISTS app.\"Ticket Line_n_seq\";"));
     let before: Vec<TableProps> = names.iter().map(|n| props(&mut c, db, "app", n)).collect();
     let mut s = fresh_db(&mut admin, &cfg, scratch);
     s.execute("CREATE SCHEMA app").unwrap();

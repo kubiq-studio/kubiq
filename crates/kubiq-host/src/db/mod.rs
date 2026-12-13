@@ -20,6 +20,8 @@
 //! - `utility` — a backup or a restore through `pg_dump`, `pg_restore` or `psql`, on the same
 //!   admin session, the tool's output streamed as `DbJobOutput`
 //! - `agent` — [`AgentDb`], the blocking handle the SQL MCP servers reach the family through
+//! - `reach` — [`DbReach`], the read-only handle an edition's extension handler dials a saved
+//!   connection through, its sealed password and its tunnel included
 //! - `editors` — the shared query editors, in memory
 //!
 //! See `_docs/features/workbench-db.md`.
@@ -29,6 +31,7 @@ pub mod copy;
 pub mod editors;
 pub mod jobs;
 pub mod maintenance;
+pub mod reach;
 pub mod secrets;
 pub mod session;
 pub mod store;
@@ -56,6 +59,8 @@ use crate::connectors::store::Store;
 use crate::store::project_dir::ProjectDirs;
 pub use agent::{AgentConn, AgentDb, AgentRun, StmtResult};
 pub use editors::{EditMode, EditedBy, EditorReport};
+pub use kubiq_db::driver::Connection;
+pub use reach::{DbReach, Opened, ReachConn};
 use editors::{Editors, UserEdit};
 use jobs::Job;
 use secrets::{KeySource, Secrets};
@@ -85,12 +90,15 @@ enum Key {
     /// A connection's maintenance jobs, per window (`None`: the agents'). Never a tab's or the
     /// tree's session, so a long job does not hold up the tree or the Activity poll.
     Admin(Option<ClientId>, DbConnId),
+    /// A connection's backend signals (Cancel, Terminate), per window. A session of its own, so a
+    /// signal never waits behind a slow statement on the tree's or a tab's session.
+    Signal(ClientId, DbConnId),
 }
 
 impl Key {
     fn owner(&self) -> Option<ClientId> {
         match self {
-            Key::Tab(owner, _) | Key::Meta(owner, _) => Some(*owner),
+            Key::Tab(owner, _) | Key::Meta(owner, _) | Key::Signal(owner, _) => Some(*owner),
             Key::Agent(..) => None,
             Key::Admin(owner, _) => *owner,
         }
@@ -329,7 +337,7 @@ impl Db {
                 backend_start,
             } => self.inner.submit(
                 &ctx,
-                Key::Meta(ctx.client, conn),
+                Key::Signal(ctx.client, conn),
                 project_id,
                 conn,
                 None,
@@ -593,6 +601,12 @@ impl Db {
         AgentDb::new(self.inner.clone(), everyone)
     }
 
+    /// The read-only handle an edition's extension handler reaches the saved connections through
+    /// ([`reach`]). Host side only.
+    pub fn reach(&self) -> DbReach {
+        DbReach::new(self.inner.clone())
+    }
+
     /// A window has gone: its sessions go, and what they were running is stopped.
     pub fn client_gone(&self, client: ClientId) {
         self.inner.drop_where(|key, _| key.owner() == Some(client));
@@ -714,7 +728,7 @@ impl Inner {
         session: Option<DbSessionId>,
         mut job: Job,
     ) {
-        let announce = !matches!(key, Key::Admin(..));
+        let announce = !matches!(key, Key::Admin(..) | Key::Signal(..));
         let origin = |this: &Self| Origin {
             project,
             conn,

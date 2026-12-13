@@ -17,6 +17,8 @@ use kubiq_proto::db::{
 };
 use kubiq_proto::ids::{DbConnId, DbProbeId};
 
+use crate::ext::{SlotId, ids};
+
 /// What a node is.
 #[derive(Clone, Debug)]
 pub enum NodeKind {
@@ -35,11 +37,12 @@ pub enum NodeKind {
     Note,
     /// The Admin group under an advanced PostgreSQL connection, after its databases.
     Admin,
-    /// A row of the Admin group: it opens a panel.
-    AdminPanel(AdminPanel),
+    /// A row of the Admin group, named by its entry in `ext::db_admin`: a press runs the entry.
+    AdminPanel(SlotId),
 }
 
-/// What a row of the Admin group opens. Only the rows whose panel exists are listed.
+/// The base's own Admin rows, for the panels that write a count on theirs. Each is a seeded entry
+/// of `ext::db_admin`, and [`Self::id`] is its id there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AdminPanel {
     Activity,
@@ -49,19 +52,12 @@ pub enum AdminPanel {
 }
 
 impl AdminPanel {
-    pub const ALL: [AdminPanel; 4] = [
-        AdminPanel::Activity,
-        AdminPanel::Roles,
-        AdminPanel::Tablespaces,
-        AdminPanel::Settings,
-    ];
-
-    pub fn label(self) -> &'static str {
+    pub fn id(self) -> SlotId {
         match self {
-            AdminPanel::Activity => "Activity",
-            AdminPanel::Roles => "Roles",
-            AdminPanel::Tablespaces => "Tablespaces",
-            AdminPanel::Settings => "Settings",
+            AdminPanel::Activity => ids::DB_ADMIN_ACTIVITY,
+            AdminPanel::Roles => ids::DB_ADMIN_ROLES,
+            AdminPanel::Tablespaces => ids::DB_ADMIN_TABLESPACES,
+            AdminPanel::Settings => ids::DB_ADMIN_SETTINGS,
         }
     }
 }
@@ -138,8 +134,8 @@ impl Node {
         }
     }
 
-    /// The panel a press on this row opens, for a row of the Admin group.
-    pub fn admin_panel(&self) -> Option<AdminPanel> {
+    /// The `ext::db_admin` entry a press on this row runs, for a row of the Admin group.
+    pub fn admin_panel(&self) -> Option<SlotId> {
         match self.kind {
             NodeKind::AdminPanel(panel) => Some(panel),
             _ => None,
@@ -253,18 +249,17 @@ impl Node {
     }
 }
 
-/// The Admin group of an advanced connection, with one row per panel.
+/// The Admin group of an advanced connection, with one row per `ext::db_admin` group entry.
 fn admin_group(pid: &str, conn: DbConnId) -> Node {
     let mut group = Node::new(pid, "a", conn, NodeKind::Admin, "Admin");
-    group.children = AdminPanel::ALL
-        .iter()
-        .map(|panel| {
+    group.children = crate::ext::db_admin::group_entries()
+        .map(|entry| {
             Node::new(
                 &group.id,
                 "p",
                 conn,
-                NodeKind::AdminPanel(*panel),
-                panel.label(),
+                NodeKind::AdminPanel(entry.id),
+                entry.label,
             )
         })
         .collect();
@@ -514,8 +509,24 @@ pub enum DbAction {
     Backup,
     /// The Restore dialog of a database (advanced mode).
     Restore,
+    /// An edition's entry, by its index in `ext::db_admin::menu_entries` (advanced mode).
+    Ext(usize),
     /// The line between two groups. An action so it holds a slot in the list the pick indexes.
     Separator,
+}
+
+impl DbMenuRow {
+    /// Whether the row is one of an advanced PostgreSQL connection, below the connection itself.
+    pub fn is_advanced(self) -> bool {
+        matches!(
+            self,
+            DbMenuRow::AdvancedRelation
+                | DbMenuRow::AdvancedTable
+                | DbMenuRow::AdvancedDatabase
+                | DbMenuRow::AdvancedSchema
+                | DbMenuRow::AdvancedObject
+        )
+    }
 }
 
 impl DbAction {
@@ -545,6 +556,9 @@ impl DbAction {
             DbAction::Copy(kubiq_db::pg::copy::CopyDirection::Export) => "Export data\u{2026}",
             DbAction::Backup => "Backup\u{2026}",
             DbAction::Restore => "Restore\u{2026}",
+            DbAction::Ext(index) => crate::ext::db_admin::menu_entries()
+                .get(index)
+                .map_or("", |entry| entry.label),
             DbAction::Separator => "",
         }
     }
@@ -623,6 +637,22 @@ pub fn db_menu_entries(row: DbMenuRow) -> Vec<DbAction> {
         ],
         DbMenuRow::Column => vec![vec![DbAction::CopyName]],
     };
+    let mut groups = groups;
+    // An edition's entries (`ext::db_admin`), after the base's own, on an advanced row only.
+    if row.is_advanced() {
+        let contributed: Vec<DbAction> = crate::ext::db_admin::menu_entries()
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| match entry.place {
+                crate::ext::db_admin::DbAdminPlace::Menu(when) => when(row),
+                crate::ext::db_admin::DbAdminPlace::Group => false,
+            })
+            .map(|(index, _)| DbAction::Ext(index))
+            .collect();
+        if !contributed.is_empty() {
+            groups.push(contributed);
+        }
+    }
     let mut items = Vec::new();
     for group in groups {
         if !items.is_empty() {
@@ -840,7 +870,7 @@ impl DbTreeState {
     /// Show a count beside an Admin row, once its panel has read it.
     pub fn set_admin_count(&mut self, conn: DbConnId, panel: AdminPanel, count: usize) {
         fn walk(node: &mut Node, panel: AdminPanel, count: usize) {
-            if node.admin_panel() == Some(panel) {
+            if node.admin_panel() == Some(panel.id()) {
                 node.detail = count.to_string();
             }
             for child in &mut node.children {
@@ -1081,9 +1111,12 @@ mod tests {
         assert_eq!(root.children.len(), 2);
         let admin = &root.children[1];
         assert!(matches!(admin.kind, NodeKind::Admin));
-        assert_eq!(admin.children[0].admin_panel(), Some(AdminPanel::Activity));
+        assert_eq!(
+            admin.children[0].admin_panel(),
+            Some(AdminPanel::Activity.id())
+        );
         let roles = &admin.children[1];
-        assert_eq!(roles.admin_panel(), Some(AdminPanel::Roles));
+        assert_eq!(roles.admin_panel(), Some(AdminPanel::Roles.id()));
         assert!(!roles.expandable());
         let roles_id = roles.id.clone();
         tree.set_admin_count(id, AdminPanel::Roles, 7);

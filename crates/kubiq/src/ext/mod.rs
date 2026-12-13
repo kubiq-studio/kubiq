@@ -7,11 +7,14 @@
 //!
 //! See `_docs/tech/decisions.md` `D177`–`D178`.
 
+pub mod db_admin;
 pub mod drone;
 mod id;
 pub mod ids;
 pub mod menu;
+pub mod message;
 pub mod origin;
+pub mod panel;
 pub mod rail;
 mod registry;
 pub mod remote;

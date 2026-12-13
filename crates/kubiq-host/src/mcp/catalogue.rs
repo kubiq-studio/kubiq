@@ -710,11 +710,11 @@ const SQL_EXPLAIN: ToolSpec = ToolSpec {
 };
 const SQL_ANALYZE_PLAN: ToolSpec = ToolSpec {
     name: "analyze_plan",
-    description: "Analyze a PostgreSQL plan you already hold (from a log, a ticket, a file): the output of EXPLAIN (FORMAT JSON), with or without ANALYZE and BUFFERS. Runs nothing on a server. Answers like explain: totals, the five slowest nodes and the findings.",
+    description: "Analyze a PostgreSQL plan you already hold (from a log, a ticket, a file): the output of EXPLAIN in any format (JSON, XML, YAML or text, as psql or an auto_explain log writes it), with or without ANALYZE and BUFFERS. Runs nothing on a server. Answers like explain: totals, the five slowest nodes and the findings.",
     schema: r#"{
         "type": "object",
         "properties": {
-            "plan": {"type": "string", "description": "The EXPLAIN (FORMAT JSON) output: the array, or its one object."}
+            "plan": {"type": "string", "description": "The EXPLAIN output, in any format. With several plans, the first is analyzed."}
         },
         "required": ["plan"]
     }"#,

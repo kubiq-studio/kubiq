@@ -25,6 +25,7 @@ pub mod keys;
 pub mod maintenance;
 pub mod object;
 pub mod pg_settings;
+pub mod plan_doc;
 pub mod roles;
 pub mod settings;
 pub mod sql;

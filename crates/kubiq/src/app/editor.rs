@@ -2129,14 +2129,16 @@ impl AppState {
     }
 
     /// An untitled text buffer named `name` and holding `text` — numbered past a name already
-    /// open (`a.dbml`, `a-2.dbml`), so two exports of the same node are two tabs.
-    pub(super) fn open_untitled_named(&mut self, name: &str, text: String, cx: &mut Context<Self>) {
-        let Some(project) = self.project(cx) else {
-            return;
-        };
-        let Some(open) = self.projects.get(&project) else {
-            return;
-        };
+    /// open (`a.dbml`, `a-2.dbml`), so two exports of the same node are two tabs. Answers the
+    /// path it opened.
+    pub(super) fn open_untitled_named(
+        &mut self,
+        name: &str,
+        text: String,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let project = self.project(cx)?;
+        let open = self.projects.get(&project)?;
         let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
         let path = std::iter::once(name.to_string())
             .chain((2..).map(|n| match ext.is_empty() {
@@ -2149,7 +2151,7 @@ impl AppState {
         let len = bytes.len() as u64;
         self.push_untitled(
             project,
-            path,
+            path.clone(),
             FileContents {
                 bytes,
                 len,
@@ -2159,6 +2161,7 @@ impl AppState {
             },
             cx,
         );
+        Some(path)
     }
 
     /// An untitled picture from the clipboard — and, when it lands, from capture: named with

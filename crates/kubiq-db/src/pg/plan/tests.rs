@@ -39,29 +39,51 @@ fn reads_every_field_and_keeps_unknown_ones() {
     let scan = node(&a, "Parallel Seq Scan on orders o");
     assert_eq!(scan.filter.as_deref(), Some("(o.customer_id = 4711)"));
     assert_eq!(scan.removed_by_filter, Some(810634.0));
-    assert_eq!(scan.extra.get("Some Future Field"), Some(&serde_json::json!(7)));
+    assert_eq!(
+        scan.extra.get("Some Future Field"),
+        Some(&serde_json::json!(7))
+    );
     assert!(p.extra.contains_key("Planning"));
     assert_eq!(
         p.settings.as_ref().unwrap().get("work_mem"),
         Some(&serde_json::json!("4MB"))
     );
     let fields = scan.fields();
-    assert!(fields.iter().any(|(g, k, v)| *g == Group::Rows
-        && k == "Rows Removed by Filter"
-        && v == "810634"));
-    assert!(fields.iter().any(|(g, k, _)| *g == Group::Other && k == "Some Future Field"));
+    assert!(
+        fields
+            .iter()
+            .any(|(g, k, v)| *g == Group::Rows && k == "Rows Removed by Filter" && v == "810634")
+    );
+    assert!(
+        fields
+            .iter()
+            .any(|(g, k, _)| *g == Group::Other && k == "Some Future Field")
+    );
     let hash = node(&a, "Hash");
     assert_eq!(hash.hash_batches, Some(2.0));
-    assert_eq!(node(&a, "Sort").sort_key.as_deref(), Some(&["o.created_at DESC".to_string()][..]));
+    assert_eq!(
+        node(&a, "Sort").sort_key.as_deref(),
+        Some(&["o.created_at DESC".to_string()][..])
+    );
 }
 
 #[test]
 fn parse_accepts_the_object_and_refuses_junk() {
     let one: serde_json::Value = serde_json::from_str(ORDERS).unwrap();
     assert!(PgPlan::parse(&one[0].to_string()).is_ok());
-    assert!(PgPlan::parse("not json").unwrap_err().starts_with("plan is not JSON"));
-    assert_eq!(PgPlan::parse("[]").unwrap_err(), "no plan in the EXPLAIN output");
-    assert_eq!(PgPlan::parse("[{\"x\":1}]").unwrap_err(), "no plan in the EXPLAIN output");
+    assert!(
+        PgPlan::parse("not json")
+            .unwrap_err()
+            .starts_with("plan is not JSON")
+    );
+    assert_eq!(
+        PgPlan::parse("[]").unwrap_err(),
+        "no plan in the EXPLAIN output"
+    );
+    assert_eq!(
+        PgPlan::parse("[{\"x\":1}]").unwrap_err(),
+        "no plan in the EXPLAIN output"
+    );
 }
 
 #[test]
@@ -72,9 +94,15 @@ fn exclusive_time_counts_loops_and_workers() {
     assert_eq!(scan.calc.processes, 3.0);
     assert!(close(scan.calc.total_ms.unwrap(), 774.0));
     assert!(close(scan.calc.exclusive_ms.unwrap(), 774.0));
-    assert!(close(scan.calc.exclusive_pct.unwrap(), 774.0 / 812.0 * 100.0));
+    assert!(close(
+        scan.calc.exclusive_pct.unwrap(),
+        774.0 / 812.0 * 100.0
+    ));
     let join = node(&a, "Hash Join");
-    assert!(close(join.calc.exclusive_ms.unwrap(), 795.0 - 774.0 - 0.1 - 3.0));
+    assert!(close(
+        join.calc.exclusive_ms.unwrap(),
+        795.0 - 774.0 - 0.1 - 3.0
+    ));
     let gather = node(&a, "Gather");
     assert_eq!(gather.calc.processes, 1.0);
     assert!(close(gather.calc.exclusive_ms.unwrap(), 13.0));
@@ -91,9 +119,15 @@ fn gather_workers_divide_only_their_own_subtree() {
     // 4 workers planned, 1 launched: 2 loops over the worker and the leader
     assert_eq!(t3.calc.processes, 2.0);
     assert!(close(t3.calc.total_ms.unwrap(), 18.0 * 2.0 / 2.0));
-    assert!(close(node(&a, "Gather").calc.exclusive_ms.unwrap(), 20.0 - 18.0));
+    assert!(close(
+        node(&a, "Gather").calc.exclusive_ms.unwrap(),
+        20.0 - 18.0
+    ));
     // the Memoize's child ran 90 loops of 0.01 ms
-    assert!(close(node(&a, "Seq Scan on t4").calc.total_ms.unwrap(), 0.9));
+    assert!(close(
+        node(&a, "Seq Scan on t4").calc.total_ms.unwrap(),
+        0.9
+    ));
     assert!(close(node(&a, "Memoize").calc.exclusive_ms.unwrap(), 0.1));
 }
 
@@ -103,7 +137,10 @@ fn a_cte_counts_once() {
     let root = node(&a, "CTE Scan on w");
     // 50 ms, of which the CTE's own plan took 45 ms
     assert!(close(root.calc.exclusive_ms.unwrap(), 5.0));
-    assert!(close(node(&a, "Seq Scan on big").calc.exclusive_ms.unwrap(), 45.0));
+    assert!(close(
+        node(&a, "Seq Scan on big").calc.exclusive_ms.unwrap(),
+        45.0
+    ));
     let gap = find(&a, Rule::UnaccountedTime).unwrap();
     assert_eq!(gap.severity, Severity::Medium);
     assert_eq!(gap.node, None);
@@ -125,7 +162,10 @@ fn a_cte_read_by_two_scans_is_subtracted_once() {
     let first = node(&a, "CTE Scan on w a");
     assert!(close(first.calc.exclusive_ms.unwrap(), 5.0));
     assert!(first.calc.buffers.is_zero());
-    assert!(close(node(&a, "CTE Scan on w b").calc.exclusive_ms.unwrap(), 10.0));
+    assert!(close(
+        node(&a, "CTE Scan on w b").calc.exclusive_ms.unwrap(),
+        10.0
+    ));
     let root = node(&a, "Append");
     assert!(close(root.calc.exclusive_ms.unwrap(), 5.0));
     assert_eq!(root.calc.buffers.shared_hit, 20.0);
@@ -168,7 +208,10 @@ fn buffers_and_cost_are_exclusive() {
     assert_eq!(node(&a, "Hash").calc.buffers.temp_written, 256.0);
     assert_eq!(a.plan.summary.buffers.shared_read, 52736.0);
     assert_eq!(a.plan.summary.buffers.shared_hit, 2816.0);
-    assert!(close(join.calc.exclusive_cost.unwrap(), 60395.1 - 60300.0 - 12.4));
+    assert!(close(
+        join.calc.exclusive_cost.unwrap(),
+        60395.1 - 60300.0 - 12.4
+    ));
     assert!(a.plan.summary.has_buffers);
     assert!(!a.plan.summary.io_timing);
 }
@@ -176,7 +219,10 @@ fn buffers_and_cost_are_exclusive() {
 #[test]
 fn estimate_factor_and_direction() {
     let a = analyze(ORDERS).unwrap();
-    let est = node(&a, "Parallel Seq Scan on orders o").calc.estimate.unwrap();
+    let est = node(&a, "Parallel Seq Scan on orders o")
+        .calc
+        .estimate
+        .unwrap();
     assert_eq!(est.direction, Direction::Over);
     assert!(close(est.factor, 32667.0 / 401.0));
     let join = node(&a, "Hash Join").calc.estimate.unwrap();
@@ -213,7 +259,10 @@ fn orders_findings() {
         .find(|f| f.rule == Rule::Misestimate)
         .unwrap();
     assert_eq!(mis.title, "Misestimate ×81 over");
-    assert_eq!(mis.suggestion, Some(Suggestion::Analyze("public.orders".into())));
+    assert_eq!(
+        mis.suggestion,
+        Some(Suggestion::Analyze("public.orders".into()))
+    );
     let hash = node(&a, "Hash");
     assert_eq!(rules_on(&a, hash), vec![(Rule::HashSpill, Severity::Low)]);
     assert_eq!(a.worst(scan.calc.id), Some(Severity::High));
@@ -235,11 +284,16 @@ fn nested_loop_names_the_inner_index() {
     assert_eq!(nl.node, Some(0));
     assert_eq!(
         nl.suggestion,
-        Some(Suggestion::CreateIndex("CREATE INDEX ON items (a_id);".into()))
+        Some(Suggestion::CreateIndex(
+            "CREATE INDEX ON items (a_id);".into()
+        ))
     );
     let inner = node(&a, "Seq Scan on items b");
     assert!(close(inner.calc.total_ms.unwrap(), 900.0));
-    assert!(close(node(&a, "Nested Loop").calc.exclusive_ms.unwrap(), 30.0));
+    assert!(close(
+        node(&a, "Nested Loop").calc.exclusive_ms.unwrap(),
+        30.0
+    ));
 }
 
 #[test]
@@ -300,18 +354,35 @@ fn an_estimated_plan_has_costs_and_no_measured_findings() {
 
 #[test]
 fn columns_come_only_from_the_plan() {
-    assert_eq!(columns_in_("(o.customer_id = 4711)", "orders", Some("o")), ["customer_id"]);
+    assert_eq!(
+        columns_in_("(o.customer_id = 4711)", "orders", Some("o")),
+        ["customer_id"]
+    );
     assert_eq!(
         columns_in_("((o.status)::text = 'x'::text)", "orders", Some("o")),
         ["status"]
     );
     assert_eq!(
-        columns_in_("((lower(email) = $1) AND (created_at > now()))", "users", None),
+        columns_in_(
+            "((lower(email) = $1) AND (created_at > now()))",
+            "users",
+            None
+        ),
         ["created_at"]
     );
     // a plain index on email does not serve lower(email): no column, no suggestion
-    assert!(columns_in_("(lower((c.email)::text) = 'a'::text)", "customers", Some("c")).is_empty());
-    assert_eq!(columns_in_("(id = ANY ('{1,2}'::integer[]))", "t", None), ["id"]);
+    assert!(
+        columns_in_(
+            "(lower((c.email)::text) = 'a'::text)",
+            "customers",
+            Some("c")
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        columns_in_("(id = ANY ('{1,2}'::integer[]))", "t", None),
+        ["id"]
+    );
     assert_eq!(columns_in_("(\"order\" IS NULL)", "t", None), ["order"]);
     // another relation's column is not this one's
     assert_eq!(columns_in_("(b.a_id = a.id)", "items", Some("b")), ["a_id"]);
@@ -355,13 +426,22 @@ fn explain_options_by_version() {
         explain_options(v(16), both),
         "(FORMAT JSON, ANALYZE, BUFFERS, VERBOSE, SETTINGS, WAL)"
     );
-    assert_eq!(explain_options(v(16), plain), "(FORMAT JSON, VERBOSE, SETTINGS)");
-    assert_eq!(explain_options(v(11), both), "(FORMAT JSON, ANALYZE, BUFFERS, VERBOSE)");
+    assert_eq!(
+        explain_options(v(16), plain),
+        "(FORMAT JSON, VERBOSE, SETTINGS)"
+    );
+    assert_eq!(
+        explain_options(v(11), both),
+        "(FORMAT JSON, ANALYZE, BUFFERS, VERBOSE)"
+    );
     let buffers_only = ExplainOptions {
         buffers: true,
         ..Default::default()
     };
-    assert_eq!(explain_options(v(12), buffers_only), "(FORMAT JSON, VERBOSE, SETTINGS)");
+    assert_eq!(
+        explain_options(v(12), buffers_only),
+        "(FORMAT JSON, VERBOSE, SETTINGS)"
+    );
     assert_eq!(
         explain_options(v(13), buffers_only),
         "(FORMAT JSON, BUFFERS, VERBOSE, SETTINGS)"
@@ -372,7 +452,10 @@ fn explain_options_by_version() {
 #[test]
 fn analyze_classification() {
     let c = |s: &str| classify(s, Dialect::Postgres);
-    assert_eq!(c("SELECT * FROM orders WHERE id = 1").class, WriteClass::ReadOnly);
+    assert_eq!(
+        c("SELECT * FROM orders WHERE id = 1").class,
+        WriteClass::ReadOnly
+    );
     assert!(!c("SELECT 1").needs_confirm());
     let w = c("UPDATE public.orders SET total = 0");
     assert_eq!(w.class, WriteClass::Write);

@@ -116,7 +116,13 @@ pub(super) fn read(
            col_description(a.attrelid, a.attnum), \
            EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = a.attrelid \
                    AND i.indisprimary AND a.attnum = ANY (i.indkey)), \
-           a.attgenerated::text = 'v', array_to_string(a.attfdwoptions, chr(31)) \
+           a.attgenerated::text = 'v', array_to_string(a.attfdwoptions, chr(31)), \
+           (SELECT quote_ident(sn.nspname) || '.' || quote_ident(sc.relname) \
+            FROM pg_depend dp JOIN pg_class sc ON sc.oid = dp.objid AND sc.relkind = 'S' \
+            JOIN pg_namespace sn ON sn.oid = sc.relnamespace \
+            WHERE dp.classid = 'pg_class'::regclass AND dp.refclassid = 'pg_class'::regclass \
+              AND dp.refobjid = a.attrelid AND dp.refobjsubid = a.attnum AND dp.deptype = 'a' \
+            LIMIT 1) \
          FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid \
          LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
          LEFT JOIN pg_collation co ON co.oid = a.attcollation AND a.attcollation <> t.typcollation \
@@ -136,6 +142,7 @@ pub(super) fn read(
         primary_key: flag(r, 8),
         generated_virtual: flag(r, 9),
         fdw_options: list(r, 10),
+        owned_sequence: s(r, 11),
     })
     .collect();
 

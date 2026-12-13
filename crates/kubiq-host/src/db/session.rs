@@ -415,13 +415,13 @@ impl Worker {
 }
 
 /// The connection, its tunnel, the server's version, and the config as dialled.
-type Dialled = (Box<dyn Connection>, Option<Tunnel>, String, ConnectionConfig);
+pub(super) type Dialled = (Box<dyn Connection>, Option<Tunnel>, String, ConnectionConfig);
 
 fn closed() -> DbFailure {
     DbFailure::new(DbFailureKind::Disconnected, "the session was closed")
 }
 
-fn dial(o: &Origin) -> Result<Dialled, DbFailure> {
+pub(super) fn dial(o: &Origin) -> Result<Dialled, DbFailure> {
     let root = Some(o.project_path.as_path()).filter(|p| !p.as_os_str().is_empty());
     let stored = store::load(&o.files, root)
         .map_err(|e| DbFailure::new(DbFailureKind::Config, e.to_string()))?

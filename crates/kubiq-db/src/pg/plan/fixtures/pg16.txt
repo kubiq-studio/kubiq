@@ -1,0 +1,67 @@
+Sort  (cost=21498.40..21665.15 rows=66700 width=53) (actual time=14165.192..14181.411 rows=199650 loops=1)
+  Output: c.name, o.id, o.total, ($2), o.created_at
+  Sort Key: o.created_at DESC
+  Sort Method: external merge  Disk: 8224kB
+  Buffers: shared hit=3836, temp read=2055 written=2071
+  CTE big
+    ->  Finalize HashAggregate  (cost=5798.06..5823.06 rows=2000 width=36) (actual time=39.983..40.459 rows=2000 loops=1)
+          Output: orders.customer_id, sum(orders.total)
+          Group Key: orders.customer_id
+          Batches: 1  Memory Usage: 945kB
+          Buffers: shared hit=1911
+          ->  Gather  (cost=5558.06..5783.06 rows=2000 width=36) (actual time=37.171..38.166 rows=4000 loops=1)
+                Output: orders.customer_id, (PARTIAL sum(orders.total))
+                Workers Planned: 1
+                Workers Launched: 1
+                Buffers: shared hit=1911
+                ->  Partial HashAggregate  (cost=4558.06..4583.06 rows=2000 width=36) (actual time=35.465..35.964 rows=2000 loops=2)
+                      Output: orders.customer_id, PARTIAL sum(orders.total)
+                      Group Key: orders.customer_id
+                      Batches: 1  Memory Usage: 881kB
+                      Buffers: shared hit=1911
+                      Worker 0:  actual time=33.966..34.391 rows=2000 loops=1
+                        Batches: 1  Memory Usage: 881kB
+                        Buffers: shared hit=833
+                      ->  Parallel Seq Scan on public.orders  (cost=0.00..3675.71 rows=176471 width=8) (actual time=0.006..10.554 rows=150000 loops=2)
+                            Output: orders.id, orders.customer_id, orders.total, orders.created_at
+                            Buffers: shared hit=1911
+                            Worker 0:  actual time=0.010..9.663 rows=130781 loops=1
+                              Buffers: shared hit=833
+  InitPlan 2 (returns $2)
+    ->  Aggregate  (cost=45.00..45.01 rows=1 width=32) (actual time=0.297..0.298 rows=1 loops=1)
+          Output: max(big.s)
+          ->  CTE Scan on big  (cost=0.00..40.00 rows=2000 width=32) (actual time=0.000..0.132 rows=2000 loops=1)
+                Output: big.customer_id, big.s
+  ->  Hash Join  (cost=52.67..8003.86 rows=66700 width=53) (actual time=41.373..14105.469 rows=199650 loops=1)
+        Output: c.name, o.id, o.total, $2, o.created_at
+        Inner Unique: true
+        Hash Cond: (o.customer_id = c.id)
+        Join Filter: (o.total > (SubPlan 3))
+        Rows Removed by Join Filter: 450
+        Buffers: shared hit=3833
+        ->  Seq Scan on public.orders o  (cost=0.00..4911.00 rows=300000 width=20) (actual time=0.003..28.829 rows=300000 loops=1)
+              Output: o.id, o.customer_id, o.total, o.created_at
+              Buffers: shared hit=1911
+        ->  Hash  (cost=36.00..36.00 rows=1334 width=9) (actual time=0.343..0.345 rows=1334 loops=1)
+              Output: c.name, c.id
+              Buckets: 2048  Batches: 1  Memory Usage: 74kB
+              Buffers: shared hit=11
+              ->  Seq Scan on public.customers c  (cost=0.00..36.00 rows=1334 width=9) (actual time=0.005..0.206 rows=1334 loops=1)
+                    Output: c.name, c.id
+                    Filter: (c.region = 'us'::text)
+                    Rows Removed by Filter: 666
+                    Buffers: shared hit=11
+        SubPlan 3
+          ->  Aggregate  (cost=45.03..45.04 rows=1 width=32) (actual time=0.069..0.069 rows=1 loops=200100)
+                Output: (avg(b.s) / '2000'::numeric)
+                Buffers: shared hit=1911
+                ->  CTE Scan on big b  (cost=0.00..45.00 rows=10 width=32) (actual time=0.035..0.069 rows=1 loops=200100)
+                      Output: b.customer_id, b.s
+                      Filter: (b.customer_id = c.id)
+                      Rows Removed by Filter: 1999
+                      Buffers: shared hit=1911
+Settings: work_mem = '1MB'
+Planning:
+  Buffers: shared hit=249
+Planning Time: 0.701 ms
+Execution Time: 14193.948 ms

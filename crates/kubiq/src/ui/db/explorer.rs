@@ -113,6 +113,13 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
                 }),
             ))
             .child(icon_button_if(
+                "db-plan-paste",
+                IconName::ChartPie,
+                "Analyze a pasted plan",
+                true,
+                cx.listener(|this, _, _, cx| this.db_plan_paste(cx)),
+            ))
+            .child(icon_button_if(
                 "db-settings",
                 IconName::Settings,
                 "Database settings",
@@ -274,11 +281,12 @@ fn mark(node: &Node, state: &DbConnState) -> (Icon, Rgba) {
         NodeKind::Column { pk: false } => (Icon::new(IconName::Dash), theme::text_faint()),
         NodeKind::Note => (Icon::new(IconName::Dash), theme::text_faint()),
         NodeKind::Admin => (Icon::new(IconName::Settings), theme::text_faint()),
-        NodeKind::AdminPanel(crate::state::db::tree::AdminPanel::Activity) => (
-            crate::ui::kit::KubiqIcon::ModeControl.into(),
+        // The entry's own mark (`ext::db_admin`), in the one colour every Admin row takes.
+        NodeKind::AdminPanel(id) => (
+            crate::ext::db_admin::entry(*id)
+                .map_or_else(|| Icon::new(IconName::User), |entry| (entry.icon)()),
             theme::accent(),
         ),
-        NodeKind::AdminPanel(_) => (Icon::new(IconName::User), theme::accent()),
     }
 }
 

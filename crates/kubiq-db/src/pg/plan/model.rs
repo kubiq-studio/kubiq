@@ -306,7 +306,11 @@ impl PgNode {
 /// One trigger's line in the top-level `Triggers` list.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PgTrigger {
-    #[serde(rename = "Trigger Name", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "Trigger Name",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub name: Option<String>,
     #[serde(rename = "Relation", default, skip_serializing_if = "Option::is_none")]
     pub relation: Option<String>,
@@ -371,9 +375,17 @@ pub(crate) fn json_depth(raw: &str) -> usize {
 pub struct PgPlan {
     #[serde(rename = "Plan")]
     pub root: PgNode,
-    #[serde(rename = "Planning Time", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "Planning Time",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub planning_ms: Option<f64>,
-    #[serde(rename = "Execution Time", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "Execution Time",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub execution_ms: Option<f64>,
     #[serde(rename = "Triggers", default, skip_serializing_if = "Vec::is_empty")]
     pub triggers: Vec<PgTrigger>,
@@ -400,6 +412,11 @@ impl PgPlan {
             Value::Object(_) => v,
             _ => return Err("no plan in the EXPLAIN output".into()),
         };
+        Self::from_value(one)
+    }
+
+    /// Read one plan object (`{"Plan": …}`), as [`super::read`] gives it.
+    pub fn from_value(one: Value) -> Result<PgPlan, String> {
         if one.get("Plan").is_none() {
             return Err("no plan in the EXPLAIN output".into());
         }
@@ -425,11 +442,7 @@ impl PgPlan {
 
     /// The total JIT time in milliseconds, when the plan reports one.
     pub fn jit_ms(&self) -> Option<f64> {
-        self.jit
-            .as_ref()?
-            .get("Timing")?
-            .get("Total")?
-            .as_f64()
+        self.jit.as_ref()?.get("Timing")?.get("Total")?.as_f64()
     }
 
     /// The time every trigger took, in milliseconds.

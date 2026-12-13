@@ -229,6 +229,10 @@ pub enum PanelKind {
     /// Kubiq's own documentation. **Not mode-owned**: the reader opens it to understand the screen
     /// they are looking at, so it has to survive the rail-mode change that takes them there.
     Help,
+    /// One panel an edition draws (`ext::panel`, `D265`), named by its key: the spec's id, or the
+    /// id and `/` and the edition's own suffix. A centre tab, drawn in every mode while a project is
+    /// open. The key rides a saved layout; a key whose spec this build lacks is dropped on restore.
+    Extension(String),
 }
 
 impl PanelKind {
@@ -274,6 +278,10 @@ impl PanelKind {
     /// the payload.
     pub const BOARD: &'static str = "kubiq.board";
 
+    /// The name every extension panel answers, on [`Self::DB_TABLE`]'s terms: the key travels in
+    /// the payload.
+    pub const EXTENSION: &'static str = "kubiq.ext";
+
     /// Where this kind may sit. One function, consulted in one place.
     pub fn class(&self) -> PanelClass {
         match self {
@@ -308,7 +316,8 @@ impl PanelKind {
             | PanelKind::DbObject(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
-            | PanelKind::MissionView(_) => PanelClass::Centre,
+            | PanelKind::MissionView(_)
+            | PanelKind::Extension(_) => PanelClass::Centre,
         }
     }
 
@@ -342,7 +351,8 @@ impl PanelKind {
             | PanelKind::DbObject(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
-            | PanelKind::MissionView(_) => Region::Centre,
+            | PanelKind::MissionView(_)
+            | PanelKind::Extension(_) => Region::Centre,
             // Git panels default to left/right edges for IDE-like layout
             PanelKind::GitRefs => Region::Left,
             PanelKind::GitChanges => Region::Right,
@@ -414,6 +424,7 @@ impl PanelKind {
             PanelKind::Task => "kubiq.task",
             PanelKind::AgentsExplorer => "kubiq.agents.explorer",
             PanelKind::Help => "kubiq.help",
+            PanelKind::Extension(_) => Self::EXTENSION,
         }
     }
 
@@ -499,6 +510,14 @@ impl PanelKind {
     pub fn browser_key(&self) -> Option<&str> {
         match self {
             PanelKind::Browser(key) => Some(key.as_str()),
+            _ => None,
+        }
+    }
+
+    /// The extension panel this panel is, if it is one — its key.
+    pub fn ext_key(&self) -> Option<&str> {
+        match self {
+            PanelKind::Extension(key) => Some(key.as_str()),
             _ => None,
         }
     }
@@ -635,6 +654,8 @@ impl PanelKind {
             // along. It wants a project for the panel's reason: the record is the project's.
             PanelKind::MissionView(_) => at.has_project,
             PanelKind::Help => true,
+            // A document an edition draws: wherever it was opened, while a project is on screen.
+            PanelKind::Extension(_) => at.has_project,
         }
     }
 
@@ -712,6 +733,7 @@ impl PanelKind {
                 | PanelKind::GitHistory
                 | PanelKind::GitDiff
                 | PanelKind::Help
+                | PanelKind::Extension(_)
         )
     }
 }

@@ -35,6 +35,11 @@ hmac = { version = "0.13", default-features = false }
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 rand = { version = "0.10", default-features = false, features = ["thread_rng"] }
 stringprep = "0.1"
+# The plan analyzer's XML reader (`pg::plan::read`). Already in the lock: no new crate.
+quick-xml = "0.42"
+# The plan analyzer's YAML reader (`pg::plan::read`). The version the lock already holds (through
+# merman), so the graph keeps one serde-saphyr. `deserialize` adds `annotate-snippets` only.
+serde-saphyr = { version = "=1.0.0", default-features = false, features = ["deserialize"] }
 
 # ---- `drivers` ----
 rusqlite = { version = "0.40", optional = true, features = ["bundled", "column_decltype"] }

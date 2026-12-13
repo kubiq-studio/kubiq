@@ -222,11 +222,13 @@ pub fn start(
         pending,
         drones,
         crate::runbook::Registry::new(),
+        crate::ext::Registry::new(),
     )
 }
 
 /// [`start`], with the runbook providers an edition registered (templating and history,
-/// `crate::runbook`). The base binary hands in an empty registry.
+/// `crate::runbook`) and its extension handlers (`crate::ext`, `D265`). The base binary hands in
+/// two empty registries.
 #[allow(clippy::too_many_arguments)]
 pub fn start_with(
     host: HostEnd,
@@ -239,6 +241,7 @@ pub fn start_with(
     pending: Vec<Reply>,
     drones: crate::drone_modes::DroneModes,
     runbooks: crate::runbook::Registry,
+    exts: crate::ext::Registry,
 ) {
     thread::Builder::new()
         .name("kubiq-coordinator".to_string())
@@ -246,6 +249,7 @@ pub fn start_with(
             let mut coordinator = Coordinator::new(
                 host, root, projects, work, settings, providers, runners, pending, drones, runbooks,
             );
+            coordinator.exts = exts;
             coordinator.sync_drone_modes();
             coordinator.run()
         })
@@ -310,6 +314,8 @@ struct Coordinator {
     /// The runbooks: their worker, the queue window requests are served from, the providers an
     /// edition registered. Shared with the MCP listener's `kubiq-runbook` server.
     runbooks: crate::runbook::Handle,
+    /// The extension handlers an edition registered (`D265`). Empty in the base.
+    exts: crate::ext::Registry,
     /// The notebooks: one document and at most one kernel per open `.ipynb`, shared by every
     /// window and by the `kubiq-notebook` server.
     notebooks: crate::notebook::Notebooks,
@@ -1496,6 +1502,7 @@ impl Coordinator {
             web_assets,
             help,
             runbooks,
+            exts: crate::ext::Registry::new(),
             notebooks,
             shared_workarea,
             agents,
@@ -5327,6 +5334,27 @@ impl Coordinator {
                     },
                     message,
                 );
+            }
+
+            // ── the extension family (`D265`) ───────────────────────
+            // Opaque: the handler registered under its id reads it. None registered is a build
+            // that does not have the edition the window speaks for.
+            Message::Ext(ext) => {
+                let project_path = ext
+                    .project_id
+                    .map(|project_id| self.kb_project_path(project_id))
+                    .unwrap_or_default();
+                let ctx = crate::ext::Ctx {
+                    client,
+                    asker: self.host.mailbox(To::Client(client)),
+                    everyone: self.host.mailbox(To::Everyone),
+                    project_path,
+                    db: self.db.reach(),
+                };
+                match self.exts.get_mut(&ext.ext) {
+                    Some(handler) => handler.handle(ctx, ext),
+                    None => tracing::warn!("no extension handler is registered for {}", ext.ext),
+                }
             }
 
             // Response-direction variants are never received here. Dropping one silently would
@@ -11393,6 +11421,39 @@ mod tests {
         );
         let client = hub.connect();
         (coordinator, client)
+    }
+
+    /// An extension handler that answers every message with its own payload.
+    struct Echo;
+
+    impl crate::ext::Handler for Echo {
+        fn id(&self) -> &str {
+            "test.echo"
+        }
+
+        fn handle(&mut self, ctx: crate::ext::Ctx, message: kubiq_proto::ext::ExtMessage) {
+            ctx.asker.send(Message::Ext(message));
+        }
+    }
+
+    /// `D265`: an `Ext` message reaches the handler registered under its id, which answers the
+    /// window that asked. A message for an id nobody registered is dropped.
+    #[test]
+    fn an_ext_message_reaches_its_handler_and_the_answer_reaches_the_asker() {
+        let (mut coordinator, client) = test_coordinator();
+        coordinator.exts.register(Box::new(Echo));
+        let ext = kubiq_proto::ext::ExtMessage::new("test.echo", &42u32).unwrap();
+        coordinator.dispatch(client.id(), Message::Ext(ext.clone()));
+        let other = kubiq_proto::ext::ExtMessage::new("test.nobody", &1u32).unwrap();
+        coordinator.dispatch(client.id(), Message::Ext(other));
+        let answers: Vec<_> = drain_all(&client)
+            .into_iter()
+            .filter_map(|message| match message {
+                Message::Ext(ext) => Some(ext),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(answers, vec![ext]);
     }
 
     #[test]

@@ -1590,6 +1590,7 @@ pub use hosts::{
 mod db;
 mod devtools;
 mod drone_modes;
+mod extension;
 mod image_edit;
 pub use db::{DbPageRequest, DbQueryReply, DbQueryRequest};
 mod kb;

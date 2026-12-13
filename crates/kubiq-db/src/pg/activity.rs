@@ -234,8 +234,20 @@ pub fn signal_outcome(pid: i32, row: Option<&[Option<String>]>) -> Result<bool, 
     }
 }
 
+/// The opening dollar tag (`$$` or `$tag$`) at the start of `b`, with both dollars.
+fn dollar_tag(b: &[u8]) -> Option<&[u8]> {
+    let name = b.get(1..)?;
+    let len = name
+        .iter()
+        .enumerate()
+        .take_while(|(n, c)| c.is_ascii_alphabetic() || **c == b'_' || (*n > 0 && c.is_ascii_digit()))
+        .count();
+    (name.get(len) == Some(&b'$')).then(|| &b[..len + 2])
+}
+
 /// `sql` with the literal after each `PASSWORD` keyword (and so `ENCRYPTED PASSWORD`) replaced
-/// by `'xxxxxx'`. Knows doubled quotes and `E''` strings with backslash escapes. A literal the
+/// by `'xxxxxx'`. Knows doubled quotes, `E''` strings with backslash escapes and dollar-quoted
+/// strings (`$$…$$`, `$tag$…$tag$`). A literal the
 /// text cuts off is replaced to the end. The keyword is matched in any case, as a whole word.
 pub fn redact_passwords(sql: &str) -> String {
     const KEY: &[u8] = b"password";
@@ -260,21 +272,32 @@ pub fn redact_passwords(sql: &str) -> String {
         if escaped {
             j += 1;
         }
-        if b.get(j) != Some(&b'\'') {
+        let end = if b.get(j) == Some(&b'$') && !escaped {
+            let Some(tag) = dollar_tag(&b[j..]) else {
+                i += KEY.len();
+                continue;
+            };
+            let body = j + tag.len();
+            b[body..]
+                .windows(tag.len())
+                .position(|w| w == tag)
+                .map_or(b.len(), |at| body + at + tag.len())
+        } else if b.get(j) == Some(&b'\'') {
+            let mut k = j + 1;
+            loop {
+                match b.get(k) {
+                    None => break b.len(),
+                    Some(b'\\') if escaped => k += 2,
+                    Some(b'\'') if b.get(k + 1) == Some(&b'\'') => k += 2,
+                    Some(b'\'') => break k + 1,
+                    Some(_) => k += 1,
+                }
+            }
+            .min(b.len())
+        } else {
             i += KEY.len();
             continue;
-        }
-        let mut k = j + 1;
-        let end = loop {
-            match b.get(k) {
-                None => break b.len(),
-                Some(b'\\') if escaped => k += 2,
-                Some(b'\'') if b.get(k + 1) == Some(&b'\'') => k += 2,
-                Some(b'\'') => break k + 1,
-                Some(_) => k += 1,
-            }
-        }
-        .min(b.len());
+        };
         out.push_str(&sql[copied..literal]);
         out.push_str("'xxxxxx'");
         copied = end;
@@ -341,6 +364,20 @@ mod tests {
             r("ALTER ROLE a PASSWORD\n  'x' ; SELECT 'é'"),
             "ALTER ROLE a PASSWORD\n  'xxxxxx' ; SELECT 'é'"
         );
+        assert_eq!(
+            r("ALTER ROLE a PASSWORD $$it's 'x'$$ VALID UNTIL 'y'"),
+            "ALTER ROLE a PASSWORD 'xxxxxx' VALID UNTIL 'y'"
+        );
+        assert_eq!(
+            r("ALTER ROLE a PASSWORD $t_1$a$$b$t_1$;"),
+            "ALTER ROLE a PASSWORD 'xxxxxx';"
+        );
+        assert_eq!(
+            r("ALTER ROLE a PASSWORD $tag$abc"),
+            "ALTER ROLE a PASSWORD 'xxxxxx'"
+        );
+        // not a dollar tag
+        assert_eq!(r("PASSWORD $1"), "PASSWORD $1");
         // a literal the cut ends
         assert_eq!(
             r("ALTER ROLE a PASSWORD 'abc"),

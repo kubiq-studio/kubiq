@@ -8,7 +8,8 @@
 use super::*;
 use crate::state::MenuId;
 use crate::state::db::open_file::{SQLITE_HEADER, has_sqlite_header};
-use crate::state::db::tree::{AdminPanel, DbAction, DbKey, DbMenu, DbTreeState, NodeKind, Toggled};
+use crate::ext::SlotId;
+use crate::state::db::tree::{DbAction, DbKey, DbMenu, DbTreeState, NodeKind, Toggled};
 use crate::state::db::{DbmlSink, SqliteOpen, SqliteStage, SqliteStep};
 use crate::state::db::utility::UtilityKind;
 use gpui::ClipboardItem;
@@ -118,7 +119,7 @@ impl AppState {
             .flatten();
         self.focus_db_tree(window, cx);
         if let Some(panel) = admin {
-            self.open_db_admin_panel(conn, panel, cx);
+            self.open_db_admin_panel(conn, panel, window, cx);
             cx.notify();
             return;
         }
@@ -138,14 +139,26 @@ impl AppState {
         cx.notify();
     }
 
-    /// Open the panel an Admin row stands for.
-    fn open_db_admin_panel(&mut self, conn: DbConnId, panel: AdminPanel, cx: &mut Context<Self>) {
-        match panel {
-            AdminPanel::Activity => self.open_db_activity(conn, cx),
-            AdminPanel::Roles => self.open_db_roles(conn, cx),
-            AdminPanel::Tablespaces => self.open_db_tablespaces(conn, cx),
-            AdminPanel::Settings => self.open_db_settings_panel(conn, cx),
-        }
+    /// Run the `ext::db_admin` entry an Admin row stands for — the base's own open a panel.
+    fn open_db_admin_panel(
+        &mut self,
+        conn: DbConnId,
+        entry: SlotId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(project), Some(entry)) = (self.project(cx), crate::ext::db_admin::entry(entry))
+        else {
+            return;
+        };
+        let target = crate::ext::db_admin::DbAdminTarget {
+            project,
+            conn,
+            label: entry.label.to_string(),
+            database: None,
+            table: None,
+        };
+        (entry.open)(self, target, window, cx);
     }
 
     /// Open the table or view a tree node stands for, and tell its tab what the tree knows that
@@ -331,6 +344,18 @@ impl AppState {
             DbAction::Copy(direction) => self.open_db_copy(conn, &menu.node, direction, cx),
             DbAction::Backup => self.open_db_utility(conn, &menu.node, UtilityKind::Backup, cx),
             DbAction::Restore => self.open_db_utility(conn, &menu.node, UtilityKind::Restore, cx),
+            DbAction::Ext(index) => {
+                if let Some(entry) = crate::ext::db_admin::menu_entries().get(index) {
+                    let target = crate::ext::db_admin::DbAdminTarget {
+                        project,
+                        conn,
+                        label,
+                        database,
+                        table,
+                    };
+                    (entry.open)(self, target, window, cx);
+                }
+            }
             DbAction::Separator => {}
         }
         cx.notify();
@@ -394,7 +419,9 @@ impl AppState {
                         .quietly(),
                 );
             }
-            (Ok(text), DbmlSink::Open) => self.open_untitled_named(&name, text, cx),
+            (Ok(text), DbmlSink::Open) => {
+                self.open_untitled_named(&name, text, cx);
+            }
             (Err(failure), _) => self.raise_notification(
                 NotificationRequest::error(
                     Family::Kubiq,
@@ -618,7 +645,7 @@ impl AppState {
                         (node.table_ref().is_some(), node.admin_panel())
                     });
                 if let Some(panel) = admin {
-                    self.open_db_admin_panel(conn, panel, cx);
+                    self.open_db_admin_panel(conn, panel, window, cx);
                     self.reveal_db_cursor(cx);
                     return true;
                 }

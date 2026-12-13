@@ -185,9 +185,15 @@ pub fn enrich(plan: &mut PgPlan) {
     let mut next = 0;
     let mut ctes = HashMap::new();
     for n in plan.root.walk() {
-        if let Some(name) = n.subplan_name.as_deref().and_then(|s| s.strip_prefix("CTE ")) {
+        if let Some(name) = n
+            .subplan_name
+            .as_deref()
+            .and_then(|s| s.strip_prefix("CTE "))
+        {
             ctes.entry(name.to_string()).or_insert_with(|| CteLeft {
-                ms: n.actual_total_ms.map_or(0.0, |t| t * n.actual_loops.unwrap_or(1.0)),
+                ms: n
+                    .actual_total_ms
+                    .map_or(0.0, |t| t * n.actual_loops.unwrap_or(1.0)),
                 blocks: Blocks::of(n),
                 io_ms: n.io_ms().unwrap_or(0.0),
             });
@@ -352,7 +358,11 @@ fn actuals(n: &mut PgNode) {
             .sum();
         n.calc.exclusive_cost = Some((cost - children).max(0.0));
     }
-    let removed = [n.removed_by_filter, n.removed_by_join_filter, n.removed_by_recheck];
+    let removed = [
+        n.removed_by_filter,
+        n.removed_by_join_filter,
+        n.removed_by_recheck,
+    ];
     if removed.iter().any(Option::is_some) {
         let per_loop: f64 = removed.iter().flatten().sum();
         let total = per_loop * loops;

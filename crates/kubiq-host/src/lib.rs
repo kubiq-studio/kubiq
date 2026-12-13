@@ -122,6 +122,7 @@ pub mod drone;
 pub mod drone_modes;
 pub mod env_resolver;
 pub mod environment;
+pub mod ext;
 pub mod feedback;
 pub mod files;
 #[cfg(feature = "harness")]

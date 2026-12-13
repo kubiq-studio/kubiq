@@ -79,7 +79,10 @@ impl Suggestion {
             Suggestion::CreateIndex(sql) => sql.clone(),
             Suggestion::Analyze(t) => format!("ANALYZE {t};"),
             Suggestion::Vacuum(t) => format!("VACUUM (ANALYZE) {t};"),
-            Suggestion::Setting { name, value: Some(v) } => format!("SET {name} = '{v}';"),
+            Suggestion::Setting {
+                name,
+                value: Some(v),
+            } => format!("SET {name} = '{v}';"),
             Suggestion::Setting { name, value: None } => format!("Raise {name}."),
             Suggestion::Rewrite(note) => note.clone(),
         }
@@ -109,9 +112,11 @@ pub fn findings(plan: &PgPlan) -> Vec<Finding> {
     }
     plan_rules(plan, &mut out);
     out.sort_by(|a, b| {
-        b.severity
-            .cmp(&a.severity)
-            .then(a.node.unwrap_or(usize::MAX).cmp(&b.node.unwrap_or(usize::MAX)))
+        b.severity.cmp(&a.severity).then(
+            a.node
+                .unwrap_or(usize::MAX)
+                .cmp(&b.node.unwrap_or(usize::MAX)),
+        )
     });
     out
 }
@@ -433,9 +438,17 @@ fn node_rules(plan: &PgPlan, n: &PgNode, out: &mut Vec<Finding>) {
         let need = n.peak_memory_kb.unwrap_or(0.0) * batches;
         o.add(
             Rule::HashSpill,
-            if grew { Severity::Medium } else { Severity::Low },
             if grew {
-                format!("Hash batches grew {} → {}", number(original), number(batches))
+                Severity::Medium
+            } else {
+                Severity::Low
+            },
+            if grew {
+                format!(
+                    "Hash batches grew {} → {}",
+                    number(original),
+                    number(batches)
+                )
             } else {
                 format!("Hash batches {}", number(batches))
             },
@@ -456,7 +469,9 @@ fn node_rules(plan: &PgPlan, n: &PgNode, out: &mut Vec<Finding>) {
 
     // Sort spill
     let disk = n.sort_space_type.as_deref() == Some("Disk")
-        || n.sort_method.as_deref().is_some_and(|m| m.contains("external"));
+        || n.sort_method
+            .as_deref()
+            .is_some_and(|m| m.contains("external"));
     if disk {
         let used = n.sort_space_used.unwrap_or(0.0);
         o.add(
@@ -610,7 +625,10 @@ fn node_rules(plan: &PgPlan, n: &PgNode, out: &mut Vec<Finding>) {
             o.add(
                 Rule::MemoizeMisses,
                 Severity::Low,
-                format!("Memoize hit rate {}", pct(hits / (hits + misses).max(1.0) * 100.0)),
+                format!(
+                    "Memoize hit rate {}",
+                    pct(hits / (hits + misses).max(1.0) * 100.0)
+                ),
                 "The cache saved few lookups, or ran out of room.".into(),
                 vec![
                     ("Cache Hits", number(hits)),

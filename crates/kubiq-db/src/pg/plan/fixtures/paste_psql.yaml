@@ -1,0 +1,43 @@
+                QUERY PLAN                
+------------------------------------------
+ - Plan:                                 +
+     Node Type: "Sort"                   +
+     Parallel Aware: false               +
+     Async Capable: false                +
+     Startup Cost: 8.39                  +
+     Total Cost: 8.40                    +
+     Plan Rows: 4                        +
+     Plan Width: 12                      +
+     Actual Startup Time: 0.027          +
+     Actual Total Time: 0.028            +
+     Actual Rows: 4                      +
+     Actual Loops: 1                     +
+     Sort Key:                           +
+       - "name"                          +
+     Sort Method: "quicksort"            +
+     Sort Space Used: 25                 +
+     Sort Space Type: "Memory"           +
+     Plans:                              +
+       - Node Type: "Index Scan"         +
+         Parent Relationship: "Outer"    +
+         Parallel Aware: false           +
+         Async Capable: false            +
+         Scan Direction: "Forward"       +
+         Index Name: "customers_pkey"    +
+         Relation Name: "customers"      +
+         Alias: "customers"              +
+         Startup Cost: 0.28              +
+         Total Cost: 8.35                +
+         Plan Rows: 4                    +
+         Plan Width: 12                  +
+         Actual Startup Time: 0.003      +
+         Actual Total Time: 0.004        +
+         Actual Rows: 4                  +
+         Actual Loops: 1                 +
+         Index Cond: "(id < 5)"          +
+         Rows Removed by Index Recheck: 0+
+   Planning Time: 0.336                  +
+   Triggers:                             +
+   Execution Time: 0.060
+(1 row)
+

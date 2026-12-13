@@ -243,6 +243,12 @@ impl WorkbenchPanel {
                 label: "Help".into(),
                 ..TabInfo::default()
             },
+            // An edition's panel names itself; a key with no spec shows the key.
+            PanelKind::Extension(key) => TabInfo {
+                label: crate::ext::panel::spec(key)
+                    .map_or_else(|| key.clone().into(), |spec| (spec.title)(app, key, cx)),
+                ..TabInfo::default()
+            },
             // A mission's tab names the mission the way a file's names its file: the project's
             // own word for one (M18) and the anchor task's key, which is what the reader knows it
             // by. A window no longer holding the task falls back to the term alone.
@@ -664,6 +670,7 @@ impl BasePanel for WorkbenchPanel {
             && kind.db_key().is_none()
             && kind.browser_key().is_none()
             && kind.chat_id().is_none()
+            && kind.ext_key().is_none()
         {
             return;
         }
@@ -715,6 +722,7 @@ impl BasePanel for WorkbenchPanel {
                     app.closed_db_panel(&kind, cx)
                 }
                 PanelKind::Browser(_) => app.closed_browser_panel(&kind, cx),
+                PanelKind::Extension(_) => app.closed_ext_panel(&kind, cx),
                 PanelKind::Chat(id) => {
                     // The agent has to be read before the tab goes: `closed_chat_tab` takes the
                     // tab out of the project, and the attachment goes with it.
@@ -748,6 +756,7 @@ impl BasePanel for WorkbenchPanel {
             .or_else(|| self.kind.kb_key())
             .or_else(|| self.kind.db_key())
             .or_else(|| self.kind.board_key())
+            .or_else(|| self.kind.ext_key())
         {
             state.info = PanelInfo::panel(file_payload(key));
         }
@@ -865,6 +874,10 @@ fn body(
         PanelKind::Mission(task_id) => mission::render(app, *task_id, window, cx),
         PanelKind::MissionView(task_id) => mission::full::tab(app, *task_id, window, cx),
         PanelKind::Help => help::render(app, window, cx),
+        PanelKind::Extension(key) => match crate::ext::panel::spec(key) {
+            Some(spec) => (spec.render)(app, key, window, cx),
+            None => gpui::div().into_any_element(),
+        },
     }
 }
 
@@ -1631,6 +1644,14 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
         // The same payload, rebuilt into the other shape — which one it is is the name's answer.
         return mission_from_payload(payload)
             .and_then(|kind| kind.mission_id().map(PanelKind::MissionView));
+    }
+    // An edition's panel rebuilds from its key, and only while this build has its spec.
+    if name == PanelKind::EXTENSION {
+        let PanelInfo::Panel(payload) = &state.info else {
+            return None;
+        };
+        let key = file_from_payload(payload)?.tab_key()?.to_string();
+        return crate::ext::panel::spec(&key).map(|_| PanelKind::Extension(key));
     }
     let is_file = name == PanelKind::File(String::new()).name();
     let is_doc = name == PanelKind::Kb(String::new()).name();

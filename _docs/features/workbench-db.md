@@ -5,9 +5,9 @@ kind: feature
 status: draft
 summary: The rail's opt-in DB mode — the project's saved database connections (PostgreSQL, MySQL/MariaDB, SQLite, SQL Server) and the Databases section that edits them, the explorer tree, table tabs that page, filter and edit rows, SQL tabs with a timer, Stop, Explain and a read-only guard enforced in three layers by the host, the DBML export, where `db.toml` and the sealed passwords live, and the `kubiq-db` engine and host sessions behind it.
 read_when: you are changing the DB mode — the explorer, a table or SQL tab, the connection form, the Databases settings section, the host's database sessions, how a password is kept, or the `kubiq-db` engine
-updated: 2026-12-12
+updated: 2026-12-13
 verified: 2026-11-10
-code_anchors: [crates/kubiq/src/state/db/open_file.rs, crates/kubiq/tests/db_open_file.rs, crates/kubiq-db/src/lib.rs, crates/kubiq-db/src/sql/readonly.rs, crates/kubiq-db/src/edit.rs, crates/kubiq-db/src/driver/mod.rs, crates/kubiq-db/src/dbml.rs, crates/kubiq-db/src/pg/mod.rs, crates/kubiq-db/src/pg/ddl.rs, crates/kubiq-db/src/pg/acl.rs, crates/kubiq-db/src/pg/change.rs, crates/kubiq-db/src/pg/scram.rs, crates/kubiq-host/src/mcp/sql/confirm.rs, crates/kubiq-db/src/driver/postgres/props.rs, crates/kubiq-db/src/driver/structure.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-host/src/db/mod.rs, crates/kubiq-host/src/db/session.rs, crates/kubiq-host/src/db/jobs.rs, crates/kubiq-host/src/db/store.rs, crates/kubiq-host/src/db/secrets.rs, crates/kubiq-host/src/db/agent.rs, crates/kubiq-host/src/db/editors.rs, crates/kubiq-host/src/db/tunnel.rs, crates/kubiq/src/state/db/mod.rs, crates/kubiq/src/state/db/tree.rs, crates/kubiq/src/state/db/table.rs, crates/kubiq/src/state/db/sql.rs, crates/kubiq/src/state/db/pending.rs, crates/kubiq/src/state/db/changes.rs, crates/kubiq/src/state/db/roles.rs, crates/kubiq/src/app/db/roles.rs, crates/kubiq/src/ui/db/roles.rs, crates/kubiq/src/app/db/table_props.rs, crates/kubiq/src/ui/db/table_edit.rs, crates/kubiq/src/app/db/mod.rs, crates/kubiq/src/app/db/table.rs, crates/kubiq/src/app/db/sql.rs, crates/kubiq/src/ui/db/mod.rs, crates/kubiq/src/ui/db/explorer.rs, crates/kubiq/src/ui/db/table.rs, crates/kubiq/src/ui/db/table_props.rs, crates/kubiq/src/ui/db/sql.rs, crates/kubiq/src/ui/db/conn_form.rs, crates/kubiq/src/ui/db/settings.rs, crates/kubiq-db/src/pg/plan/mod.rs, crates/kubiq/src/ui/db/analyzer.rs, crates/kubiq-db/src/pg/maintenance.rs, crates/kubiq-db/src/pg/version.rs, crates/kubiq-db/src/driver/postgres/notice.rs, crates/kubiq-host/src/db/maintenance.rs, crates/kubiq/src/state/db/maintenance.rs, crates/kubiq/src/state/db/jobs.rs, crates/kubiq/src/app/db/maintenance.rs, crates/kubiq/src/ui/db/maintenance.rs, crates/kubiq/src/ui/db/jobs.rs, crates/kubiq-db/src/pg/dump.rs, crates/kubiq-host/src/db/utility.rs, crates/kubiq-host/src/mcp/sql/utility.rs, crates/kubiq/src/state/db/utility.rs, crates/kubiq/src/app/db/utility.rs, crates/kubiq/src/ui/db/utility.rs, crates/kubiq-db/src/pg/copy.rs, crates/kubiq-db/src/driver/postgres/copy.rs, crates/kubiq-host/src/db/copy.rs, crates/kubiq-host/src/mcp/sql/copy.rs, crates/kubiq/src/state/db/copy.rs, crates/kubiq/src/app/db/copy.rs, crates/kubiq/src/ui/db/copy.rs, crates/kubiq-db/src/pg/objects.rs, crates/kubiq-db/src/driver/postgres/objects.rs, crates/kubiq/src/state/db/object.rs, crates/kubiq/src/app/db/object.rs, crates/kubiq/src/ui/db/object.rs]
+code_anchors: [crates/kubiq/src/ext/db_admin.rs, crates/kubiq-host/src/db/reach.rs, crates/kubiq/src/state/db/open_file.rs, crates/kubiq/tests/db_open_file.rs, crates/kubiq-db/src/lib.rs, crates/kubiq-db/src/sql/readonly.rs, crates/kubiq-db/src/edit.rs, crates/kubiq-db/src/driver/mod.rs, crates/kubiq-db/src/dbml.rs, crates/kubiq-db/src/pg/mod.rs, crates/kubiq-db/src/pg/ddl.rs, crates/kubiq-db/src/pg/acl.rs, crates/kubiq-db/src/pg/change.rs, crates/kubiq-db/src/pg/scram.rs, crates/kubiq-host/src/mcp/sql/confirm.rs, crates/kubiq-db/src/driver/postgres/props.rs, crates/kubiq-db/src/driver/structure.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-host/src/db/mod.rs, crates/kubiq-host/src/db/session.rs, crates/kubiq-host/src/db/jobs.rs, crates/kubiq-host/src/db/store.rs, crates/kubiq-host/src/db/secrets.rs, crates/kubiq-host/src/db/agent.rs, crates/kubiq-host/src/db/editors.rs, crates/kubiq-host/src/db/tunnel.rs, crates/kubiq/src/state/db/mod.rs, crates/kubiq/src/state/db/tree.rs, crates/kubiq/src/state/db/table.rs, crates/kubiq/src/state/db/sql.rs, crates/kubiq/src/state/db/pending.rs, crates/kubiq/src/state/db/changes.rs, crates/kubiq/src/state/db/roles.rs, crates/kubiq/src/app/db/roles.rs, crates/kubiq/src/ui/db/roles.rs, crates/kubiq/src/app/db/table_props.rs, crates/kubiq/src/ui/db/table_edit.rs, crates/kubiq/src/app/db/mod.rs, crates/kubiq/src/app/db/table.rs, crates/kubiq/src/app/db/sql.rs, crates/kubiq/src/ui/db/mod.rs, crates/kubiq/src/ui/db/explorer.rs, crates/kubiq/src/ui/db/table.rs, crates/kubiq/src/ui/db/table_props.rs, crates/kubiq/src/ui/db/sql.rs, crates/kubiq/src/ui/db/conn_form.rs, crates/kubiq/src/ui/db/settings.rs, crates/kubiq-db/src/pg/plan/mod.rs, crates/kubiq/src/ui/db/analyzer.rs, crates/kubiq-db/src/pg/maintenance.rs, crates/kubiq-db/src/pg/version.rs, crates/kubiq-db/src/driver/postgres/notice.rs, crates/kubiq-host/src/db/maintenance.rs, crates/kubiq/src/state/db/maintenance.rs, crates/kubiq/src/state/db/jobs.rs, crates/kubiq/src/app/db/maintenance.rs, crates/kubiq/src/ui/db/maintenance.rs, crates/kubiq/src/ui/db/jobs.rs, crates/kubiq-db/src/pg/dump.rs, crates/kubiq-host/src/db/utility.rs, crates/kubiq-host/src/mcp/sql/utility.rs, crates/kubiq/src/state/db/utility.rs, crates/kubiq/src/app/db/utility.rs, crates/kubiq/src/ui/db/utility.rs, crates/kubiq-db/src/pg/copy.rs, crates/kubiq-db/src/driver/postgres/copy.rs, crates/kubiq-host/src/db/copy.rs, crates/kubiq-host/src/mcp/sql/copy.rs, crates/kubiq/src/state/db/copy.rs, crates/kubiq/src/app/db/copy.rs, crates/kubiq/src/ui/db/copy.rs, crates/kubiq-db/src/pg/objects.rs, crates/kubiq-db/src/driver/postgres/objects.rs, crates/kubiq/src/state/db/object.rs, crates/kubiq/src/app/db/object.rs, crates/kubiq/src/ui/db/object.rs]
 depends_on: [feat-workbench, tech-transport, tech-ui, tech-architecture]
 review_cycle: monthly
 ---
@@ -164,6 +164,16 @@ grantor (`GRANTED BY`). When the read after Apply still shows a revoked membersh
 option, a warning toast names the grant that remains. The password lives only in the batch: every rendering shows
 `'xxxxxx'`, and Apply, Discard and closing the panel drop it.
 
+**The Admin group is a container** (`ext::db_admin`, `Contributions::db_admin_providers`, `D265`).
+Its rows are the container's group entries in registration order: the base seeds Activity, Roles,
+Tablespaces and Settings, and an edition's rows follow them. A press runs the entry's `open` with a
+`DbAdminTarget` (project, connection, label, database, table). The container's menu group is empty
+in the base. An edition's menu entries follow the base's own on every advanced row below the
+connection, after a separator, as `DbAction::Ext(index)`. An edition's host code reaches a saved
+connection through `kubiq_host::db::DbReach`: `connections` lists them without secrets, and `open`
+dials one as a session does, the sealed password opened and the SSH tunnel up. It blocks, and it
+never crosses the bus.
+
 The Admin rows **Tablespaces** and **Settings** open two more panels per connection. The
 **Tablespaces panel** (`dbtablespaces:<conn>`, `state/db/tablespaces.rs`) reads `DbTablespaces`:
 name, owner, location, size, options and comment. Name, owner and comment edit as pending changes,
@@ -218,8 +228,9 @@ only while it is drawn, with one request in flight. Pause stops the poll. It has
 `db_chart_1..4` tokens, `kit::spark`) and the views Sessions, Locks and Prepared. TPS comes from two
 samples of the same database. A blocked row names its blocker (`prepared` for a prepared
 transaction), and a row open for 60 s is marked. A request with no reply is given up after three
-intervals (at least 30 s), or when the connection goes down. A list draws 500 rows and counts the
-rest (`G536`). **Cancel** and **Terminate** send `DbSignalBackend` behind a confirm, with the
+intervals (at least 30 s), or when the connection goes down. A list draws 2 000 rows and counts the
+rest (`G536`). **Cancel** and **Terminate** send `DbSignalBackend` behind a confirm. The host runs it on a
+session of its own (`Key::Signal`), so it never waits behind the tree or a slow statement. It carries the
 session's `backend_start`. Before it sends, the panel checks that the latest round still lists that
 pid with that start. Kubiq's own session has no actions. **Ask agent** opens a new agent with the
 read SQL server and the session's facts.
@@ -509,7 +520,9 @@ out. `TableProps::ddl` comes from the pure `pg::ddl::render_table`, in pgAdmin's
 column is written `STORED` or, when `PgColumn::generated_virtual` (`attgenerated = 'v'`, PostgreSQL
 18), `VIRTUAL`. An index no constraint owns is written `CREATE INDEX`. A partition's index made
 from its parent's index (`PgIndex::inherited`, from `pg_inherits`) is written `CREATE INDEX IF NOT
-EXISTS`, because creating the partition makes it again. The live suite runs
+EXISTS`, because creating the partition makes it again. A column whose default calls `nextval` and that owns the sequence (`PgColumn::owned_sequence`,
+`pg_depend` type `a`) gets `CREATE SEQUENCE IF NOT EXISTS` before the table and `ALTER SEQUENCE … OWNED
+BY` after it. The sequence options stay at their defaults. The live suite runs
 the DDL of every relation kind again in an empty database and reads back the same properties.
 
 `DbObjectProps` names a `PgObjectRef` (database, schema, view, sequence or function) and has the
@@ -596,7 +609,8 @@ reaches the same code through `AgentDb::apply_changes`, `AgentDb::roles` and `Ag
 the panel's own, `pg_prepared_xacts`, and the sums of `pg_stat_database` with the server's
 `clock_timestamp`. A database name filters all four. `pg_blocking_pids` is read only for a
 session that waits for a lock. A query is cut at 2 000 characters on the server, and `redact_passwords` replaces the literal
-after each `PASSWORD` with `'xxxxxx'`. `in_transaction` is an idle-in-transaction state, or an
+after each `PASSWORD` with `'xxxxxx'`. The literal is quoted, `E''` or dollar-quoted (`$$…$$`,
+`$tag$…$tag$`). A secret in any other place of a query is not found. `in_transaction` is an idle-in-transaction state, or an
 active one with `xact_start < query_start`. At most 2 000 locks come, and `locks_more` counts the
 rest. A lock of a prepared transaction has pid 0 and its `gid`. The match is on the virtual
 transaction of the prepared transaction's own `transactionid` lock. After a batch that `carries_secret`, the session runs `SELECT 1`, so the password is not
@@ -779,6 +793,20 @@ spills, temporary I/O, cache misses, slow I/O, nested loops, a worker shortfall,
 Memoize misses, disabled nodes, startup cost under a Limit, JIT, planning time, triggers and time
 that no node accounts for. The tab's state is `state/db/analyzer.rs`, its handlers
 `app/db/analyzer.rs`, and its view `ui/db/analyzer.rs`.
+
+The analyzer reads every `EXPLAIN` format (`pg/plan/read.rs`): JSON, XML (`quick-xml`), YAML
+(`serde-saphyr`, under depth and alias limits) and text (`pg/plan/text.rs`, a port of pev2's
+`fromText`). The format is detected. A paste is cleaned first: the psql `QUERY PLAN` header, the
+row count, `+` marks, table borders, a CSV-quoted cell or quoted lines, force-wrapped lines and an
+`auto_explain` log head. A paste with several plans gives one **Plan n** pill for each. **Analyze
+a pasted plan** (the DB explorer's header) and **Paste plan** (the analyzer's toolbar) open a tab
+over the clipboard's text, with no connection, so it has no Re-explain and no toggles. The
+`analyze_plan` tool takes every format too. **Save plan…** writes the tab as a `*.pgplan.md`
+document (`pg/plan/doc.rs`): front matter, the `sql` block and the plan verbatim in a `pgplan`
+block. It opens an untitled tab and the Save as question, seeded with `plans/<title>.pgplan.md`.
+A `*.pgplan.md` file opens in the **Plan analyzer** viewer (`ui/db/plan_doc.rs`, `D266`), which
+draws its first `pgplan` block. Its layouts are Preview, Split and Source, and an edit re-runs the
+analysis.
 
 ## Failure
 

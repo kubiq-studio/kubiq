@@ -44,6 +44,21 @@ pub fn render_table(props: &TableProps) -> String {
         comment_safe(&full)
     );
 
+    // The sequences a `serial` column owns, made before the table that calls them.
+    let owned: Vec<(&PgColumn, &str)> = if matches!(g.relkind, 'v' | 'm') {
+        Vec::new()
+    } else {
+        props
+            .columns
+            .iter()
+            .filter(|c| c.default.as_deref().is_some_and(|d| d.starts_with("nextval(")))
+            .filter_map(|c| Some((c, c.owned_sequence.as_deref()?)))
+            .collect()
+    };
+    for (_, seq) in &owned {
+        out.push_str(&format!("CREATE SEQUENCE IF NOT EXISTS {seq};\n\n"));
+    }
+
     // CREATE
     let unlogged = if g.persistence == 'u' {
         "UNLOGGED "
@@ -121,6 +136,12 @@ pub fn render_table(props: &TableProps) -> String {
         out.push_str(c);
     }
     out.push_str(";\n");
+    for (col, seq) in &owned {
+        out.push_str(&format!(
+            "\nALTER SEQUENCE {seq} OWNED BY {full}.{};\n",
+            quote_ident(&col.name)
+        ));
+    }
 
     // Owner and row security
     out.push_str(&format!(
@@ -379,6 +400,26 @@ mod tests {
             ],
             ..TableProps::default()
         }
+    }
+
+    #[test]
+    fn a_serial_column_creates_and_owns_its_sequence() {
+        let mut props = sample();
+        let mut id = col("Id", "integer");
+        id.default = Some("nextval('\"My Seq\"'::regclass)".into());
+        id.owned_sequence = Some("public.\"My Seq\"".into());
+        // a default that calls nextval on a sequence the column does not own
+        let mut other = col("n", "integer");
+        other.default = Some("nextval('shared'::regclass)".into());
+        props.columns = vec![id, other];
+        let ddl = render_table(&props);
+        let create = ddl.find("CREATE SEQUENCE IF NOT EXISTS public.\"My Seq\";").unwrap();
+        let table = ddl.find("CREATE UNLOGGED TABLE").unwrap();
+        let owned = ddl
+            .find("ALTER SEQUENCE public.\"My Seq\" OWNED BY public.orders.\"Id\";")
+            .unwrap();
+        assert!(create < table && table < owned, "{ddl}");
+        assert_eq!(ddl.matches("SEQUENCE").count(), 2, "{ddl}");
     }
 
     #[test]

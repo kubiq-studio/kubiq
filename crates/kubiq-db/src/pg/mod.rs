@@ -95,6 +95,10 @@ pub struct PgColumn {
     /// `attfdwoptions` of a foreign table's column, as `key=value`.
     #[serde(default)]
     pub fdw_options: Vec<String>,
+    /// The sequence this column owns (`OWNED BY`), as quoted qualified SQL. A `serial` column has
+    /// one, and its default calls `nextval` on it.
+    #[serde(default)]
+    pub owned_sequence: Option<String>,
 }
 
 /// One constraint (`pg_constraint`).

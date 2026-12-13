@@ -2,6 +2,9 @@
 //! Re-explain and its confirm, the reply, the toolbar toggles, the selection and the key walk, and
 //! Ask agent.
 //!
+//! Paste to analyze opens a plan tab from the clipboard's text, with no connection, and "Save
+//! plan…" writes a tab's plan as a `*.pgplan.md` document through the editor's Save as.
+//!
 //! Re-explain is a `DbQuery` on the tab's own session with `DbRun::Explain`, so the host's explain
 //! path (and its rollback of an analyze) is the SQL tab's. An analyze of a statement that is not
 //! read-only asks first, with the class `kubiq_db::pg::plan::classify` gives.
@@ -9,9 +12,10 @@
 use gpui::Window;
 
 use super::*;
-use crate::state::db::analyzer::{DbPlanTab, PlanView, Step};
+use crate::state::db::analyzer::{DbPlanTab, PlanView, Step, plan_docs};
 use crate::state::db::sql::ResultBody;
 use crate::state::new_agent::NewAgentOpen;
+use crate::state::workbench::FileDialog;
 use kubiq_db::sql::Dialect;
 use kubiq_proto::db::{DbOutcome, DbRun, DbRunOptions};
 
@@ -19,11 +23,86 @@ impl AppState {
     /// The plan tab a panel key names, looked up across every project the window holds, so the
     /// dock can ask for a tab's label without a context.
     pub fn db_plan_lookup(&self, key: &str) -> Option<&DbPlanTab> {
-        self.projects.values().find_map(|open| open.db.plan_tab(key))
+        self.projects
+            .values()
+            .find_map(|open| open.db.plan_tab(key))
     }
 
-    fn db_plan_mut(&mut self, key: &str, cx: &App) -> Option<&mut DbPlanTab> {
-        self.db_mut(cx)?.plan_tab_mut(key)
+    /// A plan tab by key: the project's, else a `*.pgplan.md` document's.
+    fn db_plan_mut<'a>(&'a mut self, key: &str, cx: &'a mut App) -> Option<&'a mut DbPlanTab> {
+        if self.db(cx).is_some_and(|db| db.plan_tab(key).is_some()) {
+            return self.db_mut(cx)?.plan_tab_mut(key);
+        }
+        plan_docs(cx).by_key_mut(key)
+    }
+
+    /// "Analyze a pasted plan": a plan tab over the clipboard's text, in any format `EXPLAIN`
+    /// writes. It has no connection, so it does not re-explain.
+    pub fn db_plan_paste(&mut self, cx: &mut Context<Self>) {
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let Some(open) = self.projects.get_mut(&project) else {
+            return;
+        };
+        let mut plan = DbPlanTab::pasted(text.clone());
+        if text.trim().is_empty() {
+            plan.error = Some("The clipboard holds no text. Copy an EXPLAIN output first.".into());
+        }
+        let key = plan.key.clone();
+        open.db.plans.push(plan);
+        self.pending_panels
+            .push(PanelEdit::Open(PanelKind::DbPlan(key.clone())));
+        self.pending_panels
+            .push(PanelEdit::Reveal(PanelKind::DbPlan(key)));
+        cx.notify();
+    }
+
+    /// Show another plan of a paste that holds several.
+    pub fn db_plan_pick(&mut self, key: &str, index: usize, cx: &mut Context<Self>) {
+        if let Some(tab) = self.db_plan_mut(key, cx) {
+            tab.pick(index);
+        }
+        cx.notify();
+    }
+
+    /// "Save plan…": the plan as a `*.pgplan.md` document in an untitled tab, and the Save as
+    /// question seeded with `plans/<title>.pgplan.md`. The host makes the folder.
+    pub fn db_plan_save(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(db) = self.db(cx) else {
+            return;
+        };
+        let Some(tab) = db.plan_tab(key) else {
+            return;
+        };
+        let name = tab
+            .conn
+            .and_then(|c| db.connection(c))
+            .map(|c| c.config.name.clone());
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let text = tab.document(name, now);
+        let title = tab
+            .title
+            .strip_prefix("Plan · ")
+            .unwrap_or(&tab.title)
+            .to_string();
+        let file = kubiq_db::pg::plan::doc::file_name(&title);
+        let Some(path) = self.open_untitled_named(&file, text, cx) else {
+            return;
+        };
+        let key = crate::state::editor::tab_key(&path, crate::state::editor::Subject::File);
+        self.open_file_dialog(
+            FileDialog::SaveAs { key },
+            &format!("plans/{path}"),
+            window,
+            cx,
+        );
     }
 
     /// "Open in analyzer" on a SQL tab's plan result: a plan tab over that plan, on the SQL tab's
@@ -51,7 +130,7 @@ impl AppState {
             return;
         };
         let mut plan = DbPlanTab::new(
-            conn,
+            Some(conn),
             tab.database.clone(),
             state.sql.clone(),
             state.plan.raw.clone(),
@@ -77,7 +156,7 @@ impl AppState {
         let Some(tab) = self.db_plan_mut(key, cx) else {
             return;
         };
-        if tab.is_running() {
+        if tab.is_running() || tab.conn.is_none() {
             return;
         }
         if tab.analyze && !tab.read_only {
@@ -112,7 +191,8 @@ impl AppState {
         let Some(open) = self.projects.get_mut(&project) else {
             return;
         };
-        let Some((conn, source)) = open.db.plan_tab(key).map(|tab| (tab.conn, tab.source)) else {
+        let Some((Some(conn), source)) = open.db.plan_tab(key).map(|tab| (tab.conn, tab.source))
+        else {
             return;
         };
         let locked = open.db.is_read_only(conn);
@@ -143,8 +223,11 @@ impl AppState {
         else {
             return;
         };
+        let Some(conn) = tab.conn else {
+            return;
+        };
         let request = DbQueryRequest {
-            conn: tab.conn,
+            conn,
             session: tab.session,
             database: tab.database.clone(),
             statements: vec![tab.sql.clone()],
@@ -179,11 +262,12 @@ impl AppState {
         reply: DbQueryReply,
         cx: &mut Context<Self>,
     ) {
-        let Some(tab) = self
-            .projects
-            .get_mut(&project)
-            .and_then(|open| open.db.plans.iter_mut().find(|t| t.session == reply.session))
-        else {
+        let Some(tab) = self.projects.get_mut(&project).and_then(|open| {
+            open.db
+                .plans
+                .iter_mut()
+                .find(|t| t.session == reply.session)
+        }) else {
             return;
         };
         if tab.query != Some(reply.query) {
@@ -254,17 +338,28 @@ impl AppState {
         let Some(db) = self.db(cx) else {
             return;
         };
-        let Some(tab) = db.plan_tab(key) else {
-            return;
+        let prompt = match db.plan_tab(key) {
+            Some(tab) => {
+                let Some(analysis) = &tab.analysis else {
+                    return;
+                };
+                let name = tab
+                    .conn
+                    .and_then(|c| db.connection(c))
+                    .map(|c| c.config.name.clone())
+                    .unwrap_or_default();
+                kubiq_db::pg::plan::brief(&tab.sql, &name, analysis)
+            }
+            None => {
+                let Some(tab) = plan_docs(cx).by_key_mut(key) else {
+                    return;
+                };
+                let Some(analysis) = &tab.analysis else {
+                    return;
+                };
+                kubiq_db::pg::plan::brief(&tab.sql, "", analysis)
+            }
         };
-        let Some(analysis) = &tab.analysis else {
-            return;
-        };
-        let name = db
-            .connection(tab.conn)
-            .map(|c| c.config.name.clone())
-            .unwrap_or_default();
-        let prompt = kubiq_db::pg::plan::brief(&tab.sql, &name, analysis);
         self.open_new_agent(
             NewAgentOpen {
                 tags: None,
@@ -286,10 +381,10 @@ impl AppState {
             .db
             .plans
             .iter()
-            .filter(|tab| tab.conn == conn)
+            .filter(|tab| tab.conn == Some(conn))
             .map(|tab| (tab.key.clone(), tab.session))
             .collect();
-        open.db.plans.retain(|tab| tab.conn != conn);
+        open.db.plans.retain(|tab| tab.conn != Some(conn));
         for (key, session) in gone {
             self.pending_panels
                 .push(PanelEdit::Close(PanelKind::DbPlan(key)));
