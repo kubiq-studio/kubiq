@@ -12,7 +12,14 @@ use crate::state::db::tree::NodeKind;
 use crate::state::db::utility::{Fields, UtilityDialog, UtilityKind};
 use gpui::Window;
 use gpui_component::input::InputState;
-use kubiq_db::pg::dump::{DumpFormat, RestoreFile};
+use kubiq_db::pg::dump::{DumpFormat, DumpOptions, RestoreFile, RestoreOptions};
+
+/// What [`AppState::start_db_utility`] runs.
+#[derive(Clone, Debug)]
+pub enum UtilityRun {
+    Backup(DumpOptions),
+    Restore(RestoreOptions),
+}
 use kubiq_db::pg::version::PgVersion;
 use kubiq_proto::db::{DbConnState, DbFailure};
 use kubiq_proto::ids::DbJobId;
@@ -258,27 +265,51 @@ impl AppState {
             dialog.target(&fields),
             fields.file.trim().to_string(),
         );
-        let job = DbJobId::generate();
-        let message = match dialog.kind {
-            UtilityKind::Backup => Message::DbBackup {
-                project_id: project,
-                conn,
-                job,
-                database,
-                file,
-                options: dialog.dump_options(&fields),
-            },
-            UtilityKind::Restore => Message::DbRestore {
-                project_id: project,
-                conn,
-                job,
-                database,
-                file,
-                options: dialog.restore_options(&fields),
-            },
+        let run = match dialog.kind {
+            UtilityKind::Backup => UtilityRun::Backup(dialog.dump_options(&fields)),
+            UtilityKind::Restore => UtilityRun::Restore(dialog.restore_options(&fields)),
         };
         if let Some(db) = self.db_mut(cx) {
             db.utility = None;
+        }
+        self.start_db_utility(project, conn, database, file, run, command, cx);
+    }
+
+    /// Start a backup or a restore as a job: file it in the Jobs list under a new `DbJobId`, send
+    /// `DbBackup` or `DbRestore`, and reveal the Jobs panel. `command` is the line the list shows
+    /// until the host sends its own. The caller has already asked: a restore's confirm names the
+    /// target database. The dialog's Run ends here, and so does an edition's backup panel.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_db_utility(
+        &mut self,
+        project: ProjectId,
+        conn: DbConnId,
+        database: String,
+        file: String,
+        run: UtilityRun,
+        command: String,
+        cx: &mut Context<Self>,
+    ) -> DbJobId {
+        let job = DbJobId::generate();
+        let message = match run {
+            UtilityRun::Backup(options) => Message::DbBackup {
+                project_id: project,
+                conn,
+                job,
+                database,
+                file,
+                options,
+            },
+            UtilityRun::Restore(options) => Message::DbRestore {
+                project_id: project,
+                conn,
+                job,
+                database,
+                file,
+                options,
+            },
+        };
+        if let Some(db) = self.db_mut(cx) {
             db.jobs.start(job, conn, command);
         }
         self.bus.send(message);
@@ -286,6 +317,7 @@ impl AppState {
             .push(PanelEdit::Reveal(PanelKind::DbJobs));
         self.tick_db_jobs(cx);
         cx.notify();
+        job
     }
 
     /// The dialog's text fields, made where there is a `Window`.

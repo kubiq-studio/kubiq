@@ -37,7 +37,10 @@ persistence and partition facts.
 Owner and Tablespace edit in place. Columns, Constraints and Indexes have Add, and each row has Drop
 (with Cascade for a column or a constraint) and, for a column, Edit. A column name that an existing
 or a pending column holds is refused. Privileges is one row per grantee, the union of the grants of
-all its grantors, with a box per privilege and one for the grant option. With several grantors, a
+all its grantors, with a box per privilege and one for the grant option. The boxes are
+`acl::table_privileges`: the seven table privileges, and `MAINTAIN` when the server is PostgreSQL
+17 or later (`TableGeneral::maintain`). The Grant dialog and the DDL use the same list, so the DDL
+omits the owner's default grant on each version. With several grantors, a
 note says that a revoke removes only the grants of the role that runs it. The grant option is per
 privilege. A new grant carries it only when the user sets it, and it is not taken off here. The
 Grant dialog reads `public` as `PUBLIC`. No edit runs. Each is a `PgChange` in the tab's
@@ -86,7 +89,10 @@ dials one as a session does, the sealed password opened and the SSH tunnel up. I
 never crosses the bus. The `Opened` it gives has private fields: `connection()` lends the
 connection, `config()` is the dialled config without the password, and `read_only()` and
 `advanced()` say what the saved connection says. `connect()` dials one more `Opened` through the
-same tunnel, which ends when the last of them is dropped. A read-only connection is dialled from
+same tunnel, which ends when the last of them is dropped. `tool_command(bin)` makes the command
+of a PostgreSQL client tool as the backup runner does (no `PG*` variable of the host, no console
+window), with the password in `PGPASSWORD` on the child only. `has_password()` says whether a
+preview masks one. A read-only connection is dialled from
 its read-only config, so the driver runs every query and statement read-only. The handler must
 not call `signal_backend` or `copy_in` on it, which the driver does not guard. An edit, a delete
 or a disconnect of the saved connection closes every `Opened` of it: each later call answers
@@ -219,7 +225,7 @@ them again with `Render::Run` and runs the result, so the host stays the authori
 type, a default, a constraint body, an index predicate, a `USING`) must not be empty and must not
 hold a `;`, a comment marker, a `$`, an `E'…'` string or an open quote outside quotes, nor a
 backslash inside a string literal: the simple protocol runs every statement it is given. A privilege
-must be in `acl::TABLE_PRIVILEGES` or be `ALL`. A grantee is a `Grantee`: `Public` renders `PUBLIC`,
+must be in `acl::TABLE_PRIVILEGES_17` or be `ALL`. A server before 17 refuses `MAINTAIN`. A grantee is a `Grantee`: `Public` renders `PUBLIC`,
 a `Role` is quoted verbatim, also one named `PUBLIC`. `quote_ident` quotes non-unreserved key words.
 `quote_literal` writes a text with a backslash as `E'…'`, backslashes doubled.
 
@@ -393,7 +399,10 @@ listed, else with the selected database, and it is the job's target. A Statistic
 tool's default, `--statistics`, `--no-statistics`, `--statistics-only`) needs `pg_dump` 18 for a
 backup and a tool and server of 18 for an archive restore. Neither statistics flag goes with
 schema only or data only, and `--statistics-only` not with a section. A plain SQL restore has none
-(`G542`). Run sends `DbBackup` or `DbRestore` and the job shows in the Jobs panel.
+(`G542`). Run sends `DbBackup` or `DbRestore` and the job shows in the Jobs panel. Run ends in
+`AppState::start_db_utility` (`app/db/utility.rs`), which files the job, sends the message and
+reveals the Jobs panel. An edition's panel starts a backup or a restore through the same method,
+after its own confirm.
 
 `kubiq_db::pg::dump` builds the argument lists. It is pure and tested without a server. Every gate
 is checked against the lower of the tool's version and the server's (`--large-objects` 16, else

@@ -438,7 +438,7 @@ fn app_name(job: DbJobId) -> String {
 }
 
 /// A command for a tool, with no `PG*` variable of the host's environment and no console window.
-fn tool_command(bin: &Path) -> Command {
+pub(crate) fn tool_command(bin: &Path) -> Command {
     let mut cmd = Command::new(bin);
     cmd.stdin(Stdio::null());
     for (key, _) in std::env::vars_os() {

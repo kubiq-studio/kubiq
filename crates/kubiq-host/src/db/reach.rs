@@ -92,6 +92,25 @@ impl Opened {
         }
     }
 
+    /// A command for the PostgreSQL client tool `bin` on this connection, as the base's backup
+    /// runner makes one: no `PG*` variable of the host's environment, no console window, and the
+    /// password in `PGPASSWORD` on the child's environment only. The password never leaves the
+    /// host and never goes on the command line. Pair it with
+    /// `kubiq_db::pg::dump::Endpoint::of(&self.config(), database)` for the arguments.
+    pub fn tool_command(&self, bin: &Path) -> std::process::Command {
+        let mut cmd = super::utility::tool_command(bin);
+        if let Some(password) = &self.config.password {
+            cmd.env("PGPASSWORD", password);
+        }
+        cmd
+    }
+
+    /// Whether a password goes on a tool's environment ([`Opened::tool_command`]): a preview
+    /// shows it masked.
+    pub fn has_password(&self) -> bool {
+        self.config.password.is_some()
+    }
+
     /// The saved connection was edited, deleted or disconnected since this was dialled.
     pub fn is_closed(&self) -> bool {
         self.inner.reach_generation(self.conn) != self.generation

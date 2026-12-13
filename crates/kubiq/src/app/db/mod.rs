@@ -37,6 +37,7 @@ mod table;
 mod table_props;
 mod tablespaces;
 mod utility;
+pub use utility::UtilityRun;
 
 /// One page of a table: the structured request, never SQL. The host renders it with the same
 /// `kubiq_db::edit` functions the preview used.

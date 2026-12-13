@@ -1599,7 +1599,7 @@ mod devtools;
 mod drone_modes;
 mod extension;
 mod image_edit;
-pub use db::{DbPageRequest, DbQueryReply, DbQueryRequest};
+pub use db::{DbPageRequest, DbQueryReply, DbQueryRequest, UtilityRun};
 mod kb;
 mod mark;
 mod mission;
