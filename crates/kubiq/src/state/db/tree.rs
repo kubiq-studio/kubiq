@@ -465,8 +465,9 @@ pub enum DbMenuRow {
     Container,
     /// A table, view, materialized view or synonym.
     Relation,
-    /// A view or a foreign table of an advanced PostgreSQL connection: it adds Properties, Copy
-    /// DDL and Export.
+    /// Any other relation of an advanced PostgreSQL connection (not a table, not a materialized
+    /// view), such as a view or a foreign table: [`Self::Relation`]'s entries plus Properties,
+    /// Copy DDL and Export. The export reads it through `COPY (SELECT …)`.
     AdvancedRelation,
     /// A table of an advanced PostgreSQL connection: an [`Self::AdvancedRelation`] that also
     /// takes the four maintenance statements and Import.

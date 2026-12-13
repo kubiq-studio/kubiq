@@ -14,7 +14,7 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputState};
 
-use kubiq_db::pg::dump::{DumpContent, DumpFormat, NO_COMMENTS, STATISTICS, Statistics, Tool};
+use kubiq_db::pg::dump::{DumpContent, DumpFormat, NO_COMMENTS, Statistics, Tool};
 
 use crate::app::AppState;
 use crate::state::db::utility::{UtilityDialog, UtilityKind};
@@ -259,7 +259,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             }
         }
     }
-    if !plain && dialog.has(STATISTICS) {
+    if !plain && dialog.has_statistics() {
         let stats = if backup { dialog.dump.statistics } else { dialog.restore.statistics };
         let labels: Vec<(&str, Option<&str>)> =
             Statistics::ALL.iter().map(|s| (s.label(), None)).collect();

@@ -116,7 +116,8 @@ impl AppState {
             let mut s = TextareaState::new(window, cx)
                 .auto_grow(6, 14)
                 .placeholder("EXPLAIN output: JSON, XML, YAML or text");
-            if !clip.trim().is_empty() {
+            // A clipboard larger than the largest plan read is not loaded.
+            if !clip.trim().is_empty() && clip.len() <= kubiq_db::pg::plan::read::MAX_PASTE {
                 s.set_value(clip, window, cx);
             }
             s
@@ -135,6 +136,7 @@ impl AppState {
             query,
             format: None,
             conn: None,
+            line: Default::default(),
         });
         window.focus(&focus, cx);
         cx.notify();
@@ -218,9 +220,23 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let read = cx
                 .background_spawn(async move {
-                    let raw = std::fs::read(&path).map_err(|e| e.to_string())?;
-                    if raw.len() > kubiq_db::pg::plan::read::MAX_PASTE {
-                        return Err("the file is larger than the largest plan read".to_string());
+                    use std::io::Read as _;
+                    let max = kubiq_db::pg::plan::read::MAX_PASTE;
+                    let too_big = || "the file is larger than the largest plan read".to_string();
+                    let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+                    if !meta.is_file() {
+                        return Err("only a regular file can be read as a plan".to_string());
+                    }
+                    if meta.len() > max as u64 {
+                        return Err(too_big());
+                    }
+                    // The read stops one byte past the bound, so a file that grew is refused.
+                    let mut raw = Vec::new();
+                    std::fs::File::open(&path)
+                        .and_then(|f| f.take(max as u64 + 1).read_to_end(&mut raw))
+                        .map_err(|e| e.to_string())?;
+                    if raw.len() > max {
+                        return Err(too_big());
                     }
                     let raw = String::from_utf8_lossy(&raw).into_owned();
                     let raw = if kubiq_db::pg::plan::doc::is_plan_doc(&name) {

@@ -33,8 +33,10 @@
 //! - **The backup file.** The tool writes `<file>.part` (a folder for the directory format). Only
 //!   a backup that succeeds replaces `<file>`. A failed or stopped one removes the `.part`, so a
 //!   file that was there before stays as it was.
-//! - **The file.** A path on the host's machine. A relative one is resolved against the
-//!   project's folder ([`resolve`]). An agent's file must be inside the project's folder: the
+//! - **The file.** A path on the host's machine. A backup's relative one is resolved against the
+//!   project's folder ([`resolve`]). A window's restore file, and the file the dialog reads, must
+//!   be inside the project's folder, relative or absolute, and a regular file or a directory
+//!   archive ([`resolve_restore`]). An agent's file must be inside the project's folder: the
 //!   agent names it relative to the project, and [`crate::files::path`] contains it. An agent's
 //!   restore runs from a private copy of the archive ([`Scratch::copy_of`]), which the confirm's
 //!   fingerprint is checked against, so a change to the file after the check is not restored.
@@ -96,6 +98,10 @@ pub struct Utility {
     pub timeout: Option<Duration>,
     /// An agent's job answers here, once, rather than to a window.
     pub reply: Option<flume::Sender<MaintenanceReport>>,
+    /// An agent's restore: the private copy `file` is in, and the project file it was copied
+    /// from. The copy lives as long as the job, so a tool still running after the agent's
+    /// timeout keeps reading it. The command line names the project file.
+    pub copy: Option<(Scratch, String)>,
 }
 
 impl Utility {
@@ -128,7 +134,11 @@ impl Db {
         file: String,
         task: Task,
     ) {
-        let file = match resolve(&ctx.project_path, &file) {
+        let resolved = match task {
+            Task::Restore(_) => resolve_restore(&ctx.project_path, &file),
+            _ => resolve(&ctx.project_path, &file),
+        };
+        let file = match resolved {
             Ok(file) => file,
             Err(failure) => {
                 ctx.asker.send(Message::DbJobFinished {
@@ -155,6 +165,7 @@ impl Db {
                 task,
                 timeout: None,
                 reply: None,
+                copy: None,
             }),
         );
     }
@@ -176,6 +187,49 @@ pub fn resolve(project: &Path, file: &str) -> Result<PathBuf, DbFailure> {
     } else {
         Ok(project.join(path))
     }
+}
+
+/// A window's restore `file` ([`Message::DbRestore`], [`Message::DbRestoreFile`]): a path inside
+/// the project's folder, relative or absolute, that is a regular file or a directory archive. A
+/// file outside the folder, a link that leads out of it, a device and a pipe are refused. A window
+/// that needs another file copies it into the project first.
+pub fn resolve_restore(project: &Path, file: &str) -> Result<PathBuf, DbFailure> {
+    let refuse = |why: String| DbFailure::new(DbFailureKind::Config, why);
+    let file = file.trim();
+    if file.is_empty() {
+        return Err(refuse("the job needs a file".into()));
+    }
+    if project.as_os_str().is_empty() {
+        return Err(refuse("the project is not known, so its folder is not known".into()));
+    }
+    let outside = || {
+        refuse(format!(
+            "{file} is not inside the project's folder. Copy the file into the project, then restore it from there"
+        ))
+    };
+    let path = Path::new(file);
+    let rel = if path.is_absolute() {
+        let root = std::fs::canonicalize(project).map_err(|e| refuse(e.to_string()))?;
+        let real = std::fs::canonicalize(path).map_err(|e| {
+            failure(DbFailureKind::NotFound, format!("{file} cannot be read: {e}"))
+        })?;
+        real.strip_prefix(&root).map_err(|_| outside())?.to_path_buf()
+    } else {
+        path.to_path_buf()
+    };
+    let resolved = crate::files::path::resolve(project, &rel.to_string_lossy()).map_err(|e| match e {
+        kubiq_proto::files::FileError::Missing => {
+            failure(DbFailureKind::NotFound, format!("{file} does not exist"))
+        }
+        kubiq_proto::files::FileError::Refused(_) => outside(),
+        other => refuse(format!("{file}: {other}")),
+    })?;
+    let meta = std::fs::metadata(&resolved)
+        .map_err(|e| failure(DbFailureKind::NotFound, format!("{file} cannot be read: {e}")))?;
+    if !meta.is_file() && !meta.is_dir() {
+        return Err(refuse(format!("{file} is not a regular file or a directory archive")));
+    }
+    Ok(resolved)
 }
 
 /// Run the job and answer. Answers whether the connection is still good.
@@ -296,7 +350,18 @@ fn execute(
             args
         }
     };
-    let line = dump::command_line(&bin.to_string_lossy(), &args, config.password.is_some());
+    // An agent's restore: the line names the agent's file, and says the tool reads a copy.
+    let line = match &u.copy {
+        Some((_, shown)) => {
+            let named: Vec<String> = args
+                .iter()
+                .map(|a| if *a == file { shown.clone() } else { a.clone() })
+                .collect();
+            let line = dump::command_line(&bin.to_string_lossy(), &named, config.password.is_some());
+            format!("{line}  (the tool reads a private copy of {shown})")
+        }
+        None => dump::command_line(&bin.to_string_lossy(), &args, config.password.is_some()),
+    };
     *command = Some(line.clone());
     // A job stopped while queued ends here, never announced as started.
     if o.runs.arm(u.query, None) {
@@ -443,12 +508,13 @@ fn list_archive(bin: &Path, file: &Path) -> Result<String, DbFailure> {
 
 /// A restore file, read for the window's dialog ([`Message::DbRestoreFile`]): an archive's
 /// database name and entries, or a SQL file's text up to [`dump::SCRIPT_MAX`]. `file` as the
-/// window typed it, resolved like a job's ([`resolve`]).
+/// window typed it, resolved like a restore job's ([`resolve_restore`]).
 pub fn read_restore_file(project: &Path, file: &str) -> Result<dump::RestoreFile, DbFailure> {
-    let path = resolve(project, file)?;
+    let path = resolve_restore(project, file)?;
     match what_file(&path)? {
         Archive::Archive => {
-            let (bin, _) = find(Tool::PgRestore, PgVersion::MIN)?;
+            // The newest `pg_restore` found: it reads every archive an older one reads.
+            let (bin, _) = find(Tool::PgRestore, PgVersion(u32::MAX))?;
             let listing = list_archive(&bin, &path)?;
             Ok(dump::RestoreFile::Archive {
                 database: dump::archive_dbname(&listing),
@@ -459,27 +525,64 @@ pub fn read_restore_file(project: &Path, file: &str) -> Result<dump::RestoreFile
             let unreadable = |e: std::io::Error| {
                 failure(DbFailureKind::NotFound, format!("{} cannot be read: {e}", path.display()))
             };
-            let size = std::fs::metadata(&path).map_err(unreadable)?.len();
-            if size > dump::SCRIPT_MAX {
-                return Err(failure(
+            let too_big = || {
+                failure(
                     DbFailureKind::Unsupported,
-                    format!(
-                        "the file has {size} bytes, more than a SQL tab opens ({} bytes)",
-                        dump::SCRIPT_MAX
-                    ),
-                ));
+                    format!("the file has more than a SQL tab opens ({} bytes)", dump::SCRIPT_MAX),
+                )
+            };
+            let meta = std::fs::metadata(&path).map_err(unreadable)?;
+            if !meta.is_file() {
+                return Err(failure(DbFailureKind::Config, "a SQL script must be a regular file"));
             }
-            let bytes = std::fs::read(&path).map_err(unreadable)?;
+            if meta.len() > dump::SCRIPT_MAX {
+                return Err(too_big());
+            }
+            // The length can change after the check: the read stops one byte past the bound.
+            let mut bytes = Vec::new();
+            std::fs::File::open(&path)
+                .and_then(|f| f.take(dump::SCRIPT_MAX + 1).read_to_end(&mut bytes))
+                .map_err(unreadable)?;
+            if bytes.len() as u64 > dump::SCRIPT_MAX {
+                return Err(too_big());
+            }
             Ok(dump::RestoreFile::Script(String::from_utf8_lossy(&bytes).to_string()))
         }
     }
 }
+
+/// Free space a [`Scratch::copy_of`] leaves on the disk, past the copy.
+const SCRATCH_SPARE: u64 = 256 * 1024 * 1024;
+/// A `kubiq-db-*` folder older than this is left from a host that ended without removing it.
+/// Longer than any job runs.
+const SCRATCH_STALE: Duration = Duration::from_secs(12 * 60 * 60);
 
 /// A private temporary folder (mode `0700` on Unix), removed with everything in it when dropped:
 /// a selection's list file, or an agent's copy of an archive.
 pub struct Scratch(PathBuf);
 
 impl Scratch {
+    /// Remove the `kubiq-db-*` folders older than [`SCRATCH_STALE`]: those of a host that ended
+    /// without dropping them. Called once, at host start.
+    pub fn sweep() {
+        let Ok(dir) = std::fs::read_dir(std::env::temp_dir()) else {
+            return;
+        };
+        for entry in dir.flatten() {
+            let stale = entry.file_name().to_string_lossy().starts_with("kubiq-db-")
+                && entry.metadata().is_ok_and(|m| {
+                    m.is_dir()
+                        && m.modified()
+                            .ok()
+                            .and_then(|t| t.elapsed().ok())
+                            .is_some_and(|age| age > SCRATCH_STALE)
+                });
+            if stale {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+
     pub fn new() -> Result<Self, DbFailure> {
         let dir = std::env::temp_dir().join(format!("kubiq-db-{}", DbQueryId::generate()));
         let mut builder = std::fs::DirBuilder::new();
@@ -511,6 +614,29 @@ impl Scratch {
         };
         let name = from.file_name().ok_or_else(|| fail(std::io::ErrorKind::InvalidInput.into()))?;
         let to = self.0.join(name);
+        // The copy must fit, with room to spare, or it fills the temporary folder's disk.
+        let size = if from.is_dir() {
+            std::fs::read_dir(from)
+                .map_err(fail)?
+                .flatten()
+                .filter_map(|e| e.metadata().ok().filter(|m| m.is_file()))
+                .map(|m| m.len())
+                .sum()
+        } else {
+            std::fs::metadata(from).map_err(fail)?.len()
+        };
+        if let Some(free) = crate::host_meta::disk_free(&self.0)
+            && free < size.saturating_add(SCRATCH_SPARE)
+        {
+            return Err(failure(
+                DbFailureKind::Config,
+                format!(
+                    "the copy of {} needs {size} bytes, and the temporary folder's disk has {free} \
+                     bytes free",
+                    from.display()
+                ),
+            ));
+        }
         if from.is_dir() {
             std::fs::create_dir(&to).map_err(fail)?;
             for entry in std::fs::read_dir(from).map_err(fail)? {
@@ -712,6 +838,8 @@ pub fn set_tool_dirs(dirs: ToolDirs) {
 }
 
 /// The configured folders, the newest major version first. A key that is not a number goes last.
+/// A folder that is not an absolute path is ignored: it would resolve against the host's working
+/// folder.
 fn configured_dirs() -> Vec<PathBuf> {
     let Some(dirs) = TOOL_DIRS.get() else {
         return Vec::new();
@@ -722,7 +850,7 @@ fn configured_dirs() -> Vec<PathBuf> {
 fn ordered_dirs(dirs: &BTreeMap<String, String>) -> Vec<PathBuf> {
     let mut list: Vec<(u32, PathBuf)> = dirs
         .iter()
-        .filter(|(_, dir)| !dir.trim().is_empty())
+        .filter(|(_, dir)| Path::new(dir.trim()).is_absolute())
         .map(|(major, dir)| (major.trim().parse().unwrap_or(0), PathBuf::from(dir.trim())))
         .collect();
     list.sort_by(|a, b| b.0.cmp(&a.0));
@@ -774,10 +902,26 @@ pub fn find(tool: Tool, server: PgVersion) -> Result<(PathBuf, PgVersion), DbFai
     })
 }
 
-/// `<bin> --version`, read.
+/// `<bin> --version`, read. Each answer is kept for the binary's path and modification time, so
+/// opening a dialog again runs no binary that did not change.
 fn probe(bin: &Path) -> Option<PgVersion> {
-    let output = tool_command(bin).arg("--version").output().ok()?;
-    dump::tool_version(&String::from_utf8_lossy(&output.stdout))
+    type Probes = HashMap<PathBuf, (Option<std::time::SystemTime>, Option<PgVersion>)>;
+    static PROBES: LazyLock<Mutex<Probes>> = LazyLock::new(Default::default);
+    let modified = std::fs::metadata(bin).and_then(|m| m.modified()).ok();
+    let cached = |p: &Probes| p.get(bin).filter(|(at, _)| modified.is_some() && *at == modified).map(|(_, v)| *v);
+    if let Some(version) = cached(&PROBES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)) {
+        return version;
+    }
+    let version = tool_command(bin)
+        .arg("--version")
+        .output()
+        .ok()
+        .and_then(|output| dump::tool_version(&String::from_utf8_lossy(&output.stdout)));
+    PROBES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(bin.to_path_buf(), (modified, version));
+    version
 }
 
 /// Every place `name` may be, in order: the configured folders ([`set_tool_dirs`]), `PATH`, then
@@ -1028,6 +1172,7 @@ mod tests {
             ("9".to_string(), "/pg/9".to_string()),
             ("17".to_string(), " /pg/17 ".to_string()),
             ("16".to_string(), "".to_string()),
+            ("15".to_string(), "pg/15".to_string()),
             ("x".to_string(), "/pg/x".to_string()),
         ]);
         let order: Vec<PathBuf> = ["/pg/17", "/pg/9", "/pg/x"].iter().map(PathBuf::from).collect();
@@ -1045,6 +1190,22 @@ mod tests {
         assert_ne!(dir, file.parent().unwrap());
         drop(scratch);
         assert!(!dir.exists() && file.exists());
+    }
+
+    #[test]
+    fn a_restore_file_stays_in_the_project() {
+        let project = Scratch::new().unwrap();
+        let inside = project.write("a.sql", "select 1;").unwrap();
+        let outside = Scratch::new().unwrap().write("b.sql", "x").unwrap();
+        let root = project.0.as_path();
+        assert!(resolve_restore(root, "a.sql").is_ok());
+        assert!(resolve_restore(root, &inside.to_string_lossy()).is_ok());
+        assert!(resolve_restore(root, &outside.to_string_lossy()).is_err());
+        assert!(resolve_restore(root, "../x.sql").is_err());
+        assert!(resolve_restore(Path::new(""), &inside.to_string_lossy()).is_err());
+        assert!(resolve_restore(root, "/dev/zero").is_err());
+        let text = read_restore_file(root, "a.sql").unwrap();
+        assert!(matches!(text, dump::RestoreFile::Script(s) if s == "select 1;"));
     }
 
     #[test]

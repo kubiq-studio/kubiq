@@ -70,6 +70,11 @@ pub struct TableGeneral {
     /// `relispopulated` of a materialized view; `None` for the other kinds.
     #[serde(default)]
     pub populated: Option<bool>,
+    /// What a materialized view holds that a drop and a new `CREATE` cannot keep: `column
+    /// privileges`, `column comments`, `extended statistics`, `column statistics targets`. Empty
+    /// for the other kinds.
+    #[serde(default)]
+    pub rebuild_loses: Vec<String>,
 }
 
 /// One column, in `attnum` order.

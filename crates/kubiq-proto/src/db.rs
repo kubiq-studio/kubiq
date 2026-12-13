@@ -595,6 +595,7 @@ mod tests {
                 pid: 4121,
                 terminate: true,
                 backend_start: Some("1700000000.25".into()),
+                database: Some("shop".into()),
             },
             Message::DbBackendSignaled {
                 project_id,

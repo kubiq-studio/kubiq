@@ -204,6 +204,13 @@ pub trait Connection: Send {
     /// [`Connection::execute`] under `opts` (`row_limit` ignored).
     fn execute_with(&mut self, sql: &str, opts: &ExecOptions) -> Result<ExecOutcome>;
 
+    /// [`Connection::execute_with`] for text that must be exactly one statement: a definition the
+    /// user wrote. PostgreSQL sends it as a prepared statement (the extended protocol), and the
+    /// server refuses text that holds more than one command. Other engines run `execute_with`.
+    fn execute_one(&mut self, sql: &str, opts: &ExecOptions) -> Result<ExecOutcome> {
+        self.execute_with(sql, opts)
+    }
+
     /// Whether the connection was opened from a [`ConnectionConfig::read_only`] config — every
     /// call is then read-only whatever its options say.
     fn is_read_only(&self) -> bool;
@@ -277,15 +284,17 @@ pub trait Connection: Send {
     /// Cancel the running query of backend `pid`, or end its session when `terminate`. Signals
     /// only a client backend other than this connection's own and other than `reader` (the
     /// backend that reads the activity, when it is another connection), started at
-    /// `backend_start` when given ([`crate::pg::activity::guarded_signal_sql`]); any other target
-    /// is a [`crate::DbError::Query`] naming why. Answers whether the server sent the signal.
-    /// Only PostgreSQL has it; every other engine answers `Ok(None)`.
+    /// `backend_start` when given, and connected to `database` when given
+    /// ([`crate::pg::activity::guarded_signal_sql`]); any other target is a
+    /// [`crate::DbError::Query`] naming why. Answers whether the server sent the signal. Only
+    /// PostgreSQL has it; every other engine answers `Ok(None)`.
     fn signal_backend(
         &mut self,
         _pid: i32,
         _terminate: bool,
         _backend_start: Option<&str>,
         _reader: Option<i32>,
+        _database: Option<&str>,
     ) -> Result<Option<bool>> {
         Ok(None)
     }

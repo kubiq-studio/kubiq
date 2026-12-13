@@ -416,9 +416,13 @@ pub struct SequenceOptions {
 }
 
 /// What a [`PgChange::ReplaceMaterializedView`] makes again after its drop, as the properties
-/// read it. A column's comment is not kept.
+/// read it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MatviewKeep {
+    /// What the view holds that the rebuild cannot keep (`TableGeneral::rebuild_loses`). The
+    /// change is refused while it is not empty.
+    #[serde(default)]
+    pub lost: Vec<String>,
     /// `None` is the database default.
     pub tablespace: Option<String>,
     /// `reloptions`, as `key=value`.
@@ -484,10 +488,13 @@ pub fn gate(change: &PgChange, v: PgVersion) -> Result<(), String> {
             need(*force, "DROP DATABASE … FORCE", DROP_DATABASE_FORCE)
         }
         PgChange::CreateDatabase { options, .. } => {
-            let provider = options.locale_provider.as_deref();
+            let provider = options
+                .locale_provider
+                .as_deref()
+                .map(|p| p.trim().to_ascii_lowercase());
             need(provider.is_some(), "LOCALE_PROVIDER", LOCALE_PROVIDER)?;
             need(
-                provider == Some("builtin"),
+                provider.as_deref() == Some("builtin"),
                 "The builtin locale provider",
                 BUILTIN_PROVIDER,
             )?;
@@ -998,6 +1005,13 @@ fn replace_matview(
     keep: &MatviewKeep,
 ) -> Result<Vec<String>, String> {
     let name = tbl(view)?;
+    if !keep.lost.is_empty() {
+        return Err(format!(
+            "The materialized view has {}, and a drop and a new CREATE do not keep them. Edit \
+             the query in a SQL tab, and make them again there.",
+            keep.lost.join(", ")
+        ));
+    }
     let mut create = format!("CREATE MATERIALIZED VIEW {name}");
     if !keep.options.is_empty() {
         let simple = |s: &str, extra: &[char]| {
@@ -1173,7 +1187,7 @@ fn routine(f: &FunctionTarget) -> Result<String, String> {
     let args = if f.args.trim().is_empty() {
         String::new()
     } else {
-        fragment("function arguments", &f.args)?
+        plain_arguments(&fragment("function arguments", &f.args)?)
     };
     Ok(format!(
         "{word} {}({args})",
@@ -1182,6 +1196,44 @@ fn routine(f: &FunctionTarget) -> Result<String, String> {
             &nonempty("function name", &f.name)?
         )
     ))
+}
+
+/// An argument list as `ALTER FUNCTION` and `GRANT … ON FUNCTION` take it. An ordered-set
+/// aggregate's identity arguments carry `ORDER BY` (`double precision ORDER BY integer`), which
+/// only the `AGGREGATE` forms read: here the direct and the aggregated arguments join with a
+/// comma. A hypothetical-set aggregate's `VARIADIC "any" ORDER BY VARIADIC "any"` is one argument.
+fn plain_arguments(args: &str) -> String {
+    let chars: Vec<char> = args.chars().collect();
+    let mut quoted = false;
+    let mut at = None;
+    for (i, c) in chars.iter().enumerate() {
+        if *c == '"' {
+            quoted = !quoted;
+        }
+        let word_edge = i == 0 || chars[i - 1].is_whitespace() || chars[i - 1] == ',';
+        if !quoted && word_edge {
+            let rest: String = chars[i..].iter().take(9).collect();
+            if rest.eq_ignore_ascii_case("order by ") {
+                at = Some(i);
+                break;
+            }
+        }
+    }
+    let Some(at) = at else {
+        return args.to_string();
+    };
+    let direct: String = chars[..at].iter().collect();
+    let aggregated: String = chars[at + 9..].iter().collect();
+    let (direct, aggregated) = (direct.trim(), aggregated.trim());
+    let variadic = |s: &str| {
+        s.get(..9)
+            .is_some_and(|w| w.eq_ignore_ascii_case("variadic "))
+    };
+    if direct.is_empty() || (variadic(direct) && direct.eq_ignore_ascii_case(aggregated)) {
+        aggregated.to_string()
+    } else {
+        format!("{direct}, {aggregated}")
+    }
 }
 
 /// Refuse a `CREATE OR REPLACE` text that does not replace `f`. A text with another schema, name
@@ -1349,7 +1401,8 @@ fn identity(tokens: &[Token], procedure: bool) -> Vec<Vec<Token>> {
 /// An argument's tokens with every type in the server's own spelling, as
 /// `pg_get_function_identity_arguments` writes it: `int` and `int4` are `integer`, `varchar` is
 /// `character varying`, a bare `timestamp` is `timestamp without time zone`, and so on. A
-/// `pg_catalog.` prefix and a type modifier (`(10)`) go: the server keeps neither. Both sides of
+/// `pg_catalog.` prefix and a type modifier (`(10)`) go: the server keeps neither. Only `float(p)`
+/// reads its modifier first: it is `real` up to 24 and `double precision` above. Both sides of
 /// the comparison pass here, so an argument named like a type compares the same way.
 fn canonical_types(arg: Vec<Token>) -> Vec<Token> {
     let word = |t: Option<&Token>, w: &str| matches!(t, Some(Token::Word(x)) if x == w);
@@ -1389,8 +1442,16 @@ fn canonical_types(arg: Vec<Token>) -> Vec<Token> {
             k += 3;
             continue;
         }
-        let next = arg.get(k + 1);
-        let zone = word(next, "with") || word(next, "without");
+        // a modifier after the type: `float(p)` decides the type, and `timestamp(3)` still reads
+        // its `with time zone` after it
+        let modifier: Option<u32> = match (arg.get(k + 1), arg.get(k + 2), arg.get(k + 3)) {
+            (Some(Token::Punct('(')), Some(Token::Word(p)), Some(Token::Punct(')'))) => {
+                p.parse().ok()
+            }
+            _ => None,
+        };
+        let after = if modifier.is_some() { k + 4 } else { k + 1 };
+        let zone = word(arg.get(after), "with") || word(arg.get(after), "without");
         let spelled: Option<&[&str]> = match &arg[k] {
             Token::Word(w) => match w.as_str() {
                 "int" | "int4" => Some(&["integer"]),
@@ -1398,6 +1459,9 @@ fn canonical_types(arg: Vec<Token>) -> Vec<Token> {
                 "int8" => Some(&["bigint"]),
                 "bool" => Some(&["boolean"]),
                 "float4" => Some(&["real"]),
+                // `float(1)` to `float(24)` is `real`, `float(25)` to `float(53)` and a bare
+                // `float` are `double precision`
+                "float" if modifier.is_some_and(|p| p <= 24) => Some(&["real"]),
                 "float8" | "float" => Some(&["double", "precision"]),
                 "varchar" => Some(&["character", "varying"]),
                 "char" | "bpchar" => Some(&["character"]),
@@ -1490,9 +1554,16 @@ fn scan_statement(field: &str, text: &str, atomic_body: bool) -> Result<String, 
     let mut atomic = 0usize;
     // the word just before, with only white space after it
     let mut last_word: Option<String> = None;
+    // the `END` that closes the `BEGIN ATOMIC` body was read: only white space may follow
+    let mut atomic_closed = false;
     while i < chars.len() {
         let c = chars[i];
         let prev = i.checked_sub(1).map(|p| chars[p]);
+        if atomic_closed && !c.is_whitespace() {
+            return Err(format!(
+                "{field}: nothing may follow the END of a BEGIN ATOMIC body"
+            ));
+        }
         let word_start = word_char(c)
             && !c.is_ascii_digit()
             && (i == quoted_until || !prev.is_some_and(ident_char));
@@ -1505,13 +1576,22 @@ fn scan_statement(field: &str, text: &str, atomic_body: bool) -> Result<String, 
                 .iter()
                 .collect::<String>()
                 .to_ascii_lowercase();
-            if atomic > 0 {
+            // `AS case` and `t.case` are a label and a column name, not a block keyword
+            let label = last_word.as_deref() == Some("as") || prev == Some('.');
+            if atomic > 0 && !label {
                 match word.as_str() {
                     "case" => atomic += 1,
-                    "end" => atomic -= 1,
+                    "end" => {
+                        atomic -= 1;
+                        atomic_closed = atomic == 0;
+                    }
                     _ => {}
                 }
-            } else if atomic_body && word == "atomic" && last_word.as_deref() == Some("begin") {
+            } else if atomic == 0
+                && atomic_body
+                && word == "atomic"
+                && last_word.as_deref() == Some("begin")
+            {
                 atomic = 1;
             }
             last_word = Some(word);
@@ -1860,8 +1940,18 @@ pub fn function_ddl(f: &PgFunction) -> String {
         qualified(&f.schema, &f.name),
         f.identity_arguments
     );
-    // GRANT has no AGGREGATE form: an aggregate's grant names it a function
-    let grant_target = target.replacen("AGGREGATE ", "FUNCTION ", 1);
+    // GRANT has no AGGREGATE form: an aggregate's grant names it a function, with a plain
+    // argument list
+    let grant_target = format!(
+        "{} {}({})",
+        if f.kind == 'p' {
+            "PROCEDURE"
+        } else {
+            "FUNCTION"
+        },
+        qualified(&f.schema, &f.name),
+        plain_arguments(&f.identity_arguments)
+    );
     let mut out = format!(
         "-- {word}: {}\n\n-- DROP {};\n\n",
         comment_safe(&format!(
@@ -2110,6 +2200,17 @@ mod tests {
              INITCOND = '{}',\n    SORTOP = OPERATOR(>),\n    PARALLEL = SAFE\n);\n"
         ), "{ddl}");
         assert!(ddl.contains("ALTER AGGREGATE app.pct("));
+        // GRANT … ON FUNCTION reads no ORDER BY
+        assert!(
+            ddl.contains("REVOKE ALL ON FUNCTION app.pct(double precision, integer) FROM PUBLIC"),
+            "{ddl}"
+        );
+        assert_eq!(
+            plain_arguments(r#"VARIADIC "any" ORDER BY VARIADIC "any""#),
+            r#"VARIADIC "any""#
+        );
+        assert_eq!(plain_arguments("ORDER BY anyelement"), "anyelement");
+        assert_eq!(plain_arguments("a integer, b text"), "a integer, b text");
         let none = PgFunction {
             aggregate: None,
             ..f
@@ -2120,6 +2221,7 @@ mod tests {
     #[test]
     fn a_materialized_view_query_edit_drops_and_makes_it_again() {
         let keep = MatviewKeep {
+            lost: Vec::new(),
             tablespace: Some("fast".into()),
             options: vec!["fillfactor=70".into()],
             with_data: true,
@@ -2171,6 +2273,15 @@ mod tests {
             .contains("key=value")
         );
         assert!(err(&change("SELECT 1; DROP TABLE t", keep.clone())).contains(";"));
+        // what the rebuild cannot keep refuses it
+        let lost = bad(MatviewKeep {
+            lost: vec!["column comments".into(), "extended statistics".into()],
+            ..keep.clone()
+        });
+        assert!(
+            lost.contains("has column comments, extended statistics"),
+            "{lost}"
+        );
         let mut grants = keep.grants.clone();
         grants[1].privileges = vec!["USAGE".into()];
         assert!(bad(MatviewKeep { grants, ..keep }).contains("USAGE"));
@@ -2470,6 +2581,20 @@ mod tests {
             "CREATE OR REPLACE FUNCTION public.add(a text, b timestamptz, c timetz, \
              d float8, e bool[], f decimal)"
         ));
+        // `float(p)` is `real` up to 24; a modifier keeps the `with time zone` after it
+        let typed = FunctionTarget {
+            args: "a real, b double precision, c timestamp with time zone".into(),
+            ..f()
+        };
+        assert!(ok(
+            typed.clone(),
+            "CREATE OR REPLACE FUNCTION public.add(a float(10), b float(53), \
+             c timestamp(3) with time zone)"
+        ));
+        assert!(!ok(
+            typed,
+            "CREATE OR REPLACE FUNCTION public.add(a float(25), b float, c timestamp(3))"
+        ));
     }
 
     #[test]
@@ -2586,6 +2711,19 @@ mod tests {
         assert!(routine(&format!("{body}; DROP TABLE t")).is_err());
         assert!(routine("SELECT 1; SELECT 2").is_err());
         assert!(routine("SELECT begin_atomic; SELECT 2").is_err());
+        // `AS case` and `t.case` are a label and a column: they open no block, so the body ends
+        // at its first `END`, and the smuggled statement after it is refused
+        let head = "CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC";
+        let smuggled = format!("{head} SELECT 1 AS case; END; DROP TABLE zz; END");
+        assert!(
+            routine(&smuggled)
+                .unwrap_err()
+                .contains("nothing may follow")
+        );
+        let column = format!("{head} SELECT t.case FROM t; END; DROP TABLE zz; END");
+        assert!(routine(&column).is_err());
+        assert!(routine(&format!("{head} SELECT 1 AS case; END")).is_ok());
+        assert!(routine(&format!("{head} SELECT 1; END BEGIN ATOMIC SELECT 2; END")).is_err());
         // a `$` right after a dollar quote or a number starts a dollar quote, as the server reads it
         assert!(ok("SELECT $$a$$$$b$$"));
         assert!(!ok("SELECT $$x$$$$'$$; DROP TABLE t; --'"));
@@ -2686,6 +2824,19 @@ mod tests {
             },
         };
         assert!(gate(&create, PgVersion(160000)).unwrap_err().contains("17"));
+        // the provider is read as the renderer reads it
+        let spelled = CreateDatabase {
+            name: "a".into(),
+            options: CreateDatabaseOptions {
+                locale_provider: Some(" Builtin ".into()),
+                ..Default::default()
+            },
+        };
+        assert!(
+            gate(&spelled, PgVersion(160000))
+                .unwrap_err()
+                .contains("17")
+        );
         assert_eq!(
             gate_batch(&[proc.clone(), proc], PgVersion(100000))
                 .unwrap_err()

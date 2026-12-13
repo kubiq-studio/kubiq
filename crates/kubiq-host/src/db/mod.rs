@@ -348,6 +348,7 @@ impl Db {
                 pid,
                 terminate,
                 backend_start,
+                database,
             } => {
                 // The signal runs on its own session: it refuses the tree's, which reads the
                 // Activity panel.
@@ -368,6 +369,7 @@ impl Db {
                         terminate,
                         backend_start,
                         reader,
+                        database: database.filter(|d| !d.is_empty()),
                     },
                 )
             }
@@ -538,6 +540,7 @@ impl Db {
                         path,
                         timeout: None,
                         reply: None,
+                        digest: None,
                     }),
                 );
             }
@@ -557,31 +560,50 @@ impl Db {
                 file,
                 options,
             } => self.utility(&ctx, project_id, conn, job, database, file, utility::Task::Restore(options)),
-            // Both run the tools to read their versions or a file: a thread of their own each.
+            // Both run the tools to read their versions or a file: a thread of their own each, one
+            // in flight for each window and kind. A second ask while one runs is dropped for the
+            // tools (the first answers), and refused for a file.
             Message::DbUtilityTools {
                 project_id,
                 conn,
                 server,
-            } => one_off("kubiq-db-tools", move || {
-                ctx.asker.send(Message::DbUtilityToolsFound {
-                    project_id,
-                    conn,
-                    tools: utility::found_tools(server),
+            } => {
+                let asker = ctx.asker.clone();
+                one_off_for(ctx.client, "kubiq-db-tools", move || {
+                    asker.send(Message::DbUtilityToolsFound {
+                        project_id,
+                        conn,
+                        tools: utility::found_tools(server),
+                    });
                 });
-            }),
+            }
             Message::DbRestoreFile {
                 project_id,
                 conn,
                 file,
-            } => one_off("kubiq-db-restore-file", move || {
-                let result = utility::read_restore_file(&ctx.project_path, &file);
-                ctx.asker.send(Message::DbRestoreFileRead {
-                    project_id,
-                    conn,
-                    file,
-                    result,
+            } => {
+                let (asker, path, name) = (ctx.asker.clone(), ctx.project_path.clone(), file.clone());
+                let started = one_off_for(ctx.client, "kubiq-db-restore-file", move || {
+                    let result = utility::read_restore_file(&path, &name);
+                    asker.send(Message::DbRestoreFileRead {
+                        project_id,
+                        conn,
+                        file: name,
+                        result,
+                    });
                 });
-            }),
+                if !started {
+                    ctx.asker.send(Message::DbRestoreFileRead {
+                        project_id,
+                        conn,
+                        file,
+                        result: Err(DbFailure::new(
+                            DbFailureKind::Config,
+                            "another file is still being read; try again when it is done",
+                        )),
+                    });
+                }
+            }
             Message::DbJobCancel { job, .. } => self.inner.runs.cancel_job(Some(ctx.client), job),
             Message::DbCancel { session, query, .. } => {
                 self.inner.runs.cancel(ctx.client, session, query)
@@ -723,6 +745,35 @@ fn one_off(name: &str, work: impl FnOnce() + Send + 'static) {
     if let Err(error) = std::thread::Builder::new().name(name.into()).spawn(work) {
         tracing::warn!("{name} could not start a thread: {error}");
     }
+}
+
+/// The [`one_off_for`] threads running, by window and name.
+static IN_FLIGHT: std::sync::LazyLock<Mutex<std::collections::HashSet<(ClientId, &'static str)>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// [`one_off`], at most one for each window and `name`. Answers false, and runs nothing, while
+/// one is in flight.
+fn one_off_for(client: ClientId, name: &'static str, work: impl FnOnce() + Send + 'static) -> bool {
+    let in_flight = || IN_FLIGHT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !in_flight().insert((client, name)) {
+        return false;
+    }
+    /// Takes the entry out when the work ends, or when the thread could not start.
+    struct Done(ClientId, &'static str);
+    impl Drop for Done {
+        fn drop(&mut self) {
+            IN_FLIGHT
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&(self.0, self.1));
+        }
+    }
+    let done = Done(client, name);
+    one_off(name, move || {
+        let _done = done;
+        work();
+    });
+    true
 }
 
 /// Create an empty SQLite file at a host path, on a thread of its own: it touches disk.

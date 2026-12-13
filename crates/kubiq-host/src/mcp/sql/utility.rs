@@ -217,8 +217,8 @@ pub(super) fn run(
         return "The job did not run: it names no database.".to_string();
     };
     // A restore reads a private copy of the archive, and the copy is what the fingerprint checks:
-    // a change to the project's file after this check cannot reach `pg_restore`.
-    let mut scratch = None;
+    // a change to the project's file after this check cannot reach `pg_restore`. The job owns the
+    // copy's folder, so the copy stays until the tool ends, even after the timeout.
     let mut copy = None;
     if let Some(digest) = digest {
         let copied = crate::db::utility::Scratch::new()
@@ -227,17 +227,16 @@ pub(super) fn run(
                 let path =
                     crate::files::path::resolve(&who.path, rel).map_err(|e| e.to_string())?;
                 let made = s.copy_of(&path).map_err(|f| failure_text(&f))?;
-                scratch = Some(s);
-                Ok(made)
+                Ok((s, made))
             });
-        let made = match copied {
-            Ok(made) => made,
+        let (scratch, made) = match copied {
+            Ok(copied) => copied,
             Err(why) => return format!("The job did not run: {why}"),
         };
         if fingerprint(&made).as_deref() != Ok(digest) {
             return "The job did not run: the file changed after the confirm.".to_string();
         }
-        copy = Some(made);
+        copy = Some((scratch, made));
     }
     let done = reach.db.utility_from(
         who.project,
@@ -245,11 +244,10 @@ pub(super) fn run(
         conn,
         database,
         rel,
-        copy.as_deref(),
+        copy,
         task.clone(),
         timeout,
     );
-    drop(scratch);
     report(&done)
 }
 

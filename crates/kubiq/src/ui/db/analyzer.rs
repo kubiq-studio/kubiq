@@ -38,6 +38,7 @@ use crate::ui::kit::canvas::Link;
 use crate::ui::kit::{
     choice_group, choice_pill, elided, field, ghost_button, loading, meter, modal_note,
     modal_sized, mono, primary_button, primary_button_if, setting_row, state_chip, toggle_pill,
+    toggle_pill_if,
 };
 use crate::ui::viewer::note;
 
@@ -328,13 +329,31 @@ fn toolbar(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> AnyElement
 
 /// The toggles the connection's server takes with Analyze as it is (`ExplainGates`):
 /// `Generic plan` (16+, without Analyze), `Memory` (17+), `Serialize` (17+, with Analyze) and
-/// `Timing` (with Analyze). An option the server does not take is not drawn.
+/// `Timing` (with Analyze). An option the server does not take is not drawn. `Generic plan` on a
+/// server that takes it is drawn off with Analyze, and its tooltip says why.
 fn gated_toggles(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> Vec<AnyElement> {
     let gates = tab.gates();
-    let rows: [(bool, &str, &str, bool, fn(&mut DbPlanTab)); 4] = [
-        (gates.generic_plan, "db-plan-generic", "Generic plan", tab.generic_plan, |t| {
-            t.generic_plan = !t.generic_plan
-        }),
+    let generic_offered =
+        kubiq_db::pg::plan::capture::ExplainGates::of(tab.version, false).generic_plan;
+    let mut out = Vec::new();
+    if generic_offered {
+        out.push(
+            toggle_pill_if(
+                crate::ui::eid("db-plan-generic", tab.session),
+                "Generic plan",
+                theme::accent(),
+                tab.generic_plan && gates.generic_plan,
+                gates.generic_plan,
+                "Off with Analyze: a generic plan has no parameter values, so it cannot run. \
+                 Turn Analyze off to use it.",
+                click(cx, key, move |this, k, _, cx| {
+                    this.db_plan_toggle(k, |t| t.generic_plan = !t.generic_plan, cx)
+                }),
+            )
+            .into_any_element(),
+        );
+    }
+    let rows: [(bool, &str, &str, bool, fn(&mut DbPlanTab)); 3] = [
         (gates.memory, "db-plan-memory", "Memory", tab.memory, |t| {
             t.memory = !t.memory
         }),
@@ -345,9 +364,8 @@ fn gated_toggles(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> Vec<
             t.timing = !t.timing
         }),
     ];
-    rows.into_iter()
-        .filter(|(offered, ..)| *offered)
-        .map(|(_, id, label, on, flip)| {
+    out.extend(rows.into_iter().filter(|(offered, ..)| *offered).map(
+        |(_, id, label, on, flip)| {
             toggle_pill(
                 crate::ui::eid(id, tab.session),
                 label,
@@ -356,8 +374,9 @@ fn gated_toggles(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> Vec<
                 click(cx, key, move |this, k, _, cx| this.db_plan_toggle(k, flip, cx)),
             )
             .into_any_element()
-        })
-        .collect()
+        },
+    ));
+    out
 }
 
 /// The "Analyze a plan" dialog (§11.6): the plan, its format, the statement and the connection
@@ -371,7 +390,7 @@ pub fn dialog(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
     };
     let view = cx.entity();
     let text = d.plan.read(cx).value().to_string();
-    let line = plan::detected(&text, d.format);
+    let line = d.line(&text);
 
     let mut formats: Vec<(&str, Option<&str>)> = vec![("Detect", None)];
     formats.extend(Format::ALL.iter().map(|f| (f.name(), None)));

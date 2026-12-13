@@ -9,7 +9,7 @@
 use super::*;
 use crate::state::db::object::{
     CreateKind, DbCreatePrompt, DbObjectTab, ObjectField, ObjectFlag, ObjectReply, ObjectView,
-    db_object_key, is_inside, moved_inside, object_ref,
+    db_object_key, is_inside, moved_inside, moved_table, moves_container, object_ref, table_inside,
 };
 use crate::state::settings::Status;
 use crate::ui::db::object::ObjectWidgets;
@@ -172,25 +172,58 @@ impl AppState {
                 let on_screen = self.project(cx) == Some(project);
                 match after {
                     // A rename opens the panel again under the new name, so its key names it.
-                    Some((object, view)) if object != before && on_screen => {
+                    Some((object, view)) if object != before => {
+                        // the panels and the table tabs inside a renamed database or schema open
+                        // again under the new name too. Apply refused while one held work.
+                        let (inner, tables): (Vec<(String, PgObjectRef, ObjectView)>, Vec<_>) =
+                            self.projects
+                                .get(&project)
+                                .map(|open| {
+                                    let inner = open
+                                        .db
+                                        .objects
+                                        .iter()
+                                        .filter(|tab| tab.conn == conn)
+                                        .filter_map(|tab| {
+                                            moved_inside(&tab.object, &before, &object)
+                                                .map(|moved| (tab.key.clone(), moved, tab.view))
+                                        })
+                                        .collect();
+                                    let tables = open
+                                        .db
+                                        .tables
+                                        .iter()
+                                        .filter(|tab| tab.conn == conn)
+                                        .filter_map(|tab| {
+                                            moved_table(&tab.table, &before, &object)
+                                                .map(|moved| (tab.key.clone(), moved, tab.view))
+                                        })
+                                        .collect();
+                                    (inner, tables)
+                                })
+                                .unwrap_or_default();
+                        if !on_screen {
+                            // a project off screen opens no panel: they close, and the explorer
+                            // opens them again under the new names
+                            let keys = inner
+                                .iter()
+                                .map(|(k, ..)| k)
+                                .chain(tables.iter().map(|(k, ..)| k));
+                            for k in keys.cloned().collect::<Vec<_>>() {
+                                self.discard_db_tab(project, &k, cx);
+                            }
+                            self.discard_db_tab(project, &key, cx);
+                            return;
+                        }
                         self.refresh_db_tree_around(conn, &before, cx);
-                        // the panels of the objects inside a renamed database or schema open
-                        // again under the new name too
-                        let inner: Vec<(String, PgObjectRef, ObjectView)> = self
-                            .projects
-                            .get(&project)
-                            .map(|open| {
-                                open.db
-                                    .objects
-                                    .iter()
-                                    .filter(|tab| tab.conn == conn)
-                                    .filter_map(|tab| {
-                                        moved_inside(&tab.object, &before, &object)
-                                            .map(|moved| (tab.key.clone(), moved, tab.view))
-                                    })
-                                    .collect()
-                            })
-                            .unwrap_or_default();
+                        for (table_key, moved, table_view) in tables {
+                            self.discard_db_tab(project, &table_key, cx);
+                            self.open_db_table(conn, moved.clone(), cx);
+                            let moved_key = crate::state::db::db_table_key(conn, &moved);
+                            if let Some(tab) = self.db_tab_mut(&moved_key, cx) {
+                                tab.view = table_view;
+                            }
+                        }
                         for (inner_key, moved, inner_view) in inner {
                             self.discard_db_tab(project, &inner_key, cx);
                             let moved_key = db_object_key(conn, &moved);
@@ -228,6 +261,22 @@ impl AppState {
                             .push(PanelEdit::Close(PanelKind::DbObject(key)));
                     }
                 }
+                // the table tabs inside close too, their sessions with them
+                let tables: Vec<String> = self
+                    .projects
+                    .get(&project)
+                    .map(|open| {
+                        open.db
+                            .tables
+                            .iter()
+                            .filter(|tab| tab.conn == conn && table_inside(&tab.table, &before))
+                            .map(|tab| tab.key.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                for table in tables {
+                    self.discard_db_tab(project, &table, cx);
+                }
                 if self.project(cx) == Some(project) {
                     self.refresh_db_tree_around(conn, &before, cx);
                 }
@@ -248,6 +297,45 @@ impl AppState {
         self.with_db_tree(conn, cx, |tree, kind| {
             tree.refresh_parent(conn, kind, |node| object_ref(node).as_ref() == Some(object))
         });
+    }
+
+    /// The first panel inside the database or schema `outer` that a rename or a drop of `outer`
+    /// would lose work in: an object panel or a table tab with a pending batch, pending row edits,
+    /// or an apply in flight. Named as the user reads it.
+    fn db_container_blocker(
+        &self,
+        project: ProjectId,
+        conn: DbConnId,
+        outer: &PgObjectRef,
+    ) -> Option<String> {
+        let db = &self.projects.get(&project)?.db;
+        let object = db
+            .objects
+            .iter()
+            .filter(|tab| tab.conn == conn && is_inside(&tab.object, outer))
+            .find(|tab| !tab.batch.is_empty() || tab.applying())
+            .map(|tab| {
+                format!(
+                    "the panel of {} {}",
+                    tab.object.kind_word(),
+                    tab.object.label()
+                )
+            });
+        object.or_else(|| {
+            db.tables
+                .iter()
+                .filter(|tab| tab.conn == conn && table_inside(&tab.table, outer))
+                .find(|tab| tab.close_blocked() || tab.applying || tab.batch_applying())
+                .map(|tab| {
+                    let schema = tab
+                        .table
+                        .schema
+                        .as_deref()
+                        .map(|s| format!("{s}."))
+                        .unwrap_or_default();
+                    format!("the table tab {schema}{}", tab.table.name)
+                })
+        })
     }
 
     /// Close the object panels of one connection.
@@ -578,6 +666,7 @@ impl AppState {
             return;
         };
         let conn = tab.conn;
+        let database = tab.busy_database().map(str::to_string);
         if yes {
             tab.busy_hint = false;
             tab.batch_error = None;
@@ -590,6 +679,7 @@ impl AppState {
                     pid,
                     terminate: true,
                     backend_start,
+                    database: database.clone(),
                 });
             }
             self.toast(
@@ -719,6 +809,18 @@ impl AppState {
             return;
         }
         let (conn, database, changes) = (tab.conn, tab.apply_database(), tab.batch.batch());
+        if moves_container(&changes)
+            && let Some(blocker) = self.db_container_blocker(project, conn, &tab.object)
+        {
+            if let Some(tab) = self.db_object_mut(key, cx) {
+                tab.batch_error = Some(format!(
+                    "Cannot apply: {blocker} has changes that are pending or running. Apply or \
+                     discard them first, then apply again."
+                ));
+            }
+            cx.notify();
+            return;
+        }
         let request = self.apply_db_admin(project, conn, database, changes);
         if let Some(tab) = self.db_object_mut(key, cx) {
             tab.admin_request = Some(request);

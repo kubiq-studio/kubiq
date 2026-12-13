@@ -26,9 +26,11 @@ it, and so do a pasted plan and a `*.pgplan.md` file. The SQL tab and its **Expl
 **Open in analyzer** on a PostgreSQL plan opens a centre tab, `Plan · <first words>`, on its own
 session (`D263`). Its toolbar has the views **Graph**, **Table**, **Stats** and **Raw** (and
 **Compare** when the tab holds two plans), **Re-explain**, the **Analyze** and **Buffers** toggles,
-the toggles the server version allows (**Generic plan** from 16 without Analyze, **Memory** from 17,
-**Serialize** from 17 with Analyze, **Timing** with Analyze), **Save plan…** with **Redact
-literals**, **Export…**, **Analyze a plan…** and **Ask agent**. The Raw view is selectable text. A
+the toggles the server version allows (**Generic plan** from 16, off with Analyze and a tooltip that
+says why, **Memory** from 17, **Serialize** from 17 with Analyze, **Timing** with Analyze), **Save
+plan…** with **Redact literals**, **Export…**, **Analyze a plan…** and **Ask agent**. A statement
+with a `$n` and no Generic plan fails with an error that names Generic plan, and says to turn
+Analyze off when it is on. The Raw view is selectable text. A
 re-explain keeps the plan it replaces, and **Compare** shows the totals and each node's figures
 side by side, before and after. The graph draws one card
 for each node, with its exclusive time, a meter and its findings. The left edge of a card has the
@@ -81,14 +83,18 @@ and a `*.pgplan.md` edit runs on a background executor (`PlanJob`). The tab show
 plan…** until it is done, and an answer older than the tab's last job is dropped. A paste with
 several plans gives one **Plan n** pill for each. **Analyze a plan…** (the DB explorer's header,
 the analyzer's toolbar, and the `⌘K` navigator's command) opens a dialog: a plan field filled from
-the clipboard, the detected format and a format override, a query field, and an optional
-connection that gives the tab Re-explain and the toggles. A file dropped on the analyzer's body
-replaces its plan, and a `*.pgplan.md` file gives its first `pgplan` block. The
+the clipboard (up to `read::MAX_PASTE`), the detected format (read again only when the text or the
+override changes) and a format override, a query field, and an optional connection that gives the
+tab Re-explain and the toggles. Escape closes it. A regular file dropped on the analyzer's body
+replaces its plan, read only up to `MAX_PASTE`, and a `*.pgplan.md` file gives its first `pgplan` block. The
 `analyze_plan` tool takes every format too. **Save plan…** writes the tab as a `*.pgplan.md`
 document (`pg/plan/doc.rs`): front matter with the connection's `server_version`, the `sql` block
 and the plan verbatim in a `pgplan` block. With **Redact literals** on, `pg/plan/redact.rs` replaces
 each literal in the statement and the plan's expressions with a `$n` parameter, and the front matter's
-`options` list says `redacted`. **Export…** writes the plan alone, in its own format. Save plan… opens an
+`options` list says `redacted`. A literal is `'…'`, `E'…'`, `$tag$…$tag$` or a number (also `0x`,
+`0o`, `0b`, `_`). A literal with a line break is one parameter. A comment keeps its marks and loses
+its words. The expression keys include `Conflict Filter` and `Remote SQL`. **Export…** writes the
+plan alone, in its own format, redacted when Redact literals is on. Save plan… opens an
 untitled tab and the Save as question, seeded with `plans/<title>.pgplan.md`.
 A second untitled tab of the same name is numbered before the compound suffix
 (`<title>-2.pgplan.md`), so the viewer still claims it. The front matter is read to the end of each

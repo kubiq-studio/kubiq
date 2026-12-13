@@ -4,7 +4,9 @@
 //!
 //! - Every statement goes through `raw_sql`, i.e. the **simple query protocol**: all values come
 //!   back as text, so no `chrono`/`uuid`/`rust_decimal` feature is needed and [`cell`] converts by
-//!   the column's type name. A type it does not know stays [`Value::Text`].
+//!   the column's type name. A type it does not know stays [`Value::Text`]. The one exception is
+//!   `execute_one`: a user-written definition goes as an unnamed prepared statement, which the
+//!   server refuses when the text holds more than one command.
 //! - TLS (rustls, ring): `Disable` → plain, `Prefer` → TLS if the server offers it, `Require` → TLS
 //!   (certificate not checked unless `params["sslrootcert"]` names a CA file), `VerifyFull` → TLS
 //!   with chain and host name verified. `params["connect_timeout"]` is seconds (default 10).
@@ -201,6 +203,7 @@ async fn open_one(cfg: &ConnectionConfig, db: &str) -> Result<PgConnection> {
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(10);
     let opts = options(cfg, db);
+    let before = open_fds();
     let connecting = PgConnection::connect_with(&opts);
     match tokio::time::timeout(Duration::from_secs(secs), connecting).await {
         Err(_) => Err(DbError::Connect(format!("timed out after {secs}s"))),
@@ -211,7 +214,7 @@ async fn open_one(cfg: &ConnectionConfig, db: &str) -> Result<PgConnection> {
         }),
         Ok(Ok(c)) => {
             if !cfg.effective_host().starts_with('/') {
-                keepalive(cfg.effective_port().unwrap_or(5432));
+                keepalive(cfg.effective_port().unwrap_or(5432), &before);
             }
             Ok(c)
         }
@@ -228,44 +231,61 @@ const KEEPALIVE_RETRIES: u32 = 6;
 
 /// Turn TCP keepalives on for the session just opened, as libpq does by default.
 ///
-/// `sqlx-postgres` 0.9 neither sets them nor gives the socket out. So the process's open
-/// descriptors are read (`/dev/fd`), and every TCP socket connected to `port` with no keepalive yet
-/// gets them. The new session is one of them. Another one is a session to the same port opened
-/// before, which wants them too. A failure is left: the session works without keepalives.
-/// Unix only. On Windows the session has none.
+/// `sqlx-postgres` 0.9 neither sets them nor gives the socket out, nor its local or peer address.
+/// So the process's open descriptors are read (`/dev/fd`) before the connect and after it. Only a
+/// descriptor that is new since `before`, is a connected TCP stream (it has a local and a peer
+/// address) and whose peer port is `port` gets them. That is the new session's socket. A
+/// descriptor another thread opened in the same moment to the same port is a session too, and
+/// wants them as well. A failure is left: the session works without keepalives. Unix only. On
+/// Windows the session has none. Through an SSH tunnel the socket is the local leg to the
+/// forward, so the leg from the SSH server to the database has no keepalive from Kubiq.
 #[cfg(unix)]
-fn keepalive(port: u16) {
-    use std::os::fd::{BorrowedFd, RawFd};
-    let Ok(dir) = std::fs::read_dir("/dev/fd") else {
-        return;
-    };
-    let fds: Vec<RawFd> = dir
-        .flatten()
-        .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
-        .collect();
+fn keepalive(port: u16, before: &std::collections::HashSet<i32>) {
+    use std::os::fd::BorrowedFd;
     let params = socket2::TcpKeepalive::new()
         .with_time(KEEPALIVE_IDLE)
         .with_interval(KEEPALIVE_INTERVAL)
         .with_retries(KEEPALIVE_RETRIES);
-    for fd in fds {
-        // SAFETY: the descriptor is only borrowed for the calls below. One closed in between
-        // fails them (`EBADF`), and one that is not a socket fails them too (`ENOTSOCK`).
-        let fd = unsafe { BorrowedFd::borrow_raw(fd) };
+    for fd in open_fds().difference(before) {
+        // SAFETY: the descriptor is not owned here, and it is only borrowed for the calls below.
+        // Another thread can close it, and the number can be reused, between the listing and the
+        // calls. A closed one fails them (`EBADF`), and one that is not a socket fails them too
+        // (`ENOTSOCK`). A reused one is only changed if it is also a new, connected TCP socket to
+        // the server's port, and a keepalive on that socket does no harm.
+        let fd = unsafe { BorrowedFd::borrow_raw(*fd) };
         let socket = socket2::SockRef::from(&fd);
         let to_port = socket
             .peer_addr()
             .ok()
             .and_then(|addr| addr.as_socket())
             .is_some_and(|addr| addr.port() == port);
+        let bound = socket.local_addr().ok().and_then(|a| a.as_socket()).is_some();
         let tcp = socket.r#type().is_ok_and(|t| t == socket2::Type::STREAM);
-        if to_port && tcp && socket.keepalive().is_ok_and(|on| !on) {
+        if to_port && bound && tcp && socket.keepalive().is_ok_and(|on| !on) {
             let _ = socket.set_tcp_keepalive(&params);
         }
     }
 }
 
+/// The process's open descriptors, from `/dev/fd`. Empty where that cannot be read.
+#[cfg(unix)]
+fn open_fds() -> std::collections::HashSet<i32> {
+    std::fs::read_dir("/dev/fd")
+        .map(|dir| {
+            dir.flatten()
+                .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 #[cfg(not(unix))]
-fn keepalive(_port: u16) {}
+fn keepalive(_port: u16, _before: &std::collections::HashSet<i32>) {}
+
+#[cfg(not(unix))]
+fn open_fds() -> std::collections::HashSet<i32> {
+    Default::default()
+}
 
 /// The SQLSTATE of a server error.
 fn code(e: &sqlx_core::Error) -> Option<String> {
@@ -680,6 +700,17 @@ impl Connection for Postgres {
         })
     }
 
+    fn execute_one(&mut self, sql: &str, opts: &ExecOptions) -> Result<ExecOutcome> {
+        self.guarded("execute", sql, opts, |rt, conn| {
+            // an unnamed prepared statement: Parse refuses `CREATE …; DROP …`
+            let query = sqlx_core::query::query(AssertSqlSafe(sql.to_owned())).persistent(false);
+            let done = rt.block_on(query.execute(&mut *conn)).map_err(err)?;
+            Ok(ExecOutcome {
+                rows_affected: done.rows_affected(),
+            })
+        })
+    }
+
     fn execute_noticed(
         &mut self,
         sql: &str,
@@ -778,8 +809,28 @@ impl Connection for Postgres {
             if let Some(u) = undo {
                 let _ = rt.block_on(raw_sql(u).execute(&mut *conn));
             }
-            let raw = rows
-                .map_err(err)?
+            // A `$n` with no value (undefined_parameter): only a generic plan takes one, and
+            // never with Analyze, which runs the statement.
+            let rows = rows.map_err(|e| {
+                if code(&e).as_deref() != Some("42P02") || opts.generic_plan {
+                    return err(e);
+                }
+                DbError::Query(if analyze {
+                    format!(
+                        "{}. Analyze runs the statement, so a $n parameter needs a value. Turn \
+                         Analyze off and Generic plan on (PostgreSQL 16 and later), or write the \
+                         value in the statement",
+                        message(&e)
+                    )
+                } else {
+                    format!(
+                        "{}. Turn Generic plan on (PostgreSQL 16 and later) to plan a statement \
+                         with $n parameters",
+                        message(&e)
+                    )
+                })
+            });
+            let raw = rows?
                 .iter()
                 .filter_map(|r| text(r, 0))
                 .collect::<Vec<_>>()
@@ -891,9 +942,10 @@ impl Connection for Postgres {
         terminate: bool,
         backend_start: Option<&str>,
         reader: Option<i32>,
+        database: Option<&str>,
     ) -> Result<Option<bool>> {
         use crate::pg::activity::{guarded_signal_sql, signal_outcome};
-        let sql = guarded_signal_sql(pid, terminate, backend_start, reader);
+        let sql = guarded_signal_sql(pid, terminate, backend_start, reader, database);
         let started = Instant::now();
         let result = self.rows(None, &sql).and_then(|rows| {
             let row: Option<Vec<Option<String>>> =

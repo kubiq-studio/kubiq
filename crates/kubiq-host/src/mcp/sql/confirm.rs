@@ -112,8 +112,8 @@ pub enum Write {
         path: PathBuf,
         /// The file as the agent named it, relative to the project.
         file: String,
-        /// The file as the confirm saw it: SHA-256 of its bytes. The run refuses a file that
-        /// changed since.
+        /// The file as the confirm saw it: SHA-256 of its name and bytes. The run hashes the bytes
+        /// as it sends them, and fails the `COPY` if the file changed since.
         digest: Vec<u8>,
         timeout: Duration,
     },

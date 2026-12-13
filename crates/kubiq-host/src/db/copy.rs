@@ -12,8 +12,9 @@
 //! follows no link and meets no other export. It is renamed over the file only when the server has
 //! sent every row, so a failed or stopped export leaves the old file as it was. An agent's export
 //! (a job with a `reply`) never replaces a file: a target that is there is refused. An export of
-//! a view, a materialized view or a foreign table runs `COPY (SELECT …) TO STDOUT`: the host
-//! asks the catalog for the relation's kind.
+//! a view, a materialized view, a foreign table or a partitioned table runs
+//! `COPY (SELECT …) TO STDOUT`: the host asks the catalog for the relation's kind. Every export
+//! runs inside a read-only transaction (the driver's `copy_out`), so a view's code cannot write.
 //!
 //! The server's notices during an import (the skipped-row lines of `ON_ERROR ignore`) are
 //! captured as a maintenance job captures them: the window gets them as job output, and an
@@ -24,7 +25,7 @@
 //! chunks ([`super::session::Runs::stopped`]). The Stop also cancels the server's statement. The end is one `INFO` line in the log, then `DbJobFinished`.
 
 use std::fs::{File, OpenOptions};
-use std::io::BufWriter;
+use std::io::{BufWriter, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -58,6 +59,31 @@ pub struct Copy {
     pub timeout: Option<Duration>,
     /// An agent's job answers here, once, rather than to a window.
     pub reply: Option<flume::Sender<CopyReport>>,
+    /// An agent's import: the fingerprint its confirm showed (SHA-256 of the file's name, then
+    /// its bytes). The bytes are hashed as they are sent, and a file whose hash differs at the
+    /// end fails the `COPY` (`CopyFail`), so nothing it sent goes in.
+    pub digest: Option<Vec<u8>>,
+}
+
+/// The import's file, hashed as it is read ([`Copy::digest`]). At the end of the file, a hash
+/// that is not the confirmed one is a read error.
+struct Checked<R> {
+    inner: R,
+    hasher: sha2::Sha256,
+    digest: Vec<u8>,
+}
+
+impl<R: Read> Read for Checked<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        use sha2::Digest;
+        let n = self.inner.read(buf)?;
+        if n > 0 {
+            self.hasher.update(&buf[..n]);
+        } else if self.hasher.clone().finalize().as_slice() != self.digest.as_slice() {
+            return Err(std::io::Error::other("the file changed after the confirm"));
+        }
+        Ok(n)
+    }
 }
 
 /// How an agent's copy went.
@@ -216,7 +242,7 @@ fn refuse_existing(path: &Path) -> Result<(), DbFailure> {
 }
 
 /// An export of a relation that `COPY … TO` cannot read by name (a view, a materialized view, a
-/// foreign table) becomes a [`CopySource::View`]: the builder writes its `SELECT`. An agent names
+/// foreign table, a partitioned table) becomes a [`CopySource::View`]: the builder writes its `SELECT`. An agent names
 /// a view as a table, so the host asks the catalog. Any other spec is as it was.
 fn readable_source(conn: &mut Box<dyn Connection>, spec: &CopySpec) -> Result<CopySpec, DbFailure> {
     let CopySource::Table {
@@ -245,7 +271,7 @@ fn readable_source(conn: &mut Box<dyn Connection>, spec: &CopySpec) -> Result<Co
         .and_then(|row| row.first())
         .map(|cell| cell.to_string());
     let mut out = spec.clone();
-    if matches!(kind.as_deref(), Some("v" | "m" | "f")) {
+    if matches!(kind.as_deref(), Some("v" | "m" | "f" | "p")) {
         out.source = CopySource::View {
             schema: schema.clone(),
             name: name.clone(),
@@ -301,7 +327,20 @@ fn execute(
     let (mut source, mut sink, total) = if import {
         let file = File::open(&c.path).map_err(|e| file_failure("open", &c.path, e))?;
         let total = file.metadata().ok().map(|m| m.len());
-        (Some(file), None, total)
+        let source: Box<dyn Read> = match &c.digest {
+            Some(digest) => {
+                use sha2::Digest;
+                let mut hasher = sha2::Sha256::new();
+                hasher.update(c.path.file_name().unwrap_or_default().as_encoded_bytes());
+                Box::new(Checked {
+                    inner: file,
+                    hasher,
+                    digest: digest.clone(),
+                })
+            }
+            None => Box::new(file),
+        };
+        (Some(source), None, total)
     } else {
         if keep_target {
             refuse_existing(&c.path)?;

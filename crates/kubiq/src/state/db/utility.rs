@@ -182,6 +182,15 @@ impl UtilityDialog {
         dump::effective(self.client(self.tool()), self.version).has(gate)
     }
 
+    /// Whether the statistics choice applies: a backup needs `pg_dump` 18 only (it reads an older
+    /// server's statistics too), a restore needs 18 on both sides.
+    pub fn has_statistics(&self) -> bool {
+        match self.kind {
+            UtilityKind::Backup => self.client(Tool::PgDump).has(dump::STATISTICS),
+            UtilityKind::Restore => self.has(dump::STATISTICS),
+        }
+    }
+
     /// Whether the found `psql` has no `\restrict`, so a plain SQL file is refused and can only
     /// be opened in a SQL tab.
     pub fn psql_refuses(&self) -> bool {

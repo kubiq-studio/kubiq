@@ -11,7 +11,7 @@
 //! broadcast as `DbEditorChanged`, and a run shown in one is announced as `DbAgentRun` with its
 //! results following as `DbQueryResult`, to every window.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -35,6 +35,9 @@ use super::{Inner, Key};
 pub const IDLE: Duration = Duration::from_secs(10 * 60);
 /// How much longer than its own timeout a run is waited for before it is cancelled.
 const GRACE: Duration = Duration::from_secs(10);
+/// A busy agent session with no job queued for this long is closed: the longest timeout an
+/// agent's job can have (a backup or restore, 6 hours), plus [`IDLE`].
+pub const STUCK: Duration = Duration::from_secs(6 * 60 * 60).saturating_add(IDLE);
 
 /// A connection an agent may use.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -647,7 +650,8 @@ impl AgentDb {
 
     /// An agent's import or export ([`super::copy`]), on the agents' admin session of an advanced
     /// PostgreSQL connection. `path` is already resolved inside the project. An export needs only
-    /// read access, an import `rw`. Blocks for at most `timeout` and a grace.
+    /// read access, an import `rw`. An import with a `digest` fails unless the bytes it sends hash
+    /// to it ([`super::copy::Copy::digest`]). Blocks for at most `timeout` and a grace.
     #[allow(clippy::too_many_arguments)]
     pub fn copy(
         &self,
@@ -657,6 +661,7 @@ impl AgentDb {
         database: Option<String>,
         spec: kubiq_proto::db::CopySpec,
         path: std::path::PathBuf,
+        digest: Option<Vec<u8>>,
         timeout: Duration,
     ) -> super::copy::CopyReport {
         let refused = super::copy::CopyReport::refused;
@@ -691,6 +696,7 @@ impl AgentDb {
                 path,
                 timeout: Some(timeout),
                 reply: Some(reply),
+                digest,
             }),
         );
         if let Ok(report) = answer.recv_timeout(timeout + GRACE) {
@@ -738,8 +744,9 @@ impl AgentDb {
     }
 
     /// [`Self::utility`], the tool reading `copy` in place of `file`: a private copy of the
-    /// archive the caller made and checked ([`super::utility::Scratch::copy_of`]). `file` is still
-    /// checked to be inside the project.
+    /// archive the caller made and checked ([`super::utility::Scratch::copy_of`]), and the folder
+    /// it is in. The job owns the folder, so the copy stays until the tool ends, after a timeout
+    /// too. `file` is still checked to be inside the project.
     #[allow(clippy::too_many_arguments)]
     pub fn utility_from(
         &self,
@@ -748,7 +755,7 @@ impl AgentDb {
         conn: DbConnId,
         database: String,
         file: &str,
-        copy: Option<&Path>,
+        copy: Option<(super::utility::Scratch, PathBuf)>,
         task: super::utility::Task,
         timeout: Duration,
     ) -> super::maintenance::MaintenanceReport {
@@ -768,8 +775,12 @@ impl AgentDb {
             super::utility::Task::Backup(_) => crate::files::path::resolve_for_create(project_path, file),
             super::utility::Task::Restore(_) => crate::files::path::resolve(project_path, file),
         };
-        let file = match resolved {
-            Ok(file) => copy.map_or(file, Path::to_path_buf),
+        let shown = file.to_string();
+        let (file, copy) = match resolved {
+            Ok(file) => match copy {
+                Some((scratch, made)) => (made, Some((scratch, shown))),
+                None => (file, None),
+            },
             Err(error) => {
                 return refused(DbFailure::new(
                     DbFailureKind::Config,
@@ -812,6 +823,7 @@ impl AgentDb {
                 task,
                 timeout: Some(timeout),
                 reply: Some(reply),
+                copy,
             }),
         );
         if let Ok(report) = answer.recv_timeout(timeout + GRACE) {
@@ -1009,13 +1021,16 @@ impl AgentDb {
     }
 
     /// Close the agents' sessions, theirs and the shared admin and utility ones, idle for
-    /// [`IDLE`]. A session with a job queued or running is never closed: a job that outlives
-    /// [`IDLE`] keeps its session, so the next job queues behind it rather than dial a second one.
+    /// [`IDLE`]. A session with a job queued or running is kept: a job that outlives [`IDLE`]
+    /// keeps its session, so the next job queues behind it rather than dial a second one. A busy
+    /// session with no job queued for [`STUCK`] is closed all the same: its job outlived any
+    /// timeout an agent can give, so it is stuck. The close stops a running tool, and the next
+    /// job dials a new session.
     fn reap(&self) {
         self.inner.drop_where(|key, held| {
+            let quiet = held.used.elapsed();
             matches!(key, Key::Agent(..) | Key::Admin(None, _) | Key::Utility(None, _))
-                && held.idle()
-                && held.used.elapsed() > IDLE
+                && (held.idle() && quiet > IDLE || quiet > STUCK)
         });
         self.inner.reap_signals();
     }

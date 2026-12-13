@@ -2758,8 +2758,9 @@ pub enum Message {
     /// Cancel the running query of backend `pid` (`terminate` false), or end its session
     /// (`pg_terminate_backend`). Advanced PostgreSQL connections that are not read-only. Only a
     /// client backend other than the asking session is signalled, and, when `backend_start` is
-    /// given (`PgSession::backend_start`), only while the pid still names that session. Answered
-    /// with [`Message::DbBackendSignaled`].
+    /// given (`PgSession::backend_start`), only while the pid still names that session, and, when
+    /// `database` is given, only while it is connected to that database. Answered with
+    /// [`Message::DbBackendSignaled`].
     DbSignalBackend {
         project_id: ProjectId,
         conn: DbConnId,
@@ -2768,6 +2769,8 @@ pub enum Message {
         terminate: bool,
         #[serde(default)]
         backend_start: Option<String>,
+        #[serde(default)]
+        database: Option<String>,
     },
     /// Run one maintenance statement (`VACUUM`, `ANALYZE`, `REINDEX`, `CLUSTER`) as a job, on the
     /// window's admin session of the connection: not a tab's, not the tree's, so the Activity poll

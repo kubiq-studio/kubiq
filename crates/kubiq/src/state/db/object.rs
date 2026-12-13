@@ -143,6 +143,51 @@ pub fn moved_inside(
     Some(moved)
 }
 
+/// Whether the table a table tab shows is inside the database or the schema `outer` names. A
+/// table tab with no database names the connection's own, which cannot be matched here.
+pub fn table_inside(table: &kubiq_db::TableRef, outer: &PgObjectRef) -> bool {
+    match outer {
+        PgObjectRef::Database { name } => table.database.as_deref() == Some(name.as_str()),
+        PgObjectRef::Schema { database, name } => {
+            table.database == *database && table.schema.as_deref() == Some(name.as_str())
+        }
+        _ => false,
+    }
+}
+
+/// `table` as it is named after its database or schema `before` became `after`. `None` when
+/// `table` is not inside `before`.
+pub fn moved_table(
+    table: &kubiq_db::TableRef,
+    before: &PgObjectRef,
+    after: &PgObjectRef,
+) -> Option<kubiq_db::TableRef> {
+    if !table_inside(table, before) {
+        return None;
+    }
+    let mut moved = table.clone();
+    match after {
+        PgObjectRef::Database { name } => moved.database = Some(name.clone()),
+        PgObjectRef::Schema { name, .. } => moved.schema = Some(name.clone()),
+        _ => return None,
+    }
+    Some(moved)
+}
+
+/// Whether the batch renames or drops a database or a schema: the panels and the table tabs
+/// inside it then lose their names.
+pub fn moves_container(changes: &[PgChange]) -> bool {
+    changes.iter().any(|c| {
+        matches!(
+            c,
+            PgChange::RenameDatabase { .. }
+                | PgChange::DropDatabase { .. }
+                | PgChange::RenameSchema { .. }
+                | PgChange::DropSchema { .. }
+        )
+    })
+}
+
 /// One view of the panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ObjectView {
@@ -416,7 +461,7 @@ impl DbObjectTab {
             ObjectField::OwnedBy => self
                 .sequence_view()
                 .owned_by
-                .map(|o| format!("{}.{}", o.table, o.column))
+                .map(|o| format!("{}.{}", owned_by_part(&o.table), owned_by_part(&o.column)))
                 .unwrap_or_default(),
             ObjectField::ConnLimit => self.db_options_view().0.to_string(),
             ObjectField::Value => match (slot("value"), object) {
@@ -664,14 +709,8 @@ impl DbObjectTab {
                 if trimmed.is_empty() {
                     v.owned_by = None;
                     self.set_sequence(v);
-                } else if let Some((table, column)) = trimmed.split_once('.')
-                    && !table.trim().is_empty()
-                    && !column.trim().is_empty()
-                {
-                    v.owned_by = Some(OwnedBy {
-                        table: table.trim().to_string(),
-                        column: column.trim().to_string(),
-                    });
+                } else if let Some((table, column)) = owned_by_parts(trimmed) {
+                    v.owned_by = Some(OwnedBy { table, column });
                     self.set_sequence(v);
                 } else {
                     self.invalid.push(field);
@@ -1304,12 +1343,53 @@ fn comment_change(object: &PgObject, comment: Option<String>) -> PgChange {
     }
 }
 
+/// The *Owned by* field's text as table and column names. The last `.` outside double quotes
+/// splits them. A part in double quotes is that name (`""` is one `"`), so a table name with a
+/// `.` is written `"my.table".id`.
+fn owned_by_parts(text: &str) -> Option<(String, String)> {
+    let mut quoted = false;
+    let mut split = None;
+    for (i, c) in text.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            '.' if !quoted => split = Some(i),
+            _ => {}
+        }
+    }
+    if quoted {
+        return None;
+    }
+    let name = |part: &str| -> Option<String> {
+        let part = part.trim();
+        let name = match part.strip_prefix('"').and_then(|p| p.strip_suffix('"')) {
+            Some(inner) if !inner.replace("\"\"", "").contains('"') => inner.replace("\"\"", "\""),
+            Some(_) => return None,
+            None if part.contains('"') => return None,
+            None => part.to_string(),
+        };
+        (!name.is_empty()).then_some(name)
+    };
+    let at = split?;
+    Some((name(&text[..at])?, name(&text[at + 1..])?))
+}
+
+/// One name of the *Owned by* field as [`owned_by_parts`] reads it back: in double quotes when it
+/// holds a `.` or a `"`.
+fn owned_by_part(name: &str) -> String {
+    if name.contains(['.', '"']) {
+        format!("\"{}\"", name.replace('"', "\"\""))
+    } else {
+        name.to_string()
+    }
+}
+
 fn definition_change(object: &PgObject, definition: &str) -> Option<PgChange> {
     match object {
         PgObject::View(v) if v.general.relkind == 'm' => Some(PgChange::ReplaceMaterializedView {
             view: view_target(v).0,
             definition: definition.to_string(),
             keep: MatviewKeep {
+                lost: v.general.rebuild_loses.clone(),
                 tablespace: v.general.tablespace.clone(),
                 options: v.general.options.clone(),
                 with_data: v.general.populated.unwrap_or(true),
@@ -2050,6 +2130,13 @@ mod tests {
         );
         t.edit_text(ObjectField::OwnedBy, "orders");
         assert!(t.invalid.contains(&ObjectField::OwnedBy));
+        // a table name with a `.` is quoted, and reads back the same way
+        let parts = |s: &str| owned_by_parts(s).map(|(t, c)| format!("{t}|{c}"));
+        assert_eq!(parts(r#""my.orders".id"#).as_deref(), Some("my.orders|id"));
+        assert_eq!(parts(r#""a""b"."x.y""#).as_deref(), Some(r#"a"b|x.y"#));
+        assert_eq!(parts("my.orders.id").as_deref(), Some("my.orders|id"));
+        assert_eq!(parts(r#""open.id"#), None);
+        assert_eq!(owned_by_part("my.orders"), r#""my.orders""#);
         t.set_sequence_type("bigint".into());
         t.edit_text(ObjectField::Restart, "");
         t.edit_text(ObjectField::OwnedBy, "");
@@ -2134,6 +2221,39 @@ mod tests {
             name: "else".into(),
         };
         assert_eq!(moved_inside(&view, &other, &other), None);
+        // a table tab follows too
+        let table = kubiq_db::TableRef::new(Some("shop"), Some("app"), "orders");
+        let schema = PgObjectRef::Schema {
+            database: Some("shop".into()),
+            name: "app".into(),
+        };
+        let renamed = PgObjectRef::Schema {
+            database: Some("shop".into()),
+            name: "core".into(),
+        };
+        assert_eq!(
+            moved_table(&table, &schema, &renamed),
+            Some(kubiq_db::TableRef::new(
+                Some("shop"),
+                Some("core"),
+                "orders"
+            ))
+        );
+        assert!(!table_inside(&table, &other));
+        assert!(!table_inside(
+            &kubiq_db::TableRef::new(None, Some("app"), "orders"),
+            &PgObjectRef::Database {
+                name: "shop".into()
+            }
+        ));
+        assert!(moves_container(&[PgChange::RenameSchema {
+            from: "app".into(),
+            to: "core".into()
+        }]));
+        assert!(!moves_container(&[PgChange::SetSchemaComment {
+            name: "app".into(),
+            comment: None
+        }]));
     }
 
     #[test]

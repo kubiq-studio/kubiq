@@ -936,14 +936,12 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
             action.clone(),
             *timeout,
         )),
-        Write::Import { path, digest, .. }
-            if utility::fingerprint(path).as_deref() != Ok(digest.as_slice()) =>
-        {
-            "The import did not run: the file changed after the confirm.".to_string()
-        }
+        // The bytes are hashed as they are sent: a file that changed after the confirm fails the
+        // `COPY` at its end, and nothing it sent goes in.
         Write::Import {
             spec,
             path,
+            digest,
             timeout,
             ..
         } => copy::import_report(&reach.db.copy(
@@ -953,6 +951,7 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
             write.database.clone(),
             spec.clone(),
             path.clone(),
+            Some(digest.clone()),
             *timeout,
         )),
         Write::Utility {

@@ -1203,6 +1203,10 @@ impl Coordinator {
         crate::db::utility::set_tool_dirs(Arc::new(move || {
             tool_settings.host_shared().pg_tool_dirs.clone()
         }));
+        // The private copies a host that ended left behind, removed off this thread.
+        let _ = std::thread::Builder::new()
+            .name("kubiq-db-sweep".into())
+            .spawn(crate::db::utility::Scratch::sweep);
         // The runbooks, built before the listener so `kubiq-runbook` reaches the same worker a
         // window does. A connection is an SSH profile of these settings, read at run time; a
         // secret's value is in the keychain, through the connector family's store.

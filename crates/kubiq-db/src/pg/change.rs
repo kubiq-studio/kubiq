@@ -1069,6 +1069,19 @@ pub fn runs_alone(change: &PgChange) -> Option<&'static str> {
     }
 }
 
+/// Whether the change runs a definition the user wrote: a view's or a materialized view's query,
+/// a whole `CREATE OR REPLACE FUNCTION`. Its statements must go through
+/// `Connection::execute_one`, so the server itself refuses a second command that
+/// the text scan let through.
+pub fn runs_user_text(change: &PgChange) -> bool {
+    matches!(
+        change,
+        PgChange::ReplaceView { .. }
+            | PgChange::ReplaceMaterializedView { .. }
+            | PgChange::ReplaceFunction { .. }
+    )
+}
+
 /// Refuse a batch that mixes a change no transaction can hold ([`runs_alone`]) with any other
 /// change. Such a batch cannot be one transaction, so a failure half-way would leave the earlier
 /// changes in place. The error carries the index of the first such change.

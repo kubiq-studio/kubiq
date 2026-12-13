@@ -469,7 +469,7 @@ fn redaction_replaces_literals_and_keeps_figures() {
     let (s, p) = redact(sql, plan);
     assert_eq!(
         s,
-        "SELECT * FROM t1 WHERE name = $2 AND id = $3 AND x = $1 -- 7 here\n AND y = $3"
+        "SELECT * FROM t1 WHERE name = $2 AND id = $3 AND x = $1 --\n AND y = $3"
     );
     assert_eq!(
         p,
@@ -492,6 +492,25 @@ fn redaction_replaces_literals_and_keeps_figures() {
     );
     assert!(p.contains("\"Filter\": \"(a = $1)\""), "{p}");
     assert!(p.contains("3.5"), "{p}");
+}
+
+#[test]
+fn redaction_covers_every_literal_form() {
+    use super::redact::{Redactor, redact};
+    let mut r = Redactor::new(&[]);
+    assert_eq!(r.expression("a = $q$it's$q$ AND b = $$x$$"), "a = $1 AND b = $2");
+    assert_eq!(r.expression(r"c = E'a\'b' AND e = 'z'"), "c = $3 AND e = $4");
+    assert_eq!(r.expression("n = 0xFF + 0o17 + 0b1_01 + 1_000"), "n = $5 + $6 + $7 + $8");
+    assert_eq!(r.expression("x /* secret 'q */ = 1 -- token"), "x /* */ = $9 --");
+    assert_eq!(r.expression("t1.col$2 = $1"), "t1.col$2 = $1");
+    // a literal with a line break, in a text plan, and the new keys
+    let plan = "Seq Scan on t  (cost=0.00..1.00 rows=1 width=4)\n  Filter: (s = 'line one\nline two'::text)\n  Rows Removed by Filter: 3\nInsert on t\n  Conflict Filter: (v = 17)\nForeign Scan\n  Remote SQL: SELECT a FROM r WHERE (b = 'k')\n";
+    let (_, p) = redact("", plan);
+    assert!(!p.contains("line") && !p.contains("17") && !p.contains("'k'"), "{p}");
+    assert!(p.contains("  Filter: (s = $1::text)\n  Rows Removed by Filter: 3\n"), "{p}");
+    // a literal that never closes takes the rest
+    let (_, p) = redact("", "  Filter: (s = 'open\nstill open\n");
+    assert_eq!(p, "  Filter: (s = $1\n");
 }
 
 #[test]

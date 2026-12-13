@@ -103,6 +103,7 @@ pub(super) fn export_table(
         database,
         spec,
         path,
+        None,
         timeout,
     );
     match report.result {

@@ -440,6 +440,7 @@ fn activity_and_signals_are_refused_off_postgres_advanced() {
         pid: 4121,
         terminate: true,
         backend_start: None,
+        database: None,
     });
     let (asked, pid, result) = rig.next(|m| match m {
         Message::DbBackendSignaled {
@@ -1465,6 +1466,7 @@ fn postgres_advanced_mode_end_to_end() {
         pid: own.pid,
         terminate: true,
         backend_start: own.backend_start.clone(),
+        database: None,
     });
     let refused = rig
         .next(|m| match m {
@@ -1757,11 +1759,41 @@ fn postgres_copy_end_to_end() {
         None,
         spec(CopyDirection::Import),
         rig.project_path().join("bad.csv"),
+        None,
         Duration::from_secs(30),
     );
     assert!(report.statement.is_some(), "{:?}", report.result);
     assert!(report.result.is_err());
     assert_eq!(count(&mut direct), 500);
+
+    // An agent's import whose bytes do not hash to the confirmed fingerprint keeps no row.
+    std::fs::write(rig.project_path().join("good.csv"), "501,a\n502,b\n").unwrap();
+    let import = |digest: Vec<u8>| {
+        rig.agents().copy(
+            rig.project,
+            &rig.project_path(),
+            conn,
+            None,
+            spec(CopyDirection::Import),
+            rig.project_path().join("good.csv"),
+            Some(digest),
+            Duration::from_secs(30),
+        )
+    };
+    let changed = import(vec![0; 32]).result.unwrap_err();
+    assert!(changed.message.contains("changed after the confirm"), "{changed:?}");
+    assert_eq!(count(&mut direct), 500);
+    let digest = {
+        use sha2::Digest;
+        let mut h = sha2::Sha256::new();
+        h.update(b"good.csv");
+        h.update(b"501,a\n502,b\n");
+        h.finalize().to_vec()
+    };
+    assert!(import(digest).result.is_ok());
+    assert_eq!(count(&mut direct), 502);
+    direct.execute("DELETE FROM t WHERE id > 500").unwrap();
+    std::fs::remove_file(rig.project_path().join("good.csv")).unwrap();
 
     // An agent's export writes a new file only.
     let export = |name: &str| {
@@ -1772,6 +1804,7 @@ fn postgres_copy_end_to_end() {
             None,
             spec(CopyDirection::Export),
             rig.project_path().join(name),
+            None,
             Duration::from_secs(30),
         )
     };

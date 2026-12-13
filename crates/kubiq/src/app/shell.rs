@@ -1440,6 +1440,9 @@ impl AppState {
                 .is_some_and(|dialog| self.kb_password_is_modal(dialog))
         }) {
             self.cancel_kb_password(cx);
+        } else if self.db(cx).is_some_and(|db| db.plan_dialog.is_some()) {
+            // Painted after the Backup or Restore dialog, so peeled before it.
+            self.close_db_plan_dialog(cx);
         } else if let Some(confirming) = self
             .db(cx)
             .and_then(|db| db.utility.as_ref())

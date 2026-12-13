@@ -20,7 +20,7 @@ use crate::driver::{Connection, DbError, TableRef, connect};
 use crate::pg::TableProps;
 use crate::pg::change::{
     ColumnDef, IndexDef, PgChange, Render, RoleAttrs, RolePassword, TableTarget,
-    batch_is_transactional, render_batch,
+    batch_is_transactional, render, render_batch,
 };
 use crate::value::Value;
 
@@ -106,13 +106,23 @@ fn quiet() -> crate::driver::NoticeSink {
 /// Run a batch the way the host does: rendered for running, one transaction when it can be one,
 /// else statement by statement.
 fn apply(c: &mut Box<dyn Connection>, changes: &[PgChange]) -> Result<(), String> {
-    let statements = render_batch(changes, Render::Run)?;
+    render_batch(changes, Render::Run)?;
+    let mut statements = Vec::new();
+    for change in changes {
+        let one = crate::pg::change::runs_user_text(change);
+        statements.extend(render(change, Render::Run)?.into_iter().map(|s| (s, one)));
+    }
     let tx = batch_is_transactional(changes);
     if tx {
         c.execute("BEGIN").map_err(|e| e.to_string())?;
     }
-    for s in &statements {
-        if let Err(e) = c.execute(s) {
+    for (s, one) in &statements {
+        let done = if *one {
+            c.execute_one(s, &crate::model::ExecOptions::default())
+        } else {
+            c.execute(s)
+        };
+        if let Err(e) = done {
             if tx {
                 let _ = c.execute("ROLLBACK");
             }
@@ -1238,30 +1248,43 @@ fn activity_reads_and_the_signal_is_guarded() {
     assert!(everything.sessions.len() >= act.sessions.len());
 
     // the guard: not this session, not a pid whose backend_start moved on
-    let refused = c.signal_backend(own.pid, false, own.backend_start.as_deref(), None);
+    let refused = c.signal_backend(own.pid, false, own.backend_start.as_deref(), None, None);
     assert!(
         matches!(&refused, Err(DbError::Query(m)) if m.contains("this session")),
         "{refused:?}"
     );
     // nor the reader, when the signal runs on another session
-    let reader = c.signal_backend(blocked.pid, true, None, Some(blocked.pid));
+    let reader = c.signal_backend(blocked.pid, true, None, Some(blocked.pid), None);
     assert!(
         matches!(&reader, Err(DbError::Query(m)) if m.contains("this session")),
         "{reader:?}"
     );
-    let moved = c.signal_backend(blocked.pid, true, Some("1.5"), None);
+    let moved = c.signal_backend(blocked.pid, true, Some("1.5"), None, None);
     assert!(
         matches!(&moved, Err(DbError::Query(m)) if m.contains("another session")),
         "{moved:?}"
     );
+    // nor a session on another database than the caller named
+    let elsewhere = c.signal_backend(blocked.pid, true, None, None, Some("kubiq_live_none"));
+    assert!(
+        matches!(&elsewhere, Err(DbError::Query(m)) if m.contains("another database")),
+        "{elsewhere:?}"
+    );
     assert_eq!(
-        c.signal_backend(2_000_000_000, false, None, None).unwrap(),
+        c.signal_backend(2_000_000_000, false, None, None, None)
+            .unwrap(),
         Some(false)
     );
     // a cancel stops the waiter's statement, its session stays
     assert_eq!(
-        c.signal_backend(blocked.pid, false, blocked.backend_start.as_deref(), None)
-            .unwrap(),
+        c.signal_backend(
+            blocked.pid,
+            false,
+            blocked.backend_start.as_deref(),
+            None,
+            None
+        )
+        .unwrap(),
         Some(true)
     );
     assert!(matches!(waiter.join().unwrap(), Err(DbError::Cancelled)));
@@ -1271,7 +1294,8 @@ fn activity_reads_and_the_signal_is_guarded() {
             holder_row.pid,
             true,
             holder_row.backend_start.as_deref(),
-            None
+            None,
+            holder_row.database.as_deref()
         )
         .unwrap(),
         Some(true)
@@ -1437,6 +1461,33 @@ fn copy_round_trips_and_a_failed_import_keeps_nothing() {
         c.copy_out(&sql, &mut out, &mut |_| true).unwrap().unwrap();
         assert_eq!(String::from_utf8(out).unwrap(), expect, "{sql}");
     }
+
+    // An export runs in a read-only transaction: a view whose function writes fails, and the
+    // write does not stay.
+    c.execute(
+        "CREATE TABLE public.side (n int);
+         CREATE FUNCTION public.touch(n int) RETURNS int LANGUAGE sql VOLATILE \
+           AS $$INSERT INTO public.side VALUES (n) RETURNING n$$;
+         CREATE VIEW public.writes AS SELECT public.touch(id) AS id FROM public.items",
+    )
+    .unwrap();
+    let writes = CopySpec {
+        source: CopySource::View {
+            schema: "public".into(),
+            name: "writes".into(),
+            columns: Vec::new(),
+        },
+        ..spec(CopyDirection::Export)
+    };
+    let refused = c
+        .copy_out(&writes.render(v).unwrap(), &mut Vec::new(), &mut |_| true)
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("read-only"), "{refused}");
+    let rows = c
+        .query("SELECT count(*)::text FROM public.side", None)
+        .unwrap();
+    assert_eq!(rows.rows[0][0], Value::Text("0".into()));
 
     // ON_ERROR ignore (17): the count of skipped rows arrives as a notice.
     if v.has(PgVersion::major(17)) {
@@ -2248,7 +2299,13 @@ mod objects {
         let PgObject::View(mv) = &props.object else {
             panic!("a view")
         };
+        assert!(
+            mv.general.rebuild_loses.is_empty(),
+            "{:?}",
+            mv.general.rebuild_loses
+        );
         let keep = MatviewKeep {
+            lost: mv.general.rebuild_loses.clone(),
             tablespace: mv.general.tablespace.clone(),
             options: mv.general.options.clone(),
             with_data: mv.general.populated.unwrap_or(true),
@@ -2293,6 +2350,26 @@ mod objects {
         let refused = apply(&mut c, &[rewrite]).unwrap_err();
         assert!(refused.contains("depend on"), "{refused}");
         assert_eq!(int(&mut c, "SELECT count(*) FROM app.mv"), 3);
+        // what a rebuild cannot keep is read, one kind after another
+        c.execute(
+            "COMMENT ON COLUMN app.mv.id IS 'key';
+             GRANT SELECT (n) ON app.mv TO kubiq_live_objmore_reader;
+             CREATE STATISTICS app.mv_st ON id, n FROM app.mv;
+             ALTER MATERIALIZED VIEW app.mv ALTER COLUMN n SET STATISTICS 50;",
+        )
+        .unwrap();
+        let PgObject::View(mv3) = &read(&mut c, view(db, "mv")).object else {
+            panic!("a view")
+        };
+        assert_eq!(
+            mv3.general.rebuild_loses,
+            [
+                "column privileges",
+                "column comments",
+                "extended statistics",
+                "column statistics targets"
+            ]
+        );
 
         // a BEGIN ATOMIC body (14): pg_get_functiondef's text replaces the function
         if v >= 140000 {
@@ -2315,6 +2392,43 @@ mod objects {
                 }],
             );
             assert_eq!(int(&mut c, "SELECT app.sign(-5)"), -1);
+
+            // a `CASE` in the body and an `AS case` label, through the prepared statement
+            ok(
+                &mut c,
+                &[PgChange::ReplaceFunction {
+                    function: f.target(),
+                    definition: "CREATE OR REPLACE FUNCTION app.sign(a int) RETURNS int \
+                                 LANGUAGE sql BEGIN ATOMIC SELECT CASE WHEN a > 0 THEN a * 2 \
+                                 ELSE 0 END AS case; END"
+                        .into(),
+                }],
+            );
+            assert_eq!(int(&mut c, "SELECT app.sign(4)"), 8);
+
+            // a second statement after the body: the scan refuses it, and so does the server
+            c.execute("CREATE TABLE app.zz (n int)").unwrap();
+            let smuggled = "CREATE OR REPLACE FUNCTION app.sign(a int) RETURNS int LANGUAGE sql \
+                            BEGIN ATOMIC SELECT 1 AS case; END; DROP TABLE app.zz; END";
+            let refused = apply(
+                &mut c,
+                &[PgChange::ReplaceFunction {
+                    function: f.target(),
+                    definition: smuggled.into(),
+                }],
+            )
+            .unwrap_err();
+            assert!(refused.contains("nothing may follow"), "{refused}");
+            let server = c
+                .execute_one(
+                    "CREATE OR REPLACE FUNCTION app.sign(a int) RETURNS int LANGUAGE sql \
+                     BEGIN ATOMIC SELECT 1; END; DROP TABLE app.zz",
+                    &crate::model::ExecOptions::default(),
+                )
+                .unwrap_err()
+                .to_string();
+            assert!(server.contains("multiple commands"), "{server}");
+            assert_eq!(int(&mut c, "SELECT count(*) FROM app.zz"), 0);
         }
 
         // an aggregate's DDL runs again after a drop

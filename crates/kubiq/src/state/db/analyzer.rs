@@ -172,6 +172,28 @@ pub struct AnalyzeDialog {
     pub format: Option<Format>,
     /// The connection for Re-explain. `None`: the tab has no Re-explain.
     pub conn: Option<DbConnId>,
+    /// The last [`detected`] line, by the text's length and hash and the forced format. The
+    /// dialog draws every frame, and the detection reads the whole text.
+    pub line: std::cell::RefCell<Option<(usize, u64, Option<Format>, String)>>,
+}
+
+impl AnalyzeDialog {
+    /// [`detected`] for `text`, read again only when the text or the format changed.
+    pub fn line(&self, text: &str) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        text.hash(&mut h);
+        let key = (text.len(), h.finish(), self.format);
+        let mut cached = self.line.borrow_mut();
+        match cached.as_ref() {
+            Some((len, hash, format, line)) if (*len, *hash, *format) == key => line.clone(),
+            _ => {
+                let line = detected(text, self.format);
+                *cached = Some((key.0, key.1, key.2, line.clone()));
+                line
+            }
+        }
+    }
 }
 
 /// The dialog's line under the plan field: the format detected, or the one forced.
@@ -446,7 +468,8 @@ impl DbPlanTab {
     }
 
     /// The text of Export: the plan alone, verbatim, and a file name with its format's
-    /// extension (`.json`, `.xml`, `.yaml`, `.txt`).
+    /// extension (`.json`, `.xml`, `.yaml`, `.txt`). With [`Self::redact`], its literals are
+    /// `$n` placeholders, numbered as in [`Self::document`].
     pub fn export(&self) -> (String, String) {
         let ext = match self.format.unwrap_or_default() {
             Format::Json => "json",
@@ -456,7 +479,12 @@ impl DbPlanTab {
         };
         let name = doc::file_name(self.short_title());
         let stem = name.strip_suffix(doc::SUFFIX).unwrap_or(&name);
-        (format!("{stem}.{ext}"), self.raw.clone())
+        let raw = if self.redact {
+            redact::redact(&self.sql, &self.raw).1
+        } else {
+            self.raw.clone()
+        };
+        (format!("{stem}.{ext}"), raw)
     }
 
     /// The title without `Plan · ` and without a trailing `…`.
@@ -995,6 +1023,8 @@ mod tests {
         assert!(saved.contains("options: [analyze, buffers, memory, timing_off, redacted]\n"));
         assert!(saved.contains("WHERE id = $1"), "{saved}");
         assert!(!saved.contains("42"));
+        t.raw = "Seq Scan on orders\n  Filter: (id = 42)\n".into();
+        assert_eq!(t.export().1, "Seq Scan on orders\n  Filter: (id = $1)\n");
     }
 
     #[test]

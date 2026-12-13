@@ -174,14 +174,15 @@ pub fn signal_sql(pid: i32, terminate: bool) -> String {
 
 /// The statement that signals `pid` only if it is still the session the caller saw: a client
 /// backend, not the session that runs the statement, not `reader` (the session that reads the
-/// activity, when the signal runs on another one), and started at `backend_start` when given.
-/// One statement, so nothing comes between the check and the signal. Its one row (none when
-/// `pid` is gone) is read by [`signal_outcome`].
+/// activity, when the signal runs on another one), started at `backend_start` when given, and
+/// connected to `database` when given. One statement, so nothing comes between the check and the
+/// signal. Its one row (none when `pid` is gone) is read by [`signal_outcome`].
 pub fn guarded_signal_sql(
     pid: i32,
     terminate: bool,
     backend_start: Option<&str>,
     reader: Option<i32>,
+    database: Option<&str>,
 ) -> String {
     let function = if terminate {
         "pg_terminate_backend"
@@ -200,10 +201,13 @@ pub fn guarded_signal_sql(
             )
         })
         .unwrap_or_default();
+    let datname = database
+        .map(|d| format!(" AND a.datname = {}", super::quote_literal(d)))
+        .unwrap_or_default();
     format!(
         "SELECT a.backend_type, a.pid IN {own}, \
            CASE WHEN a.backend_type = 'client backend' \
-                 AND a.pid NOT IN {own}{start} \
+                 AND a.pid NOT IN {own}{start}{datname} \
                 THEN pg_catalog.{function}(a.pid) END \
          FROM pg_catalog.pg_stat_activity a WHERE a.pid = {pid}"
     )
@@ -238,8 +242,8 @@ pub fn signal_outcome(pid: i32, row: Option<&[Option<String>]>) -> Result<bool, 
     match cell(2) {
         Some(_) => Ok(yes(2)),
         None => Err(format!(
-            "pid {pid} now belongs to another session: it started after the activity was read. \
-             Nothing was signalled. Read the activity again."
+            "pid {pid} now belongs to another session, or is on another database: it changed \
+             after the activity was read. Nothing was signalled. Read the activity again."
         )),
     }
 }
@@ -557,12 +561,15 @@ mod tests {
 
     #[test]
     fn a_guarded_signal_checks_the_target() {
-        let sql = guarded_signal_sql(42, true, Some("1700000000.123456"), None);
+        let sql = guarded_signal_sql(42, true, Some("1700000000.123456"), None, None);
         assert!(sql.contains("pg_terminate_backend(a.pid)"));
         assert!(sql.contains("= '1700000000.123456'") && sql.contains("a.pid = 42"));
         assert!(sql.contains("a.pid NOT IN (pg_catalog.pg_backend_pid())"));
-        assert!(!guarded_signal_sql(42, false, None, None).contains("backend_start"));
-        let reader = guarded_signal_sql(42, false, None, Some(7));
+        assert!(!sql.contains("datname"));
+        assert!(!guarded_signal_sql(42, false, None, None, None).contains("backend_start"));
+        let on = guarded_signal_sql(42, true, None, None, Some("shop's"));
+        assert!(on.contains("AND a.datname = 'shop''s' THEN"), "{on}");
+        let reader = guarded_signal_sql(42, false, None, Some(7), None);
         assert!(reader.contains("a.pid IN (pg_catalog.pg_backend_pid(), 7),"));
         assert!(reader.contains("a.pid NOT IN (pg_catalog.pg_backend_pid(), 7)"));
         let row = |cells: &[Option<&str>]| -> Vec<Option<String>> {

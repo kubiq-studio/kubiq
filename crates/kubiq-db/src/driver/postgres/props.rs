@@ -115,9 +115,13 @@ pub(super) fn read(
             foreign_server: s(g, 15),
             foreign_options: list(g, 16),
             populated: s(g, 17).map(|t| t == "t"),
+            rebuild_loses: Vec::new(),
         },
         ..TableProps::default()
     };
+    if props.general.relkind == 'm' {
+        props.general.rebuild_loses = rebuild_loses(&oid, &mut rows)?;
+    }
     props.general.roles = rows("SELECT rolname::text FROM pg_roles ORDER BY 1")?
         .iter()
         .map(|r| st(r, 0))
@@ -237,6 +241,42 @@ pub(super) fn read(
 
     props.ddl = render_table(&props);
     Ok(props)
+}
+
+/// What a materialized view's rebuild (drop, then `CREATE`) cannot keep, as
+/// [`crate::pg::TableGeneral::rebuild_loses`] names it. A default statistics target is `-1`
+/// before PostgreSQL 17 and `NULL` from 17.
+fn rebuild_loses(
+    oid: &str,
+    rows: &mut impl FnMut(&str) -> Result<Vec<Row>>,
+) -> Result<Vec<String>> {
+    let found = rows(&format!(
+        "SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = {oid} AND attnum > 0 \
+                        AND attacl IS NOT NULL), \
+           EXISTS (SELECT 1 FROM pg_description WHERE objoid = {oid} \
+                   AND classoid = 'pg_class'::regclass AND objsubid > 0), \
+           EXISTS (SELECT 1 FROM pg_statistic_ext WHERE stxrelid = {oid}), \
+           EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = {oid} AND attnum > 0 \
+                   AND COALESCE(attstattarget::int, -1) >= 0)"
+    ))?;
+    let Some(r) = found.first() else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for (at, what) in [
+        "column privileges",
+        "column comments",
+        "extended statistics",
+        "column statistics targets",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if flag(r, at) {
+            out.push(what.to_string());
+        }
+    }
+    Ok(out)
 }
 
 /// One [`PgPrivilege`] per (grantee, grantor), keywords in table grant order.

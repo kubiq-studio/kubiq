@@ -363,6 +363,7 @@ impl AppState {
                 pid: ask.pid,
                 terminate: ask.terminate,
                 backend_start: ask.backend_start,
+                database: Some(ask.database).filter(|d| !d.is_empty()),
             });
         }
         cx.notify();

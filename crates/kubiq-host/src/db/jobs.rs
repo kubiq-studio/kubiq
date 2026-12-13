@@ -159,6 +159,8 @@ pub enum Job {
         /// The backend pid of the window's tree session, which reads the Activity panel: refused
         /// like the signal session's own.
         reader: Option<i32>,
+        /// The database the target must still be on, when the window names one.
+        database: Option<String>,
     },
     /// One round of the Activity panel, for an agent.
     AgentActivity {
@@ -670,8 +672,10 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
             terminate,
             backend_start,
             reader,
+            database,
         } => {
-            let result = signal(o, conn, pid, terminate, backend_start.as_deref(), reader);
+            let (start, database) = (backend_start.as_deref(), database.as_deref());
+            let result = signal(o, conn, pid, terminate, start, reader, database);
             let keep = keeps(&result);
             o.say(Message::DbBackendSignaled {
                 project_id: o.project,
@@ -742,7 +746,8 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
                 return true;
             }
             // The agent's activity and signal share its session: the driver refuses that one.
-            let result = signal(o, conn, pid, terminate, backend_start.as_deref(), None);
+            let start = backend_start.as_deref();
+            let result = signal(o, conn, pid, terminate, start, None, None);
             let keep = keeps(&result);
             let _ = reply.send(result);
             keep
@@ -945,7 +950,8 @@ fn activity(
 
 /// Cancel the query of `pid`, or end its session. Same gate as [`table_props`], plus the
 /// read-only refusal: a read-only connection signals nothing. The driver signals only a client
-/// backend that is not this session and not `reader`, started at `backend_start` when given.
+/// backend that is not this session and not `reader`, started at `backend_start` and connected to
+/// `database` when given.
 fn signal(
     o: &Origin,
     conn: &mut Box<dyn Connection>,
@@ -953,6 +959,7 @@ fn signal(
     terminate: bool,
     backend_start: Option<&str>,
     reader: Option<i32>,
+    database: Option<&str>,
 ) -> Result<bool, DbFailure> {
     require_advanced(o, &**conn)?;
     if conn.is_read_only() {
@@ -961,7 +968,7 @@ fn signal(
             "read-only: this connection is read-only",
         ));
     }
-    match conn.signal_backend(pid, terminate, backend_start, reader) {
+    match conn.signal_backend(pid, terminate, backend_start, reader, database) {
         Ok(Some(sent)) => Ok(sent),
         Ok(None) => Err(DbFailure::new(
             DbFailureKind::Unsupported,
@@ -1014,6 +1021,7 @@ fn apply_changes(
         };
         let run = render(Render::Run)?;
         let secret = change::carries_secret(c);
+        let one = change::runs_user_text(c);
         let shown = if secret {
             render(Render::Preview)?
         } else {
@@ -1024,6 +1032,7 @@ fn apply_changes(
             shown,
             item,
             secret,
+            one,
         }));
     }
     if steps.is_empty() {
@@ -1606,6 +1615,7 @@ fn apply_edits(
             run,
             item,
             secret: false,
+            one: false,
         })
         .collect();
     if steps.is_empty() {
@@ -1654,13 +1664,18 @@ struct Step {
     item: usize,
     /// `run` carries a secret: the driver must not log it.
     secret: bool,
+    /// `run` is a definition the user wrote ([`change::runs_user_text`]): it goes through
+    /// `execute_one`, which refuses a second command.
+    one: bool,
 }
 
 /// Run rendered statements on `database`: between `BEGIN` and `COMMIT` when `transactional` (the
 /// first error rolls the whole batch back), else one by one in autocommit (the first error stops
 /// the rest, and what ran stays). Each statement may take what `limit` leaves it; a batch whose
-/// time is spent fails with `Timeout` at the next statement. A failure carries the failing step's
-/// `item` and `shown` text, never its `run` text. Answers the rows affected.
+/// time is spent fails with `Timeout` at the next statement. `BEGIN` and `COMMIT` get what the
+/// batch has left, and at least [`CONTROL_FLOOR`]. A `COMMIT` that times out or loses the
+/// connection has an unknown outcome, and its failure says so. A failure carries the failing
+/// step's `item` and `shown` text, never its `run` text. Answers the rows affected.
 fn run_statements(
     o: &Origin,
     conn: &mut Box<dyn Connection>,
@@ -1683,7 +1698,7 @@ fn run_statements(
         DbKind::MySql => "START TRANSACTION",
         DbKind::Postgres | DbKind::Sqlite => "BEGIN",
     };
-    if transactional && let Err(error) = conn.execute(begin) {
+    if transactional && let Err(error) = control(conn, begin, limit.control()) {
         rollback(conn);
         return Err(at(0, begin, failure(&error)));
     }
@@ -1704,8 +1719,14 @@ fn run_statements(
             secret: step.secret,
         };
         let started = Instant::now();
-        let outcome = arm(o, &**conn, query)
-            .and_then(|()| conn.execute_with(&step.run, &opts).map_err(|e| failure(&e)));
+        let outcome = arm(o, &**conn, query).and_then(|()| {
+            let done = if step.one {
+                conn.execute_one(&step.run, &opts)
+            } else {
+                conn.execute_with(&step.run, &opts)
+            };
+            done.map_err(|e| failure(&e))
+        });
         log(
             o,
             &step.shown,
@@ -1723,12 +1744,46 @@ fn run_statements(
             }
         }
     }
-    if transactional && let Err(error) = conn.execute("COMMIT") {
-        rollback(conn);
+    if transactional && let Err(error) = control(conn, "COMMIT", limit.control()) {
         let last = steps.last().map_or(0, |s| s.item);
+        // A COMMIT with no answer in time, or on a lost connection, may have committed on the
+        // server, or not: the outcome is unknown, and the failure says so.
+        if matches!(error, DbError::Timeout | DbError::Cancelled | DbError::Disconnected(_)) {
+            rollback(conn);
+            let unknown = DbFailure::new(
+                DbFailureKind::Timeout,
+                "COMMIT did not answer. The batch may or may not be committed. Read the data to \
+                 know",
+            );
+            return Err(at(last, "COMMIT", unknown));
+        }
+        rollback(conn);
         return Err(at(last, "COMMIT", failure(&error)));
     }
     Ok(affected)
+}
+
+/// The least time `BEGIN` and `COMMIT` get, even when the batch's time is spent.
+const CONTROL_FLOOR: Duration = Duration::from_secs(5);
+
+impl Limit {
+    /// The timeout of `BEGIN` or `COMMIT`: what the batch has left, and at least
+    /// [`CONTROL_FLOOR`].
+    fn control(self) -> Duration {
+        self.next().unwrap_or_default().max(CONTROL_FLOOR)
+    }
+}
+
+/// `BEGIN` or `COMMIT`, with a timeout. `ROLLBACK` takes none: a driver can set its timeout with
+/// a statement of its own, which an aborted transaction refuses.
+fn control(conn: &mut Box<dyn Connection>, sql: &str, timeout: Duration) -> Result<(), DbError> {
+    let opts = ExecOptions {
+        read_only: false,
+        timeout: Some(timeout),
+        row_limit: None,
+        secret: false,
+    };
+    conn.execute_with(sql, &opts).map(|_| ())
 }
 
 fn rollback(conn: &mut Box<dyn Connection>) {

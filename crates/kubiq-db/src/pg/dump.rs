@@ -24,7 +24,9 @@
 //!   with the job's database.
 //! - **A selection of archive entries** goes as a `--use-list` file ([`toc_list`]) of the dump ids
 //!   that [`parse_toc`] read from `pg_restore --list`. The host writes the file.
-//! - **The PostgreSQL 18 statistics flags** ([`Statistics`]) are gated like every other flag.
+//! - **The PostgreSQL 18 statistics flags** ([`Statistics`]): a restore gates them like every
+//!   other flag. A dump gates them on the client only, because `pg_dump` 18 reads an older
+//!   server's statistics. `--statistics` with schema only or data only is refused first.
 
 use std::collections::BTreeMap;
 
@@ -90,8 +92,10 @@ impl Statistics {
     }
 }
 
-/// The statistics flag, checked: PostgreSQL 18, and `--statistics-only` with no other content
-/// choice.
+/// The statistics flag, checked: PostgreSQL 18 at `at`, `--statistics-only` with no other content
+/// choice, and `--statistics` with neither schema only nor data only (the tools refuse both
+/// pairs). A dump passes its client's version: `pg_dump` 18 reads the statistics of an older
+/// server too. A restore passes the effective version: the server writes them.
 fn statistics_args(
     stats: Statistics,
     content: DumpContent,
@@ -105,6 +109,9 @@ fn statistics_args(
     gate(true, flag, STATISTICS, at)?;
     if stats == Statistics::Only && (content != DumpContent::All || !sections.is_empty()) {
         return Err("--statistics-only cannot go with sections, schema only or data only".to_string());
+    }
+    if stats == Statistics::With && content != DumpContent::All {
+        return Err("--statistics cannot go with schema only or data only".to_string());
     }
     args.push(flag.to_string());
     Ok(())
@@ -666,7 +673,7 @@ pub fn dump_args(
         "--verbose".to_string(),
     ];
     content_args(o.content, &o.sections, &mut args)?;
-    statistics_args(o.statistics, o.content, &o.sections, at, &mut args)?;
+    statistics_args(o.statistics, o.content, &o.sections, client, &mut args)?;
     if let Some(jobs) = o.jobs {
         if o.format != DumpFormat::Directory {
             return Err("--jobs works only with the directory format".to_string());
@@ -1155,6 +1162,19 @@ mod tests {
             "--statistics needs PostgreSQL 18 or later; the server is 16"
         );
         assert!(dump_args(&with, &endpoint(), "f", v18, v18).unwrap().contains(&"--statistics".to_string()));
+        // pg_dump 18 reads an older server's statistics.
+        assert!(dump_args(&with, &endpoint(), "f", v18, V16).unwrap().contains(&"--statistics".to_string()));
+        let restore_with = RestoreOptions {
+            statistics: Statistics::With,
+            ..Default::default()
+        };
+        assert!(restore_args(&restore_with, &endpoint(), "f", v18, V16).is_err());
+        for content in [DumpContent::SchemaOnly, DumpContent::DataOnly] {
+            let dump = DumpOptions { content, ..with.clone() };
+            assert!(dump_args(&dump, &endpoint(), "f", v18, v18).is_err());
+            let restore = RestoreOptions { content, ..restore_with.clone() };
+            assert!(restore_args(&restore, &endpoint(), "f", v18, v18).is_err());
+        }
         let only = RestoreOptions {
             statistics: Statistics::Only,
             content: DumpContent::SchemaOnly,
