@@ -860,10 +860,11 @@ the documents in its row.
 | `crates/kubiq-app/src/lib.rs` | [`features/drone.md`](../features/drone.md), [`features/logs.md`](../features/logs.md), [`agent-manager.md`](./agent-manager.md), [`architecture.md`](./architecture.md), [`operations.md`](./operations.md) |
 | `crates/kubiq-app/src/main.rs` | [`architecture.md`](./architecture.md) |
 | `crates/kubiq-cells/src/lib.rs` | [`features/workbench-cells.md`](../features/workbench-cells.md) |
-| `crates/kubiq-cells/src/process.rs` | [`features/workbench-cells.md`](../features/workbench-cells.md) |
+| `crates/kubiq-cells/src/process.rs` | [`features/workbench-cells.md`](../features/workbench-cells.md), [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq-code/src/project.rs` | [`wip/indexing.md`](../wip/indexing.md) |
 | `crates/kubiq-db/src/dbml.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
 | `crates/kubiq-db/src/driver/mod.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
+| `crates/kubiq-db/src/driver/postgres.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq-db/src/driver/postgres/copy.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq-db/src/driver/postgres/notice.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq-db/src/driver/postgres/objects.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
@@ -879,7 +880,9 @@ the documents in its row.
 | `crates/kubiq-db/src/pg/maintenance.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq-db/src/pg/mod.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq-db/src/pg/objects.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
+| `crates/kubiq-db/src/pg/plan/compare.rs` | [`features/workbench-db-plan.md`](../features/workbench-db-plan.md) |
 | `crates/kubiq-db/src/pg/plan/mod.rs` | [`features/workbench-db-plan.md`](../features/workbench-db-plan.md) |
+| `crates/kubiq-db/src/pg/plan/redact.rs` | [`features/workbench-db-plan.md`](../features/workbench-db-plan.md) |
 | `crates/kubiq-db/src/pg/scram.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq-db/src/pg/version.rs` | [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md) |
 | `crates/kubiq-db/src/sql/readonly.rs` | [`features/workbench-db.md`](../features/workbench-db.md) |
@@ -1088,7 +1091,7 @@ the documents in its row.
 | `crates/kubiq-proto/src/remote_tools.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-proto/src/repos.rs` | [`features/workbench.md`](../features/workbench.md), [`transport-contract.md`](./transport-contract.md), [`wip/clone-a-project.md`](../wip/clone-a-project.md) |
 | `crates/kubiq-proto/src/runbook.rs` | [`features/workbench-runbooks.md`](../features/workbench-runbooks.md) |
-| `crates/kubiq-proto/src/settings.rs` | [`features/connectors.md`](../features/connectors.md), [`features/drone.md`](../features/drone.md), [`transport-contract.md`](./transport-contract.md), [`wip/indexing.md`](../wip/indexing.md) |
+| `crates/kubiq-proto/src/settings.rs` | [`features/connectors.md`](../features/connectors.md), [`features/drone.md`](../features/drone.md), [`features/workbench-db-advanced.md`](../features/workbench-db-advanced.md), [`transport-contract.md`](./transport-contract.md), [`wip/indexing.md`](../wip/indexing.md) |
 | `crates/kubiq-proto/src/share.rs` | [`transport-contract.md`](./transport-contract.md) |
 | `crates/kubiq-proto/src/ssh.rs` | [`features/drone.md`](../features/drone.md) |
 | `crates/kubiq-proto/src/stats.rs` | [`features/stats.md`](../features/stats.md), [`transport-contract.md`](./transport-contract.md) |

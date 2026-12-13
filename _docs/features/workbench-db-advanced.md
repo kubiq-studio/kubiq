@@ -7,7 +7,7 @@ summary: DB mode's PostgreSQL advanced mode — the table tab's property views a
 read_when: you are changing an advanced PostgreSQL connection — a property view, the Pending strip, an Admin panel, an object panel, a maintenance, backup, restore, import or export job, a `PgChange`, or an advanced SQL MCP tool
 updated: 2026-12-13
 verified: 2026-11-10
-code_anchors: [crates/kubiq/src/ext/db_admin.rs, crates/kubiq-host/src/db/reach.rs, crates/kubiq-db/src/pg/mod.rs, crates/kubiq-db/src/pg/ddl.rs, crates/kubiq-db/src/pg/acl.rs, crates/kubiq-db/src/pg/change.rs, crates/kubiq-db/src/pg/scram.rs, crates/kubiq-db/src/driver/postgres/props.rs, crates/kubiq/src/state/db/changes.rs, crates/kubiq/src/state/db/roles.rs, crates/kubiq/src/app/db/roles.rs, crates/kubiq/src/ui/db/roles.rs, crates/kubiq/src/app/db/table_props.rs, crates/kubiq/src/ui/db/table_edit.rs, crates/kubiq/src/ui/db/table_props.rs, crates/kubiq-db/src/pg/maintenance.rs, crates/kubiq-db/src/pg/version.rs, crates/kubiq-db/src/driver/postgres/notice.rs, crates/kubiq-host/src/db/maintenance.rs, crates/kubiq/src/state/db/maintenance.rs, crates/kubiq/src/state/db/jobs.rs, crates/kubiq/src/app/db/maintenance.rs, crates/kubiq/src/ui/db/maintenance.rs, crates/kubiq/src/ui/db/jobs.rs, crates/kubiq-db/src/pg/dump.rs, crates/kubiq-host/src/db/utility.rs, crates/kubiq-host/src/mcp/sql/utility.rs, crates/kubiq/src/state/db/utility.rs, crates/kubiq/src/app/db/utility.rs, crates/kubiq/src/ui/db/utility.rs, crates/kubiq-db/src/pg/copy.rs, crates/kubiq-db/src/driver/postgres/copy.rs, crates/kubiq-host/src/db/copy.rs, crates/kubiq-host/src/mcp/sql/copy.rs, crates/kubiq/src/state/db/copy.rs, crates/kubiq/src/app/db/copy.rs, crates/kubiq/src/ui/db/copy.rs, crates/kubiq-db/src/pg/objects.rs, crates/kubiq-db/src/driver/postgres/objects.rs, crates/kubiq/src/state/db/object.rs, crates/kubiq/src/app/db/object.rs, crates/kubiq/src/ui/db/object.rs]
+code_anchors: [crates/kubiq/src/ext/db_admin.rs, crates/kubiq-host/src/db/reach.rs, crates/kubiq-db/src/pg/mod.rs, crates/kubiq-db/src/pg/ddl.rs, crates/kubiq-db/src/pg/acl.rs, crates/kubiq-db/src/pg/change.rs, crates/kubiq-db/src/pg/scram.rs, crates/kubiq-db/src/driver/postgres/props.rs, crates/kubiq/src/state/db/changes.rs, crates/kubiq/src/state/db/roles.rs, crates/kubiq/src/app/db/roles.rs, crates/kubiq/src/ui/db/roles.rs, crates/kubiq/src/app/db/table_props.rs, crates/kubiq/src/ui/db/table_edit.rs, crates/kubiq/src/ui/db/table_props.rs, crates/kubiq-db/src/pg/maintenance.rs, crates/kubiq-db/src/pg/version.rs, crates/kubiq-db/src/driver/postgres/notice.rs, crates/kubiq-host/src/db/maintenance.rs, crates/kubiq/src/state/db/maintenance.rs, crates/kubiq/src/state/db/jobs.rs, crates/kubiq/src/app/db/maintenance.rs, crates/kubiq/src/ui/db/maintenance.rs, crates/kubiq/src/ui/db/jobs.rs, crates/kubiq-db/src/pg/dump.rs, crates/kubiq-host/src/db/utility.rs, crates/kubiq-cells/src/process.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-db/src/driver/postgres.rs, crates/kubiq-host/src/mcp/sql/utility.rs, crates/kubiq/src/state/db/utility.rs, crates/kubiq/src/app/db/utility.rs, crates/kubiq/src/ui/db/utility.rs, crates/kubiq-db/src/pg/copy.rs, crates/kubiq-db/src/driver/postgres/copy.rs, crates/kubiq-host/src/db/copy.rs, crates/kubiq-host/src/mcp/sql/copy.rs, crates/kubiq/src/state/db/copy.rs, crates/kubiq/src/app/db/copy.rs, crates/kubiq/src/ui/db/copy.rs, crates/kubiq-db/src/pg/objects.rs, crates/kubiq-db/src/driver/postgres/objects.rs, crates/kubiq/src/state/db/object.rs, crates/kubiq/src/app/db/object.rs, crates/kubiq/src/ui/db/object.rs]
 depends_on: [feat-workbench-db, tech-transport, tech-ui, tech-decisions]
 review_cycle: monthly
 ---
@@ -71,8 +71,8 @@ edited in place, whose name is read-only. **Drop role** takes the role's other c
 Unticking a held ADMIN is a `RevokeAdminOption`, in its own slot: a membership revoke while it is
 pending does not run it, and the revoke's undo keeps it. On PostgreSQL 16 a revoke names each
 grantor (`GRANTED BY`). When the read after Apply still shows a revoked membership or admin
-option, a warning toast names the grant that remains. The password lives only in the batch: every rendering shows
-`'xxxxxx'`, and Apply, Discard and closing the panel drop it.
+option, a warning toast names the grant that remains. The password lives only in the batch: every
+rendering shows `'xxxxxx'`, and Apply, Discard and closing the panel drop it.
 
 **The Admin group is a container** (`ext::db_admin`, `Contributions::db_admin_providers`, `D265`).
 Its rows are the container's group entries in registration order: the base seeds Activity, Roles,
@@ -113,31 +113,54 @@ connection opens an **object panel** (`dbobject:<conn>:<kind>:<database>:<label>
 row, or a double-click on a sequence or a function. The explorer lists sequences and functions
 (`ObjectKind::Sequence`, `ObjectKind::Function`) under a PostgreSQL schema. They have no
 children. A function row shows its identity arguments, so each overload is its own row. The list
-leaves out aggregates and the functions of an extension. **Copy DDL**
-on these rows puts `PgObjectProps::ddl` on the clipboard. The panel reads `DbObjectProps` and has
-the views General, Definition (a view or a function), Privileges and SQL. General edits the name,
-the owner, the comment, a database's connection limit, *Allow connections* and *Template database*,
-a sequence's increment, minimum, maximum, cache, cycle and current value (`setval`), and a view's
-`security_barrier` and `security_invoker` (PostgreSQL 15). It lists the read-only facts, offers
-**Refresh** and **Refresh concurrently** on a materialized view and **Drop** on a database or a
-schema. Definition edits a view's query (`CREATE OR REPLACE VIEW`) or a function's whole
-`CREATE OR REPLACE` statement. A materialized view's and an aggregate's definition are read-only.
-The view replace carries the pending option changes. The function text must keep the function's
-schema, name and identity arguments, or the change is refused: another name or other arguments
-would create another function. A sequence that a column owns (`serial`, identity) takes its
+leaves out aggregates and the functions of an extension. **Copy DDL** on these rows puts
+`PgObjectProps::ddl` on the clipboard. The panel reads `DbObjectProps` and has the views General,
+Definition (a view or a function), Privileges and SQL. General edits the name, the owner, the
+comment, a database's *Tablespace* (`ALTER DATABASE … SET TABLESPACE`, alone in its batch),
+connection limit, *Allow connections* and *Template database*, a sequence's increment, minimum,
+maximum, cache, cycle, current value (`setval`), *Type* (`smallint`, `integer`, `bigint`),
+*Restart with* (`RESTART WITH n`) and *Owned by* (`table.column` of the same schema, empty is
+`NONE`), all in one `ALTER SEQUENCE` (an identity sequence has no *Type* and no *Owned by*), and a
+view's `security_barrier` and `security_invoker` (PostgreSQL 15). A schema's counts include *Types*
+(base, composite, enum and range types, not the row types of tables nor array types) and
+*Domains*. General lists the read-only facts, offers **Refresh** and **Refresh concurrently** on a
+materialized view and **Drop** on a database or a schema. A pending
+*Drop database* shows *Force: end the other sessions first* (`WITH (FORCE)`, PostgreSQL 13). A
+pending *Drop schema* shows *Cascade: drop every object in the schema*. Both stay behind the
+destructive confirm. Definition edits a view's query (`CREATE OR REPLACE VIEW`), a function's whole
+`CREATE OR REPLACE` statement or a materialized view's query. Apply drops a materialized view and
+makes it again in one transaction: `CREATE MATERIALIZED VIEW … [WITH (…)] [TABLESPACE …] AS <query>
+WITH [NO] DATA`, then its indexes (not those of a constraint), owner, comment and grants with their
+grant options. The batch asks first and fails while another object depends on the view. An
+aggregate's definition is read-only. The view replace carries the pending option changes. A
+function's definition may have a `BEGIN ATOMIC … END` body, and the `;` inside the block is
+allowed. A view's definition stays one statement with no `;`. A function's arguments may use a
+type alias (`int` is `int4` is `integer`, `varchar` is `character varying`, `timestamptz` is
+`timestamp with time zone`), and a typmod such as `numeric(10,2)` does not count. The function text
+must keep the function's schema, name and identity arguments, or the change is refused: another
+name or other arguments would create another function. A sequence that a column owns (`serial`, identity) takes its
 table's owner, so its Owner is read-only. Privileges is one row of boxes per grantee, and *Add
-grantee* lists the roles that hold nothing. As in the Tablespaces panel, every edit is a pending
+grantee* lists the roles that hold nothing. A *Grant option* column, when on, grants every
+privilege the role will hold that lacks `WITH GRANT OPTION`. Off takes back only a pending option.
+`PUBLIC` takes no grant option. As in the Tablespaces panel, every edit is a pending
 change, and an edit back to the original removes it. The other changes name the original name and
 run first. Then the rename runs, and the owner runs last against the new name. The apply confirm
 also asks for a database that stops connections, a sequence value or range change, a refresh
 `WITH NO DATA` and a replaced view or function definition. A database's batch runs in the
-maintenance database (`postgres`, or `template1` for `postgres` itself). Before it runs, the host
-closes the connection's own pooled session on a database that the batch renames, moves or drops.
-After it, the host moves the connection back and closes the maintenance session, because a session
-on `template1` blocks `CREATE DATABASE`. When a change fails because other sessions use the
-database, the error says so and the strip offers **Open Activity**. After a rename, the panel opens
-again under the new name. After a drop, the panel closes with the panels of the objects inside the
-dropped database or schema. Both fetch the explorer node that lists the object again.
+maintenance database (`postgres`, or `template1` for `postgres` itself). The host moves the
+connection back afterwards and closes the maintenance session, because a session on `template1`
+blocks `CREATE DATABASE`. When a change fails because other sessions use the database, the strip
+offers **Open Activity** and **Terminate the sessions**. The second reads the database's sessions
+with `DbActivity`, less Kubiq's own, and a confirm names their pids. Yes sends one guarded
+`DbSignalBackend` (`terminate`, `backend_start`) for each, so a pid that names another session by
+then is left alone. Then the person applies again. After a rename of a database or a schema, the
+panels of the objects inside it open again under the new name, on the same view. After a drop, the
+panel closes with the panels of the objects inside the dropped database or schema. Both fetch the
+explorer node that lists the object again. The explorer lists no relation that belongs to an
+extension (`pg_depend` `deptype = 'e'`). A database row offers *New database…* and *New schema…*.
+Each asks for a name and shows the statement. *Create* sends one `DbAdminApply`: `CREATE DATABASE`
+from the maintenance database, or `CREATE SCHEMA` in the database of the row. Success opens the new
+object's panel. A failure stays in the question.
 
 **Activity** is the first Admin row. It opens the **Activity panel** (`Activity · <connection>`, keyed
 `dbactivity:<conn>`, `state/db/activity.rs`). The panel polls `DbActivity` every 1, 2, 5, 10 or 30 s,
@@ -146,14 +169,15 @@ only while it is drawn, with one request in flight. Pause stops the poll. It has
 `db_chart_1..4` tokens, `kit::spark`) and the views Sessions, Locks and Prepared. TPS comes from two
 samples of the same database. A blocked row names its blocker (`prepared` for a prepared
 transaction), and a row open for 60 s is marked. A request with no reply is given up after three
-intervals (at least 30 s), or when the connection goes down. A list draws 2 000 rows and counts the
-rest (`G536`). **Cancel** and **Terminate** send `DbSignalBackend` behind a confirm. The host runs it on a
+intervals (at least 30 s), or when the connection goes down. The Sessions, Locks and Prepared lists
+are virtualised (`gpui::uniform_list`). The panel draws only the rows in view, so it shows every
+row the poll returns. A secret in a query, other than the value of a `PASSWORD` keyword, shows as
+typed (`G536`). **Cancel** and **Terminate** send `DbSignalBackend` behind a confirm. The host runs it on a
 session of its own (`Key::Signal`), so it never waits behind the tree or a slow statement. That
 session is closed after 60 s with no signal. It refuses the tree's session (`Key::Meta`), which
-reads the panel. It carries the
-session's `backend_start`. Before it sends, the panel checks that the latest round still lists that
-pid with that start. Kubiq's own session has no actions. **Ask agent** opens a new agent with the
-read SQL server and the session's facts.
+reads the panel. It carries the session's `backend_start`. Before it sends, the panel checks that
+the latest round still lists that pid with that start. Kubiq's own session has no actions. **Ask
+agent** opens a new agent with the read SQL server and the session's facts.
 
 ## The property read
 
@@ -165,16 +189,14 @@ overrides it (`driver/postgres/props.rs`, PostgreSQL 13 to 18); every other engi
 The read is catalog queries only and unlogged: `pg_class`, `pg_attribute`, `pg_constraint`,
 `pg_index`, `aclexplode(relacl)` (an empty `relacl` is `acldefault`), `pg_stat_user_tables` and
 `pg_size_pretty`. A partitioned table has no `pg_stat_user_tables` row, so its counters are left
-out. `TableProps::ddl` comes from the pure `pg::ddl::render_table`, in pgAdmin's layout. A generated
-column is written `STORED` or, when `PgColumn::generated_virtual` (`attgenerated = 'v'`, PostgreSQL
-18), `VIRTUAL`. An index no constraint owns is written `CREATE INDEX`. A partition's index made
-from its parent's index (`PgIndex::inherited`, from `pg_inherits`) is written `CREATE INDEX IF NOT
-EXISTS`, because creating the partition makes it again. A column whose default calls `nextval` and that owns the sequence (`PgColumn::owned_sequence`,
-`pg_depend` type `a`) gets `CREATE SEQUENCE` before the table and `ALTER SEQUENCE … OWNED
-BY` after it. The `CREATE` writes the type, increment, minimum, maximum, start, cache and cycle from
-`pg_sequence` (`PgOwnedSequence`). It has no `IF NOT EXISTS`: a sequence of the same name makes the
-script fail, rather than being owned by the new table. The live suite runs
-the DDL of every relation kind again in an empty database and reads back the same properties.
+out. `TableProps::ddl` comes from the pure `pg::ddl::render_table`, in pgAdmin's layout. A
+generated column is `STORED` or, with `PgColumn::generated_virtual` (PostgreSQL 18), `VIRTUAL`. A
+partition's index made from its parent's index (`PgIndex::inherited`) is written `CREATE INDEX IF
+NOT EXISTS`, because creating the partition makes it again. A column whose default calls `nextval` and
+that owns the sequence (`PgColumn::owned_sequence`, `pg_depend` type `a`) gets `CREATE SEQUENCE`
+before the table and `ALTER SEQUENCE … OWNED BY` after it. The `CREATE` writes the type, increment,
+minimum, maximum, start, cache and cycle from `pg_sequence` (`PgOwnedSequence`). It has no `IF NOT
+EXISTS`: a sequence of the same name makes the script fail.
 
 `DbObjectProps` names a `PgObjectRef` (database, schema, view, sequence or function) and has the
 same gate. `Job::ObjectProps` calls `Connection::object_props` (`driver/postgres/objects.rs`), in
@@ -203,8 +225,12 @@ quotes every key word that is not unreserved. `quote_literal` writes a text with
 **The transaction rule.** A batch runs between `BEGIN` and `COMMIT`, and the first failure rolls all
 of it back. A `CONCURRENTLY` index change cannot run in a transaction, so it must be alone in its
 batch (`validate_batch`, inside `render_batch`) and runs in autocommit. A statement may run for 15
-minutes from a window (`ADMIN_TIMEOUT`) and for `timeout_ms` from an agent. `DbEditFailure.index` is
-the failing **change**, for a rendering and a run error alike.
+minutes from a window (`ADMIN_TIMEOUT`). An agent's `timeout_ms` is one deadline for the whole
+batch: each statement runs with the time that is left. When the time is gone, the host rolls the
+transaction back and answers `Timeout` for the statement that would come next. The agent's wait is
+the same deadline plus 10 seconds, so it does not end before the batch does. A window's admin apply
+keeps a timeout for each statement. `DbEditFailure.index` is the failing **change**, for a
+rendering and a run error alike.
 
 **Object changes** (`pg/objects.rs`): create, rename, owner, options, tablespace, comment and drop
 of a database; create, rename, owner, comment and drop of a schema; `ReplaceView`, `SetViewOption`,
@@ -217,27 +243,32 @@ number starts a dollar quote, as the server reads it. `ReplaceFunction` also ref
 schema, name or identity arguments differ from the target's (`same_routine`). It ignores case,
 white space, an `IN` mode, defaults and a function's `OUT` arguments, and refuses a type spelled
 another way. A view option takes every boolean spelling the server takes (`pg_bool`) and renders
-`true` or `false`. `CREATE DATABASE`, `DROP DATABASE`
-and `ALTER DATABASE … SET TABLESPACE` run alone. Before it runs a batch, the host reads the
-server version and refuses a change the version cannot run (`gate_batch`: `DROP DATABASE … FORCE`
-on 13, `LOCALE_PROVIDER` on 15, `builtin` on 17, `security_invoker` on 15, sequences and `AS` on
-10, procedures on 11). A batch that holds a database-level change closes the connection's pooled
-sessions as the object panel's batch does (`database_left`, `Connection::close_database`). An
+`true` or `false`. `CREATE DATABASE`, `DROP DATABASE` and `ALTER DATABASE … SET TABLESPACE` run
+alone. Before it runs a batch, the host reads the server version and refuses a change the version
+cannot run (`gate_batch`, for example `DROP DATABASE … FORCE` on 13 and `LOCALE_PROVIDER` on 15).
+A batch that holds a database-level change closes the connection's pooled sessions as the object
+panel's batch does (`database_left`, `Connection::close_database`). An
 agent batch with no `database` and a database-level change runs in its maintenance database
-(`batch_database`). A failure that says other sessions use the database gets a hint
-(`failure_hint`) that points to the Activity panel. A failure that says the change ran in the
-current database gets a hint to run it from another database.
+(`batch_database`). When `postgres` is missing or refuses the connection, the host tries
+`template1`, unless the batch acts on `template1` or creates a database from it. `CreateDatabase`
+takes `icu_rules` (PostgreSQL 16), `strategy` (`wal_log` or `file_copy`, PostgreSQL 15) and `oid`
+(PostgreSQL 16, 16384 or more), and the version gate refuses each on an older server. A failure
+that says other sessions use the database gets a hint (`failure_hint`) that points to the Activity
+panel. A failure that says the change ran in the current database gets a hint to run it from
+another database.
 
 **DDL comments.** Every name in a `--` line of the reverse-engineered DDL passes
 `ddl::comment_safe`: a line break or another control character becomes a visible escape, so a
 name cannot end the comment. The database DDL names `TEMPLATE = template0`, as `pg_dump` does. The
-DDL of an identity sequence has a comment that names its column instead of `OWNED BY`.
+DDL of an identity sequence has a comment that names its column instead of `OWNED BY`. The DDL of
+an aggregate (`object_ddl`) is `CREATE AGGREGATE` with its functions, state type, initial
+condition, moving-aggregate support, `SORTOP` and `PARALLEL`, and its grants and comment follow as
+for a function (gaps: `G546`).
 
 **Masking.** A role password is `RolePassword`. Its `Debug` prints no text. `Render::Preview` writes
 `PASSWORD 'xxxxxx'`. `Render::Run` writes its SCRAM-SHA-256 verifier (`pg::scram`, a fresh salt), as
 psql's `\password` does. For a change that `carries_secret`, the host logs and reports the preview
 text, and `ExecOptions::secret` makes the driver log a placeholder. sqlx's own statement log is off.
-`valid_until: Some(None)` renders `VALID UNTIL 'infinity'`.
 
 **Roles.** `DbRoles` runs `Connection::roles` (`driver/postgres/roles.rs`): `pg_roles`,
 `pg_auth_members` in both directions, one membership per role (PostgreSQL 16 keeps one row per
@@ -249,11 +280,10 @@ each item a string literal: the case stays as typed, and the catalog's `"$user",
 typed `'$user', public` both render `'$user', 'public'`.
 A role is built-in when its name starts with `pg_`. `DbTablespaces` and `DbSettings` run
 `Connection::tablespaces` and `Connection::settings` (`driver/postgres/server.rs`) with the
-`DbRoles` gate. A size is read only where the role may read it, one query per tablespace: a
-size that fails (a missing directory) is empty, and the list still reads. `DbRoles` and `DbAdminApply` run on the window's tree session and
-have the same gate as `DbTableProps`. `DbAdminApply` also refuses a read-only connection. An agent
-reaches the same code through `AgentDb::apply_changes`, `AgentDb::roles` and `AgentDb::table_props`
-(`kubiq-host/src/db/agent.rs`). `apply_changes` needs agent access `rw`.
+`DbRoles` gate. A tablespace size that fails is empty. `DbRoles` and `DbAdminApply` run on the
+window's tree session and have the same gate as `DbTableProps`. `DbAdminApply` also refuses a
+read-only connection. An agent reaches the same code through `AgentDb::apply_changes`,
+`AgentDb::roles` and `AgentDb::table_props` (`kubiq-host/src/db/agent.rs`), with access `rw`.
 
 **Activity.** `DbActivity` runs `Connection::activity` (`driver/postgres/activity.rs`) into a
 `pg::activity::PgActivity`: client backends of `pg_stat_activity`, the locks of `pg_locks` without
@@ -265,22 +295,22 @@ query as tokens: a `password` inside a string, a quoted identifier or a comment 
 and comments may stand between the keyword and the value. The value is a literal of any kind
 (`'…'`, `E''`, `U&''`, dollar-quoted with any tag), together with the literals that continue it.
 `NULL`, a parameter (`$1`), `,`, `)` and `;` stay. Any other value is replaced to the end of the
-statement. A secret in any other place of a query is not found. `in_transaction` is an idle-in-transaction state, or an
-active one with `xact_start < query_start`. At most 2 000 locks come, and `locks_more` counts the
-rest. A lock of a prepared transaction has pid 0 and its `gid`. The match is on the virtual
-transaction of the prepared transaction's own `transactionid` lock. After a batch that `carries_secret`, the session runs `SELECT 1`, so the password is not
-its last statement.
+statement. A secret in any other place of a query is not found. `in_transaction` is an
+idle-in-transaction state, or an active one with `xact_start < query_start`. At most 2 000 locks
+come, and `locks_more` counts the rest. A lock of a prepared transaction has pid 0 and its `gid`.
+The match is on the virtual transaction of the prepared transaction's own `transactionid` lock.
+After a batch that `carries_secret`, the session runs `SELECT 1`, so the password is not last.
 
 `DbSignalBackend` runs `guarded_signal_sql`: one statement that signals the pid only if it is a
 client backend, not the session that runs it, not the `reader` pid when given, and started at
 `backend_start` when given. The window's signal runs on `Key::Signal`, so its `reader` is the pid
-of the window's `Key::Meta` session. That session records its pid when an Activity round on it
-reads its own row (`Origin::activity_pid`). An agent reads the activity and signals on the same
-session, so it gives no `reader`. `signal_outcome` turns any other target into a failure that
-names why. The reader and the session that runs the statement get the same "this session" failure. The answer is
-`DbBackendSignaled` with the server's boolean (`false`: no such pid). Both have the `DbRoles` gate,
-and the signal also refuses a read-only connection. Agents reach them through `AgentDb::activity`
-and `AgentDb::signal_backend` (access `rw`). `cancel_backend` and `terminate_backend` read the
+of the window's `Key::Meta` session, which records it when an Activity round reads its own row
+(`Origin::activity_pid`). An agent reads and signals on the same session, so it gives no `reader`.
+`signal_outcome` turns any other target into a failure that names why. The reader and the session
+that runs the statement get the same "this session" failure. The answer is `DbBackendSignaled`
+with the server's boolean (`false`: no such pid). Both have the `DbRoles` gate, and the signal
+also refuses a read-only connection. Agents reach them through `AgentDb::activity` and
+`AgentDb::signal_backend` (access `rw`). `cancel_backend` and `terminate_backend` read the
 activity when the agent files the write: the dialog names the target's user, application, database,
 state and query, and the run carries its `backend_start`. A signal that has not started when the
 agent's wait ends never runs (`jobs::Claim`). A session closed while it dials answers each queued
@@ -308,27 +338,34 @@ selects its database, the one it names or else the one the connection opened on
 `DbJobOutput` batches and `DbJobFinished`. The batch thread is joined before `DbJobFinished`, so
 no output follows it. sqlx 0.9 has no notice handler: it writes each `NoticeResponse` as a
 `tracing` event on the target `sqlx::postgres::notice`. `driver/postgres/notice.rs` installs a
-scoped dispatch around the statement that catches those events and forwards every other event,
-and a `WARNING` or `ERROR` notice too, to the previous dispatch. It rebuilds the callsite cache
-when it ends, so the global level does not stay at `TRACE`. The severity comes from the event
-level, so `INFO` and `LOG` both read `INFO`.
+scoped dispatch around the statement that catches those events. It forwards every other event, and
+a `WARNING` or `ERROR` notice too, to the previous dispatch with `current_span`, so a span opened
+around a job stays current. It rebuilds the callsite cache when it ends, so the global level does
+not stay at `TRACE`. The severity comes from the event level, so `INFO` and `LOG` both read `INFO`.
 
 Stop sends `DbJobCancel` (`Runs::cancel_job`). A queued job is marked and ends `Cancelled` without
 `DbJobStarted`. A running job gets `pg_cancel_backend` from a side session, sent only while that
 job still runs (`CancelHandle::cancel_if`), and sent again after 1 s if it still runs, for a Stop
-that came before the statement reached the server. A job that starts between the last check and
-the server's action can still be hit. The jobs live in the window's memory (`state/db/jobs.rs`, at
+that came before the statement reached the server. The jobs live in the window's memory (`state/db/jobs.rs`, at
 most 5 000 lines each, the log names how many older lines it dropped). The list shows the
-statement, the state (`queued` until `DbJobStarted`) and the time since the start. The log shows
-the statement, the notices, then "Done in 4.2 s", the error or "Cancelled". One redraw loop per
-window runs while any project has a job queued or running. A finished job raises a quiet
-notification. A job still running when its window closes ends on the server on its own.
+statement, the state and the time since the start. The log shows the statement, the notices, then
+the result. One redraw loop per window runs while any project has a job queued or running. A
+finished job raises a quiet notification. A job still running when its window closes ends on the
+server on its own.
+
+A PostgreSQL connection over TCP gets TCP keepalives after the connect: 60 seconds idle, then a
+probe every 10 seconds, 6 probes. A dead network ends a waiting job in about two minutes. The
+driver finds the new socket among the process's open sockets by its peer port, because
+`sqlx-postgres` 0.9 does not expose it. A Unix socket connection gets none. Windows connections
+have none (`G540`).
 
 An agent reaches the same runner through `run_maintenance` and `AgentDb::maintenance`. The tool
 resolves the database when it files the write, so the confirm names it. All agents share one admin
-session per connection (`Key::Admin(None, _)`), closed after `IDLE` like theirs. A job waits
-behind another agent's, and that wait counts against its timeout. The report keeps the first 100
-and the last 100 notices, with "… N lines omitted" between them.
+session per connection (`Key::Admin(None, _)`), closed after `IDLE` like theirs. The reaper closes
+it only when no job is queued on it or running, so a long job keeps its session and the next job
+does not dial a second one. A job waits behind another agent's, and that wait counts against its
+timeout. The report keeps the first 100 and the last 100 notices, with "… N lines omitted"
+between them.
 
 ## Backup and restore
 
@@ -339,24 +376,43 @@ the schema and table patterns, and the command line as a preview, password maske
 restore's preview takes a file whose name ends in `.sql` for a plain SQL script (`dump::by_name`),
 and shows only Single transaction for it. A restore always asks with the danger confirm, which
 names the target database. With Create database on, the confirm says that the database is dropped
-(with Clean) and made again from the archive. Run sends `DbBackup` or `DbRestore` and the job shows
-in the Jobs panel. The job's command line is the `DbJobStarted` statement, and each output line is
-a `DbJobOutput` line with no severity.
+(with Clean) and made again from the archive. When the dialog opens, the window sends
+`DbUtilityTools`. The note under the title names the tool, its version and its path, or says the
+tool is not found. The dialog gates its options on the lower of the tool's and the server's
+version. List contents sends `DbRestoreFile` (`pg_restore --list`). Each entry has a check box, all
+ticked, and an unticked entry makes a restore of the ticked ones only (`pg_restore --use-list`).
+The host writes the list file in a private temporary folder and removes it after the job. A
+restore with no entry ticked is refused. A restore also selects functions, triggers and indexes
+by name (`--function`, `--trigger`, `--index`), separated by `;`, as with tables. When the found
+`psql` has no `\restrict`, a plain SQL file offers Open in SQL tab: the host reads the file (at
+most 8 MiB) and the window opens it in a new SQL tab on the target database. With Create database,
+the Database to create field starts with the archive's database name, when the contents were
+listed, else with the selected database, and it is the job's target. With a PostgreSQL 18 tool
+and server, a backup and an archive restore offer a Statistics choice: the tool's default,
+`--statistics`, `--no-statistics` or `--statistics-only`, which cannot go with a section, schema
+only or data only. A plain SQL restore has none (`G542`). Run sends `DbBackup` or `DbRestore` and
+the job shows in the Jobs panel.
 
 `kubiq_db::pg::dump` builds the argument lists. It is pure and tested without a server. Every gate
-is checked against the lower of the tool's version and the server's (`--no-comments` 11,
-`--rows-per-insert` 12, `--large-objects` 16, else `--blobs`). `--jobs` goes only with the
-directory format. The database name goes in a conninfo string (`--dbname "dbname='x'"`), so a
-name with `=` adds no option. The conninfo also carries `sslmode` and the connection's
-`sslrootcert`, `sslcert`, `sslkey` and `connect_timeout`. The password never goes on the command
-line. `pg_restore --create` connects through `postgres` (`template1` when the target is
-`postgres`), because it drops and makes the target. A plain SQL file runs as it is written, so
-`psql_args` refuses every `pg_restore` option but Single transaction, by name.
+is checked against the lower of the tool's version and the server's (`--large-objects` 16, else
+`--blobs`). `--jobs` goes only with the directory format. The database name goes in a conninfo
+string (`--dbname "dbname='x'"`), so a name with `=` adds no option. The conninfo also carries
+`sslmode` and the connection's `sslrootcert`, `sslcert`, `sslkey` and `connect_timeout`. The
+password never goes on the command line. `pg_restore --create` connects through `postgres`
+(`template1` when the target is `postgres`), because it drops and makes the target. A plain SQL
+file runs as it is written, so `psql_args` refuses every `pg_restore` option but Single transaction.
 
-The host (`db/utility.rs`) runs the job on the window's admin session, like a maintenance job. It
-finds the tool in `PATH`, then in the platform's install folders. It reads each candidate's
-`--version` and takes the first that fits. A `pg_dump` older than the server is refused, with the
-version it needs. The tool connects with the config the session dialled, so an SSH tunnel's local
+The host (`db/utility.rs`) runs the job on the connection's utility session (`Key::Utility`), one
+for each window and one for the agents. It is not the admin session of the maintenance, COPY and
+admin-apply jobs, so a maintenance job does not wait behind a long backup. Two backups of one
+window still run one after the other. The host searches the folders of the PostgreSQL tools
+setting first (Settings, Databases, PostgreSQL tools: pairs `<major>=<folder>` separated by `;`,
+the newest major first), then `PATH` and the platform's install folders. The setting is a host
+setting (`HostSettings::pg_tool_dirs`), so a remote host uses its own. The host reads each
+candidate's `--version` and takes the first that fits. On Windows the tool starts with
+`CREATE_NEW_PROCESS_GROUP` and `CREATE_NO_WINDOW` (`kubiq_cells::process::spawn_hidden`), so no
+console window opens and a stop still ends the group. A `pg_dump` older than the server is
+refused, with the version it needs. The tool connects with the config the session dialled, so an SSH tunnel's local
 port carries it too. The host removes every `PG*` variable of its own environment from the child's,
 so none overrides the endpoint. Then it sets `PGPASSWORD`, `PGAPPNAME=kubiq-job-<job>` and, for a
 restore, `PGOPTIONS=-c lock_timeout=30s`: a statement that waits 30 s for a lock fails.
@@ -385,9 +441,11 @@ An agent reaches the same runner through `backup_database` and `restore_database
 server, both confirmed (`D264`). The file is relative to the project and must land inside it
 (`files::path`). An agent's backup refuses a file that is already there. An agent restores an
 archive only: a plain SQL file is refused, and the agent runs its statements with `execute`, which
-shows each one. The confirm keeps the archive's SHA-256, and the run refuses an archive that
-changed after the confirm. With `create`, the call's `database` must be the archive's database
-name, so the confirm names the database that is dropped and made again.
+shows each one. The confirm keeps the archive's SHA-256. The run copies the archive into a private
+temporary folder (mode 0700), checks the copy against that fingerprint and restores from the copy,
+so a later change to the file does not reach the server. The copy needs free disk equal to the
+archive, and the folder is removed after the job. With `create`, the call's `database` must be the
+archive's database name, so the confirm names the database that is dropped and made again.
 
 ## Import and export
 
@@ -400,26 +458,37 @@ CSV adds "Quote every value". The footer shows the statement `kubiq_db::pg::copy
 on the server version like maintenance. The file is a path on the host's machine, typed as text,
 and a relative path is in the project's folder (`<table>.csv` by default). The default follows a
 change of format, and a `/` in the table's name becomes `_`. The window never opens it. The text
-format offers the header line from PostgreSQL 15 only. An export of a query is not offered: the
-driver sends the statement over the simple protocol, so a query pasted into `COPY (…)` could carry
-more statements.
+format offers the header line from PostgreSQL 15 only. CSV shows `QUOTE` and `ESCAPE` (one
+character each). An import in CSV also shows `FORCE_NOT_NULL` and `FORCE_NULL`: column names
+separated by commas, or `*` for every column (PostgreSQL 17). With *Skip rows that do not convert*
+on, a PostgreSQL 17 server adds *Log verbosity*: `default`, `verbose`, and `silent` from
+PostgreSQL 18. An export of a query is not offered: the driver sends the statement over the simple
+protocol, so a query pasted into `COPY (…)` could carry more statements. The explorer offers
+*Export data…*, not *Import data…*, on a view, a materialized view and a foreign table. That
+export runs `COPY (SELECT * FROM <view>) TO STDOUT`, or the SELECT of the chosen columns, with
+every name quoted and no text the person typed. The host asks the catalog for the relation's kind
+(`to_regclass`), so an agent's `export_table` on a view takes the same form.
 
 Run sends `DbCopy` and the job shows in the Jobs panel. The host (`db/copy.rs`) runs it on the
 admin session, like a maintenance job. It reads or writes the file itself and streams it through
 the driver's COPY protocol (`Connection::copy_in`, `copy_out`, on `sqlx-postgres`'s `copy_in_raw`
 and `copy_out_raw`). No server-side path and no `psql` are involved, so a tunnel works the same. An
 import is one `COPY` in autocommit: every row goes in, or none. With `ON_ERROR ignore`, a row that
-does not convert is skipped and the others go in. An export writes a new file beside the target,
-`.<file>.<job>.part`, made with `create_new`, and renames it over the file only on success.
-`DbJobProgress` gives the bytes, of the file's size on import, and the Jobs panel draws a meter
-when the total is known. The end is one log line, "2000 rows imported, 1.5 MB read". Stop is seen
-between two chunks, and it sends `pg_cancel_backend` to the server's statement. An import then
-sends `CopyFail`. When the server failed the import first (a row it rejected), the driver closes
+does not convert is skipped and the others go in. The host captures the server's notices as a
+maintenance job does: the Jobs panel shows them as job output, and an agent's report lists them
+under *Server notices* (the first and the last when there are many). `ON_ERROR ignore` says how
+many rows it skipped, and `LOG_VERBOSITY verbose` names each one. An export writes a new file
+beside the target, `.<file>.<job>.part`, made with `create_new`, and renames it over the file only
+on success. `DbJobProgress` gives the bytes, of the file's size on import, and the Jobs panel draws
+a meter when the total is known. Stop is seen between two chunks, and it sends
+`pg_cancel_backend` to the server's statement. An import then sends `CopyFail`. When the server failed the import first (a row it rejected), the driver closes
 the session and the job fails as disconnected, because the session is out of step with the server.
 The next job opens a new session. An export reads the rest of the stream, so the session stays
-usable. Its own cancel goes out only while the export still runs. Export is allowed on a read-only
-connection, import is not. The agents' `export_table` writes a new file only: a file that is
-there, or a path under `.git`, is refused. Gaps are `G544`.
+usable. Export is allowed on a read-only connection, import is not. The agents' `export_table` writes a new file only: a file that is
+there, or a path under `.git`, is refused. `import_table` takes a SHA-256 hash of the file when the
+agent asks. The host computes it again before the run, and a file that changed does not run: the
+agent gets "The import did not run: the file changed after the confirm." An export has no row
+count: sqlx reads the `CommandComplete` tag that carries it and drops it. Gaps are `G544`.
 
 ## Related docs
 

@@ -7,7 +7,7 @@ summary: DB mode's plan analyzer — the centre tab a PostgreSQL plan opens in (
 read_when: you are changing the plan analyzer — its tab, the plan capture, the enrichment or the finding rules, a plan format reader, the `analyze_plan` tool, or a `*.pgplan.md` document
 updated: 2026-12-13
 verified: 2026-11-10
-code_anchors: [crates/kubiq-db/src/pg/plan/mod.rs, crates/kubiq/src/ui/db/analyzer.rs]
+code_anchors: [crates/kubiq-db/src/pg/plan/mod.rs, crates/kubiq-db/src/pg/plan/compare.rs, crates/kubiq-db/src/pg/plan/redact.rs, crates/kubiq/src/ui/db/analyzer.rs]
 depends_on: [feat-workbench-db, tech-decisions]
 review_cycle: monthly
 ---
