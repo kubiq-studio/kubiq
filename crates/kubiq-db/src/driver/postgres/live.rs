@@ -1199,6 +1199,52 @@ fn a_hypothetical_index_changes_the_plan_and_leaves_nothing() {
         .unwrap();
 }
 
+/// A Try drops only its own index, also when its plan fails after the index was made. The user's
+/// own hypothetical index on the session stays. A `$n` statement gets a generic plan.
+#[test]
+fn a_failed_hypothetical_plan_drops_only_its_own_index() {
+    let Some(cfg) = server() else { return };
+    let mut admin = connect(&cfg).unwrap();
+    let mut c = fresh_db(&mut admin, &cfg, "kubiq_live_hypo_fail");
+    if c.execute("CREATE EXTENSION hypopg").is_err() {
+        eprintln!("skipped: the server has no hypopg package");
+        drop(c);
+        let _ = admin.execute("DROP DATABASE IF EXISTS kubiq_live_hypo_fail WITH (FORCE)");
+        return;
+    }
+    c.execute("CREATE TABLE t (id int, v int)").unwrap();
+    // planning folds an IMMUTABLE call on constants: the EXPLAIN fails, the prepare does not
+    c.execute(
+        "CREATE FUNCTION boom() RETURNS int IMMUTABLE LANGUAGE plpgsql \
+         AS $$ BEGIN RAISE EXCEPTION 'boom'; END $$",
+    )
+    .unwrap();
+    let opts = crate::plan::ExplainOptions::default();
+    let index = "CREATE INDEX ON public.t (v)";
+    let listed = "SELECT count(*) FROM hypopg_list_indexes";
+    assert_eq!(
+        int(&mut c, "SELECT count(*) FROM hypopg_create_index('CREATE INDEX ON t (id)')"),
+        1
+    );
+    let failed = c.explain_hypothetical("SELECT * FROM t WHERE v = boom()", index, &opts);
+    assert!(matches!(&failed, Err(e) if e.to_string().contains("boom")), "{failed:?}");
+    assert_eq!(int(&mut c, listed), 1, "the Try's index went, the user's stayed");
+    c.explain_hypothetical("SELECT * FROM t WHERE v = 5", index, &opts).unwrap();
+    assert_eq!(int(&mut c, listed), 1, "a good Try leaves the user's index too");
+    let generic = c.explain_hypothetical("SELECT * FROM t WHERE v = $1", index, &opts);
+    let pg16 = int(&mut c, "SELECT current_setting('server_version_num')::int") >= 160_000;
+    if pg16 {
+        assert!(generic.is_ok(), "{generic:?}");
+    } else {
+        assert!(matches!(&generic, Err(e) if e.to_string().contains("generic")), "{generic:?}");
+    }
+    assert_eq!(int(&mut c, listed), 1);
+    drop(c);
+    admin
+        .execute("DROP DATABASE IF EXISTS kubiq_live_hypo_fail WITH (FORCE)")
+        .unwrap();
+}
+
 // ---- activity and the guarded signal -----------------------------------------------------------
 
 #[test]

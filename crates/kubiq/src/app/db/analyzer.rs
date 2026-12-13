@@ -554,6 +554,20 @@ impl AppState {
         self.db_plan_send(project, key, cx);
     }
 
+    /// Stop the plan or the **Try** that runs. Its error reply clears it.
+    pub fn db_plan_stop(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let Some(tab) = self.db_plan_mut(key, cx) else {
+            return;
+        };
+        let (session, Some(query)) = (tab.session, tab.running()) else {
+            return;
+        };
+        self.cancel_db_query(project, session, query);
+    }
+
     /// The answer to the analyze confirm.
     pub fn db_plan_confirm(&mut self, key: &str, yes: bool, cx: &mut Context<Self>) {
         let Some(project) = self.project(cx) else {

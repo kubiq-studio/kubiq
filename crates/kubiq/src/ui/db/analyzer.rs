@@ -324,10 +324,17 @@ fn toolbar(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> AnyElement
             }),
         ))
         .when(tab.is_running(), |this| {
-            this.child(loading(
-                crate::ui::eid("db-plan-loading", tab.session),
-                Some("Explaining…"),
-            ))
+            let word = if tab.query.is_some() { "Explaining…" } else { "Trying…" };
+            this.child(loading(crate::ui::eid("db-plan-loading", tab.session), Some(word)))
+                .child(
+                    ghost_button(
+                        crate::ui::eid("db-plan-stop", tab.session),
+                        Some(IconName::CircleX),
+                        "Stop",
+                        click(cx, key, |this, k, _, cx| this.db_plan_stop(k, cx)),
+                    )
+                    .text_color(theme::danger()),
+                )
         })
         .when(tab.reading.is_some(), |this| {
             this.child(loading(

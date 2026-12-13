@@ -9,8 +9,11 @@
 //!    backend's memory only, so a read-only transaction allows it.
 //! 4. A plain `EXPLAIN`. A hypothetical index changes only the planner's choice: `ANALYZE` would
 //!    run the statement without it.
-//! 5. `ROLLBACK`, then [`reset`] whatever happened. A rollback does not drop a hypothetical index,
-//!    so the reset is what keeps the session clean for the next plan.
+//! 5. The cancel is disarmed, then `ROLLBACK`, then [`drop_index`] on the `indexrelid` step 3
+//!    returned, whatever happened. A rollback does not drop a hypothetical index, so the drop is
+//!    what keeps the session clean for the next plan. It drops only the Try's own index: the
+//!    user's own hypothetical indexes stay. [`reset`] is the fallback when the drop fails. When
+//!    both fail, the plan is an error that says the session can still hold the index.
 //!
 //! The index statement is checked first ([`check_index`]): exactly one `CREATE INDEX`, which goes
 //! to HypoPG as one quoted literal. HypoPG itself refuses any statement that is not a
@@ -62,7 +65,13 @@ pub fn create(schema: &str, index: &str) -> String {
     )
 }
 
-/// Drop every hypothetical index of the session.
+/// Drop the one hypothetical index `oid`, the `indexrelid` [`create`] returned. Other
+/// hypothetical indexes of the session stay.
+pub fn drop_index(schema: &str, oid: u32) -> String {
+    format!("SELECT {}.hypopg_drop_index({oid})", quote_ident(schema))
+}
+
+/// Drop every hypothetical index of the session. The fallback when [`drop_index`] fails.
 pub fn reset(schema: &str) -> String {
     format!("SELECT {}.hypopg_reset()", quote_ident(schema))
 }
@@ -106,6 +115,7 @@ mod tests {
         );
         assert_eq!(create("My S", "x"), "SELECT indexrelid FROM \"My S\".hypopg_create_index('x')");
         assert_eq!(reset("public"), "SELECT public.hypopg_reset()");
+        assert_eq!(drop_index("public", 13_543), "SELECT public.hypopg_drop_index(13543)");
         assert_eq!(
             of_suggestion(&Suggestion::CreateIndex("CREATE INDEX ON t (v);".into())),
             Some("CREATE INDEX ON t (v);")

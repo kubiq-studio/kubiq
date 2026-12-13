@@ -863,6 +863,7 @@ impl Connection for Postgres {
         let result = (|| {
             let index = hypo::check_index(index).map_err(DbError::Query)?;
             self.arm_cancel()?;
+            let cancel = self.cancel.clone();
             let (rt, conn) = self.sess(None)?;
             // the plan runs in a read-only transaction of its own: never inside the caller's
             if open_transaction(rt, conn, conn_ro)? {
@@ -879,30 +880,67 @@ impl Connection for Postgres {
                 .ok()
                 .and_then(|rows| rows.first().and_then(|r| text(r, 0)))
                 .and_then(|v| crate::pg::version::PgVersion::from_num(&v));
+            // one statement only, as for every explain
+            let params = rt
+                .block_on((&mut *conn).prepare(AssertSqlSafe(body.to_owned()).into_sql_str()))
+                .map_err(err)?
+                .parameters()
+                .is_some_and(|p| p.either(|t| t.len(), |n| n) > 0);
+            // a `$n` takes a generic plan, where the server has one (PostgreSQL 16+)
             let plain = crate::plan::ExplainOptions {
                 analyze: false,
                 serialize: false,
                 timing_off: false,
+                generic_plan: opts.generic_plan || params,
                 ..*opts
             };
             let options = crate::pg::plan::explain_options(version, plain);
-            // one statement only, as for every explain
-            rt.block_on((&mut *conn).prepare(AssertSqlSafe(body.to_owned()).into_sql_str()))
-                .map_err(err)?;
             let create = hypo::create(&schema, &index);
             let stmt = format!("EXPLAIN {options} {body}");
             rt.block_on(raw_sql("BEGIN READ ONLY").execute(&mut *conn)).map_err(err)?;
-            let rows = rt
-                .block_on(raw_sql(AssertSqlSafe(create.as_str())).fetch_all(&mut *conn))
-                .and_then(|_| {
-                    rt.block_on(raw_sql(AssertSqlSafe(stmt.as_str())).fetch_all(&mut *conn))
-                });
+            let created =
+                rt.block_on(raw_sql(AssertSqlSafe(create.as_str())).fetch_all(&mut *conn));
+            let oid = created
+                .as_ref()
+                .ok()
+                .and_then(|rows| rows.first().and_then(|r| text(r, 0)))
+                .and_then(|t| t.parse::<u32>().ok());
+            let made = created.is_ok();
+            let rows = created.and_then(|_| {
+                rt.block_on(raw_sql(AssertSqlSafe(stmt.as_str())).fetch_all(&mut *conn))
+            });
+            // a late cancel must not hit the clean-up
+            *cancel.pid.lock().unwrap_or_else(PoisonError::into_inner) = None;
             let _ = rt.block_on(raw_sql("ROLLBACK").execute(&mut *conn));
-            // a rollback keeps a hypothetical index: the reset drops it, whatever happened
-            let reset = hypo::reset(&schema);
-            let _ = rt.block_on(raw_sql(AssertSqlSafe(reset.as_str())).execute(&mut *conn));
+            // a rollback keeps a hypothetical index: drop this one only, whatever happened
+            let run = |sql: String, conn: &mut PgConnection| {
+                rt.block_on(raw_sql(AssertSqlSafe(sql)).fetch_all(&mut *conn))
+                    .is_ok_and(|r| r.first().is_none_or(|r| text(r, 0).as_deref() != Some("f")))
+            };
+            let clean = !made
+                || oid.is_some_and(|o| run(hypo::drop_index(&schema, o), conn))
+                || run(hypo::reset(&schema), conn);
+            if !clean {
+                let why = rows
+                    .err()
+                    .map(|e| format!(" The plan failed too: {e}."))
+                    .unwrap_or_default();
+                return Err(DbError::Query(format!(
+                    "the hypothetical index was not dropped after the plan. This session can \
+                     still hold it, and later plans on it can use it. Reconnect to clear it.{why}"
+                )));
+            }
             let raw = rows
-                .map_err(err)?
+                .map_err(|e| {
+                    if code(&e).as_deref() != Some("42P02") {
+                        return err(e);
+                    }
+                    DbError::Query(format!(
+                        "{}. A what-if plan of a statement with $n parameters needs a generic \
+                         plan (PostgreSQL 16 and later), or the values written in the statement",
+                        message(&e)
+                    ))
+                })?
                 .iter()
                 .filter_map(|r| text(r, 0))
                 .collect::<Vec<_>>()

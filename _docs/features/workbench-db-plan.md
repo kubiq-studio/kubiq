@@ -70,7 +70,10 @@ connection asks once, read-only, whether `hypopg` is in its database, and offers
 on an `index` proposal, on a finding with a `CreateIndex` suggestion, and in a node's context menu.
 Try runs `DbRun::WhatIf` on the tab's session and shows Compare: the plan on screen against the
 plain plan with the hypothetical index, with a line that says nothing was built. The plan on screen
-stays. `try_index` is the same for agents.
+stays. A Try counts as a run: it blocks Re-explain, and **Stop** cancels it. The UI Try is local:
+a Try on an agent's proposal sends nothing to the agent. Compare's "before" is the plan on screen,
+which can be an analyzed plan against the estimate-only what-if (`G553`). `try_index` is the same
+for agents, and plans "before" again plainly.
 
 The tools are on both SQL servers (`mcp/sql/plan_tools.rs`, the store `mcp/sql/plans.rs`). A plan
 is named by its id, by the link, or by a `*.pgplan.md` path in the project, which keeps one entry
@@ -89,7 +92,8 @@ plan. `propose` takes a kind (`index`, `rewrite`, `analyze`, `vacuum`, `setting`
 and finding ids, at most 20 open proposals for each plan. A `rewrite` on a plan with a connection
 also opens a shared editor (`rewrite · <title>`) with the statement. `try_index` takes a kept plan
 with a connection and an unredacted statement, and one `CREATE INDEX`. It runs two plain plans,
-read-only: as the server stands and with the hypothetical index. It keeps the second under a new
+read-only: as the server stands and with the hypothetical index. A statement with a `$n`
+parameter gets `GENERIC_PLAN` (PostgreSQL 16 and later). It keeps the second under a new
 plan id and answers the comparison, `index_used` (the plan names a HypoPG index) and its id.
 The Activity snapshot an agent reads is `list_activity`, on the read server: §12.4's
 `read_activity` is that tool.
@@ -111,9 +115,13 @@ transaction stays (an advisory lock, `set_config(…, false)`, a `dblink` call).
 A what-if plan is `Connection::explain_hypothetical` (`pg/plan/hypo.rs`). On one session, outside
 any open transaction: the extension's schema from `pg_extension` (none: an error that says to
 install HypoPG), `BEGIN READ ONLY`, `hypopg_create_index('<CREATE INDEX …>')`, the plain
-`EXPLAIN`, `ROLLBACK`, then `hypopg_reset()` whatever happened. HypoPG keeps a hypothetical index
-in the backend's memory only, so the read-only transaction allows it, also on a read-only
-connection. A rollback does not drop it, so the reset does. The index text is checked first
+`EXPLAIN`, then the cancel is disarmed, `ROLLBACK`, and `hypopg_drop_index(<indexrelid>)` whatever
+happened. HypoPG keeps a hypothetical index in the backend's memory only, so the read-only
+transaction allows it, also on a read-only connection. A rollback does not drop it, so the drop
+does. The drop removes only the Try's own index: the user's own hypothetical indexes on the session
+stay. `hypopg_reset()` is the fallback when the drop fails. When both fail, the plan is an error
+that says the session can still hold the index. A statement with a `$n` parameter (the prepare
+counts them) gets `GENERIC_PLAN`. An older server answers with a hint. The index text is checked first
 (`hypo::check_index`: exactly one `CREATE INDEX`, which parses) and goes as one quoted literal.
 HypoPG itself refuses any other statement. A Try's index comes from Kubiq's own `CreateIndex`
 suggestion or from an agent's `index` proposal, and both pass the same check.

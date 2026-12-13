@@ -577,8 +577,7 @@ impl DbPlanTab {
         self.hypopg == Some(true)
             && self.conn.is_some()
             && !self.sql.trim().is_empty()
-            && self.query.is_none()
-            && self.trying.is_none()
+            && !self.is_running()
     }
 
     /// The notes on one node.
@@ -760,8 +759,13 @@ impl DbPlanTab {
         doc::write(&meta, sql, &raw)
     }
 
+    /// The run in flight: a plan, or a **Try**. Stop cancels it.
+    pub fn running(&self) -> Option<DbQueryId> {
+        self.query.or(self.trying.as_ref().map(|(q, _)| *q))
+    }
+
     pub fn is_running(&self) -> bool {
-        self.query.is_some()
+        self.running().is_some()
     }
 
     pub fn node(&self) -> Option<&PgNode> {
@@ -1079,6 +1083,7 @@ mod tests {
         assert!(t.can_try());
         t.trying = Some((DbQueryId::generate(), "CREATE INDEX ON t (v)".into()));
         assert!(!t.can_try(), "one at a time");
+        assert!(t.is_running(), "a Try blocks Re-explain and Stop cancels it");
         t.trying = None;
         t.conn = None;
         assert!(!t.can_try(), "a pasted plan has nowhere to try");
