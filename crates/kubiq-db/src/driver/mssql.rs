@@ -631,6 +631,29 @@ pub struct MsStep<'a> {
     pub shown: &'a str,
 }
 
+/// Where [`MsSql::run_batch`] failed.
+#[derive(Debug)]
+pub enum MsBatchError {
+    /// Before any step ran: the connection is read-only, a transaction is open, or `BEGIN`
+    /// failed. Nothing changed.
+    BeforeAny(DbError),
+    /// The step at this index failed (or found no time left). A transactional batch is rolled
+    /// back; else the steps before it stay.
+    Step(usize, DbError),
+    /// Every step ran and `COMMIT` failed. On `Timeout`, `Cancelled` or `Disconnected` the
+    /// outcome is unknown: the server may have committed. Any other error rolled it back.
+    Commit(DbError),
+}
+
+/// The least time `BEGIN` and `COMMIT` get, even when the batch's time is spent: a `COMMIT`
+/// stopped early leaves the outcome unknown.
+pub const CONTROL_FLOOR: Duration = Duration::from_secs(5);
+
+/// The time left before `deadline`; `None` when there is no deadline.
+fn left(deadline: Option<Instant>) -> Option<Duration> {
+    deadline.map(|d| d.saturating_duration_since(Instant::now()))
+}
+
 impl MsSql {
     /// A catalog query with every cell as text (each cell is cast to `nvarchar` by the query).
     fn text_rows(&mut self, sql: &str) -> Result<Vec<Vec<Option<String>>>> {
@@ -675,66 +698,85 @@ impl MsSql {
     /// current one), for the Logins and Users panels. Catalog queries only, unlogged.
     pub fn principals(&mut self, database: &str) -> Result<MsPrincipals> {
         let db = self.database_or_current(database)?;
-        principals::read(&db, |sql| self.text_rows(sql))
+        let server = self.server()?;
+        principals::read(&db, &server, |sql| self.text_rows(sql))
     }
 
     /// Run a rendered change batch ([`crate::mssql::change::render`], in
     /// [`crate::mssql::change::run_order`]). With `transactional`
     /// ([`crate::mssql::change::batch_is_transactional`]) the batch runs as one transaction with
     /// `XACT_ABORT ON`, and a failure rolls it all back; else statement by statement, stopping at
-    /// the first failure. Each statement may take `timeout`, and the cancel handle stops it. Each
-    /// is logged as its `shown` text. Never runs `USE`: the statements name their database. A
-    /// failure answers the index of the failing step (the last step for a failed `COMMIT`).
-    /// Answers the rows affected.
+    /// the first failure. The whole batch must end by `deadline` (`None`: no limit): each
+    /// statement may take the time left, a step that finds none left fails with `Timeout`, and
+    /// the cancel handle stops the running statement. `BEGIN` and `COMMIT` take the time left
+    /// too, and at least [`CONTROL_FLOOR`]. Each statement is logged as its `shown` text. Never
+    /// runs `USE`: the statements name their database. Answers the rows affected, or which part
+    /// failed ([`MsBatchError`]).
     pub fn run_batch(
         &mut self,
         steps: &[MsStep<'_>],
         transactional: bool,
-        timeout: Option<Duration>,
-    ) -> std::result::Result<u64, (usize, DbError)> {
+        deadline: Option<Instant>,
+    ) -> std::result::Result<u64, MsBatchError> {
         if self.read_only {
-            return Err((
-                0,
-                DbError::ReadOnly("read-only: this connection is read-only".into()),
-            ));
+            return Err(MsBatchError::BeforeAny(DbError::ReadOnly(
+                "read-only: this connection is read-only".into(),
+            )));
         }
         if steps.is_empty() {
             return Ok(0);
         }
+        let control = || Some(left(deadline).unwrap_or(CONTROL_FLOOR).max(CONTROL_FLOOR));
         if transactional {
-            if self.trancount().map_err(|e| (0, e))? > 0 {
-                return Err((
-                    0,
-                    DbError::Query(
-                        "a transaction is open on this connection; commit or roll it back first"
-                            .into(),
-                    ),
-                ));
+            if self.trancount().map_err(MsBatchError::BeforeAny)? > 0 {
+                return Err(MsBatchError::BeforeAny(DbError::Query(
+                    "a transaction is open on this connection; commit or roll it back first".into(),
+                )));
             }
             // a plain batch: inside `sp_executesql` the SET would end with the call
-            self.rows("SET XACT_ABORT ON; BEGIN TRANSACTION")
-                .map_err(|e| (0, e))?;
+            if let Err(e) = self.control("SET XACT_ABORT ON; BEGIN TRANSACTION", control()) {
+                self.end_batch("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION");
+                return Err(MsBatchError::BeforeAny(e));
+            }
         }
         let mut affected = 0u64;
         for (at, step) in steps.iter().enumerate() {
-            match self.run_step(step, timeout) {
+            let outcome = match left(deadline) {
+                Some(t) if t.is_zero() => Err(DbError::Timeout),
+                timeout => self.run_step(step, timeout),
+            };
+            match outcome {
                 Ok(n) => affected += n,
                 Err(e) => {
                     if transactional {
                         self.end_batch("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION");
                     }
-                    return Err((at, e));
+                    return Err(MsBatchError::Step(at, e));
                 }
             }
         }
         if transactional {
-            if let Err(e) = self.rows("COMMIT TRANSACTION") {
+            if let Err(e) = self.control("COMMIT TRANSACTION", control()) {
                 self.end_batch("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION");
-                return Err((steps.len() - 1, e));
+                return Err(MsBatchError::Commit(e));
             }
             self.end_batch("");
         }
         Ok(affected)
+    }
+
+    /// `BEGIN` or `COMMIT` as a plain batch, interruptible: the cancel handle or `timeout` stops
+    /// it with a TDS Attention.
+    fn control(&mut self, sql: &str, timeout: Option<Duration>) -> Result<()> {
+        let Self {
+            client, rt, cancel, ..
+        } = self;
+        rt.block_on(async {
+            interruptible!(client, &cancel.0, timeout, async {
+                client.simple_query(sql).await?.into_results().await
+            })
+        })
+        .map(|_| ())
     }
 
     /// One statement of a batch, interruptible and logged.
@@ -1189,7 +1231,16 @@ mod tests {
                 shown: &bad[0],
             },
         ];
-        assert_eq!(ms.run_batch(&steps, true, None).unwrap_err().0, 1);
+        assert!(matches!(
+            ms.run_batch(&steps, true, None),
+            Err(MsBatchError::Step(1, _))
+        ));
+        // no time left: the first step times out, and nothing ran
+        let gone = Some(Instant::now());
+        assert!(matches!(
+            ms.run_batch(&steps, true, gone),
+            Err(MsBatchError::Step(0, DbError::Timeout))
+        ));
 
         let p = ms.table_props("master", "dbo", &t).unwrap();
         assert_eq!(p.general.comment.as_deref(), Some("it's"));

@@ -297,8 +297,8 @@ fn list(
 
 fn row(tab: &DbRolesTab, entry: &RoleEntry, key: &str, cx: &mut Context<AppState>) -> AnyElement {
     let role = &entry.role;
-    let selected = tab.selected.as_deref() == Some(role.name.as_str());
-    let dirty = roles::role_dirty(&tab.batch, entry);
+    let selected = tab.pg_selected() == Some(role.name.as_str());
+    let dirty = roles::role_dirty(tab.batch.pg(), entry);
     let meta = if entry.new {
         "not created yet".to_string()
     } else if role.builtin {
@@ -362,7 +362,7 @@ fn row(tab: &DbRolesTab, entry: &RoleEntry, key: &str, cx: &mut Context<AppState
                 .when(role.expired, |this| {
                     this.child(badge("expired", theme::warning()))
                 })
-                .when(roles::drop_pending(&tab.batch, entry), |this| {
+                .when(roles::drop_pending(tab.batch.pg(), entry), |this| {
                     this.child(badge("drop", theme::danger()))
                 }),
         )
@@ -395,9 +395,9 @@ fn detail(
     };
     let role = &entry.role;
     let can_edit = advanced && !tab.applying() && !role.builtin;
-    let dropping = roles::drop_pending(&tab.batch, &entry);
-    let members = roles::membership_view(&tab.batch, &entry);
-    let params = roles::parameters_view(&tab.batch, &entry);
+    let dropping = roles::drop_pending(tab.batch.pg(), &entry);
+    let members = roles::membership_view(tab.batch.pg(), &entry);
+    let params = roles::parameters_view(tab.batch.pg(), &entry);
 
     let head = bar()
         .pr_2()
@@ -601,7 +601,7 @@ fn general(
     key: &str,
     cx: &mut Context<AppState>,
 ) -> Div {
-    let batch = &tab.batch;
+    let batch = tab.batch.pg();
     let name = entry.role.name.clone();
     let original = if entry.new {
         RoleForm::default()

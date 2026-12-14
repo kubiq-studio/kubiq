@@ -9,7 +9,7 @@
 use super::*;
 use crate::state::db::changes::ChangeBatch;
 use crate::state::db::ms_principals::{self as ms, LoginFlag, MsEntry, MsKind};
-use crate::state::db::roles::{RoleDialog, RoleDialogKind};
+use crate::state::db::roles::{RoleDialog, RoleDialogKind, Selection};
 use crate::ui::db::roles::{MsInputs, RolesWidgets};
 use gpui::Window;
 use gpui_component::input::{InputEvent, InputState};
@@ -51,12 +51,12 @@ impl AppState {
                     .logins
                     .iter()
                     .find(|l| l.name == entry.name)
-                    .and_then(|l| ms::login_view(&tab.ms_batch, l).default_database),
+                    .and_then(|l| ms::login_view(tab.batch.ms(), l).default_database),
                 MsKind::User => p
                     .users
                     .iter()
                     .find(|u| u.name == entry.name)
-                    .and_then(|u| ms::user_view(&tab.ms_batch, u).0),
+                    .and_then(|u| ms::user_view(tab.batch.ms(), u).0),
                 _ => None,
             };
             Some((entry, text.unwrap_or_default()))
@@ -113,7 +113,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if let Some(tab) = self.db_roles_mut(key, cx) {
-            tab.ms_selected = Some((kind, name.to_string()));
+            tab.selected = Some(Selection::Ms(kind, name.to_string()));
             tab.member_menu = false;
             tab.refill = true;
             cx.notify();
@@ -143,7 +143,10 @@ impl AppState {
         let Some(p) = tab.roles.as_ref().and_then(|r| r.as_ref().ok()?.as_ms()) else {
             return;
         };
-        f(&mut tab.ms_batch, p, &entry);
+        let Some(batch) = tab.batch.ms_mut() else {
+            return;
+        };
+        f(batch, p, &entry);
         tab.batch_error = None;
         cx.notify();
     }
@@ -282,12 +285,12 @@ impl AppState {
             if entry.builtin {
                 return;
             }
-            ms::toggle_drop(batch, &p.database, entry);
+            ms::toggle_drop(batch, p, &p.database, entry);
             gone = entry.new;
         });
         if let Some(tab) = self.db_roles_mut(key, cx) {
             if gone {
-                tab.ms_selected = None;
+                tab.selected = None;
                 tab.ms_reselect();
             }
             tab.refill = true;
@@ -320,7 +323,7 @@ impl AppState {
         if ms::taken(&entries, kind, &name) {
             return Some(format!("A principal named {name} exists."));
         }
-        let batch = &mut tab.ms_batch;
+        let batch = tab.batch.ms_mut()?;
         match kind {
             MsKind::Login => {
                 let password = at(1);
@@ -343,7 +346,7 @@ impl AppState {
             }),
         }
         tab.batch_error = None;
-        tab.ms_selected = Some((kind, name));
+        tab.selected = Some(Selection::Ms(kind, name));
         tab.refill = true;
         None
     }

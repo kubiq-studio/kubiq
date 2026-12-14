@@ -451,7 +451,14 @@ pub fn failed_batch(
              have run.\nError: {text}\nRead the database again before you retry."
         );
     }
-    let what = if failure.statement.is_empty() {
+    // `u32::MAX` names no change: the batch failed before its first step, or at its `COMMIT`.
+    let what = if failure.index == u32::MAX {
+        if failure.statement.is_empty() {
+            "before any statement ran".to_string()
+        } else {
+            format!("at {}, after every {unit}", failure.statement)
+        }
+    } else if failure.statement.is_empty() {
         format!("at {unit} {} before any statement ran", failure.index + 1)
     } else {
         format!("at {unit} {}: {}", failure.index + 1, failure.statement)
@@ -480,6 +487,7 @@ mod tests {
             agent: DbAgentSettings::default(),
             read_only: false,
             advanced: true,
+            extensions: true,
         }
     }
 
@@ -715,8 +723,12 @@ mod tests {
         };
         let question = write.question();
         let sql = question.options[0].preview.clone().unwrap();
-        assert!(sql.starts_with("CREATE LOGIN [new]"), "{sql}");
-        assert!(sql.ends_with("DROP LOGIN [old];"), "{sql}");
+        // The drops run first (`kubiq_db::mssql::change::phase`), so a name is free to reuse.
+        assert!(sql.starts_with("DROP LOGIN [old];"), "{sql}");
+        assert!(
+            sql.ends_with("CREATE LOGIN [new] WITH PASSWORD = N'xxxxxx';"),
+            "{sql}"
+        );
         assert!(!sql.contains("s3cret"), "{sql}");
         assert!(
             question.question.contains("2 schema or role changes"),
@@ -745,5 +757,21 @@ mod tests {
         assert!(text.contains("outcome is unknown"), "{text}");
         assert!(!text.contains("before any statement"), "{text}");
         assert!(text.contains("Read the database again"), "{text}");
+        // An index of u32::MAX names no change, and does not overflow.
+        let text = failed_batch(
+            &at(u32::MAX, "COMMIT", DbFailureKind::Query),
+            true,
+            "change",
+            "boom",
+        );
+        assert!(text.contains("at COMMIT, after every change"), "{text}");
+        let text = failed_batch(
+            &at(u32::MAX, "", DbFailureKind::Query),
+            true,
+            "change",
+            "boom",
+        );
+        assert!(text.contains("Failed before any statement ran"), "{text}");
+        assert!(!text.contains("change 0"), "{text}");
     }
 }

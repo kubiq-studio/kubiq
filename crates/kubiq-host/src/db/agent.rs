@@ -54,6 +54,11 @@ pub struct AgentConn {
     /// engine without one and for a read-only connection). The SQL servers' advanced tools need
     /// it, and each also needs an engine that serves it (`AdminFeature::served_by`).
     pub advanced: bool,
+    /// The advanced mode is in effect and serves an edition's agent tools
+    /// ([`AdminFeature::Extensions`]): so far, an advanced PostgreSQL connection only. An advanced
+    /// SQL Server connection reads `false` here, as it does in [`super::ReachConn::advanced`], so
+    /// an edition's PostgreSQL tool never runs on it.
+    pub extensions: bool,
 }
 
 /// One run an agent asks for.
@@ -136,6 +141,7 @@ impl AgentDb {
                 agent: c.agent,
                 read_only: c.config.read_only,
                 advanced: c.advanced,
+                extensions: super::reach::serves_extensions(c.advanced, c.config.kind),
             })
             .collect()
     }

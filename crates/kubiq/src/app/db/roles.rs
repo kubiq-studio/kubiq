@@ -12,7 +12,7 @@ use super::*;
 use crate::state::db::changes::ChangeBatch;
 use crate::state::db::roles::{
     self as roles, DbRolesTab, RoleAttr, RoleDialog, RoleDialogKind, RoleEntry, RoleSection,
-    RolesReply, db_roles_from_key, db_roles_key,
+    RolesReply, Selection, db_roles_from_key, db_roles_key,
 };
 use crate::state::db::tree::AdminPanel;
 use crate::state::settings::Status;
@@ -324,9 +324,10 @@ impl AppState {
             cx.notify();
             return;
         };
-        let form = roles::form_view(&tab.batch, &entry);
+        let batch = tab.batch.pg();
+        let form = roles::form_view(batch, &entry);
         let values = [
-            (RoleField::Name, roles::name_view(&tab.batch, &entry), ""),
+            (RoleField::Name, roles::name_view(batch, &entry), ""),
             (
                 RoleField::Password,
                 String::new(),
@@ -340,7 +341,7 @@ impl AppState {
             (RoleField::Limit, form.connection_limit.to_string(), "-1"),
             (
                 RoleField::Comment,
-                roles::comment_view(&tab.batch, &entry).unwrap_or_default(),
+                roles::comment_view(batch, &entry).unwrap_or_default(),
                 "",
             ),
         ];
@@ -394,7 +395,7 @@ impl AppState {
 
     pub(crate) fn db_roles_select(&mut self, key: &str, name: &str, cx: &mut Context<Self>) {
         if let Some(tab) = self.db_roles_mut(key, cx) {
-            tab.selected = Some(name.to_string());
+            tab.selected = Some(Selection::Pg(name.to_string()));
             tab.member_menu = false;
             tab.refill = true;
             cx.notify();
@@ -446,7 +447,10 @@ impl AppState {
         if entry.role.builtin {
             return;
         }
-        f(&mut tab.batch, &entry);
+        let Some(batch) = tab.batch.pg_mut() else {
+            return;
+        };
+        f(batch, &entry);
         tab.batch_error = None;
         cx.notify();
     }
@@ -628,7 +632,7 @@ impl AppState {
             RoleDialogKind::NewDatabaseRole => &["e.g.  readers"],
         };
         // the new login's password is masked
-        let masked = |ix: usize| kind == RoleDialogKind::NewLogin && ix == 1;
+        let masked = |ix: usize| kind.masked(ix);
         let inputs: Vec<Entity<InputState>> = placeholders
             .iter()
             .enumerate()
@@ -687,11 +691,13 @@ impl AppState {
         let (Some(dialog), Some(widgets)) = (tab.dialog.clone(), RolesWidgets::of(tab)) else {
             return;
         };
-        let text: Vec<String> = widgets
-            .dialog
-            .iter()
-            .map(|input| input.read(cx).value().trim().to_string())
-            .collect();
+        // a password is read as typed: never trimmed
+        let text = dialog.kind.field_texts(
+            widgets
+                .dialog
+                .iter()
+                .map(|input| input.read(cx).value().to_string()),
+        );
         let at = |i: usize| text.get(i).cloned().unwrap_or_default();
         let names = tab.names();
         // A Save while the batch runs keeps the dialog and what was typed in it.
@@ -717,17 +723,19 @@ impl AppState {
                 } else if names.contains(&name) {
                     Some(format!("A role named {name} exists."))
                 } else {
-                    if let Some(tab) = self.db_roles_mut(key, cx) {
+                    if let Some(tab) = self.db_roles_mut(key, cx)
+                        && let Some(batch) = tab.batch.pg_mut()
+                    {
                         let attrs = RoleAttrs {
                             login: dialog.flag.then_some(true),
                             ..RoleAttrs::default()
                         };
-                        tab.batch.set(PgChange::CreateRole {
+                        batch.set(PgChange::CreateRole {
                             name: name.clone(),
                             attrs,
                         });
                         tab.batch_error = None;
-                        tab.selected = Some(name);
+                        tab.selected = Some(Selection::Pg(name));
                         tab.section = RoleSection::General;
                         tab.refill = true;
                     }

@@ -23,7 +23,7 @@ use kubiq_db::pg::objects::{
 use kubiq_proto::db::{DbEditFailure, DbFailure};
 use kubiq_proto::ids::{DbConnId, DbQueryId};
 
-use super::changes::{ChangeBatch, Slot};
+use super::changes::{ChangeBatch, Slot, apply_failure};
 use super::table::describe_failure;
 
 /// What every object panel key starts with.
@@ -413,18 +413,11 @@ impl DbObjectTab {
                 Some(ObjectReply::Applied(n))
             }
             Err(failure) => {
-                let preview = self.batch.preview_at(failure.index as usize);
-                let tail = if self.batch.transactional() {
-                    "rolled back"
-                } else {
-                    "the statements before it ran"
-                };
-                let cause = describe_failure(&failure.failure);
-                self.busy_hint = cause.contains("Activity panel");
-                self.batch_error = Some(format!(
-                    "Change {} failed, {tail}: {cause}\n{preview}",
-                    failure.index + 1,
-                ));
+                self.busy_hint = describe_failure(&failure.failure).contains("Activity panel");
+                let batch = &self.batch;
+                self.batch_error = Some(apply_failure(&failure, batch.transactional(), |at| {
+                    batch.preview_at(at)
+                }));
                 Some(ObjectReply::Failed)
             }
         }

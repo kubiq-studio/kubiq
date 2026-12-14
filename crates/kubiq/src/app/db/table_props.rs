@@ -63,7 +63,10 @@ impl AppState {
         let Some(props) = tab.props.as_ref().and_then(|p| p.as_ref().ok()?.as_pg()) else {
             return;
         };
-        f(&mut tab.batch, &target(props), props);
+        let Some(batch) = tab.batch.pg_mut() else {
+            return;
+        };
+        f(batch, &target(props), props);
         tab.batch_error = None;
         cx.notify();
     }
@@ -89,9 +92,10 @@ impl AppState {
                 return None;
             };
             let g = &props.general;
-            let name = tab.batch.renamed_to().unwrap_or(&g.name).to_string();
+            let name = tab.batch.pg().renamed_to().unwrap_or(&g.name).to_string();
             let comment = match tab
                 .batch
+                .pg()
                 .get(&crate::state::db::changes::Slot::TableComment)
             {
                 Some(PgChange::SetTableComment { comment, .. }) => comment.clone(),
@@ -541,9 +545,10 @@ impl AppState {
                         .columns
                         .iter()
                         .find(|c| c.name == *name)
-                        .map(|c| tab.batch.column_view(&column_def(c))),
+                        .map(|c| tab.batch.pg().column_view(&column_def(c))),
                     DialogKind::EditNewColumn(name) => tab
                         .batch
+                        .pg()
                         .added_columns()
                         .into_iter()
                         .find(|c| c.name == *name)

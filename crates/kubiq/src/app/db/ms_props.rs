@@ -71,7 +71,10 @@ impl AppState {
         let Some(props) = tab.props.as_ref().and_then(|p| p.as_ref().ok()?.as_ms()) else {
             return;
         };
-        f(&mut tab.ms_batch, &ms_changes::target(props), props);
+        let Some(batch) = tab.batch.ms_mut() else {
+            return;
+        };
+        f(batch, &ms_changes::target(props), props);
         tab.batch_error = None;
         cx.notify();
     }
@@ -88,8 +91,8 @@ impl AppState {
         let Some((name, comment)) = self.db_tab_mut(key, cx).and_then(|tab| {
             tab.props_refill = false;
             let g = &tab.ms_props()?.general;
-            let name = tab.ms_batch.renamed_to().unwrap_or(&g.name).to_string();
-            let comment = match tab.ms_batch.get(&MsSlot::TableComment) {
+            let name = tab.batch.ms().renamed_to().unwrap_or(&g.name).to_string();
+            let comment = match tab.batch.ms().get(&MsSlot::TableComment) {
                 Some(MsChange::SetTableComment { comment, .. }) => comment.clone(),
                 _ => g.comment.clone(),
             };
@@ -201,17 +204,8 @@ impl AppState {
         name: &str,
         cx: &mut Context<Self>,
     ) {
-        self.db_ms_props_edit(key, cx, |batch, table, _| {
-            let slot = MsSlot::DropConstraint(name.to_string());
-            if batch.has(&slot) {
-                batch.unset(&slot);
-            } else {
-                batch.unset(&MsSlot::CheckConstraint(name.to_string()));
-                batch.set(MsChange::DropConstraint {
-                    table: table.clone(),
-                    name: name.to_string(),
-                });
-            }
+        self.db_ms_props_edit(key, cx, |batch, table, props| {
+            ms_changes::toggle_drop_constraint(batch, table, props, name);
         });
     }
 
@@ -297,7 +291,7 @@ impl AppState {
         let Some(props) = tab.ms_props() else {
             return;
         };
-        let batch = &tab.ms_batch;
+        let batch = tab.batch.ms();
         let mut dialog = PropsDialog::new(kind.clone());
         let (values, placeholders): (Vec<String>, Vec<&str>) = match &kind {
             DialogKind::AddColumn | DialogKind::EditColumn(_) | DialogKind::EditNewColumn(_) => {
@@ -459,6 +453,9 @@ impl AppState {
                             return;
                         }
                     };
+                    // a collation belongs to a character type only
+                    let collation = optional(at(3))
+                        .filter(|_| at(6).is_empty() && ms_changes::takes_collation(&at(1)));
                     let column = ColumnDef {
                         name: at(0),
                         data_type: at(1),
@@ -468,7 +465,7 @@ impl AppState {
                         identity,
                         computed: optional(at(6)),
                         persisted: dialog.flags[1],
-                        collation: optional(at(3)),
+                        collation,
                         sparse: dialog.flags[2],
                         comment: optional(at(4)),
                     };
@@ -507,6 +504,9 @@ impl AppState {
                         definition: at(1),
                         nocheck: dialog.flags[0],
                     });
+                }
+                DialogKind::AddIndex if props.general.memory_optimized => {
+                    error = Some("Cannot add the index: the table is memory-optimized.".into());
                 }
                 DialogKind::AddIndex => {
                     let columns = list(&at(1));
@@ -551,15 +551,15 @@ impl AppState {
                         error = Some("A grant needs a principal and a permission.".to_string());
                         return;
                     }
-                    let wanted = Some(if dialog.flags[0] {
-                        kubiq_db::mssql::MsGrantState::GrantWithGrant
-                    } else {
-                        kubiq_db::mssql::MsGrantState::Grant
-                    });
+                    // a grant only adds: what the grantee holds already stays
                     for permission in ticked {
-                        let held = ms_changes::held_permission(props, &grantee, permission);
-                        ms_changes::set_permission(
-                            batch, table, &grantee, permission, held, wanted,
+                        ms_changes::grant_permission(
+                            batch,
+                            table,
+                            props,
+                            &grantee,
+                            permission,
+                            dialog.flags[0],
                         );
                     }
                 }

@@ -212,7 +212,7 @@ pub(super) fn read(
     };
     let keys = index_cols(
         "(ic.key_ordinal > 0 OR (i.type = 6 AND ic.is_included_column = 1))",
-        " + CASE WHEN i.type IN (5, 6) THEN N'' WHEN ic.is_descending_key = 1 THEN N' DESC' \
+        " + CASE WHEN i.type IN (5, 6, 7) THEN N'' WHEN ic.is_descending_key = 1 THEN N' DESC' \
          ELSE N' ASC' END",
     );
     let included = index_cols("ic.is_included_column = 1 AND i.type NOT IN (5, 6)", "");
@@ -226,14 +226,16 @@ pub(super) fn read(
            CAST((SELECT SUM(au.used_pages) FROM {db}.sys.partitions pp \
                  JOIN {db}.sys.allocation_units au ON au.container_id = pp.partition_id \
                  WHERE pp.object_id = i.object_id AND pp.index_id = i.index_id) AS nvarchar(20)), \
-           CAST(ep.value AS nvarchar(4000)), CAST(i.index_id AS nvarchar(10)) \
+           CAST(ep.value AS nvarchar(4000)), CAST(i.index_id AS nvarchar(10)), \
+           CAST(hi.bucket_count AS nvarchar(20)) \
          FROM {db}.sys.indexes i \
+         LEFT JOIN {db}.sys.hash_indexes hi ON hi.object_id = i.object_id AND hi.index_id = i.index_id \
          LEFT JOIN {db}.sys.data_spaces ds ON ds.data_space_id = i.data_space_id AND ds.type = 'FG' \
          LEFT JOIN {db}.sys.partitions p ON p.object_id = i.object_id AND p.index_id = i.index_id \
            AND p.partition_number = 1 \
          LEFT JOIN {db}.sys.extended_properties ep ON ep.class = 7 AND ep.major_id = i.object_id \
            AND ep.minor_id = i.index_id AND ep.name = N'MS_Description' \
-         WHERE i.object_id = {oid} AND i.type > 0 \
+         WHERE i.object_id = {oid} AND i.type > 0 AND i.is_hypothetical = 0 \
          ORDER BY i.is_primary_key DESC, i.name"
     ))?;
     let usage = rows(&format!(
@@ -416,6 +418,18 @@ fn shape_constraints(
     let mut out = Vec::new();
     for r in keys {
         let pk = st(r, 1).trim() == "PK";
+        let kind = st(r, 2);
+        let mut cols = list(r, 3);
+        if kind.contains("HASH") {
+            // a hash index has no sort order
+            for c in &mut cols {
+                for dir in [" ASC", " DESC"] {
+                    if let Some(bare) = c.strip_suffix(dir) {
+                        *c = bare.to_string();
+                    }
+                }
+            }
+        }
         out.push(MsConstraint {
             name: st(r, 0),
             kind: if pk {
@@ -426,8 +440,8 @@ fn shape_constraints(
             definition: format!(
                 "{} {} ({})",
                 if pk { "PRIMARY KEY" } else { "UNIQUE" },
-                st(r, 2),
-                list(r, 3).join(", ")
+                kind,
+                cols.join(", ")
             ),
             trusted: true,
             enabled: true,
@@ -507,6 +521,7 @@ fn indexes(g: &MsTableGeneral, index_rows: &[Row], usage: &[Row]) -> Vec<MsIndex
                 updates: counter(4),
                 comment: s(r, 13),
                 definition: String::new(),
+                bucket_count: num(r, 15),
             };
             if !idx.constraint() {
                 idx.definition = render_index(g, &idx);
@@ -791,6 +806,14 @@ mod tests {
                 .iter()
                 .any(|q| q.contains("WHERE c.object_id = 245575913"))
         );
+        // a hypothetical index (left by the tuning advisor) is no index
+        assert!(
+            queries
+                .iter()
+                .any(|q| q.contains("FROM [Shop].sys.indexes i")
+                    && q.contains("i.is_hypothetical = 0")
+                    && q.contains("[Shop].sys.hash_indexes hi"))
+        );
     }
 
     #[test]
@@ -834,6 +857,43 @@ mod tests {
         assert_eq!(c[2].definition, "CHECK ([q]>(0))");
         assert!(c[2].trusted && !c[2].enabled);
         assert_eq!(c[3].definition, "DEFAULT ((0)) FOR [q]");
+        // a hash key has no sort order
+        let hash = vec![row(&[
+            Some("PK_m"),
+            Some("PK"),
+            Some("NONCLUSTERED HASH"),
+            Some("[id] ASC\u{1f}[b] ASC"),
+            None,
+        ])];
+        let c = shape_constraints(&hash, &[], &[], &[]);
+        assert_eq!(c[0].definition, "PRIMARY KEY NONCLUSTERED HASH ([id], [b])");
+    }
+
+    #[test]
+    fn a_hash_index_reads_its_bucket_count() {
+        let g = MsTableGeneral {
+            schema: "dbo".into(),
+            name: "m".into(),
+            memory_optimized: true,
+            ..Default::default()
+        };
+        let mut cells: Vec<Option<&str>> = vec![Some("ix"), Some("NONCLUSTERED HASH")];
+        cells.extend([
+            Some("0"),
+            Some("0"),
+            Some("0"),
+            Some("[c]"),
+            None,
+            None,
+            Some("0"),
+        ]);
+        cells.extend([Some("0"), None, None, None, None, Some("2"), Some("64")]);
+        let out = indexes(&g, &[row(&cells)], &[]);
+        assert_eq!(out[0].bucket_count, Some(64));
+        assert_eq!(
+            out[0].definition,
+            "ALTER TABLE [dbo].[m] ADD INDEX [ix] NONCLUSTERED HASH ([c]) WITH (BUCKET_COUNT = 64)"
+        );
     }
 
     #[test]

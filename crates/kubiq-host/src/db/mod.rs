@@ -1008,6 +1008,7 @@ impl Inner {
         // A connection string pasted with a password in it: the password goes where passwords go.
         let pasted = store::scrub(&mut config);
         let mut list = self.load(project, project_path);
+        let before = list.iter().find(|c| c.id == id).cloned();
         let index = match list.iter().position(|c| c.id == id) {
             Some(index) => {
                 list[index].config = config;
@@ -1034,6 +1035,11 @@ impl Inner {
             }
         }
         self.write(project, project_path, &list);
+        let secret_kept = matches!(password, SecretEdit::Keep) && pasted.is_none();
+        let advanced_only = secret_kept
+            && before
+                .as_ref()
+                .is_some_and(|before| advanced_only(before, &list[index]));
         let typed = match password {
             SecretEdit::Set(secret) => Some(secret.expose().to_string()),
             SecretEdit::Keep => pasted,
@@ -1051,7 +1057,14 @@ impl Inner {
                 let _ = self.secrets.remember(project, id, &typed, false);
             }
         }
-        if existing {
+        if advanced_only {
+            // Only the advanced mode changed: a tab's session, and the transaction it may hold,
+            // stays. The sessions that serve the mode's panels and jobs redial.
+            self.drop_where(|key, held| {
+                held.conn == id && !matches!(key, Key::Tab(..) | Key::Agent(..))
+            });
+            self.close_reaches(id);
+        } else if existing {
             self.drop_where(|_, held| held.conn == id);
             self.close_reaches(id);
         }
@@ -1067,6 +1080,12 @@ impl Inner {
         list.retain(|c| c.id != id);
         self.write(project, project_path, &list);
     }
+}
+
+/// Whether a save changed nothing but the advanced mode: same definition, agent settings and SSH
+/// profile. The password is the caller's to check.
+fn advanced_only(before: &StoredConnection, after: &StoredConnection) -> bool {
+    before.config == after.config && before.agent == after.agent && before.ssh == after.ssh
 }
 
 /// One `SaveDbConnection`, unpacked.

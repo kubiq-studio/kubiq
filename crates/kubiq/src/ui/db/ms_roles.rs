@@ -10,6 +10,10 @@
 //! roles. A user shows its login (with *Map to login* for an orphan), its default schema and its
 //! database roles. A role shows its members, with *Add member*.
 //!
+//! A user whose login the session cannot see, when it cannot see every login, shows its orphan
+//! state as unknown and offers no *Map to login*. On Azure SQL Database the host reads no logins
+//! and no server roles, and the Server group says why.
+//!
 //! Every edit is a pending change; this file draws, and every gesture is a method of
 //! [`AppState`] in `app/db/ms_roles.rs`.
 
@@ -141,6 +145,20 @@ fn list(
         if kind == MsKind::Login {
             rows.push(group_title("Server".to_string()));
         }
+        // Azure SQL Database shows a user database no logins: they are managed in master
+        if kind.server() && p.logins_hidden {
+            if kind == MsKind::Login {
+                rows.push(
+                    help(
+                        "Logins and server roles not shown: Azure SQL Database manages them in \
+                         the master database. Connect to master to edit them.",
+                    )
+                    .px_2()
+                    .into_any_element(),
+                );
+            }
+            continue;
+        }
         if kind == MsKind::User {
             rows.push(group_title(format!("Database {}", p.database)));
         }
@@ -204,8 +222,8 @@ fn group_title(title: String) -> AnyElement {
 }
 
 fn row(tab: &DbRolesTab, entry: &MsEntry, key: &str, cx: &mut Context<AppState>) -> AnyElement {
-    let selected = tab.ms_selected.as_ref() == Some(&(entry.kind, entry.name.clone()));
-    let dirty = ms::dirty(&tab.ms_batch, entry);
+    let selected = tab.ms_selected() == Some((entry.kind, entry.name.as_str()));
+    let dirty = ms::dirty(tab.batch.ms(), entry);
     let (kind, name) = (entry.kind, entry.name.clone());
     let id = format!("db-ms-row:{key}:{:?}:{}", entry.kind, entry.name);
     div()
@@ -257,7 +275,7 @@ fn row(tab: &DbRolesTab, entry: &MsEntry, key: &str, cx: &mut Context<AppState>)
                 .when(entry.orphaned, |this| {
                     this.child(badge("orphaned", theme::warning()))
                 })
-                .when(ms::drop_pending(&tab.ms_batch, entry), |this| {
+                .when(ms::drop_pending(tab.batch.ms(), entry), |this| {
                     this.child(badge("drop", theme::danger()))
                 }),
         )
@@ -290,7 +308,7 @@ fn detail(
             .into_any_element();
     };
     let can_edit = advanced && !tab.applying() && !entry.builtin;
-    let dropping = ms::drop_pending(&tab.ms_batch, &entry);
+    let dropping = ms::drop_pending(tab.batch.ms(), &entry);
     let head = bar()
         .pr_2()
         .gap_2()
@@ -437,7 +455,7 @@ fn login(
     key: &str,
     cx: &mut Context<AppState>,
 ) -> gpui::Div {
-    let roles = ms::login_roles(p, &tab.ms_batch, &entry.name);
+    let roles = ms::login_roles(p, tab.batch.ms(), &entry.name);
     let server_roles = form_group(
         "Server roles",
         memberships(&roles, &entry.name, true, can_edit, key, cx),
@@ -453,7 +471,7 @@ fn login(
             ))
             .child(server_roles);
     };
-    let batch = &tab.ms_batch;
+    let batch = tab.batch.ms();
     let form = ms::login_view(batch, login);
     let was = ms::LoginForm::of(login);
     let sql_login = login.login_type == MsLoginType::Sql;
@@ -568,7 +586,7 @@ fn user(
     key: &str,
     cx: &mut Context<AppState>,
 ) -> gpui::Div {
-    let roles = ms::user_roles(p, &tab.ms_batch, &entry.name);
+    let roles = ms::user_roles(p, tab.batch.ms(), &entry.name);
     let database_roles = form_group(
         "Database roles",
         memberships(&roles, &entry.name, false, can_edit, key, cx),
@@ -583,8 +601,11 @@ fn user(
             ))
             .child(database_roles);
     };
-    let (schema, login) = ms::user_view(&tab.ms_batch, user);
+    let (schema, login) = ms::user_view(tab.batch.ms(), user);
     let remapped = login != user.login;
+    // the orphan state is known only when the session sees every login
+    let orphaned = user.orphan_known && user.orphaned;
+    let unknown = ms::orphan_unknown(user);
     let mut login_rows = vec![
         div()
             .flex()
@@ -593,20 +614,34 @@ fn user(
             .gap_2()
             .child(div().flex_1().child(value_box(
                 eid("db-ms-user-login", key),
-                login.clone().unwrap_or_else(|| "Without login".into()),
+                login.clone().unwrap_or_else(|| {
+                    if unknown {
+                        "Login not visible".into()
+                    } else {
+                        "Without login".into()
+                    }
+                }),
             )))
-            .when(user.orphaned && !remapped, |this| {
+            .when(orphaned && !remapped, |this| {
                 this.child(badge("orphaned", theme::warning()))
+            })
+            .when(unknown && !remapped, |this| {
+                this.child(badge("orphan state unknown", theme::text_muted()))
             })
             .when(remapped, |this| this.child(badge("remap", theme::accent())))
             .into_any_element(),
     ];
-    if user.orphaned {
+    if unknown {
+        login_rows.push(help(
+            "Orphan state unknown: the session cannot see every login (VIEW ANY DEFINITION or ALTER ANY LOGIN, never on Azure SQL Database). The user's login may exist and be hidden.",
+        ).into_any_element());
+    }
+    if orphaned {
         login_rows.push(help(
             "The user's SID has no login on this server, as after a restore on another server. Map it to a login to fix it.",
         ).into_any_element());
     }
-    if can_edit && (user.orphaned || user.login.is_some()) {
+    if can_edit && !unknown && (orphaned || user.login.is_some()) {
         let logins: Vec<String> = p
             .logins
             .iter()
@@ -671,7 +706,7 @@ fn role(
 ) -> gpui::Div {
     let server = entry.kind == MsKind::ServerRole;
     let can_edit = can_edit && !entry.builtin;
-    let members = ms::role_members(p, &tab.ms_batch, entry.kind, &entry.name);
+    let members = ms::role_members(p, tab.batch.ms(), entry.kind, &entry.name);
     let mut rows: Vec<AnyElement> = members
         .iter()
         .map(|m| {

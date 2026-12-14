@@ -928,7 +928,10 @@ impl AppState {
         };
         prompt.request = None;
         if let Err(failure) = result {
-            prompt.error = Some(crate::state::db::table::describe_failure(&failure.failure));
+            prompt.error = Some(
+                crate::state::db::changes::batch_failure(&failure)
+                    .unwrap_or_else(|| crate::state::db::table::describe_failure(&failure.failure)),
+            );
             cx.notify();
             return;
         }

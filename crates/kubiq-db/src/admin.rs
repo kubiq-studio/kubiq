@@ -78,9 +78,7 @@ impl AdminBatch {
             AdminBatch::Pg(changes) => changes
                 .get(item)
                 .map_or_else(|| Ok(Vec::new()), |c| pg::change::render(c, mode)),
-            AdminBatch::Ms(changes) => changes
-                .get(item)
-                .map_or_else(|| Ok(Vec::new()), |c| mssql::change::render(c, mode)),
+            AdminBatch::Ms(changes) => mssql::change::render_in_batch(changes, item, mode),
         }
     }
 
@@ -240,17 +238,20 @@ mod tests {
             },
             options: Default::default(),
         };
-        let batch = AdminBatch::Ms(vec![drop, create]);
+        let batch = AdminBatch::Ms(vec![create, drop]);
         assert_eq!(batch.engine(), DbKind::MsSql);
         assert_eq!(batch.len(), 2);
-        // a drop runs after a create, whatever the order given
+        // a drop runs before a create, whatever the order given
         assert_eq!(batch.run_order(), [1, 0]);
         assert!(batch.validate().is_ok() && batch.is_transactional());
         let preview = batch.render(Render::Preview).unwrap();
-        assert_eq!(preview.last().map(String::as_str), Some("DROP LOGIN [old]"));
+        assert_eq!(
+            preview.first().map(String::as_str),
+            Some("DROP LOGIN [old]")
+        );
         assert!(!preview.concat().contains("s3cret"));
-        assert!(batch.render_item(1, Render::Run).unwrap()[0].contains("s3cret"));
-        assert!(batch.item_carries_secret(1) && !batch.item_carries_secret(0));
+        assert!(batch.render_item(0, Render::Run).unwrap()[0].contains("s3cret"));
+        assert!(batch.item_carries_secret(0) && !batch.item_carries_secret(1));
         assert!(batch.render_item(2, Render::Run).unwrap().is_empty());
         assert_eq!(AdminBatch::Pg(vec![]).run_order(), Vec::<usize>::new());
     }

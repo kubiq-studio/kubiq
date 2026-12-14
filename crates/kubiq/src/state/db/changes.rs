@@ -15,12 +15,16 @@
 //! names its columns as the Columns view shows them, that is by their new names, so it runs after
 //! the column renames.
 
+use kubiq_db::mssql::change::MsChange;
 use kubiq_db::pg::acl::{TABLE_PRIVILEGES_17, rank};
 use kubiq_db::pg::change::{
     ColumnDef, Grantee, PgChange, Render, TableTarget, batch_is_transactional, carries_secret,
     render, render_batch,
 };
 use kubiq_db::pg::{PgColumn, TableProps};
+use kubiq_proto::db::{DbEditFailure, DbFailureKind};
+
+use super::table::describe_failure;
 
 /// What one pending change edits. Two changes with the same slot cannot both be pending.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -376,6 +380,11 @@ pub trait AdminChange: Clone + std::fmt::Debug + PartialEq + Eq {
     /// The change as it runs, given every pending change: a rename that runs first renames what
     /// it names.
     fn prepared(&self, all: &[Self]) -> Self;
+    /// The slots of the pending changes that are one edit with this one, given every pending
+    /// change: removing either from the Pending strip removes both ([`ChangeBatch::remove`]).
+    fn companions(&self, _all: &[Self]) -> Vec<Self::Slot> {
+        Vec::new()
+    }
     /// What a destructive change loses, as the confirm names it. `None`: not destructive.
     fn target(&self) -> Option<String>;
     fn render(&self, mode: Render) -> Result<Vec<String>, String>;
@@ -606,10 +615,13 @@ impl<C: AdminChange> ChangeBatch<C> {
         }
     }
 
-    /// Drop the change at `index` of [`Self::changes`].
+    /// Drop the change at `index` of [`Self::changes`], with its companions
+    /// ([`AdminChange::companions`]).
     pub fn remove(&mut self, index: usize) {
         if index < self.changes.len() {
+            let companions = self.changes[index].companions(&self.changes);
             self.changes.remove(index);
+            self.changes.retain(|c| !companions.contains(&c.slot()));
         }
     }
 
@@ -727,8 +739,7 @@ impl<C: AdminChange> ChangeBatch<C> {
 }
 
 /// What a tab or panel's Pending strip, Apply and its reply need of a batch, whatever its
-/// engine. A tab holds one batch per engine and answers the one in use
-/// ([`super::table::DbTableTab::pending`]).
+/// engine. A tab holds one [`TabBatch`] and answers through [`TabBatch::pending`].
 pub trait PendingBatch {
     fn len(&self) -> usize;
     fn is_empty(&self) -> bool;
@@ -785,6 +796,133 @@ impl<C: AdminChange> PendingBatch for ChangeBatch<C> {
     fn wire(&self) -> kubiq_db::admin::AdminBatch {
         ChangeBatch::wire(self)
     }
+}
+
+/// An empty batch of each engine, for a read of the other engine's batch.
+static NO_PG: ChangeBatch<PgChange> = ChangeBatch {
+    changes: Vec::new(),
+};
+static NO_MS: ChangeBatch<MsChange> = ChangeBatch {
+    changes: Vec::new(),
+};
+
+/// The pending batch of a table tab or of the principals panel: one engine's. A tab starts as
+/// PostgreSQL's and takes its engine from the properties or the principals the host sends
+/// ([`Self::engine`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TabBatch {
+    Pg(ChangeBatch<PgChange>),
+    Ms(ChangeBatch<MsChange>),
+}
+
+impl Default for TabBatch {
+    fn default() -> Self {
+        TabBatch::Pg(ChangeBatch::default())
+    }
+}
+
+impl TabBatch {
+    /// Make the batch SQL Server's (`ms`) or PostgreSQL's. A batch of the other engine is
+    /// dropped: it acts on objects the tab no longer shows.
+    pub fn engine(&mut self, ms: bool) {
+        match (ms, &*self) {
+            (true, TabBatch::Pg(_)) => *self = TabBatch::Ms(ChangeBatch::default()),
+            (false, TabBatch::Ms(_)) => *self = TabBatch::Pg(ChangeBatch::default()),
+            _ => {}
+        }
+    }
+
+    pub fn pending(&self) -> &dyn PendingBatch {
+        match self {
+            TabBatch::Pg(b) => b,
+            TabBatch::Ms(b) => b,
+        }
+    }
+
+    pub fn pending_mut(&mut self) -> &mut dyn PendingBatch {
+        match self {
+            TabBatch::Pg(b) => b,
+            TabBatch::Ms(b) => b,
+        }
+    }
+
+    /// The PostgreSQL batch. A SQL Server tab reads an empty one.
+    pub fn pg(&self) -> &ChangeBatch<PgChange> {
+        match self {
+            TabBatch::Pg(b) => b,
+            TabBatch::Ms(_) => &NO_PG,
+        }
+    }
+
+    /// The SQL Server batch. A PostgreSQL tab reads an empty one.
+    pub fn ms(&self) -> &ChangeBatch<MsChange> {
+        match self {
+            TabBatch::Ms(b) => b,
+            TabBatch::Pg(_) => &NO_MS,
+        }
+    }
+
+    /// The PostgreSQL batch to edit. `None` on a SQL Server tab.
+    pub fn pg_mut(&mut self) -> Option<&mut ChangeBatch<PgChange>> {
+        match self {
+            TabBatch::Pg(b) => Some(b),
+            TabBatch::Ms(_) => None,
+        }
+    }
+
+    /// The SQL Server batch to edit. `None` on a PostgreSQL tab.
+    pub fn ms_mut(&mut self) -> Option<&mut ChangeBatch<MsChange>> {
+        match self {
+            TabBatch::Ms(b) => Some(b),
+            TabBatch::Pg(_) => None,
+        }
+    }
+}
+
+/// The text of a failure that names no change of the batch, or `None` when it names one: a
+/// failure at `COMMIT`, or one before any change ran (index `u32::MAX`). A `COMMIT` that timed
+/// out, was cancelled or lost the connection has an unknown outcome: the text never says
+/// "rolled back" then.
+pub fn batch_failure(failure: &DbEditFailure) -> Option<String> {
+    let cause = describe_failure(&failure.failure);
+    if failure.statement == "COMMIT" {
+        let unknown = matches!(
+            failure.failure.kind,
+            DbFailureKind::Timeout | DbFailureKind::Cancelled | DbFailureKind::Disconnected
+        );
+        return Some(if unknown {
+            format!("Batch failed at COMMIT, outcome unknown: {cause}")
+        } else {
+            let cause = cause
+                .strip_prefix("COMMIT failed, and the batch was rolled back: ")
+                .unwrap_or(&cause);
+            format!("Batch failed at COMMIT, rolled back: {cause}")
+        });
+    }
+    (failure.index == u32::MAX).then(|| format!("Batch failed before any change ran: {cause}"))
+}
+
+/// The text of a failed Apply: [`batch_failure`], else the failing change by its place in the
+/// batch as sent, `tail` (what became of the other changes) and its `preview` text.
+pub fn apply_failure(
+    failure: &DbEditFailure,
+    transactional: bool,
+    preview: impl FnOnce(usize) -> String,
+) -> String {
+    if let Some(text) = batch_failure(failure) {
+        return text;
+    }
+    let tail = if transactional {
+        "rolled back"
+    } else {
+        "the statements before it ran"
+    };
+    format!(
+        "Change {} failed, {tail}: {}\n{}",
+        failure.index + 1,
+        describe_failure(&failure.failure),
+        preview(failure.index as usize)
+    )
 }
 
 impl ChangeBatch<PgChange> {
@@ -1071,6 +1209,85 @@ mod tests {
             data_type: "text".into(),
             ..ColumnDef::default()
         }
+    }
+
+    #[test]
+    fn a_failure_that_names_no_change_says_so_and_an_unknown_commit_is_never_rolled_back() {
+        use kubiq_proto::db::DbFailure;
+        let fail =
+            |index: u32, statement: &str, kind: DbFailureKind, message: &str| DbEditFailure {
+                index,
+                statement: statement.into(),
+                failure: DbFailure::new(kind, message),
+            };
+        let preview = |at: usize| format!("preview {at}");
+        // before any change ran
+        let text = apply_failure(
+            &fail(u32::MAX, "", DbFailureKind::Query, "no permission"),
+            true,
+            preview,
+        );
+        assert_eq!(text, "Batch failed before any change ran: no permission");
+        assert!(!text.contains("4294967296"));
+        // a COMMIT with no answer: the outcome is unknown, whatever the index
+        for index in [u32::MAX, 3] {
+            let text = apply_failure(
+                &fail(
+                    index,
+                    "COMMIT",
+                    DbFailureKind::Timeout,
+                    "COMMIT did not answer",
+                ),
+                true,
+                preview,
+            );
+            assert!(
+                text.contains("outcome unknown") && !text.contains("rolled back"),
+                "{text}"
+            );
+        }
+        for kind in [DbFailureKind::Cancelled, DbFailureKind::Disconnected] {
+            let text = batch_failure(&fail(u32::MAX, "COMMIT", kind, "gone")).unwrap();
+            assert!(text.contains("outcome unknown"), "{text}");
+        }
+        // a COMMIT the server refused was rolled back
+        let text = apply_failure(
+            &fail(
+                u32::MAX,
+                "COMMIT",
+                DbFailureKind::Query,
+                "COMMIT failed, and the batch was rolled back: deadlock",
+            ),
+            true,
+            preview,
+        );
+        assert_eq!(text, "Batch failed at COMMIT, rolled back: deadlock");
+        // a change's failure names the change
+        let text = apply_failure(&fail(1, "x", DbFailureKind::Query, "bad"), false, preview);
+        assert_eq!(
+            text,
+            "Change 2 failed, the statements before it ran: bad\npreview 1"
+        );
+    }
+
+    #[test]
+    fn a_tab_batch_takes_its_engine_from_what_arrives() {
+        let mut batch = TabBatch::default();
+        batch.pg_mut().unwrap().set(PgChange::SetOwner {
+            table: table(),
+            owner: "app".into(),
+        });
+        assert_eq!(batch.pending().len(), 1);
+        assert!(batch.ms().is_empty() && batch.ms_mut().is_none());
+        batch.engine(false);
+        assert_eq!(batch.pending().len(), 1, "the same engine keeps the batch");
+        batch.engine(true);
+        assert!(batch.pending().is_empty() && batch.pg_mut().is_none());
+        assert!(batch.pg().is_empty() && batch.ms_mut().is_some());
+        assert!(matches!(
+            batch.pending().wire(),
+            kubiq_db::admin::AdminBatch::Ms(_)
+        ));
     }
 
     #[test]

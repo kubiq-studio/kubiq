@@ -112,7 +112,7 @@ fn general(
     cx: &mut Context<AppState>,
 ) -> Div {
     let g = &props.general;
-    let batch = &edit.tab.ms_batch;
+    let batch = edit.tab.batch.ms();
     let key = edit.key;
     let schema_owner = format!("Schema owner ({})", g.schema_owner);
     let owner = match batch.get(&MsSlot::Owner) {
@@ -284,7 +284,7 @@ fn details(
 }
 
 fn columns(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> AnyElement {
-    let batch = &edit.tab.ms_batch;
+    let batch = edit.tab.batch.ms();
     let mut rows: Vec<GridRow> = props
         .columns
         .iter()
@@ -448,7 +448,7 @@ fn constraint_kind(kind: MsConstraintKind) -> &'static str {
 }
 
 fn constraints(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> AnyElement {
-    let batch = &edit.tab.ms_batch;
+    let batch = edit.tab.batch.ms();
     let mut rows: Vec<GridRow> = props
         .constraints
         .iter()
@@ -499,16 +499,19 @@ fn constraints(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> A
                     .into_any_element(),
                 );
             }
-            row.actions.extend(drop_actions(
-                edit,
-                "db-ms-con",
-                &constraint.name,
-                "constraint",
-                dropped,
-                None,
-                |this, key, name, _, cx| this.db_ms_props_toggle_drop_constraint(key, name, cx),
-                cx,
-            ));
+            // a DEFAULT constraint is edited through its column's default, never dropped here
+            if constraint.kind != MsConstraintKind::Default {
+                row.actions.extend(drop_actions(
+                    edit,
+                    "db-ms-con",
+                    &constraint.name,
+                    "constraint",
+                    dropped,
+                    None,
+                    |this, key, name, _, cx| this.db_ms_props_toggle_drop_constraint(key, name, cx),
+                    cx,
+                ));
+            }
             row
         })
         .collect();
@@ -570,7 +573,7 @@ fn count(n: Option<i64>) -> String {
 }
 
 fn indexes(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> AnyElement {
-    let batch = &edit.tab.ms_batch;
+    let batch = edit.tab.batch.ms();
     let mut rows: Vec<GridRow> = props
         .indexes
         .iter()
@@ -659,7 +662,15 @@ fn indexes(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> AnyEl
             rows.push(row);
         }
     }
-    let add = add_button(edit, "db-ms-idx-add", "Add index", DialogKind::AddIndex, cx);
+    // a memory-optimized table takes no CREATE INDEX: its indexes are added by ALTER TABLE
+    let add = if props.general.memory_optimized {
+        edit.can_edit.then(|| {
+            muted("Memory-optimized table: an index is added with ALTER TABLE \u{2026} ADD INDEX.")
+                .into_any_element()
+        })
+    } else {
+        add_button(edit, "db-ms-idx-add", "Add index", DialogKind::AddIndex, cx)
+    };
     grid(
         "db-ms-indexes",
         edit.key,
@@ -693,7 +704,7 @@ fn state_label(state: Option<MsGrantState>) -> (&'static str, gpui::Rgba) {
 /// One row per principal, one cell per permission. A cell cycles none, Grant, With grant, Deny
 /// on a click; a pending cell sits on the edited tint. The column permissions follow, read-only.
 fn permissions(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> AnyElement {
-    let batch = &edit.tab.ms_batch;
+    let batch = edit.tab.batch.ms();
     let held_names = ms_changes::grantees(props);
     let mut grantees: Vec<String> = held_names.iter().map(|g| g.to_string()).collect();
     grantees.extend(ms_changes::new_grantees(batch, &held_names));

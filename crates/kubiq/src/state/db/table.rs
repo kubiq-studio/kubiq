@@ -19,9 +19,8 @@ use kubiq_proto::db::{
 };
 use kubiq_proto::ids::{DbConnId, DbQueryId, DbSessionId};
 
-use kubiq_db::mssql::change::MsChange;
-
-use super::changes::{ChangeBatch, PendingBatch};
+use super::changes::{PendingBatch, TabBatch, apply_failure};
+use super::ms_changes;
 
 /// The page sizes the toolbar steps through; the first request uses [`DEFAULT_PAGE_SIZE`].
 pub const PAGE_SIZES: [u32; 5] = [50, 100, 200, 500, 1000];
@@ -168,11 +167,9 @@ pub struct DbTableTab {
     pub props: Option<Result<Box<TableProps>, String>>,
     /// New properties arrived: the General fields are filled again from them.
     pub props_refill: bool,
-    /// The property views' pending changes ([`ChangeBatch`]) on a PostgreSQL table. Not run
-    /// until Apply.
-    pub batch: ChangeBatch,
-    /// The same on a SQL Server table. A tab is one engine's, so one of the two is empty.
-    pub ms_batch: ChangeBatch<MsChange>,
+    /// The property views' pending changes, one engine's ([`TabBatch`]). Not run until Apply.
+    /// The engine is the properties' ([`Self::accept_props`]).
+    pub batch: TabBatch,
     /// The `DbAdminApply` whose reply is still wanted; `Some` while the batch runs.
     pub admin_request: Option<DbQueryId>,
     /// Why the last Apply of the batch failed, with the failing statement.
@@ -305,8 +302,7 @@ impl DbTableTab {
             props_request: None,
             props: None,
             props_refill: false,
-            batch: ChangeBatch::default(),
-            ms_batch: ChangeBatch::default(),
+            batch: TabBatch::default(),
             admin_request: None,
             batch_error: None,
             confirm_apply: false,
@@ -412,7 +408,7 @@ impl DbTableTab {
     }
 
     /// The PostgreSQL properties, once they have arrived. A SQL Server tab has none: its edits
-    /// act on [`Self::ms_props`] and [`Self::ms_batch`].
+    /// act on [`Self::ms_props`] and the SQL Server [`Self::batch`].
     pub fn pg_props(&self) -> Option<&kubiq_db::pg::TableProps> {
         self.props.as_ref()?.as_ref().ok()?.as_pg()
     }
@@ -429,6 +425,9 @@ impl DbTableTab {
         }
         self.props_request = None;
         self.props_refill = result.is_ok();
+        if let Ok(props) = &result {
+            self.batch.engine(props.as_ms().is_some());
+        }
         self.props = Some(result.map_err(|failure| describe_failure(&failure)));
         true
     }
@@ -438,22 +437,21 @@ impl DbTableTab {
         self.props.as_ref()?.as_ref().ok()?.as_ms()
     }
 
-    /// The batch in use: the SQL Server one when it holds changes or the table is SQL Server's,
-    /// else the PostgreSQL one.
+    /// The pending batch, whatever its engine.
     pub fn pending(&self) -> &dyn PendingBatch {
-        if !self.ms_batch.is_empty() || self.ms_props().is_some() {
-            &self.ms_batch
-        } else {
-            &self.batch
-        }
+        self.batch.pending()
     }
 
     pub fn pending_mut(&mut self) -> &mut dyn PendingBatch {
-        if !self.ms_batch.is_empty() || self.ms_props().is_some() {
-            &mut self.ms_batch
-        } else {
-            &mut self.batch
-        }
+        self.batch.pending_mut()
+    }
+
+    /// What the confirm warns of besides the destructive changes: on a SQL Server table, the
+    /// indexes and constraints that block a column drop or alter ([`ms_changes::dependents`]).
+    pub fn dependents(&self) -> Vec<String> {
+        self.ms_props()
+            .map(|props| ms_changes::dependents(props, self.batch.ms()))
+            .unwrap_or_default()
     }
 
     /// Whether the property views hold changes not yet applied.
@@ -495,19 +493,12 @@ impl DbTableTab {
                 Some(AdminReply::Applied(applied))
             }
             Err(failure) => {
-                let tail = if self.pending().transactional() {
-                    "rolled back"
-                } else {
-                    "the statements before it ran"
-                };
                 // The host names the change by its place in the batch as sent. Its own preview
                 // text is shown, not the host's statement.
-                self.batch_error = Some(format!(
-                    "Change {} failed, {tail}: {}\n{}",
-                    failure.index + 1,
-                    describe_failure(&failure.failure),
-                    self.pending().preview_at(failure.index as usize)
-                ));
+                let pending = self.pending();
+                self.batch_error = Some(apply_failure(&failure, pending.transactional(), |at| {
+                    pending.preview_at(at)
+                }));
                 Some(AdminReply::Failed)
             }
         }
@@ -760,12 +751,12 @@ mod tests {
         use kubiq_proto::db::DbEditFailure;
         let mut tab = tab();
         assert!(!tab.close_blocked());
-        tab.batch.set(PgChange::DropIndex {
+        tab.batch.pg_mut().unwrap().set(PgChange::DropIndex {
             schema: "public".into(),
             name: "orders_idx".into(),
             concurrently: false,
         });
-        tab.batch.set(PgChange::SetOwner {
+        tab.batch.pg_mut().unwrap().set(PgChange::SetOwner {
             table: TableTarget {
                 schema: "public".into(),
                 name: "orders".into(),
@@ -788,7 +779,7 @@ mod tests {
             tab.accept_admin(request, Err(failure)),
             Some(AdminReply::Failed)
         ));
-        assert_eq!(tab.batch.len(), 2, "a failed batch stays");
+        assert_eq!(tab.pending().len(), 2, "a failed batch stays");
         let error = tab.batch_error.clone().unwrap();
         assert!(
             error.starts_with("Change 2 failed, rolled back:"),
@@ -835,8 +826,11 @@ mod tests {
     fn a_sql_server_tab_pends_and_applies_its_own_batch() {
         use kubiq_db::mssql::change::{MsChange, TableTarget};
         let mut tab = tab();
-        tab.props = Some(Ok(Box::new(TableProps::Ms(Default::default()))));
-        tab.ms_batch.set(MsChange::RenameTable {
+        let request = DbQueryId::generate();
+        tab.props_request = Some(request);
+        assert!(tab.accept_props(request, Ok(Box::new(TableProps::Ms(Default::default())))));
+        assert!(tab.batch.pg_mut().is_none(), "the tab is SQL Server's");
+        tab.batch.ms_mut().unwrap().set(MsChange::RenameTable {
             table: TableTarget {
                 database: "shop".into(),
                 schema: "dbo".into(),
@@ -844,7 +838,7 @@ mod tests {
             },
             to: "orders2".into(),
         });
-        assert!(tab.close_blocked() && tab.batch.is_empty());
+        assert!(tab.close_blocked() && tab.batch.pg().is_empty());
         assert_eq!(tab.pending().len(), 1);
         assert!(matches!(
             tab.pending().wire(),

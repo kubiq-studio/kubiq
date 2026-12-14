@@ -15,6 +15,7 @@
 //! sends them as `RowEdit`s; the host renders them with the functions the preview used.
 
 use super::*;
+use crate::state::db::changes::batch_failure;
 use crate::state::db::table::{DbTableTab, EditMode, TableNote, TableView, describe_failure};
 use crate::state::db::{DbState, db_table_from_key, db_table_key};
 use crate::ui::db::table::cell_input::{CellInput, CellInputEvent};
@@ -268,6 +269,12 @@ impl AppState {
                 tab.query = None;
                 let batch = tab.applying_count;
                 let reason = describe_failure(&failure.failure);
+                // A failure at COMMIT or before any edit names no row: its outcome is its own.
+                if let Some(message) = batch_failure(&failure) {
+                    tab.note = Some(TableNote::error(message));
+                    cx.notify();
+                    return;
+                }
                 let message = format!(
                     "Statement {} of {batch} failed, rolled back: {reason}\n{}",
                     failure.index + 1,

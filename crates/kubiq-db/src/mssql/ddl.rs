@@ -7,6 +7,10 @@
 //! escalation, the indexes no constraint owns, the descriptions as extended properties, and the
 //! permissions. Names are two-part: the script runs in the table's database, and no `USE` is
 //! written.
+//!
+//! A memory-optimized table takes every index in its `CREATE TABLE` (a hash index with its
+//! `BUCKET_COUNT`), never in a `CREATE INDEX`. A name in a `--` comment line has its line breaks
+//! and control characters replaced ([`comment`]), so the name cannot end the comment.
 
 use super::{
     MsColumn, MsConstraint, MsConstraintKind, MsGrantState, MsIndex, MsPermission, MsTableGeneral,
@@ -20,14 +24,16 @@ pub fn render_table(props: &TableProps) -> String {
     let full = qualified(None, &g.schema, &g.name);
     let mut out = String::new();
     if g.database.is_empty() {
-        out.push_str(&format!("-- Table: {full}\n\n"));
+        out.push_str(&comment(&format!("Table: {full}")));
     } else {
-        out.push_str(&format!(
-            "-- Table: {full} in {}\n\n",
+        out.push_str(&comment(&format!(
+            "Table: {full} in {}",
             quote_ident(&g.database)
-        ));
+        )));
     }
-    out.push_str(&format!("-- DROP TABLE IF EXISTS {full};\n\n"));
+    out.push('\n');
+    out.push_str(&comment(&format!("DROP TABLE IF EXISTS {full};")));
+    out.push('\n');
 
     // CREATE TABLE
     let mut items: Vec<String> = props
@@ -45,8 +51,31 @@ pub fn render_table(props: &TableProps) -> String {
                     MsConstraintKind::PrimaryKey | MsConstraintKind::Unique
                 )
             })
-            .map(|c| format!("    CONSTRAINT {} {}", quote_ident(&c.name), c.definition)),
+            .map(|c| {
+                let mut line = format!("    CONSTRAINT {} {}", quote_ident(&c.name), c.definition);
+                let bucket = props
+                    .indexes
+                    .iter()
+                    .find(|i| i.name == c.name)
+                    .and_then(|i| i.bucket_count);
+                if g.memory_optimized
+                    && c.definition.contains(" HASH ")
+                    && let Some(n) = bucket
+                {
+                    line.push_str(&format!(" WITH (BUCKET_COUNT = {n})"));
+                }
+                line
+            }),
     );
+    if g.memory_optimized {
+        items.extend(
+            props
+                .indexes
+                .iter()
+                .filter(|i| !i.constraint())
+                .map(|i| format!("    {}", memory_index(i))),
+        );
+    }
     if let Some((start, end)) = &g.period {
         items.push(format!(
             "    PERIOD FOR SYSTEM_TIME ({}, {})",
@@ -124,8 +153,12 @@ pub fn render_table(props: &TableProps) -> String {
         ));
     }
 
-    // Indexes no constraint owns
-    for idx in props.indexes.iter().filter(|i| !i.constraint()) {
+    // Indexes no constraint owns (a memory-optimized table has them in its CREATE TABLE)
+    for idx in props
+        .indexes
+        .iter()
+        .filter(|i| !i.constraint() && !g.memory_optimized)
+    {
         let def = if idx.definition.is_empty() {
             render_index(g, idx)
         } else {
@@ -252,13 +285,54 @@ fn table_options(g: &MsTableGeneral) -> Vec<String> {
     out
 }
 
-/// The `CREATE INDEX` statement of an index, without its `;`. An XML or spatial index is not
-/// scripted: its statement needs facts the snapshot does not keep, and the line says so.
+/// One `--` comment line of `text`, with its line breaks and other control characters replaced
+/// by spaces: a name may hold them, and they would end the comment.
+fn comment(text: &str) -> String {
+    let clean: String = text
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    format!("-- {clean}\n")
+}
+
+/// The index of a memory-optimized table as a `CREATE TABLE` item: `INDEX [n] NONCLUSTERED HASH
+/// (cols) WITH (BUCKET_COUNT = n)`, `INDEX [n] NONCLUSTERED (cols)` or `INDEX [n] CLUSTERED
+/// COLUMNSTORE`.
+fn memory_index(idx: &MsIndex) -> String {
+    let name = quote_ident(&idx.name);
+    let cols = idx.key_columns.join(", ");
+    if idx.index_type.contains("COLUMNSTORE") {
+        format!("INDEX {name} CLUSTERED COLUMNSTORE")
+    } else if idx.index_type.contains("HASH") {
+        let mut sql = format!("INDEX {name} NONCLUSTERED HASH ({cols})");
+        if let Some(n) = idx.bucket_count {
+            sql.push_str(&format!(" WITH (BUCKET_COUNT = {n})"));
+        }
+        sql
+    } else {
+        format!("INDEX {name} NONCLUSTERED ({cols})")
+    }
+}
+
+/// The statement that creates an index, without its `;`: `CREATE INDEX`, or `ALTER TABLE … ADD
+/// INDEX` on a memory-optimized table, which takes no `CREATE INDEX`. An XML or spatial index is
+/// not scripted: its statement needs facts the snapshot does not keep, and the line says so.
 pub fn render_index(g: &MsTableGeneral, idx: &MsIndex) -> String {
     let full = qualified(None, &g.schema, &g.name);
     let name = quote_ident(&idx.name);
     if idx.index_type == "XML" || idx.index_type == "SPATIAL" {
-        return format!("-- {} index {name} is not scripted", idx.index_type);
+        return comment(&format!("{} index {name} is not scripted", idx.index_type))
+            .trim_end()
+            .to_string();
+    }
+    if g.memory_optimized {
+        return format!("ALTER TABLE {full} ADD {}", memory_index(idx));
     }
     let mut sql = String::from("CREATE ");
     if idx.unique {
@@ -584,6 +658,95 @@ DENY UPDATE ([qty]) ON OBJECT::[dbo].[orders] TO [Reader];
             ..MsIndex::default()
         };
         assert_eq!(render_index(&g, &xml), "-- XML index [x] is not scripted");
+    }
+
+    #[test]
+    fn a_name_cannot_end_a_comment_line() {
+        let mut p = TableProps::default();
+        p.general.schema = "dbo".into();
+        p.general.name = "t\nDROP TABLE x\r\u{2028}y".into();
+        p.general.database = "d\nb".into();
+        let ddl = render_table(&p);
+        let lines: Vec<&str> = ddl.lines().collect();
+        assert_eq!(lines[0], "-- Table: [dbo].[t DROP TABLE x  y] in [d b]");
+        assert_eq!(
+            lines[2],
+            "-- DROP TABLE IF EXISTS [dbo].[t DROP TABLE x  y];"
+        );
+        let g = MsTableGeneral {
+            schema: "dbo".into(),
+            name: "t".into(),
+            ..MsTableGeneral::default()
+        };
+        let xml = MsIndex {
+            name: "x\nDROP TABLE y".into(),
+            index_type: "XML".into(),
+            ..MsIndex::default()
+        };
+        assert_eq!(
+            render_index(&g, &xml),
+            "-- XML index [x DROP TABLE y] is not scripted"
+        );
+    }
+
+    #[test]
+    fn a_memory_optimized_table_scripts_its_indexes_inline() {
+        let mut p = TableProps::default();
+        p.general.schema = "dbo".into();
+        p.general.name = "m".into();
+        p.general.memory_optimized = true;
+        p.general.durability = Some("SCHEMA_AND_DATA".into());
+        let mut id = col("id", "int");
+        id.not_null = true;
+        p.columns = vec![id, col("c", "int")];
+        p.constraints = vec![MsConstraint {
+            name: "PK_m".into(),
+            kind: MsConstraintKind::PrimaryKey,
+            definition: "PRIMARY KEY NONCLUSTERED HASH ([id])".into(),
+            trusted: true,
+            enabled: true,
+            comment: None,
+        }];
+        p.indexes = vec![
+            MsIndex {
+                name: "PK_m".into(),
+                index_type: "NONCLUSTERED HASH".into(),
+                primary: true,
+                key_columns: vec!["[id]".into()],
+                bucket_count: Some(1024),
+                ..MsIndex::default()
+            },
+            MsIndex {
+                name: "ix_c".into(),
+                index_type: "NONCLUSTERED HASH".into(),
+                key_columns: vec!["[c]".into()],
+                bucket_count: Some(64),
+                ..MsIndex::default()
+            },
+            MsIndex {
+                name: "ix_r".into(),
+                index_type: "NONCLUSTERED".into(),
+                key_columns: vec!["[c] ASC".into()],
+                ..MsIndex::default()
+            },
+        ];
+        let ddl = render_table(&p);
+        assert!(
+            ddl.contains(
+                "    CONSTRAINT [PK_m] PRIMARY KEY NONCLUSTERED HASH ([id]) WITH (BUCKET_COUNT = 1024),\n\
+                 \x20   INDEX [ix_c] NONCLUSTERED HASH ([c]) WITH (BUCKET_COUNT = 64),\n\
+                 \x20   INDEX [ix_r] NONCLUSTERED ([c] ASC)\n)\nWITH (MEMORY_OPTIMIZED = ON"
+            ),
+            "{ddl}"
+        );
+        assert!(
+            !ddl.contains("CREATE NONCLUSTERED") && !ddl.contains("HASH INDEX"),
+            "{ddl}"
+        );
+        assert_eq!(
+            render_index(&p.general, &p.indexes[1]),
+            "ALTER TABLE [dbo].[m] ADD INDEX [ix_c] NONCLUSTERED HASH ([c]) WITH (BUCKET_COUNT = 64)"
+        );
     }
 
     #[test]

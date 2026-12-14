@@ -98,7 +98,7 @@ mod structure;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-pub use mssql::{MsSql, MsStep};
+pub use mssql::{MsBatchError, MsSql, MsStep};
 pub use sqlite::create_sqlite_database;
 
 use crate::conn::{ConnectionConfig, DbKind};

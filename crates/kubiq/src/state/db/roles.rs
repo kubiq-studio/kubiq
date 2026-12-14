@@ -1,9 +1,9 @@
 //! The principals panel of an advanced connection: the principals the host read (`DbRoles`), the
 //! list's filter and selection, and the pending batch of role changes. The principals are an
 //! engine enum ([`Principals`]). What is below is the PostgreSQL view of every role. SQL Server's
-//! principals have their own list, edits and batch ([`super::ms_principals`],
-//! [`Self::ms_batch`](DbRolesTab::ms_batch)); the panel's frame, its Pending strip and Apply serve
-//! both through [`DbRolesTab::pending`].
+//! principals have their own list and edits ([`super::ms_principals`]). The panel's batch and its
+//! selection are one engine's ([`TabBatch`], [`Selection`]), set when the principals arrive; the
+//! panel's frame, its Pending strip and Apply serve both through [`DbRolesTab::pending`].
 //!
 //! **One panel per connection**, keyed `dbroles:<conn>`. Every edit is a [`PgChange`] in the
 //! panel's [`ChangeBatch`], keyed by its [`Slot`], exactly as in a table tab's property views: an
@@ -18,12 +18,11 @@
 use std::any::Any;
 
 use kubiq_db::admin::Principals;
-use kubiq_db::mssql::change::MsChange;
 use kubiq_db::pg::change::{PgChange, Render, RoleAttrs, RolePassword, render};
 use kubiq_db::pg::{PgRole, RoleMembership};
 use kubiq_proto::ids::{DbConnId, DbQueryId};
 
-use super::changes::{ChangeBatch, PendingBatch, Slot, slot};
+use super::changes::{ChangeBatch, PendingBatch, Slot, TabBatch, apply_failure, slot};
 use super::ms_principals::{self as ms, MsEntry, MsKind};
 use super::table::describe_failure;
 
@@ -254,6 +253,26 @@ pub enum RoleDialogKind {
 }
 
 impl RoleDialogKind {
+    /// Whether the dialog's field `ix` is masked: the new login's password.
+    pub fn masked(self, ix: usize) -> bool {
+        self == RoleDialogKind::NewLogin && ix == 1
+    }
+
+    /// The dialog's field texts as Save reads them: trimmed, but a masked field as typed. A
+    /// password keeps its spaces.
+    pub fn field_texts(self, raw: impl IntoIterator<Item = String>) -> Vec<String> {
+        raw.into_iter()
+            .enumerate()
+            .map(|(ix, text)| {
+                if self.masked(ix) {
+                    text
+                } else {
+                    text.trim().to_string()
+                }
+            })
+            .collect()
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             RoleDialogKind::NewRole => "New role",
@@ -287,6 +306,14 @@ pub enum RolesReply {
     Failed,
 }
 
+/// The selected principal of a Roles panel: a PostgreSQL role by its original name (a new role by
+/// its pending name), or a SQL Server principal by its kind and name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Selection {
+    Pg(String),
+    Ms(MsKind, String),
+}
+
 /// One connection's Roles panel.
 pub struct DbRolesTab {
     pub key: String,
@@ -301,15 +328,12 @@ pub struct DbRolesTab {
     pub filter: String,
     /// Built-in `pg_*` roles are listed.
     pub show_builtin: bool,
-    /// The selected role, by its original name (a new role by its pending name).
-    pub selected: Option<String>,
+    /// The selected principal, of the panel's engine.
+    pub selected: Option<Selection>,
     pub section: RoleSection,
-    pub batch: ChangeBatch,
-    /// SQL Server: the pending changes of the logins, users and roles. A panel is one engine's,
-    /// so one of the two batches is empty.
-    pub ms_batch: ChangeBatch<MsChange>,
-    /// SQL Server: the selected principal, by its kind and name.
-    pub ms_selected: Option<(MsKind, String)>,
+    /// The pending changes, one engine's: PostgreSQL's roles, or SQL Server's logins, users and
+    /// roles. The engine is the principals' ([`Self::accept_roles`]).
+    pub batch: TabBatch,
     /// The `DbAdminApply` whose reply is still wanted; `Some` while the batch runs.
     pub admin_request: Option<DbQueryId>,
     pub batch_error: Option<String>,
@@ -345,9 +369,7 @@ impl DbRolesTab {
             show_builtin: false,
             selected: None,
             section: RoleSection::General,
-            batch: ChangeBatch::default(),
-            ms_batch: ChangeBatch::default(),
-            ms_selected: None,
+            batch: TabBatch::default(),
             admin_request: None,
             batch_error: None,
             confirm_apply: false,
@@ -375,21 +397,28 @@ impl DbRolesTab {
         self.roles.as_ref()?.as_ref().ok()?.as_ms()
     }
 
-    /// The batch in use: the SQL Server one when it holds changes or the server is SQL Server,
-    /// else the PostgreSQL one.
+    /// The pending batch, whatever its engine.
     pub fn pending(&self) -> &dyn PendingBatch {
-        if !self.ms_batch.is_empty() || self.ms_principals().is_some() {
-            &self.ms_batch
-        } else {
-            &self.batch
-        }
+        self.batch.pending()
     }
 
     pub fn pending_mut(&mut self) -> &mut dyn PendingBatch {
-        if !self.ms_batch.is_empty() || self.ms_principals().is_some() {
-            &mut self.ms_batch
-        } else {
-            &mut self.batch
+        self.batch.pending_mut()
+    }
+
+    /// PostgreSQL: the selected role's name.
+    pub fn pg_selected(&self) -> Option<&str> {
+        match &self.selected {
+            Some(Selection::Pg(name)) => Some(name),
+            _ => None,
+        }
+    }
+
+    /// SQL Server: the selected principal's kind and name.
+    pub fn ms_selected(&self) -> Option<(MsKind, &str)> {
+        match &self.selected {
+            Some(Selection::Ms(kind, name)) => Some((*kind, name)),
+            _ => None,
         }
     }
 
@@ -401,7 +430,7 @@ impl DbRolesTab {
     /// SQL Server: every principal, read and pending ([`ms::entries`]).
     pub fn ms_entries(&self) -> Vec<MsEntry> {
         self.ms_principals()
-            .map(|p| ms::entries(p, &self.ms_batch))
+            .map(|p| ms::entries(p, self.batch.ms()))
             .unwrap_or_default()
     }
 
@@ -416,16 +445,19 @@ impl DbRolesTab {
     }
 
     pub fn ms_selected_entry(&self) -> Option<MsEntry> {
-        let (kind, name) = self.ms_selected.as_ref()?;
+        let (kind, name) = self.ms_selected()?;
         self.ms_entries()
             .into_iter()
-            .find(|e| e.kind == *kind && e.name == *name)
+            .find(|e| e.kind == kind && e.name == name)
     }
 
     /// SQL Server: keep the selection on a principal that exists, else select the first listed.
     pub fn ms_reselect(&mut self) {
         if self.ms_selected_entry().is_none() {
-            self.ms_selected = self.ms_listed().first().map(|e| (e.kind, e.name.clone()));
+            self.selected = self
+                .ms_listed()
+                .first()
+                .map(|e| Selection::Ms(e.kind, e.name.clone()));
         }
     }
 
@@ -439,6 +471,9 @@ impl DbRolesTab {
             return false;
         }
         self.request = None;
+        if let Ok(principals) = &result {
+            self.batch.engine(principals.as_ms().is_some());
+        }
         self.roles = Some(result.map_err(|failure| describe_failure(&failure)));
         let checks = std::mem::take(&mut self.revoke_checks);
         if let Some(Ok(Principals::Pg(roles))) = &self.roles {
@@ -449,13 +484,11 @@ impl DbRolesTab {
             self.refill = true;
             return true;
         }
-        if let Some(selected) = &self.selected
-            && self.entry(selected).is_none()
-        {
-            self.selected = None;
-        }
-        if self.selected.is_none() {
-            self.selected = self.listed().first().map(|e| e.role.name.clone());
+        if self.selected_entry().is_none() {
+            self.selected = self
+                .listed()
+                .first()
+                .map(|e| Selection::Pg(e.role.name.clone()));
         }
         self.refill = true;
         true
@@ -473,24 +506,21 @@ impl DbRolesTab {
             return None;
         }
         self.admin_request = None;
-        if !self.ms_batch.is_empty() {
+        if let TabBatch::Ms(_) = self.batch {
             return Some(self.accept_ms_admin(result));
         }
+        let batch = self.batch.pg();
         match result {
             Ok(_) => {
-                let n = self.batch.len();
+                let n = batch.len();
                 // The selection follows a renamed role.
-                let renamed = self.batch.changes().iter().find_map(|c| match c {
-                    PgChange::RenameRole { from, to } if self.selected.as_ref() == Some(from) => {
+                let renamed = batch.changes().iter().find_map(|c| match c {
+                    PgChange::RenameRole { from, to } if self.pg_selected() == Some(from) => {
                         Some(to.clone())
                     }
                     _ => None,
                 });
-                if renamed.is_some() {
-                    self.selected = renamed;
-                }
-                self.revoke_checks = self
-                    .batch
+                self.revoke_checks = batch
                     .batch()
                     .into_iter()
                     .filter_map(|c| match c {
@@ -503,24 +533,19 @@ impl DbRolesTab {
                         _ => None,
                     })
                     .collect();
-                self.batch.clear();
+                if let Some(to) = renamed {
+                    self.selected = Some(Selection::Pg(to));
+                }
+                self.pending_mut().clear();
                 self.batch_error = None;
                 self.refill = true;
                 Some(RolesReply::Applied(n))
             }
             Err(failure) => {
                 // The host names the change by its place in the batch as sent.
-                let preview = self.batch.preview_at(failure.index as usize);
-                let tail = if self.batch.transactional() {
-                    "rolled back"
-                } else {
-                    "the statements before it ran"
-                };
-                self.batch_error = Some(format!(
-                    "Change {} failed, {tail}: {}\n{preview}",
-                    failure.index + 1,
-                    describe_failure(&failure.failure),
-                ));
+                self.batch_error = Some(apply_failure(&failure, batch.transactional(), |at| {
+                    batch.preview_at(at)
+                }));
                 Some(RolesReply::Failed)
             }
         }
@@ -534,24 +559,17 @@ impl DbRolesTab {
     ) -> RolesReply {
         match result {
             Ok(_) => {
-                let n = self.ms_batch.len();
-                self.ms_batch.clear();
+                let n = self.pending().len();
+                self.pending_mut().clear();
                 self.batch_error = None;
                 self.refill = true;
                 RolesReply::Applied(n)
             }
             Err(failure) => {
-                let preview = self.ms_batch.preview_at(failure.index as usize);
-                let tail = if self.ms_batch.transactional() {
-                    "rolled back"
-                } else {
-                    "the statements before it ran"
-                };
-                self.batch_error = Some(format!(
-                    "Change {} failed, {tail}: {}\n{preview}",
-                    failure.index + 1,
-                    describe_failure(&failure.failure),
-                ));
+                let batch = self.batch.ms();
+                self.batch_error = Some(apply_failure(&failure, batch.transactional(), |at| {
+                    batch.preview_at(at)
+                }));
                 RolesReply::Failed
             }
         }
@@ -569,7 +587,7 @@ impl DbRolesTab {
                 .collect(),
             _ => Vec::new(),
         };
-        out.extend(self.batch.changes().iter().filter_map(|c| match c {
+        out.extend(self.batch.pg().changes().iter().filter_map(|c| match c {
             PgChange::CreateRole { name, attrs } => Some(RoleEntry {
                 role: new_role(name, attrs),
                 new: true,
@@ -601,7 +619,7 @@ impl DbRolesTab {
     }
 
     pub fn selected_entry(&self) -> Option<RoleEntry> {
-        self.entry(self.selected.as_deref()?)
+        self.entry(self.pg_selected()?)
     }
 
     /// Every role name, read and pending.
@@ -1180,7 +1198,7 @@ mod tests {
     fn a_failed_apply_names_the_statement_as_the_preview_shows_it() {
         let mut tab = DbRolesTab::new(DbConnId::generate());
         let entry = held("app");
-        set_password(&mut tab.batch, &entry, "s3cret".into());
+        set_password(tab.batch.pg_mut().unwrap(), &entry, "s3cret".into());
         let request = DbQueryId::generate();
         tab.admin_request = Some(request);
         let failure = kubiq_proto::db::DbEditFailure {
@@ -1203,7 +1221,7 @@ mod tests {
             tab.accept_admin(request, Ok(1)),
             Some(RolesReply::Applied(1))
         );
-        assert!(tab.batch.is_empty() && !tab.close_blocked());
+        assert!(tab.pending().is_empty() && !tab.close_blocked());
     }
 
     #[test]
@@ -1397,7 +1415,7 @@ mod tests {
         let mut tab = DbRolesTab::new(DbConnId::generate());
         let mut entry = held("app");
         entry.role.member_of[0].admin = true;
-        toggle_membership(&mut tab.batch, &entry, "readers");
+        toggle_membership(tab.batch.pg_mut().unwrap(), &entry, "readers");
         let request = DbQueryId::generate();
         tab.admin_request = Some(request);
         assert_eq!(
@@ -1467,9 +1485,9 @@ mod tests {
             ..MsPrincipals::default()
         };
         assert!(tab.accept_roles(request, Ok(Principals::Ms(principals))));
-        assert_eq!(tab.ms_selected, Some((MsKind::Login, "app".into())));
-        ms::set_login_password(&mut tab.ms_batch, "app", "s3cret".into());
-        assert!(tab.close_blocked() && tab.batch.is_empty());
+        assert_eq!(tab.ms_selected(), Some((MsKind::Login, "app")));
+        ms::set_login_password(tab.batch.ms_mut().unwrap(), "app", "s3cret".into());
+        assert!(tab.close_blocked() && tab.batch.pg().is_empty());
         assert!(matches!(tab.pending().wire(), kubiq_db::admin::AdminBatch::Ms(c) if c.len() == 1));
         let request = DbQueryId::generate();
         tab.admin_request = Some(request);

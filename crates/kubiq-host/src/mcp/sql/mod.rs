@@ -19,7 +19,7 @@
 //! `list_settings`, `list_activity`, `cancel_backend`, `terminate_backend`, `run_maintenance`,
 //! `export_table`, `import_table`, `backup_database`, `restore_database`) serves PostgreSQL
 //! only, and refuses a SQL Server connection by name. `preview_changes` is a pure rendering and
-//! needs no connection: its `engine` argument names the change JSON.
+//! needs no connection: its required `engine` argument names the change JSON.
 //!
 //! - `copy`: `export_table` (both servers, a file inside the project) and `import_table` (the
 //!   write server, confirmed), over `COPY`
@@ -1686,10 +1686,12 @@ fn changes_of(args: &Args, kind: DbKind) -> Result<AdminBatch, String> {
     Ok(changes)
 }
 
-/// `engine`: the change JSON `preview_changes` reads. Absent is PostgreSQL.
+/// `engine`: the change JSON `preview_changes` reads. Required: the two engines share change
+/// names (`DropRole`, `Grant`), so a guess would render one engine's JSON as the other's SQL.
 fn engine_of(args: &Args) -> Result<DbKind, String> {
     match args.text("engine")? {
-        None | Some("postgresql") => Ok(DbKind::Postgres),
+        None => Err("'engine' is required: postgresql or sqlserver".to_string()),
+        Some("postgresql") => Ok(DbKind::Postgres),
         Some("sqlserver") => Ok(DbKind::MsSql),
         Some(other) => Err(format!(
             "'engine' is postgresql or sqlserver, not '{other}'"
@@ -2266,10 +2268,10 @@ mod tests {
         };
         assert!(matches!(ms[0], MsChange::DropLogin { .. }));
         assert!(changes.is_transactional());
-        // the grant runs before the drop of a login
+        // the drop of a login runs first, the grant after the table changes
         let preview = changes.render(Render::Preview).unwrap();
-        assert!(preview[0].starts_with("GRANT SELECT"), "{preview:?}");
-        assert_eq!(preview[1], "DROP LOGIN [old]");
+        assert_eq!(preview[0], "DROP LOGIN [old]");
+        assert!(preview[1].starts_with("GRANT SELECT"), "{preview:?}");
 
         // A PostgreSQL change is not a SQL Server change, and the reverse.
         let pg = json!({"changes": [{"DropRole": {"name": "old"}}]});
@@ -2305,9 +2307,13 @@ mod tests {
         let ms = json!({"engine": "sqlserver", "changes": [{"DropLogin": {"name": "old"}}]});
         assert_eq!(engine_of(&Args(&ms)).unwrap(), DbKind::MsSql);
         assert!(preview_changes(&Args(&ms)).is_ok());
-        let pg = json!({"changes": [{"DropRole": {"name": "old"}}]});
+        let pg = json!({"engine": "postgresql", "changes": [{"DropRole": {"name": "old"}}]});
         assert_eq!(engine_of(&Args(&pg)).unwrap(), DbKind::Postgres);
         assert!(preview_changes(&Args(&pg)).is_ok());
+        // No engine is no guess: SQL Server JSON is never previewed as PostgreSQL.
+        let bare = json!({"changes": [{"DropLogin": {"name": "old"}}]});
+        let refusal = preview_changes(&Args(&bare)).unwrap_err();
+        assert!(refusal.contains("'engine' is required"), "{refusal}");
         assert!(engine_of(&Args(&json!({"engine": "mysql"}))).is_err());
     }
 
@@ -2321,6 +2327,7 @@ mod tests {
             agent: kubiq_proto::db::DbAgentSettings::default(),
             read_only: false,
             advanced: true,
+            extensions: kind == DbKind::Postgres,
         };
         let ms = conn(DbKind::MsSql);
         let refusal = refuse_engine("list_activity", AdminFeature::Activity, &ms).unwrap_err();

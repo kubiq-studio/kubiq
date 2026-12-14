@@ -174,6 +174,9 @@ pub struct MsIndex {
     /// The `CREATE INDEX` statement ([`ddl::render_index`]). Empty for an index a constraint
     /// owns: its DDL is the constraint's.
     pub definition: String,
+    /// The `BUCKET_COUNT` of a hash index of a memory-optimized table (`sys.hash_indexes`).
+    #[serde(default)]
+    pub bucket_count: Option<i64>,
 }
 
 impl MsIndex {
@@ -277,6 +280,12 @@ pub struct MsPrincipals {
     pub database: String,
     pub users: Vec<MsUser>,
     pub database_roles: Vec<MsDatabaseRole>,
+    /// The server's logins and server roles were not read: Azure SQL Database shows a user
+    /// database only the session's own login, and manages logins in `master`
+    /// ([`MsServer::has_server_principals`]). `logins` and `server_roles` are then empty, and the
+    /// interface says why.
+    #[serde(default)]
+    pub logins_hidden: bool,
 }
 
 /// The kind of a login (`sys.server_principals.type`).
@@ -388,8 +397,14 @@ pub struct MsUser {
     /// The database roles the user is a member of.
     pub roles: Vec<String>,
     /// An instance-authenticated user whose SID has no login: the state after a restore on
-    /// another server. The fix is `ALTER USER u WITH LOGIN = l`.
+    /// another server. The fix is `ALTER USER u WITH LOGIN = l`. Only `true` when
+    /// [`MsUser::orphan_known`].
     pub orphaned: bool,
+    /// Whether `orphaned` is known. The session sees every login only with `VIEW ANY
+    /// DEFINITION` or `ALTER ANY LOGIN`, and never on Azure SQL Database: without that, a SID
+    /// with no visible login proves nothing, `orphaned` is `false` and this is `false`.
+    #[serde(default)]
+    pub orphan_known: bool,
     /// `dbo`, `guest`, `sys` or `INFORMATION_SCHEMA`.
     pub builtin: bool,
     pub created: String,
@@ -408,9 +423,9 @@ pub struct MsDatabaseRole {
     pub members: Vec<String>,
 }
 
-/// The users a [`MsPrincipals::users`] list marks orphaned.
+/// The users a [`MsPrincipals::users`] list knows to be orphaned ([`MsUser::orphan_known`]).
 pub fn orphaned_users(p: &MsPrincipals) -> impl Iterator<Item = &MsUser> {
-    p.users.iter().filter(|u| u.orphaned)
+    p.users.iter().filter(|u| u.orphan_known && u.orphaned)
 }
 
 // ── Quoting ────────────────────────────────────────────────────────────
@@ -480,10 +495,18 @@ mod tests {
                 MsUser {
                     name: "a".into(),
                     orphaned: true,
+                    orphan_known: true,
                     ..Default::default()
                 },
                 MsUser {
                     name: "b".into(),
+                    orphan_known: true,
+                    ..Default::default()
+                },
+                // unknown: not listed
+                MsUser {
+                    name: "c".into(),
+                    orphaned: true,
                     ..Default::default()
                 },
             ],

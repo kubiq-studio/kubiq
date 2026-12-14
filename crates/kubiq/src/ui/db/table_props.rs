@@ -311,7 +311,7 @@ fn general(
     cx: &mut Context<AppState>,
 ) -> Div {
     let g = &props.general;
-    let batch = &edit.tab.batch;
+    let batch = edit.tab.batch.pg();
     let key = edit.key;
     let owner = match batch.get(&Slot::Owner) {
         Some(PgChange::SetOwner { owner, .. }) => owner.clone(),
@@ -691,7 +691,7 @@ fn remove_new(edit: &Edit, id: &'static str, slot: Slot, cx: &mut Context<AppSta
 }
 
 fn columns(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> AnyElement {
-    let batch = &edit.tab.batch;
+    let batch = edit.tab.batch.pg();
     let mut rows: Vec<GridRow> = props
         .columns
         .iter()
@@ -817,7 +817,7 @@ fn columns(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> AnyEl
 }
 
 fn constraints(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> AnyElement {
-    let batch = &edit.tab.batch;
+    let batch = edit.tab.batch.pg();
     let mut rows: Vec<GridRow> = props
         .constraints
         .iter()
@@ -896,7 +896,7 @@ fn constraints(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> A
 }
 
 fn indexes(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> AnyElement {
-    let batch = &edit.tab.batch;
+    let batch = edit.tab.batch.pg();
     let mut rows: Vec<GridRow> = props
         .indexes
         .iter()
@@ -982,7 +982,7 @@ fn indexes(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> AnyEl
 /// holds grants from several grantors is one row: the union of its privileges. A box whose value
 /// is pending sits on the edited tint. The grant option can be given here, not taken off.
 fn privileges(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> AnyElement {
-    let batch = &edit.tab.batch;
+    let batch = edit.tab.batch.pg();
     let held_names = catalog_grantees(props);
     let several_grantors = held_names.iter().any(|g| held(props, g).grantors.len() > 1);
     let mut grantees: Vec<String> = held_names.iter().map(|g| g.to_string()).collect();

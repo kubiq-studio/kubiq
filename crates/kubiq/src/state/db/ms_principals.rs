@@ -13,7 +13,7 @@
 use kubiq_db::mssql::change::{
     LoginOptions, LoginPassword, LoginSource, MsChange, MsPassword, UserAttrs, UserSource,
 };
-use kubiq_db::mssql::{MsLogin, MsLoginType, MsPrincipals, MsUser};
+use kubiq_db::mssql::{MsAuthType, MsLogin, MsLoginType, MsPrincipals, MsUser};
 
 use super::changes::ChangeBatch;
 use super::ms_changes::{MsSlot, slot};
@@ -58,6 +58,9 @@ pub struct MsEntry {
     pub meta: String,
     /// An instance user whose SID has no login.
     pub orphaned: bool,
+    /// An instance user whose SID matches no login the session sees, when the session cannot
+    /// see every login ([`MsUser::orphan_known`]): it may be orphaned, or not.
+    pub orphan_unknown: bool,
     /// A disabled login.
     pub disabled: bool,
 }
@@ -72,6 +75,7 @@ impl MsEntry {
             fixed: false,
             meta,
             orphaned: false,
+            orphan_unknown: false,
             disabled: false,
         }
     }
@@ -137,14 +141,18 @@ pub fn entries(p: &MsPrincipals, batch: &ChangeBatch<MsChange>) -> Vec<MsEntry> 
     }
     out.extend(created(MsKind::ServerRole));
     for user in &p.users {
-        let meta = match (&user.login, user.orphaned) {
+        let orphaned = user.orphan_known && user.orphaned;
+        let unknown = orphan_unknown(user);
+        let meta = match (&user.login, orphaned) {
             (_, true) => "orphaned".to_string(),
             (Some(login), _) => format!("login {login}"),
+            (None, _) if unknown => "login not visible".to_string(),
             (None, _) => "without login".to_string(),
         };
         out.push(MsEntry {
             builtin: user.builtin,
-            orphaned: user.orphaned,
+            orphaned,
+            orphan_unknown: unknown,
             ..MsEntry::new(MsKind::User, &user.name, meta)
         });
     }
@@ -165,6 +173,12 @@ pub fn entries(p: &MsPrincipals, batch: &ChangeBatch<MsChange>) -> Vec<MsEntry> 
     }
     out.extend(created(MsKind::DatabaseRole));
     out
+}
+
+/// An instance user whose login the session does not see, when it cannot see every login: the
+/// user may be orphaned, or its login is hidden from the session.
+pub fn orphan_unknown(user: &MsUser) -> bool {
+    !user.orphan_known && user.auth == MsAuthType::Instance && user.login.is_none() && !user.builtin
 }
 
 /// Whether a principal of the kind's scope is named `name`, read or pending. A login and a
@@ -256,6 +270,7 @@ pub fn set_login(batch: &mut ChangeBatch<MsChange>, login: &MsLogin, wanted: &Lo
             name: login.name.clone(),
             options,
             password: None,
+            login_type: Some(login.login_type),
         }),
     );
     batch.put(
@@ -279,6 +294,7 @@ pub fn set_login_password(batch: &mut ChangeBatch<MsChange>, name: &str, passwor
                 must_change: false,
                 unlock: false,
             }),
+            login_type: Some(MsLoginType::Sql),
         }),
     );
 }
@@ -565,11 +581,27 @@ fn names(change: &MsChange, kind: MsKind, name: &str) -> bool {
     }
 }
 
+/// Whether a pending change is a membership drop from the role `name` of `kind`.
+fn drops_member_of(change: &MsChange, kind: MsKind, name: &str) -> bool {
+    match (kind, change) {
+        (MsKind::ServerRole, MsChange::DropServerRoleMember { role, .. })
+        | (MsKind::DatabaseRole, MsChange::DropRoleMember { role, .. }) => role == name,
+        _ => false,
+    }
+}
+
 /// Drop the principal, or take a pending drop back. A built-in principal or a fixed role is not
-/// dropped. A pending new principal goes from the batch,
-/// with every change that names it. A drop of an existing one takes its other pending changes
-/// with it, since they would act on a principal that is gone.
-pub fn toggle_drop(batch: &mut ChangeBatch<MsChange>, database: &str, entry: &MsEntry) {
+/// dropped. A pending new principal goes from the batch, with every change that names it. A drop
+/// of an existing one takes its other pending changes with it, since they would act on a
+/// principal that is gone. A role is dropped with its members first: SQL Server refuses to drop
+/// a role that has members, so the drop adds a member drop for every current member. The undo
+/// takes those back.
+pub fn toggle_drop(
+    batch: &mut ChangeBatch<MsChange>,
+    p: &MsPrincipals,
+    database: &str,
+    entry: &MsEntry,
+) {
     if entry.builtin || entry.fixed {
         return;
     }
@@ -586,10 +618,37 @@ pub fn toggle_drop(batch: &mut ChangeBatch<MsChange>, database: &str, entry: &Ms
     };
     if batch.has(&drop_slot) {
         batch.unset(&drop_slot);
+        batch.retain(|c| !drops_member_of(c, entry.kind, &name));
         return;
     }
-    batch.retain(|c| !names(c, entry.kind, &name));
+    // every change on the principal goes, but the member drops of a role stay
+    batch.retain(|c| !names(c, entry.kind, &name) || drops_member_of(c, entry.kind, &name));
     let db = database.to_string();
+    let members: &[String] = match entry.kind {
+        MsKind::ServerRole => p
+            .server_roles
+            .iter()
+            .find(|r| r.name == name)
+            .map_or(&[], |r| &r.members),
+        MsKind::DatabaseRole => p
+            .database_roles
+            .iter()
+            .find(|r| r.name == name)
+            .map_or(&[], |r| &r.members),
+        _ => &[],
+    };
+    for member in members {
+        let (role, member) = (name.clone(), member.clone());
+        batch.set(if entry.kind == MsKind::ServerRole {
+            MsChange::DropServerRoleMember { role, member }
+        } else {
+            MsChange::DropRoleMember {
+                database: db.clone(),
+                role,
+                member,
+            }
+        });
+    }
     batch.set(match entry.kind {
         MsKind::Login => MsChange::DropLogin { name },
         MsKind::ServerRole => MsChange::DropServerRole { name },
@@ -662,7 +721,9 @@ mod tests {
                 },
                 MsUser {
                     name: "old".into(),
+                    auth: MsAuthType::Instance,
                     orphaned: true,
+                    orphan_known: true,
                     ..MsUser::default()
                 },
                 MsUser {
@@ -677,6 +738,7 @@ mod tests {
                 members: vec!["app".into()],
                 ..MsDatabaseRole::default()
             }],
+            logins_hidden: false,
         }
     }
 
@@ -709,7 +771,7 @@ mod tests {
         let report = list
             .iter()
             .find(|e| e.name == "report" && e.kind == MsKind::Login);
-        toggle_drop(&mut batch, "shop", report.unwrap());
+        toggle_drop(&mut batch, &p, "shop", report.unwrap());
         assert_eq!(batch.len(), 1);
     }
 
@@ -807,10 +869,58 @@ mod tests {
             .into_iter()
             .find(|e| e.kind == MsKind::Login && e.name == "app")
             .unwrap();
-        toggle_drop(&mut batch, "shop", &entry);
+        toggle_drop(&mut batch, &p, "shop", &entry);
         assert!(drop_pending(&batch, &entry) && batch.len() == 1 && dirty(&batch, &entry));
         assert_eq!(batch.destructive_targets(), ["login app"]);
-        toggle_drop(&mut batch, "shop", &entry);
+        toggle_drop(&mut batch, &p, "shop", &entry);
         assert!(batch.is_empty());
+    }
+
+    #[test]
+    fn a_role_is_dropped_after_its_members() {
+        let mut p = principals();
+        p.database_roles.push(MsDatabaseRole {
+            name: "sales".into(),
+            members: vec!["app".into(), "old".into()],
+            ..MsDatabaseRole::default()
+        });
+        let mut batch = ChangeBatch::<MsChange>::default();
+        // a member drop made before the role's drop stays
+        toggle_member(&mut batch, Some("shop"), "sales", "app", true);
+        toggle_member(&mut batch, Some("shop"), "sales", "nobody", false);
+        let entry = entries(&p, &batch)
+            .into_iter()
+            .find(|e| e.kind == MsKind::DatabaseRole && e.name == "sales")
+            .unwrap();
+        toggle_drop(&mut batch, &p, "shop", &entry);
+        let sql = batch.preview_sql();
+        let members = sql.matches("DROP MEMBER").count();
+        assert_eq!(members, 2, "{sql}");
+        assert!(!sql.contains("ADD MEMBER"), "{sql}");
+        assert!(sql.find("DROP MEMBER").unwrap() < sql.find("DROP ROLE").unwrap());
+        // the undo takes the member drops back with the role's drop
+        toggle_drop(&mut batch, &p, "shop", &entry);
+        assert!(batch.is_empty(), "{:?}", batch.changes());
+    }
+
+    #[test]
+    fn an_orphan_the_session_cannot_prove_is_unknown() {
+        let mut p = principals();
+        p.users[1].orphan_known = false;
+        p.users[1].orphaned = false;
+        let batch = ChangeBatch::<MsChange>::default();
+        let old = entries(&p, &batch)
+            .into_iter()
+            .find(|e| e.name == "old")
+            .unwrap();
+        assert!(!old.orphaned && old.orphan_unknown);
+        assert_eq!(old.meta, "login not visible");
+        // an orphan flag without the knowledge is not believed
+        p.users[1].orphaned = true;
+        let old = entries(&p, &batch)
+            .into_iter()
+            .find(|e| e.name == "old")
+            .unwrap();
+        assert!(!old.orphaned && old.orphan_unknown);
     }
 }

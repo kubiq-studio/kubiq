@@ -3,24 +3,28 @@
 //! PostgreSQL edit is a `PgChange` keyed by its `Slot` ([`super::changes`]). An edit back to the
 //! original value removes the change.
 //!
-//! **Order.** The host runs a batch in [`kubiq_db::mssql::change::run_order`]: principals first,
-//! then the table changes in the order given, then permissions, then the principal drops. The
-//! phase here ([`AdminChange::phase`]) keeps that order and orders the table changes inside it:
-//! drops, column renames, column adds and alters, constraint and index adds, descriptions, the
-//! table rename, the owner. The host's stable sort leaves that order as it is, so the preview
-//! shows the batch in the order it runs. A change that runs after a rename is rewritten at that
-//! time to name the new name.
+//! **Order.** The host runs a batch in [`kubiq_db::mssql::change::run_order`], by the phase of
+//! [`kubiq_db::mssql::change::phase`]: revokes and principal drops first, then the principal
+//! creates, then the table changes in the order given, then grants and denies, then the renames.
+//! The phase here ([`AdminChange::phase`]) is the host's, and orders the table changes inside it:
+//! drops, column adds and alters, new defaults, constraint and index adds, descriptions, the
+//! owner. The host's stable sort leaves that order as it is, so the preview shows the batch in the
+//! order it runs. Every change names the table, its columns and the principals by their names
+//! before the batch: the renames run last.
 //!
 //! **Companions.** A SQL Server default is a named constraint: a column with a default is
-//! dropped after a `SetColumnDefault` that drops its constraint ([`drop_column`]), and a changed
-//! default drops the old constraint and adds the new one. A revoke or a deny of a permission held
-//! `WITH GRANT OPTION` cascades ([`set_permission`]).
+//! dropped after a `SetColumnDefault` that drops its constraint ([`toggle_drop_column`]), and a
+//! changed default drops the old constraint and adds the new one under the old name. A type
+//! change of a column with a default drops the default before the `ALTER COLUMN` and adds it back
+//! after it ([`edit_column`]). The Pending strip removes a companion with its change
+//! ([`AdminChange::companions`]). A revoke or a deny of a permission held `WITH GRANT OPTION`
+//! cascades ([`set_permission`]).
 
 use kubiq_db::mssql::change::{
-    ColumnDef, MsChange, Render, TableTarget, batch_is_transactional, carries_secret, render,
-    render_batch,
+    ColumnDef, MsChange, Render, TableTarget, batch_is_transactional, carries_secret,
+    phase as host_phase, render, render_batch,
 };
-use kubiq_db::mssql::{MsColumn, MsGrantState, TableProps};
+use kubiq_db::mssql::{MsColumn, MsConstraintKind, MsGrantState, TableProps};
 
 use super::changes::{AdminChange, ChangeBatch};
 
@@ -37,7 +41,11 @@ pub enum MsSlot {
     ColumnName(String),
     /// `ALTER COLUMN`: the type, the nullability and the collation together.
     ColumnType(String),
+    /// A default set, changed or dropped with its drop and add in one change.
     ColumnDefault(String),
+    /// The drop of a column's default constraint alone: the companion of a column drop or of a
+    /// type change.
+    ColumnDefaultDrop(String),
     ColumnComment(String),
     AddConstraint(String),
     DropConstraint(String),
@@ -77,6 +85,7 @@ impl MsSlot {
             | MsSlot::ColumnName(name)
             | MsSlot::ColumnType(name)
             | MsSlot::ColumnDefault(name)
+            | MsSlot::ColumnDefaultDrop(name)
             | MsSlot::ColumnComment(name) => Some(name),
             _ => None,
         }
@@ -94,6 +103,12 @@ pub fn slot(change: &MsChange) -> MsSlot {
         DropColumn { name, .. } => MsSlot::DropColumn(name.clone()),
         RenameColumn { from, .. } => MsSlot::ColumnName(from.clone()),
         AlterColumn { name, .. } => MsSlot::ColumnType(name.clone()),
+        SetColumnDefault {
+            column,
+            drop: Some(_),
+            default: None,
+            ..
+        } => MsSlot::ColumnDefaultDrop(column.clone()),
         SetColumnDefault { column, .. } => MsSlot::ColumnDefault(column.clone()),
         SetColumnComment { name, .. } => MsSlot::ColumnComment(name.clone()),
         AddConstraint {
@@ -145,46 +160,33 @@ pub fn slot(change: &MsChange) -> MsSlot {
     }
 }
 
-/// The phase of `run_order`: the host sorts by it, stable inside a phase.
-fn host_phase(change: &MsChange) -> u8 {
-    use MsChange::*;
-    match change {
-        CreateLogin { .. }
-        | AlterLogin { .. }
-        | RenameLogin { .. }
-        | SetLoginEnabled { .. }
-        | CreateServerRole { .. } => 0,
-        AddServerRoleMember { .. } => 1,
-        CreateUser { .. } | AlterUser { .. } | CreateRole { .. } => 2,
-        AddRoleMember { .. } => 3,
-        Grant { .. } | Deny { .. } | Revoke { .. } => 5,
-        DropRoleMember { .. } => 6,
-        DropRole { .. } => 7,
-        DropUser { .. } => 8,
-        DropServerRoleMember { .. } => 9,
-        DropServerRole { .. } => 10,
-        DropLogin { .. } => 11,
-        _ => 4,
-    }
-}
-
-/// The order of the table changes inside the host's table phase: 0 the constraint, index and
-/// default drops, 1 the column drops, 2 the column and index renames, 3 the column adds and
-/// alters and the new defaults, 4 the constraint and index adds, 5 the descriptions, 6 the
-/// table rename, 7 the owner.
+/// The order of the changes inside the host's table phase (11), which keeps the order given: 0
+/// the constraint, index and default drops, 1 the column drops, 3 the column adds and alters, 4
+/// the new defaults and the constraint and index adds, 5 the descriptions, 7 the owner. A new
+/// default runs after the `ALTER COLUMN` its drop made possible. 0 for every other phase.
 fn table_step(change: &MsChange) -> u8 {
     use MsChange::*;
     match change {
         DropConstraint { .. } | DropIndex { .. } | SetColumnDefault { default: None, .. } => 0,
         DropColumn { .. } => 1,
-        RenameColumn { .. } | RenameIndex { .. } => 2,
-        AddColumn { .. } | AlterColumn { .. } | SetColumnDefault { .. } => 3,
-        AddConstraint { .. } | CreateIndex { .. } | CheckConstraint { .. } => 4,
+        AddColumn { .. } | AlterColumn { .. } => 3,
+        SetColumnDefault { .. }
+        | AddConstraint { .. }
+        | CreateIndex { .. }
+        | CheckConstraint { .. } => 4,
         SetTableComment { .. } | SetColumnComment { .. } => 5,
-        RenameTable { .. } => 6,
         SetOwner { .. } => 7,
         _ => 0,
     }
+}
+
+/// The column a batch renames to `name`, by its original name: changes name a column by its name
+/// before the batch.
+fn renamed_from<'a>(all: &'a [MsChange], name: &str) -> Option<&'a str> {
+    all.iter().find_map(|c| match c {
+        MsChange::RenameColumn { from, to, .. } if to == name => Some(from.as_str()),
+        _ => None,
+    })
 }
 
 impl AdminChange for MsChange {
@@ -198,40 +200,56 @@ impl AdminChange for MsChange {
         false
     }
 
+    /// The host's phase ([`kubiq_db::mssql::change::phase`]) and the order inside the table
+    /// phase ([`table_step`]). The host's sort is stable, so it runs the batch in this order.
     fn phase(&self) -> u8 {
-        host_phase(self) * 10 + table_step(self)
+        let host = u8::try_from(host_phase(self)).unwrap_or(u8::MAX / 10);
+        host * 10 + table_step(self)
     }
 
-    /// A column change that runs after the column's rename names the new column name. The owner
-    /// and the permissions run after the table rename and name the new table name.
+    /// Every change names the table and its columns by their names before the batch, and the
+    /// renames run last, so a change runs as it is made. A new index's columns are typed: one
+    /// typed by the new name of a renamed column is named by its original name.
     fn prepared(&self, all: &[Self]) -> Self {
         let mut change = self.clone();
-        let renamed_column = |name: &str| {
-            all.iter().find_map(|c| match c {
-                MsChange::RenameColumn { from, to, .. } if from == name => Some(to.clone()),
-                _ => None,
-            })
-        };
-        let table_renamed = all.iter().find_map(AdminChange::renames_table);
-        match &mut change {
-            MsChange::AlterColumn { name, .. }
-            | MsChange::SetColumnComment { name, .. }
-            | MsChange::SetColumnDefault { column: name, .. } => {
-                if let Some(to) = renamed_column(name) {
-                    *name = to;
+        if let MsChange::CreateIndex { index, .. } = &mut change {
+            for column in index.columns.iter_mut().chain(index.include.iter_mut()) {
+                let (name, order) = match column.split_once(' ') {
+                    Some((name, order)) => (name.to_string(), format!(" {order}")),
+                    None => (column.clone(), String::new()),
+                };
+                if let Some(from) = renamed_from(all, &name) {
+                    *column = format!("{from}{order}");
                 }
             }
-            MsChange::SetOwner { table, .. }
-            | MsChange::Grant { table, .. }
-            | MsChange::Deny { table, .. }
-            | MsChange::Revoke { table, .. } => {
-                if let Some(to) = table_renamed {
-                    table.name = to.to_string();
-                }
-            }
-            _ => {}
         }
         change
+    }
+
+    /// A column drop and the drop of its default constraint are one edit. So are a type change,
+    /// the drop of the column's default before it, and the default's re-add after it.
+    fn companions(&self, all: &[Self]) -> Vec<MsSlot> {
+        let has = |s: &MsSlot| all.iter().any(|c| slot(c) == *s);
+        let column = match slot(self) {
+            MsSlot::DropColumn(c) => return vec![MsSlot::ColumnDefaultDrop(c)],
+            MsSlot::ColumnDefaultDrop(c) | MsSlot::ColumnType(c) => c,
+            MsSlot::ColumnDefault(c) if has(&MsSlot::ColumnDefaultDrop(c.clone())) => c,
+            _ => return Vec::new(),
+        };
+        if has(&MsSlot::DropColumn(column.clone())) {
+            return vec![MsSlot::DropColumn(column)];
+        }
+        // the type change's trio: only when it holds the drop of the default
+        if !has(&MsSlot::ColumnType(column.clone()))
+            || !has(&MsSlot::ColumnDefaultDrop(column.clone()))
+        {
+            return Vec::new();
+        }
+        vec![
+            MsSlot::ColumnDefaultDrop(column.clone()),
+            MsSlot::ColumnDefault(column.clone()),
+            MsSlot::ColumnType(column),
+        ]
     }
 
     fn target(&self) -> Option<String> {
@@ -240,7 +258,21 @@ impl AdminChange for MsChange {
             DropColumn { name, .. } => format!("column {name}"),
             DropConstraint { name, .. } => format!("constraint {name}"),
             DropIndex { name, .. } => format!("index {name}"),
-            AlterColumn { name, .. } => format!("the type of column {name}"),
+            // ALTER COLUMN restates all three, whichever of them changed
+            AlterColumn {
+                name,
+                data_type,
+                not_null,
+                collation,
+                ..
+            } => format!(
+                "column {name}, restated as {data_type} {}{}",
+                if *not_null { "NOT NULL" } else { "NULL" },
+                collation
+                    .as_ref()
+                    .map(|c| format!(" COLLATE {c}"))
+                    .unwrap_or_default()
+            ),
             Deny {
                 grantee,
                 permissions,
@@ -377,22 +409,59 @@ pub fn column_view(batch: &ChangeBatch<MsChange>, original: &MsColumn) -> MsColu
                 view.not_null = *not_null;
                 view.collation = collation.clone();
             }
-            MsChange::SetColumnDefault {
-                column, default, ..
-            } if own(column) => view.default = default.clone(),
             MsChange::SetColumnComment { name, comment, .. } if own(name) => {
                 view.comment = comment.clone()
             }
             _ => {}
         }
     }
+    // a re-add or a new default wins over the drop before it
+    match batch.get(&MsSlot::ColumnDefault(original.name.clone())) {
+        Some(MsChange::SetColumnDefault { default, .. }) => view.default = default.clone(),
+        _ if batch.has(&MsSlot::ColumnDefaultDrop(original.name.clone())) => view.default = None,
+        _ => {}
+    }
     view
+}
+
+/// Whether a type takes a collation: the character types do. A schema-qualified alias type
+/// (`dbo.Phone`) may be one, so it keeps its collation and the server decides.
+pub fn takes_collation(data_type: &str) -> bool {
+    let base = data_type
+        .split('(')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .trim_matches(['[', ']'])
+        .to_ascii_lowercase();
+    base.contains('.')
+        || matches!(
+            base.as_str(),
+            "char" | "varchar" | "nchar" | "nvarchar" | "text" | "ntext"
+        )
+}
+
+/// The type text without its spaces and in lower case, to compare two type texts.
+fn same_type(a: &str, b: &str) -> bool {
+    let norm = |t: &str| {
+        t.chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .to_ascii_lowercase()
+    };
+    norm(a) == norm(b)
 }
 
 /// Make the column `original` read as `wanted`: one change per thing that differs, none for a
 /// thing back to its original. A pending drop of the column is taken back. A computed column
-/// keeps its type and has no default. A changed default drops the old default constraint and
-/// adds the new one, named `DF_<table>_<column>`.
+/// keeps its type and has no default. A type change to a type that is not a character type
+/// clears the collation.
+///
+/// A changed default drops the old default constraint and adds the new one under the old name
+/// (`DF_<table>_<column>` when there was none). SQL Server refuses `ALTER COLUMN` of the type
+/// while a default is bound: a type change of a column with a default drops the default before
+/// the `ALTER COLUMN` and adds it back after it, as two changes ([`MsSlot::ColumnDefaultDrop`]
+/// and [`MsSlot::ColumnDefault`]).
 pub fn edit_column(
     batch: &mut ChangeBatch<MsChange>,
     table: &TableTarget,
@@ -403,18 +472,15 @@ pub fn edit_column(
     let name = original.name.clone();
     let t = || table.clone();
     batch.unset(&MsSlot::DropColumn(name.clone()));
-    // the companion of a drop goes with it
-    if matches!(
-        batch.get(&MsSlot::ColumnDefault(name.clone())),
-        Some(MsChange::SetColumnDefault { default: None, .. })
-    ) {
-        batch.unset(&MsSlot::ColumnDefault(name.clone()));
-    }
     let computed = original.computed.is_some();
+    let type_changed = !computed && !same_type(&wanted.data_type, &was.data_type);
+    let collation = if type_changed && !takes_collation(&wanted.data_type) {
+        None
+    } else {
+        wanted.collation.clone()
+    };
     let altered = !computed
-        && (wanted.data_type != was.data_type
-            || wanted.not_null != was.not_null
-            || wanted.collation != was.collation);
+        && (type_changed || wanted.not_null != was.not_null || collation != was.collation);
     batch.put(
         MsSlot::ColumnType(name.clone()),
         altered.then(|| MsChange::AlterColumn {
@@ -422,20 +488,34 @@ pub fn edit_column(
             name: name.clone(),
             data_type: wanted.data_type.clone(),
             not_null: wanted.not_null,
-            collation: wanted.collation.clone(),
+            collation: collation.clone(),
         }),
     );
+    let bound = original.default.as_ref().and(original.default_name.clone());
+    let default = |drop: Option<String>, default: Option<String>| MsChange::SetColumnDefault {
+        table: t(),
+        column: name.clone(),
+        drop,
+        name: default.as_ref().and(bound.clone()),
+        default,
+    };
     let defaulted = !computed && wanted.default != was.default;
-    batch.put(
-        MsSlot::ColumnDefault(name.clone()),
-        defaulted.then(|| MsChange::SetColumnDefault {
-            table: t(),
-            column: name.clone(),
-            drop: original.default.as_ref().and(original.default_name.clone()),
-            default: wanted.default.clone(),
-            name: None,
-        }),
-    );
+    let changes = if altered && type_changed && bound.is_some() {
+        // the drop before the ALTER COLUMN, the re-add after it
+        vec![
+            Some(default(bound.clone(), None)),
+            wanted.default.clone().map(|d| default(None, Some(d))),
+        ]
+    } else if defaulted {
+        vec![Some(default(bound.clone(), wanted.default.clone()))]
+    } else {
+        Vec::new()
+    };
+    batch.unset(&MsSlot::ColumnDefaultDrop(name.clone()));
+    batch.unset(&MsSlot::ColumnDefault(name.clone()));
+    for change in changes.into_iter().flatten() {
+        batch.set(change);
+    }
     batch.put(
         MsSlot::ColumnComment(name.clone()),
         (wanted.comment != was.comment).then(|| MsChange::SetColumnComment {
@@ -465,7 +545,7 @@ pub fn toggle_drop_column(
     let name = original.name.as_str();
     if batch.has(&MsSlot::DropColumn(name.to_string())) {
         batch.unset(&MsSlot::DropColumn(name.to_string()));
-        batch.unset(&MsSlot::ColumnDefault(name.to_string()));
+        batch.unset(&MsSlot::ColumnDefaultDrop(name.to_string()));
         return;
     }
     batch.retain(|c| slot(c).column() != Some(name));
@@ -648,6 +728,114 @@ pub fn set_permission(
     batch.put(slot, change);
 }
 
+/// The Grant dialog: make `grantee` hold `permission` granted, with the grant option when
+/// `with_grant`. A grant only adds: a permission the grantee will hold at or above the wanted
+/// state is left as it is, so the dialog never takes a grant option away.
+pub fn grant_permission(
+    batch: &mut ChangeBatch<MsChange>,
+    table: &TableTarget,
+    props: &TableProps,
+    grantee: &str,
+    permission: &str,
+    with_grant: bool,
+) {
+    let held = held_permission(props, grantee, permission);
+    let rank = |s: Option<MsGrantState>| match s {
+        Some(MsGrantState::Grant) => 1,
+        Some(MsGrantState::GrantWithGrant) => 2,
+        None | Some(MsGrantState::Deny) => 0,
+    };
+    let wanted = if with_grant {
+        MsGrantState::GrantWithGrant
+    } else {
+        MsGrantState::Grant
+    };
+    if rank(permission_view(batch, held, grantee, permission)) >= rank(Some(wanted)) {
+        return;
+    }
+    set_permission(batch, table, grantee, permission, held, Some(wanted));
+}
+
+// ── Constraints and dependents ──────────────────────────────────────
+
+/// A constraint row's drop, or its undo. A DEFAULT constraint is edited through its column (its
+/// drop is the column's default set to none), so it has no drop here.
+pub fn toggle_drop_constraint(
+    batch: &mut ChangeBatch<MsChange>,
+    table: &TableTarget,
+    props: &TableProps,
+    name: &str,
+) {
+    let default = props
+        .constraints
+        .iter()
+        .any(|c| c.name == name && c.kind == MsConstraintKind::Default);
+    let slot = MsSlot::DropConstraint(name.to_string());
+    if batch.has(&slot) {
+        batch.unset(&slot);
+    } else if !default {
+        batch.unset(&MsSlot::CheckConstraint(name.to_string()));
+        batch.set(MsChange::DropConstraint {
+            table: table.clone(),
+            name: name.to_string(),
+        });
+    }
+}
+
+/// The indexes and constraints that name the column `column` (quoted `[column]` in their
+/// definition), by their kind and name. A DEFAULT constraint and an index a constraint owns are
+/// left out: the column's edit carries the first, the constraint names the second.
+fn dependents_of(props: &TableProps, column: &str) -> Vec<String> {
+    let quoted = format!("[{}]", column.replace(']', "]]"));
+    let names = |text: &str| text.contains(&quoted);
+    let mut out: Vec<String> = props
+        .indexes
+        .iter()
+        .filter(|i| !i.constraint())
+        .filter(|i| {
+            i.key_columns.iter().chain(&i.included).any(|c| names(c))
+                || i.filter.as_deref().is_some_and(names)
+        })
+        .map(|i| format!("index {}", i.name))
+        .collect();
+    out.extend(
+        props
+            .constraints
+            .iter()
+            .filter(|c| c.kind != MsConstraintKind::Default && names(&c.definition))
+            .map(|c| format!("constraint {}", c.name)),
+    );
+    out
+}
+
+/// What the confirm warns of: each column the batch drops or alters that an index or a
+/// constraint depends on, with those dependents, unless the batch drops them too. SQL Server
+/// refuses the drop or the alter while they stay.
+pub fn dependents(props: &TableProps, batch: &ChangeBatch<MsChange>) -> Vec<String> {
+    let dropped = |what: &str| {
+        let (kind, name) = what.split_once(' ').unwrap_or_default();
+        match kind {
+            "index" => batch.has(&MsSlot::DropIndex(name.to_string())),
+            _ => batch.has(&MsSlot::DropConstraint(name.to_string())),
+        }
+    };
+    batch
+        .changes()
+        .iter()
+        .filter_map(|c| match c {
+            MsChange::DropColumn { name, .. } | MsChange::AlterColumn { name, .. } => Some(name),
+            _ => None,
+        })
+        .filter_map(|column| {
+            let left: Vec<String> = dependents_of(props, column)
+                .into_iter()
+                .filter(|d| !dropped(d))
+                .collect();
+            (!left.is_empty()).then(|| format!("column {column} is used by {}", left.join(", ")))
+        })
+        .collect()
+}
+
 /// The grantees with a pending permission change and no table permission now, in the order they
 /// were added.
 pub fn new_grantees(batch: &ChangeBatch<MsChange>, held: &[&str]) -> Vec<String> {
@@ -717,21 +905,21 @@ mod tests {
         assert_eq!(batch.len(), 3);
         assert_eq!(column_view(&batch, &qty()), wanted);
         assert!(column_dirty(&batch, "qty"));
-        // the rename runs before the alter and the default, which name the new name
+        // every change names the old name, the rename runs last, the default keeps its name
         let sql = batch.preview_sql();
         let rename = sql.find("sp_rename").unwrap();
-        let alter = sql.find("ALTER COLUMN [quantity] int NULL").unwrap();
+        let alter = sql.find("ALTER COLUMN [qty] int NULL").unwrap();
         let default = sql
-            .find("ADD CONSTRAINT [DF_orders_quantity] DEFAULT (1) FOR [quantity]")
+            .find("ADD CONSTRAINT [DF_orders_qty] DEFAULT (1) FOR [qty]")
             .unwrap();
-        assert!(rename < alter && rename < default, "{sql}");
+        assert!(alter < rename && default < rename, "{sql}");
         assert!(sql.contains("DROP CONSTRAINT [DF_orders_qty]"), "{sql}");
         edit_column(&mut batch, &table(), &qty(), &MsColumnForm::of(&qty()));
         assert!(batch.is_empty());
     }
 
     #[test]
-    fn the_owner_and_the_permissions_name_the_renamed_table() {
+    fn the_owner_and_the_permissions_name_the_table_before_its_rename() {
         let mut batch = ChangeBatch::<MsChange>::default();
         set_permission(
             &mut batch,
@@ -750,12 +938,319 @@ mod tests {
             to: "orders2".into(),
         });
         let sent = batch.batch();
-        assert!(matches!(sent[0], MsChange::RenameTable { .. }));
-        assert!(matches!(&sent[1], MsChange::SetOwner { table, .. } if table.name == "orders2"));
-        assert!(matches!(&sent[2], MsChange::Grant { table, .. } if table.name == "orders2"));
+        assert!(matches!(&sent[0], MsChange::SetOwner { table, .. } if table.name == "orders"));
+        assert!(matches!(&sent[1], MsChange::Grant { table, .. } if table.name == "orders"));
+        assert!(matches!(sent[2], MsChange::RenameTable { .. }));
         // the host's run order leaves the batch as it is
         assert_eq!(kubiq_db::mssql::change::run_order(&sent), [0, 1, 2]);
         assert!(matches!(batch.wire(), kubiq_db::admin::AdminBatch::Ms(c) if c.len() == 3));
+    }
+
+    #[test]
+    fn the_preview_order_is_the_hosts_run_order() {
+        use kubiq_db::mssql::change::{LoginOptions, LoginSource, UserSource};
+        let t = table();
+        let mut batch = ChangeBatch::<MsChange>::default();
+        let changes = vec![
+            MsChange::RenameTable {
+                table: t.clone(),
+                to: "o2".into(),
+            },
+            MsChange::Grant {
+                table: t.clone(),
+                grantee: "app".into(),
+                permissions: vec!["SELECT".into()],
+                columns: vec![],
+                with_grant: false,
+            },
+            MsChange::RenameColumn {
+                table: t.clone(),
+                from: "qty".into(),
+                to: "n".into(),
+            },
+            MsChange::SetOwner {
+                table: t.clone(),
+                owner: None,
+            },
+            MsChange::AddColumn {
+                table: t.clone(),
+                column: ColumnDef {
+                    name: "x".into(),
+                    data_type: "int".into(),
+                    ..ColumnDef::default()
+                },
+            },
+            MsChange::DropIndex {
+                table: t.clone(),
+                name: "ix".into(),
+            },
+            MsChange::CreateLogin {
+                name: "l".into(),
+                source: LoginSource::Windows,
+                options: LoginOptions::default(),
+            },
+            MsChange::CreateUser {
+                database: "shop".into(),
+                name: "u".into(),
+                source: UserSource::WithoutLogin,
+                default_schema: None,
+            },
+            MsChange::DropUser {
+                database: "shop".into(),
+                name: "old".into(),
+            },
+            MsChange::Revoke {
+                table: t.clone(),
+                grantee: "x".into(),
+                permissions: vec!["DELETE".into()],
+                columns: vec![],
+                grant_option_only: false,
+                cascade: false,
+            },
+            MsChange::RenameLogin {
+                from: "a".into(),
+                to: "b".into(),
+            },
+            MsChange::DropColumn {
+                table: t.clone(),
+                name: "gone".into(),
+            },
+        ];
+        for change in changes {
+            batch.set(change);
+        }
+        let sent = batch.batch();
+        let order = kubiq_db::mssql::change::run_order(&sent);
+        assert_eq!(order, (0..sent.len()).collect::<Vec<_>>(), "{sent:#?}");
+        // and inside the table phase: drops, then adds, then the owner
+        let at = |f: fn(&MsChange) -> bool| sent.iter().position(f).unwrap();
+        assert!(
+            at(|c| matches!(c, MsChange::DropIndex { .. }))
+                < at(|c| matches!(c, MsChange::DropColumn { .. }))
+        );
+        assert!(
+            at(|c| matches!(c, MsChange::DropColumn { .. }))
+                < at(|c| matches!(c, MsChange::AddColumn { .. }))
+        );
+        assert!(
+            at(|c| matches!(c, MsChange::AddColumn { .. }))
+                < at(|c| matches!(c, MsChange::SetOwner { .. }))
+        );
+    }
+
+    #[test]
+    fn a_type_change_drops_the_default_before_and_adds_it_back_after() {
+        let mut batch = ChangeBatch::<MsChange>::default();
+        let mut qty = qty();
+        qty.default_name = Some("my_default".into());
+        qty.collation = None;
+        let mut wanted = MsColumnForm::of(&qty);
+        wanted.data_type = "bigint".into();
+        edit_column(&mut batch, &table(), &qty, &wanted);
+        assert_eq!(batch.len(), 3);
+        assert_eq!(column_view(&batch, &qty), wanted);
+        let sql = batch.preview_sql();
+        let drop = sql.find("DROP CONSTRAINT [my_default]").unwrap();
+        let alter = sql.find("ALTER COLUMN [qty] bigint NOT NULL").unwrap();
+        let add = sql
+            .find("ADD CONSTRAINT [my_default] DEFAULT (((0))) FOR [qty]")
+            .unwrap();
+        assert!(drop < alter && alter < add, "{sql}");
+        // the confirm names the column as it is restated
+        assert_eq!(
+            batch.destructive_targets(),
+            ["column qty, restated as bigint NOT NULL"]
+        );
+        // the three are one edit in the Pending strip
+        let at = batch
+            .changes()
+            .iter()
+            .position(|c| matches!(c, MsChange::AlterColumn { .. }))
+            .unwrap();
+        batch.remove(at);
+        assert!(batch.is_empty(), "{:?}", batch.changes());
+        // a changed default alone keeps the constraint's name
+        wanted.data_type = "int".into();
+        wanted.default = Some("1".into());
+        edit_column(&mut batch, &table(), &qty, &wanted);
+        assert_eq!(batch.len(), 1);
+        let sql = batch.preview_sql();
+        assert!(sql.contains("DROP CONSTRAINT [my_default]"), "{sql}");
+        assert!(
+            sql.contains("ADD CONSTRAINT [my_default] DEFAULT (1)"),
+            "{sql}"
+        );
+        // a nullability change alone leaves the default bound
+        let mut wanted = MsColumnForm::of(&qty);
+        wanted.not_null = false;
+        edit_column(&mut batch, &table(), &qty, &wanted);
+        assert_eq!(batch.len(), 1);
+        assert_eq!(
+            batch.destructive_targets(),
+            ["column qty, restated as int NULL"]
+        );
+    }
+
+    #[test]
+    fn a_type_change_to_a_type_without_a_collation_clears_it() {
+        let mut batch = ChangeBatch::<MsChange>::default();
+        let note = MsColumn {
+            name: "note".into(),
+            data_type: "nvarchar(40)".into(),
+            collation: Some("Latin1_General_CI_AS".into()),
+            ..MsColumn::default()
+        };
+        let mut wanted = MsColumnForm::of(&note);
+        wanted.data_type = "int".into();
+        edit_column(&mut batch, &table(), &note, &wanted);
+        let sql = batch.preview_sql();
+        assert!(
+            sql.contains("ALTER COLUMN [note] int NULL") && !sql.contains("COLLATE"),
+            "{sql}"
+        );
+        // a character type keeps it
+        wanted.data_type = "varchar(80)".into();
+        edit_column(&mut batch, &table(), &note, &wanted);
+        assert!(batch.preview_sql().contains("COLLATE Latin1_General_CI_AS"));
+        assert!(takes_collation("NVARCHAR(MAX)") && !takes_collation("datetime2(3)"));
+    }
+
+    #[test]
+    fn a_column_drop_and_its_default_drop_go_together_from_the_strip() {
+        for which in [0, 1] {
+            let mut batch = ChangeBatch::<MsChange>::default();
+            toggle_drop_column(&mut batch, &table(), &qty());
+            assert_eq!(batch.len(), 2);
+            batch.remove(which);
+            assert!(
+                batch.is_empty(),
+                "removing change {which} leaves {:?}",
+                batch.changes()
+            );
+        }
+    }
+
+    #[test]
+    fn a_default_constraint_has_no_drop_of_its_own() {
+        use kubiq_db::mssql::MsConstraint;
+        let props = TableProps {
+            constraints: vec![
+                MsConstraint {
+                    name: "DF_orders_qty".into(),
+                    kind: MsConstraintKind::Default,
+                    ..MsConstraint::default()
+                },
+                MsConstraint {
+                    name: "CK_qty".into(),
+                    kind: MsConstraintKind::Check,
+                    ..MsConstraint::default()
+                },
+            ],
+            ..TableProps::default()
+        };
+        let mut batch = ChangeBatch::<MsChange>::default();
+        toggle_drop_constraint(&mut batch, &table(), &props, "DF_orders_qty");
+        assert!(batch.is_empty());
+        toggle_drop_constraint(&mut batch, &table(), &props, "CK_qty");
+        assert_eq!(batch.destructive_targets(), ["constraint CK_qty"]);
+        toggle_drop_constraint(&mut batch, &table(), &props, "CK_qty");
+        assert!(batch.is_empty());
+    }
+
+    #[test]
+    fn the_confirm_names_the_dependents_of_a_dropped_or_altered_column() {
+        use kubiq_db::mssql::{MsConstraint, MsIndex};
+        let props = TableProps {
+            columns: vec![qty()],
+            indexes: vec![
+                MsIndex {
+                    name: "IX_qty".into(),
+                    key_columns: vec!["[qty] ASC".into()],
+                    ..MsIndex::default()
+                },
+                MsIndex {
+                    name: "PK_orders".into(),
+                    primary: true,
+                    key_columns: vec!["[qty] ASC".into()],
+                    ..MsIndex::default()
+                },
+            ],
+            constraints: vec![
+                MsConstraint {
+                    name: "CK_qty".into(),
+                    kind: MsConstraintKind::Check,
+                    definition: "CHECK ([qty]>(0))".into(),
+                    ..MsConstraint::default()
+                },
+                MsConstraint {
+                    name: "DF_orders_qty".into(),
+                    kind: MsConstraintKind::Default,
+                    definition: "DEFAULT ((0)) FOR [qty]".into(),
+                    ..MsConstraint::default()
+                },
+            ],
+            ..TableProps::default()
+        };
+        let mut batch = ChangeBatch::<MsChange>::default();
+        toggle_drop_column(&mut batch, &table(), &qty());
+        assert_eq!(
+            dependents(&props, &batch),
+            ["column qty is used by index IX_qty, constraint CK_qty"]
+        );
+        batch.set(MsChange::DropIndex {
+            table: table(),
+            name: "IX_qty".into(),
+        });
+        assert_eq!(
+            dependents(&props, &batch),
+            ["column qty is used by constraint CK_qty"]
+        );
+    }
+
+    #[test]
+    fn the_grant_dialog_never_takes_a_grant_option_away() {
+        use kubiq_db::mssql::MsPermission;
+        let props = TableProps {
+            permissions: vec![MsPermission {
+                grantee: "app".into(),
+                permission: "SELECT".into(),
+                state: MsGrantState::GrantWithGrant,
+                ..MsPermission::default()
+            }],
+            ..TableProps::default()
+        };
+        let mut batch = ChangeBatch::<MsChange>::default();
+        grant_permission(&mut batch, &table(), &props, "app", "SELECT", false);
+        assert!(batch.is_empty(), "{}", batch.preview_sql());
+        grant_permission(&mut batch, &table(), &props, "app", "INSERT", false);
+        assert!(batch.preview_sql().contains("GRANT INSERT"));
+        // a grant without the option is raised to it
+        grant_permission(&mut batch, &table(), &props, "app", "INSERT", true);
+        assert!(batch.preview_sql().contains("WITH GRANT OPTION"));
+        assert!(!batch.preview_sql().contains("REVOKE"));
+    }
+
+    #[test]
+    fn an_index_column_typed_by_its_new_name_names_the_old_one() {
+        let mut batch = ChangeBatch::<MsChange>::default();
+        batch.set(MsChange::RenameColumn {
+            table: table(),
+            from: "qty".into(),
+            to: "n".into(),
+        });
+        batch.set(MsChange::CreateIndex {
+            table: table(),
+            index: IndexDef {
+                name: "ix".into(),
+                columns: vec!["n DESC".into()],
+                include: vec!["n".into()],
+                ..IndexDef::default()
+            },
+        });
+        let sent = batch.batch();
+        assert!(matches!(&sent[0], MsChange::CreateIndex { index, .. }
+            if index.columns == ["qty DESC"] && index.include == ["qty"]));
+        assert!(matches!(sent[1], MsChange::RenameColumn { .. }));
     }
 
     #[test]

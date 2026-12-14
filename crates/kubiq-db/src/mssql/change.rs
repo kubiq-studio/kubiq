@@ -14,12 +14,49 @@
 //! runs as `[db].sys.sp_rename`. An empty database is the session's current one, and the
 //! statement goes unwrapped.
 //!
+//! A database-scoped fragment the caller wrote (a type, a default, a computed column, a constraint
+//! body) resolves its two-part names in the session's current database, not in the database of
+//! the table. [`batch_database`] names the database the session must have for such a batch, and
+//! the host selects it.
+//!
+//! # Names
+//!
+//! Every change names objects by the name they have **before** the batch runs: a change of a
+//! renamed table names the old table, a change of a renamed column names the old column, a
+//! change of a renamed login or user names the old principal. The renames run last for that
+//! reason. A client that names the new name after a rename (the old convention) still works for
+//! the table and column changes: [`original_names`] rewrites those names back, and
+//! [`render_in_batch`] renders through it.
+//!
 //! # Run order and transaction
 //!
-//! [`run_order`] puts a batch in phases, stable inside each phase: logins and server roles first,
-//! then database principals, then the table changes in the user's order, then permissions, then
-//! the drops in reverse dependency order (a membership before its role, a user before its login).
-//! [`render_batch`] renders in that order, and the host runs in that order.
+//! [`run_order`] sorts a batch by [`phase`], stable inside each phase:
+//!
+//! | Phase | Changes |
+//! |---|---|
+//! | 0 | `Revoke` |
+//! | 1 | `DropRoleMember` |
+//! | 2 | `DropServerRoleMember` |
+//! | 3 | `DropRole` |
+//! | 4 | `DropUser` |
+//! | 5 | `DropServerRole` |
+//! | 6 | `DropLogin` |
+//! | 7 | `CreateLogin`, `AlterLogin`, `SetLoginEnabled`, `CreateServerRole` |
+//! | 8 | `AddServerRoleMember` |
+//! | 9 | `CreateUser`, `AlterUser` without a rename, `CreateRole` |
+//! | 10 | `AddRoleMember` |
+//! | 11 | every other table change (`DropColumn` included), in the user's order |
+//! | 12 | `Grant`, `Deny` |
+//! | 13 | `RenameColumn`, `RenameIndex` |
+//! | 14 | `RenameTable` |
+//! | 15 | `RenameLogin`, `AlterUser` with a rename |
+//!
+//! A revoke runs first: it names a column or a principal that a later drop removes. The drops
+//! run before the creates, so a batch can drop a principal and create one with its name. A role
+//! drops before a user or a login that can own it. The grants and denies run after the table
+//! changes, so they can name a column the batch adds. A revoke of a principal or a column that
+//! the batch creates has no effect, so its place first costs nothing. [`render_batch`] renders
+//! in this order, and the host runs in this order.
 //!
 //! Every change in this set can run in a user transaction (§2.2 item 7): table DDL, index DDL,
 //! `sp_rename`, extended properties, login and server-role DDL, users, roles and permissions. A
@@ -32,7 +69,7 @@
 use std::fmt;
 
 use super::version::MsServer;
-use super::{COLUMN_PERMISSIONS, TABLE_PERMISSIONS, quote_ident, quote_literal};
+use super::{COLUMN_PERMISSIONS, MsLoginType, TABLE_PERMISSIONS, quote_ident, quote_literal};
 pub use crate::pg::change::Render;
 
 use serde::{Deserialize, Serialize};
@@ -239,6 +276,10 @@ pub enum MsChange {
         table: TableTarget,
         name: String,
     },
+    /// `CREATE INDEX`. A memory-optimized table takes its indexes in `CREATE TABLE` or through
+    /// `ALTER TABLE … ADD INDEX`, never `CREATE INDEX`: [`TableTarget`] does not say whether the
+    /// table is memory-optimized, so the client must not offer this change for one
+    /// ([`super::MsTableGeneral::memory_optimized`]), and the server refuses it.
     CreateIndex {
         table: TableTarget,
         index: IndexDef,
@@ -286,11 +327,15 @@ pub enum MsChange {
         source: LoginSource,
         options: LoginOptions,
     },
-    /// The options statement, then the password statement.
+    /// The options statement, then the password statement. `login_type` is the login's kind, when
+    /// the client knows it: a Windows, Microsoft Entra, certificate or key login takes no
+    /// password and no password policy. `None` leaves that check to the server.
     AlterLogin {
         name: String,
         options: LoginOptions,
         password: Option<LoginPassword>,
+        #[serde(default)]
+        login_type: Option<MsLoginType>,
     },
     RenameLogin {
         from: String,
@@ -498,7 +543,7 @@ pub fn render(change: &MsChange, mode: Render) -> Result<Vec<String>, String> {
                 "ALTER TABLE {}{} ADD {named}{}",
                 tbl(table)?,
                 if *nocheck { " WITH NOCHECK" } else { "" },
-                fragment("definition", definition)?
+                constraint_body("definition", definition)?
             ))
         }
         DropConstraint { table, name } => one(format!(
@@ -628,10 +673,20 @@ pub fn render(change: &MsChange, mode: Render) -> Result<Vec<String>, String> {
             name,
             options,
             password,
+            login_type,
         } => {
             let name = ident("login name", name)?;
+            let sql_login = login_type.is_none_or(|t| t == MsLoginType::Sql);
+            if password.is_some() && !sql_login {
+                return Err("password: SQL logins only".into());
+            }
+            if password.as_ref().is_some_and(|p| p.must_change)
+                && (options.check_expiration == Some(false) || options.check_policy == Some(false))
+            {
+                return Err("must change: needs CHECK_POLICY and CHECK_EXPIRATION on".into());
+            }
             let mut out = Vec::new();
-            let opts = login_options(options, true)?;
+            let opts = login_options(options, sql_login)?;
             if !opts.is_empty() {
                 out.push(format!("ALTER LOGIN {name} WITH {}", opts.join(", ")));
             }
@@ -776,58 +831,370 @@ pub fn render(change: &MsChange, mode: Render) -> Result<Vec<String>, String> {
     }
 }
 
-/// The phase of a change in [`run_order`].
-fn phase(change: &MsChange) -> u8 {
+/// The phase of a change in [`run_order`]: the table in the module docs. Stable: a client may
+/// sort by it to show a batch in the order the host runs it. A new phase number is a change of
+/// this contract.
+pub fn phase(change: &MsChange) -> u32 {
     use MsChange::*;
     match change {
+        Revoke { .. } => 0,
+        DropRoleMember { .. } => 1,
+        DropServerRoleMember { .. } => 2,
+        DropRole { .. } => 3,
+        DropUser { .. } => 4,
+        DropServerRole { .. } => 5,
+        DropLogin { .. } => 6,
         CreateLogin { .. }
         | AlterLogin { .. }
-        | RenameLogin { .. }
         | SetLoginEnabled { .. }
-        | CreateServerRole { .. } => 0,
-        AddServerRoleMember { .. } => 1,
-        CreateUser { .. } | AlterUser { .. } | CreateRole { .. } => 2,
-        AddRoleMember { .. } => 3,
-        Grant { .. } | Deny { .. } | Revoke { .. } => 5,
-        DropRoleMember { .. } => 6,
-        DropRole { .. } => 7,
-        DropUser { .. } => 8,
-        DropServerRoleMember { .. } => 9,
-        DropServerRole { .. } => 10,
-        DropLogin { .. } => 11,
-        _ => 4, // table, column, constraint and index changes, in the user's order
+        | CreateServerRole { .. } => 7,
+        AddServerRoleMember { .. } => 8,
+        AlterUser { attrs, .. } if attrs.rename.is_some() => 15,
+        CreateUser { .. } | AlterUser { .. } | CreateRole { .. } => 9,
+        AddRoleMember { .. } => 10,
+        SetOwner { .. }
+        | SetTableComment { .. }
+        | AddColumn { .. }
+        | DropColumn { .. }
+        | AlterColumn { .. }
+        | SetColumnDefault { .. }
+        | SetColumnComment { .. }
+        | AddConstraint { .. }
+        | DropConstraint { .. }
+        | CheckConstraint { .. }
+        | CreateIndex { .. }
+        | DropIndex { .. } => 11,
+        Grant { .. } | Deny { .. } => 12,
+        RenameColumn { .. } | RenameIndex { .. } => 13,
+        RenameTable { .. } => 14,
+        RenameLogin { .. } => 15,
     }
 }
 
-/// The indexes of `changes` in run order: by phase (module docs), stable inside a phase.
+/// The indexes of `changes` in run order: by [`phase`], stable inside a phase.
 pub fn run_order(changes: &[MsChange]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..changes.len()).collect();
     order.sort_by_key(|&i| phase(&changes[i]));
     order
 }
 
+/// The table a table-level change acts on.
+fn table_of(change: &MsChange) -> Option<&TableTarget> {
+    use MsChange::*;
+    match change {
+        RenameTable { table, .. }
+        | SetOwner { table, .. }
+        | SetTableComment { table, .. }
+        | AddColumn { table, .. }
+        | DropColumn { table, .. }
+        | RenameColumn { table, .. }
+        | AlterColumn { table, .. }
+        | SetColumnDefault { table, .. }
+        | SetColumnComment { table, .. }
+        | AddConstraint { table, .. }
+        | DropConstraint { table, .. }
+        | CheckConstraint { table, .. }
+        | CreateIndex { table, .. }
+        | DropIndex { table, .. }
+        | RenameIndex { table, .. }
+        | Grant { table, .. }
+        | Deny { table, .. }
+        | Revoke { table, .. } => Some(table),
+        _ => None,
+    }
+}
+
+fn table_of_mut(change: &mut MsChange) -> Option<&mut TableTarget> {
+    use MsChange::*;
+    match change {
+        RenameTable { table, .. }
+        | SetOwner { table, .. }
+        | SetTableComment { table, .. }
+        | AddColumn { table, .. }
+        | DropColumn { table, .. }
+        | RenameColumn { table, .. }
+        | AlterColumn { table, .. }
+        | SetColumnDefault { table, .. }
+        | SetColumnComment { table, .. }
+        | AddConstraint { table, .. }
+        | DropConstraint { table, .. }
+        | CheckConstraint { table, .. }
+        | CreateIndex { table, .. }
+        | DropIndex { table, .. }
+        | RenameIndex { table, .. }
+        | Grant { table, .. }
+        | Deny { table, .. }
+        | Revoke { table, .. } => Some(table),
+        _ => None,
+    }
+}
+
+/// The database a change runs in: its table's, or its database principal's. `None` for a login
+/// or a server role, which are server-wide. An empty name is the session's current database.
+fn database_of(change: &MsChange) -> Option<&str> {
+    use MsChange::*;
+    match change {
+        CreateUser { database, .. }
+        | AlterUser { database, .. }
+        | DropUser { database, .. }
+        | CreateRole { database, .. }
+        | DropRole { database, .. }
+        | AddRoleMember { database, .. }
+        | DropRoleMember { database, .. } => Some(database),
+        other => table_of(other).map(|t| t.database.as_str()),
+    }
+}
+
+/// A login or server-role change: server-wide.
+fn is_server_level(change: &MsChange) -> bool {
+    use MsChange::*;
+    matches!(
+        change,
+        CreateLogin { .. }
+            | AlterLogin { .. }
+            | RenameLogin { .. }
+            | SetLoginEnabled { .. }
+            | DropLogin { .. }
+            | CreateServerRole { .. }
+            | DropServerRole { .. }
+            | AddServerRoleMember { .. }
+            | DropServerRoleMember { .. }
+    )
+}
+
+/// A table change whose text the caller wrote can name another object by a two-part name (an
+/// alias type, a function, a referenced table), which resolves in the session's current
+/// database.
+fn carries_names(change: &MsChange) -> bool {
+    use MsChange::*;
+    match change {
+        AddColumn { .. } | AlterColumn { .. } | AddConstraint { .. } => true,
+        SetColumnDefault { default, .. } => default.is_some(),
+        _ => false,
+    }
+}
+
+/// The batch with every table and column named by its name before the batch runs (module docs,
+/// "Names"). A table change that names the new name of a table the batch renames names the old
+/// name instead, and so does a column change (`AlterColumn`, `SetColumnDefault`,
+/// `SetColumnComment`, a permission's columns) that names the new name of a renamed column. A
+/// batch already in that form comes back unchanged. A rename to a name that exists fails on the
+/// server anyway, so the rewrite never changes a batch that could run. A column the batch also
+/// adds or drops under the new name keeps its name.
+pub fn original_names(changes: &[MsChange]) -> Vec<MsChange> {
+    use MsChange::*;
+    let mut out = changes.to_vec();
+    for (r, change) in changes.iter().enumerate() {
+        let RenameTable { table: old, to } = change else {
+            continue;
+        };
+        for (i, other) in out.iter_mut().enumerate() {
+            if let Some(t) = table_of_mut(other)
+                && i != r
+                && t.database == old.database
+                && t.schema == old.schema
+                && t.name == *to
+            {
+                t.name = old.name.clone();
+            }
+        }
+    }
+    let renames: Vec<(TableTarget, String, String)> = out
+        .iter()
+        .filter_map(|c| match c {
+            RenameColumn { table, from, to } => Some((table.clone(), from.clone(), to.clone())),
+            _ => None,
+        })
+        .collect();
+    for (table, from, to) in &renames {
+        let taken = out.iter().any(|c| match c {
+            AddColumn { table: t, column } => t == table && column.name == *to,
+            DropColumn { table: t, name } => t == table && name == to,
+            _ => false,
+        });
+        if taken {
+            continue;
+        }
+        for change in out.iter_mut() {
+            match change {
+                AlterColumn { table: t, name, .. }
+                | SetColumnComment { table: t, name, .. }
+                | SetColumnDefault {
+                    table: t,
+                    column: name,
+                    ..
+                } if *t == *table && *name == *to => *name = from.clone(),
+                Grant {
+                    table: t, columns, ..
+                }
+                | Deny {
+                    table: t, columns, ..
+                }
+                | Revoke {
+                    table: t, columns, ..
+                } if *t == *table => {
+                    for c in columns.iter_mut().filter(|c| **c == *to) {
+                        *c = from.clone();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// The statements of the change at `item`, rendered as it runs in `changes`: through
+/// [`original_names`]. An index outside the batch renders nothing.
+pub fn render_in_batch(
+    changes: &[MsChange],
+    item: usize,
+    mode: Render,
+) -> Result<Vec<String>, String> {
+    if item >= changes.len() {
+        return Ok(Vec::new());
+    }
+    render(&original_names(changes)[item], mode)
+}
+
 fn is_resumable(change: &MsChange) -> bool {
     matches!(change, MsChange::CreateIndex { index, .. } if index.resumable)
 }
 
-/// Refuse a batch that mixes a resumable `CREATE INDEX` with any other change: it cannot run
-/// inside a transaction, so a failure half-way would leave the earlier changes in place. The
-/// error carries the index of the first resumable change.
+/// Refuse a batch that cannot run as one unit. The error carries the index of the change at
+/// fault.
+///
+/// - A resumable `CREATE INDEX` with any other change: it cannot run inside a transaction, so a
+///   failure half-way would leave the earlier changes in place.
+/// - A column or an index that the batch adds under a name it also renames away: the add runs
+///   before the rename (module docs), so the old name is still taken.
 pub fn validate_batch(changes: &[MsChange]) -> Result<(), (usize, String)> {
-    match changes.iter().position(is_resumable) {
-        Some(at) if changes.len() > 1 => Err((
+    use MsChange::*;
+    if let Some(at) = changes.iter().position(is_resumable)
+        && changes.len() > 1
+    {
+        return Err((
             at,
             "a resumable index change cannot run in a batch with other changes. Apply it on its own"
                 .into(),
-        )),
-        _ => Ok(()),
+        ));
     }
+    let named = original_names(changes);
+    for (at, change) in named.iter().enumerate() {
+        let clash = match change {
+            AddColumn { table, column } => named.iter().any(|c| {
+                matches!(c, RenameColumn { table: t, from, .. } if t == table && *from == column.name)
+            }),
+            CreateIndex { table, index } => named.iter().any(|c| {
+                matches!(c, RenameIndex { table: t, from, .. } if t == table && *from == index.name)
+            }),
+            _ => false,
+        };
+        if clash {
+            return Err((
+                at,
+                "name: the batch renames this name away and adds a new object with it. The \
+                 rename runs last, so apply it in a batch of its own first"
+                    .into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
-/// Refuse an option the server does not support: `ONLINE = ON` needs Enterprise, Developer or
-/// Azure, `RESUMABLE = ON` needs SQL Server 2019 or Azure. The error carries the change's index.
-pub fn check_server(changes: &[MsChange], server: &MsServer) -> Result<(), (usize, String)> {
+/// The database the session must have when the batch runs, when it is not `current` (the
+/// session's current database, `None` when unknown). A table change whose text names other
+/// objects by two-part names ([`carries_names`]: a type, a default, a computed column, a
+/// constraint body) resolves them in the current database, so every such change must act on one
+/// database, and the host selects it. Answers `None` when the current database serves. Refused,
+/// with the index of the change at fault: two such changes in two databases, and a change that
+/// must move the session while another change names the current database by an empty name (the
+/// move would change what that empty name means).
+pub fn batch_database(
+    changes: &[MsChange],
+    current: Option<&str>,
+) -> Result<Option<String>, (usize, String)> {
+    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+    let mut need: Option<(usize, &str)> = None;
     for (at, change) in changes.iter().enumerate() {
+        if !carries_names(change) {
+            continue;
+        }
+        let Some(db) =
+            database_of(change).and_then(|d| if d.is_empty() { current } else { Some(d) })
+        else {
+            continue;
+        };
+        match need {
+            Some((_, first)) if !same(first, db) => {
+                return Err((
+                    at,
+                    format!(
+                        "database: this change names objects in {db}, and another change in \
+                         {first}. Apply them in separate batches"
+                    ),
+                ));
+            }
+            Some(_) => {}
+            None => need = Some((at, db)),
+        }
+    }
+    let Some((first, db)) = need else {
+        return Ok(None);
+    };
+    if current.is_some_and(|c| same(c, db)) {
+        return Ok(None);
+    }
+    if let Some(at) = changes
+        .iter()
+        .position(|c| database_of(c).is_some_and(str::is_empty))
+    {
+        return Err((
+            at,
+            format!(
+                "database: change {} names objects in {db}, which is not the session's \
+                 database, and this change names no database. Name its database",
+                first + 1
+            ),
+        ));
+    }
+    Ok(Some(db.to_string()))
+}
+
+/// Refuse what the server does not support. The error carries the change's index.
+///
+/// - `ONLINE = ON` needs Enterprise, Developer or Azure, `RESUMABLE = ON` SQL Server 2019 or
+///   Azure.
+/// - Azure SQL Database ([`MsServer::has_server_principals`]) runs login and server-role DDL in
+///   `master` only, alone and outside a transaction: such a change is refused. It also refuses a
+///   name in another database (Msg 40515, [`MsServer::allows_cross_database`]): a change whose
+///   database is not `current` (the session's current database) is refused.
+pub fn check_server(
+    changes: &[MsChange],
+    server: &MsServer,
+    current: Option<&str>,
+) -> Result<(), (usize, String)> {
+    for (at, change) in changes.iter().enumerate() {
+        if !server.has_server_principals() && is_server_level(change) {
+            return Err((
+                at,
+                "Azure SQL Database: logins and server roles are managed in master, alone and \
+                 outside a transaction. Run that statement in master"
+                    .into(),
+            ));
+        }
+        if !server.allows_cross_database()
+            && let Some(db) = database_of(change).filter(|d| !d.is_empty())
+            && !current.is_some_and(|c| c.eq_ignore_ascii_case(db))
+        {
+            return Err((
+                at,
+                format!(
+                    "database: Azure SQL Database runs no statement in another database ({db}). \
+                     Connect to that database"
+                ),
+            ));
+        }
         if let MsChange::CreateIndex { index, .. } = change {
             if index.online && !server.has_online_index() {
                 return Err((
@@ -846,12 +1213,28 @@ pub fn check_server(changes: &[MsChange], server: &MsServer) -> Result<(), (usiz
     Ok(())
 }
 
-/// Every statement of a batch, in [`run_order`]. A batch [`validate_batch`] refuses is an error.
+/// The statement that undoes an interrupted change: `ALTER INDEX … ABORT` for a resumable
+/// `CREATE INDEX`, which a timeout or a cancel leaves paused (it keeps its partial index and
+/// blocks some DDL on the table). `None` for any other change.
+pub fn abort_statement(change: &MsChange) -> Option<String> {
+    match change {
+        MsChange::CreateIndex { table, index } if index.resumable => Some(format!(
+            "ALTER INDEX {} ON {} ABORT",
+            ident("index name", &index.name).ok()?,
+            tbl(table).ok()?
+        )),
+        _ => None,
+    }
+}
+
+/// Every statement of a batch, in [`run_order`], each change through [`original_names`]. A batch
+/// [`validate_batch`] refuses is an error.
 pub fn render_batch(changes: &[MsChange], mode: Render) -> Result<Vec<String>, String> {
     validate_batch(changes).map_err(|(_, e)| e)?;
+    let named = original_names(changes);
     let mut out = Vec::new();
-    for i in run_order(changes) {
-        out.extend(render(&changes[i], mode)?);
+    for i in run_order(&named) {
+        out.extend(render(&named[i], mode)?);
     }
     Ok(out)
 }
@@ -990,6 +1373,9 @@ fn default_name(table: &TableTarget, column: &str, name: Option<&str>) -> Result
 fn column_def(table: &TableTarget, c: &ColumnDef) -> Result<String, String> {
     let name = ident("column name", &c.name)?;
     if let Some(computed) = &c.computed {
+        if c.sparse {
+            return Err("sparse: a computed column cannot be sparse".into());
+        }
         if c.default.is_some() || c.identity.is_some() {
             return Err("computed: a computed column has no default and no identity".into());
         }
@@ -1012,6 +1398,12 @@ fn column_def(table: &TableTarget, c: &ColumnDef) -> Result<String, String> {
     if c.sparse {
         if c.not_null {
             return Err("sparse: a sparse column is nullable".into());
+        }
+        if c.default.is_some() {
+            return Err("sparse: a sparse column has no default".into());
+        }
+        if c.identity.is_some() {
+            return Err("sparse: an identity column cannot be sparse".into());
         }
         sql.push_str(" SPARSE");
     }
@@ -1263,91 +1655,68 @@ pub fn data_type(field: &str, text: &str) -> Result<String, String> {
     if ok { Ok(t.to_string()) } else { bad() }
 }
 
-/// The key words that start a T-SQL statement. Outside parentheses, a fragment that holds one
-/// could start a second statement, since T-SQL needs no `;` between statements.
-const STATEMENT_WORDS: &[&str] = &[
-    "ALTER",
-    "BACKUP",
-    "BEGIN",
-    "BREAK",
-    "BULK",
-    "CHECKPOINT",
-    "CLOSE",
-    "COMMIT",
-    "CONTINUE",
-    "CREATE",
-    "DBCC",
-    "DEALLOCATE",
-    "DECLARE",
-    "DELETE",
-    "DENY",
-    "DISABLE",
-    "DROP",
-    "ENABLE",
-    "EXEC",
-    "EXECUTE",
-    "FETCH",
-    "GO",
-    "GOTO",
-    "GRANT",
-    "IF",
-    "INSERT",
-    "KILL",
-    "MERGE",
-    "OPEN",
-    "PRINT",
-    "RAISERROR",
-    "READTEXT",
-    "RECONFIGURE",
-    "RESTORE",
-    "RETURN",
-    "REVERT",
-    "REVOKE",
-    "ROLLBACK",
-    "SAVE",
-    "SELECT",
-    "SET",
-    "SETUSER",
-    "SHUTDOWN",
-    "THROW",
-    "TRUNCATE",
-    "UPDATE",
-    "UPDATETEXT",
-    "USE",
-    "WAITFOR",
-    "WHILE",
-    "WRITETEXT",
-];
+/// One token of a fragment the caller wrote.
+#[derive(Clone, Debug, PartialEq)]
+enum Tok {
+    /// A bare word (a key word, a name, a function, a variable), as written.
+    Word(String),
+    /// A quoted name, `[…]` or `"…"`, as written.
+    Name(String),
+    /// A string literal, `'…'` or `N'…'`.
+    Str,
+    /// A number, as written.
+    Num(String),
+    /// One punctuation character.
+    Sym(char),
+}
 
-/// Scan a fragment the caller wrote: quotes (`'…'`, `"…"`, `[…]`) balanced, parentheses balanced
-/// and never below zero, no `;`, no comment. Answers the bare words outside parentheses.
-fn scan(field: &str, text: &str) -> Result<Vec<String>, String> {
+impl Tok {
+    fn is_word(&self, word: &str) -> bool {
+        matches!(self, Tok::Word(w) if w.eq_ignore_ascii_case(word))
+    }
+
+    fn shown(&self) -> String {
+        match self {
+            Tok::Word(w) => w.to_ascii_uppercase(),
+            Tok::Name(n) | Tok::Num(n) => n.clone(),
+            Tok::Str => "a string".into(),
+            Tok::Sym(c) => format!("`{c}`"),
+        }
+    }
+}
+
+/// The punctuation a fragment may hold outside quotes.
+const SYMBOLS: &str = "(),.=+-*/<>!%&|^~:";
+
+/// Split a fragment the caller wrote into tokens. Refused: a `;` or a comment outside quotes, an
+/// unbalanced quote, a control character outside quotes, and any character outside quotes that
+/// is not ASCII whitespace, a letter, a digit or [`SYMBOLS`] (a Unicode look-alike of `;` or `'`
+/// included). T-SQL needs no `;` between statements, so these rules alone do not stop a second
+/// statement: the grammar of each field does.
+fn lex(field: &str, text: &str) -> Result<Vec<Tok>, String> {
     let chars: Vec<char> = text.chars().collect();
-    let mut words = Vec::new();
-    let mut depth = 0i32;
+    let mut out = Vec::new();
     let mut i = 0;
+    let quoted = |i: &mut usize, close: char| -> Result<String, String> {
+        let start = *i;
+        *i += 1;
+        loop {
+            match chars.get(*i) {
+                None => return Err(format!("{field}: unbalanced quote")),
+                Some(&x) if x == close && chars.get(*i + 1) == Some(&close) => *i += 2,
+                Some(&x) if x == close => {
+                    *i += 1;
+                    return Ok(chars[start..*i].iter().collect());
+                }
+                Some(_) => *i += 1,
+            }
+        }
+    };
+    let word_char = |c: char| c.is_alphanumeric() || matches!(c, '_' | '@' | '#' | '$');
     while i < chars.len() {
         let c = chars[i];
         match c {
-            '\'' | '"' | '[' => {
-                let close = if c == '[' { ']' } else { c };
-                i += 1;
-                loop {
-                    match chars.get(i) {
-                        None => return Err(format!("{field}: unbalanced quote")),
-                        Some(&x) if x == close && chars.get(i + 1) == Some(&close) => i += 2,
-                        Some(&x) if x == close => break,
-                        Some(_) => i += 1,
-                    }
-                }
-            }
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth < 0 {
-                    return Err(format!("{field}: unbalanced parenthesis"));
-                }
-            }
+            ' ' | '\t' | '\r' | '\n' => i += 1,
             ';' => return Err(format!("{field}: a `;` outside quotes is not allowed")),
             '-' if chars.get(i + 1) == Some(&'-') => {
                 return Err(format!("{field}: a comment is not allowed"));
@@ -1355,62 +1724,360 @@ fn scan(field: &str, text: &str) -> Result<Vec<String>, String> {
             '/' if chars.get(i + 1) == Some(&'*') => {
                 return Err(format!("{field}: a comment is not allowed"));
             }
-            c if c.is_alphanumeric() || c == '_' || c == '@' || c == '#' || c == '$' => {
+            '\'' => {
+                quoted(&mut i, '\'')?;
+                out.push(Tok::Str);
+            }
+            '[' => out.push(Tok::Name(quoted(&mut i, ']')?)),
+            '"' => out.push(Tok::Name(quoted(&mut i, '"')?)),
+            c if c.is_ascii_digit() => {
                 let start = i;
-                while chars.get(i + 1).is_some_and(|c| {
-                    c.is_alphanumeric() || *c == '_' || *c == '@' || *c == '#' || *c == '$'
-                }) {
+                while chars
+                    .get(i)
+                    .is_some_and(|c| c.is_alphanumeric() || *c == '.')
+                {
                     i += 1;
                 }
-                if depth == 0 {
-                    words.push(
-                        chars[start..=i]
-                            .iter()
-                            .collect::<String>()
-                            .to_ascii_uppercase(),
-                    );
+                out.push(Tok::Num(chars[start..i].iter().collect()));
+            }
+            c if word_char(c) => {
+                let start = i;
+                while chars.get(i).is_some_and(|c| word_char(*c)) {
+                    i += 1;
+                }
+                let word: String = chars[start..i].iter().collect();
+                if word.eq_ignore_ascii_case("N") && chars.get(i) == Some(&'\'') {
+                    quoted(&mut i, '\'')?;
+                    out.push(Tok::Str);
+                } else {
+                    out.push(Tok::Word(word));
+                }
+            }
+            c if SYMBOLS.contains(c) => {
+                out.push(Tok::Sym(c));
+                i += 1;
+            }
+            c => {
+                return Err(format!(
+                    "{field}: the character {:?} is not allowed outside quotes",
+                    c
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Check that the parentheses of `toks` balance and never go below zero.
+fn balanced(field: &str, toks: &[Tok]) -> Result<(), String> {
+    let mut depth = 0i32;
+    for t in toks {
+        match t {
+            Tok::Sym('(') => depth += 1,
+            Tok::Sym(')') => {
+                depth -= 1;
+                if depth < 0 {
+                    return Err(format!("{field}: unbalanced parenthesis"));
                 }
             }
             _ => {}
         }
-        i += 1;
     }
-    if depth != 0 {
-        return Err(format!("{field}: unbalanced parenthesis"));
+    if depth == 0 {
+        Ok(())
+    } else {
+        Err(format!("{field}: unbalanced parenthesis"))
     }
-    Ok(words)
 }
 
 /// An expression the renderer puts in parentheses (a default, a computed column, a filter).
-/// Balanced parentheses keep it inside them, so only [`scan`]'s rules apply.
+/// [`lex`]'s rules, and balanced parentheses keep it inside the renderer's own.
 fn expr(field: &str, text: &str) -> Result<String, String> {
     let text = text.trim();
     if text.is_empty() {
         return Err(format!("{field}: empty"));
     }
-    scan(field, text)?;
+    balanced(field, &lex(field, text)?)?;
     Ok(text.to_string())
 }
 
-/// A fragment the renderer does not put in parentheses (a constraint body). Besides [`scan`]'s
-/// rules, no statement key word outside parentheses, except `UPDATE` and `DELETE` after `ON` and
-/// `SET` after them (`ON DELETE SET NULL`).
-fn fragment(field: &str, text: &str) -> Result<String, String> {
+/// A cursor over the tokens of a constraint body.
+struct Parser<'a> {
+    field: &'a str,
+    toks: Vec<Tok>,
+    at: usize,
+}
+
+impl Parser<'_> {
+    fn peek(&self) -> Option<&Tok> {
+        self.toks.get(self.at)
+    }
+
+    fn unexpected(&self, wanted: &str) -> String {
+        match self.peek() {
+            Some(t) => format!(
+                "{}: {} is not allowed here ({wanted})",
+                self.field,
+                t.shown()
+            ),
+            None => format!("{}: ends early ({wanted})", self.field),
+        }
+    }
+
+    fn eat_word(&mut self, word: &str) -> bool {
+        let hit = self.peek().is_some_and(|t| t.is_word(word));
+        if hit {
+            self.at += 1;
+        }
+        hit
+    }
+
+    fn word(&mut self, word: &str) -> Result<(), String> {
+        if self.eat_word(word) {
+            Ok(())
+        } else {
+            Err(self.unexpected(&format!("expected {word}")))
+        }
+    }
+
+    fn eat_sym(&mut self, c: char) -> bool {
+        let hit = self.peek() == Some(&Tok::Sym(c));
+        if hit {
+            self.at += 1;
+        }
+        hit
+    }
+
+    fn sym(&mut self, c: char) -> Result<(), String> {
+        if self.eat_sym(c) {
+            Ok(())
+        } else {
+            Err(self.unexpected(&format!("expected `{c}`")))
+        }
+    }
+
+    /// One name part: a bare word or a quoted name.
+    fn name(&mut self) -> Result<(), String> {
+        match self.peek() {
+            Some(Tok::Word(_) | Tok::Name(_)) => {
+                self.at += 1;
+                Ok(())
+            }
+            _ => Err(self.unexpected("expected a name")),
+        }
+    }
+
+    /// `( … )` with anything balanced inside.
+    fn group(&mut self) -> Result<(), String> {
+        self.sym('(')?;
+        let mut depth = 1;
+        while depth > 0 {
+            match self.peek() {
+                None => return Err(format!("{}: unbalanced parenthesis", self.field)),
+                Some(Tok::Sym('(')) => depth += 1,
+                Some(Tok::Sym(')')) => depth -= 1,
+                Some(_) => {}
+            }
+            self.at += 1;
+        }
+        Ok(())
+    }
+
+    /// `( name [ASC|DESC], … )`; the direction only when `sorted`.
+    fn columns(&mut self, sorted: bool) -> Result<(), String> {
+        self.sym('(')?;
+        loop {
+            self.name()?;
+            if sorted && !self.eat_word("ASC") {
+                self.eat_word("DESC");
+            }
+            if !self.eat_sym(',') {
+                break;
+            }
+        }
+        self.sym(')')
+    }
+
+    /// `PRIMARY KEY` / `UNIQUE` after its key words: `[CLUSTERED | NONCLUSTERED [HASH]] (cols)
+    /// [WITH (option = value, …) | WITH FILLFACTOR = n] [ON filegroup | ON scheme (col)]`.
+    fn key(&mut self) -> Result<(), String> {
+        if !self.eat_word("CLUSTERED") && self.eat_word("NONCLUSTERED") {
+            self.eat_word("HASH");
+        }
+        self.columns(true)?;
+        if self.eat_word("WITH") {
+            if self.eat_sym('(') {
+                loop {
+                    self.option()?;
+                    if !self.eat_sym(',') {
+                        break;
+                    }
+                }
+                self.sym(')')?;
+            } else {
+                self.option()?;
+            }
+        }
+        if self.eat_word("ON") {
+            self.name()?;
+            if self.peek() == Some(&Tok::Sym('(')) {
+                self.sym('(')?;
+                self.name()?;
+                self.sym(')')?;
+            }
+        }
+        Ok(())
+    }
+
+    /// `option = value`: a word, then a word or a number.
+    fn option(&mut self) -> Result<(), String> {
+        match self.peek() {
+            Some(Tok::Word(_)) => self.at += 1,
+            _ => return Err(self.unexpected("expected an index option")),
+        }
+        self.sym('=')?;
+        match self.peek() {
+            Some(Tok::Word(_) | Tok::Num(_)) => {
+                self.at += 1;
+                Ok(())
+            }
+            _ => Err(self.unexpected("expected an option value")),
+        }
+    }
+
+    /// `FOREIGN KEY (cols) REFERENCES [schema.]table [(cols)] [ON DELETE action]
+    /// [ON UPDATE action] [NOT FOR REPLICATION]`, after `FOREIGN`.
+    fn foreign_key(&mut self) -> Result<(), String> {
+        self.word("KEY")?;
+        self.columns(false)?;
+        self.word("REFERENCES")?;
+        self.name()?;
+        if self.eat_sym('.') {
+            self.name()?;
+        }
+        if self.peek() == Some(&Tok::Sym('(')) {
+            self.columns(false)?;
+        }
+        let (mut delete, mut update) = (false, false);
+        while self.eat_word("ON") {
+            let seen = if self.eat_word("DELETE") {
+                &mut delete
+            } else if self.eat_word("UPDATE") {
+                &mut update
+            } else {
+                return Err(self.unexpected("expected DELETE or UPDATE"));
+            };
+            if std::mem::replace(seen, true) {
+                return Err(self.unexpected("each of ON DELETE and ON UPDATE once"));
+            }
+            if self.eat_word("NO") {
+                self.word("ACTION")?;
+            } else if self.eat_word("SET") {
+                if !self.eat_word("NULL") {
+                    self.word("DEFAULT")?;
+                }
+            } else {
+                self.word("CASCADE")?;
+            }
+        }
+        if self.eat_word("NOT") {
+            self.word("FOR")?;
+            self.word("REPLICATION")?;
+        }
+        Ok(())
+    }
+
+    /// The value of `DEFAULT value FOR col`: a parenthesized expression, a signed number, a
+    /// string, `NULL`, a niladic function or a function call `[schema.]name(…)`.
+    fn default_value(&mut self) -> Result<(), String> {
+        const NILADIC: [&str; 6] = [
+            "NULL",
+            "CURRENT_TIMESTAMP",
+            "CURRENT_USER",
+            "SESSION_USER",
+            "SYSTEM_USER",
+            "USER",
+        ];
+        match self.peek().cloned() {
+            Some(Tok::Sym('(')) => self.group(),
+            Some(Tok::Sym('+' | '-')) => {
+                self.at += 1;
+                match self.peek() {
+                    Some(Tok::Num(_)) => {
+                        self.at += 1;
+                        Ok(())
+                    }
+                    _ => Err(self.unexpected("expected a number")),
+                }
+            }
+            Some(Tok::Num(_) | Tok::Str) => {
+                self.at += 1;
+                Ok(())
+            }
+            Some(Tok::Word(w)) if NILADIC.iter().any(|n| w.eq_ignore_ascii_case(n)) => {
+                self.at += 1;
+                Ok(())
+            }
+            Some(Tok::Word(_) | Tok::Name(_)) => {
+                self.at += 1;
+                if self.eat_sym('.') {
+                    self.name()?;
+                }
+                if self.peek() == Some(&Tok::Sym('(')) {
+                    self.group()
+                } else {
+                    Err(self.unexpected("expected a function call"))
+                }
+            }
+            _ => Err(self.unexpected("expected a default value")),
+        }
+    }
+}
+
+/// A constraint body (`AddConstraint::definition`), which the renderer does not put in
+/// parentheses. [`lex`]'s rules, then a strict grammar for each kind, and nothing after it:
+///
+/// - `PRIMARY KEY | UNIQUE [CLUSTERED | NONCLUSTERED [HASH]] (cols) [WITH (…)] [ON filegroup]`
+/// - `CHECK [NOT FOR REPLICATION] (expr)`
+/// - `FOREIGN KEY (cols) REFERENCES name [(cols)] [ON DELETE | ON UPDATE action]
+///   [NOT FOR REPLICATION]`, an action being `NO ACTION`, `CASCADE`, `SET NULL` or `SET DEFAULT`
+/// - `DEFAULT value FOR col [WITH VALUES]`
+///
+/// T-SQL needs no `;` between statements, so a trailing word could start a second statement:
+/// anything after the grammar ends is refused.
+fn constraint_body(field: &str, text: &str) -> Result<String, String> {
     let text = text.trim();
     if text.is_empty() {
         return Err(format!("{field}: empty"));
     }
-    let words = scan(field, text)?;
-    for (i, w) in words.iter().enumerate() {
-        let prev = i.checked_sub(1).map(|p| words[p].as_str());
-        let allowed = match w.as_str() {
-            "UPDATE" | "DELETE" => prev == Some("ON"),
-            "SET" => matches!(prev, Some("UPDATE" | "DELETE")),
-            _ => false,
-        };
-        if !allowed && STATEMENT_WORDS.contains(&w.as_str()) {
-            return Err(format!("{field}: the key word {w} is not allowed here"));
+    let toks = lex(field, text)?;
+    balanced(field, &toks)?;
+    let mut p = Parser { field, toks, at: 0 };
+    if p.eat_word("PRIMARY") {
+        p.word("KEY")?;
+        p.key()?;
+    } else if p.eat_word("UNIQUE") {
+        p.key()?;
+    } else if p.eat_word("CHECK") {
+        if p.eat_word("NOT") {
+            p.word("FOR")?;
+            p.word("REPLICATION")?;
         }
+        p.group()?;
+    } else if p.eat_word("FOREIGN") {
+        p.foreign_key()?;
+    } else if p.eat_word("DEFAULT") {
+        p.default_value()?;
+        p.word("FOR")?;
+        p.name()?;
+        if p.eat_word("WITH") {
+            p.word("VALUES")?;
+        }
+    } else {
+        return Err(p.unexpected("expected PRIMARY KEY, UNIQUE, CHECK, FOREIGN KEY or DEFAULT"));
+    }
+    if p.peek().is_some() {
+        return Err(p.unexpected("the constraint has ended"));
     }
     Ok(text.to_string())
 }
@@ -1892,6 +2559,7 @@ mod tests {
                 must_change: false,
                 unlock: true,
             }),
+            login_type: None,
         };
         assert_eq!(
             run(&alter),
@@ -1904,7 +2572,8 @@ mod tests {
             err(&AlterLogin {
                 name: "a".into(),
                 options: LoginOptions::default(),
-                password: None
+                password: None,
+                login_type: None,
             })
             .contains("nothing")
         );
@@ -1916,7 +2585,8 @@ mod tests {
                     check_expiration: Some(true),
                     ..Default::default()
                 },
-                password: None
+                password: None,
+                login_type: None,
             })
             .contains("CHECK_POLICY")
         );
@@ -2068,6 +2738,7 @@ mod tests {
                 must_change: false,
                 unlock: false,
             }),
+            login_type: None,
         };
         let preview = render(&change, Render::Preview).unwrap().join(";");
         assert_eq!(preview, "ALTER LOGIN [app] WITH PASSWORD = N'xxxxxx'");
@@ -2096,6 +2767,7 @@ mod tests {
                 must_change: false,
                 unlock: false,
             }),
+            login_type: None,
         };
         assert!(err(&empty).contains("password"));
     }
@@ -2109,7 +2781,7 @@ mod tests {
             default: Some(d.into()),
             name: None,
         };
-        assert!(err(&def("0) DROP TABLE x --")).contains("parenthesis"));
+        assert!(err(&def("0) DROP TABLE x --")).contains("comment"));
         assert!(err(&def("0 -- x")).contains("comment"));
         assert!(err(&def("0) DROP TABLE x (0")).contains("parenthesis"));
         assert!(err(&def("1; DROP TABLE x")).contains("`;`"));
@@ -2297,6 +2969,46 @@ mod tests {
     }
 
     #[test]
+    fn a_resumable_index_runs_alone_and_outside_a_transaction() {
+        let plain = CreateIndex {
+            table: t(),
+            index: IndexDef {
+                name: "i".into(),
+                columns: vec!["a".into()],
+                ..Default::default()
+            },
+        };
+        let resumable = CreateIndex {
+            table: t(),
+            index: IndexDef {
+                name: "r".into(),
+                columns: vec!["a".into()],
+                online: true,
+                resumable: true,
+                ..Default::default()
+            },
+        };
+        assert!(validate_batch(std::slice::from_ref(&resumable)).is_ok());
+        assert!(validate_batch(&[plain.clone(), plain.clone()]).is_ok());
+        let (at, e) = validate_batch(&[plain.clone(), resumable.clone()]).unwrap_err();
+        assert_eq!(at, 1);
+        assert!(e.contains("on its own"));
+        assert!(render_batch(&[resumable.clone(), plain.clone()], Render::Run).is_err());
+        assert!(batch_is_transactional(&[
+            plain.clone(),
+            DropLogin { name: "a".into() }
+        ]));
+        assert!(!batch_is_transactional(std::slice::from_ref(&resumable)));
+        assert!(sql(&resumable).ends_with("WITH (ONLINE = ON, RESUMABLE = ON)"));
+        // an interrupted resumable index is aborted, not left paused
+        assert_eq!(
+            abort_statement(&resumable).as_deref(),
+            Some("ALTER INDEX [r] ON [Shop].[dbo].[orders] ABORT")
+        );
+        assert_eq!(abort_statement(&plain), None);
+    }
+
+    #[test]
     fn a_batch_runs_in_phases() {
         let batch = vec![
             DropLogin { name: "old".into() },
@@ -2336,11 +3048,12 @@ mod tests {
                 member: "app".into(),
             },
         ];
-        assert_eq!(run_order(&batch), vec![6, 4, 7, 3, 5, 2, 1, 0]);
+        assert_eq!(run_order(&batch), vec![1, 0, 6, 4, 7, 3, 5, 2]);
         let sql = render_batch(&batch, Render::Run).unwrap();
         assert_eq!(sql.len(), 8);
-        assert!(sql[0].starts_with("CREATE LOGIN"));
-        assert!(sql[7].starts_with("DROP LOGIN"));
+        assert!(sql[1].starts_with("DROP LOGIN"));
+        assert!(sql[2].starts_with("CREATE LOGIN"));
+        assert!(sql[7].contains("GRANT SELECT"));
         let bad = vec![
             DropLogin { name: "a".into() },
             DropLogin { name: "".into() },
@@ -2349,37 +3062,433 @@ mod tests {
     }
 
     #[test]
-    fn a_resumable_index_runs_alone_and_outside_a_transaction() {
-        let plain = CreateIndex {
-            table: t(),
-            index: IndexDef {
-                name: "i".into(),
-                columns: vec!["a".into()],
-                ..Default::default()
+    fn the_phase_table_is_stable() {
+        let table = || t();
+        let cases: Vec<(MsChange, u32)> = vec![
+            (
+                Revoke {
+                    table: table(),
+                    grantee: "g".into(),
+                    permissions: vec!["SELECT".into()],
+                    columns: vec![],
+                    grant_option_only: false,
+                    cascade: false,
+                },
+                0,
+            ),
+            (
+                DropRoleMember {
+                    database: String::new(),
+                    role: "r".into(),
+                    member: "m".into(),
+                },
+                1,
+            ),
+            (
+                DropServerRoleMember {
+                    role: "r".into(),
+                    member: "m".into(),
+                },
+                2,
+            ),
+            (
+                DropRole {
+                    database: String::new(),
+                    name: "r".into(),
+                },
+                3,
+            ),
+            (
+                DropUser {
+                    database: String::new(),
+                    name: "u".into(),
+                },
+                4,
+            ),
+            (DropServerRole { name: "r".into() }, 5),
+            (DropLogin { name: "l".into() }, 6),
+            (
+                SetLoginEnabled {
+                    name: "l".into(),
+                    enabled: true,
+                },
+                7,
+            ),
+            (
+                AddServerRoleMember {
+                    role: "r".into(),
+                    member: "m".into(),
+                },
+                8,
+            ),
+            (
+                AlterUser {
+                    database: String::new(),
+                    name: "u".into(),
+                    attrs: UserAttrs {
+                        default_schema: Some(None),
+                        ..Default::default()
+                    },
+                },
+                9,
+            ),
+            (
+                AddRoleMember {
+                    database: String::new(),
+                    role: "r".into(),
+                    member: "m".into(),
+                },
+                10,
+            ),
+            (
+                DropColumn {
+                    table: table(),
+                    name: "c".into(),
+                },
+                11,
+            ),
+            (
+                Deny {
+                    table: table(),
+                    grantee: "g".into(),
+                    permissions: vec!["SELECT".into()],
+                    columns: vec![],
+                    cascade: false,
+                },
+                12,
+            ),
+            (
+                RenameColumn {
+                    table: table(),
+                    from: "a".into(),
+                    to: "b".into(),
+                },
+                13,
+            ),
+            (
+                RenameIndex {
+                    table: table(),
+                    from: "a".into(),
+                    to: "b".into(),
+                },
+                13,
+            ),
+            (
+                RenameTable {
+                    table: table(),
+                    to: "x".into(),
+                },
+                14,
+            ),
+            (
+                RenameLogin {
+                    from: "a".into(),
+                    to: "b".into(),
+                },
+                15,
+            ),
+            (
+                AlterUser {
+                    database: String::new(),
+                    name: "u".into(),
+                    attrs: UserAttrs {
+                        rename: Some("v".into()),
+                        ..Default::default()
+                    },
+                },
+                15,
+            ),
+        ];
+        for (change, want) in cases {
+            assert_eq!(phase(&change), want, "{change:?}");
+        }
+    }
+
+    #[test]
+    fn drops_run_before_the_creates_that_reuse_a_name() {
+        // drop a login and create one with its name
+        let batch = vec![
+            CreateLogin {
+                name: "x".into(),
+                source: LoginSource::Windows,
+                options: LoginOptions::default(),
             },
-        };
-        let resumable = CreateIndex {
-            table: t(),
-            index: IndexDef {
+            DropLogin { name: "x".into() },
+        ];
+        assert_eq!(run_order(&batch), [1, 0]);
+        // drop user A, then map user B to A's login
+        let batch = vec![
+            CreateUser {
+                database: "Shop".into(),
+                name: "b".into(),
+                source: UserSource::ForLogin("l".into()),
+                default_schema: None,
+            },
+            DropUser {
+                database: "Shop".into(),
+                name: "a".into(),
+            },
+        ];
+        assert_eq!(run_order(&batch), [1, 0]);
+        // drop login B, then rename login A to B
+        let batch = vec![
+            RenameLogin {
+                from: "a".into(),
+                to: "b".into(),
+            },
+            DropLogin { name: "b".into() },
+        ];
+        assert_eq!(run_order(&batch), [1, 0]);
+        // member drops, then role drops, then user drops, then server roles, then logins
+        let batch = vec![
+            DropLogin { name: "l".into() },
+            DropServerRole { name: "sr".into() },
+            DropUser {
+                database: "Shop".into(),
+                name: "u".into(),
+            },
+            DropRole {
+                database: "Shop".into(),
                 name: "r".into(),
-                columns: vec!["a".into()],
-                online: true,
-                resumable: true,
-                ..Default::default()
             },
+            DropServerRoleMember {
+                role: "sr".into(),
+                member: "l".into(),
+            },
+            DropRoleMember {
+                database: "Shop".into(),
+                role: "r".into(),
+                member: "u".into(),
+            },
+        ];
+        assert_eq!(run_order(&batch), [5, 4, 3, 2, 1, 0]);
+    }
+
+    #[test]
+    fn every_change_names_the_object_before_its_rename() {
+        let revoke = Revoke {
+            table: t(),
+            grantee: "g".into(),
+            permissions: vec!["SELECT".into()],
+            columns: vec!["c".into()],
+            grant_option_only: false,
+            cascade: false,
         };
-        assert!(validate_batch(std::slice::from_ref(&resumable)).is_ok());
-        assert!(validate_batch(&[plain.clone(), plain.clone()]).is_ok());
-        let (at, e) = validate_batch(&[plain.clone(), resumable.clone()]).unwrap_err();
+        let batch = vec![
+            RenameTable {
+                table: t(),
+                to: "sales".into(),
+            },
+            RenameColumn {
+                table: t(),
+                from: "c".into(),
+                to: "d".into(),
+            },
+            SetOwner {
+                table: t(),
+                owner: Some("app".into()),
+            },
+            DropColumn {
+                table: t(),
+                name: "e".into(),
+            },
+            revoke.clone(),
+            Grant {
+                table: t(),
+                grantee: "g".into(),
+                permissions: vec!["UPDATE".into()],
+                columns: vec!["c".into()],
+                with_grant: false,
+            },
+        ];
+        // the column revoke first, the owner and the drop, the grant, then the renames
+        assert_eq!(run_order(&batch), [4, 2, 3, 5, 1, 0]);
+        let sql = render_batch(&batch, Render::Run).unwrap();
+        assert!(sql[0].starts_with("EXEC [Shop].sys.sp_executesql N'REVOKE SELECT ([c])"));
+        assert!(sql[1].contains("ALTER AUTHORIZATION ON OBJECT::[dbo].[orders]"));
+        assert!(sql[4].contains("@objname = N'[dbo].[orders].[c]'"));
+        assert!(sql[5].contains("@objname = N'[dbo].[orders]', @newname = N'sales'"));
+        // a column revoke runs before the drop of its column
+        let drop = DropColumn {
+            table: t(),
+            name: "c".into(),
+        };
+        assert_eq!(run_order(&[drop, revoke]), [1, 0]);
+    }
+
+    #[test]
+    fn a_change_that_names_the_new_name_is_rewritten_to_the_old() {
+        let renamed = TableTarget {
+            name: "sales".into(),
+            ..t()
+        };
+        // the old convention: a change after a rename names the new name
+        let batch = vec![
+            RenameTable {
+                table: t(),
+                to: "sales".into(),
+            },
+            RenameColumn {
+                table: renamed.clone(),
+                from: "c".into(),
+                to: "d".into(),
+            },
+            SetOwner {
+                table: renamed.clone(),
+                owner: None,
+            },
+            AlterColumn {
+                table: renamed.clone(),
+                name: "d".into(),
+                data_type: "int".into(),
+                not_null: true,
+                collation: None,
+            },
+            SetColumnComment {
+                table: renamed.clone(),
+                name: "d".into(),
+                comment: None,
+            },
+            Grant {
+                table: renamed.clone(),
+                grantee: "g".into(),
+                permissions: vec!["SELECT".into()],
+                columns: vec!["d".into()],
+                with_grant: false,
+            },
+        ];
+        let named = original_names(&batch);
+        assert_eq!(named[0], batch[0], "the rename itself keeps its table");
+        assert!(named[1..].iter().all(|c| table_of(c) == Some(&t())));
+        assert!(matches!(&named[3], AlterColumn { name, .. } if name == "c"));
+        assert!(matches!(&named[4], SetColumnComment { name, .. } if name == "c"));
+        assert!(matches!(&named[5], Grant { columns, .. } if columns == &["c".to_string()]));
+        assert!(
+            render_in_batch(&batch, 3, Render::Run).unwrap()[0]
+                .starts_with("ALTER TABLE [Shop].[dbo].[orders] ALTER COLUMN [c] int NOT NULL")
+        );
+        assert!(render_in_batch(&batch, 9, Render::Run).unwrap().is_empty());
+        // a batch already in the original names comes back unchanged
+        assert_eq!(original_names(&named), named);
+        // a drop of the new name is a drop of the column that has it now
+        let swap = vec![
+            DropColumn {
+                table: t(),
+                name: "d".into(),
+            },
+            RenameColumn {
+                table: t(),
+                from: "c".into(),
+                to: "d".into(),
+            },
+            AlterColumn {
+                table: t(),
+                name: "d".into(),
+                data_type: "int".into(),
+                not_null: false,
+                collation: None,
+            },
+        ];
+        assert_eq!(original_names(&swap), swap);
+    }
+
+    #[test]
+    fn a_name_renamed_away_cannot_be_reused_in_the_batch() {
+        let batch = vec![
+            RenameColumn {
+                table: t(),
+                from: "a".into(),
+                to: "b".into(),
+            },
+            AddColumn {
+                table: t(),
+                column: ColumnDef {
+                    name: "a".into(),
+                    data_type: "int".into(),
+                    ..Default::default()
+                },
+            },
+        ];
+        let (at, e) = validate_batch(&batch).unwrap_err();
         assert_eq!(at, 1);
-        assert!(e.contains("on its own"));
-        assert!(render_batch(&[resumable.clone(), plain.clone()], Render::Run).is_err());
-        assert!(batch_is_transactional(&[
-            plain.clone(),
-            DropLogin { name: "a".into() }
-        ]));
-        assert!(!batch_is_transactional(std::slice::from_ref(&resumable)));
-        assert!(sql(&resumable).ends_with("WITH (ONLINE = ON, RESUMABLE = ON)"));
+        assert!(e.contains("rename"), "{e}");
+        let batch = vec![
+            RenameIndex {
+                table: t(),
+                from: "i".into(),
+                to: "j".into(),
+            },
+            CreateIndex {
+                table: t(),
+                index: IndexDef {
+                    name: "i".into(),
+                    columns: vec!["a".into()],
+                    ..Default::default()
+                },
+            },
+        ];
+        assert_eq!(validate_batch(&batch).unwrap_err().0, 1);
+        // a drop and a create of an index with one name stay in order
+        let batch = vec![
+            DropIndex {
+                table: t(),
+                name: "i".into(),
+            },
+            CreateIndex {
+                table: t(),
+                index: IndexDef {
+                    name: "i".into(),
+                    columns: vec!["a".into()],
+                    ..Default::default()
+                },
+            },
+        ];
+        assert!(validate_batch(&batch).is_ok());
+        assert_eq!(run_order(&batch), [0, 1]);
+    }
+
+    #[test]
+    fn the_session_takes_the_database_the_fragments_name() {
+        let add = |db: &str| AddConstraint {
+            table: TableTarget {
+                database: db.into(),
+                ..t()
+            },
+            name: None,
+            definition: "FOREIGN KEY (c) REFERENCES dbo.c (id)".into(),
+            nocheck: false,
+        };
+        let comment = |db: &str| SetTableComment {
+            table: TableTarget {
+                database: db.into(),
+                ..t()
+            },
+            comment: None,
+        };
+        // the session is already there
+        assert_eq!(batch_database(&[add("Shop")], Some("shop")), Ok(None));
+        assert_eq!(batch_database(&[add("")], Some("Shop")), Ok(None));
+        // another database: the host selects it
+        assert_eq!(
+            batch_database(&[add("Shop"), comment("Other")], Some("master")),
+            Ok(Some("Shop".into()))
+        );
+        assert_eq!(
+            batch_database(&[add("Shop")], None),
+            Ok(Some("Shop".into()))
+        );
+        // two databases
+        let (at, e) = batch_database(&[add("Shop"), add("Other")], Some("master")).unwrap_err();
+        assert_eq!(at, 1);
+        assert!(e.contains("separate batches"), "{e}");
+        // an empty name would change its meaning
+        let (at, _) = batch_database(&[add("Shop"), comment("")], Some("master")).unwrap_err();
+        assert_eq!(at, 1);
+        // changes with no fragment need nothing
+        assert_eq!(
+            batch_database(&[comment("Other")], Some("master")),
+            Ok(None)
+        );
     }
 
     #[test]
@@ -2408,21 +3517,294 @@ mod tests {
                 ..Default::default()
             },
         };
-        assert!(check_server(std::slice::from_ref(&online), &at(14, 3)).is_ok());
+        let shop = Some("Shop");
+        assert!(check_server(std::slice::from_ref(&online), &at(14, 3), shop).is_ok());
         let (i, e) = check_server(
             &[DropLogin { name: "a".into() }, online.clone()],
             &at(16, 2),
+            shop,
         )
         .unwrap_err();
         assert_eq!(i, 1);
         assert!(e.contains("Enterprise"));
         assert!(
-            check_server(std::slice::from_ref(&resumable), &at(14, 3))
+            check_server(std::slice::from_ref(&resumable), &at(14, 3), shop)
                 .unwrap_err()
                 .1
                 .contains("2019")
         );
-        assert!(check_server(std::slice::from_ref(&resumable), &at(15, 3)).is_ok());
-        assert!(check_server(std::slice::from_ref(&resumable), &at(12, 5)).is_ok());
+        assert!(check_server(std::slice::from_ref(&resumable), &at(15, 3), shop).is_ok());
+        assert!(check_server(std::slice::from_ref(&resumable), &at(12, 5), shop).is_ok());
+    }
+
+    #[test]
+    fn azure_sql_database_refuses_server_principals_and_other_databases() {
+        let azure = MsServer {
+            major: 12,
+            engine_edition: super::super::version::ENGINE_AZURE_SQL_DATABASE,
+            ..Default::default()
+        };
+        let mi = MsServer {
+            engine_edition: super::super::version::ENGINE_AZURE_MANAGED_INSTANCE,
+            ..azure.clone()
+        };
+        for server_level in [
+            CreateLogin {
+                name: "l".into(),
+                source: LoginSource::External,
+                options: LoginOptions::default(),
+            },
+            DropLogin { name: "l".into() },
+            CreateServerRole {
+                name: "r".into(),
+                owner: None,
+            },
+            AddServerRoleMember {
+                role: "r".into(),
+                member: "m".into(),
+            },
+        ] {
+            let batch = [
+                SetTableComment {
+                    table: t(),
+                    comment: None,
+                },
+                server_level,
+            ];
+            let (at, e) = check_server(&batch, &azure, Some("Shop")).unwrap_err();
+            assert_eq!(at, 1);
+            assert!(e.contains("master"), "{e}");
+            assert!(check_server(&batch, &mi, Some("Shop")).is_ok());
+        }
+        let user = |db: &str| CreateUser {
+            database: db.into(),
+            name: "u".into(),
+            source: UserSource::External,
+            default_schema: None,
+        };
+        assert!(check_server(&[user("Shop")], &azure, Some("shop")).is_ok());
+        assert!(check_server(&[user("")], &azure, Some("Shop")).is_ok());
+        let (_, e) = check_server(&[user("Other")], &azure, Some("Shop")).unwrap_err();
+        assert!(e.contains("Other"), "{e}");
+        assert!(check_server(&[user("Shop")], &azure, None).is_err());
+        let grant = Grant {
+            table: TableTarget {
+                database: "Other".into(),
+                ..t()
+            },
+            grantee: "g".into(),
+            permissions: vec!["SELECT".into()],
+            columns: vec![],
+            with_grant: false,
+        };
+        assert!(check_server(std::slice::from_ref(&grant), &azure, Some("Shop")).is_err());
+        assert!(check_server(std::slice::from_ref(&grant), &mi, Some("Shop")).is_ok());
+    }
+
+    #[test]
+    fn a_constraint_body_follows_its_grammar_and_ends_there() {
+        let con = |d: &str| AddConstraint {
+            table: here(),
+            name: None,
+            definition: d.into(),
+            nocheck: false,
+        };
+        // the review's injections: T-SQL needs no `;`
+        for bad in [
+            "PRIMARY KEY ([id]) ON [PRIMARY] DELETE FROM [dbo].[victims]",
+            "UNIQUE ([id]) ON [PRIMARY] UPDATE [dbo].[accounts] SET [balance] = 0",
+            // a quoted word after the grammar
+            "PRIMARY KEY ([id]) ON [PRIMARY] [x]",
+            "CHECK (a > 0) [DELETE]",
+            "CHECK (a > 0) \"x\"",
+            "CHECK (a > 0) N'x'",
+            "DEFAULT 0 FOR [c] DELETE FROM t",
+            "DEFAULT 0 FOR [c] WITH VALUES DROP TABLE t",
+            "FOREIGN KEY (c) REFERENCES t (id) DELETE FROM t",
+            "FOREIGN KEY (c) REFERENCES t (id) ON DELETE CASCADE ON DELETE CASCADE",
+            "FOREIGN KEY (c) REFERENCES t (id) ON DELETE SET NULL TRUNCATE TABLE t",
+            "FOREIGN KEY (c) REFERENCES t (id) NOT FOR REPLICATION EXEC x",
+            // a batch separator, a `;`, comments
+            "CHECK (a > 0) GO DROP TABLE x",
+            "CHECK (a > 0); DROP TABLE x",
+            "CHECK (a > 0) -- DROP TABLE x",
+            "CHECK (a > 0) /* */ DROP TABLE x",
+            // Unicode look-alikes and invisible characters
+            "CHECK (a > 0)\u{FF1B} DROP TABLE x",
+            "CHECK (a > 0)\u{2028}DROP TABLE x",
+            "CHECK (a > 0)\u{200B}DROP TABLE x",
+            "CHECK (a > 0)\u{0}DROP TABLE x",
+            "CHECK (a > 0)\u{2019} DROP TABLE x",
+            // nested and doubled brackets
+            "PRIMARY KEY ([a]]] DELETE FROM x)",
+            "PRIMARY KEY ([a]) ON [x]]] DELETE FROM y",
+            "UNIQUE ([a] DELETE)",
+            // the grammar's other gaps
+            "UNIQUE (a) WITH (FILLFACTOR = 90) DELETE FROM t",
+            "UNIQUE (a) WITH (FILLFACTOR = (SELECT 1))",
+            "UNIQUE (a) ON fg (c) DELETE FROM t",
+            "DEFAULT getdate FOR c",
+            "DEFAULT 1 + 1 FOR c",
+            "SELECT 1",
+            "CONSTRAINT x CHECK (a > 0)",
+            "CHECK a > 0",
+        ] {
+            assert!(render(&con(bad), Render::Run).is_err(), "{bad:?}");
+        }
+        assert!(
+            err(&con(
+                "PRIMARY KEY ([id]) ON [PRIMARY] DELETE FROM [dbo].[victims]"
+            ))
+            .contains("DELETE")
+        );
+        assert!(err(&con("CHECK (a > 0)\u{FF1B} DROP TABLE x")).contains("not allowed"));
+        // what the server scripts and what a user writes
+        for ok in [
+            "PRIMARY KEY CLUSTERED ([id] ASC)",
+            "PRIMARY KEY (id)",
+            "PRIMARY KEY NONCLUSTERED HASH ([id]) WITH (BUCKET_COUNT = 1024)",
+            "UNIQUE NONCLUSTERED ([a] ASC, [b] DESC) WITH (FILLFACTOR = 90, PAD_INDEX = ON) ON [PRIMARY]",
+            "UNIQUE (a) WITH FILLFACTOR = 80",
+            "UNIQUE (a) ON ps ([d])",
+            "CHECK ([qty]>(0))",
+            "CHECK NOT FOR REPLICATION (a IN (N'x;y', 'it''s'))",
+            "FOREIGN KEY ([c]) REFERENCES [dbo].[t] ([id]) ON DELETE CASCADE",
+            "FOREIGN KEY (c) REFERENCES t ON UPDATE NO ACTION ON DELETE SET DEFAULT NOT FOR REPLICATION",
+            "DEFAULT ((0)) FOR [qty]",
+            "DEFAULT -1 FOR c",
+            "DEFAULT N'x' FOR c WITH VALUES",
+            "DEFAULT NULL FOR c",
+            "DEFAULT CURRENT_TIMESTAMP FOR c",
+            "DEFAULT getdate() FOR c",
+            "DEFAULT dbo.next_id() FOR c",
+        ] {
+            assert!(
+                render(&con(ok), Render::Run).is_ok(),
+                "{ok:?}: {:?}",
+                render(&con(ok), Render::Run)
+            );
+        }
+    }
+
+    #[test]
+    fn an_expression_refuses_what_could_leave_its_parentheses() {
+        let def = |d: &str| SetColumnDefault {
+            table: here(),
+            column: "a".into(),
+            drop: None,
+            default: Some(d.into()),
+            name: None,
+        };
+        for bad in [
+            "0\u{FF1B} DROP TABLE x",
+            "0\u{0}",
+            "0\u{200B}",
+            "0 ` x",
+            "0 \\ x",
+            "0) DROP TABLE x (0",
+            "0)) ((0",
+        ] {
+            assert!(render(&def(bad), Render::Run).is_err(), "{bad:?}");
+        }
+        for ok in [
+            "N'a\u{2028}b'",
+            "[a\u{0}b]",
+            "x.y::Point(1, 2)",
+            "-1.5e3",
+            "#t",
+        ] {
+            assert!(render(&def(ok), Render::Run).is_ok(), "{ok:?}");
+        }
+        let filter = CreateIndex {
+            table: here(),
+            index: IndexDef {
+                name: "i".into(),
+                columns: vec!["a".into()],
+                filter: Some("a > 0) DELETE FROM t WHERE (1 = 1".into()),
+                ..Default::default()
+            },
+        };
+        assert!(err(&filter).contains("parenthesis"));
+    }
+
+    #[test]
+    fn a_login_change_follows_its_login_type() {
+        let alter = |t: Option<MsLoginType>, options: LoginOptions, password: bool| AlterLogin {
+            name: "CORP\\ann".into(),
+            options,
+            password: password.then(|| LoginPassword {
+                password: MsPassword("p".into()),
+                must_change: true,
+                unlock: false,
+            }),
+            login_type: t,
+        };
+        let policy = LoginOptions {
+            check_policy: Some(true),
+            ..Default::default()
+        };
+        let windows = Some(MsLoginType::WindowsUser);
+        assert!(err(&alter(windows, policy.clone(), false)).contains("SQL logins only"));
+        assert!(err(&alter(windows, LoginOptions::default(), true)).contains("SQL logins only"));
+        assert!(
+            err(&alter(
+                Some(MsLoginType::ExternalUser),
+                LoginOptions {
+                    check_expiration: Some(false),
+                    ..Default::default()
+                },
+                false
+            ))
+            .contains("SQL logins only")
+        );
+        let db = LoginOptions {
+            default_database: Some("Shop".into()),
+            ..Default::default()
+        };
+        assert!(render(&alter(windows, db, false), Render::Run).is_ok());
+        assert!(
+            render(
+                &alter(Some(MsLoginType::Sql), policy.clone(), true),
+                Render::Run
+            )
+            .is_ok()
+        );
+        assert!(render(&alter(None, policy, false), Render::Run).is_ok());
+        // MUST_CHANGE with a policy turned off
+        let off = LoginOptions {
+            check_expiration: Some(false),
+            ..Default::default()
+        };
+        assert!(err(&alter(Some(MsLoginType::Sql), off, true)).contains("must change"));
+    }
+
+    #[test]
+    fn a_sparse_column_has_no_default_identity_or_expression() {
+        let col = |f: fn(&mut ColumnDef)| {
+            let mut c = ColumnDef {
+                name: "c".into(),
+                data_type: "int".into(),
+                sparse: true,
+                ..Default::default()
+            };
+            f(&mut c);
+            AddColumn {
+                table: t(),
+                column: c,
+            }
+        };
+        assert!(render(&col(|_| {}), Render::Run).is_ok());
+        assert!(err(&col(|c| c.default = Some("0".into()))).contains("sparse"));
+        assert!(
+            err(&col(|c| {
+                c.identity = Some(IdentitySpec {
+                    seed: 1,
+                    increment: 1,
+                })
+            }))
+            .contains("sparse")
+        );
+        assert!(err(&col(|c| c.computed = Some("1".into()))).contains("sparse"));
+        assert!(err(&col(|c| c.not_null = true)).contains("sparse"));
     }
 }

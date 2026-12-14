@@ -497,9 +497,8 @@ fn the_sql_server_advanced_mode_needs_2017_or_azure() {
 #[test]
 fn a_failing_sql_server_step_names_its_change_in_run_order() {
     use kubiq_db::mssql::change::{LoginSource, MsChange, MsPassword};
-    // given order: drop a login, create one; run order: the create first
+    // given order: create a login, drop one; run order: the drop first
     let batch = kubiq_proto::db::AdminBatch::Ms(vec![
-        MsChange::DropLogin { name: "old".into() },
         MsChange::CreateLogin {
             name: "new".into(),
             source: LoginSource::Password {
@@ -508,23 +507,53 @@ fn a_failing_sql_server_step_names_its_change_in_run_order() {
             },
             options: Default::default(),
         },
+        MsChange::DropLogin { name: "old".into() },
     ]);
     let steps = jobs::batch_steps(&batch).unwrap();
     assert_eq!(
         steps.iter().map(|s| s.item).collect::<Vec<_>>(),
         [1, 0],
-        "the create runs before the drop"
+        "the drop runs before the create"
     );
     // the password runs, and is shown masked
-    assert!(steps[0].secret && steps[0].run.contains("s3cret"));
-    assert!(!steps[0].shown.contains("s3cret"));
-    let (item, shown) = jobs::failed_step(&steps, 0);
-    assert_eq!(item, 1);
+    assert!(steps[1].secret && steps[1].run.contains("s3cret"));
+    assert!(!steps[1].shown.contains("s3cret"));
+    let (item, shown) = jobs::failed_step(&steps, 1);
+    assert_eq!(item, 0);
     assert!(shown.starts_with("CREATE LOGIN [new]") && !shown.contains("s3cret"));
-    assert_eq!(jobs::failed_step(&steps, 1), (0, "DROP LOGIN [old]"));
+    assert_eq!(jobs::failed_step(&steps, 0), (1, "DROP LOGIN [old]"));
     // a step past the end is the last step
-    assert_eq!(jobs::failed_step(&steps, 9), (0, "DROP LOGIN [old]"));
+    let (item, _) = jobs::failed_step(&steps, 9);
+    assert_eq!(item, 0);
     assert_eq!(jobs::failed_step(&[], 0), (0, ""));
+
+    // the error of the batch names the change, or no change
+    use kubiq_db::DbError;
+    use kubiq_db::driver::MsBatchError;
+    let none = u32::MAX;
+    let f = jobs::ms_failure(&steps, MsBatchError::BeforeAny(DbError::Query("no".into())));
+    assert_eq!((f.index, f.statement.as_str()), (none, ""), "nothing ran");
+    let f = jobs::ms_failure(&steps, MsBatchError::Step(1, DbError::Query("no".into())));
+    assert_eq!(f.index, 0);
+    assert!(f.statement.starts_with("CREATE LOGIN [new]") && !f.statement.contains("s3cret"));
+    for lost in [
+        DbError::Timeout,
+        DbError::Cancelled,
+        DbError::Disconnected("x".into()),
+    ] {
+        let f = jobs::ms_failure(&steps, MsBatchError::Commit(lost));
+        assert_eq!((f.index, f.statement.as_str()), (none, "COMMIT"));
+        assert_eq!(f.failure.kind, DbFailureKind::Timeout);
+        assert!(f.failure.message.contains("may or may not be committed"));
+    }
+    let f = jobs::ms_failure(&steps, MsBatchError::Commit(DbError::Query("3902".into())));
+    assert_eq!((f.index, f.statement.as_str()), (none, "COMMIT"));
+    assert_eq!(f.failure.kind, DbFailureKind::Query);
+    assert!(
+        f.failure.message.contains("rolled back"),
+        "{}",
+        f.failure.message
+    );
 
     // PostgreSQL keeps the given order
     let pg = kubiq_proto::db::AdminBatch::Pg(vec![
@@ -1021,6 +1050,78 @@ fn closing_a_window_closes_its_sessions() {
     assert!(rig.db.session_count() >= 1);
     rig.db.client_gone(rig.client.id());
     assert_eq!(rig.db.session_count(), 0);
+}
+
+#[test]
+fn an_advanced_toggle_keeps_an_open_transaction_and_an_edit_ends_it() {
+    let rig = Rig::new();
+    let conn = rig.people();
+    let tab = DbSessionId::generate();
+    let count = |rig: &Rig| match rig
+        .run(
+            conn,
+            tab,
+            &["SELECT count(*) FROM person"],
+            DbRunOptions::default(),
+        )
+        .remove(0)
+    {
+        Ok(DbOutcome::Rows(rows)) => rows.rows[0][0].clone(),
+        other => panic!("expected rows, got {other:?}"),
+    };
+    let open = |rig: &Rig| {
+        let results = rig.run(
+            conn,
+            tab,
+            &["BEGIN", "INSERT INTO person (name) VALUES ('linus')"],
+            DbRunOptions::default(),
+        );
+        assert!(results.iter().all(Result::is_ok), "{results:?}");
+    };
+    let save = |rig: &Rig, name: &str, advanced: bool| {
+        let mut config = rig.sqlite_config("people", false);
+        config.name = name.into();
+        rig.send(Message::SaveDbConnection {
+            project_id: rig.project,
+            id: Some(conn),
+            config: Box::new(config),
+            password: SecretEdit::Keep,
+            remember: true,
+            agent: None,
+            ssh: None,
+            advanced,
+        });
+        rig.listed();
+    };
+    open(&rig);
+    assert_eq!(count(&rig), Value::Int(3));
+
+    // The advanced switch alone: the tab's transaction is still open.
+    save(&rig, "people", true);
+    assert_eq!(count(&rig), Value::Int(3));
+
+    // An edit of the definition redials: the uncommitted row is gone.
+    save(&rig, "renamed", false);
+    assert_eq!(count(&rig), Value::Int(2));
+}
+
+#[test]
+fn only_a_change_of_the_advanced_switch_is_advanced_only() {
+    let mut config = ConnectionConfig::new(DbKind::Postgres);
+    config.name = "main".into();
+    let before = StoredConnection::new(DbConnId::generate(), config);
+    let mut after = before.clone();
+    after.advanced = !before.advanced;
+    assert!(advanced_only(&before, &after));
+    let mut renamed = after.clone();
+    renamed.config.name = "other".into();
+    assert!(!advanced_only(&before, &renamed));
+    let mut tunnelled = after.clone();
+    tunnelled.ssh = Some(kubiq_proto::ids::SshProfileId::generate());
+    assert!(!advanced_only(&before, &tunnelled));
+    let mut opened = after;
+    opened.agent.description = "orders".into();
+    assert!(!advanced_only(&before, &opened));
 }
 
 // ---- agents -------------------------------------------------------------------------------------

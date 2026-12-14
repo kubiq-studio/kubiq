@@ -148,7 +148,7 @@ impl Opened {
 }
 
 /// Whether a stored `advanced` switch on an engine of `kind` reaches an edition's handlers.
-fn serves_extensions(advanced: bool, kind: DbKind) -> bool {
+pub(super) fn serves_extensions(advanced: bool, kind: DbKind) -> bool {
     advanced && AdminFeature::Extensions.served_by(kind)
 }
 

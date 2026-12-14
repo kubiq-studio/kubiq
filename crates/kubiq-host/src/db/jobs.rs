@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use kubiq_db::conn::DbKind;
 use kubiq_db::dbml::{StructureScope, to_dbml};
-use kubiq_db::driver::{Connection, MsSql, MsStep};
+use kubiq_db::driver::{Connection, MsBatchError, MsSql, MsStep};
 use kubiq_db::mssql::{self, MsServer};
 use kubiq_db::pg::change::{self, Render};
 use kubiq_db::pg::objects;
@@ -1136,8 +1136,21 @@ fn at(index: usize, statement: &str, failure: DbFailure) -> DbEditFailure {
     }
 }
 
-/// A SQL Server batch: past [`ms_gate`] and [`mssql::change::check_server`], its steps in
-/// [`AdminBatch::run_order`] ([`batch_steps`]), run by [`run_ms_batch`].
+/// The index of a SQL Server failure that names no change: the batch failed before any step ran,
+/// or at its `COMMIT`. [`DbEditFailure::index`] is then `u32::MAX`, and its `statement` is empty
+/// or `COMMIT`.
+pub(super) const NO_CHANGE: usize = usize::MAX;
+
+/// The failure of a `COMMIT` with no answer in time, or on a lost connection: the server may have
+/// committed, or not. The same words as [`run_statements`].
+const COMMIT_UNKNOWN: &str =
+    "COMMIT did not answer. The batch may or may not be committed. Read the data to know";
+
+/// A SQL Server batch: past [`ms_gate`], [`mssql::change::check_server`] and
+/// [`mssql::change::batch_database`], its steps in [`AdminBatch::run_order`] ([`batch_steps`]),
+/// run by [`run_ms_batch`]. When the batch's fragments need another database than the session's
+/// ([`mssql::change::batch_database`]), the batch runs there, and the session goes back to
+/// `database` (or the database it had) afterwards.
 fn apply_ms(
     o: &Origin,
     conn: &mut Box<dyn Connection>,
@@ -1147,22 +1160,43 @@ fn apply_ms(
     changes: &[mssql::change::MsChange],
     limit: Limit,
 ) -> Result<u32, DbEditFailure> {
-    let (_, server) = ms_session(o, conn, AdminFeature::Apply).map_err(|f| at(0, "", f))?;
-    mssql::change::check_server(changes, &server)
-        .map_err(|(index, e)| at(index, "", DbFailure::new(DbFailureKind::Query, e)))?;
+    let (_, server) = ms_session(o, conn, AdminFeature::Apply).map_err(|f| at(NO_CHANGE, "", f))?;
+    let previous = conn.current_database();
+    let current = database
+        .filter(|d| !d.is_empty())
+        .map(str::to_string)
+        .or_else(|| previous.clone());
+    let refused =
+        |(index, e): (usize, String)| at(index, "", DbFailure::new(DbFailureKind::Query, e));
+    mssql::change::check_server(changes, &server, current.as_deref()).map_err(refused)?;
+    let target = mssql::change::batch_database(changes, current.as_deref()).map_err(refused)?;
     let steps = batch_steps(batch)?;
     if steps.is_empty() {
         return Ok(0);
     }
-    run_ms_batch(
+    let aborts: Vec<Option<String>> = steps
+        .iter()
+        .map(|s| changes.get(s.item).and_then(mssql::change::abort_statement))
+        .collect();
+    let result = run_ms_batch(
         o,
         conn,
         query,
-        database,
+        target.as_deref().or(database),
         &steps,
+        &aborts,
         batch.is_transactional(),
         limit,
-    )?;
+    );
+    if target.is_some()
+        && let Err(f) = select_database(conn, current.as_deref())
+    {
+        tracing::warn!(
+            "SQL Server: the session did not go back to its database: {}",
+            f.message
+        );
+    }
+    result?;
     Ok(u32::try_from(steps.len()).unwrap_or(u32::MAX))
 }
 
@@ -1198,28 +1232,33 @@ pub(super) fn batch_steps(changes: &AdminBatch) -> Result<Vec<Step>, DbEditFailu
 /// Run a SQL Server batch on `database` through [`MsSql::run_batch`]: one transaction under
 /// `XACT_ABORT ON` when `transactional`, else statement by statement. The statements name their
 /// database. `database` only makes the session's current one the batch's default, as for
-/// [`run_statements`]. Each statement may take what `limit` leaves it when the batch starts. A
-/// failure carries the failing step's change ([`failed_step`]) and `shown` text. Answers the rows
-/// affected.
+/// [`run_statements`]. The whole batch takes at most what `limit` leaves when it starts: one
+/// deadline, each statement capped at the time left. A failure maps as [`ms_failure`] says.
+/// `aborts` holds, for each step, the statement that undoes it when a timeout or a cancel
+/// interrupts it ([`mssql::change::abort_statement`]). Answers the rows affected.
+#[allow(clippy::too_many_arguments)]
 fn run_ms_batch(
     o: &Origin,
     conn: &mut Box<dyn Connection>,
     query: DbQueryId,
     database: Option<&str>,
     steps: &[Step],
+    aborts: &[Option<String>],
     transactional: bool,
     limit: Limit,
 ) -> Result<u64, DbEditFailure> {
-    select_database(conn, database).map_err(|f| at(0, "", f))?;
+    let before = |f: DbFailure| at(NO_CHANGE, "", f);
+    select_database(conn, database).map_err(before)?;
     let Some(timeout) = limit.next() else {
         let spent = DbFailure::new(DbFailureKind::Timeout, DbError::Timeout.to_string());
-        return Err(at(0, "", spent));
+        return Err(before(spent));
     };
-    arm(o, &**conn, query).map_err(|f| at(0, "", f))?;
+    let deadline = Instant::now() + timeout;
+    arm(o, &**conn, query).map_err(before)?;
     let kind = conn.kind();
     let ms = conn
         .as_mssql()
-        .ok_or_else(|| at(0, "", unserved(kind, AdminFeature::Apply)))?;
+        .ok_or_else(|| before(unserved(kind, AdminFeature::Apply)))?;
     let ms_steps: Vec<MsStep<'_>> = steps
         .iter()
         .map(|s| MsStep {
@@ -1228,21 +1267,84 @@ fn run_ms_batch(
         })
         .collect();
     let started = Instant::now();
-    let outcome = ms.run_batch(&ms_steps, transactional, Some(timeout));
+    let outcome = ms.run_batch(&ms_steps, transactional, Some(deadline));
     // Layer 3's log, one line per statement that ran: the batch's time beside each.
-    let ran = outcome
-        .as_ref()
-        .map_or_else(|(step, _)| (*step).min(steps.len()), |_| steps.len());
+    let ran = match &outcome {
+        Ok(_) | Err(MsBatchError::Commit(_)) => steps.len(),
+        Err(MsBatchError::Step(step, _)) => (*step).min(steps.len()),
+        Err(MsBatchError::BeforeAny(_)) => 0,
+    };
     for step in &steps[..ran] {
         log(o, &step.shown, started, None, None);
     }
-    outcome.map_err(|(step, error)| {
-        let error = failure(&error);
-        let (item, shown) = failed_step(steps, step);
-        log(o, shown, started, None, Some(&error));
-        at(item, shown, error)
-    })
+    let error = match outcome {
+        Ok(affected) => return Ok(affected),
+        Err(error) => error,
+    };
+    let abort = match &error {
+        MsBatchError::Step(step, DbError::Timeout | DbError::Cancelled) => {
+            aborts.get(*step).cloned().flatten()
+        }
+        _ => None,
+    };
+    let mut failed = ms_failure(steps, error);
+    if let Some(abort) = abort {
+        failed.failure.message = abort_resumable(conn, &abort, &failed.failure.message);
+    }
+    log(o, &failed.statement, started, None, Some(&failed.failure));
+    Err(failed)
 }
+
+/// The failure a [`MsBatchError`] reports. `BeforeAny`: no change and no statement
+/// ([`NO_CHANGE`]), nothing ran. `Step`: the failing step's change and `shown` text
+/// ([`failed_step`]). `Commit`: no change and the statement `COMMIT`; on a timeout, a cancel or
+/// a lost connection the outcome is unknown ([`COMMIT_UNKNOWN`]), else the batch was rolled back.
+pub(super) fn ms_failure(steps: &[Step], error: MsBatchError) -> DbEditFailure {
+    match error {
+        MsBatchError::BeforeAny(e) => at(NO_CHANGE, "", failure(&e)),
+        MsBatchError::Step(step, e) => {
+            let (item, shown) = failed_step(steps, step);
+            at(item, shown, failure(&e))
+        }
+        MsBatchError::Commit(DbError::Timeout | DbError::Cancelled | DbError::Disconnected(_)) => {
+            at(
+                NO_CHANGE,
+                "COMMIT",
+                DbFailure::new(DbFailureKind::Timeout, COMMIT_UNKNOWN),
+            )
+        }
+        MsBatchError::Commit(e) => {
+            let f = failure(&e);
+            let message = format!(
+                "COMMIT failed, and the batch was rolled back: {}",
+                f.message
+            );
+            at(NO_CHANGE, "COMMIT", DbFailure::new(f.kind, message))
+        }
+    }
+}
+
+/// Abort the resumable index operation that a timeout or a cancel paused, best effort: a paused
+/// operation keeps its partial index and blocks some DDL on the table. Answers `why` with the
+/// outcome added.
+fn abort_resumable(conn: &mut Box<dyn Connection>, abort: &str, why: &str) -> String {
+    let opts = ExecOptions {
+        read_only: false,
+        timeout: Some(ABORT_TIMEOUT),
+        row_limit: None,
+        secret: false,
+    };
+    match conn.execute_with(abort, &opts) {
+        Ok(_) => format!("{why}. The paused index operation was aborted ({abort})"),
+        Err(e) => format!(
+            "{why}. The index operation may be paused, because the abort failed ({e}). Run \
+             {abort}, or RESUME it"
+        ),
+    }
+}
+
+/// The time `ALTER INDEX … ABORT` gets after an interrupted resumable index.
+const ABORT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The change and the reported text of the step at `step`, the index [`MsSql::run_batch`] answers
 /// for a failure. A step past the end is the last step.

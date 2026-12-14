@@ -173,12 +173,25 @@ pub(super) fn confirm(
         return None;
     }
     let targets = tab.pending().destructive_targets().join(", ");
+    // SQL Server refuses a column drop or alter while an index or a constraint uses the column
+    let dependents = tab.dependents();
+    let warning = if dependents.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " Warning: {}. The server refuses the change until they are dropped.",
+            dependents.join("; ")
+        )
+    };
     let yes = key.to_string();
     let no = key.to_string();
     Some(confirm_modal(
         "db-props-confirm",
         "Apply changes",
-        &format!("The batch drops or revokes: {targets}. This cannot be undone from here. Apply?"),
+        &format!(
+            "The batch drops or revokes: {targets}.{warning} This cannot be undone from here. \
+             Apply?"
+        ),
         "Apply",
         true,
         crate::ui::handler(&cx.entity(), move |this, _, cx| {

@@ -64,6 +64,25 @@ impl MsServer {
         )
     }
 
+    /// Azure SQL Database (engine edition 5), not Managed Instance.
+    pub fn is_azure_sql_database(&self) -> bool {
+        self.engine_edition == ENGINE_AZURE_SQL_DATABASE
+    }
+
+    /// Whether a user database sees the server's logins and server roles and runs their DDL.
+    /// Azure SQL Database does not: login DDL runs in `master` only, alone and outside a
+    /// transaction, it has no `CREATE SERVER ROLE`, and `sys.server_principals` shows only the
+    /// session's own login. Managed Instance has the full set.
+    pub fn has_server_principals(&self) -> bool {
+        !self.is_azure_sql_database()
+    }
+
+    /// Whether a statement may name another database (`[db].sys.…`, `EXEC [db].sys.…`). Azure
+    /// SQL Database refuses it (Msg 40515): only the current database can be named.
+    pub fn allows_cross_database(&self) -> bool {
+        !self.is_azure_sql_database()
+    }
+
     /// `ONLINE = ON` index operations: Enterprise (and Developer), or Azure.
     pub fn has_online_index(&self) -> bool {
         self.engine_edition == ENGINE_ENTERPRISE || self.is_azure()
@@ -127,5 +146,22 @@ mod tests {
         assert!(at(12, ENGINE_AZURE_MANAGED_INSTANCE).has_online_index());
         assert!(!at(14, ENGINE_ENTERPRISE).has_resumable_create_index());
         assert!(at(15, ENGINE_STANDARD).has_resumable_create_index());
+    }
+
+    #[test]
+    fn azure_sql_database_has_no_server_principals_and_no_other_database() {
+        let at = |engine| MsServer {
+            major: 12,
+            engine_edition: engine,
+            ..Default::default()
+        };
+        let db = at(ENGINE_AZURE_SQL_DATABASE);
+        assert!(db.is_azure_sql_database());
+        assert!(!db.has_server_principals() && !db.allows_cross_database());
+        // Managed Instance keeps the full set
+        let mi = at(ENGINE_AZURE_MANAGED_INSTANCE);
+        assert!(mi.has_server_principals() && mi.allows_cross_database());
+        let box_product = at(ENGINE_ENTERPRISE);
+        assert!(box_product.has_server_principals() && box_product.allows_cross_database());
     }
 }
