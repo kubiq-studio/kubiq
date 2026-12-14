@@ -130,8 +130,9 @@ pub fn render(
     let advanced = db
         .connection(tab.conn)
         .is_some_and(|conn| conn.is_advanced());
+    // Each engine draws its own view of its own principals.
     let body = match &tab.roles {
-        Some(Ok(_)) => div()
+        Some(Ok(kubiq_db::admin::Principals::Pg(_))) => div()
             .flex()
             .flex_row()
             .flex_1()

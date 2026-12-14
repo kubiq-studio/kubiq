@@ -162,6 +162,7 @@ pub struct DbTableTab {
     pub props_request: Option<DbQueryId>,
     /// The table's properties, or why they could not be read. Asked for once, on the first
     /// property view, and again on Refresh.
+    /// Each engine draws its own views of its own variant.
     pub props: Option<Result<Box<TableProps>, String>>,
     /// New properties arrived: the General fields are filled again from them.
     pub props_refill: bool,
@@ -758,9 +759,10 @@ mod tests {
         let first = DbQueryId::generate();
         tab.props_request = Some(first);
         assert!(!tab.wants_props());
-        assert!(!tab.accept_props(DbQueryId::generate(), Ok(Box::default())));
+        let props = || Ok(Box::new(TableProps::Pg(Default::default())));
+        assert!(!tab.accept_props(DbQueryId::generate(), props()));
         assert!(tab.props_loading());
-        assert!(tab.accept_props(first, Ok(Box::default())));
+        assert!(tab.accept_props(first, props()));
         assert!(!tab.props_loading());
         assert!(matches!(tab.props, Some(Ok(_))));
         assert!(!tab.wants_props());

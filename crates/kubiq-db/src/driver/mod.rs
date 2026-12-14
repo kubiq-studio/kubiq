@@ -98,6 +98,7 @@ mod structure;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+pub use mssql::{MsSql, MsStep};
 pub use sqlite::create_sqlite_database;
 
 use crate::conn::{ConnectionConfig, DbKind};
@@ -213,6 +214,12 @@ pub trait Connection: Send {
     /// unlogged. Only PostgreSQL has it; every other engine answers `Ok(None)`.
     fn roles(&mut self) -> Result<Option<Vec<PgRole>>> {
         Ok(None)
+    }
+
+    /// The SQL Server session behind this connection, for the methods only that driver has (its
+    /// advanced-mode reads and apply). `None` on every other engine.
+    fn as_mssql(&mut self) -> Option<&mut MsSql> {
+        None
     }
 }
 

@@ -316,7 +316,7 @@ impl AppState {
         project: ProjectId,
         conn: DbConnId,
         database: Option<String>,
-        changes: Vec<kubiq_proto::db::PgChange>,
+        changes: kubiq_proto::db::AdminBatch,
     ) -> DbQueryId {
         let request = DbQueryId::generate();
         self.bus.send(Message::DbAdminApply {

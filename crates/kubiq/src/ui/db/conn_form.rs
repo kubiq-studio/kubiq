@@ -17,7 +17,7 @@ use gpui::{AnyElement, Context, Entity, IntoElement, ParentElement, Styled, Wind
 use gpui_component::IconName;
 use gpui_component::input::InputState;
 
-use kubiq_proto::db::{DbAgentAccess, DbKeystore, DbKind, SslMode};
+use kubiq_proto::db::{DbAgentAccess, DbKeystore, DbKind, SslMode, engine_has_advanced};
 use kubiq_proto::settings::SshProfile;
 
 use crate::app::AppState;
@@ -73,11 +73,11 @@ pub fn page(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyE
             ))
             .into_any_element(),
     )];
-    if form.kind() == DbKind::Postgres {
+    if engine_has_advanced(form.kind()) {
         access.push(hint_row(
             "db-form-advanced-hint",
             "Advanced mode",
-            "Administration features for PostgreSQL: object properties, activity, maintenance.",
+            "Administration features: object properties, activity, maintenance.",
             div()
                 .flex_none()
                 .w(px(CONTROL_WIDTH))

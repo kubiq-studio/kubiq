@@ -20,7 +20,7 @@ use kubiq_db::sql;
 use kubiq_proto::bus::Mailbox;
 use kubiq_proto::db::{
     DbAgentAccess, DbAgentSettings, DbEditFailure, DbFailure, DbFailureKind, DbListing, DbNode,
-    DbOutcome, PgChange, PgRole, StructureScope, TableProps, TableRef,
+    AdminBatch, DbOutcome, Principals, StructureScope, TableProps, TableRef,
 };
 use kubiq_proto::ids::{DbConnId, DbQueryId, DbSessionId, ProjectId};
 use kubiq_proto::messages::Message;
@@ -47,8 +47,9 @@ pub struct AgentConn {
     pub agent: DbAgentSettings,
     /// The connection itself is read-only, whatever its agent access.
     pub read_only: bool,
-    /// The PostgreSQL advanced mode is in effect (`StoredConnection::advanced`, already forced off
-    /// for another engine and for a read-only connection). The SQL servers' advanced tools need it.
+    /// The advanced mode is in effect (`StoredConnection::advanced`, already forced off for an
+    /// engine without one and for a read-only connection). The SQL servers' advanced tools need
+    /// it, and each tool says which engines it serves.
     pub advanced: bool,
 }
 
@@ -268,8 +269,8 @@ impl AgentDb {
     }
 
     /// Run a batch of advanced-mode changes on `conn`, as one unit (one transaction unless a
-    /// change cannot run in one, see `kubiq_db::pg::change::batch_is_transactional`). The host
-    /// renders the changes itself. Needs a PostgreSQL connection with the advanced mode on and
+    /// change cannot run in one, see [`AdminBatch::is_transactional`]). The host renders the
+    /// changes itself. Needs a connection of the batch's engine with the advanced mode on and
     /// agent access `rw`, and the connection must not be read-only. Each statement may take
     /// `timeout`. Answers the statements run, or the failure with the failing change's index.
     /// Blocks for at most `timeout` plus a grace. After that the failure is `Timeout` with an empty
@@ -282,7 +283,7 @@ impl AgentDb {
         project_path: &Path,
         conn: DbConnId,
         database: Option<String>,
-        changes: Vec<PgChange>,
+        changes: AdminBatch,
         timeout: Duration,
     ) -> Result<u32, DbEditFailure> {
         let fail = |failure: DbFailure| DbEditFailure {
@@ -378,7 +379,8 @@ impl AgentDb {
         }
     }
 
-    /// Every role of an advanced PostgreSQL connection. Blocks for at most `timeout`.
+    /// The principals (PostgreSQL: every role) of an advanced connection. Blocks for at most
+    /// `timeout`.
     pub fn roles(
         &self,
         agent_key: &str,
@@ -386,7 +388,7 @@ impl AgentDb {
         project_path: &Path,
         conn: DbConnId,
         timeout: Duration,
-    ) -> Result<Vec<PgRole>, DbFailure> {
+    ) -> Result<Principals, DbFailure> {
         self.eligible(project, project_path, conn)?;
         let (reply, answer) = flume::bounded(1);
         self.submit(
@@ -406,7 +408,7 @@ impl AgentDb {
     }
 
     /// The property tabs of one table (`table.database` `None` is the connection's configured
-    /// one), for an advanced PostgreSQL connection. Blocks for at most `timeout`.
+    /// one), for an advanced connection. Blocks for at most `timeout`.
     pub fn table_props(
         &self,
         agent_key: &str,

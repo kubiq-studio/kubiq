@@ -11,9 +11,10 @@
 //! renders its SQL and files it in [`confirm::Writes`], which arms a confirm dialog for the end of
 //! the turn. The outcome is the agent's next prompt. `confirm` holds the rest of that path.
 //!
-//! The PostgreSQL advanced mode's tools (`table_properties`, `list_roles`, `apply_changes`) need a
-//! connection with the advanced mode on ([`AgentConn::advanced`]). `preview_changes` is a pure
-//! rendering and needs no connection.
+//! The advanced mode's tools (`table_properties`, `list_roles`, `apply_changes`) need a connection
+//! with the advanced mode on ([`AgentConn::advanced`]) of an engine they serve: PostgreSQL only
+//! today, and a SQL Server connection is refused by name. `preview_changes` is a pure rendering of
+//! PostgreSQL changes and needs no connection.
 //!
 //! - `encode`: a result as TOON, with the cell rules and the output cap
 //! - `blobs`: what a cut or binary cell was, kept for `get_blob`
@@ -37,7 +38,8 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use kubiq_db::conn::DbKind;
-use kubiq_db::pg::change::{PgChange, Render, render_batch};
+use kubiq_db::admin::{AdminBatch, Principals, Render, TableProps};
+use kubiq_db::pg::change::PgChange;
 use kubiq_proto::db::{
     DbAgentAccess, DbFailure, DbFailureKind, DbListing, DbNode, DbOutcome, RowEdit,
 };
@@ -800,7 +802,7 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
                 Ok(n) => format!("Done: {n} statements ran."),
                 Err(failure) => confirm::failed_batch(
                     &failure,
-                    confirm::transactional(changes),
+                    changes.is_transactional(),
                     "change",
                     &failure_text(&failure.failure),
                 ),
@@ -827,19 +829,29 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
     }
 }
 
-// ── tools: the PostgreSQL advanced mode ───────────────────────────────────────────────────────
+// ── tools: the advanced mode ──────────────────────────────────────────────────────────────────
 
-/// The connection a call means, which must have the advanced mode on.
+/// The connection a call means, which must have the advanced mode on and be of an engine the
+/// advanced tools serve.
 fn advanced(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result<AgentConn, String> {
     let conn = resolve(write, who, reach, args.optional("connection")?)?;
     if !conn.advanced {
         return Err(format!(
-            "connection '{}' does not have the PostgreSQL advanced mode on; the user turns it on \
-             in the connection's form (PostgreSQL connections that are not read-only only)",
+            "connection '{}' does not have the advanced mode on; the user turns it on in the \
+             connection's form (PostgreSQL and SQL Server connections that are not read-only only)",
             conn.name
         ));
     }
-    Ok(conn)
+    match conn.kind {
+        DbKind::Postgres => Ok(conn),
+        DbKind::MsSql => Err(format!(
+            "connection '{}' is SQL Server: the advanced-mode tools do not support SQL Server yet",
+            conn.name
+        )),
+        DbKind::MySql | DbKind::Sqlite => {
+            Err(format!("connection '{}' has no advanced mode", conn.name))
+        }
+    }
 }
 
 fn timeout_of(args: &Args) -> Result<Duration, String> {
@@ -872,8 +884,11 @@ fn table_properties(
             timeout_of(args)?,
         )
         .map_err(|failure| failure_text(&failure))?;
-    let mut value = serde_json::to_value(&*props)
-        .map_err(|error| format!("the answer could not be encoded: {error}"))?;
+    // The engine's own shape, untagged: an agent reads the properties of the engine it asked.
+    let encoded = match &*props {
+        TableProps::Pg(props) => serde_json::to_value(props),
+    };
+    let mut value = encoded.map_err(|error| format!("the answer could not be encoded: {error}"))?;
     if let Value::Object(map) = &mut value {
         map.insert("connection".into(), json!(conn.name));
     }
@@ -882,15 +897,18 @@ fn table_properties(
 
 fn list_roles(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, String> {
     let conn = advanced(write, who, args, reach)?;
-    let roles = reach
+    let principals = reach
         .db
         .roles(who.key, who.project, &who.path, conn.id, timeout_of(args)?)
         .map_err(|failure| failure_text(&failure))?;
-    toon_of(&json!({"connection": conn.name, "roles": roles}))
+    match principals {
+        Principals::Pg(roles) => toon_of(&json!({"connection": conn.name, "roles": roles})),
+    }
 }
 
-/// `changes`: a JSON list of `PgChange`, 1 to [`MAX_CHANGES`], each one rendering cleanly.
-fn changes_of(args: &Args) -> Result<Vec<PgChange>, String> {
+/// `changes`: a JSON list of `PgChange`, 1 to [`MAX_CHANGES`], each one rendering cleanly, as a
+/// PostgreSQL batch.
+fn changes_of(args: &Args) -> Result<AdminBatch, String> {
     let items = match args.0.get("changes") {
         Some(Value::Array(items)) => items,
         _ => return Err("'changes' is required: a list of changes".to_string()),
@@ -909,18 +927,22 @@ fn changes_of(args: &Args) -> Result<Vec<PgChange>, String> {
                 .map_err(|error| format!("change {} could not be read: {error}", at + 1))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let changes = AdminBatch::Pg(changes);
     // the preview checks what the run would: a password's verifier is computed only to run it
-    render_batch(&changes, Render::Preview).map_err(|error| format!("invalid change: {error}"))?;
+    changes
+        .render(Render::Preview)
+        .map_err(|error| format!("invalid change: {error}"))?;
     Ok(changes)
 }
 
 fn preview_changes(args: &Args) -> Result<Value, String> {
     let changes = changes_of(args)?;
-    let statements =
-        render_batch(&changes, Render::Preview).map_err(|error| format!("invalid change: {error}"))?;
+    let statements = changes
+        .render(Render::Preview)
+        .map_err(|error| format!("invalid change: {error}"))?;
     toon_of(&json!({
         "statements": statements,
-        "transactional": confirm::transactional(&changes),
+        "transactional": changes.is_transactional(),
     }))
 }
 
@@ -929,8 +951,16 @@ fn apply_changes(who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, Stri
     let timeout = timeout_of(args)?;
     let caller = who.caller()?;
     let conn = advanced(true, who, args, reach)?;
-    let preview =
-        render_batch(&changes, Render::Preview).map_err(|error| format!("invalid change: {error}"))?;
+    // Another engine's SQL is never put before the user for this connection.
+    if changes.engine() != conn.kind {
+        return Err(format!(
+            "these changes are for another engine than connection '{}'",
+            conn.name
+        ));
+    }
+    let preview = changes
+        .render(Render::Preview)
+        .map_err(|error| format!("invalid change: {error}"))?;
     file(
         reach,
         PendingWrite {
@@ -1357,14 +1387,15 @@ mod tests {
         ]});
         let changes = changes_of(&Args(&args)).expect("two valid changes");
         assert_eq!(changes.len(), 2);
-        assert!(matches!(changes[0], PgChange::AddColumn { .. }));
-        assert!(confirm::transactional(&changes));
+        let AdminBatch::Pg(pg) = &changes;
+        assert!(matches!(pg[0], PgChange::AddColumn { .. }));
+        assert!(changes.is_transactional());
 
         // A CONCURRENTLY index change runs alone, outside a transaction.
         let alone = json!({"changes": [
             {"DropIndex": {"schema": "public", "name": "orders_idx", "concurrently": true}}
         ]});
-        assert!(!confirm::transactional(&changes_of(&Args(&alone)).unwrap()));
+        assert!(!changes_of(&Args(&alone)).unwrap().is_transactional());
         let mixed = json!({"changes": [
             {"DropIndex": {"schema": "public", "name": "orders_idx", "concurrently": true}},
             {"DropRole": {"name": "old"}}

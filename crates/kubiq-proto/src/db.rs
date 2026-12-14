@@ -15,10 +15,9 @@ use serde::{Deserialize, Serialize};
 use crate::ids::{DbConnId, DbSessionId, SshProfileId};
 use crate::messages::Secret;
 
+pub use kubiq_db::admin::{AdminBatch, Principals, TableProps};
 pub use kubiq_db::conn::{ConnectionConfig, DbKind, SslMode};
 pub use kubiq_db::dbml::StructureScope;
-pub use kubiq_db::pg::change::PgChange;
-pub use kubiq_db::pg::{PgRole, TableProps};
 pub use kubiq_db::edit::RowEdit;
 pub use kubiq_db::value::{DataType, Value};
 pub use kubiq_db::{
@@ -56,16 +55,26 @@ pub struct DbConnection {
     /// never credential material. Absent in an older record: a direct connection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh: Option<SshProfileId>,
-    /// The PostgreSQL advanced mode (`advanced = true` in `db.toml`). Off by default, PostgreSQL
-    /// only, and never on a read-only connection: [`DbConnection::is_advanced`] is the test.
+    /// The advanced mode (`advanced = true` in `db.toml`). Off by default, PostgreSQL and SQL
+    /// Server only, and never on a read-only connection: [`DbConnection::is_advanced`] is the test.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub advanced: bool,
 }
 
 impl DbConnection {
-    /// Whether the advanced mode is in effect: switched on, PostgreSQL, and not read-only.
+    /// Whether the advanced mode is in effect: switched on, an engine that has one (PostgreSQL or
+    /// SQL Server), and not read-only. What each engine serves is the host's to say: a request it
+    /// does not serve yet answers `Unsupported`.
     pub fn is_advanced(&self) -> bool {
-        self.advanced && self.config.kind == DbKind::Postgres && !self.config.read_only
+        self.advanced && engine_has_advanced(self.config.kind) && !self.config.read_only
+    }
+}
+
+/// Whether `kind` has an advanced mode at all: PostgreSQL and SQL Server.
+pub fn engine_has_advanced(kind: DbKind) -> bool {
+    match kind {
+        DbKind::Postgres | DbKind::MsSql => true,
+        DbKind::MySql | DbKind::Sqlite => false,
     }
 }
 
@@ -267,6 +276,7 @@ mod tests {
     use crate::ids::{DbExportId, DbProbeId, DbQueryId, DbSessionId, ProjectId};
     use crate::messages::Message;
     use crate::wire::{decode, encode};
+    use kubiq_db::pg::change::PgChange;
 
     fn rows() -> ResultSet {
         ResultSet {
@@ -421,7 +431,7 @@ mod tests {
                 project_id,
                 conn,
                 request: query,
-                result: Ok(Box::new(TableProps {
+                result: Ok(Box::new(TableProps::Pg(kubiq_db::pg::TableProps {
                     general: kubiq_db::pg::TableGeneral {
                         schema: "public".into(),
                         name: "orders".into(),
@@ -430,8 +440,8 @@ mod tests {
                         ..Default::default()
                     },
                     ddl: "CREATE TABLE public.orders ();".into(),
-                    ..TableProps::default()
-                })),
+                    ..Default::default()
+                }))),
             },
             Message::DbTablePropsResult {
                 project_id,
@@ -448,12 +458,12 @@ mod tests {
                 project_id,
                 conn,
                 request: query,
-                result: Ok(vec![PgRole {
+                result: Ok(Principals::Pg(vec![kubiq_db::pg::PgRole {
                     name: "app".into(),
                     login: true,
                     connection_limit: -1,
-                    ..PgRole::default()
-                }]),
+                    ..Default::default()
+                }])),
             },
             Message::DbRolesResult {
                 project_id,
@@ -466,13 +476,13 @@ mod tests {
                 conn,
                 request: query,
                 database: Some("app".into()),
-                changes: vec![
+                changes: AdminBatch::Pg(vec![
                     PgChange::DropRole { name: "old".into() },
                     PgChange::CreateRole {
                         name: "new".into(),
                         attrs: Default::default(),
                     },
-                ],
+                ]),
             },
             Message::DbAdminApplied {
                 project_id,
@@ -715,6 +725,27 @@ mod tests {
         assert_eq!(back.agent, DbAgentSettings::default());
         assert_eq!(back.ssh, None, "an older record is a direct connection");
         assert_eq!(serde_json::to_string(&DbAgentAccess::Rw).unwrap(), r#""rw""#);
+    }
+
+    #[test]
+    fn the_advanced_mode_is_in_effect_on_writable_postgres_and_sql_server_only() {
+        let conn = |kind, read_only| {
+            let mut config = ConnectionConfig::new(kind);
+            config.read_only = read_only;
+            DbConnection {
+                id: DbConnId::generate(),
+                config,
+                password: PasswordState::None,
+                agent: DbAgentSettings::default(),
+                ssh: None,
+                advanced: true,
+            }
+        };
+        assert!(conn(DbKind::Postgres, false).is_advanced());
+        assert!(conn(DbKind::MsSql, false).is_advanced());
+        assert!(!conn(DbKind::MsSql, true).is_advanced(), "never read-only");
+        assert!(!conn(DbKind::MySql, false).is_advanced());
+        assert!(!conn(DbKind::Sqlite, false).is_advanced());
     }
 
     #[test]

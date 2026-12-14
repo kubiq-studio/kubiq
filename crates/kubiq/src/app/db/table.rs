@@ -190,7 +190,7 @@ impl AppState {
     fn db_table_ddl(&self, key: &str, cx: &App) -> Option<String> {
         let (_, tab) = self.db_tab_with_db(key, cx)?;
         match &tab.props {
-            Some(Ok(props)) => Some(props.ddl.clone()),
+            Some(Ok(props)) => Some(props.ddl().to_string()),
             _ => None,
         }
     }

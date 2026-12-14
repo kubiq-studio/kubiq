@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use kubiq_db::conn::{ConnectionConfig, DbKind};
-use kubiq_proto::db::{DbAgentAccess, DbAgentSettings};
+use kubiq_db::conn::ConnectionConfig;
+use kubiq_proto::db::{DbAgentAccess, DbAgentSettings, engine_has_advanced};
 use kubiq_proto::ids::{DbConnId, ProjectId, SshProfileId};
 
 use crate::atomic::{preserve_aside, write_atomic};
@@ -47,8 +47,8 @@ pub struct StoredConnection {
     pub agent: DbAgentSettings,
     /// The SSH profile to tunnel through; `None` dials direct.
     pub ssh: Option<SshProfileId>,
-    /// The PostgreSQL advanced mode, shared in `db.toml`. [`normalise`] forces it off for any
-    /// other engine and for a read-only connection.
+    /// The advanced mode, shared in `db.toml`. [`normalise`] forces it off for an engine without
+    /// one (anything but PostgreSQL and SQL Server) and for a read-only connection.
     pub advanced: bool,
 }
 
@@ -165,8 +165,8 @@ fn join(shared: SharedRow, local: Option<&LocalRow>) -> StoredConnection {
 pub fn normalise(list: &mut [StoredConnection]) {
     let mut seen_default = false;
     for connection in list {
-        connection.advanced &= connection.config.kind == DbKind::Postgres
-            && !connection.config.read_only;
+        connection.advanced &=
+            engine_has_advanced(connection.config.kind) && !connection.config.read_only;
         let agent = &mut connection.agent;
         if connection.config.read_only && agent.access == DbAgentAccess::Rw {
             agent.access = DbAgentAccess::Ro;
@@ -371,7 +371,7 @@ mod tests {
     }
 
     #[test]
-    fn advanced_is_kept_for_writable_postgres_only() {
+    fn advanced_is_kept_for_writable_postgres_and_sql_server_only() {
         let dir = tempfile::tempdir().expect("dir");
         let path = dir.path().join("db.toml");
         let mut writable = postgres();
@@ -381,12 +381,22 @@ mod tests {
         read_only.advanced = true;
         let mut lite = sqlite(Path::new(":memory:"));
         lite.advanced = true;
-        save(&files(&path), None, &[writable.clone(), read_only, lite]).expect("saves");
+        let mut mssql = postgres();
+        mssql.config.kind = DbKind::MsSql;
+        mssql.config.read_only = false;
+        mssql.advanced = true;
+        save(
+            &files(&path),
+            None,
+            &[writable.clone(), read_only, lite, mssql.clone()],
+        )
+        .expect("saves");
         let raw = std::fs::read_to_string(&path).expect("reads");
-        assert_eq!(raw.matches("advanced = true").count(), 1);
+        assert_eq!(raw.matches("advanced = true").count(), 2);
         let back = load(&files(&path), None).expect("loads");
-        assert_eq!(back.iter().filter(|c| c.advanced).count(), 1);
+        assert_eq!(back.iter().filter(|c| c.advanced).count(), 2);
         assert!(back[0].advanced && back[0].id == writable.id);
+        assert!(back[3].advanced && back[3].id == mssql.id);
     }
 
     #[test]

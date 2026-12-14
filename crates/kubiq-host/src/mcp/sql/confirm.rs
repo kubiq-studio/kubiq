@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use kubiq_db::pg::change::{PgChange, batch_is_transactional};
+use kubiq_db::admin::AdminBatch;
 use kubiq_proto::ask::{AskOption, AskOutcome, AskQuestion};
 use kubiq_proto::db::{DbEditFailure, DbFailureKind, RowEdit, TableRef};
 use kubiq_proto::ids::{AskId, ProjectId};
@@ -66,7 +66,7 @@ pub enum Write {
     },
     /// `apply_changes`: advanced-mode changes, rendered again by the host and run as one unit.
     Changes {
-        changes: Vec<PgChange>,
+        changes: AdminBatch,
         timeout: Duration,
     },
     /// `edit_rows`: row edits of one table, in one transaction.
@@ -328,11 +328,6 @@ pub fn failed_batch(failure: &DbEditFailure, transactional: bool, unit: &str, te
         "The batch could not run in a transaction: the statements before it stay applied."
     };
     format!("Failed {what}\nError: {text}\n{after}")
-}
-
-/// Whether a batch of changes runs as one transaction.
-pub fn transactional(changes: &[PgChange]) -> bool {
-    batch_is_transactional(changes)
 }
 
 #[cfg(test)]

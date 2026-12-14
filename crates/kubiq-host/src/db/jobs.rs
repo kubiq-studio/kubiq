@@ -13,11 +13,11 @@ use kubiq_db::dbml::{StructureScope, to_dbml};
 use kubiq_db::driver::Connection;
 use kubiq_db::sql::{self, StatementClass};
 use kubiq_db::value::Value;
-use kubiq_db::pg::change::{self, Render};
+use kubiq_db::admin::Render;
 use kubiq_db::{DbError, ExecOptions, ResultSet, TableRef, edit};
 use kubiq_proto::db::{
     DbEditFailure, DbFailure, DbFailureKind, DbListing, DbNode, DbOutcome, DbPage, DbRun,
-    DbRunOptions, PgChange, PgRole, RowEdit, TableProps,
+    AdminBatch, DbRunOptions, Principals, RowEdit, TableProps,
 };
 use kubiq_proto::ids::{DbExportId, DbQueryId, DbSessionId};
 use kubiq_proto::messages::Message;
@@ -96,24 +96,24 @@ pub enum Job {
         database: Option<String>,
         scope: StructureScope,
     },
-    /// A table's property tabs, for a window. PostgreSQL advanced mode only; catalog reads.
+    /// A table's property tabs, for a window. Advanced mode only; catalog reads.
     TableProps {
         request: DbQueryId,
         table: TableRef,
     },
-    /// A batch of advanced-mode changes, for a window. PostgreSQL advanced mode only.
+    /// A batch of advanced-mode changes, for a window. Advanced mode only.
     AdminApply {
         request: DbQueryId,
         database: Option<String>,
-        changes: Vec<PgChange>,
+        changes: AdminBatch,
     },
-    /// Every role, for a window. PostgreSQL advanced mode only; catalog reads.
+    /// The principals (PostgreSQL: every role), for a window. Advanced mode only; catalog reads.
     Roles { request: DbQueryId },
     /// A batch of advanced-mode changes, for an agent. `timeout` limits each statement.
     AgentApply {
         query: DbQueryId,
         database: Option<String>,
-        changes: Vec<PgChange>,
+        changes: AdminBatch,
         timeout: Duration,
         reply: flume::Sender<Result<u32, DbEditFailure>>,
     },
@@ -124,9 +124,9 @@ pub enum Job {
         edits: Vec<RowEdit>,
         reply: flume::Sender<Result<u64, DbEditFailure>>,
     },
-    /// Every role, for an agent.
+    /// The principals, for an agent.
     AgentRoles {
-        reply: flume::Sender<Result<Vec<PgRole>, DbFailure>>,
+        reply: flume::Sender<Result<Principals, DbFailure>>,
     },
     /// A table's property tabs, for an agent.
     AgentTableProps {
@@ -506,63 +506,75 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
 }
 
 /// The advanced mode's gate: the switch is read from the stored record each time, so it cannot be
-/// bypassed from a window or by an agent.
-fn require_advanced(o: &Origin, conn: &dyn Connection) -> Result<(), DbFailure> {
-    let unsupported = |why: &str| DbFailure::new(DbFailureKind::Unsupported, why);
+/// bypassed from a window or by an agent. Which engine serves a request is each job's own `match`.
+fn require_advanced(o: &Origin) -> Result<(), DbFailure> {
     let root = Some(o.project_path.as_path()).filter(|p| !p.as_os_str().is_empty());
     let on = store::load(&o.files, root)
         .is_ok_and(|list| list.iter().any(|c| c.id == o.conn && c.advanced));
     if !on {
-        return Err(unsupported("The advanced mode is not on for this connection."));
-    }
-    if conn.kind() != DbKind::Postgres {
-        return Err(unsupported("This engine has no advanced mode."));
+        return Err(DbFailure::new(
+            DbFailureKind::Unsupported,
+            "The advanced mode is not on for this connection.",
+        ));
     }
     Ok(())
 }
 
-/// The property read of `table`. Only a PostgreSQL connection with the advanced mode on has it.
+/// Why an engine does not serve an advanced-mode request: SQL Server has an advanced mode that
+/// does not serve it yet, the other engines have none.
+fn unserved(kind: DbKind) -> DbFailure {
+    let why = match kind {
+        DbKind::MsSql => "The advanced mode is not supported for SQL Server yet.",
+        DbKind::Postgres | DbKind::MySql | DbKind::Sqlite => "This engine has no advanced mode.",
+    };
+    DbFailure::new(DbFailureKind::Unsupported, why)
+}
+
+/// The property read of `table`, the connection's engine's. Needs the advanced mode on.
 fn table_props(
     o: &Origin,
     conn: &mut Box<dyn Connection>,
     table: &TableRef,
 ) -> Result<Box<TableProps>, DbFailure> {
-    require_advanced(o, &**conn)?;
-    match conn.table_props(table) {
+    require_advanced(o)?;
+    let read = match conn.kind() {
+        DbKind::Postgres => conn.table_props(table).map(|p| p.map(TableProps::Pg)),
+        kind @ (DbKind::MsSql | DbKind::MySql | DbKind::Sqlite) => return Err(unserved(kind)),
+    };
+    match read {
         Ok(Some(props)) => Ok(Box::new(props)),
-        Ok(None) => Err(DbFailure::new(
-            DbFailureKind::Unsupported,
-            "This engine has no advanced mode.",
-        )),
+        Ok(None) => Err(unserved(conn.kind())),
         Err(e) => Err(failure(&e)),
     }
 }
 
-/// Every role, for the Roles panel. Same gate as [`table_props`].
-fn roles(o: &Origin, conn: &mut Box<dyn Connection>) -> Result<Vec<PgRole>, DbFailure> {
-    require_advanced(o, &**conn)?;
-    match conn.roles() {
-        Ok(Some(roles)) => Ok(roles),
-        Ok(None) => Err(DbFailure::new(
-            DbFailureKind::Unsupported,
-            "This engine has no advanced mode.",
-        )),
+/// The principals, for the Roles panel. Same gate as [`table_props`].
+fn roles(o: &Origin, conn: &mut Box<dyn Connection>) -> Result<Principals, DbFailure> {
+    require_advanced(o)?;
+    let read = match conn.kind() {
+        DbKind::Postgres => conn.roles().map(|r| r.map(Principals::Pg)),
+        kind @ (DbKind::MsSql | DbKind::MySql | DbKind::Sqlite) => return Err(unserved(kind)),
+    };
+    match read {
+        Ok(Some(principals)) => Ok(principals),
+        Ok(None) => Err(unserved(conn.kind())),
         Err(e) => Err(failure(&e)),
     }
 }
 
 /// Render the changes with [`Render::Run`] and run them: as one transaction when
-/// [`change::batch_is_transactional`] allows it, else statement by statement in autocommit. Each
-/// statement may take `timeout`. Gate as [`table_props`], plus the read-only refusal and
-/// [`change::validate_batch`]. A failure carries the index of the failing change. A change that
-/// [`change::carries_secret`] is logged and reported as its [`Render::Preview`] text, and the
-/// driver withholds it from its own log. Answers the statements run.
+/// [`AdminBatch::is_transactional`] allows it, else statement by statement in autocommit. Each
+/// statement may take `timeout`. Gate as [`table_props`], plus a batch of the connection's own
+/// engine only, the read-only refusal and [`AdminBatch::validate`]. A failure carries the index
+/// of the failing change. A change that [`AdminBatch::item_carries_secret`] is logged and reported
+/// as its [`Render::Preview`] text, and the driver withholds it from its own log. Answers the
+/// statements run.
 fn apply_changes(
     o: &Origin,
     conn: &mut Box<dyn Connection>,
     query: DbQueryId,
     database: Option<&str>,
-    changes: &[PgChange],
+    changes: &AdminBatch,
     timeout: Duration,
 ) -> Result<u32, DbEditFailure> {
     let at = |index: usize, statement: &str, failure: DbFailure| DbEditFailure {
@@ -570,7 +582,14 @@ fn apply_changes(
         statement: statement.to_string(),
         failure,
     };
-    require_advanced(o, &**conn).map_err(|f| at(0, "", f))?;
+    require_advanced(o).map_err(|f| at(0, "", f))?;
+    // A batch runs only on its own engine: another engine's SQL never reaches this server.
+    match (changes, conn.kind()) {
+        (AdminBatch::Pg(_), DbKind::Postgres) => {}
+        (AdminBatch::Pg(_), kind @ (DbKind::MsSql | DbKind::MySql | DbKind::Sqlite)) => {
+            return Err(at(0, "", unserved(kind)));
+        }
+    }
     if conn.is_read_only() {
         return Err(at(
             0,
@@ -581,16 +600,23 @@ fn apply_changes(
             ),
         ));
     }
-    change::validate_batch(changes)
+    changes
+        .validate()
         .map_err(|(index, e)| at(index, "", DbFailure::new(DbFailureKind::Query, e)))?;
     let mut steps = Vec::new();
-    for (item, c) in changes.iter().enumerate() {
+    for item in 0..changes.len() {
         let render = |mode| {
-            change::render(c, mode).map_err(|e| at(item, "", DbFailure::new(DbFailureKind::Query, e)))
+            changes
+                .render_item(item, mode)
+                .map_err(|e| at(item, "", DbFailure::new(DbFailureKind::Query, e)))
         };
         let run = render(Render::Run)?;
-        let secret = change::carries_secret(c);
-        let shown = if secret { render(Render::Preview)? } else { run.clone() };
+        let secret = changes.item_carries_secret(item);
+        let shown = if secret {
+            render(Render::Preview)?
+        } else {
+            run.clone()
+        };
         steps.extend(run.into_iter().zip(shown).map(|(run, shown)| Step {
             run,
             shown,
@@ -607,7 +633,7 @@ fn apply_changes(
         query,
         database,
         &steps,
-        change::batch_is_transactional(changes),
+        changes.is_transactional(),
         timeout,
     )?;
     Ok(u32::try_from(steps.len()).unwrap_or(u32::MAX))

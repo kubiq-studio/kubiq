@@ -34,7 +34,7 @@ use crate::git::{
 };
 use crate::db::{
     ConnectionConfig, DbAgentSettings, DbConnState, DbConnection, DbEditFailure, DbEditor, DbFailure, DbKeystore, DbListing,
-    DbNode, DbOutcome, DbPage, DbRun, DbRunOptions, RowEdit, SecretEdit, StructureScope, PgChange, PgRole, TableProps, TableRef,
+    DbNode, DbOutcome, DbPage, DbRun, DbRunOptions, RowEdit, SecretEdit, StructureScope, AdminBatch, Principals, TableProps, TableRef,
 };
 use crate::help::HelpCatalog;
 use crate::ids::{
@@ -2690,8 +2690,8 @@ pub enum Message {
     },
 
     /// A table's properties for the advanced mode's property tabs (General, Columns, Constraints,
-    /// Indexes, Privileges, Statistics, SQL), on the window's tree session. PostgreSQL only;
-    /// read-only. Answered with [`Message::DbTablePropsResult`].
+    /// Indexes, Privileges, Statistics, SQL), on the window's tree session. Advanced connections
+    /// only; read-only. Answered with [`Message::DbTablePropsResult`].
     DbTableProps {
         project_id: ProjectId,
         conn: DbConnId,
@@ -2700,21 +2700,21 @@ pub enum Message {
     },
 
     /// Run a batch of advanced-mode changes on the window's admin session, as one unit: one
-    /// transaction when [`kubiq_db::pg::change::batch_is_transactional`] allows it, statement by
-    /// statement otherwise. A `CONCURRENTLY` index change must be alone in its batch
-    /// ([`kubiq_db::pg::change::validate_batch`]). The changes travel as structures and the host
-    /// renders them. PostgreSQL advanced connections only. Answered with
-    /// [`Message::DbAdminApplied`].
+    /// transaction when [`AdminBatch::is_transactional`] allows it, statement by statement
+    /// otherwise. A batch [`AdminBatch::validate`] refuses does not run (a PostgreSQL
+    /// `CONCURRENTLY` index change must be alone in its batch). The changes travel as structures
+    /// and the host renders them. Advanced connections only, and only a connection of the batch's
+    /// engine ([`AdminBatch::engine`]). Answered with [`Message::DbAdminApplied`].
     DbAdminApply {
         project_id: ProjectId,
         conn: DbConnId,
         request: DbQueryId,
         /// The database to run in; `None` is the connection's own.
         database: Option<String>,
-        changes: Vec<PgChange>,
+        changes: AdminBatch,
     },
-    /// Every role of an advanced PostgreSQL connection, for the Roles panel. Answered with
-    /// [`Message::DbRolesResult`].
+    /// The server's principals (PostgreSQL: every role) of an advanced connection, for the Roles
+    /// panel. Answered with [`Message::DbRolesResult`].
     DbRoles {
         project_id: ProjectId,
         conn: DbConnId,
@@ -2782,8 +2782,8 @@ pub enum Message {
         request: DbExportId,
         result: Result<String, DbFailure>,
     },
-    /// Answer to [`Message::DbTableProps`], to the asker. A non-PostgreSQL connection answers
-    /// `Unsupported`.
+    /// Answer to [`Message::DbTableProps`], to the asker: the engine's own properties. An engine
+    /// the host does not serve answers `Unsupported`.
     DbTablePropsResult {
         project_id: ProjectId,
         conn: DbConnId,
@@ -2799,12 +2799,13 @@ pub enum Message {
         request: DbQueryId,
         result: Result<u32, DbEditFailure>,
     },
-    /// Answer to [`Message::DbRoles`], to the asker.
+    /// Answer to [`Message::DbRoles`], to the asker: the engine's own principals. An engine the
+    /// host does not serve answers `Unsupported`.
     DbRolesResult {
         project_id: ProjectId,
         conn: DbConnId,
         request: DbQueryId,
-        result: Result<Vec<PgRole>, DbFailure>,
+        result: Result<Principals, DbFailure>,
     },
     /// Answer to [`Message::CreateDbFile`].
     DbFileCreated {

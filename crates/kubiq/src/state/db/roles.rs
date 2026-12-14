@@ -1,5 +1,6 @@
-//! The Roles panel of an advanced PostgreSQL connection: every role the host read (`DbRoles`), the
-//! list's filter and selection, and the pending batch of role changes.
+//! The Roles panel of an advanced connection: the principals the host read (`DbRoles`), the list's
+//! filter and selection, and the pending batch of role changes. The principals are an engine enum
+//! ([`Principals`]); what is below is the PostgreSQL view of every role, the only one served.
 //!
 //! **One panel per connection**, keyed `dbroles:<conn>`. Every edit is a [`PgChange`] in the
 //! panel's [`ChangeBatch`], keyed by its [`Slot`], exactly as in a table tab's property views: an
@@ -14,6 +15,7 @@
 use std::any::Any;
 
 use kubiq_db::pg::change::{PgChange, Render, RoleAttrs, RolePassword, render};
+use kubiq_db::admin::Principals;
 use kubiq_db::pg::{PgRole, RoleMembership};
 use kubiq_proto::ids::{DbConnId, DbQueryId};
 
@@ -270,8 +272,8 @@ pub struct DbRolesTab {
     pub request: Option<DbQueryId>,
     /// Whether the roles were asked for at all. A restored panel asks once the list arrives.
     pub requested: bool,
-    /// The roles, or why they could not be read.
-    pub roles: Option<Result<Vec<PgRole>, String>>,
+    /// The server's principals (PostgreSQL: its roles), or why they could not be read.
+    pub roles: Option<Result<Principals, String>>,
     /// The list's filter, lowercase-matched against the name and the comment.
     pub filter: String,
     /// Built-in `pg_*` roles are listed.
@@ -340,7 +342,7 @@ impl DbRolesTab {
     pub fn accept_roles(
         &mut self,
         request: DbQueryId,
-        result: Result<Vec<PgRole>, kubiq_proto::db::DbFailure>,
+        result: Result<Principals, kubiq_proto::db::DbFailure>,
     ) -> bool {
         if self.request != Some(request) {
             return false;
@@ -410,7 +412,7 @@ impl DbRolesTab {
     /// Every role the host read, then the pending new ones.
     pub fn entries(&self) -> Vec<RoleEntry> {
         let mut out: Vec<RoleEntry> = match &self.roles {
-            Some(Ok(roles)) => roles
+            Some(Ok(Principals::Pg(roles))) => roles
                 .iter()
                 .map(|role| RoleEntry {
                     role: role.clone(),

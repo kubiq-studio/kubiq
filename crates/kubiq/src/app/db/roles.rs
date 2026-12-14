@@ -17,9 +17,8 @@ use crate::state::settings::Status;
 use crate::ui::db::roles::{RoleInputs, RolesWidgets};
 use gpui::{App, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
-use kubiq_db::pg::PgRole;
 use kubiq_db::pg::change::{PgChange, RoleAttrs};
-use kubiq_proto::db::DbEditFailure;
+use kubiq_proto::db::{AdminBatch, DbEditFailure, Principals};
 
 /// A text field of the General section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,16 +107,15 @@ impl AppState {
         project: ProjectId,
         conn: DbConnId,
         request: DbQueryId,
-        result: Result<Vec<PgRole>, DbFailure>,
+        result: Result<Principals, DbFailure>,
         cx: &mut Context<Self>,
     ) {
         let Some(open) = self.projects.get_mut(&project) else {
             return;
         };
-        let count = result
-            .as_ref()
-            .ok()
-            .map(|roles| roles.iter().filter(|r| !r.builtin).count());
+        let count = result.as_ref().ok().map(|principals| match principals {
+            Principals::Pg(roles) => roles.iter().filter(|r| !r.builtin).count(),
+        });
         let Some(tab) = open.db.roles_tab_mut(&db_roles_key(conn)) else {
             return;
         };
@@ -788,7 +786,7 @@ impl AppState {
             cx.notify();
             return;
         }
-        let (conn, changes) = (tab.conn, tab.batch.batch());
+        let (conn, changes) = (tab.conn, AdminBatch::Pg(tab.batch.batch()));
         let request = self.apply_db_admin(project, conn, None, changes);
         if let Some(tab) = self.db_roles_mut(key, cx) {
             tab.admin_request = Some(request);

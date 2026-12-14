@@ -2,9 +2,9 @@
 //!
 //! The view strip (`Data`, General, Columns, Constraints, Indexes, Privileges, Statistics, SQL)
 //! sits above the tab when the connection `is_advanced()`; `Data` is the grid view of
-//! [`super::render`], unchanged. The other views draw the one `TableProps` the host read for the
-//! tab (`DbTableProps`): General as labelled fields, the lists as compact grids, Statistics as
-//! label and value rows, SQL as the reverse-engineered DDL with Copy and *Open in SQL editor*.
+//! [`super::render`], unchanged. The other views draw the PostgreSQL variant of the one engine
+//! `TableProps` the host read for the tab (`DbTableProps`): General as labelled fields, the lists
+//! as compact grids, Statistics as label and value rows, SQL as the reverse-engineered DDL with Copy and *Open in SQL editor*.
 //!
 //! On a tab that can edit, General's Name, Owner, Tablespace and Comment edit in place, the
 //! Columns, Constraints and Indexes rows carry Edit and Drop with an Add over the list, and the
@@ -23,7 +23,7 @@ use gpui_component::input::Input;
 use gpui_component::text::TextView;
 use kubiq_db::pg::acl::TABLE_PRIVILEGES;
 use kubiq_db::pg::change::PgChange;
-use kubiq_proto::db::TableProps;
+use kubiq_db::pg::TableProps;
 
 use crate::app::AppState;
 use crate::state::db::changes::{Slot, column_def, grantees as catalog_grantees, held, slot};
@@ -99,8 +99,11 @@ pub(super) fn render(
     can_edit: bool,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
+    // Each engine draws its own views of its own properties.
     let props = match &tab.props {
-        Some(Ok(props)) => props,
+        Some(Ok(props)) => match &**props {
+            kubiq_db::admin::TableProps::Pg(props) => props,
+        },
         Some(Err(error)) if !tab.props_loading() => {
             return div()
                 .flex()

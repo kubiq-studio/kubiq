@@ -16,11 +16,19 @@ use gpui_component::input::{InputEvent, InputState};
 use kubiq_db::pg::TableProps;
 use kubiq_db::pg::acl::TABLE_PRIVILEGES;
 use kubiq_db::pg::change::{ColumnDef, IndexDef, PgChange, TableTarget};
-use kubiq_proto::db::DbEditFailure;
+use kubiq_proto::db::{AdminBatch, DbEditFailure};
 
 /// An empty text is `None`.
 fn optional(text: String) -> Option<String> {
     (!text.is_empty()).then_some(text)
+}
+
+/// The PostgreSQL properties a tab holds, once they have arrived. This editor is PostgreSQL's: a
+/// tab of another engine has no PostgreSQL properties, so nothing here acts on it.
+fn pg_props(
+    props: &Option<Result<Box<kubiq_db::admin::TableProps>, String>>,
+) -> Option<&TableProps> {
+    props.as_ref()?.as_ref().ok()?.as_pg()
 }
 
 /// The table every change of the tab names: its catalog schema and name.
@@ -57,7 +65,7 @@ impl AppState {
         if tab.batch_applying() {
             return;
         }
-        let Some(Ok(props)) = &tab.props else {
+        let Some(props) = pg_props(&tab.props) else {
             return;
         };
         f(&mut tab.batch, &target(props), props);
@@ -76,7 +84,7 @@ impl AppState {
     ) {
         let Some((name, comment)) = self.db_tab_mut(key, cx).and_then(|tab| {
             tab.props_refill = false;
-            let Some(Ok(props)) = &tab.props else {
+            let Some(props) = pg_props(&tab.props) else {
                 return None;
             };
             let g = &props.general;
@@ -423,7 +431,8 @@ impl AppState {
             cx.notify();
             return;
         }
-        let (conn, database, changes) = (tab.conn, tab.table.database.clone(), tab.batch.batch());
+        let changes = AdminBatch::Pg(tab.batch.batch());
+        let (conn, database) = (tab.conn, tab.table.database.clone());
         let request = self.apply_db_admin(project, conn, database, changes);
         if let Some(tab) = self.db_tab_mut(key, cx) {
             tab.admin_request = Some(request);
@@ -510,7 +519,7 @@ impl AppState {
         let Some((_, tab)) = self.db_tab_with_db(key, cx) else {
             return;
         };
-        let Some(Ok(props)) = &tab.props else {
+        let Some(props) = pg_props(&tab.props) else {
             return;
         };
         let mut dialog = PropsDialog::new(kind.clone());

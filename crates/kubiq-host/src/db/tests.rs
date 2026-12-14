@@ -400,7 +400,9 @@ fn roles_and_admin_changes_are_refused_off_postgres_advanced() {
         conn,
         request,
         database: None,
-        changes: vec![kubiq_proto::db::PgChange::DropRole { name: "x".into() }],
+        changes: kubiq_proto::db::AdminBatch::Pg(vec![kubiq_db::pg::change::PgChange::DropRole {
+            name: "x".into(),
+        }]),
     });
     let (asked, result) = rig.next(|m| match m {
         Message::DbAdminApplied {
