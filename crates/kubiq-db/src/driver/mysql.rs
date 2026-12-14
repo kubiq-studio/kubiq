@@ -414,7 +414,14 @@ impl MySql {
             }
             r
         })();
-        log_statement(DbKind::MySql, what, loggable(sql, opts), ro, started, result)
+        log_statement(
+            DbKind::MySql,
+            what,
+            loggable(sql, opts),
+            ro,
+            started,
+            result,
+        )
     }
 
     fn explain_rows(&mut self, sql: &str) -> Result<ExplainRows> {

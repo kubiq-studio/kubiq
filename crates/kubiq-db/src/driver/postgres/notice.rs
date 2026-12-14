@@ -165,7 +165,10 @@ mod tests {
         tracing::event!(target: "sqlx::postgres::notice", Level::TRACE, message = "after");
         assert_eq!(
             *got.lock().unwrap(),
-            ["INFO: vacuuming \"shop.public.t\"", "WARNING: skipping \"t\""]
+            [
+                "INFO: vacuuming \"shop.public.t\"",
+                "WARNING: skipping \"t\""
+            ]
         );
     }
 }

@@ -3,7 +3,13 @@
 /// The table privileges of every server, in the order `GRANT` lists them and the Privileges tab
 /// draws them. PostgreSQL 17 adds `MAINTAIN` ([`TABLE_PRIVILEGES_17`]).
 pub const TABLE_PRIVILEGES: [&str; 7] = [
-    "SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER",
+    "SELECT",
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "TRUNCATE",
+    "REFERENCES",
+    "TRIGGER",
 ];
 
 /// The table privileges of PostgreSQL 17 and later: [`TABLE_PRIVILEGES`], then `MAINTAIN`.

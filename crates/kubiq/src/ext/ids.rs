@@ -248,7 +248,8 @@ pub const EXT_RECEIVER: SlotId = SlotId::new("ext-receiver");
 
 // ── The database admin container (`ext::db_admin`, `D265`) ──────────
 
-/// The rows of the explorer's Admin group under an advanced PostgreSQL connection.
+/// The rows of the explorer's Admin group under an advanced connection. Each row names the
+/// engines it is drawn for (`ext::db_admin::DbAdminPlace`).
 pub const DB_ADMIN_GROUP: SlotId = SlotId::new("db-admin/group");
 /// The right-click entries an edition adds to an advanced PostgreSQL connection's rows, after the
 /// base's own.
@@ -256,5 +257,7 @@ pub const DB_ADMIN_MENU: SlotId = SlotId::new("db-admin/menu");
 
 pub const DB_ADMIN_ACTIVITY: SlotId = SlotId::new("kubiq.db.admin.activity");
 pub const DB_ADMIN_ROLES: SlotId = SlotId::new("kubiq.db.admin.roles");
+/// SQL Server's principals panel row ("Logins and users"): the same panel as `DB_ADMIN_ROLES`.
+pub const DB_ADMIN_LOGINS: SlotId = SlotId::new("kubiq.db.admin.logins");
 pub const DB_ADMIN_TABLESPACES: SlotId = SlotId::new("kubiq.db.admin.tablespaces");
 pub const DB_ADMIN_SETTINGS: SlotId = SlotId::new("kubiq.db.admin.settings");

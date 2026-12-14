@@ -132,7 +132,7 @@ impl AppState {
             open.db.ddl_copies.remove(at);
             match result {
                 Ok(props) => {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(props.ddl));
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(props.ddl().to_string()));
                     self.toast(crate::state::settings::Status::Ok, "DDL copied.", cx);
                 }
                 Err(failure) => self.toast(
@@ -211,7 +211,7 @@ impl AppState {
     fn db_table_ddl(&self, key: &str, cx: &App) -> Option<String> {
         let (_, tab) = self.db_tab_with_db(key, cx)?;
         match &tab.props {
-            Some(Ok(props)) => Some(props.ddl.clone()),
+            Some(Ok(props)) => Some(props.ddl().to_string()),
             _ => None,
         }
     }

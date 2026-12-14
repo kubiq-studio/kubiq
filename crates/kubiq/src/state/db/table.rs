@@ -161,7 +161,7 @@ pub struct DbTableTab {
     /// The `DbTableProps` request whose reply is still wanted; `Some` while the properties load.
     pub props_request: Option<DbQueryId>,
     /// The table's properties, or why they could not be read. Asked for once, on the first
-    /// property view, and again on Refresh.
+    /// property view, and again on Refresh. Each engine draws its own views of its own variant.
     pub props: Option<Result<Box<TableProps>, String>>,
     /// New properties arrived: the General fields are filled again from them.
     pub props_refill: bool,
@@ -386,6 +386,12 @@ impl DbTableTab {
 
     pub fn props_loading(&self) -> bool {
         self.props_request.is_some()
+    }
+
+    /// The PostgreSQL properties, once they have arrived. The property editor is PostgreSQL's: a
+    /// tab of another engine has none, so no edit acts on it.
+    pub fn pg_props(&self) -> Option<&kubiq_db::pg::TableProps> {
+        self.props.as_ref()?.as_ref().ok()?.as_pg()
     }
 
     /// Take a `DbTablePropsResult`. A reply naming any request but the wanted one is stale and
@@ -758,9 +764,16 @@ mod tests {
         let first = DbQueryId::generate();
         tab.props_request = Some(first);
         assert!(!tab.wants_props());
-        assert!(!tab.accept_props(DbQueryId::generate(), Ok(Box::default())));
+        let props = || Ok(Box::new(TableProps::Pg(Default::default())));
+        assert!(!tab.accept_props(DbQueryId::generate(), props()));
         assert!(tab.props_loading());
-        assert!(tab.accept_props(first, Ok(Box::default())));
+        assert!(tab.accept_props(first, props()));
+        assert!(tab.pg_props().is_some());
+        tab.props = Some(Ok(Box::new(TableProps::Ms(Default::default()))));
+        assert!(
+            tab.pg_props().is_none(),
+            "a SQL Server tab has no PostgreSQL editor"
+        );
         assert!(!tab.props_loading());
         assert!(matches!(tab.props, Some(Ok(_))));
         assert!(!tab.wants_props());

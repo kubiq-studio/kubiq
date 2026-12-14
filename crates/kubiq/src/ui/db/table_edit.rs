@@ -266,7 +266,7 @@ pub(super) fn dialog(
             ),
         ],
         DialogKind::Grant => {
-            let maintain = matches!(&tab.props, Some(Ok(p)) if p.general.maintain);
+            let maintain = tab.pg_props().is_some_and(|p| p.general.maintain);
             let boxes = table_privileges(maintain)
                 .iter()
                 .enumerate()

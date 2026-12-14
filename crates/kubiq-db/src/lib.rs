@@ -11,6 +11,7 @@
 //!
 //! The statement log is `tracing` under the target `kubiq_db::sql`.
 
+pub mod admin;
 pub mod conn;
 pub mod dbml;
 #[cfg(feature = "drivers")]

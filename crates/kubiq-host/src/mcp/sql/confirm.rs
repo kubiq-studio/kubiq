@@ -24,7 +24,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use kubiq_db::pg::change::{PgChange, batch_is_transactional};
+use kubiq_db::admin::AdminBatch;
 use kubiq_proto::ask::{AskOption, AskOutcome, AskQuestion};
 use kubiq_proto::db::{DbEditFailure, DbFailureKind, RowEdit, TableRef};
 use kubiq_proto::ids::{AskId, ProjectId};
@@ -68,7 +68,7 @@ pub enum Write {
     },
     /// `apply_changes`: advanced-mode changes, rendered again by the host and run as one unit.
     Changes {
-        changes: Vec<PgChange>,
+        changes: AdminBatch,
         timeout: Duration,
     },
     /// `edit_rows`: row edits of one table, in one transaction.
@@ -464,11 +464,6 @@ pub fn failed_batch(
     format!("Failed {what}\nError: {text}\n{after}")
 }
 
-/// Whether a batch of changes runs as one transaction.
-pub fn transactional(changes: &[PgChange]) -> bool {
-    batch_is_transactional(changes)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -693,6 +688,41 @@ mod tests {
         let other = AgentId::generate();
         let id = writes.file(&armed, pending(other)).unwrap();
         assert_eq!(writes.owner(id), Some(other));
+    }
+
+    #[test]
+    fn a_sql_server_batch_previews_in_run_order_with_its_password_masked() {
+        use kubiq_db::admin::Render;
+        use kubiq_db::mssql::change::{LoginSource, MsChange, MsPassword};
+        let changes = AdminBatch::Ms(vec![
+            MsChange::DropLogin { name: "old".into() },
+            MsChange::CreateLogin {
+                name: "new".into(),
+                source: LoginSource::Password {
+                    password: MsPassword("s3cret".into()),
+                    must_change: false,
+                },
+                options: Default::default(),
+            },
+        ]);
+        let mut write = pending(AgentId::generate());
+        write.conn.kind = DbKind::MsSql;
+        write.tool = "apply_changes";
+        write.preview = changes.render(Render::Preview).unwrap();
+        write.write = Write::Changes {
+            changes,
+            timeout: Duration::from_secs(1),
+        };
+        let question = write.question();
+        let sql = question.options[0].preview.clone().unwrap();
+        assert!(sql.starts_with("CREATE LOGIN [new]"), "{sql}");
+        assert!(sql.ends_with("DROP LOGIN [old];"), "{sql}");
+        assert!(!sql.contains("s3cret"), "{sql}");
+        assert!(
+            question.question.contains("2 schema or role changes"),
+            "{}",
+            question.question
+        );
     }
 
     #[test]

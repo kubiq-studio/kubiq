@@ -20,7 +20,11 @@ impl PgVersion {
 
     /// `server_version_num` (`"160002"`).
     pub fn from_num(text: &str) -> Option<Self> {
-        text.trim().parse::<u32>().ok().filter(|n| *n >= 10000).map(PgVersion)
+        text.trim()
+            .parse::<u32>()
+            .ok()
+            .filter(|n| *n >= 10000)
+            .map(PgVersion)
     }
 
     /// `server_version` (`"16.2"`, `"16.2 (Debian 16.2-1.pgdg120+2)"`, `"9.6.24"`, `"17beta1"`).
@@ -120,7 +124,10 @@ mod tests {
         assert_eq!(PgVersion::from_num("x"), None);
         let read = |t| PgVersion::from_server_version(t);
         assert_eq!(read("16.2"), Some(PgVersion(160002)));
-        assert_eq!(read("16.2 (Debian 16.2-1.pgdg120+2)"), Some(PgVersion(160002)));
+        assert_eq!(
+            read("16.2 (Debian 16.2-1.pgdg120+2)"),
+            Some(PgVersion(160002))
+        );
         assert_eq!(read("9.6.24"), Some(PgVersion(90624)));
         assert_eq!(read("17beta1"), Some(PgVersion(170000)));
         assert_eq!(read("3.45.0").map(|v| v.has(PARALLEL)), Some(false));

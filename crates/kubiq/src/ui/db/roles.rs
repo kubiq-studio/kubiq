@@ -1,5 +1,7 @@
-//! The Roles panel of an advanced PostgreSQL connection — a centre tab, one per connection, opened
-//! from the explorer's Admin group.
+//! The principals panel of an advanced connection — a centre tab, one per connection, opened
+//! from the explorer's Admin group: "Roles" on PostgreSQL, "Logins and users" on SQL Server. What
+//! follows is the PostgreSQL view. SQL Server's principals draw a read-only placeholder
+//! ([`ms_placeholder`]).
 //!
 //! Left: the role list, with its filter, *Add role* and the *Show built-in roles* box. Each row
 //! names the role, says `login · N sessions` or `group · N members`, and marks a superuser
@@ -83,7 +85,8 @@ impl RolesWidgets {
     }
 }
 
-/// The tab: `Roles · <connection>`, with a dot while changes are pending.
+/// The tab: `Roles · <connection>` (SQL Server: `Logins and users · <connection>`), with a dot
+/// while changes are pending.
 pub fn tab(app: &AppState, key: &str, cx: &App) -> TabInfo {
     let Some(db) = app.db(cx) else {
         return TabInfo {
@@ -93,12 +96,12 @@ pub fn tab(app: &AppState, key: &str, cx: &App) -> TabInfo {
     };
     match db.roles_tab(key) {
         Some(tab) => {
-            let conn = db
+            let (title, conn) = db
                 .connection(tab.conn)
-                .map(|c| c.config.name.clone())
-                .unwrap_or_default();
+                .map(|c| (principals_title(c.config.kind), c.config.name.clone()))
+                .unwrap_or(("Roles", String::new()));
             TabInfo {
-                label: format!("Roles \u{b7} {conn}").into(),
+                label: format!("{title} \u{b7} {conn}").into(),
                 dot_colour: tab.close_blocked().then(theme::warning),
                 ..TabInfo::default()
             }
@@ -130,9 +133,11 @@ pub fn render(
     // A panel whose connection left the advanced mode stays only to show its pending batch.
     let advanced = db
         .connection(tab.conn)
-        .is_some_and(|conn| conn.is_advanced());
+        .is_some_and(|conn| conn.serves(kubiq_proto::db::AdminFeature::Principals));
+    // Each engine draws its own view of its own principals.
     let body = match &tab.roles {
-        Some(Ok(_)) => div()
+        Some(Ok(kubiq_db::admin::Principals::Ms(principals))) => ms_placeholder(principals, key),
+        Some(Ok(kubiq_db::admin::Principals::Pg(_))) => div()
             .flex()
             .flex_row()
             .flex_1()
@@ -172,6 +177,55 @@ pub fn render(
         .children(pending(tab, key, advanced, cx))
         .children(dialog(tab, widgets, &databases, key, window, cx))
         .children(confirm(tab, key, window, cx))
+        .into_any_element()
+}
+
+/// The principals panel's name on an engine.
+fn principals_title(kind: kubiq_proto::db::DbKind) -> &'static str {
+    match kind {
+        kubiq_proto::db::DbKind::MsSql => "Logins and users",
+        kubiq_proto::db::DbKind::Postgres
+        | kubiq_proto::db::DbKind::MySql
+        | kubiq_proto::db::DbKind::Sqlite => "Roles",
+    }
+}
+
+/// PLACEHOLDER, to be replaced by the SQL Server Logins and users views: the names of the
+/// server's logins and server roles and of the database's users and roles, read-only.
+fn ms_placeholder(p: &kubiq_db::mssql::MsPrincipals, key: &str) -> AnyElement {
+    let group = |title: String, names: Vec<&str>| {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(section_label(&title))
+            .children(names.into_iter().map(|name| div().child(name.to_string())))
+    };
+    div()
+        .id(eid("db-roles-ms", key))
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.))
+        .overflow_y_scroll()
+        .p_4()
+        .gap_4()
+        .child(group(
+            "Logins".into(),
+            p.logins.iter().map(|l| l.name.as_str()).collect(),
+        ))
+        .child(group(
+            "Server roles".into(),
+            p.server_roles.iter().map(|r| r.name.as_str()).collect(),
+        ))
+        .child(group(
+            format!("Users of {}", p.database),
+            p.users.iter().map(|u| u.name.as_str()).collect(),
+        ))
+        .child(group(
+            format!("Roles of {}", p.database),
+            p.database_roles.iter().map(|r| r.name.as_str()).collect(),
+        ))
         .into_any_element()
 }
 

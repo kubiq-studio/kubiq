@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use kubiq_proto::db::{CopyDirection, CopyOptions, CopySource, CopySpec};
+use kubiq_proto::db::{AdminFeature, CopyDirection, CopyOptions, CopySource, CopySpec};
 
 use super::confirm::{PendingWrite, Write};
 use super::{Args, SqlReach, Who, advanced, failure_text, file, toon_of};
@@ -72,7 +72,7 @@ pub(super) fn export_table(
     reach: &SqlReach,
 ) -> Result<Value, String> {
     let timeout = timeout_of(args)?;
-    let conn = advanced(write, who, args, reach)?;
+    let conn = advanced(write, who, args, reach, "export_table", AdminFeature::Copy)?;
     let database = args.optional("database")?.or_else(|| conn.database.clone());
     let spec = spec_of(args, CopyDirection::Export)?;
     // Checked here, so a bad option never reaches the server.
@@ -122,7 +122,7 @@ pub(super) fn export_table(
 pub(super) fn import_table(who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, String> {
     let timeout = timeout_of(args)?;
     let caller = who.caller()?;
-    let conn = advanced(true, who, args, reach)?;
+    let conn = advanced(true, who, args, reach, "import_table", AdminFeature::Copy)?;
     let database = args.optional("database")?.or_else(|| conn.database.clone());
     let spec = spec_of(args, CopyDirection::Import)?;
     let statement = spec

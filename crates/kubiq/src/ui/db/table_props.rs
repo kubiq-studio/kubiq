@@ -1,10 +1,12 @@
-//! The property views of a table tab, for a PostgreSQL connection in advanced mode.
+//! The property views of a table tab, for a connection in advanced mode.
 //!
 //! The view strip (`Data`, General, Columns, Constraints, Indexes, Privileges, Statistics, SQL)
-//! sits above the tab when the connection `is_advanced()`; `Data` is the grid view of
-//! [`super::render`], unchanged. The other views draw the one `TableProps` the host read for the
-//! tab (`DbTableProps`): General as labelled fields, the lists as compact grids, Statistics as
-//! label and value rows, SQL as the reverse-engineered DDL with Copy and *Open in SQL editor*.
+//! sits above the tab when the connection serves table properties
+//! (`AdminFeature::TableProps`); `Data` is the grid view of [`super::render`], unchanged. The
+//! other views draw the PostgreSQL variant of the engine `TableProps` the host read for the tab
+//! (`DbTableProps`): General as labelled fields, the lists as compact grids, Statistics as label
+//! and value rows, SQL as the reverse-engineered DDL with Copy and *Open in SQL editor*. A SQL
+//! Server table draws a read-only placeholder ([`ms_placeholder`]).
 //!
 //! On a tab that can edit, General's Name, Owner, Tablespace and Comment edit in place, the
 //! Columns, Constraints and Indexes rows carry Edit and Drop with an Add over the list, and the
@@ -22,9 +24,9 @@ use gpui::{
 use gpui_component::IconName;
 use gpui_component::input::Input;
 use gpui_component::text::TextView;
+use kubiq_db::pg::TableProps;
 use kubiq_db::pg::acl::table_privileges;
 use kubiq_db::pg::change::PgChange;
-use kubiq_proto::db::TableProps;
 
 use crate::app::AppState;
 use crate::state::db::changes::{Slot, column_def, grantees as catalog_grantees, held, slot};
@@ -127,8 +129,12 @@ pub(super) fn render(
     can_edit: bool,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
+    // Each engine draws its own views of its own properties.
     let props = match &tab.props {
-        Some(Ok(props)) => props,
+        Some(Ok(props)) => match &**props {
+            kubiq_db::admin::TableProps::Pg(props) => props,
+            kubiq_db::admin::TableProps::Ms(props) => return ms_placeholder(&props.ddl, key),
+        },
         Some(Err(error)) if !tab.props_loading() => {
             return div()
                 .flex()
@@ -180,6 +186,30 @@ struct Edit<'a> {
     tab: &'a DbTableTab,
     key: &'a str,
     can_edit: bool,
+}
+
+/// PLACEHOLDER, to be replaced by the SQL Server property views: every view of a SQL Server
+/// table shows its scripted DDL, read-only.
+fn ms_placeholder(ddl: &str, key: &str) -> AnyElement {
+    scroller(
+        key,
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .text_color(theme::text_muted())
+                    .child("SQL Server · scripted DDL · read-only"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .font_family(theme::MONO_FONT)
+                    .children(ddl.lines().map(|line| div().child(line.to_string()))),
+            ),
+    )
 }
 
 /// A view that scrolls as one column.
@@ -1004,10 +1034,7 @@ fn privileges(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> An
     let header = line()
         .bg(theme::surface())
         .child(name_cell().child(section_label("Role")))
-        .children(
-            set.iter()
-                .map(|k| cell(PRIV_WIDTH).child(section_label(k))),
-        )
+        .children(set.iter().map(|k| cell(PRIV_WIDTH).child(section_label(k))))
         .child(cell(PRIV_WIDTH).child(section_label("Grant option")))
         .child(div().flex_1().min_w(px(0.)).child(section_label("Grantor")));
     let reason = "The tab is read-only";

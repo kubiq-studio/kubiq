@@ -16,11 +16,21 @@ use super::{qualified, quote_ident, quote_literal};
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MaintenanceTarget {
     /// The whole database. The session must be connected to it.
-    Database { name: String },
-    Schema { name: String },
+    Database {
+        name: String,
+    },
+    Schema {
+        name: String,
+    },
     /// A table or a materialized view.
-    Table { schema: String, name: String },
-    Index { schema: String, name: String },
+    Table {
+        schema: String,
+        name: String,
+    },
+    Index {
+        schema: String,
+        name: String,
+    },
 }
 
 impl MaintenanceTarget {
@@ -29,7 +39,8 @@ impl MaintenanceTarget {
         match self {
             MaintenanceTarget::Database { name } => format!("database {name}"),
             MaintenanceTarget::Schema { name } => format!("schema {name}"),
-            MaintenanceTarget::Table { schema, name } | MaintenanceTarget::Index { schema, name } => {
+            MaintenanceTarget::Table { schema, name }
+            | MaintenanceTarget::Index { schema, name } => {
                 format!("{schema}.{name}")
             }
         }
@@ -187,17 +198,34 @@ pub fn render_vacuum(
     v: PgVersion,
 ) -> Result<String, String> {
     let on = relation("VACUUM", target)?;
-    gate(o.disable_page_skipping, "DISABLE_PAGE_SKIPPING", version::DISABLE_PAGE_SKIPPING, v)?;
+    gate(
+        o.disable_page_skipping,
+        "DISABLE_PAGE_SKIPPING",
+        version::DISABLE_PAGE_SKIPPING,
+        v,
+    )?;
     gate(o.skip_locked, "SKIP_LOCKED", version::SKIP_LOCKED, v)?;
     match o.index_cleanup {
-        Some(IndexCleanup::Auto) => gate(true, "INDEX_CLEANUP AUTO", version::INDEX_CLEANUP_AUTO, v)?,
+        Some(IndexCleanup::Auto) => {
+            gate(true, "INDEX_CLEANUP AUTO", version::INDEX_CLEANUP_AUTO, v)?
+        }
         Some(_) => gate(true, "INDEX_CLEANUP", version::INDEX_CLEANUP, v)?,
         None => {}
     }
-    gate(o.process_toast.is_some(), "PROCESS_TOAST", version::PROCESS_TOAST, v)?;
+    gate(
+        o.process_toast.is_some(),
+        "PROCESS_TOAST",
+        version::PROCESS_TOAST,
+        v,
+    )?;
     gate(o.truncate.is_some(), "TRUNCATE", version::TRUNCATE, v)?;
     gate(o.parallel.is_some(), "PARALLEL", version::PARALLEL, v)?;
-    gate(o.buffer_usage_limit.is_some(), "BUFFER_USAGE_LIMIT", version::BUFFER_USAGE_LIMIT, v)?;
+    gate(
+        o.buffer_usage_limit.is_some(),
+        "BUFFER_USAGE_LIMIT",
+        version::BUFFER_USAGE_LIMIT,
+        v,
+    )?;
     if o.full {
         if o.parallel.is_some_and(|n| n > 0) {
             return Err("VACUUM FULL cannot run in parallel".into());
@@ -228,10 +256,16 @@ pub fn render_vacuum(
         opts.push(format!("INDEX_CLEANUP {}", cleanup.sql()));
     }
     if let Some(toast) = o.process_toast {
-        opts.push(format!("PROCESS_TOAST {}", if toast { "true" } else { "false" }));
+        opts.push(format!(
+            "PROCESS_TOAST {}",
+            if toast { "true" } else { "false" }
+        ));
     }
     if let Some(truncate) = o.truncate {
-        opts.push(format!("TRUNCATE {}", if truncate { "true" } else { "false" }));
+        opts.push(format!(
+            "TRUNCATE {}",
+            if truncate { "true" } else { "false" }
+        ));
     }
     if let Some(n) = o.parallel {
         if n > 1024 {
@@ -240,7 +274,10 @@ pub fn render_vacuum(
         opts.push(format!("PARALLEL {n}"));
     }
     if let Some(size) = &o.buffer_usage_limit {
-        opts.push(format!("BUFFER_USAGE_LIMIT {}", quote_literal(&buffer_size(size)?)));
+        opts.push(format!(
+            "BUFFER_USAGE_LIMIT {}",
+            quote_literal(&buffer_size(size)?)
+        ));
     }
     Ok(statement("VACUUM", &opts, None, on))
 }
@@ -254,7 +291,11 @@ pub fn render_analyze(
     let on = relation("ANALYZE", target)?;
     gate(o.skip_locked, "SKIP_LOCKED", version::SKIP_LOCKED, v)?;
     if !v.has(version::ANALYZE_OPTIONS) {
-        let verb = if o.verbose { "ANALYZE VERBOSE" } else { "ANALYZE" };
+        let verb = if o.verbose {
+            "ANALYZE VERBOSE"
+        } else {
+            "ANALYZE"
+        };
         return Ok(statement(verb, &[], None, on));
     }
     let opts: Vec<String> = [(o.verbose, "VERBOSE"), (o.skip_locked, "SKIP_LOCKED")]
@@ -272,8 +313,18 @@ pub fn render_reindex(
     v: PgVersion,
 ) -> Result<String, String> {
     gate(o.verbose, "REINDEX VERBOSE", version::REINDEX_VERBOSE, v)?;
-    gate(o.concurrently, "REINDEX CONCURRENTLY", version::REINDEX_CONCURRENTLY, v)?;
-    gate(o.tablespace.is_some(), "TABLESPACE", version::REINDEX_TABLESPACE, v)?;
+    gate(
+        o.concurrently,
+        "REINDEX CONCURRENTLY",
+        version::REINDEX_CONCURRENTLY,
+        v,
+    )?;
+    gate(
+        o.tablespace.is_some(),
+        "TABLESPACE",
+        version::REINDEX_TABLESPACE,
+        v,
+    )?;
     let (kind, name) = match target {
         MaintenanceTarget::Index { schema, name } => ("INDEX", qualified(schema, name)),
         MaintenanceTarget::Table { schema, name } => ("TABLE", qualified(schema, name)),
@@ -300,7 +351,11 @@ pub fn render_reindex(
 
 /// `CLUSTER [VERBOSE] [schema.table [USING index]]`. The bare key word reads on every version.
 pub fn render_cluster(o: &ClusterOptions, target: &MaintenanceTarget) -> Result<String, String> {
-    let verb = if o.verbose { "CLUSTER VERBOSE" } else { "CLUSTER" };
+    let verb = if o.verbose {
+        "CLUSTER VERBOSE"
+    } else {
+        "CLUSTER"
+    };
     let index = o.index.as_deref().map(str::trim).filter(|i| !i.is_empty());
     match target {
         MaintenanceTarget::Database { .. } => match index {
@@ -373,13 +428,18 @@ mod tests {
     }
 
     fn db() -> MaintenanceTarget {
-        MaintenanceTarget::Database { name: "shop".into() }
+        MaintenanceTarget::Database {
+            name: "shop".into(),
+        }
     }
 
     #[test]
     fn vacuum_writes_its_options_in_order() {
         let plain = MaintenanceAction::Vacuum(VacuumOptions::default());
-        assert_eq!(plain.render(&table(), V16).unwrap(), "VACUUM public.audit_log");
+        assert_eq!(
+            plain.render(&table(), V16).unwrap(),
+            "VACUUM public.audit_log"
+        );
         assert_eq!(plain.render(&db(), V16).unwrap(), "VACUUM");
         let o = VacuumOptions {
             verbose: true,
@@ -436,12 +496,20 @@ mod tests {
             buffer_usage_limit: Some("256kB".into()),
             ..VacuumOptions::default()
         };
-        assert!(render_vacuum(&o, &table(), PgVersion(150004)).unwrap_err().contains("16"));
+        assert!(
+            render_vacuum(&o, &table(), PgVersion(150004))
+                .unwrap_err()
+                .contains("16")
+        );
         let r = ReindexOptions {
             tablespace: Some("fast".into()),
             ..ReindexOptions::default()
         };
-        assert!(render_reindex(&r, &table(), V12).unwrap_err().contains("TABLESPACE"));
+        assert!(
+            render_reindex(&r, &table(), V12)
+                .unwrap_err()
+                .contains("TABLESPACE")
+        );
         let r = ReindexOptions {
             concurrently: true,
             ..ReindexOptions::default()
@@ -487,7 +555,9 @@ mod tests {
 
     #[test]
     fn vacuum_and_analyze_take_no_schema() {
-        let schema = MaintenanceTarget::Schema { name: "public".into() };
+        let schema = MaintenanceTarget::Schema {
+            name: "public".into(),
+        };
         assert!(render_vacuum(&VacuumOptions::default(), &schema, V16).is_err());
         assert!(render_analyze(&AnalyzeOptions::default(), &schema, V16).is_err());
         assert!(render_cluster(&ClusterOptions::default(), &schema).is_err());
@@ -525,7 +595,10 @@ mod tests {
             "REINDEX (VERBOSE, TABLESPACE fast) TABLE CONCURRENTLY public.audit_log"
         );
         let plain = ReindexOptions::default();
-        assert_eq!(render_reindex(&plain, &db(), V16).unwrap(), "REINDEX DATABASE shop");
+        assert_eq!(
+            render_reindex(&plain, &db(), V16).unwrap(),
+            "REINDEX DATABASE shop"
+        );
         let index = MaintenanceTarget::Index {
             schema: "public".into(),
             name: "audit_log_pkey".into(),
@@ -535,7 +608,10 @@ mod tests {
             "REINDEX INDEX public.audit_log_pkey"
         );
         let schema = MaintenanceTarget::Schema { name: "app".into() };
-        assert_eq!(render_reindex(&plain, &schema, V16).unwrap(), "REINDEX SCHEMA app");
+        assert_eq!(
+            render_reindex(&plain, &schema, V16).unwrap(),
+            "REINDEX SCHEMA app"
+        );
     }
 
     #[test]
@@ -548,7 +624,10 @@ mod tests {
             render_cluster(&o, &table()).unwrap(),
             "CLUSTER VERBOSE public.audit_log USING audit_log_at"
         );
-        assert_eq!(render_cluster(&ClusterOptions::default(), &db()).unwrap(), "CLUSTER");
+        assert_eq!(
+            render_cluster(&ClusterOptions::default(), &db()).unwrap(),
+            "CLUSTER"
+        );
         assert!(render_cluster(&o, &db()).is_err());
     }
 

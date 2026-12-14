@@ -1,11 +1,18 @@
 //! The database admin container (`D265`): the rows of the explorer's Admin group under an advanced
-//! PostgreSQL connection, and the right-click entries an edition adds to such a connection's rows.
+//! connection, and the right-click entries an edition adds to an advanced PostgreSQL connection's
+//! rows.
 //!
-//! **The base consumes it first.** Its own Admin rows — Activity, Roles, Tablespaces, Settings —
-//! are the four seeded entries of [`ids::DB_ADMIN_GROUP`]; an edition's rows follow them. The menu
-//! group [`ids::DB_ADMIN_MENU`] is empty in the base, whose own entries are `DbAction` variants; an
-//! edition's follow them, after a separator. An entry's `open` does what a press does, usually
-//! opening a panel ([`crate::ext::panel`] for an edition's).
+//! **The base consumes it first.** Its own Admin rows — Activity, Roles, Logins and users,
+//! Tablespaces, Settings — are the seeded entries of [`ids::DB_ADMIN_GROUP`]; an edition's rows
+//! follow them. The menu group [`ids::DB_ADMIN_MENU`] is empty in the base, whose own entries are
+//! `DbAction` variants; an edition's follow them, after a separator. An entry's `open` does what a
+//! press does, usually opening a panel ([`crate::ext::panel`] for an edition's).
+//!
+//! **Each entry names its engines** ([`DbAdminPlace::serves`]). A plain [`DbAdminPlace::Group`]
+//! or [`DbAdminPlace::Menu`] entry is PostgreSQL's (`AdminFeature::Extensions`), as every
+//! edition entry so far is. [`DbAdminPlace::GroupWhen`] names the engines itself: the base's
+//! rows use it, each through the capability its panel needs, so an advanced SQL Server
+//! connection lists only what it serves.
 //!
 //! The order is resolved **once** and cached for the process, never walked in a draw path.
 
@@ -13,7 +20,7 @@ use std::sync::OnceLock;
 
 use gpui::{Context, Window};
 use gpui_component::{Icon, IconName};
-use kubiq_proto::db::TableRef;
+use kubiq_proto::db::{AdminFeature, DbKind, TableRef};
 use kubiq_proto::ids::{DbConnId, ProjectId};
 
 use super::{Registry, SlotId, Slotted, ids};
@@ -26,10 +33,31 @@ pub const GROUPS: &[SlotId] = &[ids::DB_ADMIN_GROUP, ids::DB_ADMIN_MENU];
 /// Where an entry is drawn.
 #[derive(Clone, Copy)]
 pub enum DbAdminPlace {
-    /// A row of the Admin group.
+    /// A row of the Admin group of an advanced PostgreSQL connection.
     Group,
-    /// A right-click entry on every row of an advanced connection the predicate accepts.
+    /// A row of the Admin group of an advanced connection whose engine the predicate accepts.
+    GroupWhen(fn(DbKind) -> bool),
+    /// A right-click entry on every row of an advanced PostgreSQL connection the predicate
+    /// accepts.
     Menu(fn(DbMenuRow) -> bool),
+}
+
+impl DbAdminPlace {
+    /// Whether the entry is drawn for an advanced connection of `kind`.
+    pub fn serves(self, kind: DbKind) -> bool {
+        match self {
+            DbAdminPlace::Group | DbAdminPlace::Menu(_) => AdminFeature::Extensions.served_by(kind),
+            DbAdminPlace::GroupWhen(when) => when(kind),
+        }
+    }
+
+    /// Whether the entry is a row of the Admin group.
+    pub fn is_group(self) -> bool {
+        match self {
+            DbAdminPlace::Group | DbAdminPlace::GroupWhen(_) => true,
+            DbAdminPlace::Menu(_) => false,
+        }
+    }
 }
 
 /// What an entry acts on: the row it was opened from.
@@ -68,20 +96,20 @@ impl Slotted for DbAdminSpec {
 /// Registers an entry in the group its place names. The one way in.
 pub fn register(reg: &mut Registry<DbAdminSpec>, spec: DbAdminSpec) {
     let group = match spec.place {
-        DbAdminPlace::Group => ids::DB_ADMIN_GROUP,
+        DbAdminPlace::Group | DbAdminPlace::GroupWhen(_) => ids::DB_ADMIN_GROUP,
         DbAdminPlace::Menu(_) => ids::DB_ADMIN_MENU,
     };
     reg.insert(group, spec);
 }
 
-/// The base's own entries: the four Admin rows.
+/// The base's own entries: the Admin rows, each drawn for the engines that serve its panel.
 pub fn base_registry() -> Registry<DbAdminSpec> {
     let mut reg = Registry::new();
-    let row = |id, label, icon: fn() -> Icon, open| DbAdminSpec {
+    let row = |id, label, icon: fn() -> Icon, when, open| DbAdminSpec {
         id,
         label,
         icon,
-        place: DbAdminPlace::Group,
+        place: DbAdminPlace::GroupWhen(when),
         open,
     };
     register(
@@ -90,15 +118,28 @@ pub fn base_registry() -> Registry<DbAdminSpec> {
             ids::DB_ADMIN_ACTIVITY,
             "Activity",
             || crate::ui::kit::KubiqIcon::ModeControl.into(),
+            |kind| AdminFeature::Activity.served_by(kind),
             |app, target, _, cx| app.open_db_activity(target.conn, cx),
         ),
     );
+    // The principals panel, under each engine's own name.
     register(
         &mut reg,
         row(
             ids::DB_ADMIN_ROLES,
             "Roles",
             || Icon::new(IconName::User),
+            |kind| kind == DbKind::Postgres && AdminFeature::Principals.served_by(kind),
+            |app, target, _, cx| app.open_db_roles(target.conn, cx),
+        ),
+    );
+    register(
+        &mut reg,
+        row(
+            ids::DB_ADMIN_LOGINS,
+            "Logins and users",
+            || Icon::new(IconName::User),
+            |kind| kind == DbKind::MsSql && AdminFeature::Principals.served_by(kind),
             |app, target, _, cx| app.open_db_roles(target.conn, cx),
         ),
     );
@@ -108,6 +149,7 @@ pub fn base_registry() -> Registry<DbAdminSpec> {
             ids::DB_ADMIN_TABLESPACES,
             "Tablespaces",
             || Icon::new(IconName::User),
+            |kind| AdminFeature::Tablespaces.served_by(kind),
             |app, target, _, cx| app.open_db_tablespaces(target.conn, cx),
         ),
     );
@@ -117,6 +159,7 @@ pub fn base_registry() -> Registry<DbAdminSpec> {
             ids::DB_ADMIN_SETTINGS,
             "Settings",
             || Icon::new(IconName::User),
+            |kind| AdminFeature::Settings.served_by(kind),
             |app, target, _, cx| app.open_db_settings_panel(target.conn, cx),
         ),
     );
@@ -144,12 +187,12 @@ fn all() -> &'static [&'static DbAdminSpec] {
     RESOLVED.get_or_init(|| resolve(base_registry()))
 }
 
-/// The Admin group's rows, in draw order.
-pub fn group_entries() -> impl Iterator<Item = &'static DbAdminSpec> {
+/// The Admin group's rows for an advanced connection of `kind`, in draw order.
+pub fn group_entries(kind: DbKind) -> impl Iterator<Item = &'static DbAdminSpec> {
     all()
         .iter()
         .copied()
-        .filter(|spec| matches!(spec.place, DbAdminPlace::Group))
+        .filter(move |spec| spec.place.is_group() && spec.place.serves(kind))
 }
 
 static MENU: OnceLock<Vec<&'static DbAdminSpec>> = OnceLock::new();
@@ -179,8 +222,34 @@ mod tests {
     fn the_base_admin_rows_are_the_seeded_group() {
         let mut reg = base_registry();
         let labels: Vec<_> = reg.resolve(GROUPS).iter().map(|spec| spec.label).collect();
-        assert_eq!(labels, ["Activity", "Roles", "Tablespaces", "Settings"]);
+        assert_eq!(
+            labels,
+            [
+                "Activity",
+                "Roles",
+                "Logins and users",
+                "Tablespaces",
+                "Settings"
+            ]
+        );
         assert!(menu_entries().is_empty());
+    }
+
+    /// Each engine lists the rows it serves: PostgreSQL every PostgreSQL panel, SQL Server its
+    /// principals panel only, under its own name. An edition's plain rows are PostgreSQL's.
+    #[test]
+    fn the_admin_group_lists_what_the_engine_serves() {
+        let labels = |kind| group_entries(kind).map(|s| s.label).collect::<Vec<_>>();
+        assert_eq!(
+            labels(DbKind::Postgres),
+            ["Activity", "Roles", "Tablespaces", "Settings"]
+        );
+        assert_eq!(labels(DbKind::MsSql), ["Logins and users"]);
+        assert!(labels(DbKind::Sqlite).is_empty());
+        assert!(DbAdminPlace::Group.serves(DbKind::Postgres));
+        assert!(!DbAdminPlace::Group.serves(DbKind::MsSql));
+        assert!(!DbAdminPlace::Menu(|_| true).serves(DbKind::MsSql));
+        assert!(DbAdminPlace::GroupWhen(|k| k == DbKind::MsSql).serves(DbKind::MsSql));
     }
 
     /// The removal assertion an edition's boot builds on (`Registry::contains`): each seeded id
@@ -191,6 +260,7 @@ mod tests {
         let seeded = [
             ids::DB_ADMIN_ACTIVITY,
             ids::DB_ADMIN_ROLES,
+            ids::DB_ADMIN_LOGINS,
             ids::DB_ADMIN_TABLESPACES,
             ids::DB_ADMIN_SETTINGS,
         ];
@@ -201,6 +271,9 @@ mod tests {
         let mut reg = base_registry();
         reg.remove(ids::DB_ADMIN_TABLESPACES);
         let labels: Vec<_> = reg.resolve(GROUPS).iter().map(|spec| spec.label).collect();
-        assert_eq!(labels, ["Activity", "Roles", "Settings"]);
+        assert_eq!(
+            labels,
+            ["Activity", "Roles", "Logins and users", "Settings"]
+        );
     }
 }

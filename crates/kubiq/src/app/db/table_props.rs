@@ -37,7 +37,7 @@ impl AppState {
     pub(crate) fn db_tab_advanced(&self, key: &str, cx: &App) -> bool {
         self.db_tab_with_db(key, cx).is_some_and(|(db, tab)| {
             db.connection(tab.conn)
-                .is_some_and(|conn| conn.is_advanced())
+                .is_some_and(|conn| conn.serves(kubiq_proto::db::AdminFeature::TableProps))
         })
     }
 
@@ -57,7 +57,8 @@ impl AppState {
         if tab.batch_applying() {
             return;
         }
-        let Some(Ok(props)) = &tab.props else {
+        // the field itself, not `pg_props`: the batch is borrowed apart from it
+        let Some(props) = tab.props.as_ref().and_then(|p| p.as_ref().ok()?.as_pg()) else {
             return;
         };
         f(&mut tab.batch, &target(props), props);
@@ -76,7 +77,7 @@ impl AppState {
     ) {
         let Some((name, comment)) = self.db_tab_mut(key, cx).and_then(|tab| {
             tab.props_refill = false;
-            let Some(Ok(props)) = &tab.props else {
+            let Some(props) = tab.pg_props() else {
                 return None;
             };
             let g = &props.general;
@@ -423,7 +424,8 @@ impl AppState {
             cx.notify();
             return;
         }
-        let (conn, database, changes) = (tab.conn, tab.table.database.clone(), tab.batch.batch());
+        let changes = kubiq_proto::db::AdminBatch::Pg(tab.batch.batch());
+        let (conn, database) = (tab.conn, tab.table.database.clone());
         let request = self.apply_db_admin(project, conn, database, changes);
         if let Some(tab) = self.db_tab_mut(key, cx) {
             tab.admin_request = Some(request);
@@ -510,7 +512,7 @@ impl AppState {
         let Some((_, tab)) = self.db_tab_with_db(key, cx) else {
             return;
         };
-        let Some(Ok(props)) = &tab.props else {
+        let Some(props) = tab.pg_props() else {
             return;
         };
         let mut dialog = PropsDialog::new(kind.clone());

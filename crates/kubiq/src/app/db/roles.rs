@@ -17,9 +17,8 @@ use crate::state::settings::Status;
 use crate::ui::db::roles::{RoleInputs, RolesWidgets};
 use gpui::{App, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
-use kubiq_db::pg::PgRole;
 use kubiq_db::pg::change::{PgChange, RoleAttrs};
-use kubiq_proto::db::DbEditFailure;
+use kubiq_proto::db::{AdminBatch, AdminFeature, DbEditFailure, DbKind, Principals};
 
 /// A text field of the General section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,7 +47,7 @@ impl AppState {
         };
         db.roles_tab(key)
             .and_then(|tab| db.connection(tab.conn))
-            .is_some_and(|conn| conn.is_advanced())
+            .is_some_and(|conn| conn.serves(AdminFeature::Principals))
     }
 
     /// Open a connection's Roles panel, or bring forward the one already open.
@@ -77,12 +76,18 @@ impl AppState {
     /// [`Self::db_roles_reload`] for a panel of `project`, which need not be the one on screen: a
     /// reply to an Apply names the project it was sent for.
     fn db_roles_reload_in(&mut self, project: ProjectId, key: &str, cx: &mut Context<Self>) {
-        let Some(conn) = self
-            .projects
-            .get(&project)
-            .and_then(|open| open.db.roles_tab(key))
-            .map(|tab| tab.conn)
-        else {
+        let Some((conn, database)) = self.projects.get(&project).and_then(|open| {
+            let conn = open.db.roles_tab(key)?.conn;
+            // SQL Server's users and roles are per database: the panel opens from the
+            // connection's Admin group, so it reads the connection's own database. PostgreSQL's
+            // roles belong to the cluster.
+            let database = open
+                .db
+                .connection(conn)
+                .filter(|c| c.config.kind == DbKind::MsSql)
+                .and_then(|c| c.config.database.clone());
+            Some((conn, database))
+        }) else {
             return;
         };
         let request = DbQueryId::generate();
@@ -90,6 +95,7 @@ impl AppState {
             project_id: project,
             conn,
             request,
+            database,
         });
         if let Some(tab) = self
             .projects
@@ -108,16 +114,26 @@ impl AppState {
         project: ProjectId,
         conn: DbConnId,
         request: DbQueryId,
-        result: Result<Vec<PgRole>, DbFailure>,
+        result: Result<Principals, DbFailure>,
         cx: &mut Context<Self>,
     ) {
         let Some(open) = self.projects.get_mut(&project) else {
             return;
         };
-        let count = result
-            .as_ref()
-            .ok()
-            .map(|roles| roles.iter().filter(|r| !r.builtin).count());
+        // The count goes on the engine's own Admin row.
+        let count = result.as_ref().ok().map(|principals| match principals {
+            Principals::Pg(roles) => (
+                AdminPanel::Roles,
+                roles.iter().filter(|r| !r.builtin).count(),
+            ),
+            // PLACEHOLDER until the SQL Server Logins and users view: the logins and users that
+            // are not built in.
+            Principals::Ms(p) => (
+                AdminPanel::Logins,
+                p.logins.iter().filter(|l| !l.builtin).count()
+                    + p.users.iter().filter(|u| !u.builtin).count(),
+            ),
+        });
         let Some(tab) = open.db.roles_tab_mut(&db_roles_key(conn)) else {
             return;
         };
@@ -125,8 +141,8 @@ impl AppState {
             return;
         }
         let note = tab.revoke_note.take();
-        if let Some(count) = count {
-            open.db.tree.set_admin_count(conn, AdminPanel::Roles, count);
+        if let Some((panel, count)) = count {
+            open.db.tree.set_admin_count(conn, panel, count);
         }
         if let Some(note) = note {
             self.toast(Status::Warning, &note, cx);
@@ -263,7 +279,11 @@ impl AppState {
                 }
                 _ => None,
             })
-            .filter(|conn| open.db.connection(*conn).is_some_and(|c| c.is_advanced()))
+            .filter(|conn| {
+                open.db
+                    .connection(*conn)
+                    .is_some_and(|c| c.serves(AdminFeature::Principals))
+            })
             .collect();
         if let Some(open) = self.projects.get_mut(&project) {
             for conn in restored {
@@ -828,7 +848,7 @@ impl AppState {
             cx.notify();
             return;
         }
-        let (conn, changes) = (tab.conn, tab.batch.batch());
+        let (conn, changes) = (tab.conn, AdminBatch::Pg(tab.batch.batch()));
         let request = self.apply_db_admin(project, conn, None, changes);
         if let Some(tab) = self.db_roles_mut(key, cx) {
             tab.admin_request = Some(request);

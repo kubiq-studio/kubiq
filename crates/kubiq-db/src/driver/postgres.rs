@@ -50,17 +50,17 @@ use tokio::runtime::Runtime;
 
 use super::{
     CancelHandle, ColumnMeta, Connection, DbError, DbObject, ExecOptions, ExecOutcome, ObjectKind,
-    Plan, PlanFormat, Result, ResultSet, Structure, StructureScope, TableProps, TableRef, canonical,
-    database_or_current, log_statement, loggable, plan, strip_terminator, structure,
+    Plan, PlanFormat, Result, ResultSet, Structure, StructureScope, TableProps, TableRef,
+    canonical, database_or_current, log_statement, loggable, plan, strip_terminator, structure,
 };
 use crate::conn::{ConnectionConfig, DbKind, SslMode};
 use crate::value::{DataType, Value};
 
 mod activity;
 mod copy;
-mod notice;
 #[cfg(test)]
 mod live;
+mod notice;
 mod objects;
 mod props;
 mod roles;
@@ -259,7 +259,11 @@ fn keepalive(port: u16, before: &std::collections::HashSet<i32>) {
             .ok()
             .and_then(|addr| addr.as_socket())
             .is_some_and(|addr| addr.port() == port);
-        let bound = socket.local_addr().ok().and_then(|a| a.as_socket()).is_some();
+        let bound = socket
+            .local_addr()
+            .ok()
+            .and_then(|a| a.as_socket())
+            .is_some();
         let tcp = socket.r#type().is_ok_and(|t| t == socket2::Type::STREAM);
         if to_port && bound && tcp && socket.keepalive().is_ok_and(|on| !on) {
             let _ = socket.set_tcp_keepalive(&params);
@@ -371,17 +375,21 @@ fn open_transaction(rt: &Runtime, conn: &mut PgConnection, conn_ro: bool) -> Res
     if !conn_ro {
         return Ok(true);
     }
-    rt.block_on(raw_sql("ROLLBACK").execute(&mut *conn)).map_err(err)?;
+    rt.block_on(raw_sql("ROLLBACK").execute(&mut *conn))
+        .map_err(err)?;
     probe(conn)
 }
 
 /// `BEGIN READ ONLY`, with the timeout as `SET LOCAL`, in one round trip. Call it only when
 /// [`open_transaction`] said no. A failure rolls back what it began.
 fn begin_read_only(rt: &Runtime, conn: &mut PgConnection, ms: Option<u128>) -> Result<()> {
-    let timeout = ms.map_or(String::new(), |ms| format!("SET LOCAL statement_timeout = {ms}; "));
+    let timeout = ms.map_or(String::new(), |ms| {
+        format!("SET LOCAL statement_timeout = {ms}; ")
+    });
     let sql = format!("BEGIN READ ONLY; {timeout}SELECT current_setting('transaction_read_only')");
     let rows = rt.block_on(raw_sql(AssertSqlSafe(sql)).fetch_all(&mut *conn));
-    let read_only = matches!(&rows, Ok(r) if r.first().and_then(|r| text(r, 0)).as_deref() == Some("on"));
+    let read_only =
+        matches!(&rows, Ok(r) if r.first().and_then(|r| text(r, 0)).as_deref() == Some("on"));
     if read_only {
         return Ok(());
     }
@@ -423,7 +431,8 @@ impl Postgres {
     /// A catalog query on `db`'s session; rows as text.
     fn rows(&mut self, db: Option<&str>, sql: &str) -> Result<Vec<PgRow>> {
         let (rt, conn) = self.sess(db)?;
-        rt.block_on(raw_sql(AssertSqlSafe(sql.to_owned())).fetch_all(&mut *conn)).map_err(err)
+        rt.block_on(raw_sql(AssertSqlSafe(sql.to_owned())).fetch_all(&mut *conn))
+            .map_err(err)
     }
 
     /// Point the cancel handle at the current session's backend (pid learnt once per session).
@@ -471,11 +480,13 @@ impl Postgres {
                     return Err(DbError::ReadOnly(OPEN_TRANSACTION.into()));
                 }
                 // Parse takes exactly one statement: `SELECT 1; DELETE …` is refused here
-                rt.block_on((&mut *conn).prepare(AssertSqlSafe(sql.to_owned()).into_sql_str())).map_err(err)?;
+                rt.block_on((&mut *conn).prepare(AssertSqlSafe(sql.to_owned()).into_sql_str()))
+                    .map_err(err)?;
                 begin_read_only(rt, conn, ms)?;
             } else if let Some(ms) = ms {
                 rt.block_on(
-                    raw_sql(AssertSqlSafe(format!("SET statement_timeout = {ms}"))).execute(&mut *conn),
+                    raw_sql(AssertSqlSafe(format!("SET statement_timeout = {ms}")))
+                        .execute(&mut *conn),
                 )
                 .map_err(err)?;
             }
@@ -490,7 +501,14 @@ impl Postgres {
             }
             r
         })();
-        log_statement(DbKind::Postgres, what, loggable(sql, opts), ro, started, result)
+        log_statement(
+            DbKind::Postgres,
+            what,
+            loggable(sql, opts),
+            ro,
+            started,
+            result,
+        )
     }
 }
 
@@ -680,7 +698,9 @@ impl Connection for Postgres {
                     }
                 }
                 if out.columns.is_empty()
-                    && let Ok(d) = (&mut *conn).prepare(AssertSqlSafe(sql.to_owned()).into_sql_str()).await
+                    && let Ok(d) = (&mut *conn)
+                        .prepare(AssertSqlSafe(sql.to_owned()).into_sql_str())
+                        .await
                 {
                     // no rows came back, so there was no row to read the columns from
                     out.columns = d.columns().iter().map(column_meta).collect();
@@ -693,7 +713,9 @@ impl Connection for Postgres {
 
     fn execute_with(&mut self, sql: &str, opts: &ExecOptions) -> Result<ExecOutcome> {
         self.guarded("execute", sql, opts, |rt, conn| {
-            let done = rt.block_on(raw_sql(AssertSqlSafe(sql.to_owned())).execute(&mut *conn)).map_err(err)?;
+            let done = rt
+                .block_on(raw_sql(AssertSqlSafe(sql.to_owned())).execute(&mut *conn))
+                .map_err(err)?;
             Ok(ExecOutcome {
                 rows_affected: done.rows_affected(),
             })
@@ -776,7 +798,8 @@ impl Connection for Postgres {
                 .and_then(|v| crate::pg::version::PgVersion::from_num(&v));
             let options = crate::pg::plan::explain_options(version, *opts);
             // one statement only: `EXPLAIN SELECT 1; DELETE …` would run the DELETE
-            rt.block_on((&mut *conn).prepare(AssertSqlSafe(body.to_owned()).into_sql_str())).map_err(err)?;
+            rt.block_on((&mut *conn).prepare(AssertSqlSafe(body.to_owned()).into_sql_str()))
+                .map_err(err)?;
             let mut undo = None;
             if open && analyze {
                 // ANALYZE executes inside the caller's transaction, under a savepoint that is
@@ -792,7 +815,8 @@ impl Connection for Postgres {
                         ));
                     }
                 }
-                rt.block_on(raw_sql("SAVEPOINT dbx_explain").execute(&mut *conn)).map_err(err)?;
+                rt.block_on(raw_sql("SAVEPOINT dbx_explain").execute(&mut *conn))
+                    .map_err(err)?;
                 undo = Some("ROLLBACK TO SAVEPOINT dbx_explain; RELEASE SAVEPOINT dbx_explain");
             } else if !open && (analyze || ro) {
                 // our own transaction, rolled back. A plain plan executes nothing, but planning
@@ -800,8 +824,13 @@ impl Connection for Postgres {
                 // classed read-only runs read-only, so a misclassification fails, not writes.
                 let reads = crate::pg::plan::classify(body, crate::sql::Dialect::Postgres).class
                     == crate::pg::plan::WriteClass::ReadOnly;
-                let begin = if ro || !analyze || reads { "BEGIN READ ONLY" } else { "BEGIN" };
-                rt.block_on(raw_sql(begin).execute(&mut *conn)).map_err(err)?;
+                let begin = if ro || !analyze || reads {
+                    "BEGIN READ ONLY"
+                } else {
+                    "BEGIN"
+                };
+                rt.block_on(raw_sql(begin).execute(&mut *conn))
+                    .map_err(err)?;
                 undo = Some("ROLLBACK");
             }
             let stmt = format!("EXPLAIN {options} {body}");
@@ -906,7 +935,8 @@ impl Connection for Postgres {
             let options = crate::pg::plan::explain_options(version, plain);
             let create = hypo::create(&schema, &index);
             let stmt = format!("EXPLAIN {options} {body}");
-            rt.block_on(raw_sql("BEGIN READ ONLY").execute(&mut *conn)).map_err(err)?;
+            rt.block_on(raw_sql("BEGIN READ ONLY").execute(&mut *conn))
+                .map_err(err)?;
             let created =
                 rt.block_on(raw_sql(AssertSqlSafe(create.as_str())).fetch_all(&mut *conn));
             let oid = created
@@ -961,7 +991,14 @@ impl Connection for Postgres {
                 format: PlanFormat::Json,
             })
         })();
-        log_statement(DbKind::Postgres, "explain hypothetical", sql, true, started, result)
+        log_statement(
+            DbKind::Postgres,
+            "explain hypothetical",
+            sql,
+            true,
+            started,
+            result,
+        )
     }
 
     fn structure(&mut self, database: &str, scope: &StructureScope) -> Result<Structure> {
@@ -1062,8 +1099,9 @@ impl Connection for Postgres {
         let sql = guarded_signal_sql(pid, terminate, backend_start, reader, database);
         let started = Instant::now();
         let result = self.rows(None, &sql).and_then(|rows| {
-            let row: Option<Vec<Option<String>>> =
-                rows.first().map(|r| (0..r.len()).map(|i| text(r, i)).collect());
+            let row: Option<Vec<Option<String>>> = rows
+                .first()
+                .map(|r| (0..r.len()).map(|i| text(r, i)).collect());
             signal_outcome(pid, row.as_deref()).map_err(DbError::Query)
         });
         log_statement(DbKind::Postgres, "signal", &sql, false, started, result).map(Some)
@@ -1240,7 +1278,10 @@ mod tests {
     /// rest of the live suite is in `live.rs`.
     #[test]
     fn live_server() {
-        let Some(url) = std::env::var("DBX_TEST_PG_URL").ok().filter(|u| !u.is_empty()) else {
+        let Some(url) = std::env::var("DBX_TEST_PG_URL")
+            .ok()
+            .filter(|u| !u.is_empty())
+        else {
             return;
         };
         let cfg = parse_connection_string(&url).unwrap();

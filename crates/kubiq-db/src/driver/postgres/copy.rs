@@ -147,7 +147,10 @@ pub(super) fn copy_out(
                     continue;
                 }
                 if let Err(e) = sink.write_all(&chunk) {
-                    stop(DbError::Query(format!("cannot write the file: {e}")), &mut stopped);
+                    stop(
+                        DbError::Query(format!("cannot write the file: {e}")),
+                        &mut stopped,
+                    );
                     continue;
                 }
                 bytes += chunk.len() as u64;
@@ -162,7 +165,11 @@ pub(super) fn copy_out(
                 .map_err(|e| DbError::Query(format!("cannot write the file: {e}")))?;
             Ok(CopyOutcome { bytes, rows: None })
         });
-        let end = if outcome.is_ok() { "COMMIT" } else { "ROLLBACK" };
+        let end = if outcome.is_ok() {
+            "COMMIT"
+        } else {
+            "ROLLBACK"
+        };
         let ended = rt.block_on(raw_sql(end).execute(&mut *conn));
         let outcome = outcome?;
         ended.map_err(err)?;

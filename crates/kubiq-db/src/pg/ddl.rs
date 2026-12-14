@@ -53,7 +53,11 @@ pub fn render_table(props: &TableProps) -> String {
         props
             .columns
             .iter()
-            .filter(|c| c.default.as_deref().is_some_and(|d| d.starts_with("nextval(")))
+            .filter(|c| {
+                c.default
+                    .as_deref()
+                    .is_some_and(|d| d.starts_with("nextval("))
+            })
             .filter_map(|c| Some((c, c.owned_sequence.as_ref()?)))
             .map(|(c, seq)| {
                 out.push_str(&format!(
@@ -298,9 +302,7 @@ fn options_clause(options: &[String]) -> String {
 pub(super) fn grant_lines(on: &str, all: &[&str], owner: &str, p: &PgPrivilege) -> Vec<String> {
     if p.grantee == owner
         && p.grantable.is_empty()
-        && all
-            .iter()
-            .all(|k| p.privileges.iter().any(|x| x == k))
+        && all.iter().all(|k| p.privileges.iter().any(|x| x == k))
     {
         return Vec::new();
     }

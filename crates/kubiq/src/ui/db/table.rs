@@ -205,7 +205,7 @@ pub fn render(
     };
     let advanced = db
         .connection(tab.conn)
-        .is_some_and(|conn| conn.is_advanced());
+        .is_some_and(|conn| conn.serves(kubiq_proto::db::AdminFeature::TableProps));
     // A tab whose connection left the advanced mode keeps its batch on screen, read-only, with
     // Apply refused, so no pending change is hidden.
     let props_shown = advanced || tab.batch_dirty();

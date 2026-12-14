@@ -20,11 +20,16 @@ use crate::catalog::{
 };
 use crate::connectors::{AuthKind, CertInfo, ConnectError, ConnectStage, Connection, ProviderId};
 use crate::conversation::{ConfigChoice, ConvUpdate, StopReason};
+use crate::db::{
+    AdminBatch, ConnectionConfig, DbAgentSettings, DbConnState, DbConnection, DbEditFailure,
+    DbEditor, DbFailure, DbKeystore, DbListing, DbNode, DbOutcome, DbPage, DbPlanAgentState,
+    DbPlanShared, DbRun, DbRunOptions, PgActivity, Principals, RowEdit, SecretEdit, StructureScope,
+    TableProps, TableRef,
+};
 use crate::feedback::{
     FeedbackError, FeedbackOffer, FeedbackReceipt, FeedbackReport, FeedbackSettings,
     FeedbackSettingsChange, FeedbackTestResult,
 };
-use crate::update::{ChannelRelease, UpdateSettings, UpdateStatus};
 use crate::files::{
     DiffBase, DirListing, EntryKind, FileContents, FileDiff, FileError, FileVersion, HostDirEntry,
     HostPathError, ImportMode, PathOp, RelatedFile,
@@ -32,15 +37,13 @@ use crate::files::{
 use crate::git::{
     self, GitChangedPath, GitCommit, GitEntry, GitNested, GitRef, GitRollup, RepoOverview,
 };
-use crate::db::{
-    ConnectionConfig, DbAgentSettings, DbConnState, DbConnection, DbEditFailure, DbEditor, DbFailure, DbKeystore, DbListing,
-    DbNode, DbPlanAgentState, DbPlanShared, DbOutcome, DbPage, DbRun, DbRunOptions, RowEdit, SecretEdit, StructureScope, PgActivity, PgChange, PgRole, TableProps, TableRef,
-};
 use crate::help::HelpCatalog;
 use crate::ids::{
-    AiProviderId, AnnotationId, AskId, BlockId, BrowserReqId, CloneId, CommentId, ConnectId, ConnectionId, DbConnId,
-    DbExportId, DbPlanId, DbProbeId, DbQueryId, DbSessionId, KbSourceId, McpSignInId, NavId, NotificationId, OauthAppId, PaneId, ProjectId, PublishId, RepoQueryId, SearchId, SessionId, ShareId, SpawnId,
-    RemoteCallId, SshProfileId, StepId, SuggestId, TaskId, TaskSrcQueryId, ToolId,
+    AiProviderId, AnnotationId, AskId, BlockId, BrowserReqId, CloneId, CommentId, ConnectId,
+    ConnectionId, DbConnId, DbExportId, DbPlanId, DbProbeId, DbQueryId, DbSessionId, KbSourceId,
+    McpSignInId, NavId, NotificationId, OauthAppId, PaneId, ProjectId, PublishId, RemoteCallId,
+    RepoQueryId, SearchId, SessionId, ShareId, SpawnId, SshProfileId, StepId, SuggestId, TaskId,
+    TaskSrcQueryId, ToolId,
 };
 use crate::kb::{KbSource, KbSourceState, KbSourceStatus};
 use crate::mcp::{McpAuthStatus, McpInfo, McpSignInStage};
@@ -48,6 +51,7 @@ use crate::mission::{
     HistoryEntry, LaunchOutcome, LaunchRequest, MissionAction, MissionField, MissionSnapshot,
     MissionTaskAction, NewMission,
 };
+use crate::nav::{KindHint, NavHit, NavTarget};
 use crate::notifications::{
     Level, MuteFor, MuteScope, Notification, NotificationRequest, Notifications,
 };
@@ -61,19 +65,19 @@ use crate::projects::{
     StorageMode, TrustItem, UntrustedItem,
 };
 use crate::publish::PublishInfo;
-use crate::share::{ShareInfo, SharePhase};
 use crate::quota::{QuotaSnapshot, QuotaSource};
 use crate::remote_tools::{RemoteOp, RemoteOutput};
 use crate::repos::{CloneError, CloneRequest, CloneStage, RemoteRepo, RepoSource};
-use crate::nav::{KindHint, NavHit, NavTarget};
 use crate::search::{self, Batch, Query, Source};
 use crate::settings::{DroneModeState, SettingsLayer};
+use crate::share::{ShareInfo, SharePhase};
 use crate::stats::HostStats;
 use crate::tasksrc::{
     Binding, DriftSide, Facets, ProviderInfo, RemoteContainer, RemoteItem, RemoteItemId,
     RemoteLane, SyncScope, SyncState, TaskLink,
 };
 use crate::tools::{ListedTool, ToolDef};
+use crate::update::{ChannelRelease, UpdateSettings, UpdateStatus};
 use crate::work::{
     Addressee, AgentId, BoardId, BoardInfo, Complexity, Kind, Label, Priority, Shape, Status,
     TaskRecord, WorkAgent, WorkSession,
@@ -1470,7 +1474,9 @@ pub enum Message {
     /// Reread this project's harness agent files and align them now (`D233`) — the sync a project
     /// with `sync` on runs on open and on every definitions list, on demand. Ignored while the
     /// project does not sync. Answered with the [`Message::AgentDefinitions`] list to the asker.
-    SyncProjectHarnessAgents { project_id: ProjectId },
+    SyncProjectHarnessAgents {
+        project_id: ProjectId,
+    },
     /// Move this project's own data between the two storage modes (`D173`) — out of
     /// `<config root>/projects/<ulid>/` into the project's own `.kubiq/`, or back.
     ///
@@ -2569,8 +2575,9 @@ pub enum Message {
         /// the whole choice, unlike `agent`: the form that saves is the form that picks it.
         #[serde(default)]
         ssh: Option<SshProfileId>,
-        /// The PostgreSQL advanced mode switch ([`crate::db::DbConnection::advanced`]). The host
-        /// stores it as sent and saves it off for a read-only or non-PostgreSQL connection.
+        /// The advanced mode switch ([`crate::db::DbConnection::advanced`]). The host stores it as
+        /// sent and saves it off for a read-only connection or an engine without one
+        /// ([`crate::db::engine_has_advanced`]).
         #[serde(default)]
         advanced: bool,
     },
@@ -2704,8 +2711,8 @@ pub enum Message {
     },
 
     /// A table's properties for the advanced mode's property tabs (General, Columns, Constraints,
-    /// Indexes, Privileges, Statistics, SQL), on the window's tree session. PostgreSQL only;
-    /// read-only. Answered with [`Message::DbTablePropsResult`].
+    /// Indexes, Privileges, Statistics, SQL), on the window's tree session. Advanced PostgreSQL
+    /// and SQL Server connections; read-only. Answered with [`Message::DbTablePropsResult`].
     DbTableProps {
         project_id: ProjectId,
         conn: DbConnId,
@@ -2725,25 +2732,30 @@ pub enum Message {
     },
 
     /// Run a batch of advanced-mode changes on the window's admin session, as one unit: one
-    /// transaction when [`kubiq_db::pg::change::batch_is_transactional`] allows it, statement by
-    /// statement otherwise. A `CONCURRENTLY` index change must be alone in its batch
-    /// ([`kubiq_db::pg::change::validate_batch`]). The changes travel as structures and the host
-    /// renders them. PostgreSQL advanced connections only. Answered with
-    /// [`Message::DbAdminApplied`].
+    /// transaction when [`AdminBatch::is_transactional`] allows it, statement by statement
+    /// otherwise. A batch [`AdminBatch::validate`] refuses does not run (a PostgreSQL
+    /// `CONCURRENTLY` index change must be alone in its batch). The changes travel as structures
+    /// and the host renders them. Advanced connections only, and only a connection of the batch's
+    /// engine ([`AdminBatch::engine`]). Answered with [`Message::DbAdminApplied`].
     DbAdminApply {
         project_id: ProjectId,
         conn: DbConnId,
         request: DbQueryId,
         /// The database to run in; `None` is the connection's own.
         database: Option<String>,
-        changes: Vec<PgChange>,
+        changes: AdminBatch,
     },
-    /// Every role of an advanced PostgreSQL connection, for the Roles panel. Answered with
-    /// [`Message::DbRolesResult`].
+    /// The server's principals of an advanced connection, for the principals panel: PostgreSQL
+    /// every role, SQL Server the logins and server roles and one database's users and roles.
+    /// Answered with [`Message::DbRolesResult`].
     DbRoles {
         project_id: ProjectId,
         conn: DbConnId,
         request: DbQueryId,
+        /// SQL Server: the database whose users and roles to read; `None` or empty is the
+        /// session's current one. PostgreSQL ignores it: its roles are server-wide.
+        #[serde(default)]
+        database: Option<String>,
     },
     /// Every tablespace of an advanced PostgreSQL connection, with every role name, for the
     /// Tablespaces panel. Answered with [`Message::DbTablespacesResult`].
@@ -2930,8 +2942,8 @@ pub enum Message {
         request: DbExportId,
         result: Result<String, DbFailure>,
     },
-    /// Answer to [`Message::DbTableProps`], to the asker. A non-PostgreSQL connection answers
-    /// `Unsupported`.
+    /// Answer to [`Message::DbTableProps`], to the asker: the engine's own properties. An engine
+    /// without them answers `Unsupported`.
     DbTablePropsResult {
         project_id: ProjectId,
         conn: DbConnId,
@@ -2954,12 +2966,13 @@ pub enum Message {
         request: DbQueryId,
         result: Result<u32, DbEditFailure>,
     },
-    /// Answer to [`Message::DbRoles`], to the asker.
+    /// Answer to [`Message::DbRoles`], to the asker: the engine's own principals. An engine
+    /// without them answers `Unsupported`.
     DbRolesResult {
         project_id: ProjectId,
         conn: DbConnId,
         request: DbQueryId,
-        result: Result<Vec<PgRole>, DbFailure>,
+        result: Result<Principals, DbFailure>,
     },
     /// Answer to [`Message::DbTablespaces`], to the asker.
     DbTablespacesResult {

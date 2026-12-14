@@ -802,7 +802,14 @@ impl MsSql {
             }
             r
         })();
-        log_statement(DbKind::MsSql, what, loggable(sql, opts), ro, started, result)
+        log_statement(
+            DbKind::MsSql,
+            what,
+            loggable(sql, opts),
+            ro,
+            started,
+            result,
+        )
     }
 }
 

@@ -387,7 +387,11 @@ fn strip_terminator(sql: &str) -> &str {
 /// The text the statement log writes for `sql`: [`crate::model::SECRET_STATEMENT`] when
 /// `opts.secret`, else `sql`.
 fn loggable<'a>(sql: &'a str, opts: &ExecOptions) -> &'a str {
-    if opts.secret { crate::model::SECRET_STATEMENT } else { sql }
+    if opts.secret {
+        crate::model::SECRET_STATEMENT
+    } else {
+        sql
+    }
 }
 
 /// Log one statement on target `kubiq_db::sql` and pass its result through.

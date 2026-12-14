@@ -59,10 +59,10 @@ use crate::connectors::store::Store;
 use crate::store::project_dir::ProjectDirs;
 pub use agent::{AgentConn, AgentDb, AgentRun, StmtResult};
 pub use editors::{EditMode, EditedBy, EditorReport};
-pub use kubiq_db::driver::Connection;
-pub use reach::{DbReach, Opened, ReachConn};
 use editors::{Editors, UserEdit};
 use jobs::Job;
+pub use kubiq_db::driver::Connection;
+pub use reach::{DbReach, Opened, ReachConn};
 use secrets::{KeySource, Secrets};
 use session::{Origin, Runs, Session};
 use store::StoredConnection;
@@ -296,13 +296,14 @@ impl Db {
                 project_id,
                 conn,
                 request,
+                database,
             } => self.inner.submit(
                 &ctx,
                 Key::Meta(ctx.client, conn),
                 project_id,
                 conn,
                 None,
-                Job::Roles { request },
+                Job::Roles { request, database },
             ),
             Message::DbTablespaces {
                 project_id,
@@ -551,7 +552,15 @@ impl Db {
                 database,
                 file,
                 options,
-            } => self.utility(&ctx, project_id, conn, job, database, file, utility::Task::Backup(options)),
+            } => self.utility(
+                &ctx,
+                project_id,
+                conn,
+                job,
+                database,
+                file,
+                utility::Task::Backup(options),
+            ),
             Message::DbRestore {
                 project_id,
                 conn,
@@ -559,7 +568,15 @@ impl Db {
                 database,
                 file,
                 options,
-            } => self.utility(&ctx, project_id, conn, job, database, file, utility::Task::Restore(options)),
+            } => self.utility(
+                &ctx,
+                project_id,
+                conn,
+                job,
+                database,
+                file,
+                utility::Task::Restore(options),
+            ),
             // Both run the tools to read their versions or a file: a thread of their own each, one
             // in flight for each window and kind. A second ask while one runs is dropped for the
             // tools (the first answers), and refused for a file.
@@ -582,7 +599,8 @@ impl Db {
                 conn,
                 file,
             } => {
-                let (asker, path, name) = (ctx.asker.clone(), ctx.project_path.clone(), file.clone());
+                let (asker, path, name) =
+                    (ctx.asker.clone(), ctx.project_path.clone(), file.clone());
                 let started = one_off_for(ctx.client, "kubiq-db-restore-file", move || {
                     let result = utility::read_restore_file(&path, &name);
                     asker.send(Message::DbRestoreFileRead {
@@ -754,7 +772,11 @@ static IN_FLIGHT: std::sync::LazyLock<Mutex<std::collections::HashSet<(ClientId,
 /// [`one_off`], at most one for each window and `name`. Answers false, and runs nothing, while
 /// one is in flight.
 fn one_off_for(client: ClientId, name: &'static str, work: impl FnOnce() + Send + 'static) -> bool {
-    let in_flight = || IN_FLIGHT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let in_flight = || {
+        IN_FLIGHT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
     if !in_flight().insert((client, name)) {
         return false;
     }
@@ -871,6 +893,7 @@ impl Inner {
             announce,
             dialled: None,
             activity_pid: Default::default(),
+            ms_server: Default::default(),
         };
         for _ in 0..2 {
             let sent = {

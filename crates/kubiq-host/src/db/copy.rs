@@ -34,7 +34,7 @@ use kubiq_db::driver::Connection;
 use kubiq_db::pg::copy::{CopyDirection, CopyOutcome, CopySource, CopySpec};
 use kubiq_db::pg::maintenance::PgNotice;
 use kubiq_db::pg::{qualified, quote_literal};
-use kubiq_proto::db::{DbFailure, DbFailureKind};
+use kubiq_proto::db::{AdminFeature, DbFailure, DbFailureKind};
 use kubiq_proto::ids::{DbJobId, DbQueryId};
 use kubiq_proto::messages::Message;
 
@@ -288,7 +288,7 @@ fn execute(
     lines: &Lines,
     statement: &mut Option<String>,
 ) -> Result<CopyOutcome, DbFailure> {
-    jobs::require_advanced(o, &**conn)?;
+    jobs::require_advanced(o, &**conn, AdminFeature::Copy)?;
     let import = c.spec.direction == CopyDirection::Import;
     if import && conn.is_read_only() {
         return Err(DbFailure::new(

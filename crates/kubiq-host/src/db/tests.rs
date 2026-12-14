@@ -3,7 +3,6 @@
 
 use std::time::{Duration, Instant};
 
-use tempfile::TempDir;
 use kubiq_db::conn::DbKind;
 use kubiq_db::value::Value;
 use kubiq_proto::bus::{Client, HostEnd, Hub, To, hub};
@@ -13,6 +12,7 @@ use kubiq_proto::db::{
 };
 use kubiq_proto::ids::DbQueryId;
 use kubiq_proto::messages::Secret;
+use tempfile::TempDir;
 
 use super::secrets::MemoryKeys;
 use super::*;
@@ -384,6 +384,7 @@ fn roles_and_admin_changes_are_refused_off_postgres_advanced() {
         project_id: rig.project,
         conn,
         request,
+        database: None,
     });
     let (asked, result) = rig.next(|m| match m {
         Message::DbRolesResult {
@@ -400,7 +401,9 @@ fn roles_and_admin_changes_are_refused_off_postgres_advanced() {
         conn,
         request,
         database: None,
-        changes: vec![kubiq_proto::db::PgChange::DropRole { name: "x".into() }],
+        changes: kubiq_proto::db::AdminBatch::Pg(vec![kubiq_proto::db::PgChange::DropRole {
+            name: "x".into(),
+        }]),
     });
     let (asked, result) = rig.next(|m| match m {
         Message::DbAdminApplied {
@@ -410,6 +413,126 @@ fn roles_and_admin_changes_are_refused_off_postgres_advanced() {
     });
     assert_eq!(asked, request);
     assert_eq!(result.unwrap_err().failure.kind, DbFailureKind::Unsupported);
+}
+
+#[test]
+fn a_sql_server_batch_is_refused_off_sql_server_advanced() {
+    let rig = Rig::new();
+    let conn = rig.people_for_agents(DbAgentAccess::Rw);
+    let request = DbQueryId::generate();
+    rig.send(Message::DbAdminApply {
+        project_id: rig.project,
+        conn,
+        request,
+        database: None,
+        changes: kubiq_proto::db::AdminBatch::Ms(vec![
+            kubiq_db::mssql::change::MsChange::DropLogin { name: "x".into() },
+        ]),
+    });
+    let result = rig.next(|m| match m {
+        Message::DbAdminApplied {
+            request: r, result, ..
+        } if r == request => Some(result),
+        _ => None,
+    });
+    assert_eq!(result.unwrap_err().failure.kind, DbFailureKind::Unsupported);
+}
+
+#[test]
+fn a_batch_runs_only_on_its_own_engine() {
+    use jobs::same_engine;
+    assert!(same_engine(DbKind::MsSql, DbKind::MsSql).is_ok());
+    assert!(same_engine(DbKind::Postgres, DbKind::Postgres).is_ok());
+    let cross = same_engine(DbKind::MsSql, DbKind::Postgres).unwrap_err();
+    assert_eq!(cross.kind, DbFailureKind::Unsupported);
+    assert!(cross.message.contains("SQL Server"), "{}", cross.message);
+    let cross = same_engine(DbKind::Postgres, DbKind::MsSql).unwrap_err();
+    assert!(cross.message.contains("PostgreSQL"), "{}", cross.message);
+    // an engine with no advanced mode keeps its old answer
+    let none = same_engine(DbKind::Postgres, DbKind::Sqlite).unwrap_err();
+    assert_eq!(none.message, "This engine has no advanced mode.");
+}
+
+#[test]
+fn a_postgres_only_feature_is_refused_on_sql_server_by_name() {
+    use kubiq_proto::db::AdminFeature;
+    let refused = jobs::serves(DbKind::MsSql, AdminFeature::Activity).unwrap_err();
+    assert_eq!(refused.kind, DbFailureKind::Unsupported);
+    assert!(
+        refused.message.contains("SQL Server"),
+        "{}",
+        refused.message
+    );
+    assert!(refused.message.contains("Activity"), "{}", refused.message);
+    for feature in [
+        AdminFeature::TableProps,
+        AdminFeature::Principals,
+        AdminFeature::Apply,
+    ] {
+        assert!(jobs::serves(DbKind::MsSql, feature).is_ok());
+    }
+    assert!(jobs::serves(DbKind::Postgres, AdminFeature::Backup).is_ok());
+    let none = jobs::serves(DbKind::Sqlite, AdminFeature::TableProps).unwrap_err();
+    assert_eq!(none.message, "This engine has no advanced mode.");
+}
+
+#[test]
+fn the_sql_server_advanced_mode_needs_2017_or_azure() {
+    use kubiq_db::mssql::{MsServer, version};
+    let server = |major, engine_edition| MsServer {
+        major,
+        engine_edition,
+        ..Default::default()
+    };
+    assert!(jobs::ms_gate(&server(14, version::ENGINE_STANDARD)).is_ok());
+    assert!(jobs::ms_gate(&server(16, version::ENGINE_ENTERPRISE)).is_ok());
+    // Azure SQL Database answers 12, and has the mode
+    assert!(jobs::ms_gate(&server(12, version::ENGINE_AZURE_SQL_DATABASE)).is_ok());
+    let old = jobs::ms_gate(&server(13, version::ENGINE_ENTERPRISE)).unwrap_err();
+    assert_eq!(old.kind, DbFailureKind::Unsupported);
+    assert!(old.message.contains("2017"), "{}", old.message);
+    assert!(old.message.contains("version 13"), "{}", old.message);
+}
+
+#[test]
+fn a_failing_sql_server_step_names_its_change_in_run_order() {
+    use kubiq_db::mssql::change::{LoginSource, MsChange, MsPassword};
+    // given order: drop a login, create one; run order: the create first
+    let batch = kubiq_proto::db::AdminBatch::Ms(vec![
+        MsChange::DropLogin { name: "old".into() },
+        MsChange::CreateLogin {
+            name: "new".into(),
+            source: LoginSource::Password {
+                password: MsPassword("s3cret".into()),
+                must_change: false,
+            },
+            options: Default::default(),
+        },
+    ]);
+    let steps = jobs::batch_steps(&batch).unwrap();
+    assert_eq!(
+        steps.iter().map(|s| s.item).collect::<Vec<_>>(),
+        [1, 0],
+        "the create runs before the drop"
+    );
+    // the password runs, and is shown masked
+    assert!(steps[0].secret && steps[0].run.contains("s3cret"));
+    assert!(!steps[0].shown.contains("s3cret"));
+    let (item, shown) = jobs::failed_step(&steps, 0);
+    assert_eq!(item, 1);
+    assert!(shown.starts_with("CREATE LOGIN [new]") && !shown.contains("s3cret"));
+    assert_eq!(jobs::failed_step(&steps, 1), (0, "DROP LOGIN [old]"));
+    // a step past the end is the last step
+    assert_eq!(jobs::failed_step(&steps, 9), (0, "DROP LOGIN [old]"));
+    assert_eq!(jobs::failed_step(&[], 0), (0, ""));
+
+    // PostgreSQL keeps the given order
+    let pg = kubiq_proto::db::AdminBatch::Pg(vec![
+        kubiq_db::pg::change::PgChange::DropRole { name: "b".into() },
+        kubiq_db::pg::change::PgChange::DropRole { name: "a".into() },
+    ]);
+    let steps = jobs::batch_steps(&pg).unwrap();
+    assert_eq!(steps.iter().map(|s| s.item).collect::<Vec<_>>(), [0, 1]);
 }
 
 #[test]
@@ -461,7 +584,9 @@ fn maintenance_is_refused_off_postgres_advanced() {
     let rig = Rig::new();
     let conn = rig.people_for_agents(DbAgentAccess::Rw);
     let job = kubiq_proto::ids::DbJobId::generate();
-    let target = MaintenanceTarget::Database { name: "main".into() };
+    let target = MaintenanceTarget::Database {
+        name: "main".into(),
+    };
     let action = MaintenanceAction::Vacuum(VacuumOptions::default());
     rig.send(Message::DbMaintenance {
         project_id: rig.project,
@@ -1309,7 +1434,10 @@ fn an_agents_editor_run_is_shown_to_everyone_and_any_window_may_stop_it() {
 #[test]
 fn postgres_advanced_mode_end_to_end() {
     use kubiq_db::pg::change::{Grantee, PgChange, RoleAttrs, RolePassword, TableTarget};
-    let Some(url) = std::env::var("DBX_TEST_PG_URL").ok().filter(|u| !u.is_empty()) else {
+    let Some(url) = std::env::var("DBX_TEST_PG_URL")
+        .ok()
+        .filter(|u| !u.is_empty())
+    else {
         return;
     };
     let base = kubiq_db::conn::parse_connection_string(&url).unwrap();
@@ -1318,7 +1446,9 @@ fn postgres_advanced_mode_end_to_end() {
     admin
         .execute(&format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)"))
         .unwrap();
-    admin.execute(&format!("DROP ROLE IF EXISTS {role}")).unwrap();
+    admin
+        .execute(&format!("DROP ROLE IF EXISTS {role}"))
+        .unwrap();
     admin.execute(&format!("CREATE DATABASE {db}")).unwrap();
 
     let rig = Rig::new();
@@ -1345,7 +1475,7 @@ fn postgres_advanced_mode_end_to_end() {
             conn,
             request,
             database: None,
-            changes,
+            changes: kubiq_proto::db::AdminBatch::Pg(changes),
         });
         rig.next(|m| match m {
             Message::DbAdminApplied {
@@ -1388,7 +1518,10 @@ fn postgres_advanced_mode_end_to_end() {
     let mut as_role = config.clone();
     as_role.user = Some(role.into());
     as_role.password = Some(secret.into());
-    assert!(driver::connect(&as_role).is_err(), "the role was rolled back");
+    assert!(
+        driver::connect(&as_role).is_err(),
+        "the role was rolled back"
+    );
 
     // a failing change that carries a password is reported masked
     let failed = apply(vec![PgChange::AlterRole {
@@ -1399,7 +1532,11 @@ fn postgres_advanced_mode_end_to_end() {
         },
     }])
     .unwrap_err();
-    assert!(failed.statement.contains("PASSWORD 'xxxxxx'"), "{}", failed.statement);
+    assert!(
+        failed.statement.contains("PASSWORD 'xxxxxx'"),
+        "{}",
+        failed.statement
+    );
     assert!(!failed.statement.contains("SCRAM") && !failed.statement.contains("pa''ss"));
 
     assert_eq!(
@@ -1415,7 +1552,14 @@ fn postgres_advanced_mode_end_to_end() {
         Ok(2)
     );
     let mut login = driver::connect(&as_role).expect("the new role logs in");
-    assert_eq!(login.query("SELECT count(*) FROM t", None).unwrap().rows.len(), 1);
+    assert_eq!(
+        login
+            .query("SELECT count(*) FROM t", None)
+            .unwrap()
+            .rows
+            .len(),
+        1
+    );
     drop(login);
 
     // the reads
@@ -1424,6 +1568,7 @@ fn postgres_advanced_mode_end_to_end() {
         project_id: rig.project,
         conn,
         request,
+        database: None,
     });
     let roles = rig
         .next(|m| match m {
@@ -1431,6 +1576,7 @@ fn postgres_advanced_mode_end_to_end() {
             _ => None,
         })
         .unwrap();
+    let roles = roles.as_pg().expect("PostgreSQL roles");
     assert!(roles.iter().any(|r| r.name == role && r.login));
     rig.send(Message::DbTableProps {
         project_id: rig.project,
@@ -1444,7 +1590,11 @@ fn postgres_advanced_mode_end_to_end() {
             _ => None,
         })
         .unwrap();
-    assert!(props.ddl.contains(&format!("GRANT SELECT ON TABLE public.t TO {role};")));
+    assert!(
+        props
+            .ddl()
+            .contains(&format!("GRANT SELECT ON TABLE public.t TO {role};"))
+    );
     rig.send(Message::DbActivity {
         project_id: rig.project,
         conn,
@@ -1457,7 +1607,12 @@ fn postgres_advanced_mode_end_to_end() {
             _ => None,
         })
         .unwrap();
-    assert!(activity.sessions.iter().all(|s| !s.query.contains("SCRAM-SHA-256")));
+    assert!(
+        activity
+            .sessions
+            .iter()
+            .all(|s| !s.query.contains("SCRAM-SHA-256"))
+    );
     let own = activity.sessions.iter().find(|s| s.own).unwrap();
     rig.send(Message::DbSignalBackend {
         project_id: rig.project,
@@ -1489,10 +1644,11 @@ fn postgres_advanced_mode_end_to_end() {
 /// `DBX_TEST_PG_URL` names a superuser connection; without it, it returns at once.
 #[test]
 fn postgres_maintenance_end_to_end() {
-    use kubiq_proto::db::{
-        AnalyzeOptions, MaintenanceAction, MaintenanceTarget, VacuumOptions,
-    };
-    let Some(url) = std::env::var("DBX_TEST_PG_URL").ok().filter(|u| !u.is_empty()) else {
+    use kubiq_proto::db::{AnalyzeOptions, MaintenanceAction, MaintenanceTarget, VacuumOptions};
+    let Some(url) = std::env::var("DBX_TEST_PG_URL")
+        .ok()
+        .filter(|u| !u.is_empty())
+    else {
         return;
     };
     let base = kubiq_db::conn::parse_connection_string(&url).unwrap();
@@ -1566,18 +1722,19 @@ fn postgres_maintenance_end_to_end() {
     assert!(!report.lines.is_empty(), "VACUUM VERBOSE says what it did");
 
     // The same on a window's admin session, which says nothing about the connection itself.
-    let window_job = |database: Option<&str>, target: &MaintenanceTarget, action: &MaintenanceAction| {
-        let job = kubiq_proto::ids::DbJobId::generate();
-        rig.send(Message::DbMaintenance {
-            project_id: rig.project,
-            conn,
-            job,
-            database: database.map(str::to_string),
-            target: target.clone(),
-            action: action.clone(),
-        });
-        job
-    };
+    let window_job =
+        |database: Option<&str>, target: &MaintenanceTarget, action: &MaintenanceAction| {
+            let job = kubiq_proto::ids::DbJobId::generate();
+            rig.send(Message::DbMaintenance {
+                project_id: rig.project,
+                conn,
+                job,
+                database: database.map(str::to_string),
+                target: target.clone(),
+                action: action.clone(),
+            });
+            job
+        };
     let job = window_job(Some("postgres"), &in_postgres, &analyze);
     let result = rig.next(|m| match m {
         Message::DbConnectionState { .. } => panic!("an admin dial announced a state"),
@@ -1588,7 +1745,9 @@ fn postgres_maintenance_end_to_end() {
     let job = window_job(None, &table, &verbose);
     let mut lines = 0;
     let result = rig.next(|m| match m {
-        Message::DbJobOutput { job: j, lines: l, .. } if j == job => {
+        Message::DbJobOutput {
+            job: j, lines: l, ..
+        } if j == job => {
             lines += l.len();
             None
         }
@@ -1609,7 +1768,9 @@ fn postgres_maintenance_end_to_end() {
     // before it starts. The first one's Stop cancels it on the server.
     let mut locker = driver::connect(&direct).unwrap();
     locker.execute("BEGIN").unwrap();
-    locker.execute("LOCK TABLE t IN ACCESS EXCLUSIVE MODE").unwrap();
+    locker
+        .execute("LOCK TABLE t IN ACCESS EXCLUSIVE MODE")
+        .unwrap();
     let first = window_job(None, &table, &verbose);
     rig.next(|m| match m {
         Message::DbJobStarted { job, .. } if job == first => Some(()),
@@ -1660,7 +1821,10 @@ fn postgres_maintenance_end_to_end() {
 #[test]
 fn postgres_copy_end_to_end() {
     use kubiq_proto::db::{CopyDirection, CopyOptions, CopySource, CopySpec};
-    let Some(url) = std::env::var("DBX_TEST_PG_URL").ok().filter(|u| !u.is_empty()) else {
+    let Some(url) = std::env::var("DBX_TEST_PG_URL")
+        .ok()
+        .filter(|u| !u.is_empty())
+    else {
         return;
     };
     let base = kubiq_db::conn::parse_connection_string(&url).unwrap();
@@ -1674,7 +1838,9 @@ fn postgres_copy_end_to_end() {
     direct_cfg.database = Some(db.into());
     let mut direct = driver::connect(&direct_cfg).unwrap();
     direct
-        .execute("CREATE TABLE t AS SELECT n AS id, md5(n::text) AS v FROM generate_series(1, 500) n")
+        .execute(
+            "CREATE TABLE t AS SELECT n AS id, md5(n::text) AS v FROM generate_series(1, 500) n",
+        )
         .unwrap();
 
     let rig = Rig::new();
@@ -1729,7 +1895,11 @@ fn postgres_copy_end_to_end() {
     assert!(result.is_ok(), "{result:?}");
     let file = rig.project_path().join("t.csv");
     let written = std::fs::read(&file).unwrap();
-    assert_eq!(progress, Some(written.len() as u64), "the last progress is the whole file");
+    assert_eq!(
+        progress,
+        Some(written.len() as u64),
+        "the last progress is the whole file"
+    );
     let parts = std::fs::read_dir(rig.project_path())
         .unwrap()
         .filter_map(|e| e.ok())
@@ -1740,7 +1910,11 @@ fn postgres_copy_end_to_end() {
     direct.execute("TRUNCATE t").unwrap();
     let (result, _) = job(CopyDirection::Import, "t.csv");
     assert!(result.is_ok(), "{result:?}");
-    let count = |c: &mut Box<dyn driver::Connection>| match &c.query("SELECT count(*) FROM t", None).unwrap().rows[0][0] {
+    let count = |c: &mut Box<dyn driver::Connection>| match &c
+        .query("SELECT count(*) FROM t", None)
+        .unwrap()
+        .rows[0][0]
+    {
         Value::Int(n) => *n,
         other => panic!("{other:?}"),
     };
@@ -1781,7 +1955,10 @@ fn postgres_copy_end_to_end() {
         )
     };
     let changed = import(vec![0; 32]).result.unwrap_err();
-    assert!(changed.message.contains("changed after the confirm"), "{changed:?}");
+    assert!(
+        changed.message.contains("changed after the confirm"),
+        "{changed:?}"
+    );
     assert_eq!(count(&mut direct), 500);
     let digest = {
         use sha2::Digest;
@@ -1810,9 +1987,16 @@ fn postgres_copy_end_to_end() {
     };
     let refused = export("t.csv").result.unwrap_err();
     assert!(refused.message.contains("there already"), "{refused:?}");
-    assert_eq!(std::fs::read(&file).unwrap(), written, "the file is untouched");
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        written,
+        "the file is untouched"
+    );
     assert!(export("t2.csv").result.is_ok());
-    assert_eq!(std::fs::read(rig.project_path().join("t2.csv")).unwrap(), written);
+    assert_eq!(
+        std::fs::read(rig.project_path().join("t2.csv")).unwrap(),
+        written
+    );
 
     drop(direct);
     drop(rig);
@@ -1833,7 +2017,10 @@ fn postgres_copy_end_to_end() {
 #[test]
 fn postgres_backup_and_restore_end_to_end() {
     use kubiq_proto::db::{DumpFormat, DumpOptions, RestoreOptions};
-    let Some(url) = std::env::var("DBX_TEST_PG_URL").ok().filter(|u| !u.is_empty()) else {
+    let Some(url) = std::env::var("DBX_TEST_PG_URL")
+        .ok()
+        .filter(|u| !u.is_empty())
+    else {
         return;
     };
     let base = kubiq_db::conn::parse_connection_string(&url).unwrap();
@@ -1855,9 +2042,15 @@ fn postgres_backup_and_restore_end_to_end() {
         config.database = Some(db.into());
         let mut conn = driver::connect(&config).unwrap();
         let rows = conn
-            .query("SELECT count(*)::text, string_agg(name, ',' ORDER BY id) FROM t", None)
+            .query(
+                "SELECT count(*)::text, string_agg(name, ',' ORDER BY id) FROM t",
+                None,
+            )
             .unwrap();
-        rows.rows[0].iter().map(|v| v.to_string()).collect::<Vec<_>>()
+        rows.rows[0]
+            .iter()
+            .map(|v| v.to_string())
+            .collect::<Vec<_>>()
     };
 
     let rig = Rig::new();
@@ -1893,7 +2086,9 @@ fn postgres_backup_and_restore_end_to_end() {
     let finish = |job: kubiq_proto::ids::DbJobId| {
         let mut command = None;
         let result = rig.next(|m| match m {
-            Message::DbJobStarted { job: j, statement, .. } if j == job => {
+            Message::DbJobStarted {
+                job: j, statement, ..
+            } if j == job => {
                 command = Some(statement);
                 None
             }
@@ -1914,7 +2109,10 @@ fn postgres_backup_and_restore_end_to_end() {
     let (command, result) = finish(job);
     assert!(result.is_ok(), "{result:?}");
     let command = command.expect("the job said it started");
-    assert!(command.contains("pg_dump") && command.contains("--format=c"), "{command}");
+    assert!(
+        command.contains("pg_dump") && command.contains("--format=c"),
+        "{command}"
+    );
     if !password.is_empty() {
         assert!(command.starts_with("PGPASSWORD=••••") && !command.contains(&password));
     }
@@ -1958,7 +2156,11 @@ fn postgres_backup_and_restore_end_to_end() {
     let report = backup("backups/src.sql");
     assert!(report.result.is_ok(), "{:?}", report.result);
     let again = backup("backups/src.sql");
-    assert!(format!("{:?}", again.result).contains("already there"), "{:?}", again.result);
+    assert!(
+        format!("{:?}", again.result).contains("already there"),
+        "{:?}",
+        again.result
+    );
     let report = agents.utility(
         rig.project,
         &rig.project_path(),
@@ -1968,7 +2170,11 @@ fn postgres_backup_and_restore_end_to_end() {
         utility::Task::Restore(RestoreOptions::default()),
         wait,
     );
-    assert!(format!("{:?}", report.result).contains("archive only"), "{:?}", report.result);
+    assert!(
+        format!("{:?}", report.result).contains("archive only"),
+        "{:?}",
+        report.result
+    );
 
     // A window: the plain file through psql with \restrict. The file's own \restrict lines do not
     // count as errors.
@@ -1999,14 +2205,24 @@ fn postgres_backup_and_restore_end_to_end() {
     assert!(format!("{result:?}").contains("do not apply"), "{result:?}");
     // A script that acts on another database is refused before it runs.
     let files = rig.project_path().join("backups");
-    std::fs::write(files.join("drop.sql"), format!("SELECT 1;\nDROP DATABASE {dst};\n")).unwrap();
+    std::fs::write(
+        files.join("drop.sql"),
+        format!("SELECT 1;\nDROP DATABASE {dst};\n"),
+    )
+    .unwrap();
     let (_, result) = restore("backups/drop.sql", RestoreOptions::default());
-    assert!(format!("{result:?}").contains("other than the target"), "{result:?}");
+    assert!(
+        format!("{result:?}").contains("other than the target"),
+        "{result:?}"
+    );
     assert_eq!(table(dst), expected);
     // A backslash command the key refuses (lowercase `error:`) fails the job.
     std::fs::write(files.join("shell.sql"), "SELECT 1;\n\\! echo hi\n").unwrap();
     let (_, result) = restore("backups/shell.sql", RestoreOptions::default());
-    assert!(format!("{result:?}").contains("lines of the script failed"), "{result:?}");
+    assert!(
+        format!("{result:?}").contains("lines of the script failed"),
+        "{result:?}"
+    );
     // An archive named .sql is refused: the preview would have shown psql.
     std::fs::copy(files.join("src.dump"), files.join("archive.sql")).unwrap();
     let (_, result) = restore("backups/archive.sql", RestoreOptions::default());
@@ -2019,7 +2235,10 @@ fn postgres_backup_and_restore_end_to_end() {
             ..RestoreOptions::default()
         },
     );
-    assert!(format!("{result:?}").contains(&format!("makes database '{src}'")), "{result:?}");
+    assert!(
+        format!("{result:?}").contains(&format!("makes database '{src}'")),
+        "{result:?}"
+    );
 
     // A failed backup leaves a file that was there as it was, and no `.part`.
     std::fs::write(files.join("keep.dump"), "keep").unwrap();
@@ -2034,7 +2253,10 @@ fn postgres_backup_and_restore_end_to_end() {
     });
     let (_, result) = finish(job);
     assert!(result.is_err());
-    assert_eq!(std::fs::read_to_string(files.join("keep.dump")).unwrap(), "keep");
+    assert_eq!(
+        std::fs::read_to_string(files.join("keep.dump")).unwrap(),
+        "keep"
+    );
     assert!(!files.join("keep.dump.part").exists());
 
     // The host lists the archive's entries. A restore of the ticked entries only: the table
@@ -2056,7 +2278,10 @@ fn postgres_backup_and_restore_end_to_end() {
         .iter()
         .find(|e| e.text.starts_with("TABLE public t "))
         .expect("the table is listed");
-    assert!(toc.iter().any(|e| e.text.starts_with("TABLE DATA public t ")));
+    assert!(
+        toc.iter()
+            .any(|e| e.text.starts_with("TABLE DATA public t "))
+    );
     let job = kubiq_proto::ids::DbJobId::generate();
     rig.send(Message::DbRestore {
         project_id: rig.project,
@@ -2084,13 +2309,20 @@ fn postgres_backup_and_restore_end_to_end() {
     // A backup runs on its own session: a maintenance job does not wait for it. A lock holds the
     // backup while the maintenance job runs and finishes.
     use kubiq_proto::db::{AnalyzeOptions, MaintenanceAction, MaintenanceTarget};
-    let made = rig.run(conn, DbSessionId::generate(), &["CREATE TABLE u (id integer)"], DbRunOptions::default());
+    let made = rig.run(
+        conn,
+        DbSessionId::generate(),
+        &["CREATE TABLE u (id integer)"],
+        DbRunOptions::default(),
+    );
     assert!(made.iter().all(Result::is_ok), "{made:?}");
     let mut config = base.clone();
     config.database = Some(src.into());
     let mut holder = driver::connect(&config).unwrap();
     holder.execute("BEGIN").unwrap();
-    holder.execute("LOCK TABLE t IN ACCESS EXCLUSIVE MODE").unwrap();
+    holder
+        .execute("LOCK TABLE t IN ACCESS EXCLUSIVE MODE")
+        .unwrap();
     let backup_job = kubiq_proto::ids::DbJobId::generate();
     rig.send(Message::DbBackup {
         project_id: rig.project,
@@ -2118,7 +2350,10 @@ fn postgres_backup_and_restore_end_to_end() {
         }
         _ => None,
     });
-    assert_eq!(first, maint, "the maintenance job waited for the backup: {result:?}");
+    assert_eq!(
+        first, maint,
+        "the maintenance job waited for the backup: {result:?}"
+    );
     assert!(result.is_ok(), "{result:?}");
     holder.execute("COMMIT").unwrap();
     let (_, result) = finish(backup_job);
@@ -2137,7 +2372,10 @@ fn postgres_backup_and_restore_end_to_end() {
 /// The SQL servers' reach over the rig's service, and its armed table.
 fn plan_reach(rig: &Rig) -> (crate::mcp::SqlReach, Arc<crate::armed::Armed>) {
     let armed = Arc::new(crate::armed::Armed::new());
-    (crate::mcp::SqlReach::new(rig.agents(), armed.clone()), armed)
+    (
+        crate::mcp::SqlReach::new(rig.agents(), armed.clone()),
+        armed,
+    )
 }
 
 fn plan_facts(rig: &Rig, agent: kubiq_proto::work::AgentId) -> crate::mcp::AgentFacts {
@@ -2214,7 +2452,7 @@ fn explain_with_analyze_waits_for_the_users_confirm() {
         SecretEdit::Keep,
         Some(agent(DbAgentAccess::Ro, true, "shop")),
     )[0]
-        .id;
+    .id;
     let (reach, armed) = plan_reach(&rig);
     let me = kubiq_proto::work::AgentId::generate();
     let facts = plan_facts(&rig, me);
@@ -2257,7 +2495,11 @@ fn explain_with_analyze_waits_for_the_users_confirm() {
     )
     .unwrap();
     let second: kubiq_proto::ids::AskId = toon_field(&text, "request").parse().unwrap();
-    assert_eq!(armed.fire(me).len(), 2, "both confirms rise when the turn ends");
+    assert_eq!(
+        armed.fire(me).len(),
+        2,
+        "both confirms rise when the turn ends"
+    );
 
     // a rejection runs nothing, and the agent is told
     let rejected = kubiq_proto::ask::AskOutcome::Answered(vec![kubiq_proto::ask::AskAnswer {
@@ -2271,7 +2513,11 @@ fn explain_with_analyze_waits_for_the_users_confirm() {
     let report = crate::mcp::sql::confirm::settle(reach.writes.take(&[request, second]), |_| {
         panic!("nothing runs")
     });
-    assert_eq!(report.matches("the user rejected it").count(), 2, "{report}");
+    assert_eq!(
+        report.matches("the user rejected it").count(),
+        2,
+        "{report}"
+    );
 }
 
 /// The plan tools end to end against a live PostgreSQL server: `explain`, `read_plan`,
@@ -2280,7 +2526,10 @@ fn explain_with_analyze_waits_for_the_users_confirm() {
 /// names a superuser connection; without it, it returns at once.
 #[test]
 fn plan_tools_end_to_end() {
-    let Some(url) = std::env::var("DBX_TEST_PG_URL").ok().filter(|u| !u.is_empty()) else {
+    let Some(url) = std::env::var("DBX_TEST_PG_URL")
+        .ok()
+        .filter(|u| !u.is_empty())
+    else {
         return;
     };
     let base = kubiq_db::conn::parse_connection_string(&url).unwrap();
@@ -2332,7 +2581,13 @@ fn plan_tools_end_to_end() {
     let raw = call("read_plan", serde_json::json!({"plan": p1, "view": "raw"})).unwrap();
     assert!(raw.contains("Node Type"), "{raw}");
     let link = format!("kubiq://{}/db/plan/{p1}#node=0", rig.project);
-    assert!(call("read_plan", serde_json::json!({"plan": link, "view": "subtree"})).is_ok());
+    assert!(
+        call(
+            "read_plan",
+            serde_json::json!({"plan": link, "view": "subtree"})
+        )
+        .is_ok()
+    );
     assert!(call("read_plan", serde_json::json!({"plan": p1, "node": 99})).is_err());
 
     let noted = call(
@@ -2348,7 +2603,13 @@ fn plan_tools_end_to_end() {
     )
     .unwrap();
     assert_eq!(toon_field(&proposed, "proposal"), "1");
-    assert!(call("propose", serde_json::json!({"plan": p1, "kind": "drop", "sql": "x"})).is_err());
+    assert!(
+        call(
+            "propose",
+            serde_json::json!({"plan": p1, "kind": "drop", "sql": "x"})
+        )
+        .is_err()
+    );
     call("show_plan", serde_json::json!({"plan": p1, "node": 0})).unwrap();
     // the window hears each, with the plan as it stands; the rewrite opens a shared editor
     let mut editor = false;
@@ -2357,7 +2618,12 @@ fn plan_tools_end_to_end() {
             editor = true;
             None
         }
-        Message::DbPlanAgent { state, reveal: true, node, .. } => Some((state, node)),
+        Message::DbPlanAgent {
+            state,
+            reveal: true,
+            node,
+            ..
+        } => Some((state, node)),
         _ => None,
     });
     assert!(editor, "the rewrite opened a shared editor");
@@ -2369,13 +2635,23 @@ fn plan_tools_end_to_end() {
 
     let saved = call("save_plan", serde_json::json!({"plan": p1})).unwrap();
     let path = toon_field(&saved, "path");
-    assert!(path.starts_with("plans/") && path.ends_with(".pgplan.md"), "{path}");
-    assert!(call("save_plan", serde_json::json!({"plan": p1})).is_err(), "a new file only");
+    assert!(
+        path.starts_with("plans/") && path.ends_with(".pgplan.md"),
+        "{path}"
+    );
+    assert!(
+        call("save_plan", serde_json::json!({"plan": p1})).is_err(),
+        "a new file only"
+    );
     let from_file = call("read_plan", serde_json::json!({"plan": path})).unwrap();
     let p_file = toon_field(&from_file, "plan");
     assert_ne!(p_file, p1);
 
-    let cmp = call("compare_plans", serde_json::json!({"before": p1, "after": p_file})).unwrap();
+    let cmp = call(
+        "compare_plans",
+        serde_json::json!({"before": p1, "after": p_file}),
+    )
+    .unwrap();
     assert!(cmp.contains("Total cost"), "{cmp}");
 
     // analyze: filed, then run once the user applies it
@@ -2385,10 +2661,17 @@ fn plan_tools_end_to_end() {
     let report = crate::mcp::sql::confirm::settle(reach.writes.take(&[request]), |w| {
         crate::mcp::sql::run_confirmed(&reach, w)
     });
-    assert!(report.contains("Done: the statement ran and was rolled back"), "{report}");
+    assert!(
+        report.contains("Done: the statement ran and was rolled back"),
+        "{report}"
+    );
     let p2 = toon_field(&report, "plan");
     assert!(report.contains("analyzed: true"), "{report}");
-    let cmp = call("compare_plans", serde_json::json!({"before": p1, "after": p2})).unwrap();
+    let cmp = call(
+        "compare_plans",
+        serde_json::json!({"before": p1, "after": p2}),
+    )
+    .unwrap();
     assert!(cmp.contains("Execution ms"), "{cmp}");
 
     drop(rig);

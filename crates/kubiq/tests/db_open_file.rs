@@ -151,6 +151,7 @@ fn sqlite_conn(id: DbConnId, path: &str) -> DbConnection {
         password: PasswordState::default(),
         agent: Default::default(),
         ssh: None,
+        advanced: false,
     }
 }
 

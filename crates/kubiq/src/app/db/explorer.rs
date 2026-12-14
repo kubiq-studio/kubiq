@@ -116,9 +116,13 @@ impl AppState {
         let (relation, expandable) = (node.table_ref().is_some(), node.expandable());
         let admin = node.admin_panel();
         // A sequence or a function has no table: a double-click opens its object panel.
-        let leaf = (!relation && !expandable && db.tree.advanced.contains(&conn))
-            .then(|| crate::state::db::object::object_ref(node))
-            .flatten();
+        let leaf = (!relation
+            && !expandable
+            && db
+                .tree
+                .serves(conn, kubiq_proto::db::AdminFeature::ObjectProps))
+        .then(|| crate::state::db::object::object_ref(node))
+        .flatten();
         self.focus_db_tree(window, cx);
         if let Some(panel) = admin {
             self.open_db_admin_panel(conn, panel, window, cx);

@@ -221,7 +221,14 @@ impl Sqlite {
         if toggle {
             let _ = self.db.pragma_update(None, "query_only", false);
         }
-        log_statement(DbKind::Sqlite, what, loggable(sql, opts), ro, started, result)
+        log_statement(
+            DbKind::Sqlite,
+            what,
+            loggable(sql, opts),
+            ro,
+            started,
+            result,
+        )
     }
 }
 

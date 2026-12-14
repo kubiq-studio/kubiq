@@ -22,7 +22,7 @@ use std::sync::Arc;
 use kubiq_db::conn::{ConnectionConfig, DbKind};
 use kubiq_db::driver::{self, Connection};
 use kubiq_proto::bus::Mailbox;
-use kubiq_proto::db::{DbFailure, DbFailureKind};
+use kubiq_proto::db::{AdminFeature, DbFailure, DbFailureKind};
 use kubiq_proto::ids::{DbConnId, ProjectId};
 
 use super::Inner;
@@ -38,7 +38,10 @@ pub struct ReachConn {
     /// The configured database, if the connection names one.
     pub database: Option<String>,
     pub read_only: bool,
-    /// The PostgreSQL advanced mode is in effect.
+    /// The advanced mode is in effect and serves an edition's features
+    /// ([`AdminFeature::Extensions`]): so far, an advanced PostgreSQL connection only. An
+    /// advanced SQL Server connection reads `false` here, so an edition's PostgreSQL handler
+    /// never runs on it.
     pub advanced: bool,
 }
 
@@ -78,7 +81,7 @@ impl Opened {
         self.config.read_only
     }
 
-    /// The PostgreSQL advanced mode is in effect.
+    /// The advanced mode is in effect and serves an edition's features ([`ReachConn::advanced`]).
     pub fn advanced(&self) -> bool {
         self.advanced
     }
@@ -144,6 +147,11 @@ impl Opened {
     }
 }
 
+/// Whether a stored `advanced` switch on an engine of `kind` reaches an edition's handlers.
+fn serves_extensions(advanced: bool, kind: DbKind) -> bool {
+    advanced && AdminFeature::Extensions.served_by(kind)
+}
+
 /// The read-only handle. Cheap to clone; `Send + Sync`.
 #[derive(Clone)]
 pub struct DbReach {
@@ -166,7 +174,7 @@ impl DbReach {
                 kind: c.config.kind,
                 database: c.config.database,
                 read_only: c.config.read_only,
-                advanced: c.advanced,
+                advanced: serves_extensions(c.advanced, c.config.kind),
             })
             .collect()
     }
@@ -185,7 +193,7 @@ impl DbReach {
         let advanced = inner
             .load(project, project_path)
             .iter()
-            .any(|c| c.id == conn && c.advanced);
+            .any(|c| c.id == conn && serves_extensions(c.advanced, c.config.kind));
         let origin = Origin {
             project,
             conn,
@@ -201,6 +209,7 @@ impl DbReach {
             announce: false,
             dialled: None,
             activity_pid: Default::default(),
+            ms_server: Default::default(),
         };
         let (connection, tunnel, server, config) = session::dial(&origin)?;
         let opened = Opened {
