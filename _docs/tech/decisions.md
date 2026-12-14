@@ -6641,6 +6641,7 @@ engine lacks is refused in one place, with a message that names both.
 
 **Cost:** each consumer matches an engine enum, and an engine with no views yet shows a
 placeholder (`G559`).
+The host keeps the `Connection::as_mssql()` downcast for the methods only SQL Server has. The reuse document prefers trait methods, so a read may move to the trait later.
 
 ## Related docs
 

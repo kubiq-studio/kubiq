@@ -1512,7 +1512,7 @@ goes to the asker only.
 
 **A password crosses only towards the host, and only in a `Secret`.** `SecretEdit::Set` and
 `DbPassword.password` carry `Secret`, so `Debug` redacts them and the tape and the log sink cannot
-print one. Nothing towards the interface carries a decrypted password: a listing says
+print one. The bus tape also replaces a database password with `***` in `DbAdminApply`, `SaveDbConnection`, `TestDbConnection` and `DbConnectionsListed`. Nothing towards the interface carries a decrypted password: a listing says
 `PasswordState`, and `config.password` is `None` on every record the host sends.
 
 **Structured, not SQL, where the host must be authoritative.** A table page and a batch of row edits

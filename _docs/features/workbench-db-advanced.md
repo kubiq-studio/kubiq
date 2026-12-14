@@ -59,7 +59,8 @@ with a remove. A change that does not render shows its reason in the danger colo
 off. The actions are Discard, **Copy SQL**, **Open in SQL editor** and Apply. The copied SQL holds a
 change with a password only as a `--` comment: a password is set only through Apply. **The run order
 is by phase** (`changes::phase`): drops, column renames, column adds and alters, constraint and
-index adds, privileges and comments, the table rename, then owner and tablespace. A change that runs
+index adds, privileges and comments, the table rename, then owner and tablespace. A SQL Server
+batch has one engine for each tab (`TabBatch`, `Selection`). A change that runs
 after a rename is sent with the new name. A constraint or an index names columns by their new names.
 A drop, a revoke, a column type change or a role that loses SUPERUSER or LOGIN asks first, on a
 danger confirm. Apply sends one `DbAdminApply`. Success clears the batch and reads the properties
@@ -362,15 +363,32 @@ SQL Server 2017 unless it is Azure. `DbAdminApply` checks in this order: the gat
 read-only, validation. Then it runs `apply_pg` or `apply_ms`. `apply_ms` runs the order's steps
 through `MsSql::run_batch` under `XACT_ABORT`, and maps a failure to the index of its change. The
 refusals read "The SQL Server advanced mode has no {label}." and "This engine has no advanced
-mode.".
+mode.". `preview_changes` requires `engine`. A save that changes only the advanced switch keeps the
+tab and the agent sessions and redials the meta, admin, utility and signal sessions.
+`AgentConn.extensions` is true only on an advanced PostgreSQL connection. The kubiq-pg-admin tools
+and Schema Diff in Studio refuse a non-PostgreSQL connection by name.
 
 **The model** (`kubiq_db::mssql`, the reads in `driver/mssql/{props,principals}.rs`):
 
 - No statement is `USE`. A name has three parts where allowed, else the step is
   `EXEC [db].sys.sp_executesql N'…'`. `sp_rename` and the property procedures run as `[db].sys.<proc>`.
 - A description is `MS_Description`, written idempotently and dropped when cleared.
-- Run order: server principals, server role adds, database principals, role adds, table changes in
-  the user's order, permissions, drops in reverse dependency order.
+- Run order (`kubiq_db::mssql::change::phase`, public, and the interface orders by it): 0 Revoke,
+  1 DropRoleMember, 2 DropServerRoleMember, 3 DropRole, 4 DropUser, 5 DropServerRole, 6 DropLogin,
+  7 CreateLogin, AlterLogin, SetLoginEnabled and CreateServerRole, 8 AddServerRoleMember,
+  9 CreateUser, AlterUser (no rename) and CreateRole, 10 AddRoleMember, 11 other table changes in
+  the user's order, 12 Grant and Deny, 13 RenameColumn and RenameIndex, 14 RenameTable,
+  15 RenameLogin and AlterUser rename. Every change names objects by their names before the batch.
+- `run_batch` returns `MsBatchError`: `BeforeAny`, `Step` or `Commit`. One deadline covers the
+  batch. A lost COMMIT reports an unknown outcome. A failure index `u32::MAX` names no change. The
+  interface says "Batch failed before any change ran", "Batch failed at COMMIT, outcome unknown"
+  or "Batch failed at COMMIT, rolled back".
+- A cancelled resumable index is aborted with `ALTER INDEX … ABORT`. `AlterLogin.login_type`
+  selects the options that apply. SPARSE refuses DEFAULT, identity, computed and NOT NULL.
+  Hypothetical indexes are skipped. Memory-optimized indexes are scripted inline.
+- Azure SQL Database (engine edition 5) has no logins, no server roles and no cross-database
+  names (`check_server`). `MsPrincipals.logins_hidden` says so. `MsUser.orphan_known` is true only
+  when every login is visible, and only then is a user orphaned.
 - One transaction with `XACT_ABORT ON`. A resumable `CREATE INDEX` runs alone. `check_server` gates
   `ONLINE` (Enterprise, Developer, Azure) and `RESUMABLE` (2019 and later, Azure).
 - `version::is_advanced` needs major 14 (2017) or Azure, because the catalog reads use
@@ -378,8 +396,9 @@ mode.".
   scripted.
 - A default is the constraint `DF_<table>_<column>`. `DropColumn` does not drop it, so the caller
   sends `SetColumnDefault { default: None }` first.
-- The guard has a strict type grammar, balanced parentheses for an expression, and no statement
-  keyword outside parentheses in a constraint body.
+- The guard has a strict type grammar and balanced parentheses for an expression. A constraint
+  definition follows a strict grammar for its kind, and nothing may follow it. An expression uses
+  the same tokenizer.
 
 **A SQL Server table draws its own views**: General, Columns, Constraints, Indexes, Permissions,
 Statistics and SQL (`app/db/ms_props.rs`, `ui/db/ms_props.rs`, `state/db/ms_changes.rs`). Each edit
@@ -391,10 +410,15 @@ host's run-order phase times 10 plus a table step. A change after a rename names
   identity seed and increment, a computed expression, persisted and sparse.
 - A column default is the constraint `DF_<table>_<column>`. A changed default drops the old
   constraint and adds the new one. Dropping a column with a default first drops its `DF_`
-  constraint as a separate pending change.
+  constraint as a separate pending change. A type change on a column with a default drops the
+  default before and adds it after, under its original name. A type change to a non-character type
+  clears the collation. The confirm names the indexes and constraints that use a dropped or altered
+  column. Removing a pending change removes its companions (`AdminChange::companions`).
 - Constraints offer Drop, Add (name, definition, NOCHECK) and Check on an untrusted one
-  (`WITH CHECK CHECK CONSTRAINT`).
-- Indexes offer Rename (`sp_rename … 'INDEX'`), Drop and Add. Drop is off for an index that a
+  (`WITH CHECK CHECK CONSTRAINT`). A DEFAULT constraint has no Drop. An `AddConstraint` definition
+  is free text, and a column rename in the same batch does not map it (`G561`).
+- Indexes offer Rename (`sp_rename … 'INDEX'`), Drop and Add. A memory-optimized table offers no
+  Create index. Drop is off for an index that a
   constraint owns. Add takes the keys, INCLUDE, the filter, the fill factor, unique, clustered and
   online.
 - The Privileges tab is labelled **Permissions**. A cell cycles none, Grant, With grant, Deny. A deny
@@ -415,7 +439,8 @@ filter reads "Filter logins and users…". The explorer count is the non-built-i
 - A role detail lists its members, with add and remove. The members of a fixed role edit. A fixed
   role is not dropped.
 - The dialogs create SQL and Windows logins, users for a login or without one, and server and
-  database roles.
+  database roles. The Grant dialog only adds. A password is never trimmed. Dropping a role drops
+  its members first.
 - A password shows as `N'xxxxxx'` in the preview. The copied SQL holds only a comment.
 
 No SQL Server code has run against a live server (`G403`). `live_advanced_mode` is `#[ignore]`d on
