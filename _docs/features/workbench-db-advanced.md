@@ -3,11 +3,11 @@ id: feat-workbench-db-advanced
 title: DB advanced mode — PostgreSQL administration
 kind: feature
 status: draft
-summary: DB mode's PostgreSQL advanced mode — the table tab's property views and their pending batch, the Admin group and its Activity, Roles, Tablespaces and Settings panels, the object panels, maintenance and the Jobs panel, backup and restore, import and export, and the host's property read, `PgChange` rendering and job runners behind them.
+summary: DB mode's advanced mode, PostgreSQL in full and SQL Server's table properties, principals and apply — the engine-neutral wire and the `AdminFeature` gate, the table tab's property views and their pending batch, the Admin group and its Activity, Roles, Tablespaces and Settings panels, the object panels, maintenance and the Jobs panel, backup and restore, import and export, and the host's property read, `PgChange` rendering and job runners behind them.
 read_when: you are changing an advanced PostgreSQL connection — a property view, the Pending strip, an Admin panel, an object panel, a maintenance, backup, restore, import or export job, a `PgChange`, or an advanced SQL MCP tool
-updated: 2026-12-13
+updated: 2026-12-14
 verified: 2026-11-10
-code_anchors: [crates/kubiq/src/ext/db_admin.rs, crates/kubiq-host/src/db/reach.rs, crates/kubiq-db/src/pg/mod.rs, crates/kubiq-db/src/pg/ddl.rs, crates/kubiq-db/src/pg/acl.rs, crates/kubiq-db/src/pg/change.rs, crates/kubiq-db/src/pg/scram.rs, crates/kubiq-db/src/driver/postgres/props.rs, crates/kubiq/src/state/db/changes.rs, crates/kubiq/src/state/db/roles.rs, crates/kubiq/src/app/db/roles.rs, crates/kubiq/src/ui/db/roles.rs, crates/kubiq/src/app/db/table_props.rs, crates/kubiq/src/ui/db/table_edit.rs, crates/kubiq/src/ui/db/table_props.rs, crates/kubiq-db/src/pg/maintenance.rs, crates/kubiq-db/src/pg/version.rs, crates/kubiq-db/src/driver/postgres/notice.rs, crates/kubiq-host/src/db/maintenance.rs, crates/kubiq/src/state/db/maintenance.rs, crates/kubiq/src/state/db/jobs.rs, crates/kubiq/src/app/db/maintenance.rs, crates/kubiq/src/ui/db/maintenance.rs, crates/kubiq/src/ui/db/jobs.rs, crates/kubiq-db/src/pg/dump.rs, crates/kubiq-host/src/db/utility.rs, crates/kubiq-cells/src/process.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-db/src/driver/postgres.rs, crates/kubiq-host/src/mcp/sql/utility.rs, crates/kubiq/src/state/db/utility.rs, crates/kubiq/src/app/db/utility.rs, crates/kubiq/src/ui/db/utility.rs, crates/kubiq-db/src/pg/copy.rs, crates/kubiq-db/src/driver/postgres/copy.rs, crates/kubiq-host/src/db/copy.rs, crates/kubiq-host/src/mcp/sql/copy.rs, crates/kubiq/src/state/db/copy.rs, crates/kubiq/src/app/db/copy.rs, crates/kubiq/src/ui/db/copy.rs, crates/kubiq-db/src/pg/objects.rs, crates/kubiq-db/src/driver/postgres/objects.rs, crates/kubiq/src/state/db/object.rs, crates/kubiq/src/app/db/object.rs, crates/kubiq/src/ui/db/object.rs]
+code_anchors: [crates/kubiq/src/ext/db_admin.rs, crates/kubiq-host/src/db/reach.rs, crates/kubiq-db/src/admin.rs, crates/kubiq-db/src/mssql/mod.rs, crates/kubiq-db/src/mssql/version.rs, crates/kubiq-db/src/mssql/change.rs, crates/kubiq-db/src/mssql/ddl.rs, crates/kubiq-db/src/driver/mssql.rs, crates/kubiq-db/src/driver/mssql/props.rs, crates/kubiq-db/src/driver/mssql/principals.rs, crates/kubiq-db/src/pg/mod.rs, crates/kubiq-db/src/pg/ddl.rs, crates/kubiq-db/src/pg/acl.rs, crates/kubiq-db/src/pg/change.rs, crates/kubiq-db/src/pg/scram.rs, crates/kubiq-db/src/driver/postgres/props.rs, crates/kubiq/src/state/db/changes.rs, crates/kubiq/src/state/db/roles.rs, crates/kubiq/src/app/db/roles.rs, crates/kubiq/src/ui/db/roles.rs, crates/kubiq/src/app/db/table_props.rs, crates/kubiq/src/ui/db/table_edit.rs, crates/kubiq/src/ui/db/table_props.rs, crates/kubiq-db/src/pg/maintenance.rs, crates/kubiq-db/src/pg/version.rs, crates/kubiq-db/src/driver/postgres/notice.rs, crates/kubiq-host/src/db/maintenance.rs, crates/kubiq/src/state/db/maintenance.rs, crates/kubiq/src/state/db/jobs.rs, crates/kubiq/src/app/db/maintenance.rs, crates/kubiq/src/ui/db/maintenance.rs, crates/kubiq/src/ui/db/jobs.rs, crates/kubiq-db/src/pg/dump.rs, crates/kubiq-host/src/db/utility.rs, crates/kubiq-cells/src/process.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-db/src/driver/postgres.rs, crates/kubiq-host/src/mcp/sql/utility.rs, crates/kubiq/src/state/db/utility.rs, crates/kubiq/src/app/db/utility.rs, crates/kubiq/src/ui/db/utility.rs, crates/kubiq-db/src/pg/copy.rs, crates/kubiq-db/src/driver/postgres/copy.rs, crates/kubiq-host/src/db/copy.rs, crates/kubiq-host/src/mcp/sql/copy.rs, crates/kubiq/src/state/db/copy.rs, crates/kubiq/src/app/db/copy.rs, crates/kubiq/src/ui/db/copy.rs, crates/kubiq-db/src/pg/objects.rs, crates/kubiq-db/src/driver/postgres/objects.rs, crates/kubiq/src/state/db/object.rs, crates/kubiq/src/app/db/object.rs, crates/kubiq/src/ui/db/object.rs]
 depends_on: [feat-workbench-db, tech-transport, tech-ui, tech-decisions]
 review_cycle: monthly
 ---
@@ -25,9 +25,13 @@ database family of [the transport contract](../tech/transport-contract.md).
 
 ## Behaviour
 
-**An advanced PostgreSQL connection adds property views to its table tabs.** A connection is
-advanced when its Advanced mode is on, it is PostgreSQL and it is not read-only. Its explorer row
-carries an `ADVANCED` badge in the accent colour. Its table tab gets a view strip: **Data** (the
+**An advanced connection adds property views to its table tabs.** A connection is advanced when
+its Advanced mode is on, it is PostgreSQL or SQL Server and it is not read-only. Its explorer row
+has no badge. The connection's right-click menu switches the mode: it saves the connection with
+the switch flipped (`SaveDbConnection`, `SecretEdit::Keep`, agent and SSH settings kept) and resets
+that connection's tree (`advanced_switch` in `state/db/tree.rs`, `DbAction::EnableAdvanced` and
+`DisableAdvanced`). The views below are PostgreSQL's. A SQL Server table tab and its Logins and users
+panel draw a read-only placeholder (`G559`). A PostgreSQL table tab gets a view strip: **Data** (the
 grid above), General, Columns, Constraints, Indexes, Privileges, Statistics and SQL (the
 reverse-engineered DDL, with Copy and **Open in SQL editor**). The first other view reads
 `DbTableProps` once, and Refresh reads it again. General shows the owner, tablespace, comment, kind,
@@ -61,7 +65,7 @@ keeps the batch, and the strip says "Change n failed" with that change's preview
 during Apply keeps the dialog open. A tab or Roles panel whose connection leaves the advanced mode
 keeps its batch on screen, with Apply off.
 
-**An advanced connection has an Admin group in the explorer** with one row, **Roles**, which opens
+**An advanced connection has an Admin group in the explorer** with the row **Roles**, which opens
 the **Roles panel** (`Roles · <connection>`, one per connection). It reads `DbRoles` on open and on
 Refresh. The list has a filter, **Add role** (`+`) and **Show built-in roles**. A row says `login ·
 N sessions` or `group · N members`, with `superuser` and `expired` badges. The detail's sections are
@@ -79,7 +83,10 @@ rendering shows `'xxxxxx'`, and Apply, Discard and closing the panel drop it.
 
 **The Admin group is a container** (`ext::db_admin`, `Contributions::db_admin_providers`, `D265`).
 Its rows are the container's group entries in registration order: the base seeds Activity, Roles,
-Tablespaces and Settings, and an edition's rows follow them. A press runs the entry's `open` with a
+Tablespaces and Settings, and an edition's rows follow them. A row is drawn for the engines that
+serve its feature (`DbAdminPlace::GroupWhen`, a test on `DbKind`). The plain `Group` and `Menu`
+places mean PostgreSQL. On SQL Server the group shows one row, **Logins and users**
+(`DB_ADMIN_LOGINS`, `AdminPanel::Logins`). A press runs the entry's `open` with a
 `DbAdminTarget` (project, connection, label, database, table). The project is `None` when the
 window shows none: the base's rows still open their panels. The container's menu group is empty
 in the base. An edition's menu entries follow the base's own on every advanced row below the
@@ -87,8 +94,9 @@ connection, after a separator, as `DbAction::Ext(index)`. An edition's host code
 connection through `kubiq_host::db::DbReach`: `connections` lists them without secrets, and `open`
 dials one as a session does, the sealed password opened and the SSH tunnel up. It blocks, and it
 never crosses the bus. The `Opened` it gives has private fields: `connection()` lends the
-connection, `config()` is the dialled config without the password, and `read_only()` and
-`advanced()` say what the saved connection says. `connect()` dials one more `Opened` through the
+connection, `config()` is the dialled config without the password, `read_only()` says what the saved
+connection says, and `advanced()` is true only when the engine serves `AdminFeature::Extensions`
+(PostgreSQL), so an edition's extension features stay off on SQL Server. `connect()` dials one more `Opened` through the
 same tunnel, which ends when the last of them is dropped. `tool_command(bin)` makes the command
 of a PostgreSQL client tool as the backup runner does (no `PG*` variable of the host, no console
 window), with the password in `PGPASSWORD` on the child only. `has_password()` says whether a
@@ -191,7 +199,8 @@ agent** opens a new agent with the read SQL server and the session's facts.
 A window asks `DbTableProps` on the connection's tree session. The host runs `Job::TableProps`: it
 re-reads the stored record and answers `Unsupported` unless the connection is advanced (the switch
 cannot be bypassed from a window), then calls `Connection::table_props`. Only the PostgreSQL driver
-overrides it (`driver/postgres/props.rs`, PostgreSQL 13 to 18); every other engine answers
+(`driver/postgres/props.rs`, PostgreSQL 13 to 18) and the SQL Server driver
+(`driver/mssql/props.rs`, through `Connection::as_mssql`) read it, and every other engine answers
 `Ok(None)`, which is also `Unsupported`. The table's `database` picks the session, as for `columns`.
 The read is catalog queries only and unlogged: `pg_class`, `pg_attribute`, `pg_constraint`,
 `pg_index`, `aclexplode(relacl)` (an empty `relacl` is `acldefault`), `pg_stat_user_tables` and
@@ -218,7 +227,8 @@ grants again. The live suite runs each DDL again and reads back the same propert
 
 ## Changes and roles
 
-**A change is a structure, never SQL.** A window sends `DbAdminApply` with a `Vec<PgChange>`
+**A change is a structure, never SQL.** A window sends `DbAdminApply` with an `AdminBatch`
+(`kubiq-db/src/admin.rs`). Its `Pg` variant holds a `Vec<PgChange>`
 (`kubiq-db/src/pg/change.rs`): table, column, constraint, index, privilege and role changes. The
 interface renders the changes for its preview with `render(.., Render::Preview)`. The host renders
 them again with `Render::Run` and runs the result, so the host stays the authority. SQL fragments (a
@@ -322,6 +332,54 @@ activity when the agent files the write: the dialog names the target's user, app
 state and query, and the run carries its `backend_start`. A signal that has not started when the
 agent's wait ends never runs (`jobs::Claim`). A session closed while it dials answers each queued
 job with a failure.
+
+## The engine-neutral wire and SQL Server
+
+**A wire noun is engine-neutral, and its payload is an engine enum.** `kubiq_db::admin` holds
+`AdminBatch`, `TableProps` and `Principals`, each with a `Pg` and an `Ms` variant. `DbAdminApply`
+carries an `AdminBatch`, `DbTablePropsResult` a boxed `TableProps` and `DbRolesResult` a
+`Principals`. `DbRoles` has `database?`: SQL Server reads the users and roles of that database,
+else the configured one, and PostgreSQL ignores it. `engine_has_advanced(kind)` in
+`kubiq_proto::db` says which engines have an advanced mode. `DbConnection::is_advanced` is the
+switch, that test and not read-only.
+
+**A capability gate says what each engine serves.** `kubiq_proto::db::AdminFeature` names a
+feature of the mode: `TableProps`, `Principals`, `Apply`, `ObjectProps`, `Activity`, `Settings`,
+`Tablespaces`, `Maintenance`, `Copy`, `Backup` and `Extensions`. `served_by(kind)` answers for an
+engine, and `DbConnection::serves` answers for a connection. PostgreSQL serves all. SQL Server
+serves `TableProps`, `Principals` and `Apply`. The other engines serve none. The host calls
+`jobs::require_advanced(o, conn, feature)` before a job, and the maintenance, copy and utility
+jobs call it too. A refusal names the engine and the feature. The interface asks the same gate:
+the Admin group, the explorer menu (`DbMenuRow::PropsTable` offers a SQL Server table only
+Properties) and every panel.
+
+**The host serves SQL Server table properties, principals and apply** through
+`Connection::as_mssql()`. `MsServer` is cached for each dial. The host refuses a server before
+SQL Server 2017 unless it is Azure. `DbAdminApply` checks in this order: the gate, the same engine,
+read-only, validation. Then it runs `apply_pg` or `apply_ms`. `apply_ms` runs the order's steps
+through `MsSql::run_batch` under `XACT_ABORT`, and maps a failure to the index of its change. The
+refusals read "The SQL Server advanced mode has no {label}." and "This engine has no advanced
+mode.".
+
+**The model** (`kubiq_db::mssql`, the reads in `driver/mssql/{props,principals}.rs`):
+
+- No statement is `USE`. A name has three parts where allowed, else the step is
+  `EXEC [db].sys.sp_executesql N'…'`. `sp_rename` and the property procedures run as `[db].sys.<proc>`.
+- A description is `MS_Description`, written idempotently and dropped when cleared.
+- Run order: server principals, server role adds, database principals, role adds, table changes in
+  the user's order, permissions, drops in reverse dependency order.
+- One transaction with `XACT_ABORT ON`. A resumable `CREATE INDEX` runs alone. `check_server` gates
+  `ONLINE` (Enterprise, Developer, Azure) and `RESUMABLE` (2019 and later, Azure).
+- `version::is_advanced` needs major 14 (2017) or Azure, because the catalog reads use
+  `STRING_AGG`. Index usage and statistics properties fail softly. XML and spatial indexes are not
+  scripted.
+- A default is the constraint `DF_<table>_<column>`. `DropColumn` does not drop it, so the caller
+  sends `SetColumnDefault { default: None }` first.
+- The guard has a strict type grammar, balanced parentheses for an expression, and no statement
+  keyword outside parentheses in a constraint body.
+
+No SQL Server code has run against a live server (`G403`). `live_advanced_mode` is `#[ignore]`d on
+`DBX_TEST_MSSQL_URL`.
 
 ## Maintenance and jobs
 
