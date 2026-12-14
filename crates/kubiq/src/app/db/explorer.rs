@@ -9,11 +9,13 @@ use super::*;
 use crate::ext::SlotId;
 use crate::state::MenuId;
 use crate::state::db::open_file::{SQLITE_HEADER, has_sqlite_header};
-use crate::state::db::tree::{DbAction, DbKey, DbMenu, DbTreeState, NodeKind, Toggled};
+use crate::state::db::tree::{
+    DbAction, DbKey, DbMenu, DbTreeState, NodeKind, Toggled, advanced_switch,
+};
 use crate::state::db::utility::UtilityKind;
 use crate::state::db::{DbmlSink, SqliteOpen, SqliteStage, SqliteStep};
 use gpui::ClipboardItem;
-use kubiq_proto::db::{DbConnState, DbKind, DbListing};
+use kubiq_proto::db::{DbConnState, DbKeystore, DbKind, DbListing, SecretEdit};
 use kubiq_proto::ids::DbExportId;
 
 impl AppState {
@@ -194,7 +196,8 @@ impl AppState {
             return;
         };
         let state = db.state_of(conn).clone();
-        let Some(row) = db.tree.menu_row(conn, &id, &state) else {
+        let advanced = db.connection(conn).and_then(advanced_switch);
+        let Some(row) = db.tree.menu_row(conn, &id, &state, advanced) else {
             return;
         };
         db.tree.selected = Some(id.clone());
@@ -300,6 +303,10 @@ impl AppState {
                 self.open_db_settings(cx);
                 self.open_db_conn_form(Some(conn), window, cx);
             }
+            // The same save the form sends, with every stored value as it is and the password kept.
+            DbAction::EnableAdvanced | DbAction::DisableAdvanced => {
+                self.set_db_advanced(project, conn, action == DbAction::EnableAdvanced, cx);
+            }
             // Removing is a question, asked in the footer of the connection's own page.
             DbAction::Remove => {
                 self.open_db_settings(cx);
@@ -374,6 +381,37 @@ impl AppState {
             DbAction::Separator => {}
         }
         cx.notify();
+    }
+
+    /// Flip a saved connection's advanced switch. It saves through the form's path with the stored
+    /// config, agent settings and SSH profile, and `SecretEdit::Keep` so no secret is re-sent. The
+    /// open tree is forgotten, as after an edit: the host drops the connection's sessions.
+    fn set_db_advanced(
+        &mut self,
+        project: ProjectId,
+        conn: DbConnId,
+        advanced: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(db) = self.db_mut(cx) else {
+            return;
+        };
+        let Some(saved) = db.connection(conn).cloned() else {
+            return;
+        };
+        // `remember` only matters for a typed password, and there is none.
+        let remember = !matches!(db.keystore, Some(DbKeystore::Unavailable(_)));
+        db.tree.reset(conn);
+        self.save_db_connection(
+            project,
+            Some(conn),
+            saved.config,
+            SecretEdit::Keep,
+            remember,
+            saved.agent,
+            saved.ssh,
+            advanced,
+        );
     }
 
     /// Ask the host for the DBML of a tree node and remember what to do with the answer.

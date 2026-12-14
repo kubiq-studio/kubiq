@@ -432,14 +432,6 @@ fn line(
                     .child(badge("read-only", theme::db_read_only())),
             );
         }
-        if db.connection(conn).is_some_and(|c| c.is_advanced()) {
-            line = line.child(
-                div()
-                    .flex_none()
-                    .px_1()
-                    .child(badge("ADVANCED", theme::accent())),
-            );
-        }
         if matches!(state, DbConnState::Failed(_)) {
             line = line.child(icon_button_if(
                 ("db-retry", ix),
