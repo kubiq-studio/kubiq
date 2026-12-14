@@ -5,7 +5,8 @@
 //! run order, each with its own remove. A change that does not render shows its reason in its
 //! place, in the danger colour, and Apply refuses the batch. Copy SQL and *Open in SQL editor* take
 //! the whole text; the SQL editor runs it on its own, apart from Apply. Every gesture is a method
-//! of [`AppState`] in `app/db/table_props.rs`.
+//! of [`AppState`] in `app/db/table_props.rs`. The strip draws the tab's batch of either engine
+//! ([`DbTableTab::pending`]); the dialogs have a SQL Server set of fields of their own.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -39,17 +40,23 @@ pub(super) fn pending(
     advanced: bool,
     cx: &mut Context<AppState>,
 ) -> Option<AnyElement> {
-    if tab.batch.is_empty() && tab.batch_error.is_none() {
+    let batch = tab.pending();
+    if batch.is_empty() && tab.batch_error.is_none() {
         return None;
     }
     let busy = tab.batch_applying();
-    let n = tab.batch.len();
-    let blocked = tab.batch.render_error();
+    let n = batch.len();
+    let blocked = batch.render_error();
+    let outside = if tab.ms_props().is_some() {
+        "Runs outside a transaction: RESUMABLE"
+    } else {
+        "Runs statement by statement: CONCURRENTLY"
+    };
     let header = bar()
         .child(section_label(&format!("Pending ({n})")))
         .child(div().flex_1())
-        .when(!tab.batch.transactional(), |this| {
-            this.child(muted("Runs statement by statement: CONCURRENTLY").pr_2())
+        .when(!batch.transactional(), |this| {
+            this.child(muted(outside).pr_2())
         })
         .when(busy, |this| this.child(muted("Applying…").pr_2()))
         .child(ghost_button(
@@ -89,7 +96,7 @@ pub(super) fn pending(
             click(cx, key, |this, key, _, cx| this.db_props_apply(key, cx)),
         ));
 
-    let blocks = tab.batch.preview().into_iter().map(|(index, lines)| {
+    let blocks = batch.preview().into_iter().map(|(index, lines)| {
         let (text, error) = match lines {
             Ok(lines) => (lines.join("\n"), false),
             Err(error) => (format!("-- {error}"), true),
@@ -165,7 +172,7 @@ pub(super) fn confirm(
     if !tab.confirm_apply {
         return None;
     }
-    let targets = tab.batch.destructive_targets().join(", ");
+    let targets = tab.pending().destructive_targets().join(", ");
     let yes = key.to_string();
     let no = key.to_string();
     Some(confirm_modal(
@@ -230,6 +237,7 @@ pub(super) fn dialog(
         .into_any_element()
     };
     let rows: Vec<AnyElement> = match &dialog.kind {
+        _ if tab.ms_props().is_some() => ms_rows(dialog, &input, &flag, key, cx),
         DialogKind::AddColumn | DialogKind::EditColumn(_) | DialogKind::EditNewColumn(_) => vec![
             form_group(
                 "Column",
@@ -295,6 +303,7 @@ pub(super) fn dialog(
                 ),
             ]
         }
+        DialogKind::RenameIndex(_) => Vec::new(),
     };
     let body = div()
         .flex()
@@ -339,7 +348,10 @@ pub(super) fn dialog(
         theme::accent(),
         theme::scaled(DIALOG_WIDTH),
         None,
-        dialog.kind.title(),
+        match dialog.kind {
+            DialogKind::Grant if tab.ms_props().is_some() => "Grant permissions",
+            _ => dialog.kind.title(),
+        },
         None,
         body,
         footer,
@@ -348,4 +360,113 @@ pub(super) fn dialog(
         }),
         window,
     ))
+}
+
+/// The fields of a dialog on a SQL Server table.
+fn ms_rows(
+    dialog: &crate::state::db::table::PropsDialog,
+    input: &dyn Fn(usize, &'static str) -> AnyElement,
+    flag: &dyn Fn(usize, &'static str, &mut Context<AppState>) -> AnyElement,
+    key: &str,
+    cx: &mut Context<AppState>,
+) -> Vec<AnyElement> {
+    match &dialog.kind {
+        DialogKind::EditColumn(_) => vec![
+            form_group(
+                "Column",
+                vec![input(0, "Name"), input(1, "Type"), flag(0, "Not null", cx)],
+            ),
+            form_group(
+                "Optional",
+                vec![
+                    input(2, "Default (a T-SQL expression)"),
+                    input(3, "Collation"),
+                    input(4, "Description"),
+                ],
+            ),
+        ],
+        DialogKind::AddColumn | DialogKind::EditNewColumn(_) => vec![
+            form_group(
+                "Column",
+                vec![
+                    input(0, "Name"),
+                    input(1, "Type (empty for a computed column)"),
+                    flag(0, "Not null", cx),
+                ],
+            ),
+            form_group(
+                "Optional",
+                vec![
+                    input(2, "Default (a T-SQL expression)"),
+                    input(3, "Collation"),
+                    input(4, "Description"),
+                    input(5, "Identity: seed, increment"),
+                    input(6, "Computed: an expression"),
+                    flag(1, "Persisted (a computed column)", cx),
+                    flag(2, "Sparse", cx),
+                ],
+            ),
+        ],
+        DialogKind::AddConstraint => vec![form_group(
+            "Constraint",
+            vec![
+                input(0, "Name (empty: the server picks one)"),
+                input(1, "Definition"),
+                flag(0, "With no check (the rows are not checked: untrusted)", cx),
+            ],
+        )],
+        DialogKind::AddIndex => vec![
+            form_group(
+                "Index",
+                vec![
+                    input(0, "Name"),
+                    input(1, "Key columns, comma-separated, each with ASC or DESC"),
+                    flag(0, "Unique", cx),
+                    flag(1, "Clustered", cx),
+                ],
+            ),
+            form_group(
+                "Optional",
+                vec![
+                    input(2, "Included columns"),
+                    input(3, "Filter (a filtered index)"),
+                    input(4, "Fill factor"),
+                    flag(2, "Online (Enterprise, Developer or Azure)", cx),
+                ],
+            ),
+        ],
+        DialogKind::Grant => {
+            let boxes = kubiq_db::mssql::TABLE_PERMISSIONS
+                .iter()
+                .enumerate()
+                .map(|(ix, keyword)| {
+                    let key = key.to_string();
+                    check_label(
+                        ElementId::Name(format!("db-props-perm:{ix}").into()),
+                        *keyword,
+                        dialog.privileges[ix],
+                        true,
+                        cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                            this.db_props_dialog_toggle(&key, ix, true, cx)
+                        }),
+                    )
+                    .into_any_element()
+                })
+                .collect::<Vec<_>>();
+            vec![
+                form_group("Grantee", vec![input(0, "User or role")]),
+                form_group(
+                    "Permissions",
+                    vec![
+                        crate::ui::kit::pill_row(boxes).gap_3().into_any_element(),
+                        flag(0, "With grant option", cx),
+                    ],
+                ),
+            ]
+        }
+        DialogKind::RenameIndex(name) => vec![form_group(
+            &format!("Index {name}"),
+            vec![input(0, "New name")],
+        )],
+    }
 }

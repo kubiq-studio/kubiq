@@ -7,7 +7,7 @@ summary: DB mode's advanced mode, PostgreSQL in full and SQL Server's table prop
 read_when: you are changing an advanced PostgreSQL connection — a property view, the Pending strip, an Admin panel, an object panel, a maintenance, backup, restore, import or export job, a `PgChange`, or an advanced SQL MCP tool
 updated: 2026-12-14
 verified: 2026-11-10
-code_anchors: [crates/kubiq/src/ext/db_admin.rs, crates/kubiq-host/src/db/reach.rs, crates/kubiq-db/src/admin.rs, crates/kubiq-db/src/mssql/mod.rs, crates/kubiq-db/src/mssql/version.rs, crates/kubiq-db/src/mssql/change.rs, crates/kubiq-db/src/mssql/ddl.rs, crates/kubiq-db/src/driver/mssql.rs, crates/kubiq-db/src/driver/mssql/props.rs, crates/kubiq-db/src/driver/mssql/principals.rs, crates/kubiq-db/src/pg/mod.rs, crates/kubiq-db/src/pg/ddl.rs, crates/kubiq-db/src/pg/acl.rs, crates/kubiq-db/src/pg/change.rs, crates/kubiq-db/src/pg/scram.rs, crates/kubiq-db/src/driver/postgres/props.rs, crates/kubiq/src/state/db/changes.rs, crates/kubiq/src/state/db/roles.rs, crates/kubiq/src/app/db/roles.rs, crates/kubiq/src/ui/db/roles.rs, crates/kubiq/src/app/db/table_props.rs, crates/kubiq/src/ui/db/table_edit.rs, crates/kubiq/src/ui/db/table_props.rs, crates/kubiq-db/src/pg/maintenance.rs, crates/kubiq-db/src/pg/version.rs, crates/kubiq-db/src/driver/postgres/notice.rs, crates/kubiq-host/src/db/maintenance.rs, crates/kubiq/src/state/db/maintenance.rs, crates/kubiq/src/state/db/jobs.rs, crates/kubiq/src/app/db/maintenance.rs, crates/kubiq/src/ui/db/maintenance.rs, crates/kubiq/src/ui/db/jobs.rs, crates/kubiq-db/src/pg/dump.rs, crates/kubiq-host/src/db/utility.rs, crates/kubiq-cells/src/process.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-db/src/driver/postgres.rs, crates/kubiq-host/src/mcp/sql/utility.rs, crates/kubiq/src/state/db/utility.rs, crates/kubiq/src/app/db/utility.rs, crates/kubiq/src/ui/db/utility.rs, crates/kubiq-db/src/pg/copy.rs, crates/kubiq-db/src/driver/postgres/copy.rs, crates/kubiq-host/src/db/copy.rs, crates/kubiq-host/src/mcp/sql/copy.rs, crates/kubiq/src/state/db/copy.rs, crates/kubiq/src/app/db/copy.rs, crates/kubiq/src/ui/db/copy.rs, crates/kubiq-db/src/pg/objects.rs, crates/kubiq-db/src/driver/postgres/objects.rs, crates/kubiq/src/state/db/object.rs, crates/kubiq/src/app/db/object.rs, crates/kubiq/src/ui/db/object.rs]
+code_anchors: [crates/kubiq/src/ext/db_admin.rs, crates/kubiq-host/src/db/reach.rs, crates/kubiq-db/src/admin.rs, crates/kubiq-db/src/mssql/mod.rs, crates/kubiq-db/src/mssql/version.rs, crates/kubiq-db/src/mssql/change.rs, crates/kubiq-db/src/mssql/ddl.rs, crates/kubiq-db/src/driver/mssql.rs, crates/kubiq-db/src/driver/mssql/props.rs, crates/kubiq-db/src/driver/mssql/principals.rs, crates/kubiq-db/src/pg/mod.rs, crates/kubiq-db/src/pg/ddl.rs, crates/kubiq-db/src/pg/acl.rs, crates/kubiq-db/src/pg/change.rs, crates/kubiq-db/src/pg/scram.rs, crates/kubiq-db/src/driver/postgres/props.rs, crates/kubiq/src/state/db/changes.rs, crates/kubiq/src/state/db/ms_changes.rs, crates/kubiq/src/state/db/ms_principals.rs, crates/kubiq/src/app/db/ms_props.rs, crates/kubiq/src/app/db/ms_roles.rs, crates/kubiq/src/ui/db/ms_props.rs, crates/kubiq/src/ui/db/ms_roles.rs, crates/kubiq/src/state/db/roles.rs, crates/kubiq/src/app/db/roles.rs, crates/kubiq/src/ui/db/roles.rs, crates/kubiq/src/app/db/table_props.rs, crates/kubiq/src/ui/db/table_edit.rs, crates/kubiq/src/ui/db/table_props.rs, crates/kubiq-db/src/pg/maintenance.rs, crates/kubiq-db/src/pg/version.rs, crates/kubiq-db/src/driver/postgres/notice.rs, crates/kubiq-host/src/db/maintenance.rs, crates/kubiq/src/state/db/maintenance.rs, crates/kubiq/src/state/db/jobs.rs, crates/kubiq/src/app/db/maintenance.rs, crates/kubiq/src/ui/db/maintenance.rs, crates/kubiq/src/ui/db/jobs.rs, crates/kubiq-db/src/pg/dump.rs, crates/kubiq-host/src/db/utility.rs, crates/kubiq-cells/src/process.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-db/src/driver/postgres.rs, crates/kubiq-host/src/mcp/sql/utility.rs, crates/kubiq/src/state/db/utility.rs, crates/kubiq/src/app/db/utility.rs, crates/kubiq/src/ui/db/utility.rs, crates/kubiq-db/src/pg/copy.rs, crates/kubiq-db/src/driver/postgres/copy.rs, crates/kubiq-host/src/db/copy.rs, crates/kubiq-host/src/mcp/sql/copy.rs, crates/kubiq/src/state/db/copy.rs, crates/kubiq/src/app/db/copy.rs, crates/kubiq/src/ui/db/copy.rs, crates/kubiq-db/src/pg/objects.rs, crates/kubiq-db/src/driver/postgres/objects.rs, crates/kubiq/src/state/db/object.rs, crates/kubiq/src/app/db/object.rs, crates/kubiq/src/ui/db/object.rs]
 depends_on: [feat-workbench-db, tech-transport, tech-ui, tech-decisions]
 review_cycle: monthly
 ---
@@ -30,8 +30,8 @@ its Advanced mode is on, it is PostgreSQL or SQL Server and it is not read-only.
 has no badge. The connection's right-click menu switches the mode: it saves the connection with
 the switch flipped (`SaveDbConnection`, `SecretEdit::Keep`, agent and SSH settings kept) and resets
 that connection's tree (`advanced_switch` in `state/db/tree.rs`, `DbAction::EnableAdvanced` and
-`DisableAdvanced`). The views below are PostgreSQL's. A SQL Server table tab and its Logins and users
-panel draw a read-only placeholder (`G559`). A PostgreSQL table tab gets a view strip: **Data** (the
+`DisableAdvanced`). The views below are PostgreSQL's. A SQL Server table has its own views, described
+under SQL Server below. A PostgreSQL table tab gets a view strip: **Data** (the
 grid above), General, Columns, Constraints, Indexes, Privileges, Statistics and SQL (the
 reverse-engineered DDL, with Copy and **Open in SQL editor**). The first other view reads
 `DbTableProps` once, and Refresh reads it again. General shows the owner, tablespace, comment, kind,
@@ -50,6 +50,9 @@ privilege. A new grant carries it only when the user sets it, and it is not take
 Grant dialog reads `public` as `PUBLIC`. No edit runs. Each is a `PgChange` in the tab's
 `ChangeBatch` (`state/db/changes.rs`), keyed by a `Slot`. A later edit of the slot replaces it, and
 an edit back to the original removes it. A pending value is bold on the grid's edit tint.
+`ChangeBatch<C>` is generic over the `AdminChange` trait (`PgChange`, `MsChange`). `PendingBatch`
+serves the Pending strip, Copy SQL and Apply for both engines. A tab and a panel hold `batch` and
+`ms_batch` and expose `pending()`.
 
 **The Pending strip shows the batch**: each change as its `Render::Preview` SQL in run order, each
 with a remove. A change that does not render shows its reason in the danger colour, and Apply is
@@ -377,6 +380,43 @@ mode.".
   sends `SetColumnDefault { default: None }` first.
 - The guard has a strict type grammar, balanced parentheses for an expression, and no statement
   keyword outside parentheses in a constraint body.
+
+**A SQL Server table draws its own views**: General, Columns, Constraints, Indexes, Permissions,
+Statistics and SQL (`app/db/ms_props.rs`, `ui/db/ms_props.rs`, `state/db/ms_changes.rs`). Each edit
+is an `MsChange` in `ms_batch`. The preview order is the run order. The SQL Server UI phase is the
+host's run-order phase times 10 plus a table step. A change after a rename names the new name.
+
+- General edits the name, the description and the owner. The first owner choice is "Schema owner".
+- Columns edit the name, type, nullability, collation, default and description. Add also takes the
+  identity seed and increment, a computed expression, persisted and sparse.
+- A column default is the constraint `DF_<table>_<column>`. A changed default drops the old
+  constraint and adds the new one. Dropping a column with a default first drops its `DF_`
+  constraint as a separate pending change.
+- Constraints offer Drop, Add (name, definition, NOCHECK) and Check on an untrusted one
+  (`WITH CHECK CHECK CONSTRAINT`).
+- Indexes offer Rename (`sp_rename … 'INDEX'`), Drop and Add. Drop is off for an index that a
+  constraint owns. Add takes the keys, INCLUDE, the filter, the fill factor, unique, clustered and
+  online.
+- The Privileges tab is labelled **Permissions**. A cell cycles none, Grant, With grant, Deny. A deny
+  or a revoke of a permission held with the grant option uses `CASCADE`. Going from With grant back
+  to Grant is `REVOKE GRANT OPTION FOR … CASCADE`. Column permissions are listed read-only.
+- Statistics shows the usage rows and the statistics objects. SQL shows the scripted DDL.
+
+**The Logins and users panel** (`app/db/ms_roles.rs`, `ui/db/ms_roles.rs`,
+`state/db/ms_principals.rs`) has a Server group (logins, server roles) and a Database group (the
+users and roles of the connection's database). Each group has its own Add. A row can carry a
+disabled, an orphaned or a drop mark. **Show built-in principals** lists the built-in ones. The
+filter reads "Filter logins and users…". The explorer count is the non-built-in logins plus the users.
+
+- A login detail shows the type, default database, enabled, password policy and expiration, a masked
+  new password and the server roles.
+- A user detail shows the login with an orphaned mark and "Map to login…", the default schema and
+  the database roles.
+- A role detail lists its members, with add and remove. The members of a fixed role edit. A fixed
+  role is not dropped.
+- The dialogs create SQL and Windows logins, users for a login or without one, and server and
+  database roles.
+- A password shows as `N'xxxxxx'` in the preview. The copied SQL holds only a comment.
 
 No SQL Server code has run against a live server (`G403`). `live_advanced_mode` is `#[ignore]`d on
 `DBX_TEST_MSSQL_URL`.

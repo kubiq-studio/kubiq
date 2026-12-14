@@ -17,8 +17,8 @@
 
 use kubiq_db::pg::acl::{TABLE_PRIVILEGES_17, rank};
 use kubiq_db::pg::change::{
-    ColumnDef, Grantee, PgChange, Render, TableTarget, batch_is_transactional, carries_secret, render,
-    render_batch,
+    ColumnDef, Grantee, PgChange, Render, TableTarget, batch_is_transactional, carries_secret,
+    render, render_batch,
 };
 use kubiq_db::pg::{PgColumn, TableProps};
 
@@ -358,106 +358,88 @@ pub fn column_def(column: &PgColumn) -> ColumnDef {
     }
 }
 
-/// The pending changes of one table tab, in the order they were first made.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ChangeBatch {
-    changes: Vec<PgChange>,
+/// One engine's change, as a pending batch holds it. [`PgChange`] and
+/// [`kubiq_db::mssql::change::MsChange`] implement it, so one [`ChangeBatch`] serves both engines.
+pub trait AdminChange: Clone + std::fmt::Debug + PartialEq + Eq {
+    /// What the change edits. Two changes with the same slot cannot both be pending.
+    type Slot: Clone + std::fmt::Debug + PartialEq + Eq;
+    fn slot(&self) -> Self::Slot;
+    /// A slot no view makes: its change is never replaced.
+    fn is_other(slot: &Self::Slot) -> bool;
+    /// The phase the change runs in. Lower runs first; a phase keeps the order of its changes.
+    fn phase(&self) -> u8;
+    /// Whether the change has no effect of its own, given every pending change. It stays pending
+    /// but does not run.
+    fn shadowed(&self, _all: &[Self]) -> bool {
+        false
+    }
+    /// The change as it runs, given every pending change: a rename that runs first renames what
+    /// it names.
+    fn prepared(&self, all: &[Self]) -> Self;
+    /// What a destructive change loses, as the confirm names it. `None`: not destructive.
+    fn target(&self) -> Option<String>;
+    fn render(&self, mode: Render) -> Result<Vec<String>, String>;
+    fn carries_secret(&self) -> bool;
+    /// The `--` comment that stands for a change with a password in the copied SQL.
+    fn secret_comment(&self) -> String;
+    fn render_batch(changes: &[Self], mode: Render) -> Result<Vec<String>, String>;
+    fn transactional(changes: &[Self]) -> bool;
+    /// The batch on the wire.
+    fn wire(changes: Vec<Self>) -> kubiq_db::admin::AdminBatch;
+    /// The new name of a table rename.
+    fn renames_table(&self) -> Option<&str>;
+    /// Whether the change alters the table's columns, so the data page must be read again.
+    fn touches_columns(&self) -> bool;
 }
 
-impl ChangeBatch {
-    pub fn is_empty(&self) -> bool {
-        self.changes.is_empty()
+impl AdminChange for PgChange {
+    type Slot = Slot;
+
+    fn slot(&self) -> Slot {
+        slot(self)
     }
 
-    pub fn len(&self) -> usize {
-        self.changes.len()
+    fn is_other(slot: &Slot) -> bool {
+        *slot == Slot::Other
     }
 
-    pub fn clear(&mut self) {
-        self.changes.clear();
+    fn phase(&self) -> u8 {
+        phase(self)
     }
 
-    /// The pending change of a slot.
-    pub fn get(&self, slot: &Slot) -> Option<&PgChange> {
-        self.changes.iter().find(|c| self::slot(c) == *slot)
-    }
-
-    pub fn has(&self, slot: &Slot) -> bool {
-        self.get(slot).is_some()
-    }
-
-    /// Make `change` pending. One already pending for the same slot is replaced in place.
-    pub fn set(&mut self, change: PgChange) {
-        let slot = slot(&change);
-        if slot != Slot::Other
-            && let Some(at) = self.changes.iter().position(|c| self::slot(c) == slot)
-        {
-            self.changes[at] = change;
-            return;
-        }
-        self.changes.push(change);
-    }
-
-    /// Drop the pending change of a slot, if there is one.
-    pub fn unset(&mut self, slot: &Slot) {
-        self.changes.retain(|c| self::slot(c) != *slot);
-    }
-
-    /// `Some` makes the change pending, `None` drops the slot's: an edit back to the original.
-    pub fn put(&mut self, slot: Slot, change: Option<PgChange>) {
-        match change {
-            Some(change) => self.set(change),
-            None => self.unset(&slot),
-        }
-    }
-
-    /// Drop the change at `index` of [`Self::changes`].
-    pub fn remove(&mut self, index: usize) {
-        if index < self.changes.len() {
-            self.changes.remove(index);
-        }
-    }
-
-    /// The changes in the order they were first made.
-    pub fn changes(&self) -> &[PgChange] {
-        &self.changes
-    }
-
-    /// Whether a pending change has no effect of its own: a revoke of the admin option while the
-    /// whole membership is revoked too. It stays pending, so the membership revoke's undo gives
-    /// it back, but it does not run.
-    fn shadowed(&self, change: &PgChange) -> bool {
-        match change {
-            PgChange::RevokeAdminOption { role, member, .. } => matches!(
-                self.get(&Slot::Membership(role.clone(), member.clone())),
-                Some(PgChange::RevokeMembership { .. })
-            ),
+    /// A revoke of the admin option while the whole membership is revoked too. It stays pending,
+    /// so the membership revoke's undo gives it back.
+    fn shadowed(&self, all: &[Self]) -> bool {
+        match self {
+            PgChange::RevokeAdminOption { role, member, .. } => all.iter().any(|c| {
+                matches!(c, PgChange::RevokeMembership { role: r, member: m, .. }
+                    if r == role && m == member)
+            }),
             _ => false,
         }
     }
 
-    /// The order the batch runs in, as indices into [`Self::changes`]: by [`phase`], and inside a
-    /// phase in the order the changes were made. A [`Self::shadowed`] change does not run.
-    pub fn order(&self) -> Vec<usize> {
-        let mut order: Vec<usize> = (0..self.changes.len())
-            .filter(|&i| !self.shadowed(&self.changes[i]))
-            .collect();
-        order.sort_by_key(|&i| phase(&self.changes[i]));
-        order
-    }
-
-    /// The change as it runs. A column change that runs after the column's rename names the new
-    /// column name. The owner and tablespace changes run after the table rename and name the new
-    /// table name. An object panel's owner change names the object's new name too. A view's
-    /// `CREATE OR REPLACE` carries the pending view option changes.
-    fn prepared(&self, change: &PgChange) -> PgChange {
-        let mut change = change.clone();
+    /// A column change that runs after the column's rename names the new column name. The owner
+    /// and tablespace changes run after the table rename and name the new table name. An object
+    /// panel's owner change names the object's new name too. A view's `CREATE OR REPLACE`
+    /// carries the pending view option changes.
+    fn prepared(&self, all: &[Self]) -> Self {
+        let mut change = self.clone();
         let renamed_column = |name: &str| {
-            self.changes.iter().find_map(|c| match c {
+            all.iter().find_map(|c| match c {
                 PgChange::RenameColumn { from, to, .. } if from == name => Some(to.clone()),
                 _ => None,
             })
         };
+        let table_renamed = all.iter().find_map(AdminChange::renames_table);
+        let object_renamed = all.iter().find_map(|c| match c {
+            PgChange::RenameDatabase { to, .. }
+            | PgChange::RenameSchema { to, .. }
+            | PgChange::RenameView { to, .. }
+            | PgChange::RenameSequence { to, .. }
+            | PgChange::RenameFunction { to, .. } => Some(to.as_str()),
+            _ => None,
+        });
         match &mut change {
             PgChange::SetColumnType { name, .. }
             | PgChange::SetNotNull { name, .. }
@@ -468,30 +450,30 @@ impl ChangeBatch {
                 }
             }
             PgChange::SetOwner { table, .. } | PgChange::SetTablespace { table, .. } => {
-                if let Some(to) = self.renamed_to() {
+                if let Some(to) = table_renamed {
                     table.name = to.to_string();
                 }
             }
             PgChange::SetDatabaseOwner { name, .. } | PgChange::SetSchemaOwner { name, .. } => {
-                if let Some(to) = self.object_renamed_to() {
+                if let Some(to) = object_renamed {
                     *name = to.to_string();
                 }
             }
             PgChange::SetViewOwner { view: t, .. }
             | PgChange::SetSequenceOwner { sequence: t, .. } => {
-                if let Some(to) = self.object_renamed_to() {
+                if let Some(to) = object_renamed {
                     t.name = to.to_string();
                 }
             }
             PgChange::SetFunctionOwner { function, .. } => {
-                if let Some(to) = self.object_renamed_to() {
+                if let Some(to) = object_renamed {
                     function.name = to.to_string();
                 }
             }
             // CREATE OR REPLACE VIEW sets every option: it carries the pending option changes,
             // or it would undo the ones that ran before it
             PgChange::ReplaceView { options, .. } => {
-                for c in &self.changes {
+                for c in all {
                     if let PgChange::SetViewOption { name, value, .. } = c {
                         options.retain(|o| {
                             o.split_once('=')
@@ -508,23 +490,154 @@ impl ChangeBatch {
         change
     }
 
-    /// The new name of the object panel's pending rename.
-    fn object_renamed_to(&self) -> Option<&str> {
-        self.changes.iter().find_map(|c| match c {
-            PgChange::RenameDatabase { to, .. }
-            | PgChange::RenameSchema { to, .. }
-            | PgChange::RenameView { to, .. }
-            | PgChange::RenameSequence { to, .. }
-            | PgChange::RenameFunction { to, .. } => Some(to.as_str()),
+    fn target(&self) -> Option<String> {
+        target(self)
+    }
+
+    fn render(&self, mode: Render) -> Result<Vec<String>, String> {
+        render(self, mode)
+    }
+
+    fn carries_secret(&self) -> bool {
+        carries_secret(self)
+    }
+
+    fn secret_comment(&self) -> String {
+        let (verb, name) = match self {
+            PgChange::CreateRole { name, .. } => ("CREATE", name.as_str()),
+            PgChange::AlterRole { name, .. } => ("ALTER", name.as_str()),
+            _ => ("ALTER", ""),
+        };
+        format!(
+            "-- {verb} ROLE {name} with a password: runs only through Apply in the Roles panel."
+        )
+    }
+
+    fn render_batch(changes: &[Self], mode: Render) -> Result<Vec<String>, String> {
+        render_batch(changes, mode)
+    }
+
+    fn transactional(changes: &[Self]) -> bool {
+        batch_is_transactional(changes)
+    }
+
+    fn wire(changes: Vec<Self>) -> kubiq_db::admin::AdminBatch {
+        kubiq_db::admin::AdminBatch::Pg(changes)
+    }
+
+    fn renames_table(&self) -> Option<&str> {
+        match self {
+            PgChange::RenameTable { to, .. } => Some(to.as_str()),
             _ => None,
-        })
+        }
+    }
+
+    fn touches_columns(&self) -> bool {
+        matches!(
+            self,
+            PgChange::AddColumn { .. }
+                | PgChange::DropColumn { .. }
+                | PgChange::RenameColumn { .. }
+                | PgChange::SetColumnType { .. }
+                | PgChange::RenameTable { .. }
+        )
+    }
+}
+
+/// The pending changes of one table tab or panel, one engine's, in the order they were first
+/// made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangeBatch<C = PgChange> {
+    changes: Vec<C>,
+}
+
+impl<C> Default for ChangeBatch<C> {
+    fn default() -> Self {
+        Self {
+            changes: Vec::new(),
+        }
+    }
+}
+
+impl<C: AdminChange> ChangeBatch<C> {
+    pub fn is_empty(&self) -> bool {
+        self.changes.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.changes.len()
+    }
+
+    pub fn clear(&mut self) {
+        self.changes.clear();
+    }
+
+    /// The pending change of a slot.
+    pub fn get(&self, slot: &C::Slot) -> Option<&C> {
+        self.changes.iter().find(|c| c.slot() == *slot)
+    }
+
+    pub fn has(&self, slot: &C::Slot) -> bool {
+        self.get(slot).is_some()
+    }
+
+    /// Make `change` pending. One already pending for the same slot is replaced in place.
+    pub fn set(&mut self, change: C) {
+        let slot = change.slot();
+        if !C::is_other(&slot)
+            && let Some(at) = self.changes.iter().position(|c| c.slot() == slot)
+        {
+            self.changes[at] = change;
+            return;
+        }
+        self.changes.push(change);
+    }
+
+    /// Drop the pending change of a slot, if there is one.
+    pub fn unset(&mut self, slot: &C::Slot) {
+        self.changes.retain(|c| c.slot() != *slot);
+    }
+
+    /// `Some` makes the change pending, `None` drops the slot's: an edit back to the original.
+    pub fn put(&mut self, slot: C::Slot, change: Option<C>) {
+        match change {
+            Some(change) => self.set(change),
+            None => self.unset(&slot),
+        }
+    }
+
+    /// Drop the change at `index` of [`Self::changes`].
+    pub fn remove(&mut self, index: usize) {
+        if index < self.changes.len() {
+            self.changes.remove(index);
+        }
+    }
+
+    /// Keep only the changes `keep` answers true for.
+    pub fn retain(&mut self, keep: impl FnMut(&C) -> bool) {
+        self.changes.retain(keep);
+    }
+
+    /// The changes in the order they were first made.
+    pub fn changes(&self) -> &[C] {
+        &self.changes
+    }
+
+    /// The order the batch runs in, as indices into [`Self::changes`]: by phase, and inside a
+    /// phase in the order the changes were made. A shadowed change does not run.
+    pub fn order(&self) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..self.changes.len())
+            .filter(|&i| !self.changes[i].shadowed(&self.changes))
+            .collect();
+        order.sort_by_key(|&i| self.changes[i].phase());
+        order
     }
 
     /// The batch as it is sent: [`Self::changes`] in [`Self::order`], each as it runs.
-    pub fn batch(&self) -> Vec<PgChange> {
+    pub fn batch(&self) -> Vec<C> {
         self.order()
             .into_iter()
-            .map(|i| self.prepared(&self.changes[i]))
+            .map(|i| self.changes[i].prepared(&self.changes))
             .collect()
     }
 
@@ -534,7 +647,9 @@ impl ChangeBatch {
         self.order()
             .into_iter()
             .map(|i| {
-                let lines = render(&self.prepared(&self.changes[i]), Render::Preview)
+                let lines = self.changes[i]
+                    .prepared(&self.changes)
+                    .render(Render::Preview)
                     .map(|stmts| stmts.into_iter().map(|s| format!("{s};")).collect());
                 (i, lines)
             })
@@ -547,7 +662,7 @@ impl ChangeBatch {
         let Some(change) = self.batch().into_iter().nth(position) else {
             return String::new();
         };
-        match render(&change, Render::Preview) {
+        match change.render(Render::Preview) {
             Ok(stmts) => stmts
                 .into_iter()
                 .map(|s| format!("{s};"))
@@ -564,15 +679,8 @@ impl ChangeBatch {
     pub fn preview_sql(&self) -> String {
         let mut out = Vec::new();
         for (change, (_, lines)) in self.batch().iter().zip(self.preview()) {
-            if carries_secret(change) {
-                let (verb, name) = match change {
-                    PgChange::CreateRole { name, .. } => ("CREATE", name.as_str()),
-                    PgChange::AlterRole { name, .. } => ("ALTER", name.as_str()),
-                    _ => ("ALTER", ""),
-                };
-                out.push(format!(
-                    "-- {verb} ROLE {name} with a password: runs only through Apply in the Roles panel."
-                ));
+            if change.carries_secret() {
+                out.push(change.secret_comment());
                 continue;
             }
             match lines {
@@ -585,45 +693,101 @@ impl ChangeBatch {
 
     /// Why the batch cannot be sent: the first change that does not render.
     pub fn render_error(&self) -> Option<String> {
-        render_batch(&self.batch(), Render::Preview).err()
+        C::render_batch(&self.batch(), Render::Preview).err()
     }
 
     /// Whether the batch runs as one transaction.
     pub fn transactional(&self) -> bool {
-        batch_is_transactional(&self.changes)
+        C::transactional(&self.changes)
     }
 
     /// What the destructive changes act on, for the confirm. Empty: nothing to ask.
     pub fn destructive_targets(&self) -> Vec<String> {
         self.changes
             .iter()
-            .filter(|c| !self.shadowed(c))
-            .filter_map(target)
+            .filter(|c| !c.shadowed(&self.changes))
+            .filter_map(AdminChange::target)
             .collect()
     }
 
     /// Whether the batch changes the table's columns, so the data page must be read again.
     pub fn touches_columns(&self) -> bool {
-        self.changes.iter().any(|c| {
-            matches!(
-                c,
-                PgChange::AddColumn { .. }
-                    | PgChange::DropColumn { .. }
-                    | PgChange::RenameColumn { .. }
-                    | PgChange::SetColumnType { .. }
-                    | PgChange::RenameTable { .. }
-            )
-        })
+        self.changes.iter().any(AdminChange::touches_columns)
     }
 
     /// The new name of the table, if a rename is pending.
     pub fn renamed_to(&self) -> Option<&str> {
-        self.changes.iter().find_map(|c| match c {
-            PgChange::RenameTable { to, .. } => Some(to.as_str()),
-            _ => None,
-        })
+        self.changes.iter().find_map(AdminChange::renames_table)
     }
 
+    /// The batch on the wire, as [`Self::batch`] sends it.
+    pub fn wire(&self) -> kubiq_db::admin::AdminBatch {
+        C::wire(self.batch())
+    }
+}
+
+/// What a tab or panel's Pending strip, Apply and its reply need of a batch, whatever its
+/// engine. A tab holds one batch per engine and answers the one in use
+/// ([`super::table::DbTableTab::pending`]).
+pub trait PendingBatch {
+    fn len(&self) -> usize;
+    fn is_empty(&self) -> bool;
+    fn clear(&mut self);
+    fn remove(&mut self, index: usize);
+    fn preview(&self) -> Vec<(usize, Result<Vec<String>, String>)>;
+    fn preview_at(&self, position: usize) -> String;
+    fn preview_sql(&self) -> String;
+    fn render_error(&self) -> Option<String>;
+    fn transactional(&self) -> bool;
+    fn destructive_targets(&self) -> Vec<String>;
+    fn touches_columns(&self) -> bool;
+    fn renamed_to(&self) -> Option<&str>;
+    fn wire(&self) -> kubiq_db::admin::AdminBatch;
+}
+
+impl<C: AdminChange> PendingBatch for ChangeBatch<C> {
+    fn len(&self) -> usize {
+        ChangeBatch::len(self)
+    }
+    fn is_empty(&self) -> bool {
+        ChangeBatch::is_empty(self)
+    }
+    fn clear(&mut self) {
+        ChangeBatch::clear(self)
+    }
+    fn remove(&mut self, index: usize) {
+        ChangeBatch::remove(self, index)
+    }
+    fn preview(&self) -> Vec<(usize, Result<Vec<String>, String>)> {
+        ChangeBatch::preview(self)
+    }
+    fn preview_at(&self, position: usize) -> String {
+        ChangeBatch::preview_at(self, position)
+    }
+    fn preview_sql(&self) -> String {
+        ChangeBatch::preview_sql(self)
+    }
+    fn render_error(&self) -> Option<String> {
+        ChangeBatch::render_error(self)
+    }
+    fn transactional(&self) -> bool {
+        ChangeBatch::transactional(self)
+    }
+    fn destructive_targets(&self) -> Vec<String> {
+        ChangeBatch::destructive_targets(self)
+    }
+    fn touches_columns(&self) -> bool {
+        ChangeBatch::touches_columns(self)
+    }
+    fn renamed_to(&self) -> Option<&str> {
+        ChangeBatch::renamed_to(self)
+    }
+    fn wire(&self) -> kubiq_db::admin::AdminBatch {
+        ChangeBatch::wire(self)
+    }
+}
+
+impl ChangeBatch<PgChange> {
     // ── Columns ─────────────────────────────────────────────────────
 
     /// Whether anything is pending on the original column `name`.

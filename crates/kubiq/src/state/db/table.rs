@@ -19,7 +19,9 @@ use kubiq_proto::db::{
 };
 use kubiq_proto::ids::{DbConnId, DbQueryId, DbSessionId};
 
-use super::changes::ChangeBatch;
+use kubiq_db::mssql::change::MsChange;
+
+use super::changes::{ChangeBatch, PendingBatch};
 
 /// The page sizes the toolbar steps through; the first request uses [`DEFAULT_PAGE_SIZE`].
 pub const PAGE_SIZES: [u32; 5] = [50, 100, 200, 500, 1000];
@@ -36,8 +38,9 @@ pub enum EditMode {
     Form,
 }
 
-/// What the tab shows. `Data` is the grid; the others are the property views of the PostgreSQL
-/// advanced mode, drawn only when the tab's connection `is_advanced()`.
+/// What the tab shows. `Data` is the grid; the others are the property views of the advanced
+/// mode (PostgreSQL and SQL Server), drawn only when the tab's connection serves them.
+/// `Privileges` is named Permissions on SQL Server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TableView {
     #[default]
@@ -165,8 +168,11 @@ pub struct DbTableTab {
     pub props: Option<Result<Box<TableProps>, String>>,
     /// New properties arrived: the General fields are filled again from them.
     pub props_refill: bool,
-    /// The property views' pending changes ([`ChangeBatch`]). Not run until Apply.
+    /// The property views' pending changes ([`ChangeBatch`]) on a PostgreSQL table. Not run
+    /// until Apply.
     pub batch: ChangeBatch,
+    /// The same on a SQL Server table. A tab is one engine's, so one of the two is empty.
+    pub ms_batch: ChangeBatch<MsChange>,
     /// The `DbAdminApply` whose reply is still wanted; `Some` while the batch runs.
     pub admin_request: Option<DbQueryId>,
     /// Why the last Apply of the batch failed, with the failing statement.
@@ -182,10 +188,21 @@ pub struct DbTableTab {
 /// What a wanted `DbAdminApplied` did to the batch.
 #[derive(Debug)]
 pub enum AdminReply {
-    /// It ran: the changes it held, now cleared from the tab.
-    Applied(ChangeBatch),
+    /// It ran: what it did, now cleared from the tab.
+    Applied(Applied),
     /// It failed: the batch stays, and `batch_error` says why.
     Failed,
+}
+
+/// What an applied batch did, for the reply's follow-up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Applied {
+    /// The count of changes it held.
+    pub count: usize,
+    /// The table's new name, when it renamed the table.
+    pub renamed_to: Option<String>,
+    /// It changed the columns: the data page is read again.
+    pub touches_columns: bool,
 }
 
 /// A choice list of the General view.
@@ -206,6 +223,8 @@ pub enum DialogKind {
     AddConstraint,
     AddIndex,
     Grant,
+    /// A SQL Server index, by its original name.
+    RenameIndex(String),
 }
 
 impl DialogKind {
@@ -216,6 +235,7 @@ impl DialogKind {
             DialogKind::AddConstraint => "Add constraint",
             DialogKind::AddIndex => "Add index",
             DialogKind::Grant => "Grant privileges",
+            DialogKind::RenameIndex(_) => "Rename index",
         }
     }
 }
@@ -224,11 +244,13 @@ impl DialogKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PropsDialog {
     pub kind: DialogKind,
-    /// The dialog's check boxes. Column: not null. Index: unique, concurrently. Grant: with grant
-    /// option.
-    pub flags: [bool; 2],
-    /// Grant: which of [`kubiq_db::pg::acl::table_privileges`] are ticked.
-    pub privileges: [bool; 8],
+    /// The dialog's check boxes. Column: not null (SQL Server: persisted, sparse). Index:
+    /// unique, concurrently (SQL Server: unique, clustered, online). Constraint (SQL Server):
+    /// with no check. Grant: with grant option.
+    pub flags: [bool; 3],
+    /// Grant: which of [`kubiq_db::pg::acl::table_privileges`] (SQL Server:
+    /// [`kubiq_db::mssql::TABLE_PERMISSIONS`]) are ticked.
+    pub privileges: [bool; 10],
     /// Why the dialog cannot be saved yet.
     pub error: Option<String>,
 }
@@ -237,8 +259,8 @@ impl PropsDialog {
     pub fn new(kind: DialogKind) -> Self {
         Self {
             kind,
-            flags: [false; 2],
-            privileges: [false; 8],
+            flags: [false; 3],
+            privileges: [false; 10],
             error: None,
         }
     }
@@ -284,6 +306,7 @@ impl DbTableTab {
             props: None,
             props_refill: false,
             batch: ChangeBatch::default(),
+            ms_batch: ChangeBatch::default(),
             admin_request: None,
             batch_error: None,
             confirm_apply: false,
@@ -388,8 +411,8 @@ impl DbTableTab {
         self.props_request.is_some()
     }
 
-    /// The PostgreSQL properties, once they have arrived. The property editor is PostgreSQL's: a
-    /// tab of another engine has none, so no edit acts on it.
+    /// The PostgreSQL properties, once they have arrived. A SQL Server tab has none: its edits
+    /// act on [`Self::ms_props`] and [`Self::ms_batch`].
     pub fn pg_props(&self) -> Option<&kubiq_db::pg::TableProps> {
         self.props.as_ref()?.as_ref().ok()?.as_pg()
     }
@@ -410,9 +433,32 @@ impl DbTableTab {
         true
     }
 
+    /// The SQL Server properties, once they have arrived.
+    pub fn ms_props(&self) -> Option<&kubiq_db::mssql::TableProps> {
+        self.props.as_ref()?.as_ref().ok()?.as_ms()
+    }
+
+    /// The batch in use: the SQL Server one when it holds changes or the table is SQL Server's,
+    /// else the PostgreSQL one.
+    pub fn pending(&self) -> &dyn PendingBatch {
+        if !self.ms_batch.is_empty() || self.ms_props().is_some() {
+            &self.ms_batch
+        } else {
+            &self.batch
+        }
+    }
+
+    pub fn pending_mut(&mut self) -> &mut dyn PendingBatch {
+        if !self.ms_batch.is_empty() || self.ms_props().is_some() {
+            &mut self.ms_batch
+        } else {
+            &mut self.batch
+        }
+    }
+
     /// Whether the property views hold changes not yet applied.
     pub fn batch_dirty(&self) -> bool {
-        !self.batch.is_empty()
+        !self.pending().is_empty()
     }
 
     /// Closing the tab loses something: pending row edits or a pending property batch.
@@ -439,12 +485,17 @@ impl DbTableTab {
         match result {
             Ok(_) => {
                 self.batch_error = None;
-                Some(AdminReply::Applied(std::mem::take(&mut self.batch)))
+                let batch = self.pending_mut();
+                let applied = Applied {
+                    count: batch.len(),
+                    renamed_to: batch.renamed_to().map(str::to_string),
+                    touches_columns: batch.touches_columns(),
+                };
+                batch.clear();
+                Some(AdminReply::Applied(applied))
             }
             Err(failure) => {
-                let transactional =
-                    kubiq_db::pg::change::batch_is_transactional(&self.batch.batch());
-                let tail = if transactional {
+                let tail = if self.pending().transactional() {
                     "rolled back"
                 } else {
                     "the statements before it ran"
@@ -455,7 +506,7 @@ impl DbTableTab {
                     "Change {} failed, {tail}: {}\n{}",
                     failure.index + 1,
                     describe_failure(&failure.failure),
-                    self.batch.preview_at(failure.index as usize)
+                    self.pending().preview_at(failure.index as usize)
                 ));
                 Some(AdminReply::Failed)
             }
@@ -751,7 +802,8 @@ mod tests {
         let Some(AdminReply::Applied(applied)) = tab.accept_admin(request, Ok(2)) else {
             panic!("applied");
         };
-        assert_eq!(applied.len(), 2);
+        assert_eq!(applied.count, 2);
+        assert_eq!(applied.renamed_to, None);
         assert!(!tab.close_blocked() && tab.batch_error.is_none());
     }
 
@@ -777,5 +829,40 @@ mod tests {
         assert!(!tab.props_loading());
         assert!(matches!(tab.props, Some(Ok(_))));
         assert!(!tab.wants_props());
+    }
+
+    #[test]
+    fn a_sql_server_tab_pends_and_applies_its_own_batch() {
+        use kubiq_db::mssql::change::{MsChange, TableTarget};
+        let mut tab = tab();
+        tab.props = Some(Ok(Box::new(TableProps::Ms(Default::default()))));
+        tab.ms_batch.set(MsChange::RenameTable {
+            table: TableTarget {
+                database: "shop".into(),
+                schema: "dbo".into(),
+                name: "orders".into(),
+            },
+            to: "orders2".into(),
+        });
+        assert!(tab.close_blocked() && tab.batch.is_empty());
+        assert_eq!(tab.pending().len(), 1);
+        assert!(matches!(
+            tab.pending().wire(),
+            kubiq_db::admin::AdminBatch::Ms(_)
+        ));
+        let request = DbQueryId::generate();
+        tab.admin_request = Some(request);
+        let Some(AdminReply::Applied(applied)) = tab.accept_admin(request, Ok(1)) else {
+            panic!("applied");
+        };
+        assert_eq!(
+            applied,
+            Applied {
+                count: 1,
+                renamed_to: Some("orders2".into()),
+                touches_columns: true,
+            }
+        );
+        assert!(!tab.close_blocked());
     }
 }

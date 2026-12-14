@@ -1,7 +1,9 @@
 //! The principals panel of an advanced connection: the principals the host read (`DbRoles`), the
 //! list's filter and selection, and the pending batch of role changes. The principals are an
-//! engine enum ([`Principals`]). What is below is the PostgreSQL view of every role: SQL Server's
-//! principals are kept as read and drawn by their own view.
+//! engine enum ([`Principals`]). What is below is the PostgreSQL view of every role. SQL Server's
+//! principals have their own list, edits and batch ([`super::ms_principals`],
+//! [`Self::ms_batch`](DbRolesTab::ms_batch)); the panel's frame, its Pending strip and Apply serve
+//! both through [`DbRolesTab::pending`].
 //!
 //! **One panel per connection**, keyed `dbroles:<conn>`. Every edit is a [`PgChange`] in the
 //! panel's [`ChangeBatch`], keyed by its [`Slot`], exactly as in a table tab's property views: an
@@ -16,11 +18,13 @@
 use std::any::Any;
 
 use kubiq_db::admin::Principals;
+use kubiq_db::mssql::change::MsChange;
 use kubiq_db::pg::change::{PgChange, Render, RoleAttrs, RolePassword, render};
 use kubiq_db::pg::{PgRole, RoleMembership};
 use kubiq_proto::ids::{DbConnId, DbQueryId};
 
-use super::changes::{ChangeBatch, Slot, slot};
+use super::changes::{ChangeBatch, PendingBatch, Slot, slot};
+use super::ms_principals::{self as ms, MsEntry, MsKind};
 use super::table::describe_failure;
 
 /// What every Roles panel key starts with.
@@ -237,6 +241,16 @@ pub enum RoleDialogKind {
     NewRole,
     /// A parameter of the selected role: its name and value.
     AddParameter,
+    /// SQL Server: a login, by name, with a password or from Windows (`flag`), and a default
+    /// database.
+    NewLogin,
+    /// SQL Server: a server role, by name.
+    NewServerRole,
+    /// SQL Server: a user of the database, by name, for a login or without one, with a default
+    /// schema.
+    NewUser,
+    /// SQL Server: a role of the database, by name.
+    NewDatabaseRole,
 }
 
 impl RoleDialogKind {
@@ -244,6 +258,10 @@ impl RoleDialogKind {
         match self {
             RoleDialogKind::NewRole => "New role",
             RoleDialogKind::AddParameter => "Add parameter",
+            RoleDialogKind::NewLogin => "Add login",
+            RoleDialogKind::NewServerRole => "Add server role",
+            RoleDialogKind::NewUser => "Add user",
+            RoleDialogKind::NewDatabaseRole => "Add database role",
         }
     }
 }
@@ -252,7 +270,7 @@ impl RoleDialogKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoleDialog {
     pub kind: RoleDialogKind,
-    /// New role: LOGIN.
+    /// New role: LOGIN. New login: from Windows.
     pub flag: bool,
     /// Add parameter: the database it is for. `None`: every database.
     pub database: Option<String>,
@@ -287,6 +305,11 @@ pub struct DbRolesTab {
     pub selected: Option<String>,
     pub section: RoleSection,
     pub batch: ChangeBatch,
+    /// SQL Server: the pending changes of the logins, users and roles. A panel is one engine's,
+    /// so one of the two batches is empty.
+    pub ms_batch: ChangeBatch<MsChange>,
+    /// SQL Server: the selected principal, by its kind and name.
+    pub ms_selected: Option<(MsKind, String)>,
     /// The `DbAdminApply` whose reply is still wanted; `Some` while the batch runs.
     pub admin_request: Option<DbQueryId>,
     pub batch_error: Option<String>,
@@ -323,6 +346,8 @@ impl DbRolesTab {
             selected: None,
             section: RoleSection::General,
             batch: ChangeBatch::default(),
+            ms_batch: ChangeBatch::default(),
+            ms_selected: None,
             admin_request: None,
             batch_error: None,
             confirm_apply: false,
@@ -345,9 +370,63 @@ impl DbRolesTab {
         self.admin_request.is_some()
     }
 
+    /// The SQL Server principals, once they have arrived.
+    pub fn ms_principals(&self) -> Option<&kubiq_db::mssql::MsPrincipals> {
+        self.roles.as_ref()?.as_ref().ok()?.as_ms()
+    }
+
+    /// The batch in use: the SQL Server one when it holds changes or the server is SQL Server,
+    /// else the PostgreSQL one.
+    pub fn pending(&self) -> &dyn PendingBatch {
+        if !self.ms_batch.is_empty() || self.ms_principals().is_some() {
+            &self.ms_batch
+        } else {
+            &self.batch
+        }
+    }
+
+    pub fn pending_mut(&mut self) -> &mut dyn PendingBatch {
+        if !self.ms_batch.is_empty() || self.ms_principals().is_some() {
+            &mut self.ms_batch
+        } else {
+            &mut self.batch
+        }
+    }
+
     /// Closing the panel loses the pending batch.
     pub fn close_blocked(&self) -> bool {
-        !self.batch.is_empty()
+        !self.pending().is_empty()
+    }
+
+    /// SQL Server: every principal, read and pending ([`ms::entries`]).
+    pub fn ms_entries(&self) -> Vec<MsEntry> {
+        self.ms_principals()
+            .map(|p| ms::entries(p, &self.ms_batch))
+            .unwrap_or_default()
+    }
+
+    /// SQL Server: the list as drawn: built-in principals only when asked, then the filter.
+    pub fn ms_listed(&self) -> Vec<MsEntry> {
+        let needle = self.filter.trim().to_lowercase();
+        self.ms_entries()
+            .into_iter()
+            .filter(|e| self.show_builtin || !e.builtin)
+            .filter(|e| needle.is_empty() || e.name.to_lowercase().contains(&needle))
+            .collect()
+    }
+
+    pub fn ms_selected_entry(&self) -> Option<MsEntry> {
+        let (kind, name) = self.ms_selected.as_ref()?;
+        self.ms_entries()
+            .into_iter()
+            .find(|e| e.kind == *kind && e.name == *name)
+    }
+
+    /// SQL Server: keep the selection on a principal that exists, else select the first listed.
+    pub fn ms_reselect(&mut self) {
+        if self.ms_selected_entry().is_none() {
+            self.ms_selected = self.ms_listed().first().map(|e| (e.kind, e.name.clone()));
+        }
     }
 
     /// Take a `DbRolesResult`. A reply naming any other request is stale.
@@ -364,6 +443,11 @@ impl DbRolesTab {
         let checks = std::mem::take(&mut self.revoke_checks);
         if let Some(Ok(Principals::Pg(roles))) = &self.roles {
             self.revoke_note = still_held(roles, &checks);
+        }
+        if self.ms_principals().is_some() {
+            self.ms_reselect();
+            self.refill = true;
+            return true;
         }
         if let Some(selected) = &self.selected
             && self.entry(selected).is_none()
@@ -389,6 +473,9 @@ impl DbRolesTab {
             return None;
         }
         self.admin_request = None;
+        if !self.ms_batch.is_empty() {
+            return Some(self.accept_ms_admin(result));
+        }
         match result {
             Ok(_) => {
                 let n = self.batch.len();
@@ -435,6 +522,37 @@ impl DbRolesTab {
                     describe_failure(&failure.failure),
                 ));
                 Some(RolesReply::Failed)
+            }
+        }
+    }
+
+    /// [`Self::accept_admin`] for a SQL Server batch: success clears it (and with it any
+    /// password), failure keeps it and names the failing change by its preview.
+    fn accept_ms_admin(
+        &mut self,
+        result: Result<u32, kubiq_proto::db::DbEditFailure>,
+    ) -> RolesReply {
+        match result {
+            Ok(_) => {
+                let n = self.ms_batch.len();
+                self.ms_batch.clear();
+                self.batch_error = None;
+                self.refill = true;
+                RolesReply::Applied(n)
+            }
+            Err(failure) => {
+                let preview = self.ms_batch.preview_at(failure.index as usize);
+                let tail = if self.ms_batch.transactional() {
+                    "rolled back"
+                } else {
+                    "the statements before it ran"
+                };
+                self.batch_error = Some(format!(
+                    "Change {} failed, {tail}: {}\n{preview}",
+                    failure.index + 1,
+                    describe_failure(&failure.failure),
+                ));
+                RolesReply::Failed
             }
         }
     }
@@ -1332,5 +1450,51 @@ mod tests {
         assert!(ddl.contains("GRANT readers TO app;"));
         assert!(ddl.contains("ALTER ROLE app SET statement_timeout = '5s';"));
         assert!(ddl.contains("ALTER ROLE app IN DATABASE shop SET search_path = '$user', 'app';"));
+    }
+
+    #[test]
+    fn a_sql_server_panel_selects_and_applies_its_own_batch() {
+        use kubiq_db::mssql::{MsLogin, MsPrincipals};
+        let mut tab = DbRolesTab::new(DbConnId::generate());
+        let request = DbQueryId::generate();
+        tab.request = Some(request);
+        let principals = MsPrincipals {
+            logins: vec![MsLogin {
+                name: "app".into(),
+                ..MsLogin::default()
+            }],
+            database: "shop".into(),
+            ..MsPrincipals::default()
+        };
+        assert!(tab.accept_roles(request, Ok(Principals::Ms(principals))));
+        assert_eq!(tab.ms_selected, Some((MsKind::Login, "app".into())));
+        ms::set_login_password(&mut tab.ms_batch, "app", "s3cret".into());
+        assert!(tab.close_blocked() && tab.batch.is_empty());
+        assert!(matches!(tab.pending().wire(), kubiq_db::admin::AdminBatch::Ms(c) if c.len() == 1));
+        let request = DbQueryId::generate();
+        tab.admin_request = Some(request);
+        let failure = kubiq_proto::db::DbEditFailure {
+            index: 0,
+            statement: String::new(),
+            failure: kubiq_proto::db::DbFailure::new(
+                kubiq_proto::db::DbFailureKind::Query,
+                "permission denied",
+            ),
+        };
+        assert_eq!(
+            tab.accept_admin(request, Err(failure)),
+            Some(RolesReply::Failed)
+        );
+        let error = tab.batch_error.clone().unwrap();
+        assert!(
+            error.contains("N'xxxxxx'") && !error.contains("s3cret"),
+            "{error}"
+        );
+        tab.admin_request = Some(request);
+        assert_eq!(
+            tab.accept_admin(request, Ok(1)),
+            Some(RolesReply::Applied(1))
+        );
+        assert!(!tab.close_blocked());
     }
 }

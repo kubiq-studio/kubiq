@@ -29,6 +29,8 @@ pub mod copy;
 pub mod form;
 pub mod jobs;
 pub mod maintenance;
+pub mod ms_changes;
+pub mod ms_principals;
 pub mod object;
 pub mod open_file;
 pub mod pending;

@@ -28,6 +28,8 @@ mod analyzer;
 mod copy;
 mod explorer;
 mod maintenance;
+mod ms_props;
+mod ms_roles;
 mod object;
 mod pg_settings;
 mod roles;
@@ -699,7 +701,7 @@ impl AppState {
                     .roles
                     .iter()
                     .filter(|tab| {
-                        tab.batch.is_empty()
+                        tab.pending().is_empty()
                             && open.db.connection(tab.conn).is_some_and(|conn| {
                                 !conn.serves(kubiq_proto::db::AdminFeature::Principals)
                             })

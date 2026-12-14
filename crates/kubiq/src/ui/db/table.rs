@@ -52,6 +52,8 @@ pub mod cell_input;
 pub mod grid;
 #[path = "json.rs"]
 pub mod json;
+#[path = "ms_props.rs"]
+mod ms_props;
 #[path = "table_edit.rs"]
 mod table_edit;
 #[path = "table_props.rs"]
