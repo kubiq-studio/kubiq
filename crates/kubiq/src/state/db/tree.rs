@@ -12,8 +12,8 @@ use std::collections::HashMap;
 
 use gpui::{FocusHandle, ScrollHandle};
 use kubiq_proto::db::{
-    DbConnState, DbConnection, DbKind, DbListing, DbNode, DbObject, ObjectKind, StructureScope,
-    TableRef,
+    AdminFeature, DbConnState, DbConnection, DbKind, DbListing, DbNode, DbObject, ObjectKind,
+    StructureScope, TableRef, engine_has_advanced,
 };
 use kubiq_proto::ids::{DbConnId, DbProbeId};
 
@@ -35,7 +35,7 @@ pub enum NodeKind {
     },
     /// A line of text under a node: "(no objects)".
     Note,
-    /// The Admin group under an advanced PostgreSQL connection, after its databases.
+    /// The Admin group under an advanced connection, after its databases.
     Admin,
     /// A row of the Admin group, named by its entry in `ext::db_admin`: a press runs the entry.
     AdminPanel(SlotId),
@@ -46,7 +46,10 @@ pub enum NodeKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AdminPanel {
     Activity,
+    /// PostgreSQL's principals panel.
     Roles,
+    /// SQL Server's principals panel: the same panel as [`Self::Roles`], under its own row.
+    Logins,
     Tablespaces,
     Settings,
 }
@@ -56,6 +59,7 @@ impl AdminPanel {
         match self {
             AdminPanel::Activity => ids::DB_ADMIN_ACTIVITY,
             AdminPanel::Roles => ids::DB_ADMIN_ROLES,
+            AdminPanel::Logins => ids::DB_ADMIN_LOGINS,
             AdminPanel::Tablespaces => ids::DB_ADMIN_TABLESPACES,
             AdminPanel::Settings => ids::DB_ADMIN_SETTINGS,
         }
@@ -249,10 +253,11 @@ impl Node {
     }
 }
 
-/// The Admin group of an advanced connection, with one row per `ext::db_admin` group entry.
-fn admin_group(pid: &str, conn: DbConnId) -> Node {
+/// The Admin group of an advanced connection of `kind`, with one row per `ext::db_admin` group
+/// entry drawn for that engine.
+fn admin_group(pid: &str, conn: DbConnId, kind: DbKind) -> Node {
     let mut group = Node::new(pid, "a", conn, NodeKind::Admin, "Admin");
-    group.children = crate::ext::db_admin::group_entries()
+    group.children = crate::ext::db_admin::group_entries(kind)
         .map(|entry| {
             Node::new(
                 &group.id,
@@ -277,7 +282,7 @@ fn fill(parent: &Node, kind: DbKind, listing: DbListing, advanced: bool) -> Vec<
                 .map(|name| Node::new(pid, "d", conn, NodeKind::Database(name.clone()), name))
                 .collect();
             if advanced {
-                nodes.push(admin_group(pid, conn));
+                nodes.push(admin_group(pid, conn, kind));
             }
             nodes
         }
@@ -460,6 +465,9 @@ pub enum DbMenuRow {
     Connection {
         /// Whether the host holds a live connection (`DbConnState::Connected`).
         connected: bool,
+        /// The advanced switch, when the connection can be advanced (PostgreSQL or SQL Server,
+        /// not read-only). `None`: the menu offers no toggle.
+        advanced: Option<bool>,
     },
     /// A database or a schema.
     Container,
@@ -481,6 +489,9 @@ pub enum DbMenuRow {
     AdvancedSchema,
     /// A sequence or a function of an advanced PostgreSQL connection: Properties and Copy DDL.
     AdvancedObject,
+    /// A table of an advanced connection whose engine serves table properties and none of the
+    /// PostgreSQL rows' other features (SQL Server): [`Self::Relation`]'s entries plus Properties.
+    PropsTable,
     Column,
 }
 
@@ -494,6 +505,10 @@ pub enum DbAction {
     Refresh,
     RefreshCounts,
     EditConnection,
+    /// Switch the connection's advanced mode on, and save it.
+    EnableAdvanced,
+    /// Switch the connection's advanced mode off, and save it.
+    DisableAdvanced,
     Remove,
     OpenData,
     OpenInSql,
@@ -525,7 +540,29 @@ pub enum DbAction {
 }
 
 impl DbMenuRow {
+    /// The advanced features the row's entries need. The row is offered only on a connection
+    /// whose engine serves all of them ([`DbTreeState::menu_row`]): a SQL Server table gets
+    /// [`Self::PropsTable`], never [`Self::AdvancedTable`] with its maintenance and COPY.
+    pub fn features(self) -> &'static [AdminFeature] {
+        use AdminFeature as F;
+        match self {
+            DbMenuRow::Connection { .. }
+            | DbMenuRow::Container
+            | DbMenuRow::Relation
+            | DbMenuRow::Column => &[],
+            DbMenuRow::AdvancedRelation => &[F::TableProps, F::Copy],
+            DbMenuRow::AdvancedTable | DbMenuRow::AdvancedMatview => {
+                &[F::TableProps, F::Maintenance, F::Copy]
+            }
+            DbMenuRow::AdvancedDatabase => &[F::ObjectProps, F::Maintenance, F::Backup],
+            DbMenuRow::AdvancedSchema => &[F::ObjectProps, F::Maintenance],
+            DbMenuRow::AdvancedObject => &[F::ObjectProps],
+            DbMenuRow::PropsTable => &[F::TableProps],
+        }
+    }
+
     /// Whether the row is one of an advanced PostgreSQL connection, below the connection itself.
+    /// An edition's menu entries attach to these rows only.
     pub fn is_advanced(self) -> bool {
         matches!(
             self,
@@ -548,6 +585,8 @@ impl DbAction {
             DbAction::Refresh => "Refresh",
             DbAction::RefreshCounts => "Refresh counts",
             DbAction::EditConnection => "Edit connection\u{2026}",
+            DbAction::EnableAdvanced => "Enable advanced mode",
+            DbAction::DisableAdvanced => "Disable advanced mode",
             DbAction::Remove => "Remove",
             DbAction::OpenData => "Open data",
             DbAction::OpenInSql => "Open in SQL editor",
@@ -595,15 +634,27 @@ const MAINTENANCE: [DbAction; 4] = [
 /// what the pick reads, so it is decided here rather than by whoever draws the list.
 pub fn db_menu_entries(row: DbMenuRow) -> Vec<DbAction> {
     let groups: Vec<Vec<DbAction>> = match row {
-        DbMenuRow::Connection { connected: true } => vec![
-            vec![DbAction::NewSql, DbAction::Refresh, DbAction::Disconnect],
-            DBML.to_vec(),
-            vec![DbAction::EditConnection, DbAction::Remove],
-        ],
-        DbMenuRow::Connection { connected: false } => vec![
-            vec![DbAction::Connect],
-            vec![DbAction::EditConnection, DbAction::Remove],
-        ],
+        DbMenuRow::Connection {
+            connected,
+            advanced,
+        } => {
+            let mut manage = vec![DbAction::EditConnection];
+            match advanced {
+                Some(false) => manage.push(DbAction::EnableAdvanced),
+                Some(true) => manage.push(DbAction::DisableAdvanced),
+                None => {}
+            }
+            manage.push(DbAction::Remove);
+            if connected {
+                vec![
+                    vec![DbAction::NewSql, DbAction::Refresh, DbAction::Disconnect],
+                    DBML.to_vec(),
+                    manage,
+                ]
+            } else {
+                vec![vec![DbAction::Connect], manage]
+            }
+        }
         DbMenuRow::Container => vec![
             vec![DbAction::NewSql, DbAction::RefreshCounts],
             DBML.to_vec(),
@@ -659,6 +710,12 @@ pub fn db_menu_entries(row: DbMenuRow) -> Vec<DbAction> {
             vec![DbAction::Properties, DbAction::CopyDdl],
             vec![DbAction::CopyName],
         ],
+        DbMenuRow::PropsTable => vec![
+            vec![DbAction::OpenData, DbAction::OpenInSql],
+            vec![DbAction::Properties],
+            vec![DbAction::CopyName, DbAction::Refresh],
+            DBML.to_vec(),
+        ],
         DbMenuRow::Column => vec![vec![DbAction::CopyName]],
     };
     let mut groups = groups;
@@ -669,7 +726,8 @@ pub fn db_menu_entries(row: DbMenuRow) -> Vec<DbAction> {
             .enumerate()
             .filter(|(_, entry)| match entry.place {
                 crate::ext::db_admin::DbAdminPlace::Menu(when) => when(row),
-                crate::ext::db_admin::DbAdminPlace::Group => false,
+                crate::ext::db_admin::DbAdminPlace::Group
+                | crate::ext::db_admin::DbAdminPlace::GroupWhen(_) => false,
             })
             .map(|(index, _)| DbAction::Ext(index))
             .collect();
@@ -685,6 +743,12 @@ pub fn db_menu_entries(row: DbMenuRow) -> Vec<DbAction> {
         items.extend(group);
     }
     items
+}
+
+/// What the menu's advanced toggle reads from a saved connection: the switch, when the engine has
+/// an advanced mode (PostgreSQL, SQL Server) and the connection is not read-only. `None` hides it.
+pub fn advanced_switch(conn: &DbConnection) -> Option<bool> {
+    (engine_has_advanced(conn.config.kind) && !conn.config.read_only).then_some(conn.advanced)
 }
 
 /// The explorer's right-click menu: where it opened, which row it is about, and which tick of
@@ -735,8 +799,9 @@ pub struct DbTreeState {
     /// The tree as a focus of its own, separate from the filter above it. Made in `render`, where
     /// there is a `Context`.
     pub focus: Option<FocusHandle>,
-    /// The connections in advanced mode: their root lists the Admin group.
-    pub advanced: std::collections::HashSet<DbConnId>,
+    /// The connections in advanced mode, with their engine: their root lists the Admin group,
+    /// and their rows offer what the engine serves ([`Self::serves`]).
+    pub advanced: HashMap<DbConnId, DbKind>,
     /// The Test each settings row last sent, looked up in `DbState::probes`.
     pub tests: HashMap<DbConnId, DbProbeId>,
     /// The password prompt's field, made when the prompt first needs one.
@@ -750,7 +815,7 @@ impl DbTreeState {
         self.advanced = connections
             .iter()
             .filter(|conn| conn.is_advanced())
-            .map(|conn| conn.id)
+            .map(|conn| (conn.id, conn.config.kind))
             .collect();
         let mut held = std::mem::take(&mut self.roots);
         self.roots = connections
@@ -935,7 +1000,7 @@ impl DbTreeState {
         asked: &DbNode,
         result: Result<DbListing, kubiq_proto::db::DbFailure>,
     ) {
-        let advanced = self.advanced.contains(&conn);
+        let advanced = self.advanced.contains_key(&conn);
         let Some(root) = self.root_mut(conn) else {
             return;
         };
@@ -995,31 +1060,60 @@ impl DbTreeState {
             .map(|row| row.node.id.clone())
     }
 
-    /// The row the menu or a key is about, with the connection state its kind depends on.
-    pub fn menu_row(&self, conn: DbConnId, id: &str, state: &DbConnState) -> Option<DbMenuRow> {
+    /// Whether `conn` is in advanced mode and its engine serves `feature`.
+    pub fn serves(&self, conn: DbConnId, feature: AdminFeature) -> bool {
+        self.advanced
+            .get(&conn)
+            .is_some_and(|kind| feature.served_by(*kind))
+    }
+
+    /// The first of `rows` whose features `conn` serves ([`DbMenuRow::features`]). The last row
+    /// needs none.
+    fn first_served(&self, conn: DbConnId, rows: &[DbMenuRow]) -> DbMenuRow {
+        rows.iter()
+            .copied()
+            .find(|row| row.features().iter().all(|f| self.serves(conn, *f)))
+            .unwrap_or(DbMenuRow::Container)
+    }
+
+    /// The row the menu or a key is about, with the connection state its kind depends on, and
+    /// the richest row the connection's engine serves.
+    pub fn menu_row(
+        &self,
+        conn: DbConnId,
+        id: &str,
+        state: &DbConnState,
+        advanced: Option<bool>,
+    ) -> Option<DbMenuRow> {
         let node = self.node(conn, id)?;
         Some(match &node.kind {
             NodeKind::Connection => DbMenuRow::Connection {
                 connected: matches!(state, DbConnState::Connected { .. }),
+                advanced,
             },
-            NodeKind::Database(_) if self.advanced.contains(&conn) => DbMenuRow::AdvancedDatabase,
-            NodeKind::Schema { .. } if self.advanced.contains(&conn) => DbMenuRow::AdvancedSchema,
-            NodeKind::Database(_) | NodeKind::Schema { .. } => DbMenuRow::Container,
-            NodeKind::Object(obj)
-                if obj.kind == ObjectKind::Table && self.advanced.contains(&conn) =>
-            {
-                DbMenuRow::AdvancedTable
+            NodeKind::Database(_) => {
+                self.first_served(conn, &[DbMenuRow::AdvancedDatabase, DbMenuRow::Container])
             }
-            NodeKind::Object(obj)
-                if obj.kind == ObjectKind::MaterializedView && self.advanced.contains(&conn) =>
-            {
-                DbMenuRow::AdvancedMatview
+            NodeKind::Schema { .. } => {
+                self.first_served(conn, &[DbMenuRow::AdvancedSchema, DbMenuRow::Container])
             }
-            NodeKind::Object(obj) if obj.kind.is_relation() && self.advanced.contains(&conn) => {
-                DbMenuRow::AdvancedRelation
+            NodeKind::Object(obj) if obj.kind == ObjectKind::Table => self.first_served(
+                conn,
+                &[
+                    DbMenuRow::AdvancedTable,
+                    DbMenuRow::PropsTable,
+                    DbMenuRow::Relation,
+                ],
+            ),
+            NodeKind::Object(obj) if obj.kind == ObjectKind::MaterializedView => {
+                self.first_served(conn, &[DbMenuRow::AdvancedMatview, DbMenuRow::Relation])
             }
-            NodeKind::Object(obj) if obj.kind.is_relation() => DbMenuRow::Relation,
-            NodeKind::Object(_) if self.advanced.contains(&conn) => DbMenuRow::AdvancedObject,
+            NodeKind::Object(obj) if obj.kind.is_relation() => {
+                self.first_served(conn, &[DbMenuRow::AdvancedRelation, DbMenuRow::Relation])
+            }
+            NodeKind::Object(_) if self.serves(conn, AdminFeature::ObjectProps) => {
+                DbMenuRow::AdvancedObject
+            }
             NodeKind::Column { .. } => DbMenuRow::Column,
             NodeKind::Object(_)
             | NodeKind::Group(_)
@@ -1281,8 +1375,14 @@ mod tests {
     #[test]
     fn the_menu_offers_each_kind_of_row_its_own_entries() {
         use DbAction::*;
-        let connected = DbMenuRow::Connection { connected: true };
-        let idle = DbMenuRow::Connection { connected: false };
+        let connected = DbMenuRow::Connection {
+            connected: true,
+            advanced: None,
+        };
+        let idle = DbMenuRow::Connection {
+            connected: false,
+            advanced: None,
+        };
         assert_eq!(
             db_menu_entries(connected),
             [
@@ -1359,33 +1459,84 @@ mod tests {
     }
 
     #[test]
+    fn the_advanced_toggle_sits_with_edit_and_flips_its_label() {
+        use DbAction::*;
+        for connected in [true, false] {
+            let off = db_menu_entries(DbMenuRow::Connection {
+                connected,
+                advanced: Some(false),
+            });
+            let on = db_menu_entries(DbMenuRow::Connection {
+                connected,
+                advanced: Some(true),
+            });
+            assert_eq!(
+                off[off.len() - 3..],
+                [EditConnection, EnableAdvanced, Remove]
+            );
+            assert_eq!(
+                on[on.len() - 3..],
+                [EditConnection, DisableAdvanced, Remove]
+            );
+        }
+        assert_eq!(EnableAdvanced.label(), "Enable advanced mode");
+        assert_eq!(DisableAdvanced.label(), "Disable advanced mode");
+    }
+
+    #[test]
+    fn the_advanced_switch_is_offered_on_postgres_and_sql_server_unless_read_only() {
+        let mut conn = connection("c");
+        assert_eq!(advanced_switch(&conn), Some(false));
+        conn.advanced = true;
+        assert_eq!(advanced_switch(&conn), Some(true));
+        conn.config.kind = DbKind::MsSql;
+        assert_eq!(advanced_switch(&conn), Some(true));
+        for kind in [DbKind::Sqlite, DbKind::MySql] {
+            conn.config.kind = kind;
+            assert_eq!(advanced_switch(&conn), None, "{kind:?}");
+        }
+        conn.config.kind = DbKind::Postgres;
+        conn.config.read_only = true;
+        assert_eq!(advanced_switch(&conn), None, "read-only");
+    }
+
+    #[test]
     fn the_menu_row_follows_the_node_and_the_connection_state() {
         let (tree, id) = loaded();
         let up = DbConnState::Connected {
             server: "16".into(),
         };
         assert_eq!(
-            tree.menu_row(id, &id.to_string(), &up),
-            Some(DbMenuRow::Connection { connected: true })
+            tree.menu_row(id, &id.to_string(), &up, Some(false)),
+            Some(DbMenuRow::Connection {
+                connected: true,
+                advanced: Some(false)
+            })
         );
         assert_eq!(
-            tree.menu_row(id, &id.to_string(), &DbConnState::Idle),
-            Some(DbMenuRow::Connection { connected: false })
+            tree.menu_row(id, &id.to_string(), &DbConnState::Idle, None),
+            Some(DbMenuRow::Connection {
+                connected: false,
+                advanced: None
+            })
         );
         let group = &tree.root(id).unwrap().children[0].children[0].children[0];
         assert_eq!(
-            tree.menu_row(id, &group.id, &up),
+            tree.menu_row(id, &group.id, &up, None),
             None,
             "a group has no menu"
         );
         let table = &group.children[0];
-        assert_eq!(tree.menu_row(id, &table.id, &up), Some(DbMenuRow::Relation));
+        assert_eq!(
+            tree.menu_row(id, &table.id, &up, None),
+            Some(DbMenuRow::Relation)
+        );
         // an advanced connection's table adds Properties and Copy DDL, then the four
         // maintenance statements, each flat in its own group
         let table_id = table.id.clone();
         let mut tree = tree;
-        tree.advanced.insert(id);
-        let row = tree.menu_row(id, &table_id, &up).unwrap();
+        tree.advanced.insert(id, DbKind::Postgres);
+        let row = tree.menu_row(id, &table_id, &up, None).unwrap();
         assert_eq!(row, DbMenuRow::AdvancedTable);
         use super::super::maintenance::MaintKind as M;
         use DbAction::*;
@@ -1433,6 +1584,35 @@ mod tests {
             ]
         );
         assert_eq!(tree.databases(id), vec!["shop".to_string()]);
+
+        // An advanced SQL Server connection: a table offers Properties only, and no PostgreSQL
+        // row (maintenance, COPY, backup, object properties) is ever offered.
+        tree.advanced.insert(id, DbKind::MsSql);
+        let row = tree.menu_row(id, &table_id, &up, None).unwrap();
+        assert_eq!(row, DbMenuRow::PropsTable);
+        assert!(
+            !row.is_advanced(),
+            "an edition's PostgreSQL entries stay off"
+        );
+        assert_eq!(
+            db_menu_entries(row),
+            [
+                OpenData, OpenInSql, Separator, Properties, Separator, CopyName, Refresh,
+                Separator, CopyDbml, OpenDbml
+            ]
+        );
+        let shop = tree.root(id).unwrap().children[0].id.clone();
+        assert_eq!(
+            tree.menu_row(id, &shop, &up, None),
+            Some(DbMenuRow::Container)
+        );
+        let schema = tree.root(id).unwrap().children[0].children[0].id.clone();
+        assert_eq!(
+            tree.menu_row(id, &schema, &up, None),
+            Some(DbMenuRow::Container)
+        );
+        assert!(tree.serves(id, AdminFeature::TableProps));
+        assert!(!tree.serves(id, AdminFeature::ObjectProps));
     }
 
     #[test]

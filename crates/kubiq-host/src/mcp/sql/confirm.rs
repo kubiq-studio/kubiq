@@ -24,7 +24,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use kubiq_db::pg::change::{PgChange, batch_is_transactional};
+use kubiq_db::admin::AdminBatch;
 use kubiq_proto::ask::{AskOption, AskOutcome, AskQuestion};
 use kubiq_proto::db::{DbEditFailure, DbFailureKind, RowEdit, TableRef};
 use kubiq_proto::ids::{AskId, ProjectId};
@@ -68,7 +68,7 @@ pub enum Write {
     },
     /// `apply_changes`: advanced-mode changes, rendered again by the host and run as one unit.
     Changes {
-        changes: Vec<PgChange>,
+        changes: AdminBatch,
         timeout: Duration,
     },
     /// `edit_rows`: row edits of one table, in one transaction.
@@ -451,7 +451,14 @@ pub fn failed_batch(
              have run.\nError: {text}\nRead the database again before you retry."
         );
     }
-    let what = if failure.statement.is_empty() {
+    // `u32::MAX` names no change: the batch failed before its first step, or at its `COMMIT`.
+    let what = if failure.index == u32::MAX {
+        if failure.statement.is_empty() {
+            "before any statement ran".to_string()
+        } else {
+            format!("at {}, after every {unit}", failure.statement)
+        }
+    } else if failure.statement.is_empty() {
         format!("at {unit} {} before any statement ran", failure.index + 1)
     } else {
         format!("at {unit} {}: {}", failure.index + 1, failure.statement)
@@ -462,11 +469,6 @@ pub fn failed_batch(
         "The batch could not run in a transaction: the statements before it stay applied."
     };
     format!("Failed {what}\nError: {text}\n{after}")
-}
-
-/// Whether a batch of changes runs as one transaction.
-pub fn transactional(changes: &[PgChange]) -> bool {
-    batch_is_transactional(changes)
 }
 
 #[cfg(test)]
@@ -485,6 +487,7 @@ mod tests {
             agent: DbAgentSettings::default(),
             read_only: false,
             advanced: true,
+            extensions: true,
         }
     }
 
@@ -696,6 +699,45 @@ mod tests {
     }
 
     #[test]
+    fn a_sql_server_batch_previews_in_run_order_with_its_password_masked() {
+        use kubiq_db::admin::Render;
+        use kubiq_db::mssql::change::{LoginSource, MsChange, MsPassword};
+        let changes = AdminBatch::Ms(vec![
+            MsChange::DropLogin { name: "old".into() },
+            MsChange::CreateLogin {
+                name: "new".into(),
+                source: LoginSource::Password {
+                    password: MsPassword("s3cret".into()),
+                    must_change: false,
+                },
+                options: Default::default(),
+            },
+        ]);
+        let mut write = pending(AgentId::generate());
+        write.conn.kind = DbKind::MsSql;
+        write.tool = "apply_changes";
+        write.preview = changes.render(Render::Preview).unwrap();
+        write.write = Write::Changes {
+            changes,
+            timeout: Duration::from_secs(1),
+        };
+        let question = write.question();
+        let sql = question.options[0].preview.clone().unwrap();
+        // The drops run first (`kubiq_db::mssql::change::phase`), so a name is free to reuse.
+        assert!(sql.starts_with("DROP LOGIN [old];"), "{sql}");
+        assert!(
+            sql.ends_with("CREATE LOGIN [new] WITH PASSWORD = N'xxxxxx';"),
+            "{sql}"
+        );
+        assert!(!sql.contains("s3cret"), "{sql}");
+        assert!(
+            question.question.contains("2 schema or role changes"),
+            "{}",
+            question.question
+        );
+    }
+
+    #[test]
     fn a_failed_batch_names_the_change_and_a_lost_wait_is_unknown() {
         use kubiq_proto::db::DbFailure;
         let at = |index, statement: &str, kind| DbEditFailure {
@@ -715,5 +757,21 @@ mod tests {
         assert!(text.contains("outcome is unknown"), "{text}");
         assert!(!text.contains("before any statement"), "{text}");
         assert!(text.contains("Read the database again"), "{text}");
+        // An index of u32::MAX names no change, and does not overflow.
+        let text = failed_batch(
+            &at(u32::MAX, "COMMIT", DbFailureKind::Query),
+            true,
+            "change",
+            "boom",
+        );
+        assert!(text.contains("at COMMIT, after every change"), "{text}");
+        let text = failed_batch(
+            &at(u32::MAX, "", DbFailureKind::Query),
+            true,
+            "change",
+            "boom",
+        );
+        assert!(text.contains("Failed before any statement ran"), "{text}");
+        assert!(!text.contains("change 0"), "{text}");
     }
 }

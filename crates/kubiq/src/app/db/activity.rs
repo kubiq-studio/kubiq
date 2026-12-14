@@ -470,7 +470,11 @@ impl AppState {
                 }
                 _ => None,
             })
-            .filter(|conn| open.db.connection(*conn).is_some_and(|c| c.is_advanced()))
+            .filter(|conn| {
+                open.db
+                    .connection(*conn)
+                    .is_some_and(|c| c.serves(kubiq_proto::db::AdminFeature::Activity))
+            })
             .collect();
         if let Some(open) = self.projects.get_mut(&project) {
             for conn in restored {

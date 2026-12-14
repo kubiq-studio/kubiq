@@ -28,6 +28,8 @@ mod analyzer;
 mod copy;
 mod explorer;
 mod maintenance;
+mod ms_props;
+mod ms_roles;
 mod object;
 mod pg_settings;
 mod roles;
@@ -320,14 +322,14 @@ impl AppState {
         query
     }
 
-    /// Run a batch of advanced-mode changes as one unit. Answers the request's id: the tab keeps
-    /// it. Answered with `DbAdminApplied`.
+    /// Run a batch of advanced-mode changes as one unit, on a connection of the batch's engine.
+    /// Answers the request's id: the tab keeps it. Answered with `DbAdminApplied`.
     pub fn apply_db_admin(
         &mut self,
         project: ProjectId,
         conn: DbConnId,
         database: Option<String>,
-        changes: Vec<kubiq_proto::db::PgChange>,
+        changes: kubiq_proto::db::AdminBatch,
     ) -> DbQueryId {
         let request = DbQueryId::generate();
         self.bus.send(Message::DbAdminApply {
@@ -680,9 +682,9 @@ impl AppState {
                     .activity
                     .iter()
                     .filter(|tab| {
-                        open.db
-                            .connection(tab.conn)
-                            .is_some_and(|conn| !conn.is_advanced())
+                        open.db.connection(tab.conn).is_some_and(|conn| {
+                            !conn.serves(kubiq_proto::db::AdminFeature::Activity)
+                        })
                     })
                     .map(|tab| tab.key.clone())
                     .collect();
@@ -699,11 +701,10 @@ impl AppState {
                     .roles
                     .iter()
                     .filter(|tab| {
-                        tab.batch.is_empty()
-                            && open
-                                .db
-                                .connection(tab.conn)
-                                .is_some_and(|conn| !conn.is_advanced())
+                        tab.pending().is_empty()
+                            && open.db.connection(tab.conn).is_some_and(|conn| {
+                                !conn.serves(kubiq_proto::db::AdminFeature::Principals)
+                            })
                     })
                     .map(|tab| tab.key.clone())
                     .collect();

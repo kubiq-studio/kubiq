@@ -98,6 +98,7 @@ mod structure;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+pub use mssql::{MsBatchError, MsSql, MsStep};
 pub use sqlite::create_sqlite_database;
 
 use crate::conn::{ConnectionConfig, DbKind};
@@ -357,6 +358,12 @@ pub trait Connection: Send {
     ) -> Result<Option<crate::pg::copy::CopyOutcome>> {
         Ok(None)
     }
+
+    /// The SQL Server session behind this connection, for the methods only that driver has (its
+    /// advanced-mode reads and apply). `None` on every other engine.
+    fn as_mssql(&mut self) -> Option<&mut MsSql> {
+        None
+    }
 }
 
 /// Where [`Connection::execute_noticed`] hands each notice. Called on the thread that runs the
@@ -380,7 +387,11 @@ fn strip_terminator(sql: &str) -> &str {
 /// The text the statement log writes for `sql`: [`crate::model::SECRET_STATEMENT`] when
 /// `opts.secret`, else `sql`.
 fn loggable<'a>(sql: &'a str, opts: &ExecOptions) -> &'a str {
-    if opts.secret { crate::model::SECRET_STATEMENT } else { sql }
+    if opts.secret {
+        crate::model::SECRET_STATEMENT
+    } else {
+        sql
+    }
 }
 
 /// Log one statement on target `kubiq_db::sql` and pass its result through.

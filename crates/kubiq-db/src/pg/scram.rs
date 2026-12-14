@@ -37,7 +37,8 @@ pub fn verifier_with(password: &str, salt: &[u8], iterations: u32) -> String {
 /// `(StoredKey, ServerKey)` (RFC 5802 §3).
 fn keys(password: &str, salt: &[u8], iterations: u32) -> ([u8; 32], [u8; 32]) {
     // libpq: a password SASLprep refuses is used as its raw bytes
-    let prepared = stringprep::saslprep(password).map_or_else(|_| password.to_string(), |p| p.into_owned());
+    let prepared =
+        stringprep::saslprep(password).map_or_else(|_| password.to_string(), |p| p.into_owned());
     let salted = hi(prepared.as_bytes(), salt, iterations);
     let client_key = hmac(&salted, b"Client Key");
     let stored: [u8; 32] = Sha256::digest(client_key).into();
@@ -45,7 +46,8 @@ fn keys(password: &str, salt: &[u8], iterations: u32) -> ([u8; 32], [u8; 32]) {
 }
 
 fn hmac(key: &[u8], data: &[u8]) -> [u8; 32] {
-    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("HMAC takes a key of any length");
+    let mut mac =
+        <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("HMAC takes a key of any length");
     mac.update(data);
     mac.finalize().into_bytes().into()
 }
@@ -73,7 +75,10 @@ mod tests {
     fn the_rfc_7677_exchange_checks_against_the_verifier() {
         let salt = STANDARD.decode("W22ZaJ0SNY7soEsUEjb6gQ==").unwrap();
         let v = verifier_with("pencil", &salt, 4096);
-        let (head, keys) = v.split_once('$').and_then(|(_, rest)| rest.split_once('$')).unwrap();
+        let (head, keys) = v
+            .split_once('$')
+            .and_then(|(_, rest)| rest.split_once('$'))
+            .unwrap();
         assert_eq!(head, "4096:W22ZaJ0SNY7soEsUEjb6gQ==");
         assert!(v.starts_with("SCRAM-SHA-256$4096:"));
         let (stored, server) = keys.split_once(':').unwrap();
@@ -87,9 +92,15 @@ mod tests {
             STANDARD.encode(hmac(&server, auth.as_bytes())),
             "6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4="
         );
-        let proof = STANDARD.decode("dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=").unwrap();
+        let proof = STANDARD
+            .decode("dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=")
+            .unwrap();
         let signature = hmac(&stored, auth.as_bytes());
-        let client_key: Vec<u8> = proof.iter().zip(signature.iter()).map(|(a, b)| a ^ b).collect();
+        let client_key: Vec<u8> = proof
+            .iter()
+            .zip(signature.iter())
+            .map(|(a, b)| a ^ b)
+            .collect();
         assert_eq!(Sha256::digest(&client_key).as_slice(), stored.as_slice());
     }
 

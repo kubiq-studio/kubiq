@@ -19,8 +19,8 @@ use kubiq_db::conn::DbKind;
 use kubiq_db::sql;
 use kubiq_proto::bus::Mailbox;
 use kubiq_proto::db::{
-    DbAgentAccess, DbAgentSettings, DbEditFailure, DbFailure, DbFailureKind, DbListing, DbNode,
-    DbOutcome, PgActivity, PgChange, PgRole, StructureScope, TableProps, TableRef,
+    AdminBatch, DbAgentAccess, DbAgentSettings, DbEditFailure, DbFailure, DbFailureKind, DbListing,
+    DbNode, DbOutcome, PgActivity, Principals, StructureScope, TableProps, TableRef,
 };
 use kubiq_proto::ids::{DbConnId, DbQueryId, DbSessionId, ProjectId};
 use kubiq_proto::messages::Message;
@@ -50,9 +50,15 @@ pub struct AgentConn {
     pub agent: DbAgentSettings,
     /// The connection itself is read-only, whatever its agent access.
     pub read_only: bool,
-    /// The PostgreSQL advanced mode is in effect (`StoredConnection::advanced`, already forced off
-    /// for another engine and for a read-only connection). The SQL servers' advanced tools need it.
+    /// The advanced mode is in effect (`StoredConnection::advanced`, already forced off for an
+    /// engine without one and for a read-only connection). The SQL servers' advanced tools need
+    /// it, and each also needs an engine that serves it (`AdminFeature::served_by`).
     pub advanced: bool,
+    /// The advanced mode is in effect and serves an edition's agent tools
+    /// ([`AdminFeature::Extensions`]): so far, an advanced PostgreSQL connection only. An advanced
+    /// SQL Server connection reads `false` here, as it does in [`super::ReachConn::advanced`], so
+    /// an edition's PostgreSQL tool never runs on it.
+    pub extensions: bool,
 }
 
 /// One run an agent asks for.
@@ -135,6 +141,7 @@ impl AgentDb {
                 agent: c.agent,
                 read_only: c.config.read_only,
                 advanced: c.advanced,
+                extensions: super::reach::serves_extensions(c.advanced, c.config.kind),
             })
             .collect()
     }
@@ -312,8 +319,8 @@ impl AgentDb {
     }
 
     /// Run a batch of advanced-mode changes on `conn`, as one unit (one transaction unless a
-    /// change cannot run in one, see `kubiq_db::pg::change::batch_is_transactional`). The host
-    /// renders the changes itself. Needs a PostgreSQL connection with the advanced mode on and
+    /// change cannot run in one, see [`AdminBatch::is_transactional`]). The host renders the
+    /// changes itself. Needs a connection of the batch's engine with the advanced mode on and
     /// agent access `rw`, and the connection must not be read-only. `timeout` is for the whole
     /// batch, from this call: each statement may take what is left of it, and a statement with
     /// no time left fails with `Timeout`, the batch rolled back when it is one transaction. With
@@ -330,7 +337,7 @@ impl AgentDb {
         project_path: &Path,
         conn: DbConnId,
         database: Option<String>,
-        changes: Vec<PgChange>,
+        changes: AdminBatch,
         timeout: Duration,
     ) -> Result<u32, DbEditFailure> {
         let fail = |failure: DbFailure| DbEditFailure {
@@ -338,9 +345,7 @@ impl AgentDb {
             statement: String::new(),
             failure,
         };
-        let stored = self
-            .eligible(project, project_path, conn)
-            .map_err(fail)?;
+        let stored = self.eligible(project, project_path, conn).map_err(fail)?;
         if stored.agent.access != DbAgentAccess::Rw || stored.config.read_only {
             return Err(fail(DbFailure::new(
                 DbFailureKind::ReadOnly,
@@ -352,9 +357,11 @@ impl AgentDb {
         let (reply, answer) = flume::bounded(1);
         // with no database named, a batch of database changes runs in the maintenance database,
         // as the object panel runs it: a rename or a drop cannot run in the database it acts on
-        let database = database
-            .or_else(|| kubiq_db::pg::objects::batch_database(&changes).map(str::to_string))
-            .or(stored.config.database);
+        let pg_database = match &changes {
+            AdminBatch::Pg(pg) => kubiq_db::pg::objects::batch_database(pg).map(str::to_string),
+            AdminBatch::Ms(_) => None,
+        };
+        let database = database.or(pg_database).or(stored.config.database);
         let job = Job::AgentApply {
             query,
             database,
@@ -396,9 +403,7 @@ impl AgentDb {
             statement: String::new(),
             failure,
         };
-        let stored = self
-            .eligible(project, project_path, conn)
-            .map_err(fail)?;
+        let stored = self.eligible(project, project_path, conn).map_err(fail)?;
         if stored.agent.access != DbAgentAccess::Rw || stored.config.read_only {
             return Err(fail(DbFailure::new(
                 DbFailureKind::ReadOnly,
@@ -431,16 +436,20 @@ impl AgentDb {
         }
     }
 
-    /// Every role of an advanced PostgreSQL connection. Blocks for at most `timeout`.
+    /// The principals of an advanced connection: PostgreSQL every role, SQL Server the logins and
+    /// server roles and the users and roles of `database` (`None`: the connection's own). Blocks
+    /// for at most `timeout`.
     pub fn roles(
         &self,
         agent_key: &str,
         project: ProjectId,
         project_path: &Path,
         conn: DbConnId,
+        database: Option<String>,
         timeout: Duration,
-    ) -> Result<Vec<PgRole>, DbFailure> {
-        self.eligible(project, project_path, conn)?;
+    ) -> Result<Principals, DbFailure> {
+        let stored = self.eligible(project, project_path, conn)?;
+        let database = database.or(stored.config.database);
         let (reply, answer) = flume::bounded(1);
         self.submit(
             agent_key,
@@ -448,7 +457,7 @@ impl AgentDb {
             project_path,
             conn,
             None,
-            Job::AgentRoles { reply },
+            Job::AgentRoles { database, reply },
         );
         answer.recv_timeout(timeout).unwrap_or_else(|_| {
             Err(DbFailure::new(
@@ -742,7 +751,16 @@ impl AgentDb {
         task: super::utility::Task,
         timeout: Duration,
     ) -> super::maintenance::MaintenanceReport {
-        self.utility_from(project, project_path, conn, database, file, None, task, timeout)
+        self.utility_from(
+            project,
+            project_path,
+            conn,
+            database,
+            file,
+            None,
+            task,
+            timeout,
+        )
     }
 
     /// [`Self::utility`], the tool reading `copy` in place of `file`: a private copy of the
@@ -774,7 +792,9 @@ impl AgentDb {
         }
         // Inside the project, every symlink followed. A backup may make its folders there.
         let resolved = match &task {
-            super::utility::Task::Backup(_) => crate::files::path::resolve_for_create(project_path, file),
+            super::utility::Task::Backup(_) => {
+                crate::files::path::resolve_for_create(project_path, file)
+            }
             super::utility::Task::Restore(_) => crate::files::path::resolve(project_path, file),
         };
         let shown = file.to_string();
@@ -1036,8 +1056,10 @@ impl AgentDb {
     fn reap(&self) {
         self.inner.drop_where(|key, held| {
             let quiet = held.used.elapsed();
-            matches!(key, Key::Agent(..) | Key::Admin(None, _) | Key::Utility(None, _))
-                && (held.idle() && quiet > IDLE || quiet > STUCK)
+            matches!(
+                key,
+                Key::Agent(..) | Key::Admin(None, _) | Key::Utility(None, _)
+            ) && (held.idle() && quiet > IDLE || quiet > STUCK)
         });
         self.inner.reap_signals();
     }

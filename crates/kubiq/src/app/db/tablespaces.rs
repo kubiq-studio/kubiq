@@ -49,7 +49,7 @@ impl AppState {
         };
         db.tablespaces_tab(key)
             .and_then(|tab| db.connection(tab.conn))
-            .is_some_and(|conn| conn.is_advanced())
+            .is_some_and(|conn| conn.serves(kubiq_proto::db::AdminFeature::Tablespaces))
     }
 
     /// Open a connection's Tablespaces panel, or bring forward the one already open.
@@ -172,20 +172,26 @@ impl AppState {
         let Some(open) = self.projects.get_mut(&project) else {
             return;
         };
-        let advanced = |conn: DbConnId| open.db.connection(conn).is_some_and(|c| c.is_advanced());
+        let advanced = |conn: DbConnId, feature: kubiq_proto::db::AdminFeature| {
+            open.db.connection(conn).is_some_and(|c| c.serves(feature))
+        };
         let gone_conn = |conn: DbConnId| open.db.connection(conn).is_none();
         let spaces: Vec<String> = open
             .db
             .tablespaces
             .iter()
-            .filter(|tab| gone_conn(tab.conn) || (!advanced(tab.conn) && tab.batch.is_empty()))
+            .filter(|tab| {
+                gone_conn(tab.conn)
+                    || (!advanced(tab.conn, kubiq_proto::db::AdminFeature::Tablespaces)
+                        && tab.batch.is_empty())
+            })
             .map(|tab| tab.key.clone())
             .collect();
         let settings: Vec<String> = open
             .db
             .settings
             .iter()
-            .filter(|tab| !advanced(tab.conn))
+            .filter(|tab| !advanced(tab.conn, kubiq_proto::db::AdminFeature::Settings))
             .map(|tab| tab.key.clone())
             .collect();
         open.db.tablespaces.retain(|tab| !spaces.contains(&tab.key));
@@ -226,17 +232,23 @@ impl AppState {
         if !open.db.loaded {
             return;
         }
-        let advanced = |conn: &DbConnId| open.db.connection(*conn).is_some_and(|c| c.is_advanced());
+        let advanced = |feature: kubiq_proto::db::AdminFeature| {
+            move |conn: &DbConnId| open.db.connection(*conn).is_some_and(|c| c.serves(feature))
+        };
         let mut spaces = Vec::new();
         let mut settings = Vec::new();
         for kind in self.panels.keys() {
             match kind {
-                PanelKind::DbTablespaces(key) if open.db.tablespaces_tab(key).is_none() => {
-                    spaces.extend(db_tablespaces_from_key(key).filter(&advanced))
-                }
-                PanelKind::DbSettings(key) if open.db.settings_tab(key).is_none() => {
-                    settings.extend(db_settings_from_key(key).filter(&advanced))
-                }
+                PanelKind::DbTablespaces(key) if open.db.tablespaces_tab(key).is_none() => spaces
+                    .extend(
+                        db_tablespaces_from_key(key)
+                            .filter(advanced(kubiq_proto::db::AdminFeature::Tablespaces)),
+                    ),
+                PanelKind::DbSettings(key) if open.db.settings_tab(key).is_none() => settings
+                    .extend(
+                        db_settings_from_key(key)
+                            .filter(advanced(kubiq_proto::db::AdminFeature::Settings)),
+                    ),
                 _ => {}
             }
         }
@@ -673,7 +685,7 @@ impl AppState {
             cx.notify();
             return;
         }
-        let (conn, changes) = (tab.conn, tab.batch.batch());
+        let (conn, changes) = (tab.conn, kubiq_proto::db::AdminBatch::Pg(tab.batch.batch()));
         let request = self.apply_db_admin(project, conn, None, changes);
         if let Some(tab) = self.db_spaces_mut(key, cx) {
             tab.admin_request = Some(request);

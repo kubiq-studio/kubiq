@@ -23,6 +23,7 @@ pub mod explorer;
 pub mod jobs;
 pub mod keys;
 pub mod maintenance;
+pub mod ms_roles;
 pub mod object;
 pub mod pg_settings;
 pub mod plan_doc;

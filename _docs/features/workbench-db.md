@@ -5,7 +5,7 @@ kind: feature
 status: draft
 summary: The rail's opt-in DB mode — the project's saved database connections (PostgreSQL, MySQL/MariaDB, SQLite, SQL Server) and the Databases section that edits them, the explorer tree, table tabs that page, filter and edit rows, SQL tabs with a timer, Stop, Explain and a read-only guard enforced in three layers by the host, the DBML export, where `db.toml` and the sealed passwords live, and the `kubiq-db` engine and host sessions behind it.
 read_when: you are changing the DB mode — the explorer, a table or SQL tab, the connection form, the Databases settings section, the host's database sessions, how a password is kept, or the `kubiq-db` engine
-updated: 2026-12-13
+updated: 2026-12-14
 verified: 2026-11-10
 code_anchors: [crates/kubiq/src/state/db/open_file.rs, crates/kubiq/tests/db_open_file.rs, crates/kubiq-db/src/lib.rs, crates/kubiq-db/src/sql/readonly.rs, crates/kubiq-db/src/edit.rs, crates/kubiq-db/src/driver/mod.rs, crates/kubiq-db/src/dbml.rs, crates/kubiq-host/src/mcp/sql/confirm.rs, crates/kubiq-db/src/driver/structure.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-host/src/db/mod.rs, crates/kubiq-host/src/db/session.rs, crates/kubiq-host/src/db/jobs.rs, crates/kubiq-host/src/db/store.rs, crates/kubiq-host/src/db/secrets.rs, crates/kubiq-host/src/db/agent.rs, crates/kubiq-host/src/db/editors.rs, crates/kubiq-host/src/db/tunnel.rs, crates/kubiq/src/state/db/mod.rs, crates/kubiq/src/state/db/tree.rs, crates/kubiq/src/state/db/table.rs, crates/kubiq/src/state/db/sql.rs, crates/kubiq/src/state/db/pending.rs, crates/kubiq/src/app/db/mod.rs, crates/kubiq/src/app/db/table.rs, crates/kubiq/src/app/db/sql.rs, crates/kubiq/src/ui/db/mod.rs, crates/kubiq/src/ui/db/explorer.rs, crates/kubiq/src/ui/db/table.rs, crates/kubiq/src/ui/db/sql.rs, crates/kubiq/src/ui/db/conn_form.rs, crates/kubiq/src/ui/db/settings.rs]
 depends_on: [feat-workbench, tech-transport, tech-ui, tech-architecture]
@@ -59,7 +59,7 @@ SSH hosts saved in Settings; a profile since deleted is named as gone), read-onl
 `Read-write` — read-write is unavailable while the connection is read-only, and flagging it
 read-only drops an `rw` choice to `ro` — a **Default for agents** checkbox, disabled at `None`, a
 one-line description, and on SQL Server a warning that read-only is best-effort so the login should
-hold read-only rights; Save always sends these), on PostgreSQL an **Advanced mode** checkbox
+hold read-only rights; Save always sends these), on PostgreSQL and SQL Server an **Advanced mode** checkbox
 (disabled while the connection is read-only), and Test with its answer inline. A SQLite file is
 chosen through the host browse picker, or created with **New database…**, which picks a folder and
 asks for a file name. The explorer's header carries the same two entry points, **+** and a gear
@@ -86,7 +86,7 @@ name, case-insensitive, keeping each match's ancestors, and never fetches. A con
 where it stands — `connecting`, `failed` with a retry, a lock and `read-only` — and a table row
 carries its approximate row count, right-aligned (`~12.3k`); a synonym's own name is never truncated — its `-> target` label shrinks instead, with the full `db.schema.object` in its tooltip. Double-click on a table or view opens
 its tab. The right-click menu is per row: a connection offers Connect or Disconnect (with New SQL
-editor and Refresh when connected), Edit connection… and Remove; a database or schema, New SQL
+editor and Refresh when connected), Edit connection…, **Enable advanced mode** or **Disable advanced mode** (connected or idle, only on a PostgreSQL or SQL Server connection that is not read-only) and Remove; a database or schema, New SQL
 editor and Refresh counts; a table or view, Open data, Open in SQL editor (its `SELECT`
 prefilled), Copy name and Refresh; a column, Copy name. Down and Tab step from the filter onto the
 tree, Escape clears the query, Enter opens what the query landed on.
@@ -115,7 +115,7 @@ when it shows a view or synonym, or when its lock is on; the lock toggles on a r
 connection's table. A read-only tab hides `+ Row`, Delete and Apply, and its side form inspects a
 row without editing it.
 
-**An advanced PostgreSQL connection adds administration.** Its property views, the pending batch,
+**An advanced connection adds administration.** Its property views, the pending batch,
 the Admin group and its panels, the object panels, and the maintenance, backup, restore, import and
 export jobs belong to [DB advanced mode](./workbench-db-advanced.md).
 
@@ -179,7 +179,7 @@ The messages, ids and failure kinds are the database family of
 | Connection list | `<data dir>/db.toml`, tracked, no secret — follows the project's storage mode (`D173`) |
 | Sealed passwords | `<config root>/projects/<ulid>/local/db-secrets.toml`, per machine, never tracked |
 | Agent settings | `description` in `db.toml` (omitted when empty); `access` (`none`, `ro`, `rw`) and `default` in `<config root>/projects/<ulid>/local/db-agents.toml`, `[[agent]] id, access, default`, per machine, never tracked — a connection it does not name has no agent access |
-| Advanced mode | `advanced = true` in `db.toml`, omitted when off. `SaveDbConnection` carries it as `advanced`. It is in effect only when `DbConnection::is_advanced` (PostgreSQL, not read-only) |
+| Advanced mode | `advanced = true` in `db.toml`, omitted when off. `SaveDbConnection` carries it as `advanced`. It is in effect only when `DbConnection::is_advanced` (PostgreSQL or SQL Server, never read-only). The store's `normalise` and the connection form use the same test, `kubiq_proto::db::engine_has_advanced` |
 | SSH tunnel | `ssh = "<SSH profile id>"` on the same `[[agent]]` row of `db-agents.toml` — a profile is this machine's app setting — absent is a direct connection; the record and `SaveDbConnection` / `TestDbConnection` carry it as `ssh` |
 | Agent invariants | on every save and load: a read-only connection's `rw` reads `ro`; `none` is never the default; saving a default clears every other; several defaults on disk — the first in `db.toml`'s order wins |
 | Shared editors | host memory only, keyed `(agent, name)` per project; `rev` bumped per change of text, identical text no change |
@@ -273,9 +273,9 @@ the engine's guard); the write server sees `rw` connections only and adds `execu
 |---|---|
 | `list_connections` | name, engine, database, access, default, `advanced`, description |
 | `list_objects`, `describe_table` | databases, schemas, tables, views, sequences and functions (with their identity `args`), and a table's columns |
-| `table_properties` (advanced) | one table's `TableProps` as TOON: general, columns, constraints, indexes, privileges, statistics, DDL |
+| `table_properties` (advanced) | one table's properties as TOON, in the engine's own shape: general, columns, constraints, indexes, privileges, statistics, DDL |
 | `object_properties`, `object_ddl` (advanced) | one database, schema, view, sequence or function (`kind`, `name`, `schema?`, `database?`, `args?`) as TOON, or its DDL only. An overloaded function without `args` is refused, and the refusal lists the overloads |
-| `list_roles` (advanced) | every `PgRole` of the server |
+| `list_roles` (advanced) | every role of the server (`Principals`); on SQL Server `database?` picks the database whose users and roles it reads |
 | `list_tablespaces`, `list_settings` (advanced) | every `PgTablespace`; every `PgSetting`, `filter?` on the name |
 | `list_activity` (advanced) | the `PgActivity` of the server: sessions, locks, prepared transactions, counters; `database?` |
 | `cancel_backend`, `terminate_backend` (write only, advanced, confirmed) | `pg_cancel_backend` or `pg_terminate_backend` of one `pid` |
@@ -283,7 +283,7 @@ the engine's guard); the write server sees `rw` connections only and adds `execu
 | `backup_database`, `restore_database` (write only, advanced, confirmed) | `pg_dump` to, or `pg_restore` / `psql` from, a `file` inside the project; `options?` (`DumpOptions`, `RestoreOptions`), `timeout_ms?` (default 1 h). The confirm shows the command line. The report has the command, the time and the tool's output (the first 100 and the last 100 lines) |
 | `export_table` (advanced) | `COPY … TO STDOUT` of one table, view, materialized view or foreign table to a `path` inside the project; `columns?`, `options?` (`CopyOptions`), `timeout_ms?` (default 15 min). Both servers, not confirmed: it reads the table and writes only that file, and only a new one. A file that is there, or a path under `.git`, is refused |
 | `import_table` (write only, advanced, confirmed) | `COPY … FROM STDIN` of a file inside the project into one table; the same arguments. The confirm names the table, the file and the database, and says whether `on_error_ignore` skips rows. A file that changed after the confirm does not run. The report has the rows, the statement and the server's notices |
-| `preview_changes` | a JSON list of `PgChange`, rendered with `Render::Preview` (secrets masked); runs nothing, needs no connection |
+| `preview_changes` | a JSON list of `PgChange` or, with `engine` `sqlserver`, of `MsChange`, rendered with `Render::Preview` (secrets masked); runs nothing, needs no connection |
 | `export_dbml` | the structure as DBML text (see below); `schema?`, `tables?[]`, `timeout_ms?` |
 | `query` | one read-only statement |
 | `explain` (PostgreSQL) | the plan id and digest of one statement: totals, the five slowest nodes and the findings with their ids; `analyze?`, `buffers?`. Without `analyze` it runs under `BEGIN READ ONLY` with no confirm (planning can still run a function, see [the analyzer](./workbench-db-plan.md)). With `analyze` it is confirmed on both servers: it answers a request id, and the plan or the refusal is the next prompt. A statement that may write needs `rw` access too |
@@ -292,13 +292,14 @@ the engine's guard); the write server sees `rw` connections only and adds `execu
 | `show_plan`, `annotate_plan`, `propose` | show the plan's tab on a node, put a note on a node, add a proposal card. None runs anything, and none takes focus |
 | `try_index` (HypoPG) | a kept plan's statement planned again, read-only, as if `index` (one `CREATE INDEX`) existed: the delta, `index_used` and the what-if plan's id. Nothing is built |
 | `execute` (write only, confirmed) | up to 20 statements, each autocommitted, stopping at the first failure |
-| `apply_changes` (write only, advanced, confirmed) | up to 50 `PgChange`s, `timeout_ms?` for the whole batch (each statement runs with the time that is left), run as the window's batch is: one transaction unless a `CONCURRENTLY` index change, `CREATE`/`DROP TABLESPACE`, `CREATE`/`DROP DATABASE` or `ALTER DATABASE … SET TABLESPACE` forbids it, and such a change runs alone |
+| `apply_changes` (write only, advanced, confirmed) | up to 50 `PgChange`s or `MsChange`s, `timeout_ms?` for the whole batch (each statement runs with the time that is left), run as the window's batch is: one transaction unless a `CONCURRENTLY` index change, `CREATE`/`DROP TABLESPACE`, `CREATE`/`DROP DATABASE` or `ALTER DATABASE … SET TABLESPACE` forbids it, and such a change runs alone |
 | `edit_rows` (write only, confirmed) | up to 200 row edits of one table (`insert`, `update`, `delete`), as `RowEdit`s in one transaction; a key must name every primary key column |
 | `get_blob` | the rest of a cut or binary cell, by id |
 | `open_editor`, `read_editor`, `edit_editor`, `run_editor` | the named query editors shared with the user; a writing `run_editor` is confirmed |
 
-An *advanced* tool needs a connection whose PostgreSQL advanced mode is on (`AgentConn::advanced`,
-from `StoredConnection::advanced`). `PgChange` travels as its serde JSON: an object with one key,
+An *advanced* tool needs a connection whose advanced mode is on (`AgentConn::advanced`,
+from `StoredConnection::advanced`). Only `table_properties`, `list_roles`, `preview_changes` and
+`apply_changes` serve SQL Server. Every other advanced tool refuses it by name. A change travels as its serde JSON: an object with one key,
 the change kind, whose value holds the fields (`{"AddColumn": {"table": {"schema": "public",
 "name": "t"}, "column": {...}}}`). The tool description lists every kind and its fields.
 `edit_rows` reads each value as JSON against the column's type with `kubiq_db::value::parse_input`

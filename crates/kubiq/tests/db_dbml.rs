@@ -212,7 +212,10 @@ fn each_node_kind_asks_for_its_own_scope() {
 #[test]
 fn the_menu_offers_both_dbml_entries_on_the_right_rows() {
     for row in [
-        DbMenuRow::Connection { connected: true },
+        DbMenuRow::Connection {
+            connected: true,
+            advanced: None,
+        },
         DbMenuRow::Container,
         DbMenuRow::Relation,
     ] {
@@ -221,7 +224,10 @@ fn the_menu_offers_both_dbml_entries_on_the_right_rows() {
         assert!(entries.contains(&DbAction::OpenDbml), "{row:?}");
     }
     for row in [
-        DbMenuRow::Connection { connected: false },
+        DbMenuRow::Connection {
+            connected: false,
+            advanced: None,
+        },
         DbMenuRow::Column,
     ] {
         assert!(

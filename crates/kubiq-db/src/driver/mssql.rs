@@ -19,6 +19,13 @@
 //!   keeps the connection usable; if the attention fails the call answers `Disconnected`.
 //! - `approx_rows` is `sys.partitions.rows` of the heap or clustered index, summed over
 //!   partitions.
+//! - The advanced mode's reads and its apply are methods of [`MsSql`] only, not of
+//!   [`Connection`] (proposal §6.2): [`MsSql::server`], [`MsSql::table_props`] (`props.rs`),
+//!   [`MsSql::principals`] (`principals.rs`) and [`MsSql::run_batch`]. A caller holding a
+//!   `Box<dyn Connection>` reaches them through [`Connection::as_mssql`].
+
+mod principals;
+mod props;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -41,6 +48,7 @@ use super::{
     log_statement, loggable, plan, structure,
 };
 use crate::conn::{ConnectionConfig, DbKind, ParseError, SslMode};
+use crate::mssql::{MsPrincipals, MsServer};
 use crate::value::Value;
 
 type Tds = Client<Compat<TcpStream>>;
@@ -121,7 +129,8 @@ pub(super) fn open(cfg: &ConnectionConfig) -> Result<Box<dyn Connection>> {
     }))
 }
 
-struct MsSql {
+/// A SQL Server session. Its advanced-mode methods are not on [`Connection`].
+pub struct MsSql {
     // the client first: it must drop while its runtime is still alive
     client: Tds,
     rt: Runtime,
@@ -298,6 +307,22 @@ pub(super) const NATIVE_TYPE: &str = "CAST(CASE \
     + CAST(c.scale AS nvarchar(5)) + N')' \
    ELSE ty.name END AS nvarchar(200))";
 
+/// The server facts of [`MsSql::server`], every cell as text.
+const SERVER_QUERY: &str = "SELECT CAST(SERVERPROPERTY('ProductMajorVersion') AS nvarchar(20)), \
+       CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(40)), \
+       CAST(SERVERPROPERTY('Edition') AS nvarchar(200)), \
+       CAST(SERVERPROPERTY('EngineEdition') AS nvarchar(10)), \
+       CAST((SELECT compatibility_level FROM sys.databases WHERE name = DB_NAME()) AS nvarchar(10))";
+
+/// [`MsServer`] from the one row of [`SERVER_QUERY`].
+fn server_facts(rows: &[Vec<Option<String>>]) -> Result<MsServer> {
+    let r = rows
+        .first()
+        .ok_or_else(|| DbError::Query("the server did not answer its properties".into()))?;
+    let cell = |i: usize| r.get(i).and_then(|c| c.as_deref());
+    MsServer::parse(cell(0), cell(1), cell(2), cell(3), cell(4)).map_err(DbError::Query)
+}
+
 fn text(row: &Row, i: usize) -> Option<String> {
     row.try_get::<&str, _>(i).ok().flatten().map(str::to_string)
 }
@@ -334,6 +359,10 @@ impl MsSql {
 impl Connection for MsSql {
     fn kind(&self) -> DbKind {
         DbKind::MsSql
+    }
+
+    fn as_mssql(&mut self) -> Option<&mut MsSql> {
+        Some(self)
     }
 
     fn ping(&mut self) -> Result<()> {
@@ -594,7 +623,188 @@ impl Connection for MsSql {
     }
 }
 
+/// One statement of [`MsSql::run_batch`]: the T-SQL to run, and the text the statement log
+/// shows (a change's [`crate::mssql::change::Render::Preview`] text when it carries a secret).
+#[derive(Clone, Copy, Debug)]
+pub struct MsStep<'a> {
+    pub run: &'a str,
+    pub shown: &'a str,
+}
+
+/// Where [`MsSql::run_batch`] failed.
+#[derive(Debug)]
+pub enum MsBatchError {
+    /// Before any step ran: the connection is read-only, a transaction is open, or `BEGIN`
+    /// failed. Nothing changed.
+    BeforeAny(DbError),
+    /// The step at this index failed (or found no time left). A transactional batch is rolled
+    /// back; else the steps before it stay.
+    Step(usize, DbError),
+    /// Every step ran and `COMMIT` failed. On `Timeout`, `Cancelled` or `Disconnected` the
+    /// outcome is unknown: the server may have committed. Any other error rolled it back.
+    Commit(DbError),
+}
+
+/// The least time `BEGIN` and `COMMIT` get, even when the batch's time is spent: a `COMMIT`
+/// stopped early leaves the outcome unknown.
+pub const CONTROL_FLOOR: Duration = Duration::from_secs(5);
+
+/// The time left before `deadline`; `None` when there is no deadline.
+fn left(deadline: Option<Instant>) -> Option<Duration> {
+    deadline.map(|d| d.saturating_duration_since(Instant::now()))
+}
+
 impl MsSql {
+    /// A catalog query with every cell as text (each cell is cast to `nvarchar` by the query).
+    fn text_rows(&mut self, sql: &str) -> Result<Vec<Vec<Option<String>>>> {
+        Ok(self
+            .rows(sql)?
+            .iter()
+            .map(|r| (0..r.len()).map(|i| text(r, i)).collect())
+            .collect())
+    }
+
+    /// `database`, or the current one when it is empty (the login's default when none was
+    /// selected).
+    fn database_or_current(&mut self, database: &str) -> Result<String> {
+        match database_or_current(self.current.clone(), database) {
+            Ok(db) => Ok(db),
+            Err(_) => text(&self.rows("SELECT CAST(DB_NAME() AS nvarchar(128))")?[0], 0)
+                .ok_or_else(|| DbError::NotFound("no database selected".into())),
+        }
+    }
+
+    /// The server facts of proposal §2.3: `ProductMajorVersion`, `Edition`, `EngineEdition`, and
+    /// the `compatibility_level` of the current database. Unlogged.
+    pub fn server(&mut self) -> Result<MsServer> {
+        let rows = self.text_rows(SERVER_QUERY)?;
+        server_facts(&rows)
+    }
+
+    /// The advanced-mode property read of `[database].[schema].[table]` (empty `database`: the
+    /// current one): general facts, columns, constraints, indexes, permissions, statistics and
+    /// the scripted DDL. Catalog queries only, three-part names, unlogged.
+    pub fn table_props(
+        &mut self,
+        database: &str,
+        schema: &str,
+        table: &str,
+    ) -> Result<crate::mssql::TableProps> {
+        let db = self.database_or_current(database)?;
+        props::read(&db, schema, table, |sql| self.text_rows(sql))
+    }
+
+    /// The server's logins and server roles, and the users and roles of `database` (empty: the
+    /// current one), for the Logins and Users panels. Catalog queries only, unlogged.
+    pub fn principals(&mut self, database: &str) -> Result<MsPrincipals> {
+        let db = self.database_or_current(database)?;
+        let server = self.server()?;
+        principals::read(&db, &server, |sql| self.text_rows(sql))
+    }
+
+    /// Run a rendered change batch ([`crate::mssql::change::render`], in
+    /// [`crate::mssql::change::run_order`]). With `transactional`
+    /// ([`crate::mssql::change::batch_is_transactional`]) the batch runs as one transaction with
+    /// `XACT_ABORT ON`, and a failure rolls it all back; else statement by statement, stopping at
+    /// the first failure. The whole batch must end by `deadline` (`None`: no limit): each
+    /// statement may take the time left, a step that finds none left fails with `Timeout`, and
+    /// the cancel handle stops the running statement. `BEGIN` and `COMMIT` take the time left
+    /// too, and at least [`CONTROL_FLOOR`]. Each statement is logged as its `shown` text. Never
+    /// runs `USE`: the statements name their database. Answers the rows affected, or which part
+    /// failed ([`MsBatchError`]).
+    pub fn run_batch(
+        &mut self,
+        steps: &[MsStep<'_>],
+        transactional: bool,
+        deadline: Option<Instant>,
+    ) -> std::result::Result<u64, MsBatchError> {
+        if self.read_only {
+            return Err(MsBatchError::BeforeAny(DbError::ReadOnly(
+                "read-only: this connection is read-only".into(),
+            )));
+        }
+        if steps.is_empty() {
+            return Ok(0);
+        }
+        let control = || Some(left(deadline).unwrap_or(CONTROL_FLOOR).max(CONTROL_FLOOR));
+        if transactional {
+            if self.trancount().map_err(MsBatchError::BeforeAny)? > 0 {
+                return Err(MsBatchError::BeforeAny(DbError::Query(
+                    "a transaction is open on this connection; commit or roll it back first".into(),
+                )));
+            }
+            // a plain batch: inside `sp_executesql` the SET would end with the call
+            if let Err(e) = self.control("SET XACT_ABORT ON; BEGIN TRANSACTION", control()) {
+                self.end_batch("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION");
+                return Err(MsBatchError::BeforeAny(e));
+            }
+        }
+        let mut affected = 0u64;
+        for (at, step) in steps.iter().enumerate() {
+            let outcome = match left(deadline) {
+                Some(t) if t.is_zero() => Err(DbError::Timeout),
+                timeout => self.run_step(step, timeout),
+            };
+            match outcome {
+                Ok(n) => affected += n,
+                Err(e) => {
+                    if transactional {
+                        self.end_batch("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION");
+                    }
+                    return Err(MsBatchError::Step(at, e));
+                }
+            }
+        }
+        if transactional {
+            if let Err(e) = self.control("COMMIT TRANSACTION", control()) {
+                self.end_batch("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION");
+                return Err(MsBatchError::Commit(e));
+            }
+            self.end_batch("");
+        }
+        Ok(affected)
+    }
+
+    /// `BEGIN` or `COMMIT` as a plain batch, interruptible: the cancel handle or `timeout` stops
+    /// it with a TDS Attention.
+    fn control(&mut self, sql: &str, timeout: Option<Duration>) -> Result<()> {
+        let Self {
+            client, rt, cancel, ..
+        } = self;
+        rt.block_on(async {
+            interruptible!(client, &cancel.0, timeout, async {
+                client.simple_query(sql).await?.into_results().await
+            })
+        })
+        .map(|_| ())
+    }
+
+    /// One statement of a batch, interruptible and logged.
+    fn run_step(&mut self, step: &MsStep<'_>, timeout: Option<Duration>) -> Result<u64> {
+        let started = Instant::now();
+        let Self {
+            client, rt, cancel, ..
+        } = self;
+        let result = rt
+            .block_on(async {
+                interruptible!(client, &cancel.0, timeout, client.execute(step.run, &[]))
+            })
+            .map(|done| done.total());
+        log_statement(DbKind::MsSql, "execute", step.shown, false, started, result)
+    }
+
+    /// Close a transactional batch: run `before` (when not empty), then `SET XACT_ABORT OFF`.
+    fn end_batch(&mut self, before: &str) {
+        if !before.is_empty()
+            && let Err(e) = self.rows(before)
+        {
+            tracing::warn!("SQL Server: {before} failed: {e}");
+        }
+        if let Err(e) = self.rows("SET XACT_ABORT OFF") {
+            tracing::warn!("SQL Server: SET XACT_ABORT OFF failed: {e}");
+        }
+    }
+
     fn trancount(&mut self) -> Result<i32> {
         Ok(self
             .rows("SELECT @@TRANCOUNT")?
@@ -634,7 +844,14 @@ impl MsSql {
             }
             r
         })();
-        log_statement(DbKind::MsSql, what, loggable(sql, opts), ro, started, result)
+        log_statement(
+            DbKind::MsSql,
+            what,
+            loggable(sql, opts),
+            ro,
+            started,
+            result,
+        )
     }
 }
 
@@ -938,6 +1155,120 @@ mod tests {
         let mut cfg = ConnectionConfig::new(DbKind::MsSql);
         cfg.integrated_auth = true;
         assert!(matches!(connect(&cfg), Err(DbError::Unsupported(_))));
+    }
+
+    #[test]
+    fn server_facts_from_serverproperty() {
+        let cell = |t: &str| Some(t.to_string());
+        let rows = vec![vec![
+            cell("15"),
+            cell("15.0.2000.5"),
+            cell("Express Edition"),
+            cell("4"),
+            None,
+        ]];
+        let s = server_facts(&rows).unwrap();
+        assert_eq!((s.major, s.engine_edition, s.compat), (15, 4, None));
+        assert!(crate::mssql::version::is_advanced(&s));
+        assert!(server_facts(&[]).is_err());
+        assert!(server_facts(&[vec![None, None, None, None, None]]).is_err());
+        assert!(SERVER_QUERY.contains("SERVERPROPERTY('EngineEdition')"));
+    }
+
+    /// The advanced mode on a live server: facts, a table's properties, principals, and a change
+    /// batch that runs in a transaction. Same variable as [`live_server`].
+    #[test]
+    #[ignore = "needs DBX_TEST_MSSQL_URL"]
+    fn live_advanced_mode() {
+        use crate::mssql::change::{self, MsChange, Render, TableTarget};
+        let url = std::env::var("DBX_TEST_MSSQL_URL").expect("DBX_TEST_MSSQL_URL");
+        let cfg = parse_connection_string(&url).unwrap();
+        let mut c = connect(&cfg).unwrap();
+        let ms = c.as_mssql().expect("a SQL Server session");
+        let server = ms.server().unwrap();
+        assert!(server.major >= 14 || server.is_azure(), "{server:?}");
+
+        let t = format!("dbx_adv_{}", std::process::id());
+        let _ = ms.rows(&format!("DROP TABLE IF EXISTS dbo.{t}"));
+        ms.rows(&format!(
+            "CREATE TABLE dbo.{t} (id int IDENTITY PRIMARY KEY, qty decimal(10,2) NOT NULL \
+             CONSTRAINT DF_{t}_qty DEFAULT 0, CONSTRAINT CK_{t} CHECK (qty >= 0))"
+        ))
+        .unwrap();
+        let target = TableTarget {
+            database: "master".into(),
+            schema: "dbo".into(),
+            name: t.clone(),
+        };
+        let batch = vec![
+            MsChange::SetTableComment {
+                table: target.clone(),
+                comment: Some("it's".into()),
+            },
+            MsChange::CreateIndex {
+                table: target.clone(),
+                index: change::IndexDef {
+                    name: format!("IX_{t}"),
+                    columns: vec!["qty DESC".into()],
+                    ..Default::default()
+                },
+            },
+        ];
+        let sql = change::render_batch(&batch, Render::Run).unwrap();
+        let steps: Vec<MsStep> = sql.iter().map(|s| MsStep { run: s, shown: s }).collect();
+        ms.run_batch(&steps, change::batch_is_transactional(&batch), None)
+            .unwrap();
+        // a failing batch rolls back the whole transaction
+        let bad = ["ALTER TABLE dbo.missing_x ADD y int".to_string()];
+        let first = format!("ALTER TABLE dbo.{t} ADD z int NULL");
+        let steps = [
+            MsStep {
+                run: &first,
+                shown: &first,
+            },
+            MsStep {
+                run: &bad[0],
+                shown: &bad[0],
+            },
+        ];
+        assert!(matches!(
+            ms.run_batch(&steps, true, None),
+            Err(MsBatchError::Step(1, _))
+        ));
+        // no time left: the first step times out, and nothing ran
+        let gone = Some(Instant::now());
+        assert!(matches!(
+            ms.run_batch(&steps, true, gone),
+            Err(MsBatchError::Step(0, DbError::Timeout))
+        ));
+
+        let p = ms.table_props("master", "dbo", &t).unwrap();
+        assert_eq!(p.general.comment.as_deref(), Some("it's"));
+        assert!(p.columns.iter().all(|c| c.name != "z"), "rolled back");
+        assert!(p.columns[0].identity.is_some() && p.columns[0].primary_key);
+        assert_eq!(p.columns[1].default_name, Some(format!("DF_{t}_qty")));
+        assert!(
+            p.indexes
+                .iter()
+                .any(|i| i.name == format!("IX_{t}") && !i.definition.is_empty())
+        );
+        assert!(
+            p.constraints
+                .iter()
+                .any(|c| c.definition.starts_with("CHECK"))
+        );
+        assert!(p.ddl.contains(&format!("CREATE TABLE [dbo].[{t}]")));
+
+        let principals = ms.principals("master").unwrap();
+        assert!(
+            principals
+                .server_roles
+                .iter()
+                .any(|r| r.name == "sysadmin" && r.fixed)
+        );
+        assert!(principals.users.iter().any(|u| u.name == "dbo"));
+
+        ms.rows(&format!("DROP TABLE dbo.{t}")).unwrap();
     }
 
     /// Needs a server: `DBX_TEST_MSSQL_URL=sqlserver://sa:pw@localhost/master?trustServerCertificate=true`.

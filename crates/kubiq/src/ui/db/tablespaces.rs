@@ -114,7 +114,7 @@ pub fn render(
     };
     let advanced = db
         .connection(tab.conn)
-        .is_some_and(|conn| conn.is_advanced());
+        .is_some_and(|conn| conn.serves(kubiq_proto::db::AdminFeature::Tablespaces));
     let body = match &tab.list {
         Some(Ok(_)) => div()
             .flex()

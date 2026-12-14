@@ -15,8 +15,11 @@ use serde::{Deserialize, Serialize};
 use crate::ids::{DbConnId, DbPlanId, DbSessionId, SshProfileId};
 use crate::messages::Secret;
 
+pub use kubiq_db::admin::{AdminBatch, Principals, TableProps};
 pub use kubiq_db::conn::{ConnectionConfig, DbKind, SslMode};
 pub use kubiq_db::dbml::StructureScope;
+pub use kubiq_db::edit::RowEdit;
+pub use kubiq_db::pg::PgRole;
 pub use kubiq_db::pg::activity::PgActivity;
 pub use kubiq_db::pg::change::PgChange;
 pub use kubiq_db::pg::copy::{
@@ -31,9 +34,7 @@ pub use kubiq_db::pg::maintenance::{
     ReindexOptions, VacuumOptions,
 };
 pub use kubiq_db::pg::objects::{PgObjectProps, PgObjectRef};
-pub use kubiq_db::pg::{PgRole, TableProps};
 pub use kubiq_db::pg::{PgSetting, PgTablespace, PgTablespaces};
-pub use kubiq_db::edit::RowEdit;
 pub use kubiq_db::value::{DataType, Value};
 pub use kubiq_db::{
     ColumnMeta, DbObject, ExecOutcome, ObjectKind, Plan, PlanFormat, PlanNode, ResultSet, TableRef,
@@ -70,16 +71,103 @@ pub struct DbConnection {
     /// never credential material. Absent in an older record: a direct connection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh: Option<SshProfileId>,
-    /// The PostgreSQL advanced mode (`advanced = true` in `db.toml`). Off by default, PostgreSQL
-    /// only, and never on a read-only connection: [`DbConnection::is_advanced`] is the test.
+    /// The advanced mode (`advanced = true` in `db.toml`). Off by default, PostgreSQL and SQL
+    /// Server only, and never on a read-only connection: [`DbConnection::is_advanced`] is the test.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub advanced: bool,
 }
 
 impl DbConnection {
-    /// Whether the advanced mode is in effect: switched on, PostgreSQL, and not read-only.
+    /// Whether the advanced mode is in effect: switched on, an engine that has one
+    /// ([`engine_has_advanced`]), and not read-only. What each engine serves is
+    /// [`AdminFeature::served_by`].
     pub fn is_advanced(&self) -> bool {
-        self.advanced && self.config.kind == DbKind::Postgres && !self.config.read_only
+        self.advanced && engine_has_advanced(self.config.kind) && !self.config.read_only
+    }
+
+    /// Whether the advanced mode is in effect and its engine serves `feature`: the one test the
+    /// interface asks before it draws, offers or sends an advanced feature.
+    pub fn serves(&self, feature: AdminFeature) -> bool {
+        self.is_advanced() && feature.served_by(self.config.kind)
+    }
+}
+
+/// Whether `kind` has an advanced mode at all: PostgreSQL and SQL Server.
+pub fn engine_has_advanced(kind: DbKind) -> bool {
+    match kind {
+        DbKind::Postgres | DbKind::MsSql => true,
+        DbKind::MySql | DbKind::Sqlite => false,
+    }
+}
+
+/// One feature of the advanced mode. [`AdminFeature::served_by`] says which engines have it: the
+/// interface draws, offers and sends a feature only for those, and the host refuses the others
+/// with `Unsupported`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AdminFeature {
+    /// The table property tab ([`crate::messages::Message::DbTableProps`]).
+    TableProps,
+    /// The principals panel ([`crate::messages::Message::DbRoles`]): PostgreSQL roles, SQL
+    /// Server logins and users.
+    Principals,
+    /// A batch of structured changes ([`crate::messages::Message::DbAdminApply`]).
+    Apply,
+    /// The properties and DDL of a database, a schema, a view, a sequence or a function
+    /// ([`crate::messages::Message::DbObjectProps`]), and New database and New schema.
+    ObjectProps,
+    /// The Activity panel and its signals.
+    Activity,
+    /// The Settings panel.
+    Settings,
+    /// The Tablespaces panel.
+    Tablespaces,
+    /// The Maintenance dialog (`VACUUM`, `ANALYZE`, `REINDEX`, `CLUSTER`).
+    Maintenance,
+    /// Import and export over `COPY`.
+    Copy,
+    /// Backup and restore over the client tools.
+    Backup,
+    /// The rows and entries an edition adds (`ext::db_admin` in the interface, `DbReach` on the
+    /// host): every one so far is PostgreSQL's.
+    Extensions,
+}
+
+impl AdminFeature {
+    /// Whether an advanced connection of `kind` has this feature. SQL Server has the table
+    /// properties, the principals and the change batch so far.
+    pub fn served_by(self, kind: DbKind) -> bool {
+        match kind {
+            DbKind::Postgres => true,
+            DbKind::MsSql => match self {
+                AdminFeature::TableProps | AdminFeature::Principals | AdminFeature::Apply => true,
+                AdminFeature::ObjectProps
+                | AdminFeature::Activity
+                | AdminFeature::Settings
+                | AdminFeature::Tablespaces
+                | AdminFeature::Maintenance
+                | AdminFeature::Copy
+                | AdminFeature::Backup
+                | AdminFeature::Extensions => false,
+            },
+            DbKind::MySql | DbKind::Sqlite => false,
+        }
+    }
+
+    /// The feature's name, for a refusal: "The SQL Server advanced mode has no {label}."
+    pub fn label(self) -> &'static str {
+        match self {
+            AdminFeature::TableProps => "table properties",
+            AdminFeature::Principals => "principals panel",
+            AdminFeature::Apply => "structured changes",
+            AdminFeature::ObjectProps => "object properties",
+            AdminFeature::Activity => "Activity panel",
+            AdminFeature::Settings => "Settings panel",
+            AdminFeature::Tablespaces => "tablespaces",
+            AdminFeature::Maintenance => "maintenance",
+            AdminFeature::Copy => "import and export",
+            AdminFeature::Backup => "backup and restore",
+            AdminFeature::Extensions => "edition features",
+        }
     }
 }
 
@@ -389,7 +477,9 @@ pub enum DbConnState {
     Idle,
     Connecting,
     /// `server` is the server's version string.
-    Connected { server: String },
+    Connected {
+        server: String,
+    },
     NeedsPassword,
     Failed(DbFailure),
 }
@@ -588,7 +678,7 @@ mod tests {
                 project_id,
                 conn,
                 request: query,
-                result: Ok(Box::new(TableProps {
+                result: Ok(Box::new(TableProps::Pg(kubiq_db::pg::TableProps {
                     general: kubiq_db::pg::TableGeneral {
                         schema: "public".into(),
                         name: "orders".into(),
@@ -597,8 +687,17 @@ mod tests {
                         ..Default::default()
                     },
                     ddl: "CREATE TABLE public.orders ();".into(),
-                    ..TableProps::default()
-                })),
+                    ..Default::default()
+                }))),
+            },
+            Message::DbTablePropsResult {
+                project_id,
+                conn,
+                request: query,
+                result: Ok(Box::new(TableProps::Ms(kubiq_db::mssql::TableProps {
+                    ddl: "CREATE TABLE [dbo].[orders] ([id] int NOT NULL)".into(),
+                    ..Default::default()
+                }))),
             },
             Message::DbTablePropsResult {
                 project_id,
@@ -610,17 +709,37 @@ mod tests {
                 project_id,
                 conn,
                 request: query,
+                database: None,
+            },
+            Message::DbRoles {
+                project_id,
+                conn,
+                request: query,
+                database: Some("app".into()),
             },
             Message::DbRolesResult {
                 project_id,
                 conn,
                 request: query,
-                result: Ok(vec![PgRole {
+                result: Ok(Principals::Pg(vec![PgRole {
                     name: "app".into(),
                     login: true,
                     connection_limit: -1,
                     ..PgRole::default()
-                }]),
+                }])),
+            },
+            Message::DbRolesResult {
+                project_id,
+                conn,
+                request: query,
+                result: Ok(Principals::Ms(kubiq_db::mssql::MsPrincipals {
+                    database: "app".into(),
+                    logins: vec![kubiq_db::mssql::MsLogin {
+                        name: "app_login".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                })),
             },
             Message::DbRolesResult {
                 project_id,
@@ -730,7 +849,7 @@ mod tests {
                 conn,
                 request: query,
                 database: Some("app".into()),
-                changes: vec![
+                changes: AdminBatch::Pg(vec![
                     PgChange::DropRole { name: "old".into() },
                     PgChange::CreateRole {
                         name: "new".into(),
@@ -751,7 +870,16 @@ mod tests {
                         name: "fast".into(),
                         owner: "app".into(),
                     },
-                ],
+                ]),
+            },
+            Message::DbAdminApply {
+                project_id,
+                conn,
+                request: query,
+                database: Some("app".into()),
+                changes: AdminBatch::Ms(vec![kubiq_db::mssql::change::MsChange::DropLogin {
+                    name: "old".into(),
+                }]),
             },
             Message::DbAdminApplied {
                 project_id,
@@ -829,7 +957,10 @@ mod tests {
                 node: DbNode::Schemas {
                     database: "orders".into(),
                 },
-                result: Err(DbFailure::new(DbFailureKind::NeedsPassword, "password needed")),
+                result: Err(DbFailure::new(
+                    DbFailureKind::NeedsPassword,
+                    "password needed",
+                )),
             },
             Message::DbTablePageResult {
                 project_id,
@@ -1172,7 +1303,50 @@ mod tests {
         let back: DbConnection = serde_json::from_value(value).unwrap();
         assert_eq!(back.agent, DbAgentSettings::default());
         assert_eq!(back.ssh, None, "an older record is a direct connection");
-        assert_eq!(serde_json::to_string(&DbAgentAccess::Rw).unwrap(), r#""rw""#);
+        assert_eq!(
+            serde_json::to_string(&DbAgentAccess::Rw).unwrap(),
+            r#""rw""#
+        );
+    }
+
+    #[test]
+    fn the_advanced_mode_is_in_effect_on_writable_postgres_and_sql_server_only() {
+        let conn = |kind, read_only| {
+            let mut config = ConnectionConfig::new(kind);
+            config.read_only = read_only;
+            DbConnection {
+                id: DbConnId::generate(),
+                config,
+                password: PasswordState::None,
+                agent: DbAgentSettings::default(),
+                ssh: None,
+                advanced: true,
+            }
+        };
+        assert!(conn(DbKind::Postgres, false).is_advanced());
+        assert!(conn(DbKind::MsSql, false).is_advanced());
+        assert!(!conn(DbKind::MsSql, true).is_advanced(), "never read-only");
+        assert!(!conn(DbKind::MySql, false).is_advanced());
+        assert!(!conn(DbKind::Sqlite, false).is_advanced());
+        let ms = conn(DbKind::MsSql, false);
+        assert!(ms.serves(AdminFeature::TableProps) && ms.serves(AdminFeature::Principals));
+        assert!(ms.serves(AdminFeature::Apply));
+        assert!(!ms.serves(AdminFeature::Activity) && !ms.serves(AdminFeature::Extensions));
+        assert!(conn(DbKind::Postgres, false).serves(AdminFeature::Tablespaces));
+        assert!(!conn(DbKind::Postgres, true).serves(AdminFeature::TableProps));
+    }
+
+    #[test]
+    fn a_roles_request_without_a_database_reads_back_as_none() {
+        let id = |s: &str| format!("\"{s}\"");
+        let json = format!(
+            r#"{{"type":"DbRoles","payload":{{"project_id":{},"conn":{},"request":{}}}}}"#,
+            id(&ProjectId::generate().to_string()),
+            id(&DbConnId::generate().to_string()),
+            id(&DbQueryId::generate().to_string()),
+        );
+        let back: Message = serde_json::from_str(&json).unwrap();
+        assert!(matches!(back, Message::DbRoles { database: None, .. }));
     }
 
     #[test]

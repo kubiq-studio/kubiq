@@ -771,10 +771,8 @@ impl AppState {
             Err(failure) => {
                 tab.error = Some(format!("Re-explain failed: {}", failure.message));
                 // the loop's Re-explain failed: the agent hears that, not a delta
-                if let (Some(applying), Some(plan)) = (
-                    tab.applying.take_if(|a| a.ran),
-                    tab.plan_id,
-                ) {
+                if let (Some(applying), Some(plan)) = (tab.applying.take_if(|a| a.ran), tab.plan_id)
+                {
                     let why = format!(
                         "the statement ran, but explaining it again failed: {}",
                         failure.message
@@ -818,9 +816,11 @@ impl AppState {
     /// A plan read landed: when it is the loop's Re-explain, the new plan goes to the host under
     /// the plan's id and the delta goes to the agent (§12.3).
     fn db_plan_loop_report(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(project) = self.projects.iter().find_map(|(id, open)| {
-            open.db.plan_tab(key).map(|_| *id)
-        }) else {
+        let Some(project) = self
+            .projects
+            .iter()
+            .find_map(|(id, open)| open.db.plan_tab(key).map(|_| *id))
+        else {
             return;
         };
         let Some(tab) = self
@@ -982,9 +982,7 @@ impl AppState {
             cx.notify();
             return;
         }
-        let bound = tab
-            .agent
-            .filter(|a| targets.iter().any(|(id, _)| id == a));
+        let bound = tab.agent.filter(|a| targets.iter().any(|(id, _)| id == a));
         match bound {
             Some(agent) => self.db_plan_send_ask(key, about, Some(agent), window, cx),
             None => {

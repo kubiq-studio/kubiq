@@ -1,5 +1,7 @@
-//! The Roles panel of an advanced PostgreSQL connection — a centre tab, one per connection, opened
-//! from the explorer's Admin group.
+//! The principals panel of an advanced connection — a centre tab, one per connection, opened
+//! from the explorer's Admin group: "Roles" on PostgreSQL, "Logins and users" on SQL Server. What
+//! follows is the PostgreSQL view, and the frame, the Pending strip, the dialogs and the confirm
+//! that both engines share. SQL Server's list and detail are [`super::ms_roles`].
 //!
 //! Left: the role list, with its filter, *Add role* and the *Show built-in roles* box. Each row
 //! names the role, says `login · N sessions` or `group · N members`, and marks a superuser
@@ -41,9 +43,9 @@ use crate::ui::viewer::note;
 use super::table::{bar, click, eid, muted, strip};
 
 /// The role list's width at `ui_scale = 1.0`.
-const LIST_WIDTH: f32 = 260.0;
+pub(super) const LIST_WIDTH: f32 = 260.0;
 /// A field's height at `ui_scale = 1.0`.
-const ROW_HEIGHT: f32 = 26.0;
+pub(super) const ROW_HEIGHT: f32 = 26.0;
 /// The detail form's widest.
 const FORM_MAX: f32 = 640.0;
 /// The Pending strip's list at its tallest, before it scrolls.
@@ -56,6 +58,8 @@ pub struct RolesWidgets {
     pub filter: Entity<InputState>,
     /// The General fields of the selected role.
     pub detail: Option<RoleInputs>,
+    /// SQL Server: the text fields of the selected principal.
+    pub ms_detail: Option<MsInputs>,
     /// The text fields of the open dialog, in its order.
     pub dialog: Vec<Entity<InputState>>,
     pub _subscriptions: Vec<Subscription>,
@@ -73,6 +77,16 @@ pub struct RoleInputs {
     pub _subscriptions: Vec<Subscription>,
 }
 
+/// SQL Server: the detail's text fields, for the principal `entry`.
+pub struct MsInputs {
+    pub entry: (crate::state::db::ms_principals::MsKind, String),
+    /// A login's default database, or a user's default schema.
+    pub text: Entity<InputState>,
+    /// A SQL login's new password. Masked. Always built empty.
+    pub password: Entity<InputState>,
+    pub _subscriptions: Vec<Subscription>,
+}
+
 impl RolesWidgets {
     pub fn of(tab: &DbRolesTab) -> Option<&Self> {
         tab.widgets.as_ref()?.downcast_ref()
@@ -83,7 +97,8 @@ impl RolesWidgets {
     }
 }
 
-/// The tab: `Roles · <connection>`, with a dot while changes are pending.
+/// The tab: `Roles · <connection>` (SQL Server: `Logins and users · <connection>`), with a dot
+/// while changes are pending.
 pub fn tab(app: &AppState, key: &str, cx: &App) -> TabInfo {
     let Some(db) = app.db(cx) else {
         return TabInfo {
@@ -93,12 +108,12 @@ pub fn tab(app: &AppState, key: &str, cx: &App) -> TabInfo {
     };
     match db.roles_tab(key) {
         Some(tab) => {
-            let conn = db
+            let (title, conn) = db
                 .connection(tab.conn)
-                .map(|c| c.config.name.clone())
-                .unwrap_or_default();
+                .map(|c| (principals_title(c.config.kind), c.config.name.clone()))
+                .unwrap_or(("Roles", String::new()));
             TabInfo {
-                label: format!("Roles \u{b7} {conn}").into(),
+                label: format!("{title} \u{b7} {conn}").into(),
                 dot_colour: tab.close_blocked().then(theme::warning),
                 ..TabInfo::default()
             }
@@ -130,9 +145,13 @@ pub fn render(
     // A panel whose connection left the advanced mode stays only to show its pending batch.
     let advanced = db
         .connection(tab.conn)
-        .is_some_and(|conn| conn.is_advanced());
+        .is_some_and(|conn| conn.serves(kubiq_proto::db::AdminFeature::Principals));
+    // Each engine draws its own view of its own principals.
     let body = match &tab.roles {
-        Some(Ok(_)) => div()
+        Some(Ok(kubiq_db::admin::Principals::Ms(principals))) => {
+            super::ms_roles::body(tab, widgets, principals, key, advanced, cx)
+        }
+        Some(Ok(kubiq_db::admin::Principals::Pg(_))) => div()
             .flex()
             .flex_row()
             .flex_1()
@@ -175,9 +194,19 @@ pub fn render(
         .into_any_element()
 }
 
+/// The principals panel's name on an engine.
+fn principals_title(kind: kubiq_proto::db::DbKind) -> &'static str {
+    match kind {
+        kubiq_proto::db::DbKind::MsSql => "Logins and users",
+        kubiq_proto::db::DbKind::Postgres
+        | kubiq_proto::db::DbKind::MySql
+        | kubiq_proto::db::DbKind::Sqlite => "Roles",
+    }
+}
+
 // ── The list ────────────────────────────────────────────────────────
 
-fn plural(n: i64, word: &str) -> String {
+pub(super) fn plural(n: i64, word: &str) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
@@ -268,8 +297,8 @@ fn list(
 
 fn row(tab: &DbRolesTab, entry: &RoleEntry, key: &str, cx: &mut Context<AppState>) -> AnyElement {
     let role = &entry.role;
-    let selected = tab.selected.as_deref() == Some(role.name.as_str());
-    let dirty = roles::role_dirty(&tab.batch, entry);
+    let selected = tab.pg_selected() == Some(role.name.as_str());
+    let dirty = roles::role_dirty(tab.batch.pg(), entry);
     let meta = if entry.new {
         "not created yet".to_string()
     } else if role.builtin {
@@ -333,7 +362,7 @@ fn row(tab: &DbRolesTab, entry: &RoleEntry, key: &str, cx: &mut Context<AppState
                 .when(role.expired, |this| {
                     this.child(badge("expired", theme::warning()))
                 })
-                .when(roles::drop_pending(&tab.batch, entry), |this| {
+                .when(roles::drop_pending(tab.batch.pg(), entry), |this| {
                     this.child(badge("drop", theme::danger()))
                 }),
         )
@@ -366,9 +395,9 @@ fn detail(
     };
     let role = &entry.role;
     let can_edit = advanced && !tab.applying() && !role.builtin;
-    let dropping = roles::drop_pending(&tab.batch, &entry);
-    let members = roles::membership_view(&tab.batch, &entry);
-    let params = roles::parameters_view(&tab.batch, &entry);
+    let dropping = roles::drop_pending(tab.batch.pg(), &entry);
+    let members = roles::membership_view(tab.batch.pg(), &entry);
+    let params = roles::parameters_view(tab.batch.pg(), &entry);
 
     let head = bar()
         .pr_2()
@@ -462,7 +491,7 @@ fn detail(
         .into_any_element()
 }
 
-fn scroller(key: &str, body: Div) -> AnyElement {
+pub(super) fn scroller(key: &str, body: Div) -> AnyElement {
     div()
         .id(eid("db-role-body", key))
         .flex()
@@ -475,7 +504,7 @@ fn scroller(key: &str, body: Div) -> AnyElement {
         .into_any_element()
 }
 
-fn help(text: impl Into<SharedString>) -> Div {
+pub(super) fn help(text: impl Into<SharedString>) -> Div {
     div()
         .text_size(theme::font(Family::Chrome, Role::Meta))
         .text_color(theme::text_faint())
@@ -483,7 +512,7 @@ fn help(text: impl Into<SharedString>) -> Div {
 }
 
 /// A labelled field: the label, the control, then any help lines under it.
-fn labelled(label: &str, control: AnyElement, notes: Vec<Div>) -> AnyElement {
+pub(super) fn labelled(label: &str, control: AnyElement, notes: Vec<Div>) -> AnyElement {
     div()
         .flex()
         .flex_col()
@@ -500,7 +529,7 @@ fn labelled(label: &str, control: AnyElement, notes: Vec<Div>) -> AnyElement {
 }
 
 /// A text field, drawn bold on the accent edge while its value is pending.
-fn text_box(input: &Entity<InputState>, dirty: bool) -> AnyElement {
+pub(super) fn text_box(input: &Entity<InputState>, dirty: bool) -> AnyElement {
     field(
         if dirty {
             theme::accent()
@@ -524,7 +553,7 @@ fn text_box(input: &Entity<InputState>, dirty: bool) -> AnyElement {
 }
 
 /// A value that does not edit here, in the field's shape.
-fn value_box(id: ElementId, value: String) -> AnyElement {
+pub(super) fn value_box(id: ElementId, value: String) -> AnyElement {
     field(theme::border(), false)
         .h(px(theme::scaled(ROW_HEIGHT)))
         .px_2()
@@ -572,7 +601,7 @@ fn general(
     key: &str,
     cx: &mut Context<AppState>,
 ) -> Div {
-    let batch = &tab.batch;
+    let batch = tab.batch.pg();
     let name = entry.role.name.clone();
     let original = if entry.new {
         RoleForm::default()
@@ -1052,12 +1081,13 @@ fn pending(
     advanced: bool,
     cx: &mut Context<AppState>,
 ) -> Option<AnyElement> {
-    if tab.batch.is_empty() && tab.batch_error.is_none() {
+    let batch = tab.pending();
+    if batch.is_empty() && tab.batch_error.is_none() {
         return None;
     }
     let busy = tab.applying();
-    let n = tab.batch.len();
-    let blocked = tab.batch.render_error();
+    let n = batch.len();
+    let blocked = batch.render_error();
     let header = bar()
         .child(section_label(&format!("Pending ({n})")))
         .child(div().flex_1())
@@ -1094,7 +1124,7 @@ fn pending(
             },
             click(cx, key, |this, key, _, cx| this.db_roles_apply(key, cx)),
         ));
-    let blocks = tab.batch.preview().into_iter().map(|(index, lines)| {
+    let blocks = batch.preview().into_iter().map(|(index, lines)| {
         let (text, error) = match lines {
             Ok(lines) => (lines.join("\n"), false),
             Err(error) => (format!("-- {error}"), true),
@@ -1168,13 +1198,18 @@ fn confirm(
     if !tab.confirm_apply {
         return None;
     }
-    let targets = tab.batch.destructive_targets().join(", ");
+    let targets = tab.pending().destructive_targets().join(", ");
+    let scope = if tab.ms_principals().is_some() {
+        "A login belongs to the whole server."
+    } else {
+        "A role belongs to the whole server."
+    };
     let (yes, no) = (key.to_string(), key.to_string());
     Some(confirm_modal(
         "db-roles-confirm",
         "Apply changes",
         &format!(
-            "The batch drops or revokes: {targets}. A role belongs to the whole server. This cannot be undone from here. Apply?"
+            "The batch drops or revokes: {targets}. {scope} This cannot be undone from here. Apply?"
         ),
         "Apply",
         true,
@@ -1265,6 +1300,43 @@ fn dialog(
                 ],
             )]
         }
+        RoleDialogKind::NewLogin => vec![
+            form_group(
+                "Login",
+                vec![
+                    input(0, "Name (a Windows login: DOMAIN\\name)"),
+                    check_label(
+                        "db-roles-dialog-windows",
+                        "From Windows (no password)",
+                        dialog.flag,
+                        true,
+                        click(cx, key, |this, key, _, cx| {
+                            this.db_roles_dialog_flag(key, cx)
+                        }),
+                    )
+                    .into_any_element(),
+                ],
+            ),
+            form_group(
+                "Options",
+                vec![
+                    input(1, "Password (a SQL login)"),
+                    input(2, "Default database (empty: master)"),
+                ],
+            ),
+        ],
+        RoleDialogKind::NewUser => vec![form_group(
+            "User",
+            vec![
+                input(0, "Name"),
+                input(1, "Login (empty: without login)"),
+                input(2, "Default schema (empty: dbo)"),
+            ],
+        )],
+        RoleDialogKind::NewServerRole => vec![form_group("Server role", vec![input(0, "Name")])],
+        RoleDialogKind::NewDatabaseRole => {
+            vec![form_group("Database role", vec![input(0, "Name")])]
+        }
     };
     let body = div()
         .flex()
@@ -1279,7 +1351,15 @@ fn dialog(
             RoleDialogKind::NewRole => {
                 "The role is pending until Apply. Set its attributes and password in General."
             }
-            RoleDialogKind::AddParameter => "The change is pending until Apply.",
+            RoleDialogKind::AddParameter
+            | RoleDialogKind::NewServerRole
+            | RoleDialogKind::NewDatabaseRole => "The change is pending until Apply.",
+            RoleDialogKind::NewLogin => {
+                "The login is pending until Apply. The preview never shows the password."
+            }
+            RoleDialogKind::NewUser => {
+                "The user is pending until Apply. Set its roles in the detail."
+            }
         }))
         .into_any_element();
     let footer = div()

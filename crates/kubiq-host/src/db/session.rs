@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use kubiq_db::conn::{ConnectionConfig, DbKind};
 use kubiq_db::driver::{self, CancelHandle, Connection};
+use kubiq_db::mssql::MsServer;
 use kubiq_proto::bus::{ClientId, Mailbox};
 use kubiq_proto::db::{DbConnState, DbFailure, DbFailureKind};
 use kubiq_proto::ids::{DbConnId, DbJobId, DbQueryId, DbSessionId, ProjectId};
@@ -60,6 +61,9 @@ pub struct Origin {
     /// The backend pid of this session as its last Activity round read it (`0`: not read yet).
     /// A window's signal session refuses it ([`Job::Signal`]).
     pub activity_pid: Arc<AtomicI32>,
+    /// The SQL Server facts of this session's connection (version, edition), read by the first
+    /// advanced-mode job and kept until the next dial. `None` until then, and on other engines.
+    pub ms_server: Mutex<Option<MsServer>>,
 }
 
 impl Origin {
@@ -423,6 +427,9 @@ impl Worker {
         o.state(DbConnState::Connecting);
         // A redial after a lost connection gets a fresh forward; the old one goes first.
         self.tunnel = None;
+        // A redial may reach another server: its facts are read again.
+        self.origin.ms_server = Mutex::new(None);
+        let o = &self.origin;
         let mut dialled = None;
         let result = dial(o).map(|(conn, tunnel, server, config)| {
             self.tunnel = tunnel;
@@ -453,7 +460,12 @@ impl Worker {
 }
 
 /// The connection, its tunnel, the server's version, and the config as dialled.
-pub(super) type Dialled = (Box<dyn Connection>, Option<Tunnel>, String, ConnectionConfig);
+pub(super) type Dialled = (
+    Box<dyn Connection>,
+    Option<Tunnel>,
+    String,
+    ConnectionConfig,
+);
 
 fn closed() -> DbFailure {
     DbFailure::new(DbFailureKind::Disconnected, "the session was closed")

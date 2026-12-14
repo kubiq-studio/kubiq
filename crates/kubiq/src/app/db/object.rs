@@ -34,7 +34,7 @@ impl AppState {
         };
         db.object_tab(key)
             .and_then(|tab| db.connection(tab.conn))
-            .is_some_and(|conn| conn.is_advanced())
+            .is_some_and(|conn| conn.serves(kubiq_proto::db::AdminFeature::ObjectProps))
     }
 
     /// Ask the host for one object's properties. Answered with `DbObjectPropsResult`.
@@ -821,6 +821,7 @@ impl AppState {
             cx.notify();
             return;
         }
+        let changes = kubiq_proto::db::AdminBatch::Pg(changes);
         let request = self.apply_db_admin(project, conn, database, changes);
         if let Some(tab) = self.db_object_mut(key, cx) {
             tab.admin_request = Some(request);
@@ -893,7 +894,8 @@ impl AppState {
             return;
         };
         let conn = prompt.conn;
-        let request = self.apply_db_admin(project, conn, database, vec![change]);
+        let changes = kubiq_proto::db::AdminBatch::Pg(vec![change]);
+        let request = self.apply_db_admin(project, conn, database, changes);
         if let Some(prompt) = self.db_mut(cx).and_then(|db| db.create.as_mut()) {
             prompt.request = Some(request);
             prompt.error = None;
@@ -926,7 +928,10 @@ impl AppState {
         };
         prompt.request = None;
         if let Err(failure) = result {
-            prompt.error = Some(crate::state::db::table::describe_failure(&failure.failure));
+            prompt.error = Some(
+                crate::state::db::changes::batch_failure(&failure)
+                    .unwrap_or_else(|| crate::state::db::table::describe_failure(&failure.failure)),
+            );
             cx.notify();
             return;
         }

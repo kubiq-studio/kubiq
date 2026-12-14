@@ -30,7 +30,7 @@ use kubiq_db::pg::maintenance::{MaintenanceAction, MaintenanceTarget, PgNotice};
 use kubiq_db::pg::version::PgVersion;
 use kubiq_db::{DbError, ExecOptions};
 use kubiq_proto::bus::Mailbox;
-use kubiq_proto::db::{DbFailure, DbFailureKind};
+use kubiq_proto::db::{AdminFeature, DbFailure, DbFailureKind};
 use kubiq_proto::ids::{DbJobId, DbQueryId, ProjectId};
 use kubiq_proto::messages::Message;
 
@@ -151,7 +151,7 @@ fn execute(
     sink: &Lines,
     statement: &mut Option<String>,
 ) -> Result<(), DbFailure> {
-    jobs::require_advanced(o, &**conn)?;
+    jobs::require_advanced(o, &**conn, AdminFeature::Maintenance)?;
     if conn.is_read_only() {
         return Err(DbFailure::new(
             DbFailureKind::ReadOnly,

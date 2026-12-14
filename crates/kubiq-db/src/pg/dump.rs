@@ -108,7 +108,9 @@ fn statistics_args(
     };
     gate(true, flag, STATISTICS, at)?;
     if stats == Statistics::Only && (content != DumpContent::All || !sections.is_empty()) {
-        return Err("--statistics-only cannot go with sections, schema only or data only".to_string());
+        return Err(
+            "--statistics-only cannot go with sections, schema only or data only".to_string(),
+        );
     }
     if stats == Statistics::With && content != DumpContent::All {
         return Err("--statistics cannot go with schema only or data only".to_string());
@@ -198,7 +200,11 @@ pub enum DumpContent {
 }
 
 impl DumpContent {
-    pub const ALL: [DumpContent; 3] = [DumpContent::All, DumpContent::SchemaOnly, DumpContent::DataOnly];
+    pub const ALL: [DumpContent; 3] = [
+        DumpContent::All,
+        DumpContent::SchemaOnly,
+        DumpContent::DataOnly,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -410,7 +416,10 @@ fn tool_params(params: &BTreeMap<String, String>) -> Vec<(&'static str, String)>
     TOOL_PARAMS
         .iter()
         .filter_map(|key| {
-            let value = params.get(*key).map(|v| v.trim()).filter(|v| !v.is_empty())?;
+            let value = params
+                .get(*key)
+                .map(|v| v.trim())
+                .filter(|v| !v.is_empty())?;
             Some((*key, value.to_string()))
         })
         .collect()
@@ -419,13 +428,20 @@ fn tool_params(params: &BTreeMap<String, String>) -> Vec<(&'static str, String)>
 /// The database `pg_restore --create` connects through. It drops and makes the target, so it
 /// cannot be connected to the target.
 pub fn create_through(database: &str) -> &'static str {
-    if database == "postgres" { "template1" } else { "postgres" }
+    if database == "postgres" {
+        "template1"
+    } else {
+        "postgres"
+    }
 }
 
 /// The database name in the header of `pg_restore --list`: the line `;     dbname: shop`.
 pub fn archive_dbname(listing: &str) -> Option<String> {
     listing.lines().find_map(|line| {
-        let rest = line.strip_prefix(';')?.trim_start().strip_prefix("dbname:")?;
+        let rest = line
+            .strip_prefix(';')?
+            .trim_start()
+            .strip_prefix("dbname:")?;
         Some(rest.trim().to_string()).filter(|name| !name.is_empty())
     })
 }
@@ -464,7 +480,8 @@ impl PlainScan {
             .filter(|w| !w.is_empty());
         for word in words {
             let word = word.to_ascii_lowercase();
-            if word == "database" && matches!(self.last_word.as_str(), "create" | "drop" | "alter") {
+            if word == "database" && matches!(self.last_word.as_str(), "create" | "drop" | "alter")
+            {
                 self.leaves = Some((n, line.trim().to_string()));
                 return;
             }
@@ -493,7 +510,11 @@ pub fn script_error(line: &str, excused: &[u64]) -> bool {
     };
     if lower.starts_with("psql:") {
         let head = line[..at].trim_end().trim_end_matches(':');
-        if let Some(n) = head.rsplit(':').next().and_then(|n| n.trim().parse::<u64>().ok()) {
+        if let Some(n) = head
+            .rsplit(':')
+            .next()
+            .and_then(|n| n.trim().parse::<u64>().ok())
+        {
             return !excused.contains(&n);
         }
     }
@@ -701,8 +722,18 @@ pub fn dump_args(
     }
     gate(o.if_exists, "--if-exists", IF_EXISTS, at)?;
     gate(o.no_comments, "--no-comments", NO_COMMENTS, at)?;
-    gate(o.rows_per_insert.is_some(), "--rows-per-insert", ROWS_PER_INSERT, at)?;
-    gate(o.on_conflict_do_nothing, "--on-conflict-do-nothing", ON_CONFLICT_DO_NOTHING, at)?;
+    gate(
+        o.rows_per_insert.is_some(),
+        "--rows-per-insert",
+        ROWS_PER_INSERT,
+        at,
+    )?;
+    gate(
+        o.on_conflict_do_nothing,
+        "--on-conflict-do-nothing",
+        ON_CONFLICT_DO_NOTHING,
+        at,
+    )?;
     let inserts = o.inserts || o.column_inserts || o.rows_per_insert.is_some();
     if o.on_conflict_do_nothing && !inserts {
         return Err("--on-conflict-do-nothing needs one of the insert options".to_string());
@@ -729,10 +760,19 @@ pub fn dump_args(
         args.push(format!("--rows-per-insert={rows}"));
     }
     if o.large_objects {
-        let flag = if at.has(LARGE_OBJECTS) { "--large-objects" } else { "--blobs" };
+        let flag = if at.has(LARGE_OBJECTS) {
+            "--large-objects"
+        } else {
+            "--blobs"
+        };
         args.push(flag.to_string());
     }
-    if let Some(encoding) = o.encoding.as_ref().map(|e| e.trim()).filter(|e| !e.is_empty()) {
+    if let Some(encoding) = o
+        .encoding
+        .as_ref()
+        .map(|e| e.trim())
+        .filter(|e| !e.is_empty())
+    {
         args.push(format!("--encoding={encoding}"));
     }
     names("--schema", &o.schemas, &mut args)?;
@@ -859,7 +899,10 @@ pub fn psql_args(
     let set: Vec<&str> = [
         (o.content != DumpContent::All, "schema or data only"),
         (!o.sections.is_empty(), "sections"),
-        (!o.schemas.is_empty() || !o.exclude_schemas.is_empty(), "schemas"),
+        (
+            !o.schemas.is_empty() || !o.exclude_schemas.is_empty(),
+            "schemas",
+        ),
         (!o.tables.is_empty(), "tables"),
         (
             !o.functions.is_empty() || !o.triggers.is_empty() || !o.indexes.is_empty(),
@@ -964,9 +1007,18 @@ mod tests {
     #[test]
     fn a_tool_version_reads() {
         let read = tool_version;
-        assert_eq!(read("pg_dump (PostgreSQL) 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)"), Some(V16));
-        assert_eq!(read("pg_restore (PostgreSQL) 9.6.24"), Some(PgVersion(90_624)));
-        assert_eq!(read("psql (PostgreSQL) 17beta1\n"), Some(PgVersion(170_000)));
+        assert_eq!(
+            read("pg_dump (PostgreSQL) 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)"),
+            Some(V16)
+        );
+        assert_eq!(
+            read("pg_restore (PostgreSQL) 9.6.24"),
+            Some(PgVersion(90_624))
+        );
+        assert_eq!(
+            read("psql (PostgreSQL) 17beta1\n"),
+            Some(PgVersion(170_000))
+        );
         assert_eq!(read("pg_dump: command not found"), None);
     }
 
@@ -979,7 +1031,16 @@ mod tests {
             check_dump_client(V16, PgVersion(170_000)).unwrap_err(),
             "pg_dump 16 cannot back up a PostgreSQL 17 server; install pg_dump 17 or later"
         );
-        assert!(dump_args(&DumpOptions::default(), &endpoint(), "f", V16, PgVersion(170_000)).is_err());
+        assert!(
+            dump_args(
+                &DumpOptions::default(),
+                &endpoint(),
+                "f",
+                V16,
+                PgVersion(170_000)
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -1044,7 +1105,11 @@ mod tests {
             format: DumpFormat::Directory,
             ..custom
         };
-        assert!(dump_args(&dir, &endpoint(), "f", V16, V16).unwrap().contains(&"--jobs=4".to_string()));
+        assert!(
+            dump_args(&dir, &endpoint(), "f", V16, V16)
+                .unwrap()
+                .contains(&"--jobs=4".to_string())
+        );
     }
 
     #[test]
@@ -1099,7 +1164,10 @@ mod tests {
             },
         ];
         for o in restore {
-            assert!(restore_args(&o, &endpoint(), "f", V16, V16).is_err(), "{o:?}");
+            assert!(
+                restore_args(&o, &endpoint(), "f", V16, V16).is_err(),
+                "{o:?}"
+            );
         }
     }
 
@@ -1141,7 +1209,16 @@ mod tests {
             V16,
         )
         .unwrap();
-        assert_eq!(&args[..5], ["-X", "--single-transaction", "--command", "\\restrict k1", "--file"]);
+        assert_eq!(
+            &args[..5],
+            [
+                "-X",
+                "--single-transaction",
+                "--command",
+                "\\restrict k1",
+                "--file"
+            ]
+        );
         assert!(psql_args(&o, &endpoint(), "f.sql", "k 1", V16).is_err());
         let stop = RestoreOptions {
             exit_on_error: true,
@@ -1161,18 +1238,32 @@ mod tests {
             dump_args(&with, &endpoint(), "f", V16, V16).unwrap_err(),
             "--statistics needs PostgreSQL 18 or later; the server is 16"
         );
-        assert!(dump_args(&with, &endpoint(), "f", v18, v18).unwrap().contains(&"--statistics".to_string()));
+        assert!(
+            dump_args(&with, &endpoint(), "f", v18, v18)
+                .unwrap()
+                .contains(&"--statistics".to_string())
+        );
         // pg_dump 18 reads an older server's statistics.
-        assert!(dump_args(&with, &endpoint(), "f", v18, V16).unwrap().contains(&"--statistics".to_string()));
+        assert!(
+            dump_args(&with, &endpoint(), "f", v18, V16)
+                .unwrap()
+                .contains(&"--statistics".to_string())
+        );
         let restore_with = RestoreOptions {
             statistics: Statistics::With,
             ..Default::default()
         };
         assert!(restore_args(&restore_with, &endpoint(), "f", v18, V16).is_err());
         for content in [DumpContent::SchemaOnly, DumpContent::DataOnly] {
-            let dump = DumpOptions { content, ..with.clone() };
+            let dump = DumpOptions {
+                content,
+                ..with.clone()
+            };
             assert!(dump_args(&dump, &endpoint(), "f", v18, v18).is_err());
-            let restore = RestoreOptions { content, ..restore_with.clone() };
+            let restore = RestoreOptions {
+                content,
+                ..restore_with.clone()
+            };
             assert!(restore_args(&restore, &endpoint(), "f", v18, v18).is_err());
         }
         let only = RestoreOptions {
@@ -1187,10 +1278,12 @@ mod tests {
         };
         let args = restore_args(&without, &endpoint(), "f", v18, v18).unwrap();
         assert!(args.contains(&"--no-statistics".to_string()));
-        assert!(dump_args(&DumpOptions::default(), &endpoint(), "f", v18, v18)
-            .unwrap()
-            .iter()
-            .all(|a| !a.contains("statistics")));
+        assert!(
+            dump_args(&DumpOptions::default(), &endpoint(), "f", v18, v18)
+                .unwrap()
+                .iter()
+                .all(|a| !a.contains("statistics"))
+        );
     }
 
     #[test]
@@ -1202,7 +1295,10 @@ mod tests {
             toc: vec![215, 3346],
             ..Default::default()
         };
-        assert!(restore_args(&o, &endpoint(), "f", V16, V16).is_err(), "a selection needs a list");
+        assert!(
+            restore_args(&o, &endpoint(), "f", V16, V16).is_err(),
+            "a selection needs a list"
+        );
         let args = restore_args_listed(&o, &endpoint(), "f", Some("/tmp/l"), V16, V16)
             .unwrap()
             .join(" ");
@@ -1227,9 +1323,18 @@ mod tests {
         assert_eq!(
             toc,
             vec![
-                TocEntry { id: 215, text: "TABLE public orders app".into() },
-                TocEntry { id: 3346, text: "TABLE DATA public orders app".into() },
-                TocEntry { id: 2, text: "EXTENSION - plpgsql".into() },
+                TocEntry {
+                    id: 215,
+                    text: "TABLE public orders app".into()
+                },
+                TocEntry {
+                    id: 3346,
+                    text: "TABLE DATA public orders app".into()
+                },
+                TocEntry {
+                    id: 2,
+                    text: "EXTENSION - plpgsql".into()
+                },
             ]
         );
     }
@@ -1270,7 +1375,10 @@ mod tests {
         let mut tar = vec![0u8; 300];
         tar[257..262].copy_from_slice(b"ustar");
         assert_eq!(sniff(&tar, false), Archive::Archive);
-        assert_eq!(sniff(b"--\n-- PostgreSQL database dump\n", false), Archive::PlainSql);
+        assert_eq!(
+            sniff(b"--\n-- PostgreSQL database dump\n", false),
+            Archive::PlainSql
+        );
         assert_eq!(by_name("b/shop.SQL "), Archive::PlainSql);
         assert_eq!(by_name("b/shop.dump"), Archive::Archive);
     }
@@ -1292,10 +1400,16 @@ mod tests {
             create: true,
             ..Default::default()
         };
-        let args = restore_args(&o, &endpoint(), "f", V16, V16).unwrap().join(" ");
-        assert!(args.contains("--create") && args.contains("dbname='postgres'"), "{args}");
+        let args = restore_args(&o, &endpoint(), "f", V16, V16)
+            .unwrap()
+            .join(" ");
+        assert!(
+            args.contains("--create") && args.contains("dbname='postgres'"),
+            "{args}"
+        );
         assert_eq!(create_through("postgres"), "template1");
-        let listing = ";\n; Archive created at 2026-01-01\n;     dbname: my shop\n;     TOC Entries: 9\n";
+        let listing =
+            ";\n; Archive created at 2026-01-01\n;     dbname: my shop\n;     TOC Entries: 9\n";
         assert_eq!(archive_dbname(listing).as_deref(), Some("my shop"));
         assert_eq!(archive_dbname("; nothing"), None);
     }
@@ -1318,7 +1432,9 @@ mod tests {
             }
             scan
         };
-        let ok = scan("\\restrict abc\nCREATE TABLE database (id int);\nCOPY t FROM stdin;\n\\unrestrict abc\n");
+        let ok = scan(
+            "\\restrict abc\nCREATE TABLE database (id int);\nCOPY t FROM stdin;\n\\unrestrict abc\n",
+        );
         assert!(ok.refusal().is_none(), "{:?}", ok.leaves);
         assert_eq!(ok.restrict_lines, vec![1, 4]);
         for bad in [
@@ -1330,16 +1446,33 @@ mod tests {
         ] {
             assert!(scan(bad).refusal().is_some(), "{bad}");
         }
-        assert!(scan("DROP DATABASE other;").refusal().unwrap().starts_with("line 1 of the file"));
+        assert!(
+            scan("DROP DATABASE other;")
+                .refusal()
+                .unwrap()
+                .starts_with("line 1 of the file")
+        );
     }
 
     #[test]
     fn every_error_line_counts_but_the_files_own_restrict() {
         let excused = [1, 40];
-        assert!(!script_error("psql:/b/f.sql:1: error: backslash commands are restricted", &excused));
-        assert!(script_error("psql:/b/f.sql:7: error: backslash commands are restricted", &excused));
-        assert!(script_error("psql:/b/f.sql:9: ERROR:  relation \"t\" already exists", &excused));
-        assert!(script_error("psql: error: connection to server failed", &excused));
+        assert!(!script_error(
+            "psql:/b/f.sql:1: error: backslash commands are restricted",
+            &excused
+        ));
+        assert!(script_error(
+            "psql:/b/f.sql:7: error: backslash commands are restricted",
+            &excused
+        ));
+        assert!(script_error(
+            "psql:/b/f.sql:9: ERROR:  relation \"t\" already exists",
+            &excused
+        ));
+        assert!(script_error(
+            "psql: error: connection to server failed",
+            &excused
+        ));
         assert!(!script_error("SET", &excused));
     }
 }

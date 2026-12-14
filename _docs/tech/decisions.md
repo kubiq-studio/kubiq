@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-12-13
+updated: 2026-12-14
 verified: 2026-10-08
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -6626,6 +6626,22 @@ keeps one access rule and one write gate for every agent.
 **Cost:** the catalogue has a process-wide list beside its constant table, filled once as the host
 starts. `DbReach` dials any saved connection, so an edition's handler must resolve through the
 agent's access first. The base cannot check that it does.
+
+### D269 — A wire noun of the advanced mode is engine-neutral, and an engine gate says what each engine serves
+
+The messages of the DB advanced mode (`DbAdminApply`, `DbTablePropsResult`, `DbRolesResult`) name no
+engine. Their payload is an enum in `kubiq_db::admin`: `AdminBatch`, `TableProps` and `Principals`,
+each with a `Pg` and an `Ms` variant. `kubiq_proto::db::AdminFeature` lists the features of the mode,
+and `AdminFeature::served_by(kind)` says which engine serves which. The host (`jobs::require_advanced`),
+the explorer, the Admin group (`DbAdminPlace::GroupWhen`), the `DbReach` seam and the interface
+panels ask the gate, and no one tests the engine by name.
+
+**Why:** a second engine then adds a variant and a gate row, not a message family. A feature an
+engine lacks is refused in one place, with a message that names both.
+
+**Cost:** each consumer matches an engine enum, and an engine with no views yet shows a
+placeholder (`G559`).
+The host keeps the `Connection::as_mssql()` downcast for the methods only SQL Server has. The reuse document prefers trait methods, so a read may move to the trait later.
 
 ## Related docs
 

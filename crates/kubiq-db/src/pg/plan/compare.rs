@@ -130,8 +130,8 @@ pub fn summary(c: &Comparison) -> String {
         .iter()
         .filter_map(|t| match (t.before, t.after) {
             (Some(b), Some(a)) if b != a => {
-                let pct = change(t.before, t.after)
-                    .map_or_else(String::new, |p| format!(" ({p:+.0} %)"));
+                let pct =
+                    change(t.before, t.after).map_or_else(String::new, |p| format!(" ({p:+.0} %)"));
                 Some(format!("{}: {} → {}{pct}", t.label, fmt(b), fmt(a)))
             }
             _ => None,

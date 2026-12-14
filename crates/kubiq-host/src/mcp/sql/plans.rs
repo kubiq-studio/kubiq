@@ -316,7 +316,9 @@ mod tests {
     fn the_first_agent_binds_and_notes_and_proposals_stay_with_a_new_text() {
         let plans = Plans::default();
         let project = ProjectId::generate();
-        let id = plans.keep(project, plan(DbPlanId::generate(), "a")).unwrap();
+        let id = plans
+            .keep(project, plan(DbPlanId::generate(), "a"))
+            .unwrap();
         let (claude, other) = (who("claude"), who("codex"));
         plans
             .annotate(project, id, &claude, Some(1), "no index".into())
@@ -341,7 +343,10 @@ mod tests {
         assert_eq!(state.plan.raw, "b");
         assert_eq!(state.notes.len(), 1);
         let settled = plans.settle(project, id, 1).unwrap();
-        assert_eq!(settled.agent, other.agent, "the proposer is told, not the bound agent");
+        assert_eq!(
+            settled.agent, other.agent,
+            "the proposer is told, not the bound agent"
+        );
         assert_eq!(settled.proposal.agent_id, other.agent);
         assert!(settled.state.proposals.is_empty());
         assert!(plans.settle(project, id, 1).is_none());
@@ -364,16 +369,28 @@ mod tests {
     fn a_project_keeps_the_newest_plans_and_a_file_one_entry() {
         let plans = Plans::default();
         let project = ProjectId::generate();
-        let first = plans.keep(project, plan(DbPlanId::generate(), "0")).unwrap();
+        let first = plans
+            .keep(project, plan(DbPlanId::generate(), "0"))
+            .unwrap();
         for _ in 0..MAX_PLANS {
-            plans.keep(project, plan(DbPlanId::generate(), "x")).unwrap();
+            plans
+                .keep(project, plan(DbPlanId::generate(), "x"))
+                .unwrap();
         }
         assert!(plans.get(project, first).is_none(), "the oldest went");
         let a = plans
-            .keep_file(project, "/p/plans/a.pgplan.md", plan(DbPlanId::generate(), "1"))
+            .keep_file(
+                project,
+                "/p/plans/a.pgplan.md",
+                plan(DbPlanId::generate(), "1"),
+            )
             .unwrap();
         let b = plans
-            .keep_file(project, "/p/plans/a.pgplan.md", plan(DbPlanId::generate(), "2"))
+            .keep_file(
+                project,
+                "/p/plans/a.pgplan.md",
+                plan(DbPlanId::generate(), "2"),
+            )
             .unwrap();
         assert_eq!(a, b);
         assert_eq!(plans.get(project, a).unwrap().plan.raw, "2");
@@ -392,13 +409,24 @@ mod tests {
         let plans = Plans::default();
         let project = ProjectId::generate();
         let big = "x".repeat(MAX_SHARED_PLAN + 1);
-        assert!(plans.keep(project, plan(DbPlanId::generate(), &big)).is_err());
+        assert!(
+            plans
+                .keep(project, plan(DbPlanId::generate(), &big))
+                .is_err()
+        );
         let near = "x".repeat(MAX_SHARED_PLAN);
-        let first = plans.keep(project, plan(DbPlanId::generate(), &near)).unwrap();
+        let first = plans
+            .keep(project, plan(DbPlanId::generate(), &near))
+            .unwrap();
         for _ in 0..(MAX_PROJECT_BYTES / MAX_SHARED_PLAN) {
-            plans.keep(project, plan(DbPlanId::generate(), &near)).unwrap();
+            plans
+                .keep(project, plan(DbPlanId::generate(), &near))
+                .unwrap();
         }
-        assert!(plans.get(project, first).is_none(), "the bytes bound the project");
+        assert!(
+            plans.get(project, first).is_none(),
+            "the bytes bound the project"
+        );
         plans.forget(project);
         assert!(plans.lock().get(&project).is_none());
     }
@@ -407,7 +435,9 @@ mod tests {
     fn a_window_gets_the_text_once_unless_the_plan_is_revealed() {
         let plans = Plans::default();
         let project = ProjectId::generate();
-        let id = plans.keep(project, plan(DbPlanId::generate(), "a")).unwrap();
+        let id = plans
+            .keep(project, plan(DbPlanId::generate(), "a"))
+            .unwrap();
         let state = || plans.get(project, id).unwrap();
         assert_eq!(plans.for_window(project, state(), false).plan.raw, "a");
         assert_eq!(plans.for_window(project, state(), false).plan.raw, "");

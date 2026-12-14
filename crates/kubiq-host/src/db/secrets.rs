@@ -19,11 +19,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use kubiq_proto::db::{DbKeystore, PasswordState};
+use kubiq_proto::ids::{DbConnId, ProjectId};
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
-use kubiq_proto::db::{DbKeystore, PasswordState};
-use kubiq_proto::ids::{DbConnId, ProjectId};
 
 use crate::atomic::write_atomic;
 use crate::connectors::store::Store;

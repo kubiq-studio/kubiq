@@ -15,6 +15,7 @@
 //! sends them as `RowEdit`s; the host renders them with the functions the preview used.
 
 use super::*;
+use crate::state::db::changes::batch_failure;
 use crate::state::db::table::{DbTableTab, EditMode, TableNote, TableView, describe_failure};
 use crate::state::db::{DbState, db_table_from_key, db_table_key};
 use crate::ui::db::table::cell_input::{CellInput, CellInputEvent};
@@ -132,7 +133,7 @@ impl AppState {
             open.db.ddl_copies.remove(at);
             match result {
                 Ok(props) => {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(props.ddl));
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(props.ddl().to_string()));
                     self.toast(crate::state::settings::Status::Ok, "DDL copied.", cx);
                 }
                 Err(failure) => self.toast(
@@ -211,7 +212,7 @@ impl AppState {
     fn db_table_ddl(&self, key: &str, cx: &App) -> Option<String> {
         let (_, tab) = self.db_tab_with_db(key, cx)?;
         match &tab.props {
-            Some(Ok(props)) => Some(props.ddl.clone()),
+            Some(Ok(props)) => Some(props.ddl().to_string()),
             _ => None,
         }
     }
@@ -268,6 +269,12 @@ impl AppState {
                 tab.query = None;
                 let batch = tab.applying_count;
                 let reason = describe_failure(&failure.failure);
+                // A failure at COMMIT or before any edit names no row: its outcome is its own.
+                if let Some(message) = batch_failure(&failure) {
+                    tab.note = Some(TableNote::error(message));
+                    cx.notify();
+                    return;
+                }
                 let message = format!(
                     "Statement {} of {batch} failed, rolled back: {reason}\n{}",
                     failure.index + 1,

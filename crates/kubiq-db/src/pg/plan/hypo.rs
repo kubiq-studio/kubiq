@@ -37,7 +37,9 @@ pub const NOT_INSTALLED: &str = "HypoPG is not installed in this database. Run C
 /// Check one index statement for HypoPG: exactly one `CREATE INDEX`, any `;` at its end
 /// removed. The statement as HypoPG gets it.
 pub fn check_index(sql: &str) -> Result<String, String> {
-    let body = sql.trim().trim_end_matches(|c: char| c.is_whitespace() || c == ';');
+    let body = sql
+        .trim()
+        .trim_end_matches(|c: char| c.is_whitespace() || c == ';');
     if body.is_empty() {
         return Err("the index statement is empty".into());
     }
@@ -113,9 +115,15 @@ mod tests {
             create("public", "CREATE INDEX ON t ((v || 'x'))"),
             "SELECT indexrelid FROM public.hypopg_create_index('CREATE INDEX ON t ((v || ''x''))')"
         );
-        assert_eq!(create("My S", "x"), "SELECT indexrelid FROM \"My S\".hypopg_create_index('x')");
+        assert_eq!(
+            create("My S", "x"),
+            "SELECT indexrelid FROM \"My S\".hypopg_create_index('x')"
+        );
         assert_eq!(reset("public"), "SELECT public.hypopg_reset()");
-        assert_eq!(drop_index("public", 13_543), "SELECT public.hypopg_drop_index(13543)");
+        assert_eq!(
+            drop_index("public", 13_543),
+            "SELECT public.hypopg_drop_index(13543)"
+        );
         assert_eq!(
             of_suggestion(&Suggestion::CreateIndex("CREATE INDEX ON t (v);".into())),
             Some("CREATE INDEX ON t (v);")

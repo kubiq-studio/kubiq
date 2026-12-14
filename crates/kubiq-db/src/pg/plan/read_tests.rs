@@ -429,7 +429,10 @@ fn text_grouping_sets_match_json() {
         ]))
     );
     let (_, a) = one(sorted);
-    assert_eq!(a.plan.root.plans[0].sort_key.as_ref().map(Vec::len), Some(1));
+    assert_eq!(
+        a.plan.root.plans[0].sort_key.as_ref().map(Vec::len),
+        Some(1)
+    );
     // one Group Key stays a plain group key
     let plain = "HashAggregate  (cost=1.00..2.00 rows=1 width=4)\n  Group Key: a, b\n  ->  Seq Scan on t  (cost=0.00..1.00 rows=1 width=4)\n";
     assert_eq!(sets(plain), None);
@@ -456,7 +459,10 @@ fn auto_explain_in_a_csv_log() {
     let all = analyze_as(&log, None).unwrap();
     assert_eq!(all.len(), 2);
     assert_eq!(all[0].format, Format::Text);
-    assert_eq!(all[0].plan.root.filter.as_deref(), Some("(name = 'a\"b'::text)"));
+    assert_eq!(
+        all[0].plan.root.filter.as_deref(),
+        Some("(name = 'a\"b'::text)")
+    );
     assert_eq!(all[1].format, Format::Json);
     assert_eq!(all[1].plan.root.kind(), "Result");
 }
@@ -498,16 +504,34 @@ fn redaction_replaces_literals_and_keeps_figures() {
 fn redaction_covers_every_literal_form() {
     use super::redact::{Redactor, redact};
     let mut r = Redactor::new(&[]);
-    assert_eq!(r.expression("a = $q$it's$q$ AND b = $$x$$"), "a = $1 AND b = $2");
-    assert_eq!(r.expression(r"c = E'a\'b' AND e = 'z'"), "c = $3 AND e = $4");
-    assert_eq!(r.expression("n = 0xFF + 0o17 + 0b1_01 + 1_000"), "n = $5 + $6 + $7 + $8");
-    assert_eq!(r.expression("x /* secret 'q */ = 1 -- token"), "x /* */ = $9 --");
+    assert_eq!(
+        r.expression("a = $q$it's$q$ AND b = $$x$$"),
+        "a = $1 AND b = $2"
+    );
+    assert_eq!(
+        r.expression(r"c = E'a\'b' AND e = 'z'"),
+        "c = $3 AND e = $4"
+    );
+    assert_eq!(
+        r.expression("n = 0xFF + 0o17 + 0b1_01 + 1_000"),
+        "n = $5 + $6 + $7 + $8"
+    );
+    assert_eq!(
+        r.expression("x /* secret 'q */ = 1 -- token"),
+        "x /* */ = $9 --"
+    );
     assert_eq!(r.expression("t1.col$2 = $1"), "t1.col$2 = $1");
     // a literal with a line break, in a text plan, and the new keys
     let plan = "Seq Scan on t  (cost=0.00..1.00 rows=1 width=4)\n  Filter: (s = 'line one\nline two'::text)\n  Rows Removed by Filter: 3\nInsert on t\n  Conflict Filter: (v = 17)\nForeign Scan\n  Remote SQL: SELECT a FROM r WHERE (b = 'k')\n";
     let (_, p) = redact("", plan);
-    assert!(!p.contains("line") && !p.contains("17") && !p.contains("'k'"), "{p}");
-    assert!(p.contains("  Filter: (s = $1::text)\n  Rows Removed by Filter: 3\n"), "{p}");
+    assert!(
+        !p.contains("line") && !p.contains("17") && !p.contains("'k'"),
+        "{p}"
+    );
+    assert!(
+        p.contains("  Filter: (s = $1::text)\n  Rows Removed by Filter: 3\n"),
+        "{p}"
+    );
     // a literal that never closes takes the rest
     let (_, p) = redact("", "  Filter: (s = 'open\nstill open\n");
     assert_eq!(p, "  Filter: (s = $1\n");

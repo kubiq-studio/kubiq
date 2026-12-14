@@ -1179,7 +1179,13 @@ fn a_hypothetical_index_changes_the_plan_and_leaves_nothing() {
         0,
         "the reset dropped the index"
     );
-    assert_eq!(int(&mut c, "SELECT count(*) FROM pg_indexes WHERE tablename = 't'"), 0);
+    assert_eq!(
+        int(
+            &mut c,
+            "SELECT count(*) FROM pg_indexes WHERE tablename = 't'"
+        ),
+        0
+    );
     // the session is clean and usable: a plain plan is the old one again
     assert!(c.explain_with(sql, &opts).unwrap().raw.contains("Seq Scan"));
     // anything but one CREATE INDEX is refused before the server sees it
@@ -1191,7 +1197,12 @@ fn a_hypothetical_index_changes_the_plan_and_leaves_nothing() {
     let mut ro_cfg = on(&cfg, "kubiq_live_hypo");
     ro_cfg.read_only = true;
     let mut ro = connect(&ro_cfg).unwrap();
-    assert!(ro.explain_hypothetical(sql, index, &opts).unwrap().raw.contains("btree_t_v"));
+    assert!(
+        ro.explain_hypothetical(sql, index, &opts)
+            .unwrap()
+            .raw
+            .contains("btree_t_v")
+    );
     drop(ro);
     drop(c);
     admin
@@ -1223,20 +1234,38 @@ fn a_failed_hypothetical_plan_drops_only_its_own_index() {
     let index = "CREATE INDEX ON public.t (v)";
     let listed = "SELECT count(*) FROM hypopg_list_indexes";
     assert_eq!(
-        int(&mut c, "SELECT count(*) FROM hypopg_create_index('CREATE INDEX ON t (id)')"),
+        int(
+            &mut c,
+            "SELECT count(*) FROM hypopg_create_index('CREATE INDEX ON t (id)')"
+        ),
         1
     );
     let failed = c.explain_hypothetical("SELECT * FROM t WHERE v = boom()", index, &opts);
-    assert!(matches!(&failed, Err(e) if e.to_string().contains("boom")), "{failed:?}");
-    assert_eq!(int(&mut c, listed), 1, "the Try's index went, the user's stayed");
-    c.explain_hypothetical("SELECT * FROM t WHERE v = 5", index, &opts).unwrap();
-    assert_eq!(int(&mut c, listed), 1, "a good Try leaves the user's index too");
+    assert!(
+        matches!(&failed, Err(e) if e.to_string().contains("boom")),
+        "{failed:?}"
+    );
+    assert_eq!(
+        int(&mut c, listed),
+        1,
+        "the Try's index went, the user's stayed"
+    );
+    c.explain_hypothetical("SELECT * FROM t WHERE v = 5", index, &opts)
+        .unwrap();
+    assert_eq!(
+        int(&mut c, listed),
+        1,
+        "a good Try leaves the user's index too"
+    );
     let generic = c.explain_hypothetical("SELECT * FROM t WHERE v = $1", index, &opts);
     let pg16 = int(&mut c, "SELECT current_setting('server_version_num')::int") >= 160_000;
     if pg16 {
         assert!(generic.is_ok(), "{generic:?}");
     } else {
-        assert!(matches!(&generic, Err(e) if e.to_string().contains("generic")), "{generic:?}");
+        assert!(
+            matches!(&generic, Err(e) if e.to_string().contains("generic")),
+            "{generic:?}"
+        );
     }
     assert_eq!(int(&mut c, listed), 1);
     drop(c);

@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 
 use kubiq_db::pg::dump::{self, Archive, DumpOptions, RestoreOptions};
 use kubiq_db::pg::version::PgVersion;
+use kubiq_proto::db::AdminFeature;
 
 use super::confirm::{PendingWrite, Write};
 use super::{Args, SqlReach, Who, advanced, failure_text, file};
@@ -80,7 +81,14 @@ fn database_of(args: &Args, configured: Option<String>) -> Result<String, String
 pub(super) fn backup_database(who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, String> {
     let timeout = timeout_of(args)?;
     let caller = who.caller()?;
-    let conn = advanced(true, who, args, reach)?;
+    let conn = advanced(
+        true,
+        who,
+        args,
+        reach,
+        "backup_database",
+        AdminFeature::Backup,
+    )?;
     let database = database_of(args, conn.database.clone())?;
     let options: DumpOptions = options_of(args)?;
     let rel = rel_file(args)?;
@@ -121,7 +129,14 @@ pub(super) fn backup_database(who: &Who, args: &Args, reach: &SqlReach) -> Resul
 pub(super) fn restore_database(who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, String> {
     let timeout = timeout_of(args)?;
     let caller = who.caller()?;
-    let conn = advanced(true, who, args, reach)?;
+    let conn = advanced(
+        true,
+        who,
+        args,
+        reach,
+        "restore_database",
+        AdminFeature::Backup,
+    )?;
     let database = database_of(args, conn.database.clone())?;
     let options: RestoreOptions = options_of(args)?;
     let rel = rel_file(args)?;

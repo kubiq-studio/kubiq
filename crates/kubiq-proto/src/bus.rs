@@ -787,7 +787,9 @@ pub fn tape_dir() -> std::path::PathBuf {
 /// knowledge-base document's body replaced by its length. The tape is dumped to a file, and a
 /// protected wiki's page is plaintext only in host memory (`D206`); the tape cannot tell a
 /// protected source from another, so every KB body goes. A remote tool's file contents and command
-/// output go the same way (`D225`): they are a far machine's data, and the tape is a local file. `None` for one that will not serialise.
+/// output go the same way (`D225`): they are a far machine's data, and the tape is a local file.
+/// A database password that rides a plain field goes as a `Secret` does: in an advanced-mode
+/// batch (`DbAdminApply`) and in a connection definition. `None` for one that will not serialise.
 fn tape_value(message: &Message) -> Option<serde_json::Value> {
     use crate::remote_tools::{RemoteOp, RemoteOutput};
 
@@ -848,7 +850,73 @@ fn tape_value(message: &Message) -> Option<serde_json::Value> {
             *slot = serde_json::Value::String(crate::share::without_key(url));
         }
     }
+    // A database password that rides a plain field rather than a `Secret`: a login or role
+    // password inside an advanced-mode batch, and a connection definition's password and secret
+    // parameters (a pasted connection string fills them before the host files them).
+    match message {
+        Message::DbAdminApply { .. } => {
+            if let Some(changes) = value.pointer_mut("/payload/changes") {
+                blank_passwords(changes);
+            }
+        }
+        Message::SaveDbConnection { .. } | Message::TestDbConnection { .. } => {
+            if let Some(config) = value.pointer_mut("/payload/config") {
+                blank_config(config);
+            }
+        }
+        Message::DbConnectionsListed { .. } => {
+            if let Some(serde_json::Value::Array(list)) = value.pointer_mut("/payload/connections")
+            {
+                for connection in list {
+                    if let Some(config) = connection.get_mut("config") {
+                        blank_config(config);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
     Some(value)
+}
+
+/// The placeholder a tape writes in place of a secret.
+const TAPED_SECRET: &str = "***";
+
+/// Write every `password` string under `value` as [`TAPED_SECRET`], at any depth: a PostgreSQL
+/// role's `password`, a SQL Server login source's `Password.password`, an `AlterLogin`'s
+/// `password.password` (its `must_change` and `unlock` stay).
+fn blank_passwords(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, field) in map.iter_mut() {
+                if key == "password" && field.is_string() {
+                    *field = serde_json::Value::String(TAPED_SECRET.into());
+                } else {
+                    blank_passwords(field);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(blank_passwords),
+        _ => {}
+    }
+}
+
+/// A `ConnectionConfig` as the tape holds it: its `password` and the parameters that carry
+/// secret material (the host's own scrub list) written as [`TAPED_SECRET`].
+fn blank_config(config: &mut serde_json::Value) {
+    const SECRET_PARAMS: &[&str] = &["password", "pwd", "sslpassword", "sslkey"];
+    if let Some(password) = config.get_mut("password")
+        && !password.is_null()
+    {
+        *password = serde_json::Value::String(TAPED_SECRET.into());
+    }
+    if let Some(serde_json::Value::Object(params)) = config.get_mut("params") {
+        for (key, field) in params.iter_mut() {
+            if SECRET_PARAMS.iter().any(|s| key.eq_ignore_ascii_case(s)) {
+                *field = serde_json::Value::String(TAPED_SECRET.into());
+            }
+        }
+    }
 }
 
 /// One line of a dump: the entry's own fields, with the message embedded as an object where it
@@ -1057,5 +1125,73 @@ mod tests {
         let taped = tape_value(&messages[0]).unwrap();
         assert_eq!(taped["payload"]["op"]["path"], "a.txt");
         assert_eq!(taped["payload"]["op"]["content"], "<13 bytes, not taped>");
+    }
+
+    /// A database password in a plain field never reaches the tape: a login or role password in
+    /// an advanced-mode batch, and a connection definition's password and secret parameters.
+    #[test]
+    fn the_tape_holds_no_database_password() {
+        use crate::ids::{DbConnId, DbQueryId, ProjectId};
+        use serde_json::json;
+
+        let project_id = ProjectId::generate().to_string();
+        let conn = DbConnId::generate().to_string();
+        let apply = |changes: serde_json::Value| -> Message {
+            serde_json::from_value(json!({"type": "DbAdminApply", "payload": {
+                "project_id": project_id,
+                "conn": conn,
+                "request": DbQueryId::generate().to_string(),
+                "database": null,
+                "changes": changes,
+            }}))
+            .unwrap()
+        };
+        let config = json!({
+            "name": "main",
+            "kind": "postgres",
+            "user": "ada",
+            "password": "hunter2-config",
+            "params": {"sslpassword": "hunter2-param", "application_name": "kubiq"},
+        });
+        let messages = [
+            apply(json!({"Ms": [
+                {"CreateLogin": {"name": "a", "options": {},
+                    "source": {"Password": {"password": "hunter2-login", "must_change": false}}}},
+                {"AlterLogin": {"name": "a", "options": {},
+                    "password": {"password": "hunter2-alter", "must_change": true, "unlock": true}}},
+            ]})),
+            apply(json!({"Pg": [
+                {"CreateRole": {"name": "r", "attrs": {"password": "hunter2-role"}}},
+                {"AlterRole": {"name": "r", "attrs": {"password": null}}},
+            ]})),
+            serde_json::from_value(json!({"type": "SaveDbConnection", "payload": {
+                "project_id": project_id, "id": null, "config": config, "password": "Keep",
+                "remember": true, "agent": null, "ssh": null, "advanced": false,
+            }}))
+            .unwrap(),
+            serde_json::from_value(json!({"type": "TestDbConnection", "payload": {
+                "project_id": project_id, "probe": crate::ids::DbProbeId::generate().to_string(),
+                "id": null, "config": config, "password": "Keep", "ssh": null,
+            }}))
+            .unwrap(),
+        ];
+        for message in &messages {
+            let taped = tape_value(message).unwrap().to_string();
+            assert!(!taped.contains("hunter2"), "taped: {taped}");
+            let wire = serde_json::to_string(message).unwrap();
+            assert!(wire.contains("hunter2"), "wire: {wire}");
+        }
+        let taped = tape_value(&messages[0]).unwrap();
+        let alter = &taped["payload"]["changes"]["Ms"][1]["AlterLogin"]["password"];
+        assert_eq!(alter["password"], "***");
+        assert_eq!(alter["unlock"], true);
+        let taped = tape_value(&messages[1]).unwrap();
+        assert!(taped["payload"]["changes"]["Pg"][1]["AlterRole"]["attrs"]["password"].is_null());
+        let taped = tape_value(&messages[2]).unwrap();
+        assert_eq!(
+            taped["payload"]["config"]["params"]["application_name"],
+            "kubiq"
+        );
+        assert_eq!(taped["payload"]["config"]["user"], "ada");
     }
 }

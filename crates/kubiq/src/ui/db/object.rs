@@ -98,7 +98,7 @@ pub fn render(
     };
     let advanced = db
         .connection(tab.conn)
-        .is_some_and(|conn| conn.is_advanced());
+        .is_some_and(|conn| conn.serves(kubiq_proto::db::AdminFeature::ObjectProps));
     let can_edit = advanced && !tab.applying();
     let body = match (&tab.props, ObjectWidgets::of(tab)) {
         (Some(Ok(_)), Some(widgets)) => match tab.view {

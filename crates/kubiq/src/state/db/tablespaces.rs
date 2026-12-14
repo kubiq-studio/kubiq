@@ -16,7 +16,7 @@ use kubiq_db::pg::change::PgChange;
 use kubiq_db::pg::{PgTablespace, PgTablespaces};
 use kubiq_proto::ids::{DbConnId, DbQueryId};
 
-use super::changes::{ChangeBatch, Slot};
+use super::changes::{ChangeBatch, Slot, apply_failure};
 use super::roles::RolesReply;
 use super::table::describe_failure;
 
@@ -165,17 +165,10 @@ impl DbTablespacesTab {
                 Some(RolesReply::Applied(n))
             }
             Err(failure) => {
-                let preview = self.batch.preview_at(failure.index as usize);
-                let tail = if self.batch.transactional() {
-                    "rolled back"
-                } else {
-                    "the statements before it ran"
-                };
-                self.batch_error = Some(format!(
-                    "Change {} failed, {tail}: {}\n{preview}",
-                    failure.index + 1,
-                    describe_failure(&failure.failure),
-                ));
+                let batch = &self.batch;
+                self.batch_error = Some(apply_failure(&failure, batch.transactional(), |at| {
+                    batch.preview_at(at)
+                }));
                 Some(RolesReply::Failed)
             }
         }

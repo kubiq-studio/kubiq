@@ -49,14 +49,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
+use kubiq_db::DbError;
 use kubiq_db::conn::ConnectionConfig;
 use kubiq_db::driver::Connection;
 use kubiq_db::pg::dump::{self, Archive, DumpOptions, Endpoint, RestoreOptions, Tool};
 use kubiq_db::pg::maintenance::PgNotice;
 use kubiq_db::pg::version::PgVersion;
-use kubiq_db::DbError;
 use kubiq_proto::bus::Mailbox;
-use kubiq_proto::db::{DbFailure, DbFailureKind};
+use kubiq_proto::db::{AdminFeature, DbFailure, DbFailureKind};
 use kubiq_proto::ids::{DbConnId, DbJobId, DbQueryId, ProjectId};
 use kubiq_proto::messages::Message;
 
@@ -183,7 +183,9 @@ pub fn resolve(project: &Path, file: &str) -> Result<PathBuf, DbFailure> {
     if path.is_absolute() {
         Ok(path.to_path_buf())
     } else if project.as_os_str().is_empty() {
-        Err(refuse("a relative file needs the project's folder, and it is not known"))
+        Err(refuse(
+            "a relative file needs the project's folder, and it is not known",
+        ))
     } else {
         Ok(project.join(path))
     }
@@ -200,7 +202,9 @@ pub fn resolve_restore(project: &Path, file: &str) -> Result<PathBuf, DbFailure>
         return Err(refuse("the job needs a file".into()));
     }
     if project.as_os_str().is_empty() {
-        return Err(refuse("the project is not known, so its folder is not known".into()));
+        return Err(refuse(
+            "the project is not known, so its folder is not known".into(),
+        ));
     }
     let outside = || {
         refuse(format!(
@@ -211,23 +215,35 @@ pub fn resolve_restore(project: &Path, file: &str) -> Result<PathBuf, DbFailure>
     let rel = if path.is_absolute() {
         let root = std::fs::canonicalize(project).map_err(|e| refuse(e.to_string()))?;
         let real = std::fs::canonicalize(path).map_err(|e| {
-            failure(DbFailureKind::NotFound, format!("{file} cannot be read: {e}"))
+            failure(
+                DbFailureKind::NotFound,
+                format!("{file} cannot be read: {e}"),
+            )
         })?;
-        real.strip_prefix(&root).map_err(|_| outside())?.to_path_buf()
+        real.strip_prefix(&root)
+            .map_err(|_| outside())?
+            .to_path_buf()
     } else {
         path.to_path_buf()
     };
-    let resolved = crate::files::path::resolve(project, &rel.to_string_lossy()).map_err(|e| match e {
-        kubiq_proto::files::FileError::Missing => {
-            failure(DbFailureKind::NotFound, format!("{file} does not exist"))
-        }
-        kubiq_proto::files::FileError::Refused(_) => outside(),
-        other => refuse(format!("{file}: {other}")),
+    let resolved =
+        crate::files::path::resolve(project, &rel.to_string_lossy()).map_err(|e| match e {
+            kubiq_proto::files::FileError::Missing => {
+                failure(DbFailureKind::NotFound, format!("{file} does not exist"))
+            }
+            kubiq_proto::files::FileError::Refused(_) => outside(),
+            other => refuse(format!("{file}: {other}")),
+        })?;
+    let meta = std::fs::metadata(&resolved).map_err(|e| {
+        failure(
+            DbFailureKind::NotFound,
+            format!("{file} cannot be read: {e}"),
+        )
     })?;
-    let meta = std::fs::metadata(&resolved)
-        .map_err(|e| failure(DbFailureKind::NotFound, format!("{file} cannot be read: {e}")))?;
     if !meta.is_file() && !meta.is_dir() {
-        return Err(refuse(format!("{file} is not a regular file or a directory archive")));
+        return Err(refuse(format!(
+            "{file} is not a regular file or a directory archive"
+        )));
     }
     Ok(resolved)
 }
@@ -276,7 +292,7 @@ fn execute(
     out: &Output,
     command: &mut Option<String>,
 ) -> Result<(), DbFailure> {
-    jobs::require_advanced(o, &**conn)?;
+    jobs::require_advanced(o, &**conn, AdminFeature::Backup)?;
     let config = o
         .dialled
         .as_ref()
@@ -335,8 +351,9 @@ fn execute(
                 _scratch = Some(scratch);
                 Some(list.to_string_lossy().to_string())
             };
-            let args = dump::restore_args_listed(o, &endpoint, &file, list.as_deref(), client, server)
-                .map_err(refused)?;
+            let args =
+                dump::restore_args_listed(o, &endpoint, &file, list.as_deref(), client, server)
+                    .map_err(refused)?;
             if o.create {
                 let name = archive_name(&bin, &u.file)?;
                 if name != u.database {
@@ -357,7 +374,8 @@ fn execute(
                 .iter()
                 .map(|a| if *a == file { shown.clone() } else { a.clone() })
                 .collect();
-            let line = dump::command_line(&bin.to_string_lossy(), &named, config.password.is_some());
+            let line =
+                dump::command_line(&bin.to_string_lossy(), &named, config.password.is_some());
             format!("{line}  (the tool reads a private copy of {shown})")
         }
         None => dump::command_line(&bin.to_string_lossy(), &args, config.password.is_some()),
@@ -365,7 +383,10 @@ fn execute(
     *command = Some(line.clone());
     // A job stopped while queued ends here, never announced as started.
     if o.runs.arm(u.query, None) {
-        return Err(failure(DbFailureKind::Cancelled, DbError::Cancelled.to_string()));
+        return Err(failure(
+            DbFailureKind::Cancelled,
+            DbError::Cancelled.to_string(),
+        ));
     }
     if u.reply.is_none() {
         o.say(Message::DbJobStarted {
@@ -407,7 +428,11 @@ fn execute(
             result = std::fs::rename(&part, &u.file).map_err(|e| {
                 failure(
                     DbFailureKind::Config,
-                    format!("{} could not be renamed to {}: {e}", part.display(), u.file.display()),
+                    format!(
+                        "{} could not be renamed to {}: {e}",
+                        part.display(),
+                        u.file.display()
+                    ),
                 )
             });
         }
@@ -415,7 +440,13 @@ fn execute(
             remove(&part);
         }
     }
-    jobs::log(o, &format!("{} {}", tool.name(), u.database), began, None, result.as_ref().err());
+    jobs::log(
+        o,
+        &format!("{} {}", tool.name(), u.database),
+        began,
+        None,
+        result.as_ref().err(),
+    );
     result
 }
 
@@ -430,7 +461,11 @@ fn remove(path: &Path) {
 
 /// The `application_name` of the job's server sessions.
 fn app_name(job: DbJobId) -> String {
-    let id: String = job.to_string().chars().filter(char::is_ascii_alphanumeric).collect();
+    let id: String = job
+        .to_string()
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
     format!("kubiq-job-{id}")
 }
 
@@ -465,7 +500,10 @@ pub(crate) fn tool_command_with(bin: &Path, password: Option<&str>) -> Command {
 /// A plain SQL file, read through [`dump::PlainScan`].
 fn scan_plain(file: &Path) -> Result<dump::PlainScan, DbFailure> {
     let unreadable = |e: std::io::Error| {
-        failure(DbFailureKind::NotFound, format!("{} cannot be read: {e}", file.display()))
+        failure(
+            DbFailureKind::NotFound,
+            format!("{} cannot be read: {e}", file.display()),
+        )
     };
     let mut reader = BufReader::new(std::fs::File::open(file).map_err(unreadable)?);
     let mut scan = dump::PlainScan::default();
@@ -492,7 +530,10 @@ pub(crate) fn archive_database(file: &Path) -> Result<String, DbFailure> {
 fn archive_name(bin: &Path, file: &Path) -> Result<String, DbFailure> {
     let listing = list_archive(bin, file)?;
     dump::archive_dbname(&listing).ok_or_else(|| {
-        failure(DbFailureKind::Query, "the archive's database name could not be read")
+        failure(
+            DbFailureKind::Query,
+            "the archive's database name could not be read",
+        )
     })
 }
 
@@ -502,7 +543,12 @@ fn list_archive(bin: &Path, file: &Path) -> Result<String, DbFailure> {
         .arg("--list")
         .arg(file)
         .output()
-        .map_err(|e| failure(DbFailureKind::Config, format!("pg_restore could not start: {e}")))?;
+        .map_err(|e| {
+            failure(
+                DbFailureKind::Config,
+                format!("pg_restore could not start: {e}"),
+            )
+        })?;
     if !output.status.success() {
         let why = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(failure(
@@ -530,17 +576,26 @@ pub fn read_restore_file(project: &Path, file: &str) -> Result<dump::RestoreFile
         }
         Archive::PlainSql => {
             let unreadable = |e: std::io::Error| {
-                failure(DbFailureKind::NotFound, format!("{} cannot be read: {e}", path.display()))
+                failure(
+                    DbFailureKind::NotFound,
+                    format!("{} cannot be read: {e}", path.display()),
+                )
             };
             let too_big = || {
                 failure(
                     DbFailureKind::Unsupported,
-                    format!("the file has more than a SQL tab opens ({} bytes)", dump::SCRIPT_MAX),
+                    format!(
+                        "the file has more than a SQL tab opens ({} bytes)",
+                        dump::SCRIPT_MAX
+                    ),
                 )
             };
             let meta = std::fs::metadata(&path).map_err(unreadable)?;
             if !meta.is_file() {
-                return Err(failure(DbFailureKind::Config, "a SQL script must be a regular file"));
+                return Err(failure(
+                    DbFailureKind::Config,
+                    "a SQL script must be a regular file",
+                ));
             }
             if meta.len() > dump::SCRIPT_MAX {
                 return Err(too_big());
@@ -553,7 +608,9 @@ pub fn read_restore_file(project: &Path, file: &str) -> Result<dump::RestoreFile
             if bytes.len() as u64 > dump::SCRIPT_MAX {
                 return Err(too_big());
             }
-            Ok(dump::RestoreFile::Script(String::from_utf8_lossy(&bytes).to_string()))
+            Ok(dump::RestoreFile::Script(
+                String::from_utf8_lossy(&bytes).to_string(),
+            ))
         }
     }
 }
@@ -608,7 +665,10 @@ impl Scratch {
     pub fn write(&self, name: &str, text: &str) -> Result<PathBuf, DbFailure> {
         let path = self.0.join(name);
         std::fs::write(&path, text).map_err(|e| {
-            failure(DbFailureKind::Config, format!("{} cannot be written: {e}", path.display()))
+            failure(
+                DbFailureKind::Config,
+                format!("{} cannot be written: {e}", path.display()),
+            )
         })?;
         Ok(path)
     }
@@ -617,9 +677,14 @@ impl Scratch {
     /// archive's files (one level, as `pg_dump` writes them). Answers the copy's path.
     pub fn copy_of(&self, from: &Path) -> Result<PathBuf, DbFailure> {
         let fail = |e: std::io::Error| {
-            failure(DbFailureKind::Config, format!("{} cannot be copied: {e}", from.display()))
+            failure(
+                DbFailureKind::Config,
+                format!("{} cannot be copied: {e}", from.display()),
+            )
         };
-        let name = from.file_name().ok_or_else(|| fail(std::io::ErrorKind::InvalidInput.into()))?;
+        let name = from
+            .file_name()
+            .ok_or_else(|| fail(std::io::ErrorKind::InvalidInput.into()))?;
         let to = self.0.join(name);
         // The copy must fit, with room to spare, or it fills the temporary folder's disk.
         let size = if from.is_dir() {
@@ -677,12 +742,21 @@ fn supervise(
     plain: bool,
 ) -> Result<(), DbFailure> {
     let (mut child, group) = kubiq_cells::process::spawn_hidden(&mut cmd).map_err(|e| {
-        failure(DbFailureKind::Config, format!("{} could not start: {e}", tool.name()))
+        failure(
+            DbFailureKind::Config,
+            format!("{} could not start: {e}", tool.name()),
+        )
     })?;
     let (done, readers_done) = flume::unbounded::<()>();
     let readers = [
-        child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
-        child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
+        child
+            .stdout
+            .take()
+            .map(|s| Box::new(s) as Box<dyn Read + Send>),
+        child
+            .stderr
+            .take()
+            .map(|s| Box::new(s) as Box<dyn Read + Send>),
     ]
     .into_iter()
     .flatten()
@@ -716,9 +790,15 @@ fn supervise(
         }
         if ended_by.is_none() {
             if o.runs.stopped(u.query) || o.closed.load(Ordering::Acquire) {
-                ended_by = Some(failure(DbFailureKind::Cancelled, DbError::Cancelled.to_string()));
+                ended_by = Some(failure(
+                    DbFailureKind::Cancelled,
+                    DbError::Cancelled.to_string(),
+                ));
             } else if u.timeout.is_some_and(|t| begun.elapsed() > t) {
-                ended_by = Some(failure(DbFailureKind::Timeout, DbError::Timeout.to_string()));
+                ended_by = Some(failure(
+                    DbFailureKind::Timeout,
+                    DbError::Timeout.to_string(),
+                ));
             }
             if ended_by.is_some() {
                 let _ = live.running().group.terminate();
@@ -753,11 +833,18 @@ fn supervise(
         return Err(ended);
     }
     let Some(status) = status else {
-        return Err(failure(DbFailureKind::Query, format!("{} was lost", tool.name())));
+        return Err(failure(
+            DbFailureKind::Query,
+            format!("{} was lost", tool.name()),
+        ));
     };
     if !status.success() {
-        let why = out.last_error().unwrap_or_else(|| "the log says why".to_string());
-        let code = status.code().map_or_else(|| "a signal".to_string(), |c| format!("code {c}"));
+        let why = out
+            .last_error()
+            .unwrap_or_else(|| "the log says why".to_string());
+        let code = status
+            .code()
+            .map_or_else(|| "a signal".to_string(), |c| format!("code {c}"));
         return Err(failure(
             DbFailureKind::Query,
             format!("{} ended with {code}: {why}", tool.name()),
@@ -818,7 +905,10 @@ pub(crate) fn endpoint(config: &ConnectionConfig, database: &str) -> Result<Endp
 /// What a restore file holds, from its first bytes.
 pub(crate) fn what_file(file: &Path) -> Result<Archive, DbFailure> {
     let missing = |e: std::io::Error| {
-        failure(DbFailureKind::NotFound, format!("{} cannot be read: {e}", file.display()))
+        failure(
+            DbFailureKind::NotFound,
+            format!("{} cannot be read: {e}", file.display()),
+        )
     };
     let meta = std::fs::metadata(file).map_err(missing)?;
     if meta.is_dir() {
@@ -915,8 +1005,16 @@ fn probe(bin: &Path) -> Option<PgVersion> {
     type Probes = HashMap<PathBuf, (Option<std::time::SystemTime>, Option<PgVersion>)>;
     static PROBES: LazyLock<Mutex<Probes>> = LazyLock::new(Default::default);
     let modified = std::fs::metadata(bin).and_then(|m| m.modified()).ok();
-    let cached = |p: &Probes| p.get(bin).filter(|(at, _)| modified.is_some() && *at == modified).map(|(_, v)| *v);
-    if let Some(version) = cached(&PROBES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)) {
+    let cached = |p: &Probes| {
+        p.get(bin)
+            .filter(|(at, _)| modified.is_some() && *at == modified)
+            .map(|(_, v)| *v)
+    };
+    if let Some(version) = cached(
+        &PROBES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    ) {
         return version;
     }
     let version = tool_command(bin)
@@ -934,7 +1032,11 @@ fn probe(bin: &Path) -> Option<PgVersion> {
 /// Every place `name` may be, in order: the configured folders ([`set_tool_dirs`]), `PATH`, then
 /// the standard install folders, the newest version first. Each file once.
 fn candidates(name: &str) -> Vec<PathBuf> {
-    let exe = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
+    let exe = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
     let mut dirs = configured_dirs();
     dirs.extend(
         std::env::var_os("PATH")
@@ -985,7 +1087,10 @@ fn standard_dirs() -> Vec<PathBuf> {
         dirs.extend(versions("/Applications/Postgres.app/Contents/Versions", ""));
         dirs.extend(versions("/Library/PostgreSQL", ""));
     } else if cfg!(windows) {
-        for base in ["C:\\Program Files\\PostgreSQL", "C:\\Program Files (x86)\\PostgreSQL"] {
+        for base in [
+            "C:\\Program Files\\PostgreSQL",
+            "C:\\Program Files (x86)\\PostgreSQL",
+        ] {
             dirs.extend(versions(base, ""));
         }
     } else {
@@ -1182,7 +1287,10 @@ mod tests {
             ("15".to_string(), "pg/15".to_string()),
             ("x".to_string(), "/pg/x".to_string()),
         ]);
-        let order: Vec<PathBuf> = ["/pg/17", "/pg/9", "/pg/x"].iter().map(PathBuf::from).collect();
+        let order: Vec<PathBuf> = ["/pg/17", "/pg/9", "/pg/x"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
         assert_eq!(ordered_dirs(&dirs), order);
     }
 
@@ -1222,7 +1330,10 @@ mod tests {
             resolve(project, " backups/a.dump ").unwrap(),
             PathBuf::from("/work/shop/backups/a.dump")
         );
-        assert_eq!(resolve(project, "/tmp/a.dump").unwrap(), PathBuf::from("/tmp/a.dump"));
+        assert_eq!(
+            resolve(project, "/tmp/a.dump").unwrap(),
+            PathBuf::from("/tmp/a.dump")
+        );
         assert!(resolve(project, " ").is_err());
         assert!(resolve(Path::new(""), "a.dump").is_err());
     }
@@ -1236,13 +1347,21 @@ mod tests {
         config.ssl = kubiq_db::conn::SslMode::Require;
         config.password = Some("secret".into());
         let e = endpoint(&config, "shop").unwrap();
-        assert_eq!((e.host.as_str(), e.port, e.sslmode), ("127.0.0.1", 40123, Some("require")));
+        assert_eq!(
+            (e.host.as_str(), e.port, e.sslmode),
+            ("127.0.0.1", 40123, Some("require"))
+        );
         assert!(endpoint(&config, " ").is_err());
     }
 
     #[test]
     fn the_output_counts_script_errors() {
-        let out = Output::new(ProjectId::generate(), DbJobId::generate(), Mailbox::nowhere(), true);
+        let out = Output::new(
+            ProjectId::generate(),
+            DbJobId::generate(),
+            Mailbox::nowhere(),
+            true,
+        );
         out.excuse(vec![1]);
         out.push("SET".into());
         out.push("psql:f.sql:1: error: backslash commands are restricted".into());

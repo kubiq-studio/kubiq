@@ -12,15 +12,16 @@ use std::time::{Duration, Instant};
 
 use kubiq_db::conn::DbKind;
 use kubiq_db::dbml::{StructureScope, to_dbml};
-use kubiq_db::driver::Connection;
+use kubiq_db::driver::{Connection, MsBatchError, MsSql, MsStep};
+use kubiq_db::mssql::{self, MsServer};
 use kubiq_db::pg::change::{self, Render};
 use kubiq_db::pg::objects;
 use kubiq_db::sql::{self, StatementClass};
 use kubiq_db::value::Value;
 use kubiq_db::{DbError, ExecOptions, ResultSet, TableRef, edit};
 use kubiq_proto::db::{
-    DbEditFailure, DbFailure, DbFailureKind, DbListing, DbNode, DbOutcome, DbPage, DbRun,
-    DbRunOptions, PgActivity, PgChange, PgRole, RowEdit, TableProps,
+    AdminBatch, AdminFeature, DbEditFailure, DbFailure, DbFailureKind, DbListing, DbNode,
+    DbOutcome, DbPage, DbRun, DbRunOptions, PgActivity, PgChange, Principals, RowEdit, TableProps,
 };
 use kubiq_proto::db::{PgObjectProps, PgObjectRef, PgSetting, PgTablespaces};
 use kubiq_proto::ids::{DbExportId, DbQueryId, DbSessionId};
@@ -112,7 +113,8 @@ pub enum Job {
         database: Option<String>,
         scope: StructureScope,
     },
-    /// A table's property tabs, for a window. PostgreSQL advanced mode only; catalog reads.
+    /// A table's property tabs, for a window. Advanced mode (PostgreSQL, SQL Server); catalog
+    /// reads.
     TableProps {
         request: DbQueryId,
         table: TableRef,
@@ -128,15 +130,17 @@ pub enum Job {
         object: PgObjectRef,
         reply: flume::Sender<Result<Box<PgObjectProps>, DbFailure>>,
     },
-    /// A batch of advanced-mode changes, for a window. PostgreSQL advanced mode only.
+    /// A batch of advanced-mode changes, for a window. Advanced mode, on the batch's engine.
     AdminApply {
         request: DbQueryId,
         database: Option<String>,
-        changes: Vec<PgChange>,
+        changes: AdminBatch,
     },
-    /// Every role, for a window. PostgreSQL advanced mode only; catalog reads.
+    /// The principals, for a window. Advanced mode; catalog reads. `database` names the database
+    /// of SQL Server's users and roles (`None`: the session's current one). PostgreSQL ignores it.
     Roles {
         request: DbQueryId,
+        database: Option<String>,
     },
     /// Every tablespace, for a window. PostgreSQL advanced mode only; catalog reads.
     Tablespaces {
@@ -183,7 +187,7 @@ pub enum Job {
     AgentApply {
         query: DbQueryId,
         database: Option<String>,
-        changes: Vec<PgChange>,
+        changes: AdminBatch,
         deadline: Instant,
         reply: flume::Sender<Result<u32, DbEditFailure>>,
     },
@@ -194,9 +198,10 @@ pub enum Job {
         edits: Vec<RowEdit>,
         reply: flume::Sender<Result<u64, DbEditFailure>>,
     },
-    /// Every role, for an agent.
+    /// The principals, for an agent. `database` as for `Roles`.
     AgentRoles {
-        reply: flume::Sender<Result<Vec<PgRole>, DbFailure>>,
+        database: Option<String>,
+        reply: flume::Sender<Result<Principals, DbFailure>>,
     },
     /// Every tablespace, for an agent.
     AgentTablespaces {
@@ -341,7 +346,7 @@ impl Job {
                     failure,
                 }),
             },
-            Job::Roles { request } => Message::DbRolesResult {
+            Job::Roles { request, .. } => Message::DbRolesResult {
                 project_id,
                 conn: o.conn,
                 request: *request,
@@ -409,7 +414,7 @@ impl Job {
                 o.runs.end(*query);
                 return None;
             }
-            Job::AgentRoles { reply } => {
+            Job::AgentRoles { reply, .. } => {
                 let _ = reply.send(Err(failure));
                 return None;
             }
@@ -617,8 +622,8 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
             });
             keep
         }
-        Job::Roles { request } => {
-            let result = roles(o, conn);
+        Job::Roles { request, database } => {
+            let result = roles(o, conn, database.as_deref());
             let keep = keeps(&result);
             o.say(Message::DbRolesResult {
                 project_id: o.project,
@@ -792,8 +797,8 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
             let _ = reply.send(result);
             keep
         }
-        Job::AgentRoles { reply } => {
-            let result = roles(o, conn);
+        Job::AgentRoles { database, reply } => {
+            let result = roles(o, conn, database.as_deref());
             let keep = keeps(&result);
             let _ = reply.send(result);
             keep
@@ -850,36 +855,121 @@ pub fn run(o: &Origin, conn: &mut Box<dyn Connection>, job: Job) -> bool {
 }
 
 /// The advanced mode's gate: the switch is read from the stored record each time, so it cannot be
-/// bypassed from a window or by an agent.
-pub(super) fn require_advanced(o: &Origin, conn: &dyn Connection) -> Result<(), DbFailure> {
-    let unsupported = |why: &str| DbFailure::new(DbFailureKind::Unsupported, why);
+/// bypassed from a window or by an agent. The connection's engine must serve `feature`
+/// ([`AdminFeature::served_by`]): a SQL Server connection asking for a PostgreSQL-only feature
+/// is refused here, before any statement.
+pub(super) fn require_advanced(
+    o: &Origin,
+    conn: &dyn Connection,
+    feature: AdminFeature,
+) -> Result<(), DbFailure> {
     let root = Some(o.project_path.as_path()).filter(|p| !p.as_os_str().is_empty());
     let on = store::load(&o.files, root)
         .is_ok_and(|list| list.iter().any(|c| c.id == o.conn && c.advanced));
     if !on {
-        return Err(unsupported(
+        return Err(DbFailure::new(
+            DbFailureKind::Unsupported,
             "The advanced mode is not on for this connection.",
         ));
     }
-    if conn.kind() != DbKind::Postgres {
-        return Err(unsupported("This engine has no advanced mode."));
-    }
-    Ok(())
+    serves(conn.kind(), feature)
 }
 
-/// The property read of `table`. Only a PostgreSQL connection with the advanced mode on has it.
+/// Whether an advanced connection of `kind` serves `feature`, as a refusal that names both.
+pub(super) fn serves(kind: DbKind, feature: AdminFeature) -> Result<(), DbFailure> {
+    if feature.served_by(kind) {
+        return Ok(());
+    }
+    Err(unserved(kind, feature))
+}
+
+/// Why an engine does not serve an advanced-mode feature.
+fn unserved(kind: DbKind, feature: AdminFeature) -> DbFailure {
+    let why = match kind {
+        DbKind::Postgres | DbKind::MsSql => {
+            format!("The {kind} advanced mode has no {}.", feature.label())
+        }
+        DbKind::MySql | DbKind::Sqlite => "This engine has no advanced mode.".to_string(),
+    };
+    DbFailure::new(DbFailureKind::Unsupported, why)
+}
+
+/// A batch runs only on its own engine: another engine's SQL never reaches this server.
+pub(super) fn same_engine(batch: DbKind, conn: DbKind) -> Result<(), DbFailure> {
+    if batch == conn {
+        return Ok(());
+    }
+    match conn {
+        DbKind::MySql | DbKind::Sqlite => Err(unserved(conn, AdminFeature::Apply)),
+        DbKind::Postgres | DbKind::MsSql => Err(DbFailure::new(
+            DbFailureKind::Unsupported,
+            format!("These changes are for {batch}, and this connection is {conn}."),
+        )),
+    }
+}
+
+/// The SQL Server advanced mode's version gate: SQL Server 2017 or later, or Azure
+/// ([`mssql::version::is_advanced`]).
+pub(super) fn ms_gate(server: &MsServer) -> Result<(), DbFailure> {
+    if mssql::version::is_advanced(server) {
+        return Ok(());
+    }
+    Err(DbFailure::new(
+        DbFailureKind::Unsupported,
+        format!(
+            "The advanced mode needs SQL Server 2017 or later. This server is version {}.",
+            server.major
+        ),
+    ))
+}
+
+/// The SQL Server session behind `conn`, with its server facts, past [`ms_gate`]. The facts are
+/// read once per dial and kept on the session's [`Origin`].
+fn ms_session<'c>(
+    o: &Origin,
+    conn: &'c mut Box<dyn Connection>,
+    feature: AdminFeature,
+) -> Result<(&'c mut MsSql, MsServer), DbFailure> {
+    let kind = conn.kind();
+    let ms = conn.as_mssql().ok_or_else(|| unserved(kind, feature))?;
+    let mut cached = o.ms_server.lock().unwrap_or_else(|e| e.into_inner());
+    let server = match &*cached {
+        Some(server) => server.clone(),
+        None => {
+            let server = ms.server().map_err(|e| failure(&e))?;
+            *cached = Some(server.clone());
+            server
+        }
+    };
+    drop(cached);
+    ms_gate(&server)?;
+    Ok((ms, server))
+}
+
+/// The property read of `table`, the connection's engine's. Needs the advanced mode on.
 fn table_props(
     o: &Origin,
     conn: &mut Box<dyn Connection>,
     table: &TableRef,
 ) -> Result<Box<TableProps>, DbFailure> {
-    require_advanced(o, &**conn)?;
-    match conn.table_props(table) {
+    let feature = AdminFeature::TableProps;
+    require_advanced(o, &**conn, feature)?;
+    let read = match conn.kind() {
+        DbKind::Postgres => conn.table_props(table).map(|p| p.map(TableProps::Pg)),
+        DbKind::MsSql => {
+            let (ms, _) = ms_session(o, conn, feature)?;
+            ms.table_props(
+                table.database.as_deref().unwrap_or_default(),
+                table.schema.as_deref().unwrap_or("dbo"),
+                &table.name,
+            )
+            .map(|p| Some(TableProps::Ms(p)))
+        }
+        kind @ (DbKind::MySql | DbKind::Sqlite) => return Err(unserved(kind, feature)),
+    };
+    match read {
         Ok(Some(props)) => Ok(Box::new(props)),
-        Ok(None) => Err(DbFailure::new(
-            DbFailureKind::Unsupported,
-            "This engine has no advanced mode.",
-        )),
+        Ok(None) => Err(unserved(conn.kind(), feature)),
         Err(e) => Err(failure(&e)),
     }
 }
@@ -891,7 +981,7 @@ fn object_props(
     conn: &mut Box<dyn Connection>,
     object: &PgObjectRef,
 ) -> Result<Box<PgObjectProps>, DbFailure> {
-    require_advanced(o, &**conn)?;
+    require_advanced(o, &**conn, AdminFeature::ObjectProps)?;
     match conn.object_props(object) {
         Ok(Some(props)) => Ok(Box::new(props)),
         Ok(None) => Err(DbFailure::new(
@@ -902,22 +992,34 @@ fn object_props(
     }
 }
 
-/// Every role, for the Roles panel. Same gate as [`table_props`].
-fn roles(o: &Origin, conn: &mut Box<dyn Connection>) -> Result<Vec<PgRole>, DbFailure> {
-    require_advanced(o, &**conn)?;
-    match conn.roles() {
-        Ok(Some(roles)) => Ok(roles),
-        Ok(None) => Err(DbFailure::new(
-            DbFailureKind::Unsupported,
-            "This engine has no advanced mode.",
-        )),
+/// The principals, for the principals panel. Same gate as [`table_props`]. SQL Server reads the
+/// users and roles of `database` (`None` or empty: the session's current one).
+fn roles(
+    o: &Origin,
+    conn: &mut Box<dyn Connection>,
+    database: Option<&str>,
+) -> Result<Principals, DbFailure> {
+    let feature = AdminFeature::Principals;
+    require_advanced(o, &**conn, feature)?;
+    let read = match conn.kind() {
+        DbKind::Postgres => conn.roles().map(|r| r.map(Principals::Pg)),
+        DbKind::MsSql => {
+            let (ms, _) = ms_session(o, conn, feature)?;
+            ms.principals(database.unwrap_or_default())
+                .map(|p| Some(Principals::Ms(p)))
+        }
+        kind @ (DbKind::MySql | DbKind::Sqlite) => return Err(unserved(kind, feature)),
+    };
+    match read {
+        Ok(Some(principals)) => Ok(principals),
+        Ok(None) => Err(unserved(conn.kind(), feature)),
         Err(e) => Err(failure(&e)),
     }
 }
 
 /// Every tablespace, for the Tablespaces panel. Same gate as [`table_props`].
 fn tablespaces(o: &Origin, conn: &mut Box<dyn Connection>) -> Result<PgTablespaces, DbFailure> {
-    require_advanced(o, &**conn)?;
+    require_advanced(o, &**conn, AdminFeature::Tablespaces)?;
     match conn.tablespaces() {
         Ok(Some(list)) => Ok(list),
         Ok(None) => Err(DbFailure::new(
@@ -930,7 +1032,7 @@ fn tablespaces(o: &Origin, conn: &mut Box<dyn Connection>) -> Result<PgTablespac
 
 /// Every server setting, for the Settings panel. Same gate as [`table_props`].
 fn settings(o: &Origin, conn: &mut Box<dyn Connection>) -> Result<Vec<PgSetting>, DbFailure> {
-    require_advanced(o, &**conn)?;
+    require_advanced(o, &**conn, AdminFeature::Settings)?;
     match conn.settings() {
         Ok(Some(list)) => Ok(list),
         Ok(None) => Err(DbFailure::new(
@@ -947,7 +1049,7 @@ fn activity(
     conn: &mut Box<dyn Connection>,
     database: Option<&str>,
 ) -> Result<Box<PgActivity>, DbFailure> {
-    require_advanced(o, &**conn)?;
+    require_advanced(o, &**conn, AdminFeature::Activity)?;
     match conn.activity(database.filter(|d| !d.is_empty())) {
         Ok(Some(activity)) => Ok(Box::new(activity)),
         Ok(None) => Err(DbFailure::new(
@@ -971,7 +1073,7 @@ fn signal(
     reader: Option<i32>,
     database: Option<&str>,
 ) -> Result<bool, DbFailure> {
-    require_advanced(o, &**conn)?;
+    require_advanced(o, &**conn, AdminFeature::Activity)?;
     if conn.is_read_only() {
         return Err(DbFailure::new(
             DbFailureKind::ReadOnly,
@@ -989,25 +1091,23 @@ fn signal(
 }
 
 /// Render the changes with [`Render::Run`] and run them: as one transaction when
-/// [`change::batch_is_transactional`] allows it, else statement by statement in autocommit, within
-/// `limit`. Gate as [`table_props`], plus the read-only refusal and
-/// [`change::validate_batch`]. A failure carries the index of the failing change. A change that
-/// [`change::carries_secret`] is logged and reported as its [`Render::Preview`] text, and the
-/// driver withholds it from its own log. Answers the statements run.
+/// [`AdminBatch::is_transactional`] allows it, else statement by statement in autocommit, within
+/// `limit`. Gate as [`table_props`], plus a batch of the connection's own engine only
+/// ([`same_engine`]), the read-only refusal and [`AdminBatch::validate`]. A failure carries the
+/// index of the failing change. A change that [`AdminBatch::item_carries_secret`] is logged and
+/// reported as its [`Render::Preview`] text, and the driver withholds it from its own log.
+/// PostgreSQL runs through [`run_statements`] ([`apply_pg`]), SQL Server through the driver's own
+/// batch ([`apply_ms`]). Answers the statements run.
 fn apply_changes(
     o: &Origin,
     conn: &mut Box<dyn Connection>,
     query: DbQueryId,
     database: Option<&str>,
-    changes: &[PgChange],
+    changes: &AdminBatch,
     limit: Limit,
 ) -> Result<u32, DbEditFailure> {
-    let at = |index: usize, statement: &str, failure: DbFailure| DbEditFailure {
-        index: u32::try_from(index).unwrap_or(u32::MAX),
-        statement: statement.to_string(),
-        failure,
-    };
-    require_advanced(o, &**conn).map_err(|f| at(0, "", f))?;
+    require_advanced(o, &**conn, AdminFeature::Apply).map_err(|f| at(0, "", f))?;
+    same_engine(changes.engine(), conn.kind()).map_err(|f| at(0, "", f))?;
     if conn.is_read_only() {
         return Err(at(
             0,
@@ -1018,8 +1118,253 @@ fn apply_changes(
             ),
         ));
     }
-    change::validate_batch(changes)
+    changes
+        .validate()
         .map_err(|(index, e)| at(index, "", DbFailure::new(DbFailureKind::Query, e)))?;
+    match changes {
+        AdminBatch::Pg(pg) => apply_pg(o, conn, query, database, pg, limit),
+        AdminBatch::Ms(ms) => apply_ms(o, conn, query, database, changes, ms, limit),
+    }
+}
+
+/// A failure of the change at `index`, with the text reported for it.
+fn at(index: usize, statement: &str, failure: DbFailure) -> DbEditFailure {
+    DbEditFailure {
+        index: u32::try_from(index).unwrap_or(u32::MAX),
+        statement: statement.to_string(),
+        failure,
+    }
+}
+
+/// The index of a SQL Server failure that names no change: the batch failed before any step ran,
+/// or at its `COMMIT`. [`DbEditFailure::index`] is then `u32::MAX`, and its `statement` is empty
+/// or `COMMIT`.
+pub(super) const NO_CHANGE: usize = usize::MAX;
+
+/// The failure of a `COMMIT` with no answer in time, or on a lost connection: the server may have
+/// committed, or not. The same words as [`run_statements`].
+const COMMIT_UNKNOWN: &str =
+    "COMMIT did not answer. The batch may or may not be committed. Read the data to know";
+
+/// A SQL Server batch: past [`ms_gate`], [`mssql::change::check_server`] and
+/// [`mssql::change::batch_database`], its steps in [`AdminBatch::run_order`] ([`batch_steps`]),
+/// run by [`run_ms_batch`]. When the batch's fragments need another database than the session's
+/// ([`mssql::change::batch_database`]), the batch runs there, and the session goes back to
+/// `database` (or the database it had) afterwards.
+fn apply_ms(
+    o: &Origin,
+    conn: &mut Box<dyn Connection>,
+    query: DbQueryId,
+    database: Option<&str>,
+    batch: &AdminBatch,
+    changes: &[mssql::change::MsChange],
+    limit: Limit,
+) -> Result<u32, DbEditFailure> {
+    let (_, server) = ms_session(o, conn, AdminFeature::Apply).map_err(|f| at(NO_CHANGE, "", f))?;
+    let previous = conn.current_database();
+    let current = database
+        .filter(|d| !d.is_empty())
+        .map(str::to_string)
+        .or_else(|| previous.clone());
+    let refused =
+        |(index, e): (usize, String)| at(index, "", DbFailure::new(DbFailureKind::Query, e));
+    mssql::change::check_server(changes, &server, current.as_deref()).map_err(refused)?;
+    let target = mssql::change::batch_database(changes, current.as_deref()).map_err(refused)?;
+    let steps = batch_steps(batch)?;
+    if steps.is_empty() {
+        return Ok(0);
+    }
+    let aborts: Vec<Option<String>> = steps
+        .iter()
+        .map(|s| changes.get(s.item).and_then(mssql::change::abort_statement))
+        .collect();
+    let result = run_ms_batch(
+        o,
+        conn,
+        query,
+        target.as_deref().or(database),
+        &steps,
+        &aborts,
+        batch.is_transactional(),
+        limit,
+    );
+    if target.is_some()
+        && let Err(f) = select_database(conn, current.as_deref())
+    {
+        tracing::warn!(
+            "SQL Server: the session did not go back to its database: {}",
+            f.message
+        );
+    }
+    result?;
+    Ok(u32::try_from(steps.len()).unwrap_or(u32::MAX))
+}
+
+/// The statements of a batch, in [`AdminBatch::run_order`], each with the index of its change. A
+/// change that [`AdminBatch::item_carries_secret`] shows its [`Render::Preview`] text. A change
+/// that does not render is an error carrying its index.
+pub(super) fn batch_steps(changes: &AdminBatch) -> Result<Vec<Step>, DbEditFailure> {
+    let mut steps = Vec::new();
+    for item in changes.run_order() {
+        let render = |mode| {
+            changes
+                .render_item(item, mode)
+                .map_err(|e| at(item, "", DbFailure::new(DbFailureKind::Query, e)))
+        };
+        let run = render(Render::Run)?;
+        let secret = changes.item_carries_secret(item);
+        let shown = if secret {
+            render(Render::Preview)?
+        } else {
+            run.clone()
+        };
+        steps.extend(run.into_iter().zip(shown).map(|(run, shown)| Step {
+            run,
+            shown,
+            item,
+            secret,
+            one: false,
+        }));
+    }
+    Ok(steps)
+}
+
+/// Run a SQL Server batch on `database` through [`MsSql::run_batch`]: one transaction under
+/// `XACT_ABORT ON` when `transactional`, else statement by statement. The statements name their
+/// database. `database` only makes the session's current one the batch's default, as for
+/// [`run_statements`]. The whole batch takes at most what `limit` leaves when it starts: one
+/// deadline, each statement capped at the time left. A failure maps as [`ms_failure`] says.
+/// `aborts` holds, for each step, the statement that undoes it when a timeout or a cancel
+/// interrupts it ([`mssql::change::abort_statement`]). Answers the rows affected.
+#[allow(clippy::too_many_arguments)]
+fn run_ms_batch(
+    o: &Origin,
+    conn: &mut Box<dyn Connection>,
+    query: DbQueryId,
+    database: Option<&str>,
+    steps: &[Step],
+    aborts: &[Option<String>],
+    transactional: bool,
+    limit: Limit,
+) -> Result<u64, DbEditFailure> {
+    let before = |f: DbFailure| at(NO_CHANGE, "", f);
+    select_database(conn, database).map_err(before)?;
+    let Some(timeout) = limit.next() else {
+        let spent = DbFailure::new(DbFailureKind::Timeout, DbError::Timeout.to_string());
+        return Err(before(spent));
+    };
+    let deadline = Instant::now() + timeout;
+    arm(o, &**conn, query).map_err(before)?;
+    let kind = conn.kind();
+    let ms = conn
+        .as_mssql()
+        .ok_or_else(|| before(unserved(kind, AdminFeature::Apply)))?;
+    let ms_steps: Vec<MsStep<'_>> = steps
+        .iter()
+        .map(|s| MsStep {
+            run: &s.run,
+            shown: &s.shown,
+        })
+        .collect();
+    let started = Instant::now();
+    let outcome = ms.run_batch(&ms_steps, transactional, Some(deadline));
+    // Layer 3's log, one line per statement that ran: the batch's time beside each.
+    let ran = match &outcome {
+        Ok(_) | Err(MsBatchError::Commit(_)) => steps.len(),
+        Err(MsBatchError::Step(step, _)) => (*step).min(steps.len()),
+        Err(MsBatchError::BeforeAny(_)) => 0,
+    };
+    for step in &steps[..ran] {
+        log(o, &step.shown, started, None, None);
+    }
+    let error = match outcome {
+        Ok(affected) => return Ok(affected),
+        Err(error) => error,
+    };
+    let abort = match &error {
+        MsBatchError::Step(step, DbError::Timeout | DbError::Cancelled) => {
+            aborts.get(*step).cloned().flatten()
+        }
+        _ => None,
+    };
+    let mut failed = ms_failure(steps, error);
+    if let Some(abort) = abort {
+        failed.failure.message = abort_resumable(conn, &abort, &failed.failure.message);
+    }
+    log(o, &failed.statement, started, None, Some(&failed.failure));
+    Err(failed)
+}
+
+/// The failure a [`MsBatchError`] reports. `BeforeAny`: no change and no statement
+/// ([`NO_CHANGE`]), nothing ran. `Step`: the failing step's change and `shown` text
+/// ([`failed_step`]). `Commit`: no change and the statement `COMMIT`; on a timeout, a cancel or
+/// a lost connection the outcome is unknown ([`COMMIT_UNKNOWN`]), else the batch was rolled back.
+pub(super) fn ms_failure(steps: &[Step], error: MsBatchError) -> DbEditFailure {
+    match error {
+        MsBatchError::BeforeAny(e) => at(NO_CHANGE, "", failure(&e)),
+        MsBatchError::Step(step, e) => {
+            let (item, shown) = failed_step(steps, step);
+            at(item, shown, failure(&e))
+        }
+        MsBatchError::Commit(DbError::Timeout | DbError::Cancelled | DbError::Disconnected(_)) => {
+            at(
+                NO_CHANGE,
+                "COMMIT",
+                DbFailure::new(DbFailureKind::Timeout, COMMIT_UNKNOWN),
+            )
+        }
+        MsBatchError::Commit(e) => {
+            let f = failure(&e);
+            let message = format!(
+                "COMMIT failed, and the batch was rolled back: {}",
+                f.message
+            );
+            at(NO_CHANGE, "COMMIT", DbFailure::new(f.kind, message))
+        }
+    }
+}
+
+/// Abort the resumable index operation that a timeout or a cancel paused, best effort: a paused
+/// operation keeps its partial index and blocks some DDL on the table. Answers `why` with the
+/// outcome added.
+fn abort_resumable(conn: &mut Box<dyn Connection>, abort: &str, why: &str) -> String {
+    let opts = ExecOptions {
+        read_only: false,
+        timeout: Some(ABORT_TIMEOUT),
+        row_limit: None,
+        secret: false,
+    };
+    match conn.execute_with(abort, &opts) {
+        Ok(_) => format!("{why}. The paused index operation was aborted ({abort})"),
+        Err(e) => format!(
+            "{why}. The index operation may be paused, because the abort failed ({e}). Run \
+             {abort}, or RESUME it"
+        ),
+    }
+}
+
+/// The time `ALTER INDEX … ABORT` gets after an interrupted resumable index.
+const ABORT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The change and the reported text of the step at `step`, the index [`MsSql::run_batch`] answers
+/// for a failure. A step past the end is the last step.
+pub(super) fn failed_step(steps: &[Step], step: usize) -> (usize, &str) {
+    steps
+        .get(step)
+        .or_else(|| steps.last())
+        .map_or((0, ""), |s| (s.item, s.shown.as_str()))
+}
+
+/// A PostgreSQL batch: past the version gate ([`objects::gate_batch`]), rendered in the given
+/// order and run by [`run_statements`].
+fn apply_pg(
+    o: &Origin,
+    conn: &mut Box<dyn Connection>,
+    query: DbQueryId,
+    database: Option<&str>,
+    changes: &[PgChange],
+    limit: Limit,
+) -> Result<u32, DbEditFailure> {
     let version = super::maintenance::server_version(conn).map_err(|f| at(0, "", f))?;
     kubiq_db::pg::objects::gate_batch(changes, version)
         .map_err(|(index, e)| at(index, "", DbFailure::new(DbFailureKind::Unsupported, e)))?;
@@ -1685,18 +2030,18 @@ impl Limit {
 }
 
 /// One statement of a batch.
-struct Step {
+pub(super) struct Step {
     /// The text sent to the server.
-    run: String,
+    pub(super) run: String,
     /// The text logged and reported: `run`, or the masked text when `secret`.
-    shown: String,
+    pub(super) shown: String,
     /// The index of the change or row edit it was rendered from.
-    item: usize,
+    pub(super) item: usize,
     /// `run` carries a secret: the driver must not log it.
-    secret: bool,
+    pub(super) secret: bool,
     /// `run` is a definition the user wrote ([`change::runs_user_text`]): it goes through
     /// `execute_one`, which refuses a second command.
-    one: bool,
+    pub(super) one: bool,
 }
 
 /// Run rendered statements on `database`: between `BEGIN` and `COMMIT` when `transactional` (the
@@ -1778,7 +2123,10 @@ fn run_statements(
         let last = steps.last().map_or(0, |s| s.item);
         // A COMMIT with no answer in time, or on a lost connection, may have committed on the
         // server, or not: the outcome is unknown, and the failure says so.
-        if matches!(error, DbError::Timeout | DbError::Cancelled | DbError::Disconnected(_)) {
+        if matches!(
+            error,
+            DbError::Timeout | DbError::Cancelled | DbError::Disconnected(_)
+        ) {
             rollback(conn);
             let unknown = DbFailure::new(
                 DbFailureKind::Timeout,

@@ -218,7 +218,10 @@ impl Redactor {
                     let mut j = i + 1;
                     if chars.get(j).is_some_and(|n| n.is_alphabetic() || *n == '_') {
                         j += 1;
-                        while chars.get(j).is_some_and(|n| n.is_alphanumeric() || *n == '_') {
+                        while chars
+                            .get(j)
+                            .is_some_and(|n| n.is_alphanumeric() || *n == '_')
+                        {
                             j += 1;
                         }
                     }
@@ -240,7 +243,9 @@ impl Redactor {
                     let start = i;
                     let radix = c == '0'
                         && next.is_some_and(|n| matches!(n, 'x' | 'X' | 'o' | 'O' | 'b' | 'B'))
-                        && chars.get(i + 2).is_some_and(|n| n.is_ascii_hexdigit() || *n == '_');
+                        && chars
+                            .get(i + 2)
+                            .is_some_and(|n| n.is_ascii_hexdigit() || *n == '_');
                     if radix {
                         i += 2;
                         while i < chars.len() && (chars[i].is_ascii_hexdigit() || chars[i] == '_') {

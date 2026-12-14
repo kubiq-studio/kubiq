@@ -1,5 +1,7 @@
 //! The property views' edits (PostgreSQL advanced mode): every gesture that makes, replaces or
-//! drops a pending change, the add and edit dialogs, and Apply.
+//! drops a pending change, the add and edit dialogs, and Apply. The Pending strip's gestures and
+//! Apply serve both engines through [`DbTableTab::pending`](crate::state::db::table::DbTableTab::pending);
+//! SQL Server's own edits are in `app/db/ms_props.rs`.
 //!
 //! An edit is never run: it becomes a [`PgChange`] in the tab's [`ChangeBatch`], keyed by what it
 //! edits ([`crate::state::db::changes::Slot`]), so a later edit of the same field replaces it.
@@ -37,7 +39,7 @@ impl AppState {
     pub(crate) fn db_tab_advanced(&self, key: &str, cx: &App) -> bool {
         self.db_tab_with_db(key, cx).is_some_and(|(db, tab)| {
             db.connection(tab.conn)
-                .is_some_and(|conn| conn.is_advanced())
+                .is_some_and(|conn| conn.serves(kubiq_proto::db::AdminFeature::TableProps))
         })
     }
 
@@ -57,10 +59,14 @@ impl AppState {
         if tab.batch_applying() {
             return;
         }
-        let Some(Ok(props)) = &tab.props else {
+        // the field itself, not `pg_props`: the batch is borrowed apart from it
+        let Some(props) = tab.props.as_ref().and_then(|p| p.as_ref().ok()?.as_pg()) else {
             return;
         };
-        f(&mut tab.batch, &target(props), props);
+        let Some(batch) = tab.batch.pg_mut() else {
+            return;
+        };
+        f(batch, &target(props), props);
         tab.batch_error = None;
         cx.notify();
     }
@@ -74,15 +80,22 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self
+            .db_tab_with_db(key, cx)
+            .is_some_and(|(_, tab)| tab.ms_props().is_some())
+        {
+            return self.refill_db_ms_general(key, window, cx);
+        }
         let Some((name, comment)) = self.db_tab_mut(key, cx).and_then(|tab| {
             tab.props_refill = false;
-            let Some(Ok(props)) = &tab.props else {
+            let Some(props) = tab.pg_props() else {
                 return None;
             };
             let g = &props.general;
-            let name = tab.batch.renamed_to().unwrap_or(&g.name).to_string();
+            let name = tab.batch.pg().renamed_to().unwrap_or(&g.name).to_string();
             let comment = match tab
                 .batch
+                .pg()
                 .get(&crate::state::db::changes::Slot::TableComment)
             {
                 Some(PgChange::SetTableComment { comment, .. }) => comment.clone(),
@@ -175,6 +188,13 @@ impl AppState {
         index: usize,
         cx: &mut Context<Self>,
     ) {
+        if self
+            .db_tab_with_db(key, cx)
+            .is_some_and(|(_, tab)| tab.ms_props().is_some())
+        {
+            self.db_ms_props_pick_owner(key, index, cx);
+            return self.db_props_close_menu(key, cx);
+        }
         self.db_props_edit(key, cx, |batch, table, props| {
             let g = &props.general;
             match menu {
@@ -326,7 +346,7 @@ impl AppState {
         if let Some(tab) = self.db_tab_mut(key, cx)
             && !tab.batch_applying()
         {
-            tab.batch.clear();
+            tab.pending_mut().clear();
             tab.batch_error = None;
             tab.props_refill = true;
             cx.notify();
@@ -338,7 +358,7 @@ impl AppState {
         if let Some(tab) = self.db_tab_mut(key, cx)
             && !tab.batch_applying()
         {
-            tab.batch.remove(index);
+            tab.pending_mut().remove(index);
             tab.batch_error = None;
             tab.props_refill = true;
             cx.notify();
@@ -347,7 +367,7 @@ impl AppState {
 
     fn db_props_sql(&self, key: &str, cx: &App) -> Option<String> {
         let (_, tab) = self.db_tab_with_db(key, cx)?;
-        (!tab.batch.is_empty()).then(|| tab.batch.preview_sql())
+        (!tab.pending().is_empty()).then(|| tab.pending().preview_sql())
     }
 
     pub(crate) fn db_props_copy_sql(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -376,10 +396,10 @@ impl AppState {
         let Some((_, tab)) = self.db_tab_with_db(key, cx) else {
             return;
         };
-        if tab.batch.is_empty() || tab.batch_applying() {
+        if tab.pending().is_empty() || tab.batch_applying() {
             return;
         }
-        let asks = !tab.batch.destructive_targets().is_empty();
+        let asks = !tab.pending().destructive_targets().is_empty();
         if asks {
             if let Some(tab) = self.db_tab_mut(key, cx) {
                 tab.confirm_apply = true;
@@ -413,17 +433,18 @@ impl AppState {
         let Some((_, tab)) = self.db_tab_with_db(key, cx) else {
             return;
         };
-        if tab.batch_applying() || tab.batch.is_empty() {
+        if tab.batch_applying() || tab.pending().is_empty() {
             return;
         }
-        if let Some(error) = tab.batch.render_error() {
+        if let Some(error) = tab.pending().render_error() {
             if let Some(tab) = self.db_tab_mut(key, cx) {
                 tab.batch_error = Some(format!("Cannot apply: {error}"));
             }
             cx.notify();
             return;
         }
-        let (conn, database, changes) = (tab.conn, tab.table.database.clone(), tab.batch.batch());
+        let changes = tab.pending().wire();
+        let (conn, database) = (tab.conn, tab.table.database.clone());
         let request = self.apply_db_admin(project, conn, database, changes);
         if let Some(tab) = self.db_tab_mut(key, cx) {
             tab.admin_request = Some(request);
@@ -456,7 +477,7 @@ impl AppState {
         match reply {
             AdminReply::Failed => cx.notify(),
             AdminReply::Applied(applied) => {
-                let n = applied.len();
+                let n = applied.count;
                 self.toast(
                     Status::Ok,
                     &format!("Applied {n} change{}.", if n == 1 { "" } else { "s" }),
@@ -471,8 +492,8 @@ impl AppState {
                     return;
                 };
                 let blocked = tab.leave_blocked();
-                if let Some(to) = applied.renamed_to() {
-                    tab.table.name = to.to_string();
+                if let Some(to) = &applied.renamed_to {
+                    tab.table.name = to.clone();
                     // The tab is opened again under the new name, so its key and the saved layout
                     // name the new table. A tab with pending row edits keeps its old key.
                     if !blocked && on_screen {
@@ -487,7 +508,7 @@ impl AppState {
                     }
                 }
                 self.db_table_props_reload_in(project, &key, cx);
-                if applied.touches_columns() && !blocked {
+                if applied.touches_columns && !blocked {
                     self.db_table_reload_in(project, &key, true, cx);
                 }
             }
@@ -510,7 +531,10 @@ impl AppState {
         let Some((_, tab)) = self.db_tab_with_db(key, cx) else {
             return;
         };
-        let Some(Ok(props)) = &tab.props else {
+        if tab.ms_props().is_some() {
+            return self.db_ms_props_open_dialog(key, kind, window, cx);
+        }
+        let Some(props) = tab.pg_props() else {
             return;
         };
         let mut dialog = PropsDialog::new(kind.clone());
@@ -521,9 +545,10 @@ impl AppState {
                         .columns
                         .iter()
                         .find(|c| c.name == *name)
-                        .map(|c| tab.batch.column_view(&column_def(c))),
+                        .map(|c| tab.batch.pg().column_view(&column_def(c))),
                     DialogKind::EditNewColumn(name) => tab
                         .batch
+                        .pg()
                         .added_columns()
                         .into_iter()
                         .find(|c| c.name == *name)
@@ -556,6 +581,8 @@ impl AppState {
                 ],
             ),
             DialogKind::Grant => (vec![String::new()], vec!["Role name or PUBLIC"]),
+            // SQL Server's only
+            DialogKind::RenameIndex(_) => return,
         };
         let inputs: Vec<Entity<InputState>> = values
             .into_iter()
@@ -620,6 +647,9 @@ impl AppState {
         let Some((_, tab)) = self.db_tab_with_db(key, cx) else {
             return;
         };
+        if tab.ms_props().is_some() {
+            return self.db_ms_props_dialog_save(key, cx);
+        }
         let (Some(dialog), Some(widgets)) = (tab.props_dialog.clone(), TableWidgets::of(tab))
         else {
             return;
@@ -756,6 +786,7 @@ impl AppState {
                     let with_grant = with_grant || dialog.flags[0];
                     batch.set_privileges(table, &grantee, &have, &wanted, with_grant);
                 }
+                DialogKind::RenameIndex(_) => {}
             }
         });
         match error {

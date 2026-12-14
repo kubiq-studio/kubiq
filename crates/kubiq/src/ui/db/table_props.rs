@@ -1,10 +1,13 @@
-//! The property views of a table tab, for a PostgreSQL connection in advanced mode.
+//! The property views of a table tab, for a connection in advanced mode.
 //!
 //! The view strip (`Data`, General, Columns, Constraints, Indexes, Privileges, Statistics, SQL)
-//! sits above the tab when the connection `is_advanced()`; `Data` is the grid view of
-//! [`super::render`], unchanged. The other views draw the one `TableProps` the host read for the
-//! tab (`DbTableProps`): General as labelled fields, the lists as compact grids, Statistics as
-//! label and value rows, SQL as the reverse-engineered DDL with Copy and *Open in SQL editor*.
+//! sits above the tab when the connection serves table properties
+//! (`AdminFeature::TableProps`); `Data` is the grid view of [`super::render`], unchanged. The
+//! other views draw the PostgreSQL variant of the engine `TableProps` the host read for the tab
+//! (`DbTableProps`): General as labelled fields, the lists as compact grids, Statistics as label
+//! and value rows, SQL as the reverse-engineered DDL with Copy and *Open in SQL editor*. A SQL
+//! Server table draws its own views ([`super::ms_props`]) with the same kit: the helpers below
+//! are shared.
 //!
 //! On a tab that can edit, General's Name, Owner, Tablespace and Comment edit in place, the
 //! Columns, Constraints and Indexes rows carry Edit and Drop with an Add over the list, and the
@@ -22,9 +25,9 @@ use gpui::{
 use gpui_component::IconName;
 use gpui_component::input::Input;
 use gpui_component::text::TextView;
+use kubiq_db::pg::TableProps;
 use kubiq_db::pg::acl::table_privileges;
 use kubiq_db::pg::change::PgChange;
-use kubiq_proto::db::TableProps;
 
 use crate::app::AppState;
 use crate::state::db::changes::{Slot, column_def, grantees as catalog_grantees, held, slot};
@@ -44,20 +47,25 @@ use super::{TableWidgets, bar, click, eid, muted, strip as note_strip};
 /// The label column of the General view at `ui_scale = 1.0`.
 const LABEL_WIDTH: f32 = 120.0;
 /// The General and Statistics views' widest, before they stop growing.
-const FORM_MAX: f32 = 640.0;
+pub(super) const FORM_MAX: f32 = 640.0;
 /// A grid row's height at `ui_scale = 1.0`.
-const ROW_HEIGHT: f32 = 26.0;
+pub(super) const ROW_HEIGHT: f32 = 26.0;
 /// The actions column of an editable list, at `ui_scale = 1.0`.
 const ACTIONS_WIDTH: f32 = 130.0;
 /// A privilege box's column, at `ui_scale = 1.0`.
-const PRIV_WIDTH: f32 = 86.0;
+pub(super) const PRIV_WIDTH: f32 = 86.0;
 
 /// The view strip. Refresh, at its right, asks for the properties again; it shows on a property
 /// view only, since the Data view has its own.
 pub(super) fn strip(tab: &DbTableTab, key: &str, cx: &mut Context<AppState>) -> AnyElement {
+    // SQL Server calls its grants permissions
+    let ms = tab.ms_props().is_some();
     let tabs = TableView::ALL
         .iter()
-        .map(|view| Tab::new(view.label()))
+        .map(|view| match view {
+            TableView::Privileges if ms => Tab::new("Permissions"),
+            view => Tab::new(view.label()),
+        })
         .collect();
     let active = TableView::ALL
         .iter()
@@ -127,8 +135,19 @@ pub(super) fn render(
     can_edit: bool,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
+    // Each engine draws its own views of its own properties.
     let props = match &tab.props {
-        Some(Ok(props)) => props,
+        Some(Ok(props)) => match &**props {
+            kubiq_db::admin::TableProps::Pg(props) => props,
+            kubiq_db::admin::TableProps::Ms(props) => {
+                let edit = Edit {
+                    tab,
+                    key,
+                    can_edit: can_edit && !tab.batch_applying(),
+                };
+                return super::ms_props::render(props, &edit, widgets, view, cx);
+            }
+        },
         Some(Err(error)) if !tab.props_loading() => {
             return div()
                 .flex()
@@ -171,19 +190,19 @@ pub(super) fn render(
         TableView::Indexes => indexes(props, &edit, cx),
         TableView::Privileges => privileges(props, &edit, cx),
         TableView::Statistics => scroller(key, statistics(props)),
-        TableView::Sql => sql(props, key, cx),
+        TableView::Sql => sql(&props.ddl, key, cx),
     }
 }
 
 /// What every editable view reads.
-struct Edit<'a> {
-    tab: &'a DbTableTab,
-    key: &'a str,
-    can_edit: bool,
+pub(super) struct Edit<'a> {
+    pub tab: &'a DbTableTab,
+    pub key: &'a str,
+    pub can_edit: bool,
 }
 
 /// A view that scrolls as one column.
-fn scroller(key: &str, body: Div) -> AnyElement {
+pub(super) fn scroller(key: &str, body: Div) -> AnyElement {
     div()
         .id(eid("db-tbl-props-body", key))
         .flex()
@@ -197,7 +216,7 @@ fn scroller(key: &str, body: Div) -> AnyElement {
 }
 
 /// A row's action that calls `f` with the tab's key and `name`.
-fn named<F>(
+pub(super) fn named<F>(
     cx: &mut Context<AppState>,
     key: &str,
     name: &str,
@@ -213,7 +232,7 @@ where
 // ── General ─────────────────────────────────────────────────────────
 
 /// One label and value row of the General view.
-fn labelled(label: &'static str, value: AnyElement) -> AnyElement {
+pub(super) fn labelled(label: &'static str, value: AnyElement) -> AnyElement {
     div()
         .flex()
         .flex_row()
@@ -232,7 +251,7 @@ fn labelled(label: &'static str, value: AnyElement) -> AnyElement {
 }
 
 /// A read-only value in the field shape. `dirty` draws it as a pending value: bold, accent.
-fn value_box(id: ElementId, value: String, dirty: bool) -> Div {
+pub(super) fn value_box(id: ElementId, value: String, dirty: bool) -> Div {
     field(
         if dirty {
             theme::accent()
@@ -259,7 +278,10 @@ fn value_box(id: ElementId, value: String, dirty: bool) -> Div {
 }
 
 /// A text field of the General view, bold while its value is pending.
-fn text_box(input: &gpui::Entity<gpui_component::input::InputState>, dirty: bool) -> AnyElement {
+pub(super) fn text_box(
+    input: &gpui::Entity<gpui_component::input::InputState>,
+    dirty: bool,
+) -> AnyElement {
     field(
         if dirty {
             theme::accent()
@@ -289,7 +311,7 @@ fn general(
     cx: &mut Context<AppState>,
 ) -> Div {
     let g = &props.general;
-    let batch = &edit.tab.batch;
+    let batch = edit.tab.batch.pg();
     let key = edit.key;
     let owner = match batch.get(&Slot::Owner) {
         Some(PgChange::SetOwner { owner, .. }) => owner.clone(),
@@ -456,19 +478,19 @@ fn relkind(kind: char) -> String {
 // ── The lists ───────────────────────────────────────────────────────
 
 /// One column of a list: its header and its width at `ui_scale = 1.0`; `None` takes the rest.
-type Column = (&'static str, Option<f32>);
+pub(super) type Column = (&'static str, Option<f32>);
 
 /// One line of a list: its cells, which of them are pending (bold), the row's mark and its
 /// actions.
-struct GridRow {
-    cells: Vec<String>,
-    dirty: Vec<bool>,
-    mark: RowMark,
-    actions: Vec<AnyElement>,
+pub(super) struct GridRow {
+    pub cells: Vec<String>,
+    pub dirty: Vec<bool>,
+    pub mark: RowMark,
+    pub actions: Vec<AnyElement>,
 }
 
 impl GridRow {
-    fn plain(cells: Vec<String>) -> Self {
+    pub(super) fn plain(cells: Vec<String>) -> Self {
         Self {
             dirty: vec![false; cells.len()],
             cells,
@@ -481,7 +503,7 @@ impl GridRow {
 /// A compact grid: an optional bar with the view's Add, a header, then one line per row, each cell
 /// elided with its whole text as a tooltip. A pending row is tinted the way the data grid tints
 /// one; a pending cell is bold.
-fn grid(
+pub(super) fn grid(
     id: &'static str,
     key: &str,
     columns: &[Column],
@@ -581,7 +603,7 @@ fn grid(
 }
 
 /// The view's Add button, when the tab can edit.
-fn add_button(
+pub(super) fn add_button(
     edit: &Edit,
     id: &'static str,
     label: &'static str,
@@ -605,7 +627,7 @@ fn add_button(
 /// A drop that toggles: the row's Delete, or Undo on a row already marked, with the Cascade box
 /// beside it while the drop is pending.
 #[allow(clippy::too_many_arguments)]
-fn drop_actions(
+pub(super) fn drop_actions(
     edit: &Edit,
     id: &'static str,
     name: &str,
@@ -669,7 +691,7 @@ fn remove_new(edit: &Edit, id: &'static str, slot: Slot, cx: &mut Context<AppSta
 }
 
 fn columns(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> AnyElement {
-    let batch = &edit.tab.batch;
+    let batch = edit.tab.batch.pg();
     let mut rows: Vec<GridRow> = props
         .columns
         .iter()
@@ -795,7 +817,7 @@ fn columns(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> AnyEl
 }
 
 fn constraints(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> AnyElement {
-    let batch = &edit.tab.batch;
+    let batch = edit.tab.batch.pg();
     let mut rows: Vec<GridRow> = props
         .constraints
         .iter()
@@ -874,7 +896,7 @@ fn constraints(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> A
 }
 
 fn indexes(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> AnyElement {
-    let batch = &edit.tab.batch;
+    let batch = edit.tab.batch.pg();
     let mut rows: Vec<GridRow> = props
         .indexes
         .iter()
@@ -960,7 +982,7 @@ fn indexes(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> AnyEl
 /// holds grants from several grantors is one row: the union of its privileges. A box whose value
 /// is pending sits on the edited tint. The grant option can be given here, not taken off.
 fn privileges(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> AnyElement {
-    let batch = &edit.tab.batch;
+    let batch = edit.tab.batch.pg();
     let held_names = catalog_grantees(props);
     let several_grantors = held_names.iter().any(|g| held(props, g).grantors.len() > 1);
     let mut grantees: Vec<String> = held_names.iter().map(|g| g.to_string()).collect();
@@ -1004,10 +1026,7 @@ fn privileges(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> An
     let header = line()
         .bg(theme::surface())
         .child(name_cell().child(section_label("Role")))
-        .children(
-            set.iter()
-                .map(|k| cell(PRIV_WIDTH).child(section_label(k))),
-        )
+        .children(set.iter().map(|k| cell(PRIV_WIDTH).child(section_label(k))))
         .child(cell(PRIV_WIDTH).child(section_label("Grant option")))
         .child(div().flex_1().min_w(px(0.)).child(section_label("Grantor")));
     let reason = "The tab is read-only";
@@ -1128,7 +1147,7 @@ fn privileges(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> An
 }
 
 /// A size as `412 MB`.
-fn bytes(size: i64) -> String {
+pub(super) fn bytes(size: i64) -> String {
     const UNITS: [&str; 5] = ["B", "kB", "MB", "GB", "TB"];
     let mut value = size.max(0) as f64;
     let mut unit = 0;
@@ -1172,7 +1191,8 @@ fn statistics(props: &TableProps) -> Div {
 
 // ── SQL ─────────────────────────────────────────────────────────────
 
-fn sql(props: &TableProps, key: &str, cx: &mut Context<AppState>) -> AnyElement {
+/// The reverse-engineered DDL, with Copy and *Open in SQL editor*.
+pub(super) fn sql(ddl: &str, key: &str, cx: &mut Context<AppState>) -> AnyElement {
     let toolbar = bar()
         .child(ghost_button(
             eid("db-tbl-ddl-copy", key),
@@ -1191,14 +1211,9 @@ fn sql(props: &TableProps, key: &str, cx: &mut Context<AppState>) -> AnyElement 
         .child(div().flex_1())
         .child(muted("Reverse-engineered · read-only").pr_2());
     // A fence longer than any run of backticks in the DDL, so a quoted one cannot close it.
-    let longest = props
-        .ddl
-        .split(|c| c != '`')
-        .map(str::len)
-        .max()
-        .unwrap_or(0);
+    let longest = ddl.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     let fence = "`".repeat(longest.max(2) + 1);
-    let source = format!("{fence}sql\n{}\n{fence}\n", props.ddl);
+    let source = format!("{fence}sql\n{ddl}\n{fence}\n");
     div()
         .flex()
         .flex_col()
@@ -1212,10 +1227,10 @@ fn sql(props: &TableProps, key: &str, cx: &mut Context<AppState>) -> AnyElement 
                 .flex_1()
                 .min_h(px(0.))
                 .overflow_hidden()
-                .when(props.ddl.is_empty(), |this| {
+                .when(ddl.is_empty(), |this| {
                     this.child(note("No DDL", theme::text_faint()))
                 })
-                .when(!props.ddl.is_empty(), |this| {
+                .when(!ddl.is_empty(), |this| {
                     this.child(
                         TextView::markdown(eid("db-tbl-ddl", key), source)
                             .text_size(theme::font(Family::Content, Role::Meta))

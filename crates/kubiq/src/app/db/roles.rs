@@ -4,22 +4,23 @@
 //! An edit is never run: it becomes a [`PgChange`] in the panel's batch
 //! ([`crate::state::db::roles`]). Apply sends the batch as one `DbAdminApply` with no database
 //! (roles belong to the cluster). A batch with a drop or a revoke asks first. Success clears the
-//! batch, and the password with it, and reads the roles again.
+//! batch, and the password with it, and reads the roles again. The Pending strip's gestures and
+//! Apply serve both engines through [`DbRolesTab::pending`]; SQL Server's own edits are in
+//! `app/db/ms_roles.rs`.
 
 use super::*;
 use crate::state::db::changes::ChangeBatch;
 use crate::state::db::roles::{
     self as roles, DbRolesTab, RoleAttr, RoleDialog, RoleDialogKind, RoleEntry, RoleSection,
-    RolesReply, db_roles_from_key, db_roles_key,
+    RolesReply, Selection, db_roles_from_key, db_roles_key,
 };
 use crate::state::db::tree::AdminPanel;
 use crate::state::settings::Status;
 use crate::ui::db::roles::{RoleInputs, RolesWidgets};
 use gpui::{App, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
-use kubiq_db::pg::PgRole;
 use kubiq_db::pg::change::{PgChange, RoleAttrs};
-use kubiq_proto::db::DbEditFailure;
+use kubiq_proto::db::{AdminFeature, DbEditFailure, DbKind, Principals};
 
 /// A text field of the General section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,7 +49,7 @@ impl AppState {
         };
         db.roles_tab(key)
             .and_then(|tab| db.connection(tab.conn))
-            .is_some_and(|conn| conn.is_advanced())
+            .is_some_and(|conn| conn.serves(AdminFeature::Principals))
     }
 
     /// Open a connection's Roles panel, or bring forward the one already open.
@@ -77,12 +78,18 @@ impl AppState {
     /// [`Self::db_roles_reload`] for a panel of `project`, which need not be the one on screen: a
     /// reply to an Apply names the project it was sent for.
     fn db_roles_reload_in(&mut self, project: ProjectId, key: &str, cx: &mut Context<Self>) {
-        let Some(conn) = self
-            .projects
-            .get(&project)
-            .and_then(|open| open.db.roles_tab(key))
-            .map(|tab| tab.conn)
-        else {
+        let Some((conn, database)) = self.projects.get(&project).and_then(|open| {
+            let conn = open.db.roles_tab(key)?.conn;
+            // SQL Server's users and roles are per database: the panel opens from the
+            // connection's Admin group, so it reads the connection's own database. PostgreSQL's
+            // roles belong to the cluster.
+            let database = open
+                .db
+                .connection(conn)
+                .filter(|c| c.config.kind == DbKind::MsSql)
+                .and_then(|c| c.config.database.clone());
+            Some((conn, database))
+        }) else {
             return;
         };
         let request = DbQueryId::generate();
@@ -90,6 +97,7 @@ impl AppState {
             project_id: project,
             conn,
             request,
+            database,
         });
         if let Some(tab) = self
             .projects
@@ -108,16 +116,24 @@ impl AppState {
         project: ProjectId,
         conn: DbConnId,
         request: DbQueryId,
-        result: Result<Vec<PgRole>, DbFailure>,
+        result: Result<Principals, DbFailure>,
         cx: &mut Context<Self>,
     ) {
         let Some(open) = self.projects.get_mut(&project) else {
             return;
         };
-        let count = result
-            .as_ref()
-            .ok()
-            .map(|roles| roles.iter().filter(|r| !r.builtin).count());
+        // The count goes on the engine's own Admin row.
+        let count = result.as_ref().ok().map(|principals| match principals {
+            Principals::Pg(roles) => (
+                AdminPanel::Roles,
+                roles.iter().filter(|r| !r.builtin).count(),
+            ),
+            // the logins and the users that are not built in
+            Principals::Ms(p) => (
+                AdminPanel::Logins,
+                crate::state::db::ms_principals::principal_count(p),
+            ),
+        });
         let Some(tab) = open.db.roles_tab_mut(&db_roles_key(conn)) else {
             return;
         };
@@ -125,8 +141,8 @@ impl AppState {
             return;
         }
         let note = tab.revoke_note.take();
-        if let Some(count) = count {
-            open.db.tree.set_admin_count(conn, AdminPanel::Roles, count);
+        if let Some((panel, count)) = count {
+            open.db.tree.set_admin_count(conn, panel, count);
         }
         if let Some(note) = note {
             self.toast(Status::Warning, &note, cx);
@@ -188,11 +204,21 @@ impl AppState {
         let Some(db) = self.projects.get(&project).map(|open| &open.db) else {
             return;
         };
-        let unbuilt: Vec<String> = db
+        let unbuilt: Vec<(String, &'static str)> = db
             .roles
             .iter()
             .filter(|tab| tab.widgets.is_none())
-            .map(|tab| tab.key.clone())
+            .map(|tab| {
+                let ms = db
+                    .connection(tab.conn)
+                    .is_some_and(|c| c.config.kind == DbKind::MsSql);
+                let hint = if ms {
+                    "Filter logins and users…"
+                } else {
+                    "Filter roles…"
+                };
+                (tab.key.clone(), hint)
+            })
             .collect();
         let due: Vec<String> = db
             .roles
@@ -200,8 +226,8 @@ impl AppState {
             .filter(|tab| !tab.requested && db.loaded && db.connection(tab.conn).is_some())
             .map(|tab| tab.key.clone())
             .collect();
-        for key in unbuilt {
-            let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter roles…"));
+        for (key, hint) in unbuilt {
+            let filter = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
             let tab_key = key.clone();
             let subscription = cx.subscribe_in(
                 &filter,
@@ -220,6 +246,7 @@ impl AppState {
                 tab.widgets = Some(Box::new(RolesWidgets {
                     filter,
                     detail: None,
+                    ms_detail: None,
                     dialog: Vec::new(),
                     _subscriptions: vec![subscription],
                 }));
@@ -263,7 +290,11 @@ impl AppState {
                 }
                 _ => None,
             })
-            .filter(|conn| open.db.connection(*conn).is_some_and(|c| c.is_advanced()))
+            .filter(|conn| {
+                open.db
+                    .connection(*conn)
+                    .is_some_and(|c| c.serves(AdminFeature::Principals))
+            })
             .collect();
         if let Some(open) = self.projects.get_mut(&project) {
             for conn in restored {
@@ -275,6 +306,12 @@ impl AppState {
     /// Build the General fields from the selected role as it will be. The password field always
     /// starts empty.
     fn refill_db_role(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .db_roles(key, cx)
+            .is_some_and(|tab| tab.ms_principals().is_some())
+        {
+            return self.refill_db_ms_principal(key, window, cx);
+        }
         let Some(tab) = self.db_roles_mut(key, cx) else {
             return;
         };
@@ -287,9 +324,10 @@ impl AppState {
             cx.notify();
             return;
         };
-        let form = roles::form_view(&tab.batch, &entry);
+        let batch = tab.batch.pg();
+        let form = roles::form_view(batch, &entry);
         let values = [
-            (RoleField::Name, roles::name_view(&tab.batch, &entry), ""),
+            (RoleField::Name, roles::name_view(batch, &entry), ""),
             (
                 RoleField::Password,
                 String::new(),
@@ -303,7 +341,7 @@ impl AppState {
             (RoleField::Limit, form.connection_limit.to_string(), "-1"),
             (
                 RoleField::Comment,
-                roles::comment_view(&tab.batch, &entry).unwrap_or_default(),
+                roles::comment_view(batch, &entry).unwrap_or_default(),
                 "",
             ),
         ];
@@ -357,7 +395,7 @@ impl AppState {
 
     pub(crate) fn db_roles_select(&mut self, key: &str, name: &str, cx: &mut Context<Self>) {
         if let Some(tab) = self.db_roles_mut(key, cx) {
-            tab.selected = Some(name.to_string());
+            tab.selected = Some(Selection::Pg(name.to_string()));
             tab.member_menu = false;
             tab.refill = true;
             cx.notify();
@@ -409,7 +447,10 @@ impl AppState {
         if entry.role.builtin {
             return;
         }
-        f(&mut tab.batch, &entry);
+        let Some(batch) = tab.batch.pg_mut() else {
+            return;
+        };
+        f(batch, &entry);
         tab.batch_error = None;
         cx.notify();
     }
@@ -585,10 +626,23 @@ impl AppState {
         let placeholders: &[&str] = match kind {
             RoleDialogKind::NewRole => &["e.g.  reporter"],
             RoleDialogKind::AddParameter => &["e.g.  statement_timeout", "e.g.  30s"],
+            RoleDialogKind::NewLogin => &["e.g.  report", "", "e.g.  shop"],
+            RoleDialogKind::NewServerRole => &["e.g.  auditors"],
+            RoleDialogKind::NewUser => &["e.g.  report", "e.g.  report", "e.g.  sales"],
+            RoleDialogKind::NewDatabaseRole => &["e.g.  readers"],
         };
+        // the new login's password is masked
+        let masked = |ix: usize| kind.masked(ix);
         let inputs: Vec<Entity<InputState>> = placeholders
             .iter()
-            .map(|placeholder| cx.new(|cx| InputState::new(window, cx).placeholder(*placeholder)))
+            .enumerate()
+            .map(|(ix, placeholder)| {
+                cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .placeholder(*placeholder)
+                        .masked(masked(ix))
+                })
+            })
             .collect();
         if let Some(first) = inputs.first() {
             first.update(cx, |input, cx| input.focus(window, cx));
@@ -637,11 +691,13 @@ impl AppState {
         let (Some(dialog), Some(widgets)) = (tab.dialog.clone(), RolesWidgets::of(tab)) else {
             return;
         };
-        let text: Vec<String> = widgets
-            .dialog
-            .iter()
-            .map(|input| input.read(cx).value().trim().to_string())
-            .collect();
+        // a password is read as typed: never trimmed
+        let text = dialog.kind.field_texts(
+            widgets
+                .dialog
+                .iter()
+                .map(|input| input.read(cx).value().to_string()),
+        );
         let at = |i: usize| text.get(i).cloned().unwrap_or_default();
         let names = tab.names();
         // A Save while the batch runs keeps the dialog and what was typed in it.
@@ -654,6 +710,12 @@ impl AppState {
         };
         let error = match dialog.kind {
             _ if blocked.is_some() => blocked,
+            RoleDialogKind::NewLogin
+            | RoleDialogKind::NewServerRole
+            | RoleDialogKind::NewUser
+            | RoleDialogKind::NewDatabaseRole => {
+                self.db_ms_roles_dialog_save(key, &dialog, &text, cx)
+            }
             RoleDialogKind::NewRole => {
                 let name = at(0);
                 if name.is_empty() {
@@ -661,17 +723,19 @@ impl AppState {
                 } else if names.contains(&name) {
                     Some(format!("A role named {name} exists."))
                 } else {
-                    if let Some(tab) = self.db_roles_mut(key, cx) {
+                    if let Some(tab) = self.db_roles_mut(key, cx)
+                        && let Some(batch) = tab.batch.pg_mut()
+                    {
                         let attrs = RoleAttrs {
                             login: dialog.flag.then_some(true),
                             ..RoleAttrs::default()
                         };
-                        tab.batch.set(PgChange::CreateRole {
+                        batch.set(PgChange::CreateRole {
                             name: name.clone(),
                             attrs,
                         });
                         tab.batch_error = None;
-                        tab.selected = Some(name);
+                        tab.selected = Some(Selection::Pg(name));
                         tab.section = RoleSection::General;
                         tab.refill = true;
                     }
@@ -710,11 +774,12 @@ impl AppState {
         if let Some(tab) = self.db_roles_mut(key, cx)
             && !tab.applying()
         {
-            tab.batch.clear();
+            tab.pending_mut().clear();
             tab.batch_error = None;
             if tab.selected_entry().is_none() {
                 tab.selected = None;
             }
+            tab.ms_reselect();
             tab.refill = true;
             cx.notify();
         }
@@ -724,11 +789,12 @@ impl AppState {
         if let Some(tab) = self.db_roles_mut(key, cx)
             && !tab.applying()
         {
-            tab.batch.remove(index);
+            tab.pending_mut().remove(index);
             tab.batch_error = None;
             if tab.selected_entry().is_none() {
                 tab.selected = None;
             }
+            tab.ms_reselect();
             tab.refill = true;
             cx.notify();
         }
@@ -736,7 +802,7 @@ impl AppState {
 
     fn db_roles_sql(&self, key: &str, cx: &App) -> Option<String> {
         let tab = self.db_roles(key, cx)?;
-        (!tab.batch.is_empty()).then(|| tab.batch.preview_sql())
+        (!tab.pending().is_empty()).then(|| tab.pending().preview_sql())
     }
 
     pub(crate) fn db_roles_copy_sql(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -785,10 +851,10 @@ impl AppState {
         let Some(tab) = self.db_roles_mut(key, cx) else {
             return;
         };
-        if tab.batch.is_empty() || tab.applying() {
+        if tab.pending().is_empty() || tab.applying() {
             return;
         }
-        if !tab.batch.destructive_targets().is_empty() {
+        if !tab.pending().destructive_targets().is_empty() {
             tab.confirm_apply = true;
             cx.notify();
             return;
@@ -818,17 +884,17 @@ impl AppState {
         let Some(tab) = self.db_roles(key, cx) else {
             return;
         };
-        if tab.applying() || tab.batch.is_empty() {
+        if tab.applying() || tab.pending().is_empty() {
             return;
         }
-        if let Some(error) = tab.batch.render_error() {
+        if let Some(error) = tab.pending().render_error() {
             if let Some(tab) = self.db_roles_mut(key, cx) {
                 tab.batch_error = Some(format!("Cannot apply: {error}"));
             }
             cx.notify();
             return;
         }
-        let (conn, changes) = (tab.conn, tab.batch.batch());
+        let (conn, changes) = (tab.conn, tab.pending().wire());
         let request = self.apply_db_admin(project, conn, None, changes);
         if let Some(tab) = self.db_roles_mut(key, cx) {
             tab.admin_request = Some(request);
