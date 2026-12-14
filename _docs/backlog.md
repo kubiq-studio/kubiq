@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Every open question, known gap and deferred item across the project, in one register.
 read_when: you are planning the next piece of work, or you hit something unresolved and need somewhere to put it
-updated: 2026-12-12
+updated: 2026-12-14
 verified: 2026-10-09
 review_cycle: monthly
 ---
@@ -243,6 +243,7 @@ change what Kubiq does (here), or where a document lives (there)?
 | G435 | ~~Renaming an agent definition does not rewrite what names the old id.~~ **Closed.** The host rewrites `extends` in the definition stores and every mission's `planner` and `worker` pick during the rename (`Coordinator::retarget_definition`); the window moves the last-used start target once the definitions list echoes the rename. A global rename skips a project whose own scope holds the old or the new id. **Not rewritten:** the definition id a past conversation recorded (`conversation_record.definition`), which is history used for resume, so a resume of a pre-rename conversation names the old id | [`features/workbench-agents.md`](./features/workbench-agents.md), [`tech/transport-contract.md`](./tech/transport-contract.md) |
 | G520 | The Agent definition editor chooses MCP servers and skills from checklist dropdowns, not a `MultiPicker`. The New agent dialog shares these choosers through `new_agent::body`, and the MCP rows show a server that a mode turns on. A `MultiPicker` row has no place for that state | [`features/workbench.md`](./features/workbench.md), [`wip/settings-ux.md`](./wip/settings-ux.md) |
 | G528 | A toast is drawn at the bottom of the window, over the page. It is not inside the settings dialog that raised it | [`features/workbench.md`](./features/workbench.md), [`wip/settings-ux.md`](./wip/settings-ux.md) |
+| G533 | SQL Server advanced mode is modelled and read, but not served. `kubiq_db::mssql` and the `MsSql` reads exist, yet the host answers every SQL Server advanced request with `Unsupported`, the agent tools refuse SQL Server by name, and the UI has no SQL Server views. Host, UI and agent tools have to serve it, and the driver has to run against a live server (`G403`) | [`features/workbench-db.md`](./features/workbench-db.md) |
 | G532 | An agent's `apply_changes` lets each statement run for `timeout_ms`, but `AgentDb::apply_changes` waits `timeout_ms` plus 10 seconds for the whole batch. A batch of several slow statements outlives the wait: the agent is told the outcome is unknown, and the wait's cancel stops the statement that is running | [`features/workbench-db.md`](./features/workbench-db.md) |
 | G530 | `cargo clippy -D warnings` fails on lints that were there before the settings restructure, in `kubiq-runbook` and `kubiq-archify` | [`tech/operations.md`](./tech/operations.md) |
 

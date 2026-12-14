@@ -5,7 +5,7 @@ kind: wip
 status: draft
 summary: The design for bringing the database-explorer proof into the base as an opt-in rail mode after IDE — a fifth crate `kubiq-db` (the engine, drivers behind a feature), a database message family scoped by project, host-side sessions on worker threads with three read-only layers, connections in a tracked `db.toml` with passwords AES-256-GCM encrypted under a per-install key kept in the OS keychain, three new panel kinds (explorer left, table tabs centre, SQL tabs bottom), a Databases section in project settings, and the ordered work packages that build it.
 read_when: you are building any part of the DB rail mode — the `kubiq-db` crate, the database message family, the host's sessions or secrets, the explorer, table or SQL panels, or the Databases settings section
-updated: 2026-10-26
+updated: 2026-12-14
 verified: 2026-10-01
 code_anchors: [crates/kubiq/src/ui/rail.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/ui/kb/mod.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq-host/src/store/project_dir.rs, crates/kubiq-host/src/connectors/store.rs]
 depends_on: [tech-architecture, tech-transport, feat-workbench, tech-decisions, wip-kb]
@@ -301,7 +301,7 @@ with `kit::file_row`/`kit::twisty` and per-kind icons; a connection row carries 
 (`connecting`, `failed` with retry, a lock and `read-only`), a table row its approximate count
 right-aligned (`~12.3k`). Double-click on a table or view opens its `DbTable`. Every row has a
 right-click menu through `kit::context_menu`, `KbMenu`'s discipline (a pure `db_menu_entries`, a pick
-that is an index): connection — Connect/Disconnect, New SQL editor, Refresh, Edit connection…, Remove;
+that is an index): connection — Connect/Disconnect, New SQL editor, Refresh, Edit connection…, Enable or Disable advanced mode (PostgreSQL and SQL Server, not read-only), Remove;
 database and schema — New SQL editor, Refresh counts; table/view — Open data, Open in SQL editor (its
 `SELECT` prefilled), Copy name, Refresh; column — Copy name.
 
