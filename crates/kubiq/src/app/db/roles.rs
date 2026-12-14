@@ -17,8 +17,9 @@ use crate::state::settings::Status;
 use crate::ui::db::roles::{RoleInputs, RolesWidgets};
 use gpui::{App, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
+use kubiq_db::pg::PgRole;
 use kubiq_db::pg::change::{PgChange, RoleAttrs};
-use kubiq_proto::db::{AdminBatch, DbEditFailure, Principals};
+use kubiq_proto::db::DbEditFailure;
 
 /// A text field of the General section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,18 +77,12 @@ impl AppState {
     /// [`Self::db_roles_reload`] for a panel of `project`, which need not be the one on screen: a
     /// reply to an Apply names the project it was sent for.
     fn db_roles_reload_in(&mut self, project: ProjectId, key: &str, cx: &mut Context<Self>) {
-        let Some((conn, database)) = self.projects.get(&project).and_then(|open| {
-            let conn = open.db.roles_tab(key)?.conn;
-            // SQL Server's users and roles are per database: the panel opens from the
-            // connection's Admin group, so it reads the connection's own database. PostgreSQL's
-            // roles belong to the cluster.
-            let database = open
-                .db
-                .connection(conn)
-                .filter(|c| c.config.kind == kubiq_proto::db::DbKind::MsSql)
-                .and_then(|c| c.config.database.clone());
-            Some((conn, database))
-        }) else {
+        let Some(conn) = self
+            .projects
+            .get(&project)
+            .and_then(|open| open.db.roles_tab(key))
+            .map(|tab| tab.conn)
+        else {
             return;
         };
         let request = DbQueryId::generate();
@@ -95,7 +90,6 @@ impl AppState {
             project_id: project,
             conn,
             request,
-            database,
         });
         if let Some(tab) = self
             .projects
@@ -114,28 +108,28 @@ impl AppState {
         project: ProjectId,
         conn: DbConnId,
         request: DbQueryId,
-        result: Result<Principals, DbFailure>,
+        result: Result<Vec<PgRole>, DbFailure>,
         cx: &mut Context<Self>,
     ) {
         let Some(open) = self.projects.get_mut(&project) else {
             return;
         };
-        let count = result.as_ref().ok().map(|principals| match principals {
-            Principals::Pg(roles) => roles.iter().filter(|r| !r.builtin).count(),
-            // PLACEHOLDER until the SQL Server Roles view: the logins and users not built in.
-            Principals::Ms(p) => {
-                p.logins.iter().filter(|l| !l.builtin).count()
-                    + p.users.iter().filter(|u| !u.builtin).count()
-            }
-        });
+        let count = result
+            .as_ref()
+            .ok()
+            .map(|roles| roles.iter().filter(|r| !r.builtin).count());
         let Some(tab) = open.db.roles_tab_mut(&db_roles_key(conn)) else {
             return;
         };
         if !tab.accept_roles(request, result) {
             return;
         }
+        let note = tab.revoke_note.take();
         if let Some(count) = count {
             open.db.tree.set_admin_count(conn, AdminPanel::Roles, count);
+        }
+        if let Some(note) = note {
+            self.toast(Status::Warning, &note, cx);
         }
         cx.notify();
     }
@@ -539,10 +533,44 @@ impl AppState {
         self.db_roles_close_member_menu(key, cx);
     }
 
-    pub(crate) fn db_roles_toggle_param(&mut self, key: &str, name: &str, cx: &mut Context<Self>) {
+    pub(crate) fn db_roles_toggle_param(
+        &mut self,
+        key: &str,
+        name: &str,
+        database: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.db_roles_edit(key, cx, |batch, entry| {
-            roles::toggle_parameter(batch, entry, name)
+            roles::toggle_parameter(batch, entry, name, database)
         });
+    }
+
+    /// The Add parameter dialog's database choice list: open or shut.
+    pub(crate) fn db_roles_toggle_db_menu(&mut self, key: &str, cx: &mut Context<Self>) {
+        if let Some(dialog) = self
+            .db_roles_mut(key, cx)
+            .and_then(|tab| tab.dialog.as_mut())
+        {
+            dialog.db_menu = !dialog.db_menu;
+            cx.notify();
+        }
+    }
+
+    /// A pick in the database choice list. `None`: every database.
+    pub(crate) fn db_roles_pick_db(
+        &mut self,
+        key: &str,
+        database: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(dialog) = self
+            .db_roles_mut(key, cx)
+            .and_then(|tab| tab.dialog.as_mut())
+        {
+            dialog.database = database;
+            dialog.db_menu = false;
+            cx.notify();
+        }
     }
 
     // ── Dialogs ─────────────────────────────────────────────────────
@@ -569,6 +597,8 @@ impl AppState {
             tab.dialog = Some(RoleDialog {
                 kind,
                 flag: kind == RoleDialogKind::NewRole,
+                database: None,
+                db_menu: false,
                 error: None,
             });
             if let Some(widgets) = RolesWidgets::of_mut(tab) {
@@ -654,7 +684,7 @@ impl AppState {
                     Some("A parameter needs a name and a value.".to_string())
                 } else {
                     self.db_roles_edit(key, cx, |batch, entry| {
-                        roles::set_parameter(batch, entry, &name, value)
+                        roles::set_parameter(batch, entry, &name, value, dialog.database.clone())
                     });
                     None
                 }
@@ -798,7 +828,7 @@ impl AppState {
             cx.notify();
             return;
         }
-        let (conn, changes) = (tab.conn, AdminBatch::Pg(tab.batch.batch()));
+        let (conn, changes) = (tab.conn, tab.batch.batch());
         let request = self.apply_db_admin(project, conn, None, changes);
         if let Some(tab) = self.db_roles_mut(key, cx) {
             tab.admin_request = Some(request);

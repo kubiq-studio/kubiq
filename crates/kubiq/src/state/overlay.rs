@@ -30,6 +30,16 @@ pub enum Layer {
     ProjectSettings,
     /// The password a database connection asked for.
     DbPassword,
+    /// The Maintenance dialog of an advanced PostgreSQL connection, and its lock confirm.
+    DbMaintenance,
+    /// The Import / Export dialog of an advanced PostgreSQL connection.
+    DbCopy,
+    /// The Backup or Restore dialog of an advanced PostgreSQL connection, and the restore confirm.
+    DbUtility,
+    /// The "Analyze a plan" dialog of the plan analyzer.
+    DbPlanDialog,
+    /// The name question of a new database or schema of an advanced PostgreSQL connection.
+    DbCreate,
     /// The password a protected wiki asks for (`D206`), over the explorer or the settings page.
     KbPassword,
     /// The application settings page.
@@ -111,6 +121,8 @@ pub enum Layer {
     OriginConfirm,
     /// The chat tab's Close confirm.
     EndConversation,
+    /// The Control screen's Stop confirm.
+    StopAgent,
     /// The document-ownership question: reassign a bound document to the agent that asked?
     DocConflict,
     /// The Git screen's destructive-write confirm — a forced checkout, a discard, a reset or

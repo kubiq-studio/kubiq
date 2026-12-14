@@ -1,0 +1,186 @@
+//! The query plan analyzer's engine (`inbox-postgres-advanced.md` §11): one PostgreSQL
+//! `EXPLAIN (FORMAT JSON)` output read into a full model, enriched, and checked by rules.
+//!
+//! - [`model`]: [`PgPlan`] and [`PgNode`], every common field typed, the rest kept in `extra`
+//! - [`enrich`]: pev2's pipeline — exclusive time (loops and workers), cost, buffers, I/O time,
+//!   the estimate factor, the slowest, costliest and largest nodes
+//! - [`findings`]: the rules of §11.4, each with a severity, a title, a hint and a suggestion
+//! - [`capture`]: the `EXPLAIN` options by version, and the class of a statement `ANALYZE` runs
+//! - [`read`]: every format `EXPLAIN` writes (JSON, XML, YAML, text) and what people paste, read
+//!   into the JSON shape; [`text`] is the text reader, a port of pev2's `fromText`
+//! - [`doc`]: the `*.pgplan.md` document, a plan kept as a file
+//! - [`compare`]: two plans of one statement, side by side
+//! - [`redact`]: the literals of a statement and its plan, replaced by `$n` placeholders
+//! - [`answer`]: the plan tools' answers — one node, a subtree, a comparison
+//! - [`hypo`]: what-if indexes with HypoPG — the index check and the SQL around it
+//!
+//! [`analyze`] reads, enriches and checks in one call. [`digest`] is what an agent gets from
+//! `explain` and `analyze_plan`: a compact summary with the finding ids. All of it is pure: no
+//! driver, no server.
+//!
+//! pev2 is `dalibo/pev2` at `cade6313b56be7dc412b1f413eb4c712cc0c1503`, PostgreSQL License.
+
+pub mod answer;
+pub mod capture;
+pub mod compare;
+pub mod doc;
+pub mod enrich;
+pub mod findings;
+pub mod hypo;
+pub mod model;
+pub mod read;
+pub mod redact;
+pub mod text;
+
+#[cfg(test)]
+mod read_tests;
+#[cfg(test)]
+mod tests;
+
+use serde_json::{Value, json};
+
+pub use capture::{AnalyzeCheck, WriteClass, classify, explain_options};
+pub use enrich::{Blocks, Calc, Direction, Estimate, Summary};
+pub use findings::{Finding, Rule, Severity, Suggestion};
+pub use model::{Group, PgNode, PgPlan};
+pub use read::Format;
+
+/// One plan, read and checked.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Analysis {
+    /// The format of the chunk the plan was read from.
+    pub format: Format,
+    pub plan: PgPlan,
+    /// Sorted by severity, highest first.
+    pub findings: Vec<Finding>,
+}
+
+impl Analysis {
+    /// The findings on one node.
+    pub fn on_node(&self, id: usize) -> impl Iterator<Item = &Finding> {
+        self.findings.iter().filter(move |f| f.node == Some(id))
+    }
+
+    /// The worst severity among a node's findings.
+    pub fn worst(&self, id: usize) -> Option<Severity> {
+        self.on_node(id).map(|f| f.severity).max()
+    }
+}
+
+/// Read one `EXPLAIN` output in any format, enrich it and run the rules. A paste with several
+/// plans gives the first.
+pub fn analyze(raw: &str) -> Result<Analysis, String> {
+    analyze_as(raw, None).map(|mut all| all.swap_remove(0))
+}
+
+/// Read every plan in a paste, in the format given or the one detected for each chunk, and
+/// analyze each. Never an empty list.
+pub fn analyze_as(raw: &str, format: Option<Format>) -> Result<Vec<Analysis>, String> {
+    // Reading a node recurses with large frames (serde's `flatten` buffers each node), and a
+    // paste can mix formats, so its depth is known only once it is read. Every read runs on a
+    // thread whose stack holds `model::MAX_JSON_DEPTH` levels. The stack is reserved, not
+    // committed: a shallow plan touches only a few pages of it.
+    std::thread::scope(|s| {
+        std::thread::Builder::new()
+            .name("kubiq-plan".into())
+            .stack_size(DEEP_STACK)
+            .spawn_scoped(s, || analyze_here(raw, format))
+            .map_err(|e| format!("plan not read: {e}"))?
+            .join()
+            .map_err(|_| "plan not read: the reader failed".to_string())?
+    })
+}
+
+/// The reading thread's stack: enough for `model::MAX_JSON_DEPTH` in a debug build.
+const DEEP_STACK: usize = 256 * 1024 * 1024;
+
+fn analyze_here(raw: &str, format: Option<Format>) -> Result<Vec<Analysis>, String> {
+    read::read(raw, format)?
+        .into_iter()
+        .map(|(format, v)| {
+            let mut plan = PgPlan::from_value(v)?;
+            enrich::enrich(&mut plan);
+            let findings = findings::findings(&plan);
+            Ok(Analysis {
+                format,
+                plan,
+                findings,
+            })
+        })
+        .collect()
+}
+
+fn round(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+/// The compact answer of the `explain` and `analyze_plan` tools: the totals, the `top` slowest
+/// nodes (or costliest, when nothing was measured) and every finding. Never the raw plan.
+pub fn digest(a: &Analysis, top: usize) -> Value {
+    let p = &a.plan;
+    let s = &p.summary;
+    let mut nodes: Vec<&PgNode> = p.nodes();
+    if s.analyzed {
+        nodes.sort_by(|x, y| {
+            y.calc
+                .exclusive_ms
+                .unwrap_or(0.0)
+                .total_cmp(&x.calc.exclusive_ms.unwrap_or(0.0))
+        });
+    } else {
+        nodes.sort_by(|x, y| {
+            y.calc
+                .exclusive_cost
+                .unwrap_or(0.0)
+                .total_cmp(&x.calc.exclusive_cost.unwrap_or(0.0))
+        });
+    }
+    let slowest: Vec<Value> = nodes
+        .iter()
+        .take(top)
+        .map(|n| {
+            let c = &n.calc;
+            json!({
+                "node": c.id,
+                "label": n.label(),
+                "detail": n.detail(),
+                "exclusive_ms": c.exclusive_ms.map(round),
+                "percent": c.exclusive_pct.map(round),
+                "exclusive_cost": c.exclusive_cost.map(round),
+                "rows": c.rows,
+                "plan_rows": n.plan_rows,
+                "loops": n.actual_loops,
+            })
+        })
+        .collect();
+    let findings: Vec<Value> = a
+        .findings
+        .iter()
+        .enumerate()
+        .map(|(id, f)| {
+            json!({
+                "id": id,
+                "severity": f.severity,
+                "rule": f.rule,
+                "node": f.node,
+                "node_label": f.node.and_then(|id| p.node(id)).map(PgNode::label),
+                "title": f.title,
+                "hint": f.hint,
+                "suggestion": f.suggestion.as_ref().map(Suggestion::text),
+            })
+        })
+        .collect();
+    json!({
+        "analyzed": s.analyzed,
+        "execution_ms": p.execution_ms.map(round),
+        "planning_ms": p.planning_ms.map(round),
+        "nodes": s.nodes,
+        "total_cost": p.root.total_cost,
+        "shared_hit_blocks": s.buffers.shared_hit,
+        "shared_read_blocks": s.buffers.shared_read,
+        "temp_blocks": s.buffers.temp(),
+        "io_timing": s.io_timing,
+        "slowest": slowest,
+        "findings": findings,
+    })
+}

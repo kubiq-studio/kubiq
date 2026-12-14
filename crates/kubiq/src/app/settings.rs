@@ -1450,6 +1450,27 @@ impl AppState {
         cx.notify();
     }
 
+    /// The Databases section's PostgreSQL tool folders, as typed: written when they read, else
+    /// the field says why.
+    pub fn set_pg_tool_dirs(&mut self, text: &str, cx: &mut Context<Self>) {
+        use crate::state::settings::{FIELD_PG_TOOL_DIRS, Notice, Status, parse_pg_tool_dirs};
+        match parse_pg_tool_dirs(text) {
+            Err(why) => {
+                self.workbench
+                    .settings
+                    .field_notices
+                    .insert(FIELD_PG_TOOL_DIRS, Notice::new(Status::Error, &why));
+            }
+            Ok(dirs) if dirs == self.workbench.settings.host.pg_tool_dirs => {}
+            Ok(dirs) => {
+                self.workbench.settings.host.pg_tool_dirs = dirs;
+                self.remember_host_settings();
+                self.field_saved(FIELD_PG_TOOL_DIRS, cx);
+            }
+        }
+        cx.notify();
+    }
+
     /// The host-owned fields hold what the host has stored, on the Git fields' rule: mirrored while
     /// the dialog is up and never while the field is being typed into.
     pub(super) fn sync_settings_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1466,6 +1487,10 @@ impl AppState {
                 self.workbench.settings.host.search_fallbacks.join(", "),
             ),
             (self.agent_home_input.clone(), home),
+            (
+                self.pg_tool_dirs_input.clone(),
+                crate::state::settings::pg_tool_dirs_text(&self.workbench.settings.host.pg_tool_dirs),
+            ),
             (
                 self.drone_list_url_input.clone(),
                 self.workbench

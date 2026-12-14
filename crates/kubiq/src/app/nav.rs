@@ -503,6 +503,11 @@ impl AppState {
                 NavAction::Clone(url) => self.open_clone(Some(url), window, cx),
                 NavAction::Search(term) => self.search_for(term, window, cx),
                 NavAction::OpenProject => self.open_project_picker(window, cx),
+                // The plan tab it opens is drawn in DB mode.
+                NavAction::AnalyzePlan => {
+                    self.set_rail_mode(crate::state::RailMode::DB, cx);
+                    self.open_db_plan_dialog(window, cx);
+                }
                 NavAction::OpenBrowser(url) => {
                     self.open_browser(&url, true, cx);
                 }

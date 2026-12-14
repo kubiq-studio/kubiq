@@ -34,12 +34,12 @@ use crate::git::{
 };
 use crate::db::{
     ConnectionConfig, DbAgentSettings, DbConnState, DbConnection, DbEditFailure, DbEditor, DbFailure, DbKeystore, DbListing,
-    DbNode, DbOutcome, DbPage, DbRun, DbRunOptions, RowEdit, SecretEdit, StructureScope, AdminBatch, Principals, TableProps, TableRef,
+    DbNode, DbPlanAgentState, DbPlanShared, DbOutcome, DbPage, DbRun, DbRunOptions, RowEdit, SecretEdit, StructureScope, PgActivity, PgChange, PgRole, TableProps, TableRef,
 };
 use crate::help::HelpCatalog;
 use crate::ids::{
     AiProviderId, AnnotationId, AskId, BlockId, BrowserReqId, CloneId, CommentId, ConnectId, ConnectionId, DbConnId,
-    DbExportId, DbProbeId, DbQueryId, DbSessionId, KbSourceId, McpSignInId, NavId, NotificationId, OauthAppId, PaneId, ProjectId, PublishId, RepoQueryId, SearchId, SessionId, ShareId, SpawnId,
+    DbExportId, DbPlanId, DbProbeId, DbQueryId, DbSessionId, KbSourceId, McpSignInId, NavId, NotificationId, OauthAppId, PaneId, ProjectId, PublishId, RepoQueryId, SearchId, SessionId, ShareId, SpawnId,
     RemoteCallId, SshProfileId, StepId, SuggestId, TaskId, TaskSrcQueryId, ToolId,
 };
 use crate::kb::{KbSource, KbSourceState, KbSourceStatus};
@@ -2586,6 +2586,20 @@ pub enum Message {
         text: String,
         base_rev: u64,
     },
+    /// A plan tab's "Ask agent": keep this plan for the agents' plan tools under its id. A plan
+    /// the host holds already keeps its notes, proposals and bound agent. No answer.
+    DbPlanPublish {
+        project_id: ProjectId,
+        plan: Box<DbPlanShared>,
+    },
+    /// The user applied or dismissed an agent's proposal. The host drops it, tells the plan's
+    /// agent in one prompt, and broadcasts [`Message::DbPlanAgent`].
+    DbPlanProposalDone {
+        project_id: ProjectId,
+        plan: DbPlanId,
+        proposal: u32,
+        applied: bool,
+    },
     /// Remove a connection; its sessions close and its sealed password goes. Answered with
     /// [`Message::DbConnectionsListed`].
     DeleteDbConnection {
@@ -2690,40 +2704,169 @@ pub enum Message {
     },
 
     /// A table's properties for the advanced mode's property tabs (General, Columns, Constraints,
-    /// Indexes, Privileges, Statistics, SQL), on the window's tree session. Advanced connections
-    /// only; read-only. Answered with [`Message::DbTablePropsResult`].
+    /// Indexes, Privileges, Statistics, SQL), on the window's tree session. PostgreSQL only;
+    /// read-only. Answered with [`Message::DbTablePropsResult`].
     DbTableProps {
         project_id: ProjectId,
         conn: DbConnId,
         request: DbQueryId,
         table: TableRef,
     },
+    /// The properties of a database, a schema, a view, a sequence or a function, with its DDL,
+    /// for the object panel. One message for every kind: the kind is the
+    /// [`crate::db::PgObjectRef`] variant. On the window's tree session, in the object's
+    /// database. PostgreSQL advanced connections only; read-only. Answered with
+    /// [`Message::DbObjectPropsResult`].
+    DbObjectProps {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+        object: crate::db::PgObjectRef,
+    },
 
     /// Run a batch of advanced-mode changes on the window's admin session, as one unit: one
-    /// transaction when [`AdminBatch::is_transactional`] allows it, statement by statement
-    /// otherwise. A batch [`AdminBatch::validate`] refuses does not run (a PostgreSQL
-    /// `CONCURRENTLY` index change must be alone in its batch). The changes travel as structures
-    /// and the host renders them. Advanced connections only, and only a connection of the batch's
-    /// engine ([`AdminBatch::engine`]). Answered with [`Message::DbAdminApplied`].
+    /// transaction when [`kubiq_db::pg::change::batch_is_transactional`] allows it, statement by
+    /// statement otherwise. A `CONCURRENTLY` index change must be alone in its batch
+    /// ([`kubiq_db::pg::change::validate_batch`]). The changes travel as structures and the host
+    /// renders them. PostgreSQL advanced connections only. Answered with
+    /// [`Message::DbAdminApplied`].
     DbAdminApply {
         project_id: ProjectId,
         conn: DbConnId,
         request: DbQueryId,
         /// The database to run in; `None` is the connection's own.
         database: Option<String>,
-        changes: AdminBatch,
+        changes: Vec<PgChange>,
     },
-    /// The server's principals of an advanced connection, for the Roles panel: PostgreSQL every
-    /// role, SQL Server the logins and server roles and one database's users and roles. Answered
-    /// with [`Message::DbRolesResult`].
+    /// Every role of an advanced PostgreSQL connection, for the Roles panel. Answered with
+    /// [`Message::DbRolesResult`].
     DbRoles {
         project_id: ProjectId,
         conn: DbConnId,
         request: DbQueryId,
-        /// SQL Server: the database whose users and roles to read; `None` or empty is the
-        /// session's current one. PostgreSQL ignores it: its roles are server-wide.
+    },
+    /// Every tablespace of an advanced PostgreSQL connection, with every role name, for the
+    /// Tablespaces panel. Answered with [`Message::DbTablespacesResult`].
+    DbTablespaces {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+    },
+    /// Every server setting (`pg_settings`) of an advanced PostgreSQL connection, for the
+    /// read-only Settings panel. Answered with [`Message::DbSettingsResult`].
+    DbSettings {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+    },
+    /// One round of the Activity panel of an advanced PostgreSQL connection, on the window's
+    /// tree session: sessions, locks, prepared transactions and counters. `database` `None` reads
+    /// every database. The panel asks again on its own timer. Answered with
+    /// [`Message::DbActivityResult`].
+    DbActivity {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+        database: Option<String>,
+    },
+    /// Cancel the running query of backend `pid` (`terminate` false), or end its session
+    /// (`pg_terminate_backend`). Advanced PostgreSQL connections that are not read-only. Only a
+    /// client backend other than the asking session is signalled, and, when `backend_start` is
+    /// given (`PgSession::backend_start`), only while the pid still names that session, and, when
+    /// `database` is given, only while it is connected to that database. Answered with
+    /// [`Message::DbBackendSignaled`].
+    DbSignalBackend {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+        pid: i32,
+        terminate: bool,
+        #[serde(default)]
+        backend_start: Option<String>,
         #[serde(default)]
         database: Option<String>,
+    },
+    /// Run one maintenance statement (`VACUUM`, `ANALYZE`, `REINDEX`, `CLUSTER`) as a job, on the
+    /// window's admin session of the connection: not a tab's, not the tree's, so the Activity poll
+    /// keeps answering. It runs in autocommit, outside a transaction block. The host renders the
+    /// statement for the server's version. Advanced PostgreSQL connections that are not read-only.
+    /// Answered with [`Message::DbJobStarted`], any number of [`Message::DbJobOutput`], then one
+    /// [`Message::DbJobFinished`]; a refusal is the `DbJobFinished` alone.
+    DbMaintenance {
+        project_id: ProjectId,
+        conn: DbConnId,
+        job: crate::ids::DbJobId,
+        /// The database to run in; `None` is the connection's own.
+        database: Option<String>,
+        target: crate::db::MaintenanceTarget,
+        action: crate::db::MaintenanceAction,
+    },
+    /// Import a file into a table (`COPY … FROM STDIN`) or export a table or a query to a file
+    /// (`COPY … TO STDOUT`), as a job on the window's admin session of the connection. The host
+    /// reads or writes `path` itself and streams it over the driver's COPY protocol: no
+    /// server-side path, no external program. `path` is a path on the host's machine; a relative
+    /// one is resolved against the project's folder. The host renders the statement for the
+    /// server's version. An import is one `COPY` statement: every row goes in, or none. Advanced
+    /// PostgreSQL connections; an import needs one that is not read-only. Answered like
+    /// [`Message::DbMaintenance`], with [`Message::DbJobProgress`] while the data moves.
+    DbCopy {
+        project_id: ProjectId,
+        conn: DbConnId,
+        job: crate::ids::DbJobId,
+        /// The database to run in; `None` is the connection's own.
+        database: Option<String>,
+        spec: crate::db::CopySpec,
+        path: String,
+    },
+    /// Back up one database to `file` with `pg_dump`, as a job. The host finds `pg_dump`, reads its
+    /// version, and refuses one older than the server. It runs the tool with no shell, the
+    /// password in `PGPASSWORD` only, and through the connection's SSH tunnel if it has one. `file`
+    /// is a path on the host's machine; a relative one is resolved against the project's folder.
+    /// Advanced PostgreSQL connections. Answered like [`Message::DbMaintenance`]: `DbJobStarted`
+    /// carries the command line, password masked, and `DbJobOutput` the tool's output lines.
+    DbBackup {
+        project_id: ProjectId,
+        conn: DbConnId,
+        job: crate::ids::DbJobId,
+        database: String,
+        file: String,
+        options: crate::db::DumpOptions,
+    },
+    /// Restore `file` into `database`, as a job: an archive through `pg_restore`, a plain SQL
+    /// script through a `psql` that has `\restrict`. Otherwise as [`Message::DbBackup`]. The
+    /// window asks the user first.
+    DbRestore {
+        project_id: ProjectId,
+        conn: DbConnId,
+        job: crate::ids::DbJobId,
+        database: String,
+        file: String,
+        options: crate::db::RestoreOptions,
+    },
+    /// Which `pg_dump`, `pg_restore` and `psql` a job would run against a server of `server`, as
+    /// the host finds them: the Backup and Restore dialogs gate and preview with each tool's real
+    /// path and version. Answered with [`Message::DbUtilityToolsFound`], to the asker.
+    DbUtilityTools {
+        project_id: ProjectId,
+        conn: DbConnId,
+        server: kubiq_db::pg::version::PgVersion,
+    },
+    /// Read a restore file for the Restore dialog: an archive's database name and entries
+    /// (`pg_restore --list`), or a plain SQL file's text. `file` as in [`Message::DbRestore`].
+    /// Answered with [`Message::DbRestoreFileRead`], to the asker.
+    DbRestoreFile {
+        project_id: ProjectId,
+        conn: DbConnId,
+        file: String,
+    },
+    /// Stop a running job: `pg_cancel_backend` on its session's backend (a backup or restore: the
+    /// tool is killed). A job that has ended, or
+    /// that another window started, is left alone. Answers nothing of its own: the job's
+    /// [`Message::DbJobFinished`] says `Cancelled`.
+    DbJobCancel {
+        project_id: ProjectId,
+        conn: DbConnId,
+        job: crate::ids::DbJobId,
     },
 
     // ── Database family: host → UI ──────────────────────────────────
@@ -2787,13 +2930,20 @@ pub enum Message {
         request: DbExportId,
         result: Result<String, DbFailure>,
     },
-    /// Answer to [`Message::DbTableProps`], to the asker: the engine's own properties. An engine
-    /// the host does not serve answers `Unsupported`.
+    /// Answer to [`Message::DbTableProps`], to the asker. A non-PostgreSQL connection answers
+    /// `Unsupported`.
     DbTablePropsResult {
         project_id: ProjectId,
         conn: DbConnId,
         request: DbQueryId,
         result: Result<Box<TableProps>, DbFailure>,
+    },
+    /// Answer to [`Message::DbObjectProps`], to the asker.
+    DbObjectPropsResult {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+        result: Result<Box<crate::db::PgObjectProps>, DbFailure>,
     },
     /// Answer to [`Message::DbAdminApply`], to the asker: the count of statements run, or the
     /// failure. Its `index` is the failing change, never a statement index. A failed
@@ -2804,13 +2954,87 @@ pub enum Message {
         request: DbQueryId,
         result: Result<u32, DbEditFailure>,
     },
-    /// Answer to [`Message::DbRoles`], to the asker: the engine's own principals. An engine the
-    /// host does not serve answers `Unsupported`.
+    /// Answer to [`Message::DbRoles`], to the asker.
     DbRolesResult {
         project_id: ProjectId,
         conn: DbConnId,
         request: DbQueryId,
-        result: Result<Principals, DbFailure>,
+        result: Result<Vec<PgRole>, DbFailure>,
+    },
+    /// Answer to [`Message::DbTablespaces`], to the asker.
+    DbTablespacesResult {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+        result: Result<crate::db::PgTablespaces, DbFailure>,
+    },
+    /// Answer to [`Message::DbSettings`], to the asker.
+    DbSettingsResult {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+        result: Result<Vec<crate::db::PgSetting>, DbFailure>,
+    },
+    /// Answer to [`Message::DbActivity`], to the asker.
+    DbActivityResult {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+        result: Result<Box<PgActivity>, DbFailure>,
+    },
+    /// Answer to [`Message::DbSignalBackend`], to the asker: whether the server sent the signal
+    /// (`false`: no such backend), or why not.
+    DbBackendSignaled {
+        project_id: ProjectId,
+        conn: DbConnId,
+        request: DbQueryId,
+        pid: i32,
+        terminate: bool,
+        result: Result<bool, DbFailure>,
+    },
+    /// A [`Message::DbMaintenance`] job has started, to the asker: the exact statement it runs.
+    DbJobStarted {
+        project_id: ProjectId,
+        conn: DbConnId,
+        job: crate::ids::DbJobId,
+        statement: String,
+    },
+    /// The server notices (`NOTICE`, `INFO`, `WARNING`) a running job received since the last
+    /// batch, in order, to the asker. Batched: a few times a second at most.
+    DbJobOutput {
+        project_id: ProjectId,
+        job: crate::ids::DbJobId,
+        lines: Vec<crate::db::PgNotice>,
+    },
+    /// How far a running job is, to the asker: `done` of `total` bytes, `total` `None` when it is
+    /// not known (an export). Sent a few times a second at most.
+    DbJobProgress {
+        project_id: ProjectId,
+        job: crate::ids::DbJobId,
+        done: u64,
+        total: Option<u64>,
+    },
+    /// A job has ended, to the asker: done, or why not. `Cancelled` is a Stop. `elapsed_ms` is
+    /// the statement's run time, zero for a job refused before it started.
+    DbJobFinished {
+        project_id: ProjectId,
+        job: crate::ids::DbJobId,
+        result: Result<(), DbFailure>,
+        elapsed_ms: u64,
+    },
+    /// Answer to [`Message::DbUtilityTools`]: each tool found, with its path and version. A tool
+    /// that is not found is not in the list.
+    DbUtilityToolsFound {
+        project_id: ProjectId,
+        conn: DbConnId,
+        tools: Vec<crate::db::FoundTool>,
+    },
+    /// Answer to [`Message::DbRestoreFile`].
+    DbRestoreFileRead {
+        project_id: ProjectId,
+        conn: DbConnId,
+        file: String,
+        result: Result<crate::db::RestoreFile, DbFailure>,
     },
     /// Answer to [`Message::CreateDbFile`].
     DbFileCreated {
@@ -2833,6 +3057,16 @@ pub enum Message {
         project_id: ProjectId,
         editor: Box<DbEditor>,
         reveal: bool,
+    },
+    /// An agent showed, annotated or proposed on a plan (`show_plan`, `annotate_plan`,
+    /// `propose`), or a proposal was settled. The window opens the plan's tab when it has none,
+    /// marked agent-controlled, and never takes focus. `reveal` shows the tab, and `node` selects
+    /// a node.
+    DbPlanAgent {
+        project_id: ProjectId,
+        state: Box<DbPlanAgentState>,
+        reveal: bool,
+        node: Option<u32>,
     },
     /// An agent runs statements in a shared editor's session. The results follow as
     /// [`Message::DbQueryResult`] for the same `session` and `query`, to everyone.
@@ -4449,6 +4683,12 @@ pub enum Message {
     Pong {
         nonce: u64,
     },
+
+    // ── Extension family: both directions (`D265`) ──────────────────
+    /// An edition's own message, opaque to the base. The host hands it to the handler registered
+    /// under [`ExtMessage::ext`]; a window hands it to the receiver registered under the same id.
+    /// Routed by its project and its pane like any other message.
+    Ext(crate::ext::ExtMessage),
 }
 
 impl Message {
@@ -4551,10 +4791,33 @@ impl Message {
             | Message::CreateDbFile { project_id, .. }
             | Message::DbExportDbml { project_id, .. }
             | Message::DbTableProps { project_id, .. }
+            | Message::DbObjectProps { project_id, .. }
+            | Message::DbObjectPropsResult { project_id, .. }
             | Message::DbAdminApply { project_id, .. }
             | Message::DbAdminApplied { project_id, .. }
             | Message::DbRoles { project_id, .. }
             | Message::DbRolesResult { project_id, .. }
+            | Message::DbTablespaces { project_id, .. }
+            | Message::DbTablespacesResult { project_id, .. }
+            | Message::DbSettings { project_id, .. }
+            | Message::DbSettingsResult { project_id, .. }
+            | Message::DbActivity { project_id, .. }
+            | Message::DbActivityResult { project_id, .. }
+            | Message::DbSignalBackend { project_id, .. }
+            | Message::DbBackendSignaled { project_id, .. }
+            | Message::DbMaintenance { project_id, .. }
+            | Message::DbCopy { project_id, .. }
+            | Message::DbBackup { project_id, .. }
+            | Message::DbRestore { project_id, .. }
+            | Message::DbUtilityTools { project_id, .. }
+            | Message::DbUtilityToolsFound { project_id, .. }
+            | Message::DbRestoreFile { project_id, .. }
+            | Message::DbRestoreFileRead { project_id, .. }
+            | Message::DbJobProgress { project_id, .. }
+            | Message::DbJobCancel { project_id, .. }
+            | Message::DbJobStarted { project_id, .. }
+            | Message::DbJobOutput { project_id, .. }
+            | Message::DbJobFinished { project_id, .. }
             | Message::DbTablePropsResult { project_id, .. }
             | Message::DbDbmlReady { project_id, .. }
             | Message::DbConnectionsListed { project_id, .. }
@@ -4570,6 +4833,9 @@ impl Message {
             | Message::DbEditorEdit { project_id, .. }
             | Message::DbEditorsListed { project_id, .. }
             | Message::DbEditorChanged { project_id, .. }
+            | Message::DbPlanPublish { project_id, .. }
+            | Message::DbPlanProposalDone { project_id, .. }
+            | Message::DbPlanAgent { project_id, .. }
             | Message::DbAgentRun { project_id, .. }
             | Message::ProjectFilesChanged { project_id, .. }
             | Message::ProjectGit { project_id, .. }
@@ -4686,6 +4952,7 @@ impl Message {
             } => Some(*project_id),
             // A board's envelope is about whatever project the message inside it is.
             Message::OnBoard { message, .. } => message.project_id(),
+            Message::Ext(ext) => ext.project_id,
             Message::PublishStarted { publish } | Message::PublishMoved { publish } => {
                 Some(publish.project_id)
             }
@@ -4762,10 +5029,33 @@ impl Message {
             | Message::CreateDbFile { project_id, .. }
             | Message::DbExportDbml { project_id, .. }
             | Message::DbTableProps { project_id, .. }
+            | Message::DbObjectProps { project_id, .. }
+            | Message::DbObjectPropsResult { project_id, .. }
             | Message::DbAdminApply { project_id, .. }
             | Message::DbAdminApplied { project_id, .. }
             | Message::DbRoles { project_id, .. }
             | Message::DbRolesResult { project_id, .. }
+            | Message::DbTablespaces { project_id, .. }
+            | Message::DbTablespacesResult { project_id, .. }
+            | Message::DbSettings { project_id, .. }
+            | Message::DbSettingsResult { project_id, .. }
+            | Message::DbActivity { project_id, .. }
+            | Message::DbActivityResult { project_id, .. }
+            | Message::DbSignalBackend { project_id, .. }
+            | Message::DbBackendSignaled { project_id, .. }
+            | Message::DbMaintenance { project_id, .. }
+            | Message::DbCopy { project_id, .. }
+            | Message::DbBackup { project_id, .. }
+            | Message::DbRestore { project_id, .. }
+            | Message::DbUtilityTools { project_id, .. }
+            | Message::DbUtilityToolsFound { project_id, .. }
+            | Message::DbRestoreFile { project_id, .. }
+            | Message::DbRestoreFileRead { project_id, .. }
+            | Message::DbJobProgress { project_id, .. }
+            | Message::DbJobCancel { project_id, .. }
+            | Message::DbJobStarted { project_id, .. }
+            | Message::DbJobOutput { project_id, .. }
+            | Message::DbJobFinished { project_id, .. }
             | Message::DbTablePropsResult { project_id, .. }
             | Message::DbDbmlReady { project_id, .. }
             | Message::DbConnectionsListed { project_id, .. }
@@ -4781,6 +5071,9 @@ impl Message {
             | Message::DbEditorEdit { project_id, .. }
             | Message::DbEditorsListed { project_id, .. }
             | Message::DbEditorChanged { project_id, .. }
+            | Message::DbPlanPublish { project_id, .. }
+            | Message::DbPlanProposalDone { project_id, .. }
+            | Message::DbPlanAgent { project_id, .. }
             | Message::DbAgentRun { project_id, .. }
             | Message::ListWork { project_id, .. }
             | Message::CreateTask { project_id, .. }

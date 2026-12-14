@@ -6,7 +6,9 @@
 //! ([`AppState::receive_db`], called from `app/wire.rs`): the list, the connection states and the
 //! Test answers are filed on [`DbState`] here, and each of the others is handed to the handler its
 //! package owns — `explorer.rs` the tree, `table.rs` the pages and edits, `table_props.rs` the
-//! property views' batch, `roles.rs` the Roles panel, `sql.rs` the statements,
+//! property views' batch, `roles.rs` the Roles panel, `tablespaces.rs` the Tablespaces panel,
+//! `pg_settings.rs` the Settings panel, `activity.rs` the Activity panel and its
+//! poll, `sql.rs` the statements,
 //! `settings.rs` the file creation.
 //!
 //! **A reply for a tab the user has closed is discarded by id** — the handlers look the session
@@ -21,12 +23,21 @@ use kubiq_proto::db::{
 use kubiq_proto::ids::{DbConnId, DbProbeId, DbQueryId, DbSessionId};
 use kubiq_proto::messages::Secret;
 
+mod activity;
+mod analyzer;
+mod copy;
 mod explorer;
+mod maintenance;
+mod object;
+mod pg_settings;
 mod roles;
 mod settings;
 mod sql;
 mod table;
 mod table_props;
+mod tablespaces;
+mod utility;
+pub use utility::UtilityRun;
 
 /// One page of a table: the structured request, never SQL. The host renders it with the same
 /// `kubiq_db::edit` functions the preview used.
@@ -316,7 +327,7 @@ impl AppState {
         project: ProjectId,
         conn: DbConnId,
         database: Option<String>,
-        changes: kubiq_proto::db::AdminBatch,
+        changes: Vec<kubiq_proto::db::PgChange>,
     ) -> DbQueryId {
         let request = DbQueryId::generate();
         self.bus.send(Message::DbAdminApply {
@@ -387,6 +398,14 @@ impl AppState {
                     .db
                     .roles_tab(&key)
                     .is_some_and(|tab| tab.close_blocked())
+                || open
+                    .db
+                    .tablespaces_tab(&key)
+                    .is_some_and(|tab| tab.close_blocked())
+                || open
+                    .db
+                    .object_tab(&key)
+                    .is_some_and(|tab| tab.close_blocked())
         });
         if blocked {
             self.workbench.file_dialog = Some(FileDialog::DiscardChanges { key });
@@ -406,6 +425,10 @@ impl AppState {
         self.drop_db_tab_state(project, key);
         let kind = if db_roles_from_key(key).is_some() {
             PanelKind::DbRoles(key.to_string())
+        } else if crate::state::db::db_tablespaces_from_key(key).is_some() {
+            PanelKind::DbTablespaces(key.to_string())
+        } else if crate::state::db::object::db_object_from_key(key).is_some() {
+            PanelKind::DbObject(key.to_string())
         } else if db_table_from_key(key).is_some() {
             PanelKind::DbTable(key.to_string())
         } else {
@@ -418,9 +441,45 @@ impl AppState {
     /// Drop a database tab's state, and tell the host to drop its session. A Roles panel holds no
     /// session: its state goes, and with it any pending password.
     fn drop_db_tab_state(&mut self, project: ProjectId, key: &str) {
+        if let Some(session) = crate::state::db::analyzer::db_plan_from_key(key) {
+            if let Some(open) = self.projects.get_mut(&project) {
+                // an agent's later note or proposal does not open it again (`D267`)
+                let id = open
+                    .db
+                    .plans
+                    .iter()
+                    .find(|tab| tab.key == key)
+                    .and_then(|tab| tab.plan_id);
+                open.db.dismissed_plans.extend(id);
+                open.db.plans.retain(|tab| tab.key != key);
+            }
+            self.close_db_session(project, session);
+            return;
+        }
+        if crate::state::db::db_activity_from_key(key).is_some() {
+            if let Some(open) = self.projects.get_mut(&project) {
+                open.db.activity.retain(|tab| tab.key != key);
+            }
+            return;
+        }
+        if crate::state::db::object::db_object_from_key(key).is_some() {
+            if let Some(open) = self.projects.get_mut(&project) {
+                open.db.objects.retain(|tab| tab.key != key);
+            }
+            return;
+        }
         if db_roles_from_key(key).is_some() {
             if let Some(open) = self.projects.get_mut(&project) {
                 open.db.roles.retain(|tab| tab.key != key);
+            }
+            return;
+        }
+        if crate::state::db::db_tablespaces_from_key(key).is_some()
+            || crate::state::db::db_settings_from_key(key).is_some()
+        {
+            if let Some(open) = self.projects.get_mut(&project) {
+                open.db.tablespaces.retain(|tab| tab.key != key);
+                open.db.settings.retain(|tab| tab.key != key);
             }
             return;
         }
@@ -454,8 +513,16 @@ impl AppState {
     /// at once. A table tab with pending row edits or a pending property batch asks first, on the
     /// file tabs' discard dialog.
     pub fn close_active_db_tab(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(kind @ (PanelKind::DbTable(_) | PanelKind::DbSql(_) | PanelKind::DbRoles(_))) =
-            self.workbench.active_panel.clone()
+        let Some(
+            kind @ (PanelKind::DbTable(_)
+            | PanelKind::DbSql(_)
+            | PanelKind::DbRoles(_)
+            | PanelKind::DbTablespaces(_)
+            | PanelKind::DbSettings(_)
+            | PanelKind::DbPlan(_)
+            | PanelKind::DbObject(_)
+            | PanelKind::DbActivity(_)),
+        ) = self.workbench.active_panel.clone()
         else {
             return false;
         };
@@ -478,6 +545,16 @@ impl AppState {
                 .roles
                 .iter()
                 .any(|tab| tab.key == key && tab.close_blocked())
+            || open
+                .db
+                .tablespaces
+                .iter()
+                .any(|tab| tab.key == key && tab.close_blocked())
+            || open
+                .db
+                .objects
+                .iter()
+                .any(|tab| tab.key == key && tab.close_blocked())
         {
             self.workbench.file_dialog = Some(FileDialog::DiscardChanges { key });
             cx.notify();
@@ -490,6 +567,9 @@ impl AppState {
 
     /// Close every tab of one connection — it was removed or edited out from under them.
     fn close_db_tabs_of(&mut self, project: ProjectId, conn: DbConnId) {
+        self.close_db_admin_panels_of(project, conn);
+        self.close_db_plans_of(project, conn);
+        self.close_db_objects_of(project, conn);
         let Some(open) = self.projects.get_mut(&project) else {
             return;
         };
@@ -517,6 +597,18 @@ impl AppState {
         open.db.tables.retain(|tab| tab.conn != conn);
         open.db.sqls.retain(|tab| tab.conn != conn);
         open.db.roles.retain(|tab| tab.conn != conn);
+        let activity: Vec<String> = open
+            .db
+            .activity
+            .iter()
+            .filter(|tab| tab.conn == conn)
+            .map(|tab| tab.key.clone())
+            .collect();
+        open.db.activity.retain(|tab| tab.conn != conn);
+        for key in activity {
+            self.pending_panels
+                .push(PanelEdit::Close(PanelKind::DbActivity(key)));
+        }
         for key in roles {
             self.pending_panels
                 .push(PanelEdit::Close(PanelKind::DbRoles(key)));
@@ -539,6 +631,13 @@ impl AppState {
         self.build_db_table_widgets(window, cx);
         self.build_db_sql_widgets(window, cx);
         self.build_db_roles_widgets(window, cx);
+        self.build_db_spaces_widgets(window, cx);
+        self.build_db_object_widgets(window, cx);
+        self.build_db_settings_widgets(window, cx);
+        self.build_db_activity_widgets(window, cx);
+        self.build_db_maintenance_widgets(window, cx);
+        self.build_db_copy_widgets(window, cx);
+        self.build_db_utility_widgets(window, cx);
         self.build_db_form_widgets(window, cx);
     }
 
@@ -572,8 +671,26 @@ impl AppState {
                     .map(|tab| tab.conn)
                     .chain(open.db.sqls.iter().map(|tab| tab.conn))
                     .chain(open.db.roles.iter().map(|tab| tab.conn))
+                    .chain(open.db.activity.iter().map(|tab| tab.conn))
                     .filter(|conn| open.db.connection(*conn).is_none())
                     .collect();
+                // An Activity panel holds nothing to lose: it goes with the advanced mode.
+                let quiet: Vec<String> = open
+                    .db
+                    .activity
+                    .iter()
+                    .filter(|tab| {
+                        open.db
+                            .connection(tab.conn)
+                            .is_some_and(|conn| !conn.is_advanced())
+                    })
+                    .map(|tab| tab.key.clone())
+                    .collect();
+                open.db.activity.retain(|tab| !quiet.contains(&tab.key));
+                for key in quiet {
+                    self.pending_panels
+                        .push(PanelEdit::Close(PanelKind::DbActivity(key)));
+                }
                 // A connection that left the advanced mode takes its Roles panel with it. A panel
                 // with pending changes stays: it shows them and refuses Apply until the mode is
                 // back, so no edit is lost without a question.
@@ -598,6 +715,7 @@ impl AppState {
                 for conn in gone {
                     self.close_db_tabs_of(project_id, conn);
                 }
+                self.prune_db_admin_panels(project_id);
                 self.ask_db_editors_once(project_id);
                 // A file being opened as SQLite was waiting on the list, or on its own save.
                 self.settle_sqlite_open(project_id, cx);
@@ -619,6 +737,13 @@ impl AppState {
                 reveal,
             } => self.on_db_editor(project_id, *editor, reveal, cx),
 
+            Message::DbPlanAgent {
+                project_id,
+                state,
+                reveal,
+                node,
+            } => self.on_db_plan_agent(project_id, *state, reveal, node, cx),
+
             Message::DbAgentRun {
                 project_id,
                 session,
@@ -633,6 +758,7 @@ impl AppState {
             } => {
                 let open = self.projects.get_mut(&project_id)?;
                 open.db.set_state(conn, state);
+                self.on_db_activity_conn_state(project_id, conn);
                 self.on_db_connection_state(project_id, conn, cx);
                 cx.notify();
             }
@@ -669,6 +795,13 @@ impl AppState {
                 ..
             } => self.on_db_table_props(project_id, request, result, cx),
 
+            Message::DbObjectPropsResult {
+                project_id,
+                request,
+                result,
+                ..
+            } => self.on_db_object_props(project_id, request, result, cx),
+
             Message::DbEditsApplied {
                 project_id,
                 session,
@@ -681,10 +814,33 @@ impl AppState {
                 request,
                 result,
                 ..
-            } => match self.db_roles_owns(project_id, request) {
-                true => self.on_db_roles_applied(project_id, request, result, cx),
-                false => self.on_db_admin_applied(project_id, request, result, cx),
-            },
+            } => {
+                if self.db_roles_owns(project_id, request) {
+                    self.on_db_roles_applied(project_id, request, result, cx)
+                } else if self.db_object_owns(project_id, request) {
+                    self.on_db_object_applied(project_id, request, result, cx)
+                } else if self.db_spaces_owns(project_id, request) {
+                    self.on_db_spaces_applied(project_id, request, result, cx)
+                } else if self.db_create_owns(project_id, request) {
+                    self.on_db_create_applied(project_id, result, cx)
+                } else {
+                    self.on_db_admin_applied(project_id, request, result, cx)
+                }
+            }
+
+            Message::DbTablespacesResult {
+                project_id,
+                conn,
+                request,
+                result,
+            } => self.on_db_tablespaces_result(project_id, conn, request, result, cx),
+
+            Message::DbSettingsResult {
+                project_id,
+                conn,
+                request,
+                result,
+            } => self.on_db_settings_result(project_id, conn, request, result, cx),
 
             Message::DbRolesResult {
                 project_id,
@@ -692,6 +848,28 @@ impl AppState {
                 request,
                 result,
             } => self.on_db_roles_result(project_id, conn, request, result, cx),
+
+            Message::DbActivityResult {
+                project_id,
+                conn,
+                request,
+                result,
+            } => {
+                if self.db_object_terminate_owns(project_id, request) {
+                    self.on_db_object_terminate_read(project_id, request, result, cx)
+                } else {
+                    self.on_db_activity_result(project_id, conn, request, result, cx)
+                }
+            }
+
+            Message::DbBackendSignaled {
+                project_id,
+                conn,
+                request,
+                pid,
+                terminate,
+                result,
+            } => self.on_db_backend_signaled(project_id, conn, request, pid, terminate, result, cx),
 
             Message::DbQueryResult {
                 project_id,
@@ -729,6 +907,46 @@ impl AppState {
                 result,
                 ..
             } => self.on_db_dbml_ready(project_id, request, result, cx),
+
+            Message::DbJobStarted {
+                project_id,
+                job,
+                statement,
+                ..
+            } => self.on_db_job_started(project_id, job, statement, cx),
+
+            Message::DbJobOutput {
+                project_id,
+                job,
+                lines,
+            } => self.on_db_job_output(project_id, job, lines, cx),
+
+            Message::DbJobProgress {
+                project_id,
+                job,
+                done,
+                total,
+            } => self.on_db_job_progress(project_id, job, done, total, cx),
+
+            Message::DbJobFinished {
+                project_id,
+                job,
+                result,
+                elapsed_ms,
+            } => self.on_db_job_finished(project_id, job, result, elapsed_ms, cx),
+
+            Message::DbUtilityToolsFound {
+                project_id,
+                conn,
+                tools,
+            } => self.on_db_utility_tools(project_id, conn, tools, cx),
+
+            Message::DbRestoreFileRead {
+                project_id,
+                conn,
+                file,
+                result,
+            } => self.on_db_restore_file(project_id, conn, file, result, cx),
 
             other => return Some(other),
         }

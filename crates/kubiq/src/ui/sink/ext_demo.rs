@@ -16,11 +16,21 @@
 //! of the rail entirely, in place, which is what "a broken container shows as broken" means for a
 //! `When` contribution — break the predicate or the resolve step and the mode's presence stops
 //! tracking the switch, or vanishes outright.
+//!
+//! **Two more, for the `D265` containers.** The demo mode's page opens a demo extension panel
+//! ([`panel`], `ext::panel`), whose home is the bottom dock, and sends a demo `Message::Ext`. The
+//! base host has no handler under the demo id, so it answers with a refusal envelope, and the demo
+//! receiver ([`receiver`], `ext::message`) takes it and shows it. These two do call the host: the
+//! refusal is the round trip the receiver container exists for.
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
+use gpui::{AnyElement, App, Context, IntoElement, ParentElement, SharedString, Styled, Window, div};
+use kubiq_proto::ext::ExtMessage;
 
 use crate::app::AppState;
+use crate::ext::message::{ExtReceiverSpec, register as register_receiver};
+use crate::ext::panel::{ExtPanelSpec, register as register_panel};
 use crate::ext::rail::{Availability, RailModeSpec, register as register_rail};
+use crate::state::Region;
 use crate::ext::settings::{
     SectionCtx, SectionGate, SettingsContainer, SettingsSectionSpec, register as register_settings,
 };
@@ -28,7 +38,9 @@ use crate::ext::{Registry, ids};
 use crate::state::ui_id;
 use crate::theme::{Family, Role};
 use crate::ui::empty;
-use crate::ui::kit::{KubiqIcon, check_box, section_bar, section_note, section_page, setting_row};
+use crate::ui::kit::{
+    KubiqIcon, check_box, ghost_button, section_bar, section_note, section_page, setting_row,
+};
 
 /// Registers the demo settings section into the application overlay.
 ///
@@ -116,7 +128,7 @@ pub fn rail_mode(reg: &mut Registry<RailModeSpec>) {
     );
 }
 
-fn render_centre(_app: &AppState, _window: &mut Window, _cx: &mut Context<AppState>) -> AnyElement {
+fn render_centre(app: &AppState, _window: &mut Window, cx: &mut Context<AppState>) -> AnyElement {
     empty::empty_page(
         "Extensions demo",
         "A rail mode contributed through `ext::rail::register`, gated by `Availability::When` — \
@@ -125,11 +137,116 @@ fn render_centre(_app: &AppState, _window: &mut Window, _cx: &mut Context<AppSta
         KubiqIcon::ModeSink,
         Some(
             div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .items_center()
                 .text_size(crate::theme::font(Family::Chrome, Role::Meta))
                 .text_color(crate::theme::text_faint())
                 .child("Contributed through ext::rail::register — invariant 9's proof.")
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .child(ghost_button(
+                            "ext-demo-open-panel",
+                            None,
+                            "Open the demo panel",
+                            cx.listener(|this, _, _, cx| {
+                                this.open_ext_panel(ids::EXT_DEMO_PANEL.0, cx)
+                            }),
+                        ))
+                        .child(ghost_button(
+                            "ext-demo-send",
+                            None,
+                            "Send a demo message",
+                            cx.listener(|this, _, _, cx| send_demo(this, cx)),
+                        )),
+                )
+                .child(reply_line(app))
                 .into_any_element(),
         ),
     )
     .into_any_element()
+}
+
+/// The demo receiver's last answer, or what the button does.
+fn reply_line(app: &AppState) -> String {
+    match &app.sink.ext_demo_reply {
+        Some(reply) => format!("The receiver took: {reply}"),
+        None => "Send a demo message: the host has no handler for it and answers with a refusal, \
+                 which the demo receiver takes."
+            .to_string(),
+    }
+}
+
+/// Send the demo's `Message::Ext`. The base host has no handler under the demo id, so it answers
+/// with a refusal envelope, which [`receive`] takes.
+fn send_demo(app: &mut AppState, cx: &mut Context<AppState>) {
+    match ExtMessage::new(ids::EXT_DEMO_RECEIVER.0, &serde_json::json!({ "demo": true })) {
+        Ok(message) => {
+            app.sink.ext_demo_reply = Some("nothing yet: the message is out.".into());
+            app.send_ext(message);
+        }
+        Err(error) => app.sink.ext_demo_reply = Some(error),
+    }
+    cx.notify();
+}
+
+/// Registers the demo extension panel (`ext::panel`): a panel whose home is the bottom dock,
+/// opened from the demo rail mode. Like every extension panel, it is drawn while a project is on
+/// screen.
+pub fn panel(reg: &mut Registry<ExtPanelSpec>) {
+    register_panel(
+        reg,
+        ExtPanelSpec {
+            id: ids::EXT_DEMO_PANEL,
+            title: |_, _, _: &App| SharedString::from("Extensions demo"),
+            render: render_panel,
+            closed: None,
+            home: Region::Bottom,
+        },
+    );
+}
+
+fn render_panel(
+    app: &AppState,
+    _key: &str,
+    _window: &mut Window,
+    _cx: &mut Context<AppState>,
+) -> AnyElement {
+    div()
+        .size_full()
+        .p_3()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .text_size(crate::theme::font(Family::Chrome, Role::Body))
+        .text_color(crate::theme::text_muted())
+        .child(
+            "An extension panel, contributed through ext::panel::register with its home in the \
+             bottom dock. Drag it to any region.",
+        )
+        .child(reply_line(app))
+        .into_any_element()
+}
+
+/// Registers the demo receiver (`ext::message`) under the demo extension id.
+pub fn receiver(reg: &mut Registry<ExtReceiverSpec>) {
+    register_receiver(
+        reg,
+        ExtReceiverSpec {
+            id: ids::EXT_DEMO_RECEIVER,
+            receive,
+        },
+    );
+}
+
+fn receive(app: &mut AppState, message: ExtMessage, cx: &mut Context<AppState>) {
+    app.sink.ext_demo_reply = Some(match message.refused {
+        Some(reason) => format!("a refusal: {reason}"),
+        None => format!("an answer: {}", message.payload),
+    });
+    cx.notify();
 }

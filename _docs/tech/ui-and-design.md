@@ -94,7 +94,7 @@ a palette swap changes every surface consistently.
 | Provenance | `edit_human`, `edit_agent`, `edit_origin(is_human)` | Who last rewrote a line of an annotated document — the underline under a changed run in a plan or mission document's tab. Two hues nothing else on that surface uses, because the annotated passages under the same text take `info_soft` and `success_soft` |
 | Ribbon | `ribbon_alpha`, `ribbon_beta`, `ribbon_ink`, `ribbon_experimental`, `ribbon_experimental_ink` | The build-channel ribbon in the window's bottom-left corner (the experimental pair is unused since Git lost its ribbon) — the same values in every palette, because they mark the build or the screen rather than the mood |
 | Highlight | `highlight(colour)`, `highlight_ink(colour)` | A block highlight on an annotated document (`HighlightColour`): the soft fill, and the full-strength ink of the margin dot and the `●` chip. Derived from the status group — yellow `warning`, green `success`, blue `info`, red `danger` — with purple mixed halfway between red and blue, so every palette has all five without a written value |
-| Database | `db_row_edited`, `db_row_inserted`, `db_row_deleted`, `db_statement_active`, `db_read_only`, `db_read_only_soft`, `db_plan_hot`, `agent_controlled`, `agent_controlled_soft` | DB mode: the three fills a pending edit tints its grid row with (solid, because the grid paints them under the cells), the ground behind the statement the cursor is in, the ink and soft ground of anything that cannot write, the plan node that cost the most, and the edge, tab mark and chip of a query panel an agent controls (with its soft ground) — the same pair an annotated document's rail draws an agent's comment, the Agent mark and the `@agent` toggle in |
+| Database | `db_row_edited`, `db_row_inserted`, `db_row_deleted`, `db_statement_active`, `db_read_only`, `db_read_only_soft`, `db_plan_hot`, `db_chart_1`..`db_chart_4`, `agent_controlled`, `agent_controlled_soft` | DB mode: the four chart series (`theme::db_chart(n)`, the Activity panel's sparklines), the three fills a pending edit tints its grid row with (solid, because the grid paints them under the cells), the ground behind the statement the cursor is in, the ink and soft ground of anything that cannot write, the plan node that cost the most, and the edge, tab mark and chip of a query panel an agent controls (with its soft ground) — the same pair an annotated document's rail draws an agent's comment, the Agent mark and the `@agent` toggle in |
 | Project | `project_colour(n)`, `project_colour_count()`, `project_temporary()`, `project_tint(...)`, `mark_dark(...)` | The identity of one project, wherever it appears |
 
 The `_soft` variants are declared with their own alpha in `theme.rs` rather than computed at a call
@@ -524,7 +524,7 @@ through `ui::dismiss(&view, rung, …)` instead of `ui::handler`, which yields w
 One gesture peels one layer, exactly as Escape does. **Adding an overlay is a rung there and an arm
 in `top_layer`, and nothing else** — every layer below it is protected without being edited, which
 is what the hand-written guard per pair could never give (`D141`). `crates/kubiq/tests/dismiss.rs`
-asserts it.
+asserts it. `Layer::StopAgent` is the Control screen's Stop confirm, mounted at the window root in `ui/shell.rs`. Escape closes it, just above the conversation's Close confirm.
 
 **Escape is the window's, not the modal's.** A `kit::overlay` modal is a function returning an
 element: it holds no focus, so a key never arrives at it, and a `key_context` per modal would be one
@@ -585,6 +585,8 @@ button with `.opacity(0.5)`. A settings page does not use `prompt_modal`: its di
 tooltip. Both close over `kit::modal`'s scrim, edge and dismiss rules rather than repeating
 them; a screen that needs a bespoke body still reaches for `kit::modal` directly, as the harness
 login does.
+
+`kit::secondary_button(id, icon, label, on_click)` is the bordered button that sits beside a `primary_button` at the same height. `kit::keycap(binding)` draws a binding such as `cmd-shift-n` as the component library's Kbd, or in mono text when the binding does not parse.
 
 **A dialog is that same modal, worked in rather than answered.** The file picker — `ui/file_picker.rs`,
 raised over any screen — keeps every rule the modal keeps and differs in the three ways a dialog with

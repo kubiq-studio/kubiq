@@ -180,6 +180,9 @@ impl AppState {
             cx.new(|cx| InputState::new(window, cx).placeholder("Add a pattern"));
         let search_fallbacks_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Tool names, comma-separated"));
+        let pg_tool_dirs_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("16=/usr/lib/postgresql/16/bin; 17=\u{2026}")
+        });
         let drone_list_url_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com/drones.json"));
 
@@ -421,6 +424,9 @@ impl AppState {
         // repository name is never what a fresh one is called.
         let clone_filter_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter repositories\u{2026}"));
+        // The Control screen's agent search, mirrored into `stats.query`.
+        let control_query_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filter agents\u{2026}"));
         let clone_url_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("https://github.com/owner/name"));
 
@@ -1213,6 +1219,17 @@ impl AppState {
         ));
 
         subscriptions.push(cx.subscribe_in(
+            &pg_tool_dirs_input,
+            window,
+            |this, input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    let text = input.read(cx).value().to_string();
+                    this.set_pg_tool_dirs(&text, cx);
+                }
+            },
+        ));
+
+        subscriptions.push(cx.subscribe_in(
             &drone_list_url_input,
             window,
             |this, input, event: &InputEvent, _window, cx| {
@@ -1524,6 +1541,16 @@ impl AppState {
         // and the URL because what is drawn under them is derived from the text, and the name
         // because it is what the request carries.
         subscriptions.push(cx.subscribe_in(
+            &control_query_input,
+            window,
+            |this, input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let typed = input.read(cx).value().to_string();
+                    this.retype_control_query(typed, cx);
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
             &clone_filter_input,
             window,
             |this, input, event: &InputEvent, _window, cx| {
@@ -1764,6 +1791,7 @@ impl AppState {
             remote_root_input.read(cx).focus_handle(cx),
             project_remote_root_input.read(cx).focus_handle(cx),
             clone_filter_input.read(cx).focus_handle(cx),
+            control_query_input.read(cx).focus_handle(cx),
             run_tool_input.read(cx).focus_handle(cx),
             clone_url_input.read(cx).focus_handle(cx),
             clone_name_input.read(cx).focus_handle(cx),
@@ -1982,9 +2010,11 @@ impl AppState {
             tab_names: HashMap::new(),
             pinned_tabs: HashSet::new(),
             pending_panels: Vec::new(),
+            ext_projects: HashMap::new(),
             closing: false,
             pending_layout: None,
             reset_furniture: false,
+            db_jobs_ticking: false,
             pending_regions: None,
             settled_layout: None,
             pending_pane_region: false,
@@ -2079,6 +2109,7 @@ impl AppState {
             search_query,
             search_excludes_input,
             search_fallbacks_input,
+            pg_tool_dirs_input,
             drone_list_url_input,
             agent_home_input,
             grant_path_input,
@@ -2128,6 +2159,7 @@ impl AppState {
             new_mission_task_query,
             account_rename_input,
             clone_filter_input,
+            control_query_input,
             run_tool_input,
             clone_url_input,
             clone_name_input,

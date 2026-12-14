@@ -66,6 +66,19 @@ impl AppState {
         let Some(project_id) = self.project(cx) else {
             return;
         };
+        self.spawn_pane_in(project_id, agent_type, args, picks, cx);
+    }
+
+    /// [`Self::spawn_pane`] in a named project rather than the active one. The New agent dialog
+    /// uses it: its **Project** row can aim a start at a project that is not the active one.
+    pub fn spawn_pane_in(
+        &mut self,
+        project_id: ProjectId,
+        agent_type: Option<String>,
+        args: Vec<String>,
+        picks: AgentPicks,
+        cx: &mut Context<Self>,
+    ) {
         if self.bus.is_pinned_unserved(project_id) {
             self.show_remote_not_attached(cx);
             return;
@@ -650,6 +663,9 @@ impl AppState {
             return;
         };
         let Some(message) = self.receive_db(host, message, cx) else {
+            return;
+        };
+        let Some(message) = self.receive_ext(message, cx) else {
             return;
         };
         // The rest are the window's own words, coming back the wrong way.
@@ -2731,6 +2747,28 @@ impl AppState {
                     update.as_ref(),
                     kubiq_proto::conversation::ConvUpdate::TurnEnded { .. }
                 );
+                // What the Control screen's activity feed files for this update, if anything.
+                let feed = match update.as_ref() {
+                    kubiq_proto::conversation::ConvUpdate::Started { .. } => {
+                        Some(crate::state::stats::FeedKind::Started)
+                    }
+                    kubiq_proto::conversation::ConvUpdate::PermissionRequest { .. } => {
+                        Some(crate::state::stats::FeedKind::Permission)
+                    }
+                    kubiq_proto::conversation::ConvUpdate::TurnEnded { stop_reason, error } => {
+                        Some(
+                            match matches!(
+                                stop_reason,
+                                kubiq_proto::conversation::StopReason::Failed
+                            ) || error.is_some()
+                            {
+                                true => crate::state::stats::FeedKind::Failed,
+                                false => crate::state::stats::FeedKind::Finished,
+                            },
+                        )
+                    }
+                    _ => None,
+                };
                 // Anything that is not a chunk draws whatever is on screen; a chunk draws where
                 // the style reference's bench is reading this conversation. That is the third
                 // surface hosting one, and it picks across every project — so it is asked before
@@ -2758,6 +2796,13 @@ impl AppState {
                     );
                 }
                 conversation.apply(seq, *update);
+                let feed_detail = match feed {
+                    Some(crate::state::stats::FeedKind::Permission) => {
+                        crate::state::stats::pending_title(conversation)
+                    }
+                    Some(crate::state::stats::FeedKind::Failed) => conversation.error.clone(),
+                    _ => None,
+                };
                 // A turn that just ended may have prompts typed while it was running, waiting
                 // behind it — the front of the queue goes out now, the same way it would have if
                 // the box had been empty when it was typed.
@@ -2821,6 +2866,14 @@ impl AppState {
                         request = request.with_actor(name);
                     }
                     self.raise_notification(request);
+                }
+                // A delegate's start and turn end are part of its parent's turn, not news.
+                if let Some(kind) = feed
+                    && (kind == crate::state::stats::FeedKind::Permission
+                        || kind == crate::state::stats::FeedKind::Failed
+                        || !is_delegate)
+                {
+                    self.log_agent_event(agent_id, kind, feed_detail.as_deref());
                 }
                 if let Some(queued) = next_prompt {
                     self.send_prompt(agent_id, queued.text);
@@ -2925,6 +2978,11 @@ impl AppState {
                     .find_map(|open| open.conversations.get_mut(&agent_id))
                 {
                     conversation.error = Some(error.clone());
+                    self.log_agent_event(
+                        agent_id,
+                        crate::state::stats::FeedKind::Failed,
+                        Some(&error),
+                    );
                 } else {
                     // A start refused before `ConversationStarted` has no transcript to carry the
                     // sentence, and `work_error` is drawn only by the task form (`T-275`): the
@@ -3083,6 +3141,10 @@ impl AppState {
                     self.bus.note_remote_stats(host, &stats);
                 } else {
                     self.stats.host = Some(stats);
+                    self.stats.refresh_usage();
+                    // One sample of the working count per reading: the sparkline's clock.
+                    let working = self.control_working(cx);
+                    self.stats.sample(working);
                 }
                 cx.notify();
             }

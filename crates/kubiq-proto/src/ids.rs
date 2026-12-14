@@ -388,10 +388,24 @@ ulid_id! {
 }
 
 ulid_id! {
+    /// One PostgreSQL plan an agent can name (`read_plan`, `annotate_plan`, `propose`). Minted by
+    /// the **host** for a plan an agent captured or gave, and by the **interface** for a plan
+    /// tab's "Ask agent". The host keeps the plan under it, per project, in memory.
+    DbPlanId
+}
+
+ulid_id! {
     /// One connection Test, from `TestDbConnection` to the single `DbTested` that ends it. Minted
     /// by the **interface**, [`ConnectId`]'s discipline: an answer for a form the user has closed
     /// is discarded rather than drawn into the next one.
     DbProbeId
+}
+
+ulid_id! {
+    /// One database job — a maintenance statement on a connection's admin session — from
+    /// `DbMaintenance` to the `DbJobFinished` that ends it. Minted by the **interface**, so its
+    /// Jobs panel shows the job before the host answers. `DbJobCancel` stops it by this id.
+    DbJobId
 }
 
 ulid_id! {

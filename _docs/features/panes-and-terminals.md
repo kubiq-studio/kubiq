@@ -6,7 +6,7 @@ status: draft
 summary: What a pane shows, how exactly one of them holds focus, how a resize reaches the harness, and how a pane is moved around the window's dock.
 read_when: you are changing where a pane sits, pane focus, resize, pane chrome, or how terminal bytes reach the screen
 updated: 2026-10-12
-verified: 2026-11-29
+verified: 2026-12-12
 code_anchors: [crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/settings.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/app/editor.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/state/workbench.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/new_pane_menu.rs, crates/kubiq/src/ui/menus.rs, crates/kubiq/src/ui/hidden_agents_menu.rs, crates/kubiq/src/ui/tab_menu.rs, crates/kubiq/src/ui/tools.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-host/tests/coordinator.rs, crates/kubiq-host/src/pty/mod.rs, crates/kubiq-host/src/shells.rs, vendor/gpui-terminal/src/view.rs, vendor/gpui-terminal/src/render.rs, vendor/gpui-terminal/src/input.rs, vendor/gpui-terminal/src/mouse.rs, vendor/gpui-terminal/src/clipboard.rs, vendor/gpui-terminal/src/event.rs, vendor/gpui-terminal/src/terminal.rs, crates/kubiq-host/src/runners/mod.rs]
 depends_on: [tech-transport]
 review_cycle: monthly

@@ -23,6 +23,30 @@ pub struct Group {
 
 /// Start `cmd` as the leader of a group of its own.
 pub fn spawn(cmd: &mut Command) -> io::Result<(Child, Group)> {
+    spawn_flags(cmd, false)
+}
+
+/// [`spawn`], with no console window on Windows: `CREATE_NO_WINDOW` together with
+/// `CREATE_NEW_PROCESS_GROUP`. `creation_flags` replaces the flags set before it, so a caller
+/// cannot add `CREATE_NO_WINDOW` itself. The same as [`spawn`] elsewhere.
+pub fn spawn_hidden(cmd: &mut Command) -> io::Result<(Child, Group)> {
+    spawn_flags(cmd, true)
+}
+
+/// The `creation_flags` of a Windows child: always its own process group, and no console window
+/// when `hidden`.
+pub fn windows_flags(hidden: bool) -> u32 {
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    if hidden {
+        CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
+    } else {
+        CREATE_NEW_PROCESS_GROUP
+    }
+}
+
+#[cfg_attr(not(windows), allow(unused_variables))]
+fn spawn_flags(cmd: &mut Command, hidden: bool) -> io::Result<(Child, Group)> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -34,8 +58,7 @@ pub fn spawn(cmd: &mut Command) -> io::Result<(Child, Group)> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP);
+        cmd.creation_flags(windows_flags(hidden));
         let child = cmd.spawn()?;
         let job = win::Job::new()?;
         job.assign(&child)?;
@@ -229,5 +252,14 @@ mod win {
     pub fn ctrl_break(pid: u32) -> io::Result<()> {
         // SAFETY: plain integers; the group id is the leader's pid (`CREATE_NEW_PROCESS_GROUP`).
         check(unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_hidden_child_keeps_its_process_group() {
+        assert_eq!(super::windows_flags(false), 0x0000_0200);
+        assert_eq!(super::windows_flags(true), 0x0800_0200);
     }
 }

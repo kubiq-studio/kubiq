@@ -205,6 +205,10 @@ gpui::actions!(
         ImportRemoteTasks,
         // Focus mode for the chat panel holding the keyboard — see `AppState::toggle_chat_focus`.
         ToggleChatFocus,
+        // The two ways to start work, from anywhere in the window — the Control screen's header
+        // draws their keycaps. See `AppState::open_new_agent_direct` and `open_new_mission`.
+        StartNewAgent,
+        StartNewMission,
         // The Nth project the rail's badges show, `cmd-1`..`cmd-9` — see
         // `AppState::activate_project_slot`.
         ProjectSlot1,
@@ -798,6 +802,10 @@ pub struct AppState {
     pinned_tabs: HashSet<PanelKind>,
     /// Panels waiting for the frame that can put them in the dock or take them out of it.
     pending_panels: Vec<PanelEdit>,
+    /// The project each extension panel was opened in, by panel key: the panel is drawn only
+    /// while that project is on screen. A panel restored from a saved layout has no entry and is
+    /// drawn with any project.
+    ext_projects: HashMap<String, ProjectId>,
     /// Whether the close question has already been answered yes, so the close that follows it is
     /// let through rather than asked about again.
     pub(super) closing: bool,
@@ -813,6 +821,9 @@ pub struct AppState {
     /// last project's search results. A blob that names them puts them back, which is the whole
     /// difference between remembered and inherited.
     reset_furniture: bool,
+    /// The Jobs panel's redraw loop runs: one per window, while any project has a job queued or
+    /// running (`app/db/maintenance.rs`).
+    db_jobs_ticking: bool,
     /// A rail-mode switch whose mode had no arrangement to restore: which edge regions that mode's
     /// defaults put on screen, for the frame that has a window to force them with.
     pending_regions: Option<(bool, bool, bool)>,
@@ -1155,6 +1166,9 @@ pub struct AppState {
     /// on Enter and on blur rather than on a keystroke: every commit writes a file on the host.
     pub search_excludes_input: Entity<InputState>,
     pub search_fallbacks_input: Entity<InputState>,
+    /// The Databases section's PostgreSQL tool folders, `<version>=<folder>` pairs, on the two
+    /// lists' commit rule.
+    pub pg_tool_dirs_input: Entity<InputState>,
     /// The Remote section's drone list URL, on the two lists' commit rule.
     pub drone_list_url_input: Entity<InputState>,
     /// The Isolation section's two host-owned fields: the name of the kept agent home, and the
@@ -1315,6 +1329,8 @@ pub struct AppState {
     /// name. The destination folder is not among them — it is chosen with the platform's own
     /// dialog and never typed.
     pub clone_filter_input: Entity<InputState>,
+    /// The Control screen's agent search field.
+    pub control_query_input: Entity<InputState>,
     /// The run picker's filter field. One field for the window, emptied and focused whenever the
     /// picker opens.
     pub run_tool_input: Entity<InputState>,
@@ -1581,8 +1597,9 @@ pub use hosts::{
 mod db;
 mod devtools;
 mod drone_modes;
+mod extension;
 mod image_edit;
-pub use db::{DbPageRequest, DbQueryReply, DbQueryRequest};
+pub use db::{DbPageRequest, DbQueryReply, DbQueryRequest, UtilityRun};
 mod kb;
 mod mark;
 mod mission;
@@ -1609,7 +1626,7 @@ mod shell;
 mod sink;
 mod size;
 pub mod ssh_connect;
-mod stats;
+pub(crate) mod stats;
 mod tasksrc;
 mod themes;
 pub use themes::theme_name_valid;
@@ -1797,6 +1814,10 @@ pub fn install_key_bindings(cx: &mut App) {
         // when no dialog is up — `AppState::confirm_dialog` says why that matters.
         gpui::KeyBinding::new("enter", DialogConfirm, Some("Workbench")),
         gpui::KeyBinding::new("escape", DialogCancel, Some("Workbench")),
+        gpui::KeyBinding::new("cmd-shift-n", StartNewAgent, Some("Workbench")),
+        gpui::KeyBinding::new("ctrl-shift-n", StartNewAgent, Some("Workbench")),
+        gpui::KeyBinding::new("cmd-shift-m", StartNewMission, Some("Workbench")),
+        gpui::KeyBinding::new("ctrl-shift-m", StartNewMission, Some("Workbench")),
         // ⌘1..⌘9 jump to the Nth project the rail's badges show; ⌃1..⌃9 jump to the Nth rail mode
         // enabled for the current project. `AppState::activate_project_slot` and
         // `activate_rail_mode_slot` say what "Nth" means for each.

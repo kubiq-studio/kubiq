@@ -271,6 +271,7 @@ impl Connection for Sqlite {
                     ObjectKind::Table
                 };
                 DbObject {
+                    args: None,
                     approx_rows: (kind == ObjectKind::Table)
                         .then(|| counts.get(&name).copied())
                         .flatten(),

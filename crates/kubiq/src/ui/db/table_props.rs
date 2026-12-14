@@ -2,16 +2,17 @@
 //!
 //! The view strip (`Data`, General, Columns, Constraints, Indexes, Privileges, Statistics, SQL)
 //! sits above the tab when the connection `is_advanced()`; `Data` is the grid view of
-//! [`super::render`], unchanged. The other views draw the PostgreSQL variant of the one engine
-//! `TableProps` the host read for the tab (`DbTableProps`): General as labelled fields, the lists
-//! as compact grids, Statistics as label and value rows, SQL as the reverse-engineered DDL with Copy and *Open in SQL editor*.
+//! [`super::render`], unchanged. The other views draw the one `TableProps` the host read for the
+//! tab (`DbTableProps`): General as labelled fields, the lists as compact grids, Statistics as
+//! label and value rows, SQL as the reverse-engineered DDL with Copy and *Open in SQL editor*.
 //!
 //! On a tab that can edit, General's Name, Owner, Tablespace and Comment edit in place, the
 //! Columns, Constraints and Indexes rows carry Edit and Drop with an Add over the list, and the
 //! Privileges view is a grid of boxes. Every edit is a pending change of the tab's batch, drawn
 //! bold on the edited tint like a pending cell of the data grid; [`super::table_edit`] draws the
 //! batch. Every gesture is a method of [`AppState`] in `app/db/table.rs` and
-//! `app/db/table_props.rs`.
+//! `app/db/table_props.rs`. On a view, a materialized view or a foreign table, only the
+//! Privileges view edits: the other views are read-only.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -21,9 +22,9 @@ use gpui::{
 use gpui_component::IconName;
 use gpui_component::input::Input;
 use gpui_component::text::TextView;
-use kubiq_db::pg::acl::TABLE_PRIVILEGES;
+use kubiq_db::pg::acl::table_privileges;
 use kubiq_db::pg::change::PgChange;
-use kubiq_db::pg::TableProps;
+use kubiq_proto::db::TableProps;
 
 use crate::app::AppState;
 use crate::state::db::changes::{Slot, column_def, grantees as catalog_grantees, held, slot};
@@ -63,18 +64,45 @@ pub(super) fn strip(tab: &DbTableTab, key: &str, cx: &mut Context<AppState>) -> 
         .position(|view| *view == tab.view)
         .unwrap_or(0);
     let select_key = key.to_string();
-    let trailing = (tab.view != TableView::Data).then(|| {
-        icon_button_if(
-            eid("db-tbl-props-refresh", key),
-            IconName::RotateCw,
-            "Read the properties again",
-            !tab.props_loading(),
-            click(cx, key, |this, key, _, cx| {
-                this.db_table_props_reload(key, cx)
-            }),
+    let trailing = if tab.view != TableView::Data {
+        Some(
+            icon_button_if(
+                eid("db-tbl-props-refresh", key),
+                IconName::RotateCw,
+                "Read the properties again",
+                !tab.props_loading(),
+                click(cx, key, |this, key, _, cx| {
+                    this.db_table_props_reload(key, cx)
+                }),
+            )
+            .into_any_element(),
         )
-        .into_any_element()
-    });
+    } else {
+        // A table's Data view: the Import / Export dialog (`COPY`).
+        tab.editable.then(|| {
+            use kubiq_db::pg::copy::CopyDirection;
+            div()
+                .flex()
+                .gap_1()
+                .child(ghost_button(
+                    eid("db-tbl-import", key),
+                    None,
+                    "Import\u{2026}",
+                    click(cx, key, |this, key, _, cx| {
+                        this.db_table_copy(key, CopyDirection::Import, cx)
+                    }),
+                ))
+                .child(ghost_button(
+                    eid("db-tbl-export", key),
+                    None,
+                    "Export\u{2026}",
+                    click(cx, key, |this, key, _, cx| {
+                        this.db_table_copy(key, CopyDirection::Export, cx)
+                    }),
+                ))
+                .into_any_element()
+        })
+    };
     tab_strip(
         "db-tbl-views",
         tabs,
@@ -99,12 +127,8 @@ pub(super) fn render(
     can_edit: bool,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
-    // Each engine draws its own views of its own properties.
     let props = match &tab.props {
-        Some(Ok(props)) => match &**props {
-            kubiq_db::admin::TableProps::Pg(props) => props,
-            kubiq_db::admin::TableProps::Ms(props) => return ms_placeholder(&props.ddl, key),
-        },
+        Some(Ok(props)) => props,
         Some(Err(error)) if !tab.props_loading() => {
             return div()
                 .flex()
@@ -132,10 +156,13 @@ pub(super) fn render(
                 .into_any_element();
         }
     };
+    // The batch's statements are `ALTER TABLE` and `COMMENT ON TABLE`: on a view, a materialized
+    // view or a foreign table only the grants edit.
+    let table = matches!(props.general.relkind, 'r' | 'p');
     let edit = Edit {
         tab,
         key,
-        can_edit: can_edit && !tab.batch_applying(),
+        can_edit: can_edit && !tab.batch_applying() && (table || view == TableView::Privileges),
     };
     match view {
         TableView::Data | TableView::General => scroller(key, general(props, &edit, widgets, cx)),
@@ -156,26 +183,6 @@ struct Edit<'a> {
 }
 
 /// A view that scrolls as one column.
-/// PLACEHOLDER, to be replaced by the SQL Server property views: every view of a SQL Server
-/// table shows its scripted DDL, read-only.
-fn ms_placeholder(ddl: &str, key: &str) -> AnyElement {
-    scroller(
-        key,
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(muted("SQL Server · scripted DDL · read-only"))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .font_family(theme::MONO_FONT)
-                    .children(ddl.lines().map(|line| div().child(line.to_string()))),
-            ),
-    )
-}
-
 fn scroller(key: &str, body: Div) -> AnyElement {
     div()
         .id(eid("db-tbl-props-body", key))
@@ -993,12 +1000,12 @@ fn privileges(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> An
             .w(px(theme::scaled(160.)))
             .flex_none()
     };
+    let set = table_privileges(props.general.maintain);
     let header = line()
         .bg(theme::surface())
         .child(name_cell().child(section_label("Role")))
         .children(
-            TABLE_PRIVILEGES
-                .iter()
+            set.iter()
                 .map(|k| cell(PRIV_WIDTH).child(section_label(k))),
         )
         .child(cell(PRIV_WIDTH).child(section_label("Grant option")))
@@ -1014,7 +1021,7 @@ fn privileges(props: &TableProps, edit: &Edit, cx: &mut Context<AppState>) -> An
             let have = held.privileges;
             let (wanted, pending_option) = batch.privileges_view(&grantee, &have);
             let with_grant = option || pending_option;
-            let boxes = TABLE_PRIVILEGES.iter().enumerate().map(|(i, keyword)| {
+            let boxes = set.iter().enumerate().map(|(i, keyword)| {
                 let on = wanted.iter().any(|p| p == keyword);
                 let changed = on != have.iter().any(|p| p == keyword);
                 let (key, g) = (edit.key.to_string(), grantee.clone());

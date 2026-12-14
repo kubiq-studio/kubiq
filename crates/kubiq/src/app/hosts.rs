@@ -222,6 +222,7 @@ fn pane_id_of(message: &Message) -> Option<PaneId> {
         | Message::HarnessLoginStarted { pane_id, .. }
         | Message::HarnessLoginLink { pane_id, .. } => Some(*pane_id),
         Message::WorkspaceSpawned { workspace } => Some(workspace.id),
+        Message::Ext(ext) => ext.pane_id,
         _ => None,
     }
 }

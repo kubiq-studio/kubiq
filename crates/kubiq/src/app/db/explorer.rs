@@ -6,14 +6,14 @@
 //! because the filter asked — the filter reads what is already loaded.
 
 use super::*;
+use crate::ext::SlotId;
 use crate::state::MenuId;
 use crate::state::db::open_file::{SQLITE_HEADER, has_sqlite_header};
-use crate::state::db::tree::{
-    AdminPanel, DbAction, DbKey, DbMenu, DbTreeState, NodeKind, Toggled, advanced_switch,
-};
+use crate::state::db::tree::{DbAction, DbKey, DbMenu, DbTreeState, NodeKind, Toggled};
+use crate::state::db::utility::UtilityKind;
 use crate::state::db::{DbmlSink, SqliteOpen, SqliteStage, SqliteStep};
 use gpui::ClipboardItem;
-use kubiq_proto::db::{DbConnState, DbKeystore, DbKind, DbListing, SecretEdit};
+use kubiq_proto::db::{DbConnState, DbKind, DbListing};
 use kubiq_proto::ids::DbExportId;
 
 impl AppState {
@@ -63,7 +63,7 @@ impl AppState {
     // ── Opening and fetching ────────────────────────────────────────
 
     /// Run a tree mutation that may need a `DbTree` sent, and send it.
-    fn with_db_tree(
+    pub(super) fn with_db_tree(
         &mut self,
         conn: DbConnId,
         cx: &mut Context<Self>,
@@ -113,9 +113,20 @@ impl AppState {
         };
         let (relation, expandable) = (node.table_ref().is_some(), node.expandable());
         let admin = node.admin_panel();
+        // A sequence or a function has no table: a double-click opens its object panel.
+        let leaf = (!relation && !expandable && db.tree.advanced.contains(&conn))
+            .then(|| crate::state::db::object::object_ref(node))
+            .flatten();
         self.focus_db_tree(window, cx);
         if let Some(panel) = admin {
-            self.open_db_admin_panel(conn, panel, cx);
+            self.open_db_admin_panel(conn, panel, window, cx);
+            cx.notify();
+            return;
+        }
+        if let Some(object) = leaf {
+            if clicks >= 2 {
+                self.open_db_object(conn, object, cx);
+            }
             cx.notify();
             return;
         }
@@ -128,11 +139,25 @@ impl AppState {
         cx.notify();
     }
 
-    /// Open the panel an Admin row stands for.
-    fn open_db_admin_panel(&mut self, conn: DbConnId, panel: AdminPanel, cx: &mut Context<Self>) {
-        match panel {
-            AdminPanel::Roles => self.open_db_roles(conn, cx),
-        }
+    /// Run the `ext::db_admin` entry an Admin row stands for — the base's own open a panel.
+    fn open_db_admin_panel(
+        &mut self,
+        conn: DbConnId,
+        entry: SlotId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(entry) = crate::ext::db_admin::entry(entry) else {
+            return;
+        };
+        let target = crate::ext::db_admin::DbAdminTarget {
+            project: self.project(cx),
+            conn,
+            label: entry.label.to_string(),
+            database: None,
+            table: None,
+        };
+        (entry.open)(self, target, window, cx);
     }
 
     /// Open the table or view a tree node stands for, and tell its tab what the tree knows that
@@ -169,8 +194,7 @@ impl AppState {
             return;
         };
         let state = db.state_of(conn).clone();
-        let advanced = db.connection(conn).and_then(advanced_switch);
-        let Some(row) = db.tree.menu_row(conn, &id, &state, advanced) else {
+        let Some(row) = db.tree.menu_row(conn, &id, &state) else {
             return;
         };
         db.tree.selected = Some(id.clone());
@@ -230,12 +254,19 @@ impl AppState {
         let Some(node) = self
             .db(cx)
             .and_then(|db| db.tree.node(conn, &menu.node))
-            .map(|node| (node.label.clone(), node.database(), node.table_ref()))
+            .map(|node| {
+                (
+                    node.label.clone(),
+                    node.database(),
+                    node.table_ref(),
+                    crate::state::db::object::object_ref(node),
+                )
+            })
         else {
             cx.notify();
             return;
         };
-        let (label, database, table) = node;
+        let (label, database, table, object) = node;
 
         match action {
             DbAction::Connect => self.connect_db(conn, cx),
@@ -269,10 +300,6 @@ impl AppState {
                 self.open_db_settings(cx);
                 self.open_db_conn_form(Some(conn), window, cx);
             }
-            // The same save the form sends, with every stored value as it is and the password kept.
-            DbAction::EnableAdvanced | DbAction::DisableAdvanced => {
-                self.set_db_advanced(project, conn, action == DbAction::EnableAdvanced, cx);
-            }
             // Removing is a question, asked in the footer of the connection's own page.
             DbAction::Remove => {
                 self.open_db_settings(cx);
@@ -284,43 +311,69 @@ impl AppState {
                     self.open_db_node_table(conn, &menu.node, cx);
                 }
             }
+            // Properties: the object panel of a database, a schema, a view, a sequence or a
+            // function; the table tab, on its General view, of a table.
+            DbAction::Properties => {
+                if let Some(object) = object {
+                    self.open_db_object(conn, object, cx);
+                } else if let Some(table) = &table {
+                    self.open_db_node_table(conn, &menu.node, cx);
+                    let key = crate::state::db::db_table_key(conn, table);
+                    self.db_table_set_view(&key, crate::state::db::table::TableView::General, cx);
+                }
+            }
+            // Copy DDL: ask for the properties. Their reply puts the DDL on the clipboard.
+            DbAction::CopyDdl => {
+                if let Some(object) = object {
+                    let request = self.ask_db_object_props(project, conn, object);
+                    if let Some(open) = self.projects.get_mut(&project) {
+                        open.db.ddl_copies.push(request);
+                    }
+                } else if let Some(table) = table {
+                    let request = self.ask_db_table_props(project, conn, table);
+                    if let Some(open) = self.projects.get_mut(&project) {
+                        open.db.ddl_copies.push(request);
+                    }
+                }
+            }
             DbAction::CopyName => cx.write_to_clipboard(ClipboardItem::new_string(label)),
             DbAction::CopyDbml => self.export_dbml(conn, &menu.node, DbmlSink::Copy, cx),
             DbAction::OpenDbml => self.export_dbml(conn, &menu.node, DbmlSink::Open, cx),
+            DbAction::Maintenance(kind) => self.open_db_maintenance(conn, &menu.node, kind, cx),
+            DbAction::Copy(direction) => self.open_db_copy(conn, &menu.node, direction, cx),
+            DbAction::Backup => self.open_db_utility(conn, &menu.node, UtilityKind::Backup, cx),
+            DbAction::Restore => self.open_db_utility(conn, &menu.node, UtilityKind::Restore, cx),
+            DbAction::NewDatabase => self.open_db_create(
+                conn,
+                crate::state::db::object::CreateKind::Database,
+                None,
+                menu.node.clone(),
+                window,
+                cx,
+            ),
+            DbAction::NewSchema => self.open_db_create(
+                conn,
+                crate::state::db::object::CreateKind::Schema,
+                database,
+                menu.node.clone(),
+                window,
+                cx,
+            ),
+            DbAction::Ext(index) => {
+                if let Some(entry) = crate::ext::db_admin::menu_entries().get(index) {
+                    let target = crate::ext::db_admin::DbAdminTarget {
+                        project: Some(project),
+                        conn,
+                        label,
+                        database,
+                        table,
+                    };
+                    (entry.open)(self, target, window, cx);
+                }
+            }
             DbAction::Separator => {}
         }
         cx.notify();
-    }
-
-    /// Flip a saved connection's advanced switch. It saves through the form's path with the stored
-    /// config, agent settings and SSH profile, and `SecretEdit::Keep` so no secret is re-sent. The
-    /// open tree is forgotten, as after an edit: the host drops the connection's sessions.
-    fn set_db_advanced(
-        &mut self,
-        project: ProjectId,
-        conn: DbConnId,
-        advanced: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(db) = self.db_mut(cx) else {
-            return;
-        };
-        let Some(saved) = db.connection(conn).cloned() else {
-            return;
-        };
-        // `remember` only matters for a typed password, and there is none.
-        let remember = !matches!(db.keystore, Some(DbKeystore::Unavailable(_)));
-        db.tree.reset(conn);
-        self.save_db_connection(
-            project,
-            Some(conn),
-            saved.config,
-            SecretEdit::Keep,
-            remember,
-            saved.agent,
-            saved.ssh,
-            advanced,
-        );
     }
 
     /// Ask the host for the DBML of a tree node and remember what to do with the answer.
@@ -381,7 +434,9 @@ impl AppState {
                         .quietly(),
                 );
             }
-            (Ok(text), DbmlSink::Open) => self.open_untitled_named(&name, text, cx),
+            (Ok(text), DbmlSink::Open) => {
+                self.open_untitled_named(&name, text, cx);
+            }
             (Err(failure), _) => self.raise_notification(
                 NotificationRequest::error(
                     Family::Kubiq,
@@ -605,7 +660,7 @@ impl AppState {
                         (node.table_ref().is_some(), node.admin_panel())
                     });
                 if let Some(panel) = admin {
-                    self.open_db_admin_panel(conn, panel, cx);
+                    self.open_db_admin_panel(conn, panel, window, cx);
                     self.reveal_db_cursor(cx);
                     return true;
                 }

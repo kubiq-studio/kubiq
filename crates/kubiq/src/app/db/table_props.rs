@@ -14,21 +14,13 @@ use crate::ui::db::table::{GeneralInputs, TableWidgets};
 use gpui::{App, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
 use kubiq_db::pg::TableProps;
-use kubiq_db::pg::acl::TABLE_PRIVILEGES;
+use kubiq_db::pg::acl::table_privileges;
 use kubiq_db::pg::change::{ColumnDef, IndexDef, PgChange, TableTarget};
-use kubiq_proto::db::{AdminBatch, DbEditFailure};
+use kubiq_proto::db::DbEditFailure;
 
 /// An empty text is `None`.
 fn optional(text: String) -> Option<String> {
     (!text.is_empty()).then_some(text)
-}
-
-/// The PostgreSQL properties a tab holds, once they have arrived. This editor is PostgreSQL's: a
-/// tab of another engine has no PostgreSQL properties, so nothing here acts on it.
-fn pg_props(
-    props: &Option<Result<Box<kubiq_db::admin::TableProps>, String>>,
-) -> Option<&TableProps> {
-    props.as_ref()?.as_ref().ok()?.as_pg()
 }
 
 /// The table every change of the tab names: its catalog schema and name.
@@ -65,7 +57,7 @@ impl AppState {
         if tab.batch_applying() {
             return;
         }
-        let Some(props) = pg_props(&tab.props) else {
+        let Some(Ok(props)) = &tab.props else {
             return;
         };
         f(&mut tab.batch, &target(props), props);
@@ -84,7 +76,7 @@ impl AppState {
     ) {
         let Some((name, comment)) = self.db_tab_mut(key, cx).and_then(|tab| {
             tab.props_refill = false;
-            let Some(props) = pg_props(&tab.props) else {
+            let Some(Ok(props)) = &tab.props else {
                 return None;
             };
             let g = &props.general;
@@ -301,7 +293,7 @@ impl AppState {
 
     // ── Privileges ──────────────────────────────────────────────────
 
-    /// A privilege box of a grantee's row. `privilege` indexes [`TABLE_PRIVILEGES`]; `None` is the
+    /// A privilege box of a grantee's row. `privilege` indexes [`table_privileges`]; `None` is the
     /// grant option.
     pub(crate) fn db_props_toggle_privilege(
         &mut self,
@@ -313,7 +305,7 @@ impl AppState {
         self.db_props_edit(key, cx, |batch, table, props| {
             let have = held(props, grantee);
             let (mut wanted, mut with_grant) = batch.privileges_view(grantee, &have.privileges);
-            match privilege.and_then(|i| TABLE_PRIVILEGES.get(i)) {
+            match privilege.and_then(|i| table_privileges(props.general.maintain).get(i)) {
                 Some(keyword) => match wanted.iter().position(|p| p == keyword) {
                     Some(at) => {
                         wanted.remove(at);
@@ -431,8 +423,7 @@ impl AppState {
             cx.notify();
             return;
         }
-        let changes = AdminBatch::Pg(tab.batch.batch());
-        let (conn, database) = (tab.conn, tab.table.database.clone());
+        let (conn, database, changes) = (tab.conn, tab.table.database.clone(), tab.batch.batch());
         let request = self.apply_db_admin(project, conn, database, changes);
         if let Some(tab) = self.db_tab_mut(key, cx) {
             tab.admin_request = Some(request);
@@ -519,7 +510,7 @@ impl AppState {
         let Some((_, tab)) = self.db_tab_with_db(key, cx) else {
             return;
         };
-        let Some(props) = pg_props(&tab.props) else {
+        let Some(Ok(props)) = &tab.props else {
             return;
         };
         let mut dialog = PropsDialog::new(kind.clone());
@@ -743,7 +734,7 @@ impl AppState {
                 }
                 DialogKind::Grant => {
                     let grantee = grantee_name(&at(0));
-                    let ticked: Vec<String> = TABLE_PRIVILEGES
+                    let ticked: Vec<String> = table_privileges(props.general.maintain)
                         .iter()
                         .zip(dialog.privileges)
                         .filter(|(_, on)| *on)

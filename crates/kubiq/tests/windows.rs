@@ -11,6 +11,7 @@ use gpui::WindowId;
 use kubiq::state::windows::WindowRegistry;
 use kubiq_proto::ids::ProjectId;
 use kubiq_proto::projects::{ProjectHealth, ProjectRecord, ProjectSnapshot};
+use kubiq_proto::workspace::{WorkspaceOrigin, WorkspaceRecord};
 
 /// Distinct, valid window keys. The low word is a version and is normalised to odd, so the
 /// distinguishing part has to go in the high word.
@@ -237,6 +238,36 @@ fn the_filter_matches_name_and_path_across_all_three_groups() {
     assert!(by_name.here.is_empty());
     assert_eq!(by_name.elsewhere, vec![(p[1], 'B', id(2))]);
     assert!(by_name.history.is_empty());
+}
+
+/// A slot holds the root the window shows for a project, and a linked workspace's root is not
+/// itself a catalogue project. The picker must still answer the project, or a window showing a
+/// workspace loses it from "This window" — the bug this test pins (`D250`).
+#[test]
+fn a_window_showing_a_linked_workspace_still_reports_its_project_open_here() {
+    let mut registry = WindowRegistry::default();
+    let p = ids(1);
+    let ws = ProjectId::generate();
+    let mut project = snapshot(p[0], "kubiq", "~/dev/kubiq", Some(28));
+    project.record.workspaces = vec![WorkspaceRecord {
+        id: ws,
+        name: "feat-auth".into(),
+        path: "~/dev/kubiq.worktrees/feat-auth".into(),
+        branch: Some("feat/auth".into()),
+        base: Some("main".into()),
+        origin: WorkspaceOrigin::Created,
+        binding: None,
+    }];
+    registry.replace_all(vec![project]);
+    registry.register(id(1), 'A', Some(p[0]));
+
+    // The window shows the linked workspace, so the slot now holds its root.
+    assert_eq!(registry.show_in(id(1), ws), Some(p[0]));
+    assert!(registry.is_workspace(ws));
+
+    // The project is still open here, under its own id, once — filtered or not.
+    assert_eq!(registry.groups(id(1), "").here, vec![p[0]]);
+    assert_eq!(registry.groups(id(1), "kubiq").here, vec![p[0]]);
 }
 
 #[test]

@@ -13,7 +13,7 @@ use gpui::Entity;
 use gpui_component::input::InputState;
 use kubiq_proto::db::{
     ConnectionConfig, DbAgentAccess, DbAgentSettings, DbConnection, DbKind, PasswordState,
-    SecretEdit, engine_has_advanced,
+    SecretEdit,
 };
 use kubiq_proto::ids::{DbConnId, DbProbeId, SshProfileId};
 use kubiq_proto::messages::Secret;
@@ -226,10 +226,9 @@ impl DbConnForm {
         self.ssh.filter(|_| !self.kind().is_file_based())
     }
 
-    /// The advanced mode is offered for a PostgreSQL or SQL Server connection that is not
-    /// read-only.
+    /// The advanced mode is offered for a PostgreSQL connection that is not read-only.
     pub fn can_advance(&self) -> bool {
-        engine_has_advanced(self.kind()) && !self.config.read_only
+        self.kind() == DbKind::Postgres && !self.config.read_only
     }
 
     /// The advanced mode switch to send: off wherever it is not offered.
@@ -436,8 +435,8 @@ mod tests {
         };
         let form = DbConnForm::editing(&conn);
         assert_eq!(form.id, Some(conn.id));
-        // SQL Server has an advanced mode too: kept as set, and sent.
-        assert!(form.advanced && form.collect_advanced());
+        // Advanced mode is PostgreSQL's only: kept as set, never sent for SQL Server.
+        assert!(form.advanced && !form.collect_advanced());
         assert_eq!(form.text().port, "1444");
         assert_eq!(form.secret_edit(""), SecretEdit::Keep);
         assert_eq!(form.collect(&form.text()).unwrap(), conn.config);

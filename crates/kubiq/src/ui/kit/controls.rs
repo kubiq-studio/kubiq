@@ -671,6 +671,40 @@ pub fn progress_rings(bands: Vec<Band>, diameter: f32) -> impl IntoElement {
     ))
 }
 
+/// A sparkline: `values` oldest first, as one line scaled between their own lowest and highest,
+/// `width` × `height` at `ui_scale = 1.0`. Fewer than two values draw nothing. The caller says
+/// what the line is (a stat tile's caption), so the line carries no axis and no label.
+pub fn spark(values: Vec<f64>, colour: Rgba, width: f32, height: f32) -> impl IntoElement {
+    let (w, h) = (theme::scaled(width), theme::scaled(height));
+    div().w(px(w)).h(px(h)).flex_none().child(canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            if values.len() < 2 {
+                return;
+            }
+            let lo = values.iter().copied().fold(f64::INFINITY, f64::min);
+            let hi = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let span = if hi > lo { hi - lo } else { 1.0 };
+            let stroke = 1.5_f32;
+            let last = (values.len() - 1) as f32;
+            let mut path = PathBuilder::stroke(px(stroke));
+            for (i, v) in values.iter().enumerate() {
+                let x = w * i as f32 / last;
+                let y = stroke + (h - 2.0 * stroke) * (1.0 - ((v - lo) / span) as f32);
+                let p = bounds.origin + point(px(x), px(y));
+                if i == 0 {
+                    path.move_to(p);
+                } else {
+                    path.line_to(p);
+                }
+            }
+            if let Ok(path) = path.build() {
+                window.paint_path(path, colour);
+            }
+        },
+    ))
+}
+
 /// The status mark that carries two readings at once: a hexagon whose **border** is one colour
 /// and whose **inner fill** is another.
 ///
@@ -1008,6 +1042,46 @@ pub fn primary_button(
     }
 
     root.child(label.into()).on_click(on_click)
+}
+
+/// The bordered button beside a [`primary_button`]: an action that is offered, but is not the
+/// screen's obvious one. Same height and padding as the primary, so the two sit on one line.
+pub fn secondary_button(
+    id: impl Into<ElementId>,
+    icon: Option<IconName>,
+    label: impl Into<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let mut root = div()
+        .id(id)
+        .h(px(26.))
+        .px_2p5()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .border_1()
+        .border_color(theme::border())
+        .bg(theme::surface())
+        .text_size(theme::font(Family::Chrome, Role::Body))
+        .text_color(theme::text())
+        .cursor_pointer()
+        .hover(|this| this.bg(theme::hover()));
+
+    if let Some(icon) = icon {
+        root = root.child(Icon::new(icon).with_size(Size::XSmall));
+    }
+
+    root.child(label.into()).on_click(on_click)
+}
+
+/// A key badge for a binding such as `cmd-shift-n`: the component library's keycap, or the
+/// binding's own text in mono when it does not parse.
+pub fn keycap(binding: &str) -> AnyElement {
+    match gpui::Keystroke::parse(binding) {
+        Ok(stroke) => gpui_component::kbd::Kbd::new(stroke).into_any_element(),
+        Err(_) => mono(binding.to_string(), theme::text_faint()).into_any_element(),
+    }
 }
 
 /// A [`primary_button`] that can be switched off. With `enabled` false it takes no listener and no

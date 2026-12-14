@@ -12,12 +12,27 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{DbConnId, DbSessionId, SshProfileId};
+use crate::ids::{DbConnId, DbPlanId, DbSessionId, SshProfileId};
 use crate::messages::Secret;
 
-pub use kubiq_db::admin::{AdminBatch, Principals, TableProps};
 pub use kubiq_db::conn::{ConnectionConfig, DbKind, SslMode};
 pub use kubiq_db::dbml::StructureScope;
+pub use kubiq_db::pg::activity::PgActivity;
+pub use kubiq_db::pg::change::PgChange;
+pub use kubiq_db::pg::copy::{
+    CopyDirection, CopyFormat, CopyOptions, CopyOutcome, CopySource, CopySpec, ForceColumns,
+};
+pub use kubiq_db::pg::dump::{
+    DumpContent, DumpFormat, DumpOptions, FoundTool, RestoreFile, RestoreOptions, Section,
+    Statistics, TocEntry, Tool,
+};
+pub use kubiq_db::pg::maintenance::{
+    AnalyzeOptions, ClusterOptions, IndexCleanup, MaintenanceAction, MaintenanceTarget, PgNotice,
+    ReindexOptions, VacuumOptions,
+};
+pub use kubiq_db::pg::objects::{PgObjectProps, PgObjectRef};
+pub use kubiq_db::pg::{PgRole, TableProps};
+pub use kubiq_db::pg::{PgSetting, PgTablespace, PgTablespaces};
 pub use kubiq_db::edit::RowEdit;
 pub use kubiq_db::value::{DataType, Value};
 pub use kubiq_db::{
@@ -55,26 +70,16 @@ pub struct DbConnection {
     /// never credential material. Absent in an older record: a direct connection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh: Option<SshProfileId>,
-    /// The advanced mode (`advanced = true` in `db.toml`). Off by default, PostgreSQL and SQL
-    /// Server only, and never on a read-only connection: [`DbConnection::is_advanced`] is the test.
+    /// The PostgreSQL advanced mode (`advanced = true` in `db.toml`). Off by default, PostgreSQL
+    /// only, and never on a read-only connection: [`DbConnection::is_advanced`] is the test.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub advanced: bool,
 }
 
 impl DbConnection {
-    /// Whether the advanced mode is in effect: switched on, an engine that has one (PostgreSQL or
-    /// SQL Server), and not read-only. What each engine serves is the host's to say: a request it
-    /// does not serve yet answers `Unsupported`.
+    /// Whether the advanced mode is in effect: switched on, PostgreSQL, and not read-only.
     pub fn is_advanced(&self) -> bool {
-        self.advanced && engine_has_advanced(self.config.kind) && !self.config.read_only
-    }
-}
-
-/// Whether `kind` has an advanced mode at all: PostgreSQL and SQL Server.
-pub fn engine_has_advanced(kind: DbKind) -> bool {
-    match kind {
-        DbKind::Postgres | DbKind::MsSql => true,
-        DbKind::MySql | DbKind::Sqlite => false,
+        self.advanced && self.config.kind == DbKind::Postgres && !self.config.read_only
     }
 }
 
@@ -120,6 +125,90 @@ pub struct DbEditor {
     pub agent_key: Option<String>,
     /// That agent's title, for the mark on the tab.
     pub agent_title: Option<String>,
+}
+
+/// The longest plan text the host keeps for agents, in bytes.
+pub const MAX_SHARED_PLAN: usize = 4 * 1024 * 1024;
+
+/// One PostgreSQL plan the host keeps for agents (`inbox-postgres-advanced.md` §12): the text as
+/// it came, in its own format, and what it is of. A redacted plan has `$n` in place of literals.
+/// The host refuses a `raw` longer than [`MAX_SHARED_PLAN`]. After the first
+/// [`Message::DbPlanAgent`](crate::messages::Message::DbPlanAgent) for a plan, `raw` is empty
+/// unless the message reveals the plan.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DbPlanShared {
+    pub id: DbPlanId,
+    pub title: String,
+    /// The statement, empty when it is not known.
+    pub sql: String,
+    pub raw: String,
+    /// The connection it was captured on, `None` for a pasted plan.
+    pub conn: Option<DbConnId>,
+    pub database: Option<String>,
+    pub redacted: bool,
+}
+
+/// An agent's note on one node of a plan (`annotate_plan`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DbPlanNote {
+    /// The node id (pre-order); `None` for the whole plan.
+    pub node: Option<u32>,
+    pub text: String,
+    /// The agent's title.
+    pub agent: String,
+}
+
+/// What a proposal changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DbProposalKind {
+    Index,
+    Rewrite,
+    Analyze,
+    Vacuum,
+    Setting,
+}
+
+impl DbProposalKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Index => "index",
+            Self::Rewrite => "rewrite",
+            Self::Analyze => "analyze",
+            Self::Vacuum => "vacuum",
+            Self::Setting => "setting",
+        }
+    }
+}
+
+/// An agent's proposal on a plan (`propose`). It changes nothing: the user applies it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DbPlanProposal {
+    /// From 1, per plan.
+    pub id: u32,
+    pub kind: DbProposalKind,
+    pub sql: String,
+    pub reason: String,
+    /// The ids of the findings it answers (their place in the plan's findings list).
+    pub findings: Vec<u32>,
+    /// The agent's title.
+    pub agent: String,
+    /// The proposing agent's conversation: the one told when the user settles it. `None` for a
+    /// terminal pane.
+    #[serde(default)]
+    pub agent_id: Option<crate::work::AgentId>,
+}
+
+/// A plan as agents left it: the plan, the agent bound to it, its notes and its open proposals.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DbPlanAgentState {
+    pub plan: DbPlanShared,
+    /// The bound agent's title, empty while no agent has touched the plan.
+    pub agent_title: String,
+    /// The bound agent's conversation: the window's "Ask agent" prompts it again.
+    pub agent: Option<crate::work::AgentId>,
+    pub notes: Vec<DbPlanNote>,
+    pub proposals: Vec<DbPlanProposal>,
 }
 
 /// What a form does to a connection's password. The password field is write-only: it sends
@@ -174,10 +263,42 @@ pub enum DbListing {
 }
 
 /// What a SQL run does with its statements.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DbRun {
     Query,
-    Explain { analyze: bool },
+    /// `analyze` executes the statement in a transaction that is rolled back. `buffers` asks
+    /// PostgreSQL for block counts. A PostgreSQL plan is always `FORMAT JSON` with the options
+    /// its version accepts (`kubiq_db::pg::plan::explain_options`).
+    Explain {
+        analyze: bool,
+        #[serde(default)]
+        buffers: bool,
+        /// The user confirmed that the analyze may write. An analyze inside an open read-write
+        /// transaction without it fails with [`DbFailureKind::NeedsConfirm`].
+        #[serde(default)]
+        confirmed: bool,
+        /// The plan analyzer's version-gated options (`kubiq_db::pg::plan::capture::ExplainGates`):
+        /// `GENERIC_PLAN`, `MEMORY`, `SERIALIZE` and `TIMING OFF`. The host leaves out an option
+        /// the server does not take.
+        #[serde(default)]
+        generic_plan: bool,
+        #[serde(default)]
+        memory: bool,
+        #[serde(default)]
+        serialize: bool,
+        #[serde(default)]
+        timing_off: bool,
+    },
+    /// PostgreSQL with HypoPG: the plain plan of each statement as if `index` (one
+    /// `CREATE INDEX`) existed, without building it (`kubiq_db::pg::plan::hypo`). It runs
+    /// read-only whatever the lock says, and the answer is [`DbOutcome::Plan`].
+    WhatIf {
+        index: String,
+        #[serde(default)]
+        buffers: bool,
+        #[serde(default)]
+        generic_plan: bool,
+    },
 }
 
 /// How one run is limited. The host caps `row_limit` and fills the rest in when absent.
@@ -224,6 +345,9 @@ pub enum DbFailureKind {
     Unsupported,
     /// This host was built without the drivers.
     Unavailable,
+    /// Nothing ran: the call needs the user's confirm first (an `EXPLAIN ANALYZE` inside an open
+    /// read-write transaction). The caller asks, then sends it again confirmed.
+    NeedsConfirm,
 }
 
 /// A failure, with the sentence to print.
@@ -265,9 +389,7 @@ pub enum DbConnState {
     Idle,
     Connecting,
     /// `server` is the server's version string.
-    Connected {
-        server: String,
-    },
+    Connected { server: String },
     NeedsPassword,
     Failed(DbFailure),
 }
@@ -278,7 +400,6 @@ mod tests {
     use crate::ids::{DbExportId, DbProbeId, DbQueryId, DbSessionId, ProjectId};
     use crate::messages::Message;
     use crate::wire::{decode, encode};
-    use kubiq_db::pg::change::PgChange;
 
     fn rows() -> ResultSet {
         ResultSet {
@@ -293,6 +414,18 @@ mod tests {
             kind: DbFailureKind::Query,
             message: "no such table: t".into(),
             position: Some(14),
+        }
+    }
+
+    fn plan_shared() -> DbPlanShared {
+        DbPlanShared {
+            id: DbPlanId::generate(),
+            title: "orders".into(),
+            sql: "SELECT * FROM orders WHERE id = $1".into(),
+            raw: "[{\"Plan\": {}}]".into(),
+            conn: Some(DbConnId::generate()),
+            database: None,
+            redacted: true,
         }
     }
 
@@ -379,12 +512,34 @@ mod tests {
                 query,
                 database: Some("main".into()),
                 statements: vec!["select 1".into(), "select 2".into()],
-                run: DbRun::Explain { analyze: true },
+                run: DbRun::Explain {
+                    analyze: true,
+                    buffers: true,
+                    confirmed: false,
+                    generic_plan: false,
+                    memory: true,
+                    serialize: true,
+                    timing_off: false,
+                },
                 opts: DbRunOptions {
                     read_only: true,
                     timeout_ms: Some(30_000),
                     row_limit: Some(1_000),
                 },
+            },
+            Message::DbQuery {
+                project_id,
+                conn,
+                session,
+                query,
+                database: None,
+                statements: vec!["select * from t where v = 5".into()],
+                run: DbRun::WhatIf {
+                    index: "CREATE INDEX ON t (v)".into(),
+                    buffers: true,
+                    generic_plan: false,
+                },
+                opts: DbRunOptions::default(),
             },
             Message::DbApplyEdits {
                 project_id,
@@ -433,7 +588,7 @@ mod tests {
                 project_id,
                 conn,
                 request: query,
-                result: Ok(Box::new(TableProps::Pg(kubiq_db::pg::TableProps {
+                result: Ok(Box::new(TableProps {
                     general: kubiq_db::pg::TableGeneral {
                         schema: "public".into(),
                         name: "orders".into(),
@@ -442,17 +597,8 @@ mod tests {
                         ..Default::default()
                     },
                     ddl: "CREATE TABLE public.orders ();".into(),
-                    ..Default::default()
-                }))),
-            },
-            Message::DbTablePropsResult {
-                project_id,
-                conn,
-                request: query,
-                result: Ok(Box::new(TableProps::Ms(kubiq_db::mssql::TableProps {
-                    ddl: "CREATE TABLE [dbo].[orders] ([id] int NOT NULL)".into(),
-                    ..Default::default()
-                }))),
+                    ..TableProps::default()
+                })),
             },
             Message::DbTablePropsResult {
                 project_id,
@@ -464,65 +610,148 @@ mod tests {
                 project_id,
                 conn,
                 request: query,
-                database: None,
             },
-            Message::DbRoles {
+            Message::DbRolesResult {
+                project_id,
+                conn,
+                request: query,
+                result: Ok(vec![PgRole {
+                    name: "app".into(),
+                    login: true,
+                    connection_limit: -1,
+                    ..PgRole::default()
+                }]),
+            },
+            Message::DbRolesResult {
+                project_id,
+                conn,
+                request: query,
+                result: Err(failure()),
+            },
+            Message::DbTablespaces {
+                project_id,
+                conn,
+                request: query,
+            },
+            Message::DbTablespacesResult {
+                project_id,
+                conn,
+                request: query,
+                result: Ok(PgTablespaces {
+                    tablespaces: vec![PgTablespace {
+                        name: "fast".into(),
+                        owner: "app".into(),
+                        location: "/mnt/fast".into(),
+                        size_bytes: Some(8192),
+                        options: vec!["seq_page_cost=1.1".into()],
+                        comment: Some("SSD".into()),
+                        builtin: false,
+                    }],
+                    roles: vec!["app".into()],
+                }),
+            },
+            Message::DbTablespacesResult {
+                project_id,
+                conn,
+                request: query,
+                result: Err(failure()),
+            },
+            Message::DbSettings {
+                project_id,
+                conn,
+                request: query,
+            },
+            Message::DbSettingsResult {
+                project_id,
+                conn,
+                request: query,
+                result: Ok(vec![PgSetting {
+                    name: "work_mem".into(),
+                    setting: "4096".into(),
+                    unit: Some("kB".into()),
+                    category: "Resource Usage / Memory".into(),
+                    pending_restart: true,
+                    ..PgSetting::default()
+                }]),
+            },
+            Message::DbSettingsResult {
+                project_id,
+                conn,
+                request: query,
+                result: Err(failure()),
+            },
+            Message::DbActivity {
                 project_id,
                 conn,
                 request: query,
                 database: Some("app".into()),
             },
-            Message::DbRolesResult {
+            Message::DbActivityResult {
                 project_id,
                 conn,
                 request: query,
-                result: Ok(Principals::Ms(kubiq_db::mssql::MsPrincipals {
-                    database: "app".into(),
-                    logins: vec![kubiq_db::mssql::MsLogin {
-                        name: "app_login".into(),
+                result: Ok(Box::new(PgActivity {
+                    sessions: vec![kubiq_db::pg::activity::PgSession {
+                        pid: 4121,
+                        state: Some("active".into()),
+                        blocked_by: vec![4133],
+                        query_secs: Some(2.5),
                         ..Default::default()
                     }],
-                    ..Default::default()
+                    databases: vec!["app".into()],
+                    ..PgActivity::default()
                 })),
             },
-            Message::DbRolesResult {
-                project_id,
-                conn,
-                request: query,
-                result: Ok(Principals::Pg(vec![kubiq_db::pg::PgRole {
-                    name: "app".into(),
-                    login: true,
-                    connection_limit: -1,
-                    ..Default::default()
-                }])),
-            },
-            Message::DbRolesResult {
+            Message::DbActivityResult {
                 project_id,
                 conn,
                 request: query,
                 result: Err(failure()),
+            },
+            Message::DbSignalBackend {
+                project_id,
+                conn,
+                request: query,
+                pid: 4121,
+                terminate: true,
+                backend_start: Some("1700000000.25".into()),
+                database: Some("shop".into()),
+            },
+            Message::DbBackendSignaled {
+                project_id,
+                conn,
+                request: query,
+                pid: 4121,
+                terminate: false,
+                result: Ok(true),
             },
             Message::DbAdminApply {
                 project_id,
                 conn,
                 request: query,
                 database: Some("app".into()),
-                changes: AdminBatch::Pg(vec![
+                changes: vec![
                     PgChange::DropRole { name: "old".into() },
                     PgChange::CreateRole {
                         name: "new".into(),
                         attrs: Default::default(),
                     },
-                ]),
-            },
-            Message::DbAdminApply {
-                project_id,
-                conn,
-                request: query,
-                database: Some("app".into()),
-                changes: AdminBatch::Ms(vec![kubiq_db::mssql::change::MsChange::DropLogin {
-                    name: "old".into(),
-                }]),
+                    PgChange::RevokeAdminOption {
+                        role: "g".into(),
+                        member: "m".into(),
+                        grantors: vec!["admin".into()],
+                    },
+                    PgChange::SetRoleParameter {
+                        role: "m".into(),
+                        name: "search_path".into(),
+                        value: Some("app, public".into()),
+                        database: Some("shop".into()),
+                    },
+                    PgChange::SetTablespaceOwner {
+                        name: "fast".into(),
+                        owner: "app".into(),
+                    },
+                ],
             },
             Message::DbAdminApplied {
                 project_id,
@@ -600,10 +829,7 @@ mod tests {
                 node: DbNode::Schemas {
                     database: "orders".into(),
                 },
-                result: Err(DbFailure::new(
-                    DbFailureKind::NeedsPassword,
-                    "password needed",
-                )),
+                result: Err(DbFailure::new(DbFailureKind::NeedsPassword, "password needed")),
             },
             Message::DbTablePageResult {
                 project_id,
@@ -704,11 +930,190 @@ mod tests {
                 editor: Box::new(editor),
                 reveal: true,
             },
+            Message::DbPlanPublish {
+                project_id,
+                plan: Box::new(plan_shared()),
+            },
+            Message::DbPlanProposalDone {
+                project_id,
+                plan: DbPlanId::generate(),
+                proposal: 2,
+                applied: false,
+            },
+            Message::DbPlanAgent {
+                project_id,
+                state: Box::new(DbPlanAgentState {
+                    plan: plan_shared(),
+                    agent_title: "Claude".into(),
+                    agent: Some(crate::work::AgentId::generate()),
+                    notes: vec![DbPlanNote {
+                        node: Some(1),
+                        text: "no index".into(),
+                        agent: "Claude".into(),
+                    }],
+                    proposals: vec![DbPlanProposal {
+                        id: 1,
+                        kind: DbProposalKind::Index,
+                        sql: "CREATE INDEX ON t (c)".into(),
+                        reason: "filter".into(),
+                        findings: vec![0],
+                        agent: "Claude".into(),
+                        agent_id: Some(crate::work::AgentId::generate()),
+                    }],
+                }),
+                reveal: true,
+                node: Some(1),
+            },
             Message::DbAgentRun {
                 project_id,
                 session,
                 query,
                 statements: vec!["select 1".into()],
+            },
+            Message::DbMaintenance {
+                project_id,
+                conn,
+                job: crate::ids::DbJobId::generate(),
+                database: Some("app".into()),
+                target: MaintenanceTarget::Table {
+                    schema: "public".into(),
+                    name: "audit_log".into(),
+                },
+                action: MaintenanceAction::Vacuum(VacuumOptions {
+                    analyze: true,
+                    index_cleanup: Some(IndexCleanup::Auto),
+                    parallel: Some(2),
+                    ..VacuumOptions::default()
+                }),
+            },
+            Message::DbMaintenance {
+                project_id,
+                conn,
+                job: crate::ids::DbJobId::generate(),
+                database: None,
+                target: MaintenanceTarget::Database { name: "app".into() },
+                action: MaintenanceAction::Reindex(ReindexOptions {
+                    concurrently: true,
+                    verbose: true,
+                    tablespace: Some("fast".into()),
+                }),
+            },
+            Message::DbJobCancel {
+                project_id,
+                conn,
+                job: crate::ids::DbJobId::generate(),
+            },
+            Message::DbJobStarted {
+                project_id,
+                conn,
+                job: crate::ids::DbJobId::generate(),
+                statement: "VACUUM (ANALYZE) public.audit_log".into(),
+            },
+            Message::DbJobOutput {
+                project_id,
+                job: crate::ids::DbJobId::generate(),
+                lines: vec![PgNotice {
+                    severity: "INFO".into(),
+                    message: "vacuuming \"app.public.audit_log\"".into(),
+                }],
+            },
+            Message::DbJobFinished {
+                project_id,
+                job: crate::ids::DbJobId::generate(),
+                result: Ok(()),
+                elapsed_ms: 4200,
+            },
+            Message::DbCopy {
+                project_id,
+                conn,
+                job: crate::ids::DbJobId::generate(),
+                database: Some("app".into()),
+                spec: CopySpec {
+                    direction: CopyDirection::Import,
+                    source: CopySource::Table {
+                        schema: "public".into(),
+                        name: "orders".into(),
+                        columns: vec!["id".into()],
+                    },
+                    options: CopyOptions {
+                        header: true,
+                        force_null: ForceColumns::All,
+                        on_error_ignore: true,
+                        reject_limit: Some(10),
+                        ..CopyOptions::default()
+                    },
+                },
+                path: "data/orders.csv".into(),
+            },
+            Message::DbBackup {
+                project_id,
+                conn,
+                job: crate::ids::DbJobId::generate(),
+                database: "shop".into(),
+                file: "backups/shop.dump".into(),
+                options: DumpOptions {
+                    format: DumpFormat::Directory,
+                    content: DumpContent::SchemaOnly,
+                    schemas: vec!["sales".into()],
+                    jobs: Some(4),
+                    ..DumpOptions::default()
+                },
+            },
+            Message::DbRestore {
+                project_id,
+                conn,
+                job: crate::ids::DbJobId::generate(),
+                database: "shop_copy".into(),
+                file: "backups/shop.dump".into(),
+                options: RestoreOptions {
+                    sections: vec![Section::PreData, Section::Data],
+                    clean: true,
+                    if_exists: true,
+                    ..RestoreOptions::default()
+                },
+            },
+            Message::DbJobProgress {
+                project_id,
+                job: crate::ids::DbJobId::generate(),
+                done: 1024,
+                total: Some(4096),
+            },
+            Message::DbJobFinished {
+                project_id,
+                job: crate::ids::DbJobId::generate(),
+                result: Err(failure()),
+                elapsed_ms: 0,
+            },
+            Message::DbUtilityTools {
+                project_id,
+                conn,
+                server: kubiq_db::pg::version::PgVersion(160_002),
+            },
+            Message::DbUtilityToolsFound {
+                project_id,
+                conn,
+                tools: vec![FoundTool {
+                    tool: Tool::PgDump,
+                    path: "/usr/lib/postgresql/16/bin/pg_dump".into(),
+                    version: kubiq_db::pg::version::PgVersion(160_015),
+                }],
+            },
+            Message::DbRestoreFile {
+                project_id,
+                conn,
+                file: "backups/shop.dump".into(),
+            },
+            Message::DbRestoreFileRead {
+                project_id,
+                conn,
+                file: "backups/shop.dump".into(),
+                result: Ok(RestoreFile::Archive {
+                    database: Some("shop".into()),
+                    toc: vec![TocEntry {
+                        id: 215,
+                        text: "TABLE public orders app".into(),
+                    }],
+                }),
             },
         ]
     }
@@ -767,44 +1172,7 @@ mod tests {
         let back: DbConnection = serde_json::from_value(value).unwrap();
         assert_eq!(back.agent, DbAgentSettings::default());
         assert_eq!(back.ssh, None, "an older record is a direct connection");
-        assert_eq!(
-            serde_json::to_string(&DbAgentAccess::Rw).unwrap(),
-            r#""rw""#
-        );
-    }
-
-    #[test]
-    fn the_advanced_mode_is_in_effect_on_writable_postgres_and_sql_server_only() {
-        let conn = |kind, read_only| {
-            let mut config = ConnectionConfig::new(kind);
-            config.read_only = read_only;
-            DbConnection {
-                id: DbConnId::generate(),
-                config,
-                password: PasswordState::None,
-                agent: DbAgentSettings::default(),
-                ssh: None,
-                advanced: true,
-            }
-        };
-        assert!(conn(DbKind::Postgres, false).is_advanced());
-        assert!(conn(DbKind::MsSql, false).is_advanced());
-        assert!(!conn(DbKind::MsSql, true).is_advanced(), "never read-only");
-        assert!(!conn(DbKind::MySql, false).is_advanced());
-        assert!(!conn(DbKind::Sqlite, false).is_advanced());
-    }
-
-    #[test]
-    fn a_roles_request_without_a_database_reads_back_as_none() {
-        let id = |s: &str| format!("\"{s}\"");
-        let json = format!(
-            r#"{{"type":"DbRoles","payload":{{"project_id":{},"conn":{},"request":{}}}}}"#,
-            id(&ProjectId::generate().to_string()),
-            id(&DbConnId::generate().to_string()),
-            id(&DbQueryId::generate().to_string()),
-        );
-        let back: Message = serde_json::from_str(&json).unwrap();
-        assert!(matches!(back, Message::DbRoles { database: None, .. }));
+        assert_eq!(serde_json::to_string(&DbAgentAccess::Rw).unwrap(), r#""rw""#);
     }
 
     #[test]

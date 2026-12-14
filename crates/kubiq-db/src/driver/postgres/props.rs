@@ -5,38 +5,55 @@
 
 use super::lit;
 use crate::model::{DbError, Result};
-use crate::pg::acl::rank;
 use crate::pg::ddl::render_table;
 use crate::pg::{
-    PgColumn, PgConstraint, PgIndex, PgPrivilege, PgStat, TableGeneral, TableProps,
+    PgColumn, PgConstraint, PgIndex, PgOwnedSequence, PgPrivilege, PgStat, TableGeneral, TableProps,
 };
 
-type Row = Vec<Option<String>>;
+pub(super) type Row = Vec<Option<String>>;
 
 /// Separator of the lists the queries fold into one cell (the ASCII unit separator).
-const SEP: char = '\u{1f}';
+pub(super) const SEP: char = '\u{1f}';
 
-fn s(r: &Row, i: usize) -> Option<String> {
+pub(super) fn s(r: &Row, i: usize) -> Option<String> {
     r.get(i).cloned().flatten()
 }
 
-fn st(r: &Row, i: usize) -> String {
+pub(super) fn st(r: &Row, i: usize) -> String {
     s(r, i).unwrap_or_default()
 }
 
-fn flag(r: &Row, i: usize) -> bool {
+pub(super) fn flag(r: &Row, i: usize) -> bool {
     s(r, i).is_some_and(|t| t == "t")
 }
 
-fn ch(r: &Row, i: usize) -> Option<char> {
+pub(super) fn ch(r: &Row, i: usize) -> Option<char> {
     s(r, i).and_then(|t| t.chars().next())
 }
 
-fn list(r: &Row, i: usize) -> Vec<String> {
+pub(super) fn list(r: &Row, i: usize) -> Vec<String> {
     s(r, i)
         .filter(|t| !t.is_empty())
         .map(|t| t.split(SEP).map(String::from).collect())
         .unwrap_or_default()
+}
+
+/// The owned sequence the column query folds into one cell: the name, the type, start,
+/// increment, min, max, cache and cycle. `None` when a field is missing or is not a number.
+fn owned_sequence(f: &[String]) -> Option<PgOwnedSequence> {
+    let [name, data_type, start, increment, min, max, cache, cycle] = f else {
+        return None;
+    };
+    Some(PgOwnedSequence {
+        name: name.clone(),
+        data_type: data_type.clone(),
+        start: start.parse().ok()?,
+        increment: increment.parse().ok()?,
+        min: min.parse().ok()?,
+        max: max.parse().ok()?,
+        cache: cache.parse().ok()?,
+        cycle: cycle == "t",
+    })
 }
 
 /// Read the properties of `schema.name` and render its DDL.
@@ -56,9 +73,15 @@ pub(super) fn read(
             JOIN pg_namespace pn ON pn.oid = pc.relnamespace WHERE i.inhrelid = c.oid), \
            CASE WHEN c.relkind = 'p' THEN pg_get_partkeydef(c.oid) END, \
            CASE WHEN c.relispartition THEN pg_get_expr(c.relpartbound, c.oid) END, \
-           c.oid::text \
+           c.oid::text, \
+           CASE WHEN c.relkind IN ('v', 'm') THEN pg_get_viewdef(c.oid, true) END, \
+           fs.srvname::text, array_to_string(ft.ftoptions, chr(31)), \
+           CASE WHEN c.relkind = 'm' THEN c.relispopulated END, \
+           current_setting('server_version_num')::int >= 170000 \
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
          LEFT JOIN pg_tablespace ts ON ts.oid = c.reltablespace \
+         LEFT JOIN pg_foreign_table ft ON ft.ftrelid = c.oid \
+         LEFT JOIN pg_foreign_server fs ON fs.oid = ft.ftserver \
          WHERE n.nspname = {} AND c.relname = {}",
         lit(schema),
         lit(name)
@@ -68,7 +91,9 @@ pub(super) fn read(
         .ok_or_else(|| DbError::NotFound(format!("table {schema}.{name}")))?;
     let oid = st(g, 13);
     if oid.is_empty() || !oid.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(DbError::Query("the catalog answered a bad table oid".into()));
+        return Err(DbError::Query(
+            "the catalog answered a bad table oid".into(),
+        ));
     }
     let mut props = TableProps {
         general: TableGeneral {
@@ -87,9 +112,18 @@ pub(super) fn read(
             partition_bound: s(g, 12),
             roles: Vec::new(),
             tablespaces: Vec::new(),
+            view_definition: s(g, 14),
+            foreign_server: s(g, 15),
+            foreign_options: list(g, 16),
+            populated: s(g, 17).map(|t| t == "t"),
+            rebuild_loses: Vec::new(),
+            maintain: flag(g, 18),
         },
         ..TableProps::default()
     };
+    if props.general.relkind == 'm' {
+        props.general.rebuild_loses = rebuild_loses(&oid, &mut rows)?;
+    }
     props.general.roles = rows("SELECT rolname::text FROM pg_roles ORDER BY 1")?
         .iter()
         .map(|r| st(r, 0))
@@ -108,7 +142,16 @@ pub(super) fn read(
            col_description(a.attrelid, a.attnum), \
            EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = a.attrelid \
                    AND i.indisprimary AND a.attnum = ANY (i.indkey)), \
-           a.attgenerated::text = 'v' \
+           a.attgenerated::text = 'v', array_to_string(a.attfdwoptions, chr(31)), \
+           (SELECT concat_ws(chr(31), quote_ident(sn.nspname) || '.' || quote_ident(sc.relname), \
+                     format_type(sq.seqtypid, NULL), sq.seqstart, sq.seqincrement, sq.seqmin, \
+                     sq.seqmax, sq.seqcache, sq.seqcycle) \
+            FROM pg_depend dp JOIN pg_class sc ON sc.oid = dp.objid AND sc.relkind = 'S' \
+            JOIN pg_namespace sn ON sn.oid = sc.relnamespace \
+            JOIN pg_sequence sq ON sq.seqrelid = sc.oid \
+            WHERE dp.classid = 'pg_class'::regclass AND dp.refclassid = 'pg_class'::regclass \
+              AND dp.refobjid = a.attrelid AND dp.refobjsubid = a.attnum AND dp.deptype = 'a' \
+            LIMIT 1) \
          FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid \
          LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
          LEFT JOIN pg_collation co ON co.oid = a.attcollation AND a.attcollation <> t.typcollation \
@@ -127,6 +170,8 @@ pub(super) fn read(
         comment: s(r, 7),
         primary_key: flag(r, 8),
         generated_virtual: flag(r, 9),
+        fdw_options: list(r, 10),
+        owned_sequence: owned_sequence(&list(r, 11)),
     })
     .collect();
 
@@ -151,7 +196,8 @@ pub(super) fn read(
            i.indisunique, i.indisprimary, i.indisvalid, pg_relation_size(i.indexrelid)::text, \
            s.idx_scan::text, \
            EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid \
-                   AND k.conrelid = i.indrelid AND k.contype IN ('p', 'u', 'x')) \
+                   AND k.conrelid = i.indrelid AND k.contype IN ('p', 'u', 'x')), \
+           EXISTS (SELECT 1 FROM pg_inherits h WHERE h.inhrelid = i.indexrelid) \
          FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid \
          JOIN pg_am am ON am.oid = ic.relam \
          LEFT JOIN pg_stat_user_indexes s ON s.indexrelid = i.indexrelid \
@@ -168,6 +214,7 @@ pub(super) fn read(
         size_bytes: s(r, 6).and_then(|t| t.parse().ok()).unwrap_or(0),
         scans: s(r, 7).and_then(|t| t.parse().ok()),
         constraint: flag(r, 8),
+        inherited: flag(r, 9),
     })
     .collect();
 
@@ -180,9 +227,8 @@ pub(super) fn read(
     ))?;
     props.privileges = group_privileges(&acl);
 
-    props.statistics = statistics(
-        &rows(&format!(
-            "SELECT s.seq_scan::text, s.idx_scan::text, s.n_live_tup::text, s.n_dead_tup::text, \
+    props.statistics = statistics(&rows(&format!(
+        "SELECT s.seq_scan::text, s.idx_scan::text, s.n_live_tup::text, s.n_dead_tup::text, \
                s.n_tup_ins::text, s.n_tup_upd::text, s.n_tup_del::text, \
                s.last_vacuum::text, s.last_autovacuum::text, \
                s.last_analyze::text, s.last_autoanalyze::text, \
@@ -193,15 +239,57 @@ pub(super) fn read(
                pg_size_pretty(pg_total_relation_size(c.oid)) \
              FROM pg_class c LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid \
              WHERE c.oid = {oid}"
-        ))?,
-    );
+    ))?);
 
     props.ddl = render_table(&props);
     Ok(props)
 }
 
-/// One [`PgPrivilege`] per (grantee, grantor), keywords in grant order.
+/// What a materialized view's rebuild (drop, then `CREATE`) cannot keep, as
+/// [`crate::pg::TableGeneral::rebuild_loses`] names it. A default statistics target is `-1`
+/// before PostgreSQL 17 and `NULL` from 17.
+fn rebuild_loses(
+    oid: &str,
+    rows: &mut impl FnMut(&str) -> Result<Vec<Row>>,
+) -> Result<Vec<String>> {
+    let found = rows(&format!(
+        "SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = {oid} AND attnum > 0 \
+                        AND attacl IS NOT NULL), \
+           EXISTS (SELECT 1 FROM pg_description WHERE objoid = {oid} \
+                   AND classoid = 'pg_class'::regclass AND objsubid > 0), \
+           EXISTS (SELECT 1 FROM pg_statistic_ext WHERE stxrelid = {oid}), \
+           EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = {oid} AND attnum > 0 \
+                   AND COALESCE(attstattarget::int, -1) >= 0)"
+    ))?;
+    let Some(r) = found.first() else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for (at, what) in [
+        "column privileges",
+        "column comments",
+        "extended statistics",
+        "column statistics targets",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if flag(r, at) {
+            out.push(what.to_string());
+        }
+    }
+    Ok(out)
+}
+
+/// One [`PgPrivilege`] per (grantee, grantor), keywords in table grant order.
 fn group_privileges(acl: &[Row]) -> Vec<PgPrivilege> {
+    group_privileges_in(acl, &crate::pg::acl::TABLE_PRIVILEGES_17)
+}
+
+/// One [`PgPrivilege`] per (grantee, grantor), keywords in the order of `all`. The rows are
+/// grantee, grantor, keyword, grantable (`aclexplode`).
+pub(super) fn group_privileges_in(acl: &[Row], all: &[&str]) -> Vec<PgPrivilege> {
+    let rank = |k: &String| crate::pg::acl::rank_in(all, k);
     let mut out: Vec<PgPrivilege> = Vec::new();
     for r in acl {
         let (grantee, grantor) = (st(r, 0), st(r, 1));
@@ -226,8 +314,8 @@ fn group_privileges(acl: &[Row]) -> Vec<PgPrivilege> {
         out[at].privileges.push(kw);
     }
     for p in &mut out {
-        p.privileges.sort_by_key(|k| rank(k));
-        p.grantable.sort_by_key(|k| rank(k));
+        p.privileges.sort_by_key(rank);
+        p.grantable.sort_by_key(rank);
     }
     out
 }
@@ -311,12 +399,31 @@ mod tests {
         let r = read("public", "t", |sql| {
             Ok(if sql.contains("FROM pg_class c JOIN pg_namespace") {
                 vec![row(&[
-                    Some("public"), Some("t"), Some("pg"), None, None, Some("r"), Some("p"),
-                    Some("f"), Some("f"), None, None, None, None, Some("42"),
+                    Some("public"),
+                    Some("t"),
+                    Some("pg"),
+                    None,
+                    None,
+                    Some("r"),
+                    Some("p"),
+                    Some("f"),
+                    Some("f"),
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some("42"),
                 ])]
             } else if sql.contains("FROM pg_attribute") {
                 vec![row(&[
-                    Some("id"), Some("integer"), Some("t"), None, None, Some("f"), None, None,
+                    Some("id"),
+                    Some("integer"),
+                    Some("t"),
+                    None,
+                    None,
+                    Some("f"),
+                    None,
+                    None,
                     Some("t"),
                 ])]
             } else {

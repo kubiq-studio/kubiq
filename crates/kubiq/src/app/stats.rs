@@ -1,4 +1,8 @@
 use super::*;
+use crate::state::stats::{
+    AgentFilter, AgentState, FeedKind, RetryPlan, StopPlan, TokenRange, now_ms,
+};
+use kubiq_proto::conversation::StopReason;
 
 impl AppState {
     /// Which of the Control screen's two pages is up.
@@ -39,5 +43,286 @@ impl AppState {
             }
         })
         .detach();
+    }
+}
+
+impl AppState {
+    /// Pick the running agents filter.
+    pub fn set_control_filter(&mut self, filter: AgentFilter, cx: &mut Context<Self>) {
+        self.stats.filter = filter;
+        cx.notify();
+    }
+
+    /// Mirror the agent search field into the screen's state.
+    pub(crate) fn retype_control_query(&mut self, typed: String, cx: &mut Context<Self>) {
+        self.stats.query = typed;
+        cx.notify();
+    }
+
+    /// Clear the search and the filter: the "Show all" answer to an empty list.
+    pub fn show_all_control_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stats.filter = AgentFilter::All;
+        self.stats.query.clear();
+        self.control_query_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        cx.notify();
+    }
+
+    /// Pick the Token usage span.
+    pub fn set_token_range(&mut self, range: TokenRange, cx: &mut Context<Self>) {
+        self.stats.range = range;
+        self.stats.refresh_usage();
+        cx.notify();
+    }
+}
+
+/// One row of the Control screen's running agents list: a conversation with a harness behind it,
+/// read once a frame from the project that holds it.
+#[derive(Clone, Debug)]
+pub(crate) struct ControlAgent {
+    pub project: ProjectId,
+    pub agent: AgentId,
+    pub state: crate::state::stats::AgentState,
+    pub name: String,
+    pub harness: String,
+    pub model: Option<String>,
+    pub task: Option<String>,
+    pub started_at: Option<i64>,
+    pub tokens: Option<u64>,
+}
+
+/// What the screen calls an agent: its work record's title, or the harness name when the record
+/// has not arrived yet.
+pub(crate) fn agent_name(open: &OpenProject, agent: AgentId) -> String {
+    open.work
+        .agent(agent)
+        .map(|record| {
+            crate::state::work::AgentLabel::of(record, None)
+                .title
+                .to_string()
+        })
+        .filter(|name| !name.is_empty())
+        .or_else(|| open.conversations.get(&agent).map(|c| c.harness.clone()))
+        .unwrap_or_else(|| "agent".to_string())
+}
+
+impl AppState {
+    /// Every agent the Control screen lists, in window project order and, inside a project, in
+    /// [`crate::state::stats::AgentState`] order. Not filtered.
+    pub(crate) fn control_agents(&self, cx: &App) -> Vec<ControlAgent> {
+        let mut rows = Vec::new();
+        for project in self.window_projects(cx) {
+            let Some(open) = self.projects.get(&project) else {
+                continue;
+            };
+            let start = rows.len();
+            for agent in &open.agents.live {
+                let Some(conversation) = open.conversations.get(agent) else {
+                    continue;
+                };
+                let Some(state) = crate::state::stats::AgentState::of(conversation) else {
+                    continue;
+                };
+                rows.push(ControlAgent {
+                    project,
+                    agent: *agent,
+                    state,
+                    name: agent_name(open, *agent),
+                    harness: conversation.harness.clone(),
+                    model: conversation.model.as_ref().map(|model| {
+                        crate::state::conversation::short_model_label(&conversation.harness, model)
+                    }),
+                    task: crate::state::stats::current_task(conversation).or_else(|| {
+                        (!conversation.launched && state == AgentState::Idle)
+                            .then(|| crate::state::stats::READY_TASK.to_string())
+                    }),
+                    started_at: conversation.started_at,
+                    tokens: conversation.total_tokens(),
+                });
+            }
+            // A stable sort: agents in one state keep the order the project lists them in.
+            rows[start..].sort_by_key(|row| row.state);
+        }
+        rows
+    }
+
+    /// How many agents are working, for the sparkline's sample.
+    pub(crate) fn control_working(&self, cx: &App) -> usize {
+        self.control_agents(cx)
+            .iter()
+            .filter(|row| row.state.working())
+            .count()
+    }
+
+    /// Answer the oldest permission an agent waits on, in any project this window holds.
+    pub fn control_answer(
+        &mut self,
+        project: ProjectId,
+        agent: AgentId,
+        allow: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.projects.get(&project) else {
+            return;
+        };
+        let name = agent_name(open, agent);
+        let Some(pending) = open
+            .conversations
+            .get(&agent)
+            .and_then(|conversation| conversation.oldest_pending())
+        else {
+            return;
+        };
+        let Some(option) = pending.option_for(allow) else {
+            return;
+        };
+        let (request_id, option_id) = (pending.request_id.clone(), option.option_id.clone());
+        self.answer_permission(agent, request_id, option_id, cx);
+        let (kind, text) = match allow {
+            true => (FeedKind::Allowed, format!("Allowed `{name}` to continue")),
+            false => (FeedKind::Denied, format!("Denied `{name}` permission")),
+        };
+        self.stats
+            .log(now_ms(), kind, text, Some(project), Some(agent));
+        cx.notify();
+    }
+
+    /// Run a failed agent again — see [`RetryPlan`]. A failed turn gets its prompt again, a
+    /// harness that has gone is resumed, and an error from any other act is only cleared.
+    pub fn control_retry(&mut self, project: ProjectId, agent: AgentId, cx: &mut Context<Self>) {
+        let Some(open) = self.projects.get(&project) else {
+            return;
+        };
+        let name = agent_name(open, agent);
+        let Some(plan) = open.conversations.get(&agent).map(RetryPlan::of) else {
+            return;
+        };
+        let text = match plan {
+            RetryPlan::Resend(prompt) => {
+                self.send_prompt(agent, prompt);
+                Some(format!("Sent the last prompt to `{name}` again"))
+            }
+            RetryPlan::Resume => {
+                self.resume_agent(agent, cx);
+                Some(format!("Resuming `{name}`"))
+            }
+            RetryPlan::ClearError => {
+                if let Some(conversation) = self
+                    .projects
+                    .get_mut(&project)
+                    .and_then(|open| open.conversations.get_mut(&agent))
+                {
+                    conversation.error = None;
+                    if conversation.stop_reason == Some(StopReason::Failed) {
+                        conversation.stop_reason = None;
+                    }
+                }
+                None
+            }
+        };
+        if let Some(text) = text {
+            self.stats
+                .log(now_ms(), FeedKind::Retry, text, Some(project), Some(agent));
+        }
+        cx.notify();
+    }
+
+    /// Raise the Stop confirm over one agent.
+    pub fn ask_stop_agent(&mut self, project: ProjectId, agent: AgentId, cx: &mut Context<Self>) {
+        self.stats.confirm_stop = Some((project, agent));
+        cx.notify();
+    }
+
+    pub fn dismiss_stop_agent(&mut self, cx: &mut Context<Self>) {
+        self.stats.confirm_stop = None;
+        cx.notify();
+    }
+
+    /// The Stop confirm answered yes: take the agent off the live list — see [`StopPlan`]. A
+    /// running harness is killed and its transcript kept. An agent that is already gone only
+    /// closes the dialog.
+    pub fn confirm_stop_agent(&mut self, cx: &mut Context<Self>) {
+        let Some((project, agent)) = self.stats.confirm_stop.take() else {
+            return;
+        };
+        let Some(open) = self.projects.get_mut(&project) else {
+            cx.notify();
+            return;
+        };
+        let name = agent_name(open, agent);
+        let kept = open
+            .work
+            .agent(agent)
+            .is_some_and(|record| record.persistent || record.restorable);
+        let Some(conversation) = open.conversations.get_mut(&agent) else {
+            cx.notify();
+            return;
+        };
+        match StopPlan::of(conversation, kept) {
+            StopPlan::Gone | StopPlan::Keep => {
+                cx.notify();
+                return;
+            }
+            // The harness ended with a failure. The host has nothing left to stop, so the window
+            // reads the end as a stop and the row leaves the list. The transcript stays.
+            StopPlan::Dismiss => conversation.stop_reason = Some(StopReason::Cancelled),
+            StopPlan::Abort => self.abort_agent(agent, cx),
+            StopPlan::End => self.end_conversation(agent, cx),
+        }
+        self.stats.log(
+            now_ms(),
+            FeedKind::Stopped,
+            format!("Stopped `{name}`"),
+            Some(project),
+            Some(agent),
+        );
+        cx.notify();
+    }
+
+    /// Open one agent in the Agents mode.
+    pub fn open_control_agent(
+        &mut self,
+        project: ProjectId,
+        agent: AgentId,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigate(Destination::new(project, View::Agents { agent }), cx);
+    }
+
+    /// Show one project in a rail mode: a project block's quick links.
+    pub fn open_control_project(
+        &mut self,
+        project: ProjectId,
+        mode: RailMode,
+        cx: &mut Context<Self>,
+    ) {
+        if self.project(cx) != Some(project) {
+            self.activate_project(project, cx);
+        }
+        self.set_rail_mode(mode, cx);
+        cx.notify();
+    }
+
+    /// File one agent event in the activity feed. Called where the wire applies an update.
+    pub(crate) fn log_agent_event(&mut self, agent: AgentId, kind: FeedKind, detail: Option<&str>) {
+        let Some((project, open)) = self
+            .projects
+            .iter()
+            .find(|(_, open)| open.conversations.contains_key(&agent))
+        else {
+            return;
+        };
+        let project = *project;
+        let name = agent_name(open, agent);
+        let text = match (kind, detail) {
+            (FeedKind::Started, _) => format!("`{name}` started"),
+            (FeedKind::Permission, Some(tool)) => format!("`{name}` asks permission for `{tool}`"),
+            (FeedKind::Permission, None) => format!("`{name}` asks permission to continue"),
+            (FeedKind::Finished, _) => format!("`{name}` finished its turn"),
+            (FeedKind::Failed, Some(error)) => format!("`{name}` failed: {error}"),
+            (_, _) => format!("`{name}` failed"),
+        };
+        self.stats
+            .log(now_ms(), kind, text, Some(project), Some(agent));
     }
 }

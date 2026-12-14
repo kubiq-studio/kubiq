@@ -47,6 +47,9 @@
 //!   through [`crate::db::agent::AgentDb`] and answering in TOON — each call on a thread of its own,
 //!   at most eight at once, like the other threaded calls (`D202`)
 //!
+//! - `ext`: the servers an edition contributes (`D268`), served as a `ServiceReach` with the
+//!   caller's facts, the SQL servers' reach and `DbReach`
+//!
 //! - `workspaces`: `project-info`'s `list_workspaces` and `create_workspace` (D252), answered by a
 //!   round trip to the run loop on a thread of their own; `create_workspace` only for a definition
 //!   that grants `may_create_workspace`
@@ -78,6 +81,7 @@ mod browser;
 pub mod catalogue;
 #[cfg(feature = "index")]
 pub mod code_nav;
+pub mod ext;
 mod help;
 mod kb;
 mod mission;

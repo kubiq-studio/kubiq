@@ -89,7 +89,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             needs_project: false,
             opens_left: false,
             opens_right: false,
-            centre: Some(|app, _window, cx| crate::ui::stats::render(app, cx)),
+            centre: Some(|app, window, cx| crate::ui::stats::render(app, window, cx)),
             default_layout: None,
             destination: Some(|_app, _project, _cx| Some(View::Control)),
             furniture: None,
@@ -581,8 +581,11 @@ fn project_badges(app: &AppState, window: &Window, cx: &mut Context<AppState>) -
                 None => face.name,
             };
             let selected = Some(id) == active;
+            let foreground = match selected {
+                true => theme::on_accent(),
+                false => tint,
+            };
             div()
-                .relative()
                 .id(ElementId::Name(format!("rail-project-{id}").into()))
                 // The window's own project is the full square, edge to edge; the rest are the
                 // same square drawn as a thick ring, inset so the two never read as one block.
@@ -597,28 +600,22 @@ fn project_badges(app: &AppState, window: &Window, cx: &mut Context<AppState>) -
                 })
                 .flex()
                 .flex_none()
+                .flex_col()
                 .items_center()
                 .justify_center()
                 .when(selected, |this| this.bg(tint))
-                .text_color(if selected { theme::on_accent() } else { tint })
+                .text_color(foreground)
                 .text_size(theme::font(theme::Family::Chrome, theme::Role::Title))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .cursor_pointer()
                 .child(initial)
-                .when(linked, |this| {
-                    this.child(
-                        div()
-                            .absolute()
-                            .right(px(-1.))
-                            .bottom(px(-1.))
-                            .size(px(12.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(theme::pane_bg())
-                            .child(crate::ui::workspace::branch_mark(tint)),
-                    )
-                })
+                // The branch mark sits centred under the initial, in the badge's own foreground:
+                // the tint on a dark rail, the on-accent ink on a filled badge.
+                .children(linked.then(|| {
+                    div()
+                        .mt(px(-1.))
+                        .child(crate::ui::workspace::branch_mark(foreground))
+                }))
                 .tooltip(move |window, cx| {
                     gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
                 })

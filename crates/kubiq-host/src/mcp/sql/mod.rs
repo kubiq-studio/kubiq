@@ -1,7 +1,7 @@
 //! The `kubiq-sql-read` and `kubiq-sql-write` servers: an agent's way into a project's databases.
 //!
-//! The two answer the same reading tools. `execute`, `apply_changes` and `edit_rows` are the write
-//! server's alone ([`write_only`]). What an agent may touch is the user's choice per connection
+//! The two answer the same reading tools. `execute`, `apply_changes`, `edit_rows`,
+//! `cancel_backend` and `terminate_backend` are the write server's alone ([`write_only`]). What an agent may touch is the user's choice per connection
 //! (`DbAgentAccess`, set in the connection form): the read server sees every `ro` and `rw`
 //! connection and always runs under the read-only guard; the write server sees `rw` connections
 //! only. The host enforces both again in [`crate::db::AgentDb`], so a mistake here cannot turn a
@@ -11,15 +11,20 @@
 //! renders its SQL and files it in [`confirm::Writes`], which arms a confirm dialog for the end of
 //! the turn. The outcome is the agent's next prompt. `confirm` holds the rest of that path.
 //!
-//! The advanced mode's tools (`table_properties`, `list_roles`, `apply_changes`) need a connection
-//! with the advanced mode on ([`AgentConn::advanced`]) of an engine they serve: PostgreSQL or SQL
-//! Server. Each answers in the engine's own shape, and the change JSON is the engine's own
-//! (`PgChange` or `MsChange`). `preview_changes` is a pure rendering and needs no connection: its
-//! `engine` argument names the change JSON.
+//! The PostgreSQL advanced mode's tools (`table_properties`, `list_roles`, `list_tablespaces`,
+//! `list_settings`, `list_activity`, `apply_changes`, `cancel_backend`, `terminate_backend`) need a
+//! connection with the advanced mode on ([`AgentConn::advanced`]). `preview_changes` is a pure
+//! rendering and needs no connection.
 //!
+//! - `copy`: `export_table` (both servers, a file inside the project) and `import_table` (the
+//!   write server, confirmed), over `COPY`
+//! - `utility`: `backup_database` and `restore_database` (the write server, confirmed), through
+//!   `pg_dump` or `pg_restore`, on a file inside the project
 //! - `encode`: a result as TOON, with the cell rules and the output cap
 //! - `blobs`: what a cut or binary cell was, kept for `get_blob`
 //! - `confirm`: the writes waiting for the user, and the report of how they went
+//! - `plans`: the plans agents name by id, per project, in memory; `plan_tools`: the tools that
+//!   read, save, compare, show, annotate and propose on them (both servers)
 //!
 //! **Each call runs on a thread of its own** ([`super::server::handle`]), at most [`MAX_CALLS`] at
 //! once, because a query waits on a server for as long as the user allowed. The slot is claimed
@@ -31,19 +36,22 @@
 
 pub mod blobs;
 pub mod confirm;
+mod copy;
 pub mod encode;
+pub mod plan_tools;
+pub mod plans;
+mod utility;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use kubiq_db::admin::{AdminBatch, Principals, Render, TableProps};
 use kubiq_db::conn::DbKind;
-use kubiq_db::mssql::change::MsChange;
-use kubiq_db::pg::change::PgChange;
+use kubiq_db::pg::change::{PgChange, Render, render_batch};
 use kubiq_proto::db::{
     DbAgentAccess, DbFailure, DbFailureKind, DbListing, DbNode, DbOutcome, RowEdit,
 };
+use kubiq_proto::db::{MaintenanceAction, MaintenanceTarget};
 use kubiq_proto::ids::{DbConnId, ProjectId};
 use kubiq_proto::work::AgentId;
 use serde_json::{Map, Value, json};
@@ -81,6 +89,9 @@ pub struct SqlReach {
     armed: Arc<Armed>,
     /// The writes waiting for the user. The coordinator decides and takes them.
     pub writes: Arc<Writes>,
+    /// The plans agents can name (§12 of the PostgreSQL plan): `explain`'s, `analyze_plan`'s and
+    /// the window's "Ask agent".
+    pub plans: Arc<plans::Plans>,
 }
 
 /// A claimed place among the [`MAX_CALLS`]; released on drop.
@@ -100,6 +111,7 @@ impl SqlReach {
             inflight: Arc::new(AtomicUsize::new(0)),
             armed,
             writes: Arc::new(Writes::default()),
+            plans: Arc::new(plans::Plans::default()),
         }
     }
 
@@ -132,13 +144,34 @@ pub fn call(
         "list_objects" => list_objects(write, &who, &args, reach),
         "describe_table" => describe_table(write, &who, &args, reach),
         "table_properties" => table_properties(write, &who, &args, reach),
+        "object_properties" => object_properties(write, &who, &args, reach, false),
+        "object_ddl" => object_properties(write, &who, &args, reach, true),
         "list_roles" => list_roles(write, &who, &args, reach),
+        "list_tablespaces" => list_tablespaces(write, &who, &args, reach),
+        "list_settings" => list_settings(write, &who, &args, reach),
         "preview_changes" => preview_changes(&args),
         "export_dbml" => export_dbml(write, &who, &args, reach),
         "query" => query(write, &who, &args, reach),
         "execute" => execute(&who, &args, reach),
         "apply_changes" => apply_changes(&who, &args, reach),
         "edit_rows" => edit_rows(&who, &args, reach),
+        "list_activity" => list_activity(write, &who, &args, reach),
+        "explain" => explain(write, &who, &args, reach),
+        "analyze_plan" => plan_tools::analyze_plan(&who, &args, reach),
+        "save_plan" => plan_tools::save_plan(&who, &args, reach),
+        "read_plan" => plan_tools::read_plan(&who, &args, reach),
+        "compare_plans" => plan_tools::compare_plans(&who, &args, reach),
+        "show_plan" => plan_tools::show_plan(&who, &args, reach),
+        "annotate_plan" => plan_tools::annotate_plan(&who, &args, reach),
+        "propose" => plan_tools::propose(&who, &args, reach),
+        "try_index" => plan_tools::try_index(&who, &args, reach),
+        "cancel_backend" => signal_backend(&who, &args, reach, false),
+        "terminate_backend" => signal_backend(&who, &args, reach, true),
+        "run_maintenance" => run_maintenance(&who, &args, reach),
+        "export_table" => copy::export_table(write, &who, &args, reach),
+        "import_table" => copy::import_table(&who, &args, reach),
+        "backup_database" => utility::backup_database(&who, &args, reach),
+        "restore_database" => utility::restore_database(&who, &args, reach),
         "get_blob" => get_blob(&who, &args, reach),
         "open_editor" => open_editor(write, &who, &args, reach),
         "read_editor" => read_editor(&who, &args, reach),
@@ -151,7 +184,18 @@ pub fn call(
 /// The tools only the write server answers. The read server refuses them by name, before
 /// anything is read.
 pub fn write_only(tool: &str) -> bool {
-    matches!(tool, "execute" | "apply_changes" | "edit_rows")
+    matches!(
+        tool,
+        "execute"
+            | "apply_changes"
+            | "edit_rows"
+            | "cancel_backend"
+            | "terminate_backend"
+            | "run_maintenance"
+            | "import_table"
+            | "backup_database"
+            | "restore_database"
+    )
 }
 
 // ── who is asking ─────────────────────────────────────────────────────────────────────────────
@@ -253,6 +297,14 @@ impl Args<'_> {
                 }
                 Ok(Some(n))
             }
+        }
+    }
+
+    fn flag(&self, name: &str, default: bool) -> Result<bool, String> {
+        match self.0.get(name) {
+            None | Some(Value::Null) => Ok(default),
+            Some(Value::Bool(b)) => Ok(*b),
+            Some(_) => Err(format!("'{name}' must be true or false")),
         }
     }
 
@@ -462,6 +514,7 @@ fn list_objects(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result
                         "kind": format!("{:?}", o.kind).to_lowercase(),
                         "schema": o.schema,
                         "name": o.name,
+                        "args": o.args,
                         "approx_rows": o.approx_rows,
                         "comment": o.comment,
                     })
@@ -731,6 +784,59 @@ fn file(reach: &SqlReach, write: PendingWrite) -> Result<Value, String> {
     }))
 }
 
+// ── for an edition's server (`super::super::ext`, `D268`) ─────────────────────────────────────
+
+/// The connection `named` (`None`: the agent's default) as the agent in `facts` may use it: `ro`
+/// or `rw` access to read, `rw` to write (`write`).
+pub fn resolve_conn(
+    write: bool,
+    facts: &AgentFacts,
+    reach: &SqlReach,
+    named: Option<String>,
+) -> Result<AgentConn, String> {
+    let who = Who::new(facts)?;
+    resolve(write, &who, reach, named)
+}
+
+/// File `write` on `conn` for the user's confirmation, as a write tool of the SQL servers does
+/// (`D262`). `conn` must come from [`resolve_conn`] with `write` on. `preview` is what the dialog
+/// shows, except for a [`Write::File`]: its dialog shows the file's text. The outcome reaches
+/// the agent as its next prompt. Answers the tool's TOON reply.
+pub fn file_write(
+    facts: &AgentFacts,
+    reach: &SqlReach,
+    tool: &'static str,
+    conn: AgentConn,
+    database: Option<String>,
+    preview: Vec<String>,
+    write: Write,
+) -> Result<Value, String> {
+    if conn.agent.access != DbAgentAccess::Rw || conn.read_only {
+        return Err(format!(
+            "connection '{}' is read-only for agents: nothing can be written",
+            conn.name
+        ));
+    }
+    let caller = Who::new(facts)?.caller()?;
+    // A file write shows exactly the text it writes, whatever preview the tool gave.
+    let preview = match &write {
+        Write::File { text, .. } => vec![text.clone()],
+        _ => preview,
+    };
+    file(
+        reach,
+        PendingWrite {
+            caller,
+            tool,
+            conn,
+            database,
+            preview,
+            write,
+            decision: None,
+        },
+    )
+}
+
 // ── running a confirmed write ─────────────────────────────────────────────────────────────────
 
 /// Run one write the user applied, and say how it went. Called on the coordinator's settling
@@ -788,6 +894,9 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
             match answer(conn, false, results, &limits, &who, reach) {
                 Ok(Value::String(text)) => text,
                 Ok(other) => other.to_string(),
+                // One statement (a DO block, say) either ran or did not, so the
+                // partial-apply note is true only for two or more.
+                Err(text) if statements.len() == 1 => format!("The statement failed.\n{text}"),
                 Err(text) => {
                     format!("A statement failed. What ran before it stays applied.\n{text}")
                 }
@@ -806,7 +915,7 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
                 Ok(n) => format!("Done: {n} statements ran."),
                 Err(failure) => confirm::failed_batch(
                     &failure,
-                    changes.is_transactional(),
+                    confirm::transactional(changes),
                     "change",
                     &failure_text(&failure.failure),
                 ),
@@ -830,28 +939,249 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
                 confirm::failed_batch(&failure, true, "edit", &failure_text(&failure.failure))
             }
         },
+        Write::Signal {
+            pid,
+            terminate,
+            backend_start,
+            timeout,
+            ..
+        } => match reach.db.signal_backend(
+            who.key,
+            who.project,
+            &who.path,
+            conn.id,
+            *pid,
+            *terminate,
+            backend_start.clone(),
+            *timeout,
+        ) {
+            Ok(true) => format!("Done: the server signalled pid {pid}."),
+            Ok(false) => format!("No signal sent: pid {pid} is not a session of this server now."),
+            Err(failure) => format!("The signal failed: {}", failure_text(&failure)),
+        },
+        Write::Explain {
+            sql,
+            buffers,
+            read_only,
+            timeout,
+            ..
+        } => {
+            // the user confirmed it: inside an open transaction it may run under a savepoint
+            let opts = kubiq_db::ExplainOptions {
+                analyze: true,
+                buffers: *buffers,
+                confirmed: true,
+                ..Default::default()
+            };
+            let plan = reach.db.explain(
+                who.key,
+                who.project,
+                &who.path,
+                conn.id,
+                write.database.clone(),
+                sql.clone(),
+                opts,
+                None,
+                *read_only,
+                *timeout,
+            );
+            let answer = plan.map_err(|f| failure_text(&f)).and_then(|p| {
+                let a = kubiq_db::pg::plan::analyze(&p.raw)?;
+                let id =
+                    plan_tools::keep(reach, &who, Some(conn), write.database.clone(), sql, p.raw)?;
+                plan_tools::digest_answer(&a, id, Some(&conn.name))
+            });
+            match answer {
+                Ok(Value::String(text)) => {
+                    format!("Done: the statement ran and was rolled back.\n{text}")
+                }
+                Ok(other) => other.to_string(),
+                Err(text) => format!("The explain failed: {text}"),
+            }
+        }
+        Write::Maintenance {
+            target,
+            action,
+            timeout,
+        } => maintenance_report(&reach.db.maintenance(
+            who.project,
+            &who.path,
+            conn.id,
+            write.database.clone(),
+            target.clone(),
+            action.clone(),
+            *timeout,
+        )),
+        // The bytes are hashed as they are sent: a file that changed after the confirm fails the
+        // `COPY` at its end, and nothing it sent goes in.
+        Write::Import {
+            spec,
+            path,
+            digest,
+            timeout,
+            ..
+        } => copy::import_report(&reach.db.copy(
+            who.project,
+            &who.path,
+            conn.id,
+            write.database.clone(),
+            spec.clone(),
+            path.clone(),
+            Some(digest.clone()),
+            *timeout,
+        )),
+        Write::Utility {
+            task,
+            file,
+            digest,
+            timeout,
+        } => utility::run(
+            reach,
+            &who,
+            conn.id,
+            write.database.clone(),
+            task,
+            file,
+            digest.as_deref(),
+            *timeout,
+        ),
+        Write::File { file, text } => match crate::files::path::resolve_for_create(&who.path, file)
+            .map_err(|e| e.to_string())
+            .and_then(|path| std::fs::write(path, text).map_err(|e| e.to_string()))
+        {
+            Ok(()) => format!("Wrote '{file}' ({} bytes).", text.len()),
+            Err(error) => format!("'{file}' was not written: {error}"),
+        },
     }
 }
 
-// ── tools: the advanced mode ──────────────────────────────────────────────────────────────────
+// ── tools: maintenance ────────────────────────────────────────────────────────────────────────
 
-/// The connection a call means, which must have the advanced mode on and be of an engine the
-/// advanced tools serve.
+/// `action`, `target`, `schema`, `name` and `options`, read into what the host runs.
+fn maintenance_of(
+    args: &Args,
+    database: Option<&str>,
+) -> Result<(MaintenanceTarget, MaintenanceAction), String> {
+    let options = args.0.get("options").cloned().unwrap_or_else(|| json!({}));
+    if !options.is_object() {
+        return Err("'options' is an object of the action's options".to_string());
+    }
+    let read = |what: &str| format!("'options' could not be read for {what}");
+    let action = match args.required_text("action")? {
+        "vacuum" => MaintenanceAction::Vacuum(
+            serde_json::from_value(options).map_err(|e| format!("{}: {e}", read("vacuum")))?,
+        ),
+        "analyze" => MaintenanceAction::Analyze(
+            serde_json::from_value(options).map_err(|e| format!("{}: {e}", read("analyze")))?,
+        ),
+        "reindex" => MaintenanceAction::Reindex(
+            serde_json::from_value(options).map_err(|e| format!("{}: {e}", read("reindex")))?,
+        ),
+        "cluster" => MaintenanceAction::Cluster(
+            serde_json::from_value(options).map_err(|e| format!("{}: {e}", read("cluster")))?,
+        ),
+        other => {
+            return Err(format!(
+                "'action' is vacuum, analyze, reindex or cluster, not '{other}'"
+            ));
+        }
+    };
+    let schema = || -> Result<String, String> {
+        Ok(args
+            .optional("schema")?
+            .unwrap_or_else(|| "public".to_string()))
+    };
+    let name = || -> Result<String, String> { Ok(args.required_text("name")?.trim().to_string()) };
+    let target = match args.required_text("target")? {
+        "database" => MaintenanceTarget::Database {
+            name: database
+                .map(str::to_string)
+                .ok_or("a database target needs 'database', the database it runs in")?,
+        },
+        "schema" => MaintenanceTarget::Schema { name: schema()? },
+        "table" => MaintenanceTarget::Table {
+            schema: schema()?,
+            name: name()?,
+        },
+        "index" => MaintenanceTarget::Index {
+            schema: schema()?,
+            name: name()?,
+        },
+        other => {
+            return Err(format!(
+                "'target' is database, schema, table or index, not '{other}'"
+            ));
+        }
+    };
+    Ok((target, action))
+}
+
+/// `run_maintenance`: filed for the user's confirm, like every write. The dialog shows the
+/// statement as the newest server would take it; the run renders it again for the server's own
+/// version, and an option the server lacks fails there, naming the version it needs.
+fn run_maintenance(who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, String> {
+    let timeout = Duration::from_millis(
+        args.integer("timeout_ms", 1_000, 3_600_000)?
+            .unwrap_or(15 * 60 * 1_000),
+    );
+    let caller = who.caller()?;
+    let conn = advanced(true, who, args, reach)?;
+    // Resolved now, so the confirm names the database the job runs in, and the run selects it.
+    let database = args.optional("database")?.or_else(|| conn.database.clone());
+    let (target, action) = maintenance_of(args, database.as_deref())?;
+    let statement = action
+        .render(&target, kubiq_db::pg::version::PgVersion::major(99))
+        .map_err(|e| format!("invalid maintenance: {e}"))?;
+    file(
+        reach,
+        PendingWrite {
+            caller,
+            tool: "run_maintenance",
+            conn,
+            database,
+            preview: vec![statement],
+            write: Write::Maintenance {
+                target,
+                action,
+                timeout,
+            },
+            decision: None,
+        },
+    )
+}
+
+/// The outcome of a confirmed `run_maintenance`: the statement, how it ended, the notices.
+fn maintenance_report(report: &crate::db::maintenance::MaintenanceReport) -> String {
+    let mut text = match &report.result {
+        Ok(()) => format!("Done in {:.1} s.", report.elapsed_ms as f64 / 1_000.0),
+        Err(failure) => format!("The maintenance failed: {}", failure_text(failure)),
+    };
+    if let Some(statement) = &report.statement {
+        text.push_str(&format!("\nStatement: {statement}"));
+    }
+    if !report.lines.is_empty() {
+        text.push_str("\nServer notices:");
+        for line in report.notice_lines() {
+            text.push('\n');
+            text.push_str(&line);
+        }
+    }
+    text
+}
+
+// ── tools: the PostgreSQL advanced mode ───────────────────────────────────────────────────────
+
+/// The connection a call means, which must have the advanced mode on.
 fn advanced(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result<AgentConn, String> {
     let conn = resolve(write, who, reach, args.optional("connection")?)?;
     if !conn.advanced {
         return Err(format!(
-            "connection '{}' does not have the advanced mode on; the user turns it on in the \
-             connection's form (PostgreSQL and SQL Server connections that are not read-only only)",
+            "connection '{}' does not have the PostgreSQL advanced mode on; the user turns it on \
+             in the connection's form (PostgreSQL connections that are not read-only only)",
             conn.name
         ));
     }
-    match conn.kind {
-        DbKind::Postgres | DbKind::MsSql => Ok(conn),
-        DbKind::MySql | DbKind::Sqlite => {
-            Err(format!("connection '{}' has no advanced mode", conn.name))
-        }
-    }
+    Ok(conn)
 }
 
 fn timeout_of(args: &Args) -> Result<Duration, String> {
@@ -868,15 +1198,11 @@ fn table_properties(
     reach: &SqlReach,
 ) -> Result<Value, String> {
     let conn = advanced(write, who, args, reach)?;
-    let default_schema = match conn.kind {
-        DbKind::MsSql => "dbo",
-        DbKind::Postgres | DbKind::MySql | DbKind::Sqlite => "public",
-    };
     let table = kubiq_db::TableRef {
         database: args.optional("database")?,
         schema: Some(
             args.optional("schema")?
-                .unwrap_or_else(|| default_schema.to_string()),
+                .unwrap_or_else(|| "public".to_string()),
         ),
         name: args.required_text("table")?.trim().to_string(),
     };
@@ -891,12 +1217,77 @@ fn table_properties(
             timeout_of(args)?,
         )
         .map_err(|failure| failure_text(&failure))?;
-    // The engine's own shape, untagged: an agent reads the properties of the engine it asked.
-    let encoded = match &*props {
-        TableProps::Pg(props) => serde_json::to_value(props),
-        TableProps::Ms(props) => serde_json::to_value(props),
+    let mut value = serde_json::to_value(&*props)
+        .map_err(|error| format!("the answer could not be encoded: {error}"))?;
+    if let Value::Object(map) = &mut value {
+        map.insert("connection".into(), json!(conn.name));
+    }
+    toon_of(&value)
+}
+
+/// The object `kind`, `name`, `schema`, `database` and `args` name.
+fn object_ref(args: &Args) -> Result<kubiq_proto::db::PgObjectRef, String> {
+    use kubiq_proto::db::PgObjectRef;
+    let name = args.required_text("name")?.trim().to_string();
+    let database = args.optional("database")?;
+    let schema = || -> Result<String, String> {
+        Ok(args
+            .optional("schema")?
+            .unwrap_or_else(|| "public".to_string()))
     };
-    let mut value = encoded.map_err(|error| format!("the answer could not be encoded: {error}"))?;
+    Ok(match args.required_text("kind")?.trim() {
+        "database" => PgObjectRef::Database { name },
+        "schema" => PgObjectRef::Schema { database, name },
+        "view" => PgObjectRef::View {
+            database,
+            schema: schema()?,
+            name,
+        },
+        "sequence" => PgObjectRef::Sequence {
+            database,
+            schema: schema()?,
+            name,
+        },
+        "function" => PgObjectRef::Function {
+            database,
+            schema: schema()?,
+            name,
+            args: args.optional("args")?,
+        },
+        other => {
+            return Err(format!(
+                "kind '{other}' is not database, schema, view, sequence or function"
+            ));
+        }
+    })
+}
+
+/// `object_properties`, or with `ddl_only` `object_ddl`.
+fn object_properties(
+    write: bool,
+    who: &Who,
+    args: &Args,
+    reach: &SqlReach,
+    ddl_only: bool,
+) -> Result<Value, String> {
+    let conn = advanced(write, who, args, reach)?;
+    let object = object_ref(args)?;
+    let props = reach
+        .db
+        .object_props(
+            who.key,
+            who.project,
+            &who.path,
+            conn.id,
+            object,
+            timeout_of(args)?,
+        )
+        .map_err(|failure| failure_text(&failure))?;
+    if ddl_only {
+        return toon_of(&json!({"connection": conn.name, "ddl": props.ddl}));
+    }
+    let mut value = serde_json::to_value(&*props)
+        .map_err(|error| format!("the answer could not be encoded: {error}"))?;
     if let Value::Object(map) = &mut value {
         map.insert("connection".into(), json!(conn.name));
     }
@@ -905,47 +1296,243 @@ fn table_properties(
 
 fn list_roles(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, String> {
     let conn = advanced(write, who, args, reach)?;
-    let principals = reach
+    let roles = reach
         .db
-        .roles(
+        .roles(who.key, who.project, &who.path, conn.id, timeout_of(args)?)
+        .map_err(|failure| failure_text(&failure))?;
+    toon_of(&json!({"connection": conn.name, "roles": roles}))
+}
+
+fn list_activity(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, String> {
+    let database = args.optional("database")?;
+    let timeout = timeout_of(args)?;
+    let conn = advanced(write, who, args, reach)?;
+    let activity = reach
+        .db
+        .activity(who.key, who.project, &who.path, conn.id, database, timeout)
+        .map_err(|failure| failure_text(&failure))?;
+    toon_of(&json!({"connection": conn.name, "activity": activity}))
+}
+
+// ── tools: the plan analyzer ──────────────────────────────────────────────────────────────────
+
+/// How many of the slowest nodes the plan tools name.
+const PLAN_TOP: usize = 5;
+
+/// `explain`: a PostgreSQL connection, one statement, `analyze` and `buffers`. Without `analyze`
+/// it runs at once, under `BEGIN READ ONLY`, and answers the digest with a plan id. With
+/// `analyze` it runs nothing: it arms the confirm against the calling conversation and answers a
+/// request id at once. The plan, or the refusal, is the agent's next prompt (`D262`). A statement
+/// that writes or may write needs `rw` access as well, on either server.
+fn explain(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, String> {
+    use kubiq_db::pg::plan::classify;
+    let sql = args.required_text("sql")?.trim().to_string();
+    let analyze = args.flag("analyze", false)?;
+    let buffers = args.flag("buffers", true)?;
+    let timeout = timeout_of(args)?;
+    let conn = resolve(write, who, reach, args.optional("connection")?)?;
+    if conn.kind != DbKind::Postgres {
+        return Err(format!(
+            "connection '{}' is not PostgreSQL; explain analyzes PostgreSQL plans only",
+            conn.name
+        ));
+    }
+    let database = args.optional("database")?;
+    if kubiq_db::sql::analyze(&sql, kubiq_db::sql::Dialect::Postgres)
+        .statements
+        .len()
+        > 1
+    {
+        return Err("'sql' takes one statement".into());
+    }
+    let check = classify(&sql, kubiq_db::sql::Dialect::Postgres);
+    if analyze {
+        if check.needs_confirm() && conn.agent.access != DbAgentAccess::Rw {
+            return Err(format!(
+                "explain with analyze executes the statement, and this one is classed \"{}\" ({}). \
+                 That needs read-write agent access to '{}' as well as the user's confirm. \
+                 Explain without analyze, or ask the user for read-write access",
+                check.class.label(),
+                check.reasons.join(" "),
+                conn.name
+            ));
+        }
+        let caller = who.caller()?;
+        let preview = vec![format!(
+            "EXPLAIN (ANALYZE{}) {sql}",
+            if buffers { ", BUFFERS" } else { "" }
+        )];
+        let request = reach.writes.file(
+            &reach.armed,
+            PendingWrite {
+                caller,
+                tool: "explain",
+                conn,
+                database,
+                preview,
+                write: Write::Explain {
+                    sql,
+                    buffers,
+                    class: check.class.label(),
+                    read_only: !check.needs_confirm(),
+                    timeout,
+                },
+                decision: None,
+            },
+        )?;
+        return toon_of(&json!({
+            "status": "awaiting_confirmation",
+            "request": request.to_string(),
+            "class": check.class.label(),
+            "summary": "Nothing has run yet. Explain with analyze executes the statement, so the user confirms it first. End your turn now and say what you are waiting on: the user is asked to run it when your turn ends, and the plan (with its plan id), or the refusal, arrives as your next message.",
+        }));
+    }
+    // read-only (the `true` below): an open transaction refuses it, never a savepoint
+    let opts = kubiq_db::ExplainOptions {
+        buffers,
+        ..Default::default()
+    };
+    let plan = reach
+        .db
+        .explain(
             who.key,
             who.project,
             &who.path,
             conn.id,
-            args.optional("database")?,
-            timeout_of(args)?,
+            database.clone(),
+            sql.clone(),
+            opts,
+            None,
+            true,
+            timeout,
         )
         .map_err(|failure| failure_text(&failure))?;
-    match principals {
-        Principals::Pg(roles) => toon_of(&json!({"connection": conn.name, "roles": roles})),
-        // The engine's own shape: logins and server roles, one database's users and roles.
-        Principals::Ms(principals) => {
-            let mut value = serde_json::to_value(principals)
-                .map_err(|error| format!("the answer could not be encoded: {error}"))?;
-            if let Value::Object(map) = &mut value {
-                map.insert("connection".into(), json!(conn.name));
-            }
-            toon_of(&value)
+    let a = kubiq_db::pg::plan::analyze(&plan.raw)?;
+    let id = plan_tools::keep(reach, who, Some(&conn), database, &sql, plan.raw)?;
+    plan_tools::digest_answer(&a, id, Some(&conn.name))
+}
+
+/// `pid`: a server backend, a positive 32-bit integer.
+fn pid_of(args: &Args) -> Result<i32, String> {
+    let pid = args.required_integer("pid", 1, i32::MAX as u64)?;
+    i32::try_from(pid).map_err(|_| "'pid' is out of range".to_string())
+}
+
+/// The target of a signal as the confirm dialog names it.
+fn signal_target(s: &kubiq_db::pg::activity::PgSession) -> String {
+    const SHOWN: usize = 200;
+    let or_unknown = |v: Option<&str>| match v {
+        Some(v) if !v.is_empty() => v.to_string(),
+        _ => "?".to_string(),
+    };
+    let line = s.query.split_whitespace().collect::<Vec<_>>().join(" ");
+    let query = if line.chars().count() > SHOWN || s.query_truncated {
+        format!("{}\u{2026}", line.chars().take(SHOWN).collect::<String>())
+    } else {
+        line
+    };
+    format!(
+        "user {}, application {}, database {}, {}, query: {}",
+        or_unknown(s.user.as_deref()),
+        or_unknown(Some(&s.application)),
+        or_unknown(s.database.as_deref()),
+        or_unknown(s.state.as_deref()),
+        if query.is_empty() {
+            "?".to_string()
+        } else {
+            query
         }
-    }
+    )
 }
 
-/// One item of `changes`, read as `T`.
-fn change_list<T: serde::de::DeserializeOwned>(items: &[Value]) -> Result<Vec<T>, String> {
-    items
+/// `cancel_backend` (`terminate` false) and `terminate_backend`: filed for the user's confirm,
+/// like every write. The target is read now: the dialog names it, and the signal runs only while
+/// the pid still names the same session.
+fn signal_backend(
+    who: &Who,
+    args: &Args,
+    reach: &SqlReach,
+    terminate: bool,
+) -> Result<Value, String> {
+    let pid = pid_of(args)?;
+    let timeout = timeout_of(args)?;
+    let caller = who.caller()?;
+    let conn = advanced(true, who, args, reach)?;
+    let activity = reach
+        .db
+        .activity(who.key, who.project, &who.path, conn.id, None, timeout)
+        .map_err(|failure| failure_text(&failure))?;
+    let target = activity
+        .sessions
         .iter()
-        .enumerate()
-        .map(|(at, item)| {
-            serde_json::from_value::<T>(item.clone())
-                .map_err(|error| format!("change {} could not be read: {error}", at + 1))
-        })
-        .collect()
+        .find(|s| s.pid == pid)
+        .ok_or_else(|| {
+            format!("pid {pid} is not a client session of this server now; read list_activity")
+        })?;
+    if target.own {
+        return Err(format!(
+            "pid {pid} is the session Kubiq reads the activity on; it cannot be signalled"
+        ));
+    }
+    let (backend_start, about) = (target.backend_start.clone(), signal_target(target));
+    file(
+        reach,
+        PendingWrite {
+            caller,
+            tool: if terminate {
+                "terminate_backend"
+            } else {
+                "cancel_backend"
+            },
+            conn,
+            database: None,
+            preview: vec![kubiq_db::pg::activity::signal_sql(pid, terminate)],
+            write: Write::Signal {
+                pid,
+                terminate,
+                backend_start,
+                about,
+                timeout,
+            },
+            decision: None,
+        },
+    )
 }
 
-/// `changes`: a JSON list of the engine's own change (`PgChange` for PostgreSQL, `MsChange` for
-/// SQL Server), 1 to [`MAX_CHANGES`], each one rendering cleanly, as one batch. An engine with no
-/// advanced mode is an error.
-fn changes_of(args: &Args, kind: DbKind) -> Result<AdminBatch, String> {
+fn list_tablespaces(
+    write: bool,
+    who: &Who,
+    args: &Args,
+    reach: &SqlReach,
+) -> Result<Value, String> {
+    let conn = advanced(write, who, args, reach)?;
+    let list = reach
+        .db
+        .tablespaces(who.key, who.project, &who.path, conn.id, timeout_of(args)?)
+        .map_err(|failure| failure_text(&failure))?;
+    toon_of(&json!({"connection": conn.name, "tablespaces": list.tablespaces}))
+}
+
+/// `filter`: a case-insensitive part of the setting's name. Without it, every setting.
+fn list_settings(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, String> {
+    let conn = advanced(write, who, args, reach)?;
+    let needle = args
+        .optional("filter")?
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    let settings: Vec<_> = reach
+        .db
+        .settings(who.key, who.project, &who.path, conn.id, timeout_of(args)?)
+        .map_err(|failure| failure_text(&failure))?
+        .into_iter()
+        .filter(|s| s.name.to_lowercase().contains(&needle))
+        .collect();
+    toon_of(&json!({"connection": conn.name, "settings": settings}))
+}
+
+/// `changes`: a JSON list of `PgChange`, 1 to [`MAX_CHANGES`], each one rendering cleanly.
+fn changes_of(args: &Args) -> Result<Vec<PgChange>, String> {
     let items = match args.0.get("changes") {
         Some(Value::Array(items)) => items,
         _ => return Err("'changes' is required: a list of changes".to_string()),
@@ -956,57 +1543,35 @@ fn changes_of(args: &Args, kind: DbKind) -> Result<AdminBatch, String> {
             items.len()
         ));
     }
-    let changes = match kind {
-        DbKind::Postgres => AdminBatch::Pg(change_list::<PgChange>(items)?),
-        DbKind::MsSql => AdminBatch::Ms(change_list::<MsChange>(items)?),
-        DbKind::MySql | DbKind::Sqlite => {
-            return Err("this engine has no advanced mode".to_string());
-        }
-    };
+    let changes = items
+        .iter()
+        .enumerate()
+        .map(|(at, item)| {
+            serde_json::from_value::<PgChange>(item.clone())
+                .map_err(|error| format!("change {} could not be read: {error}", at + 1))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     // the preview checks what the run would: a password's verifier is computed only to run it
-    changes
-        .render(Render::Preview)
-        .map_err(|error| format!("invalid change: {error}"))?;
+    render_batch(&changes, Render::Preview).map_err(|error| format!("invalid change: {error}"))?;
     Ok(changes)
 }
 
-/// `engine`: the change JSON `preview_changes` reads. Absent is PostgreSQL.
-fn engine_of(args: &Args) -> Result<DbKind, String> {
-    match args.text("engine")? {
-        None | Some("postgresql") => Ok(DbKind::Postgres),
-        Some("sqlserver") => Ok(DbKind::MsSql),
-        Some(other) => Err(format!(
-            "'engine' is postgresql or sqlserver, not '{other}'"
-        )),
-    }
-}
-
 fn preview_changes(args: &Args) -> Result<Value, String> {
-    let changes = changes_of(args, engine_of(args)?)?;
-    let statements = changes
-        .render(Render::Preview)
+    let changes = changes_of(args)?;
+    let statements = render_batch(&changes, Render::Preview)
         .map_err(|error| format!("invalid change: {error}"))?;
     toon_of(&json!({
         "statements": statements,
-        "transactional": changes.is_transactional(),
+        "transactional": confirm::transactional(&changes),
     }))
 }
 
 fn apply_changes(who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, String> {
+    let changes = changes_of(args)?;
     let timeout = timeout_of(args)?;
     let caller = who.caller()?;
     let conn = advanced(true, who, args, reach)?;
-    // The change JSON is the connection's engine's.
-    let changes = changes_of(args, conn.kind)?;
-    // Another engine's SQL is never put before the user for this connection.
-    if changes.engine() != conn.kind {
-        return Err(format!(
-            "these changes are for another engine than connection '{}'",
-            conn.name
-        ));
-    }
-    let preview = changes
-        .render(Render::Preview)
+    let preview = render_batch(&changes, Render::Preview)
         .map_err(|error| format!("invalid change: {error}"))?;
     file(
         reach,
@@ -1393,18 +1958,58 @@ mod tests {
 
     #[test]
     fn the_read_server_refuses_every_write_tool_by_name() {
-        for tool in ["execute", "apply_changes", "edit_rows"] {
+        for tool in [
+            "execute",
+            "apply_changes",
+            "edit_rows",
+            "cancel_backend",
+            "terminate_backend",
+        ] {
             assert!(write_only(tool), "{tool}");
         }
+        assert!(!write_only("list_activity"));
         for tool in [
             "query",
             "run_editor",
             "table_properties",
             "list_roles",
+            "list_tablespaces",
+            "list_settings",
             "preview_changes",
         ] {
             assert!(!write_only(tool), "{tool}");
         }
+    }
+
+    #[test]
+    fn a_signal_target_names_the_session() {
+        let s = kubiq_db::pg::activity::PgSession {
+            pid: 4133,
+            user: Some("app".into()),
+            application: String::new(),
+            database: Some("shop".into()),
+            state: Some("idle in transaction".into()),
+            query: format!("SELECT\n  {}", "x".repeat(300)),
+            ..Default::default()
+        };
+        let text = signal_target(&s);
+        assert!(text.starts_with(
+            "user app, application ?, database shop, idle in transaction, query: SELECT xxx"
+        ));
+        assert!(
+            text.ends_with('\u{2026}') && text.chars().count() < 300,
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_signal_takes_one_positive_pid() {
+        assert_eq!(pid_of(&Args(&json!({"pid": 4121}))).unwrap(), 4121);
+        assert!(pid_of(&Args(&json!({}))).is_err());
+        assert!(pid_of(&Args(&json!({"pid": 0}))).is_err());
+        assert!(pid_of(&Args(&json!({"pid": -3}))).is_err());
+        assert!(pid_of(&Args(&json!({"pid": "4121"}))).is_err());
+        assert!(pid_of(&Args(&json!({"pid": 5_000_000_000u64}))).is_err());
     }
 
     #[test]
@@ -1424,6 +2029,34 @@ mod tests {
     }
 
     #[test]
+    fn analyze_plan_answers_the_digest_without_a_server() {
+        let plan = r#"[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "orders", "Alias": "o",
+            "Startup Cost": 0, "Total Cost": 100, "Plan Rows": 98000, "Plan Width": 8,
+            "Actual Startup Time": 0.1, "Actual Total Time": 50, "Actual Rows": 10, "Actual Loops": 1,
+            "Filter": "(o.customer_id = 4711)", "Rows Removed by Filter": 200000},
+            "Execution Time": 51}]"#;
+        let a = kubiq_db::pg::plan::analyze(plan).unwrap();
+        let id = kubiq_proto::ids::DbPlanId::generate();
+        let Value::String(text) = plan_tools::digest_answer(&a, id, Some("main")).unwrap() else {
+            panic!("TOON text expected");
+        };
+        assert!(text.starts_with(&format!("plan: {id}")), "{text}");
+        assert!(text.contains("connection: main"), "{text}");
+        assert!(text.contains("Rows removed by filter"), "{text}");
+        assert!(
+            text.contains("CREATE INDEX ON orders (customer_id);"),
+            "{text}"
+        );
+        assert!(kubiq_db::pg::plan::analyze("nope").is_err());
+        assert!(
+            Args(&json!({"analyze": "yes"}))
+                .flag("analyze", false)
+                .is_err()
+        );
+        assert!(Args(&json!({})).flag("buffers", true).unwrap());
+    }
+
+    #[test]
     fn changes_read_as_pg_change_json() {
         let args = json!({"changes": [
             {"AddColumn": {
@@ -1432,111 +2065,39 @@ mod tests {
             }},
             {"DropIndex": {"schema": "public", "name": "orders_idx", "concurrently": false}}
         ]});
-        let changes = changes_of(&Args(&args), DbKind::Postgres).expect("two valid changes");
+        let changes = changes_of(&Args(&args)).expect("two valid changes");
         assert_eq!(changes.len(), 2);
-        let AdminBatch::Pg(pg) = &changes else {
-            panic!("a PostgreSQL batch");
-        };
-        assert!(matches!(pg[0], PgChange::AddColumn { .. }));
-        assert!(changes.is_transactional());
+        assert!(matches!(changes[0], PgChange::AddColumn { .. }));
+        assert!(confirm::transactional(&changes));
 
         // A CONCURRENTLY index change runs alone, outside a transaction.
         let alone = json!({"changes": [
             {"DropIndex": {"schema": "public", "name": "orders_idx", "concurrently": true}}
         ]});
-        assert!(
-            !changes_of(&Args(&alone), DbKind::Postgres)
-                .unwrap()
-                .is_transactional()
-        );
+        assert!(!confirm::transactional(&changes_of(&Args(&alone)).unwrap()));
         let mixed = json!({"changes": [
             {"DropIndex": {"schema": "public", "name": "orders_idx", "concurrently": true}},
             {"DropRole": {"name": "old"}}
         ]});
         assert!(
-            changes_of(&Args(&mixed), DbKind::Postgres)
+            changes_of(&Args(&mixed))
                 .unwrap_err()
                 .contains("on its own")
         );
 
-        assert!(changes_of(&Args(&json!({})), DbKind::Postgres).is_err());
-        assert!(changes_of(&Args(&json!({"changes": []})), DbKind::Postgres).is_err());
-        let unknown = changes_of(
-            &Args(&json!({"changes": [{"DropEverything": {}}]})),
-            DbKind::Postgres,
-        );
+        assert!(changes_of(&Args(&json!({}))).is_err());
+        assert!(changes_of(&Args(&json!({"changes": []}))).is_err());
+        let unknown = changes_of(&Args(&json!({"changes": [{"DropEverything": {}}]})));
         assert!(unknown.unwrap_err().contains("change 1"));
         // A required boolean left out is an error that names the change.
         let missing = json!({"changes": [{"DropColumn": {
             "table": {"schema": "public", "name": "t"}, "name": "c"
         }}]});
         assert!(
-            changes_of(&Args(&missing), DbKind::Postgres)
+            changes_of(&Args(&missing))
                 .unwrap_err()
                 .contains("change 1")
         );
-    }
-
-    #[test]
-    fn changes_read_as_ms_change_json_on_sql_server() {
-        let table = json!({"database": "", "schema": "dbo", "name": "orders"});
-        let args = json!({"changes": [
-            {"DropLogin": {"name": "old"}},
-            {"Grant": {
-                "table": table, "grantee": "reporting", "permissions": ["SELECT"],
-                "columns": [], "with_grant": false
-            }}
-        ]});
-        let changes = changes_of(&Args(&args), DbKind::MsSql).expect("two valid changes");
-        assert_eq!(changes.engine(), DbKind::MsSql);
-        let AdminBatch::Ms(ms) = &changes else {
-            panic!("a SQL Server batch");
-        };
-        assert!(matches!(ms[0], MsChange::DropLogin { .. }));
-        assert!(changes.is_transactional());
-        // the grant runs before the drop of a login
-        let preview = changes.render(Render::Preview).unwrap();
-        assert!(preview[0].starts_with("GRANT SELECT"), "{preview:?}");
-        assert_eq!(preview[1], "DROP LOGIN [old]");
-
-        // A PostgreSQL change is not a SQL Server change, and the reverse.
-        let pg = json!({"changes": [{"DropRole": {"name": "old"}}]});
-        assert!(
-            changes_of(&Args(&pg), DbKind::MsSql)
-                .unwrap_err()
-                .contains("change 1")
-        );
-        let ms = json!({"changes": [{"DropLogin": {"name": "old"}}]});
-        assert!(
-            changes_of(&Args(&ms), DbKind::Postgres)
-                .unwrap_err()
-                .contains("change 1")
-        );
-        assert!(changes_of(&Args(&ms), DbKind::Sqlite).is_err());
-
-        // A resumable index change runs alone.
-        let index = json!({"name": "ix", "unique": false, "clustered": false,
-            "columns": ["id"], "include": [], "online": true, "resumable": true});
-        let mixed = json!({"changes": [
-            {"CreateIndex": {"table": table, "index": index}},
-            {"DropLogin": {"name": "old"}}
-        ]});
-        assert!(
-            changes_of(&Args(&mixed), DbKind::MsSql)
-                .unwrap_err()
-                .contains("on its own")
-        );
-    }
-
-    #[test]
-    fn preview_changes_reads_the_engine_it_is_given() {
-        let ms = json!({"engine": "sqlserver", "changes": [{"DropLogin": {"name": "old"}}]});
-        assert_eq!(engine_of(&Args(&ms)).unwrap(), DbKind::MsSql);
-        assert!(preview_changes(&Args(&ms)).is_ok());
-        let pg = json!({"changes": [{"DropRole": {"name": "old"}}]});
-        assert_eq!(engine_of(&Args(&pg)).unwrap(), DbKind::Postgres);
-        assert!(preview_changes(&Args(&pg)).is_ok());
-        assert!(engine_of(&Args(&json!({"engine": "mysql"}))).is_err());
     }
 
     fn columns() -> Vec<kubiq_db::ColumnMeta> {

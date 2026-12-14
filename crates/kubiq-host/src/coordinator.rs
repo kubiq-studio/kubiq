@@ -21,9 +21,12 @@ use kubiq_proto::conversation::{
 };
 use kubiq_proto::files::{FileError, FileVersion};
 use kubiq_proto::ids::{
-    AskId, KbSourceId, NavId, PaneId, ProjectId, SearchId, SessionId, SshProfileId, SuggestId, ToolId,
+    AskId, KbSourceId, NavId, PaneId, ProjectId, SearchId, SessionId, SshProfileId, SuggestId,
+    ToolId,
 };
-use kubiq_proto::messages::{AgentPicks, CatalogueModel, Message, Secret, TaskField, WorkspaceInfo};
+use kubiq_proto::messages::{
+    AgentPicks, CatalogueModel, Message, Secret, TaskField, WorkspaceInfo,
+};
 use kubiq_proto::notifications::{Family, NotificationRequest};
 use kubiq_proto::projects::{IndexLevel, ProjectHealth, Scope, TrustKind};
 use kubiq_proto::settings::{DroneModeKind, SettingsLayer, SshProfile};
@@ -62,6 +65,9 @@ use crate::work::Work;
 
 /// The geometry a pane starts at, before the emulator has measured its own bounds and said what it
 /// really is. The harness is told the truth a frame later, by [`Message::TerminalResize`].
+/// How far back a stats reading carries usage rows: 62 days. The page draws at most 30 days and
+/// compares them with the 30 before. The two extra days cover the zone offset of a local day.
+const HISTORY_WINDOW_SECS: i64 = 62 * 24 * 3600;
 const INITIAL_COLS: u16 = 80;
 const INITIAL_ROWS: u16 = 24;
 
@@ -216,11 +222,14 @@ pub fn start(
         pending,
         drones,
         crate::runbook::Registry::new(),
+        crate::ext::Registry::new(),
+        crate::mcp::ext::Registry::new(),
     )
 }
 
 /// [`start`], with the runbook providers an edition registered (templating and history,
-/// `crate::runbook`). The base binary hands in an empty registry.
+/// `crate::runbook`), its extension handlers (`crate::ext`, `D265`) and its MCP servers
+/// (`crate::mcp::ext`, `D268`). The base binary hands in three empty registries.
 #[allow(clippy::too_many_arguments)]
 pub fn start_with(
     host: HostEnd,
@@ -233,14 +242,17 @@ pub fn start_with(
     pending: Vec<Reply>,
     drones: crate::drone_modes::DroneModes,
     runbooks: crate::runbook::Registry,
+    exts: crate::ext::Registry,
+    mcp_servers: crate::mcp::ext::Registry,
 ) {
     thread::Builder::new()
         .name("kubiq-coordinator".to_string())
         .spawn(move || {
             let mut coordinator = Coordinator::new(
                 host, root, projects, work, settings, providers, runners, pending, drones,
-                runbooks,
+                runbooks, mcp_servers,
             );
+            coordinator.exts = exts;
             coordinator.sync_drone_modes();
             coordinator.run()
         })
@@ -305,6 +317,8 @@ struct Coordinator {
     /// The runbooks: their worker, the queue window requests are served from, the providers an
     /// edition registered. Shared with the MCP listener's `kubiq-runbook` server.
     runbooks: crate::runbook::Handle,
+    /// The extension handlers an edition registered (`D265`). Empty in the base.
+    exts: crate::ext::Registry,
     /// The notebooks: one document and at most one kernel per open `.ipynb`, shared by every
     /// window and by the `kubiq-notebook` server.
     notebooks: crate::notebook::Notebooks,
@@ -653,7 +667,9 @@ struct PendingConversation {
 }
 
 /// The library's form of a system prompt pick.
-fn library_prompt(pick: &kubiq_proto::messages::SystemPromptPick) -> agent_manager::spec::SystemPrompt {
+fn library_prompt(
+    pick: &kubiq_proto::messages::SystemPromptPick,
+) -> agent_manager::spec::SystemPrompt {
     use agent_manager::spec::SystemPromptMode as Library;
     use kubiq_proto::messages::SystemPromptMode as Proto;
     agent_manager::spec::SystemPrompt {
@@ -1110,6 +1126,7 @@ impl Coordinator {
         pending: Vec<Reply>,
         mut drones: crate::drone_modes::DroneModes,
         runbook_providers: crate::runbook::Registry,
+        mcp_servers: crate::mcp::ext::Registry,
     ) -> Self {
         drones.bind(host.mailbox(To::Everyone));
         let runners = Arc::new(runners);
@@ -1185,6 +1202,15 @@ impl Coordinator {
                 .find(|profile| profile.id == id)
         });
         let db = crate::db::Db::new(root.path.clone(), ssh_profile.clone());
+        // The PostgreSQL tool folders per major version, read from the settings at each search.
+        let tool_settings = settings.clone();
+        crate::db::utility::set_tool_dirs(Arc::new(move || {
+            tool_settings.host_shared().pg_tool_dirs.clone()
+        }));
+        // The private copies a host that ended left behind, removed off this thread.
+        let _ = std::thread::Builder::new()
+            .name("kubiq-db-sweep".into())
+            .spawn(crate::db::utility::Scratch::sweep);
         // The runbooks, built before the listener so `kubiq-runbook` reaches the same worker a
         // window does. A connection is an SSH profile of these settings, read at run time; a
         // secret's value is in the keychain, through the connector family's store.
@@ -1248,12 +1274,20 @@ impl Coordinator {
             }),
             Some(crate::mcp::BrowserReach::new(browser_commands.clone())),
             Some(crate::mcp::RemoteReach::new(remote_calls.clone())),
-            vec![
+            [
                 crate::mcp::runbook_reach(runbooks.clone()),
                 crate::mcp::notebook_reach(notebooks.clone()),
                 crate::mcp::workspaces_reach(workspace_asks.0.clone(), host.voice()),
                 crate::mcp::code_reach(code_asks.0.clone(), host.voice()),
-            ],
+            ]
+            .into_iter()
+            // An edition's servers (`D268`): into the catalogue, and served the same way.
+            .chain(mcp_servers.services(crate::mcp::ext::Reach {
+                everyone: host.mailbox(To::Everyone),
+                sql: sql.clone(),
+                db: db.reach(),
+            }))
+            .collect(),
         )
         .inspect_err(|error| {
             tracing::warn!("Kubiq's own MCP servers are not available: {error:#}");
@@ -1489,6 +1523,7 @@ impl Coordinator {
             web_assets,
             help,
             runbooks,
+            exts: crate::ext::Registry::new(),
             notebooks,
             shared_workarea,
             agents,
@@ -1593,9 +1628,13 @@ impl Coordinator {
             mem_total_bytes: meta.as_ref().and_then(|meta| meta.mem_total_bytes),
             disk_free_bytes: meta.as_ref().and_then(|meta| meta.disk_free_bytes),
             this_run: read("this run's", self.usage.as_ref().map(|u| u.this_run())),
-            // Everything ever recorded. Bounding the window is the interface's to ask for once it
-            // has an opinion about how far back a chart goes.
-            history: read("historical", self.usage.as_ref().map(|u| u.history(0))),
+            // Only the window the Token usage page reads, not every hour ever recorded.
+            history: read(
+                "historical",
+                self.usage
+                    .as_ref()
+                    .map(|u| u.history(now_ms() / 1000 - HISTORY_WINDOW_SECS)),
+            ),
         }
     }
 
@@ -1810,7 +1849,8 @@ impl Coordinator {
     /// drops now and the reaping has to be deliberate — without this, every closed window leaves a
     /// live harness behind.
     fn client_gone(&mut self, client: ClientId) {
-        self.notebooks.submit(crate::notebook::Job::ClientGone(client));
+        self.notebooks
+            .submit(crate::notebook::Job::ClientGone(client));
         self.focused.remove(&client);
         // Its mission launches will never be answered, and it can be addressed no more.
         self.missions.lock().client_gone(client);
@@ -2283,8 +2323,7 @@ impl Coordinator {
                     .unwrap_or_default();
                 // Its publishes and its workspaces' stop, before the records that relate them go.
                 let stopped = self.publishes.stop_where(|publish, _| {
-                    publish.project_id == project_id
-                        || workspaces.contains(&publish.project_id)
+                    publish.project_id == project_id || workspaces.contains(&publish.project_id)
                 });
                 self.say_publishes_stopped(stopped);
                 // Its shares and its workspaces' are deleted the same way.
@@ -2303,6 +2342,8 @@ impl Coordinator {
                 // tasks on disk are already gone. This is the memory that was left, and this
                 // is the only place that knows both services.
                 self.work.lock().forget(project_id);
+                // The plans agents named (`D267`) live in memory only.
+                self.sql.plans.forget(project_id);
                 self.git_forget(client, project_id);
                 // Dropping a watch stops its `notify` handle and ends its debounce thread — the
                 // catalogue no longer holds this project, so nothing should still be sending
@@ -2471,16 +2512,36 @@ impl Coordinator {
             // Any workspace id of the project is accepted and read as its owner. The git work
             // runs on the git thread; a record change comes back through `collect_workspaces`.
             Message::ListWorkspaces { project_id } => {
-                self.workspace_job(client, project_id, git::worktree::Op::List, git::worktree::Then::Answer);
+                self.workspace_job(
+                    client,
+                    project_id,
+                    git::worktree::Op::List,
+                    git::worktree::Then::Answer,
+                );
             }
             Message::CreateWorkspace { project_id, spec } => {
-                self.workspace_job(client, project_id, git::worktree::Op::Create(spec), git::worktree::Then::Answer);
+                self.workspace_job(
+                    client,
+                    project_id,
+                    git::worktree::Op::Create(spec),
+                    git::worktree::Then::Answer,
+                );
             }
             Message::AdoptWorkspace { project_id, path } => {
-                self.workspace_job(client, project_id, git::worktree::Op::Adopt(path), git::worktree::Then::Answer);
+                self.workspace_job(
+                    client,
+                    project_id,
+                    git::worktree::Op::Adopt(path),
+                    git::worktree::Then::Answer,
+                );
             }
             Message::PruneWorkspaces { project_id } => {
-                self.workspace_job(client, project_id, git::worktree::Op::Prune, git::worktree::Then::Answer);
+                self.workspace_job(
+                    client,
+                    project_id,
+                    git::worktree::Op::Prune,
+                    git::worktree::Then::Answer,
+                );
             }
             Message::RemoveWorkspace {
                 project_id,
@@ -3087,14 +3148,17 @@ impl Coordinator {
                 flow,
                 server,
                 scope,
-            } => self.mcp_sign_in(client, McpSignInAsk::Begin { flow, server, scope }),
-            Message::McpSignInPaste { flow, redirect_url } => self.mcp_sign_in(
+            } => self.mcp_sign_in(
                 client,
-                McpSignInAsk::Paste {
+                McpSignInAsk::Begin {
                     flow,
-                    redirect_url,
+                    server,
+                    scope,
                 },
             ),
+            Message::McpSignInPaste { flow, redirect_url } => {
+                self.mcp_sign_in(client, McpSignInAsk::Paste { flow, redirect_url })
+            }
             Message::McpSignInCancel { flow } => {
                 self.mcp_sign_in(client, McpSignInAsk::Cancel { flow })
             }
@@ -4961,7 +5025,8 @@ impl Coordinator {
                 question,
             } => {
                 let ask_id = self.armed.arm(agent_id, vec![question]);
-                self.cell_gates.insert(ask_id, (project_id, agent_id, doc, server, run));
+                self.cell_gates
+                    .insert(ask_id, (project_id, agent_id, doc, server, run));
             }
             // History is the worker's: this thread hands a job over and returns. A project the
             // catalogue does not hold gets nothing — no directory is resolved, nothing written
@@ -5018,9 +5083,9 @@ impl Coordinator {
                 let started = match self.project_root(project_id) {
                     // Its folder is on the drone, and this host would serve whatever is at the
                     // same path here.
-                    Some(_) if remote => Err(
-                        "A project that runs on a remote host cannot be published.".to_string(),
-                    ),
+                    Some(_) if remote => {
+                        Err("A project that runs on a remote host cannot be published.".to_string())
+                    }
                     Some(root) => self.publishes.start(
                         client,
                         project_id,
@@ -5258,7 +5323,19 @@ impl Coordinator {
             | Message::DbTree { .. }
             | Message::DbExportDbml { .. }
             | Message::DbTableProps { .. }
+            | Message::DbObjectProps { .. }
             | Message::DbRoles { .. }
+            | Message::DbTablespaces { .. }
+            | Message::DbSettings { .. }
+            | Message::DbActivity { .. }
+            | Message::DbSignalBackend { .. }
+            | Message::DbMaintenance { .. }
+            | Message::DbCopy { .. }
+            | Message::DbBackup { .. }
+            | Message::DbRestore { .. }
+            | Message::DbUtilityTools { .. }
+            | Message::DbRestoreFile { .. }
+            | Message::DbJobCancel { .. }
             | Message::DbAdminApply { .. }
             | Message::DbTablePage { .. }
             | Message::DbQuery { .. }
@@ -5282,6 +5359,98 @@ impl Coordinator {
                     },
                     message,
                 );
+            }
+
+            // ── the plans agents name (`D267`) ───────────────────────
+            // In memory, beside the SQL servers' writes: answered here, without a thread.
+            Message::DbPlanPublish { project_id, plan } => {
+                // the window checks the size first: a refusal here is only logged
+                if let Err(e) = self.sql.plans.keep(project_id, *plan) {
+                    tracing::warn!("a plan was not kept for agents: {e}");
+                }
+            }
+            Message::DbPlanProposalDone {
+                project_id,
+                plan,
+                proposal,
+                applied,
+            } => {
+                let Some(settled) = self.sql.plans.settle(project_id, plan, proposal) else {
+                    return;
+                };
+                self.host.mailbox(To::Everyone).send(Message::DbPlanAgent {
+                    project_id,
+                    state: Box::new(settled.state),
+                    reveal: false,
+                    node: None,
+                });
+                let p = &settled.proposal;
+                // Apply only opens the SQL in a SQL tab: the user runs it there, or does not.
+                // When it ran, the window explains again and reports the delta.
+                let text = if applied {
+                    format!(
+                        "The user opened your {} proposal {} on plan {plan} in a SQL tab:\n{}\n\
+                         Nothing has run yet. If the user runs it, Kubiq explains the statement \
+                         again and sends you the change in a later message.",
+                        p.kind.label(),
+                        p.id,
+                        p.sql
+                    )
+                } else {
+                    format!(
+                        "The user dismissed your {} proposal {} on plan {plan}. Nothing ran. Do \
+                         not propose it again.",
+                        p.kind.label(),
+                        p.id
+                    )
+                };
+                if let Some(agent) = settled.agent
+                    && let Some((owner, _)) = self.conversation_owners.get(&agent).copied()
+                {
+                    self.answer_as_turn(owner, agent, text);
+                }
+            }
+
+            // ── the extension family (`D265`) ───────────────────────
+            // Opaque: the handler registered under its id reads it. None registered is a build
+            // that does not have the edition the window speaks for: the window gets a refusal.
+            // A handler that panics is caught here, so it cannot take the coordinator down, and
+            // the window gets a refusal too. A refusal itself is never answered.
+            Message::Ext(ext) if ext.refused.is_some() => {
+                tracing::warn!("a window sent an extension refusal for {}", ext.ext);
+            }
+            Message::Ext(ext) => {
+                let project_path = ext
+                    .project_id
+                    .map(|project_id| self.kb_project_path(project_id))
+                    .unwrap_or_default();
+                let ctx = crate::ext::Ctx {
+                    client,
+                    asker: self.host.mailbox(To::Client(client)),
+                    everyone: self.host.mailbox(To::Everyone),
+                    project_path,
+                    db: self.db.reach(),
+                };
+                let asker = ctx.asker.clone();
+                match self.exts.get_mut(&ext.ext) {
+                    Some(handler) => {
+                        let refusal =
+                            ext.refusal(format!("the handler for {} failed on this host", ext.ext));
+                        let handled =
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                handler.handle(ctx, ext)
+                            }));
+                        if handled.is_err() {
+                            tracing::error!("the extension handler for {} panicked", refusal.ext);
+                            asker.send(Message::Ext(refusal));
+                        }
+                    }
+                    None => {
+                        tracing::warn!("no extension handler is registered for {}", ext.ext);
+                        let reason = format!("this host has no handler for {}", ext.ext);
+                        asker.send(Message::Ext(ext.refusal(reason)));
+                    }
+                }
             }
 
             // Response-direction variants are never received here. Dropping one silently would
@@ -6831,25 +7000,41 @@ impl Coordinator {
             .get(project_id, &agent_type, &harness_session_id);
         // The original launch's options, so the resumed run is composed the same way. The
         // account is the message's: the home the session was found in.
-        let (definition, model, thinking, mode, mcps, skills, grants, policies, system_prompt) = tracked
-            .clone()
-            .map(|row| {
-                (
-                    row.track.definition,
-                    row.model.filter(|model| !model.is_empty()),
-                    row.track.thinking,
-                    row.track.mode,
-                    row.track.mcps,
-                    row.track.skills,
-                    row.grants,
-                    row.track.policies,
-                    row.track.system_prompt,
-                )
-            })
-            .unwrap_or_default();
+        let (definition, model, thinking, mode, mcps, skills, grants, policies, system_prompt) =
+            tracked
+                .clone()
+                .map(|row| {
+                    (
+                        row.track.definition,
+                        row.model.filter(|model| !model.is_empty()),
+                        row.track.thinking,
+                        row.track.mode,
+                        row.track.mcps,
+                        row.track.skills,
+                        row.grants,
+                        row.track.policies,
+                        row.track.system_prompt,
+                    )
+                })
+                .unwrap_or_default();
         self.start_conversation(
-            client, agent_id, project_id, session_id, rel_path, agent_type, account, definition,
-            model, thinking, mode, mcps, skills, None, grants, policies, None,
+            client,
+            agent_id,
+            project_id,
+            session_id,
+            rel_path,
+            agent_type,
+            account,
+            definition,
+            model,
+            thinking,
+            mode,
+            mcps,
+            skills,
+            None,
+            grants,
+            policies,
+            None,
             system_prompt,
         );
         // `start_conversation` refuses on its own terms and says so.
@@ -8170,12 +8355,17 @@ impl Coordinator {
         if server == crate::runbook::SERVER
             && let Ok(request) = run.parse::<u64>()
             && let Some(record) = self.projects.record(project_id)
-            && let Ok(doc_ref) =
-                self.runbooks
-                    .doc(project_id, &PathBuf::from(&record.path), &doc)
+            && let Ok(doc_ref) = self
+                .runbooks
+                .doc(project_id, &PathBuf::from(&record.path), &doc)
         {
             use kubiq_runbook::service::GateDecided;
-            let said = match self.runbooks.service().decide_gate(&doc_ref, request, allow, "local-user") {
+            let said = match self.runbooks.service().decide_gate(
+                &doc_ref,
+                request,
+                allow,
+                "local-user",
+            ) {
                 Ok(GateDecided::Ran(report)) if report.refused.is_empty() => {
                     format!("the user allowed request {request}; the cells are running")
                 }
@@ -8922,15 +9112,11 @@ impl Coordinator {
         owner: ProjectId,
         binding: kubiq_proto::workspace::WorkspaceBinding,
     ) -> Option<&kubiq_proto::workspace::WorkspaceRecord> {
-        self.projects
-            .record(owner)?
-            .workspaces
-            .iter()
-            .find(|ws| {
-                ws.binding == Some(binding)
-                    && !self.removing.contains(&ws.id)
-                    && std::path::Path::new(&ws.path).is_dir()
-            })
+        self.projects.record(owner)?.workspaces.iter().find(|ws| {
+            ws.binding == Some(binding)
+                && !self.removing.contains(&ws.id)
+                && std::path::Path::new(&ws.path).is_dir()
+        })
     }
 
     /// Hand one workspace operation to the git thread, with what it needs to know of the project.
@@ -9239,8 +9425,10 @@ impl Coordinator {
             binding: Some(binding),
         };
         let client = provision.client;
-        self.provisioning
-            .insert((owner, binding), vec![BoundWaiter::Launch(Box::new(provision))]);
+        self.provisioning.insert(
+            (owner, binding),
+            vec![BoundWaiter::Launch(Box::new(provision))],
+        );
         self.workspace_job(
             client,
             owner,
@@ -9306,7 +9494,8 @@ impl Coordinator {
                     {
                         let (_, tasks) = self.work.lock().tasks(owner);
                         if !tasks.iter().any(|t| t.id == task) {
-                            let _ = answer.send(Err(format!("there is no task {task} in this project")));
+                            let _ = answer
+                                .send(Err(format!("there is no task {task} in this project")));
                             continue;
                         }
                     }
@@ -11325,9 +11514,66 @@ mod tests {
             pending,
             crate::drone_modes::DroneModes::new(None, Default::default()),
             crate::runbook::Registry::new(),
+            crate::mcp::ext::Registry::new(),
         );
         let client = hub.connect();
         (coordinator, client)
+    }
+
+    /// An extension handler that answers every message with its own payload.
+    struct Echo;
+
+    impl crate::ext::Handler for Echo {
+        fn id(&self) -> &str {
+            "test.echo"
+        }
+
+        fn handle(&mut self, ctx: crate::ext::Ctx, message: kubiq_proto::ext::ExtMessage) {
+            ctx.asker.send(Message::Ext(message));
+        }
+    }
+
+    /// An extension handler that panics on every message.
+    struct Boom;
+
+    impl crate::ext::Handler for Boom {
+        fn id(&self) -> &str {
+            "test.boom"
+        }
+
+        fn handle(&mut self, _: crate::ext::Ctx, _: kubiq_proto::ext::ExtMessage) {
+            panic!("boom");
+        }
+    }
+
+    /// `D265`: an `Ext` message reaches the handler registered under its id, which answers the
+    /// window that asked. A message for an id nobody registered, and one whose handler panics,
+    /// is answered with a refusal, and the coordinator lives on. A refusal is never answered.
+    #[test]
+    fn an_ext_message_reaches_its_handler_and_the_answer_reaches_the_asker() {
+        let (mut coordinator, client) = test_coordinator();
+        coordinator.exts.register(Box::new(Echo));
+        coordinator.exts.register(Box::new(Boom));
+        let ext = kubiq_proto::ext::ExtMessage::new("test.echo", &42u32).unwrap();
+        coordinator.dispatch(client.id(), Message::Ext(ext.clone()));
+        let other = kubiq_proto::ext::ExtMessage::new("test.nobody", &1u32).unwrap();
+        coordinator.dispatch(client.id(), Message::Ext(other.clone()));
+        coordinator.dispatch(client.id(), Message::Ext(other.refusal("x")));
+        let boom = kubiq_proto::ext::ExtMessage::new("test.boom", &1u32).unwrap();
+        coordinator.dispatch(client.id(), Message::Ext(boom));
+        let answers: Vec<_> = drain_all(&client)
+            .into_iter()
+            .filter_map(|message| match message {
+                Message::Ext(ext) => Some(ext),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(answers.len(), 3, "{answers:?}");
+        assert_eq!(answers[0], ext);
+        assert_eq!(answers[1].ext, "test.nobody");
+        assert!(answers[1].refused.is_some());
+        assert_eq!(answers[2].ext, "test.boom");
+        assert!(answers[2].refused.is_some());
     }
 
     #[test]
@@ -12341,7 +12587,11 @@ mod tests {
         }
         coordinator.remember_conversation(agent_id);
         let row = conversation_record::load(&coordinator.sessions(), agent_id).unwrap();
-        assert_eq!(row.system_prompt.as_ref(), Some(&pick), "the row keeps the pick");
+        assert_eq!(
+            row.system_prompt.as_ref(),
+            Some(&pick),
+            "the row keeps the pick"
+        );
 
         // After a restart only the row is left: the revive reads the pick from it.
         coordinator.pending_conversations.remove(&agent_id);
@@ -12354,7 +12604,9 @@ mod tests {
             None,
         );
         assert_eq!(
-            coordinator.pending_conversations[&agent_id].system_prompt.as_ref(),
+            coordinator.pending_conversations[&agent_id]
+                .system_prompt
+                .as_ref(),
             Some(&pick),
             "a revive from the row launches with the pick"
         );
@@ -12377,7 +12629,9 @@ mod tests {
             "hs-sp".to_string(),
         );
         assert_eq!(
-            coordinator.pending_conversations[&agent_id].system_prompt.as_ref(),
+            coordinator.pending_conversations[&agent_id]
+                .system_prompt
+                .as_ref(),
             Some(&pick),
             "a history resume launches with the pick"
         );
@@ -13188,7 +13442,10 @@ mod tests {
         );
 
         settle_workspaces(&mut coordinator);
-        let record = answered.try_recv().unwrap().expect("the tool gets the record");
+        let record = answered
+            .try_recv()
+            .unwrap()
+            .expect("the tool gets the record");
         assert_eq!(record.binding, Some(binding));
         assert_eq!(record.branch.as_deref(), Some("kubiq/bound"));
         let workspaces = &coordinator.projects.record(project).unwrap().workspaces;

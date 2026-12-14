@@ -3,11 +3,11 @@ id: tech-transport
 title: Transport contract
 kind: tech
 status: draft
-summary: The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, browser, publish, share, remote-tool, connector, repository, MCP sign-in, task-source, assist, notification, web asset, drone-mode and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant.
+summary: The complete message set the UI and the coordinator exchange — the pane, session, project, file, git, work, conversation, search, account, quota, agent definition (with its skills and MCP catalog), command-line, host browse, database, browser, publish, share, remote-tool, connector, repository, MCP sign-in, task-source, assist, notification, web asset, drone-mode, extension and carrier families, the tunnel channel beside the bus, the framing rules, and the procedure for adding a variant.
 read_when: you are adding, changing or removing a message, or wiring either half to the bus
-updated: 2026-12-14
+updated: 2026-12-13
 verified: 2026-12-11
-code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/nav.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/mcp/code_nav.rs, crates/kubiq-proto/src/workspace.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-proto/src/publish.rs, crates/kubiq-host/src/publish.rs, crates/kubiq/src/app/publish.rs, crates/kubiq-proto/src/share.rs, crates/kubiq-host/src/share/mod.rs, crates/kubiq-host/src/share/send.rs, crates/kubiq-host/src/share/pack.rs, crates/kubiq/src/app/share.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/mcp/workspaces.rs, crates/kubiq-host/src/drone_modes.rs, crates/kubiq-host/src/mcp/proxy.rs, crates/kubiq-host/src/mcp/relay.rs, crates/kubiq-host/src/mcp/auth.rs, crates/kubiq-host/src/mcp/sign_in.rs]
+code_anchors: [crates/kubiq-proto/src/messages.rs, crates/kubiq-proto/src/ext.rs, crates/kubiq-host/src/ext.rs, crates/kubiq-host/src/mcp/ext.rs, crates/kubiq-proto/src/nav.rs, crates/kubiq-host/src/nav/mod.rs, crates/kubiq-host/src/mcp/code_nav.rs, crates/kubiq-proto/src/workspace.rs, crates/kubiq-proto/src/policy.rs, crates/kubiq-proto/src/ask.rs, crates/kubiq-host/src/ask.rs, crates/kubiq-host/src/armed.rs, crates/kubiq-host/src/mcp/ask.rs, crates/kubiq-proto/src/quota.rs, crates/kubiq-host/src/quota.rs, crates/kubiq-host/src/web_assets/mod.rs, crates/kubiq-proto/src/connectors.rs, crates/kubiq-proto/src/ids.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-proto/src/remote_tools.rs, crates/kubiq-proto/src/tunnel.rs, crates/kubiq-tunnel/src/mux.rs, crates/kubiq-tunnel/src/registry.rs, crates/kubiq-tunnel/src/pin.rs, crates/kubiq-tunnel/src/tls.rs, crates/kubiq-tunnel/src/duplex.rs, crates/kubiq-tunnel/src/proxy.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-proto/src/publish.rs, crates/kubiq-host/src/publish.rs, crates/kubiq/src/app/publish.rs, crates/kubiq-proto/src/share.rs, crates/kubiq-host/src/share/mod.rs, crates/kubiq-host/src/share/send.rs, crates/kubiq-host/src/share/pack.rs, crates/kubiq/src/app/share.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq-host/src/mcp/remote.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/feedback.rs, crates/kubiq-host/src/feedback/mod.rs, crates/kubiq-host/src/feedback/api.rs, crates/kubiq-host/src/feedback/issues.rs, crates/kubiq-host/src/feedback/keychain.rs, crates/kubiq-proto/src/update.rs, crates/kubiq-host/src/updates/mod.rs, crates/kubiq-host/src/updates/feed.rs, crates/kubiq-host/src/updates/apply.rs, crates/kubiq-proto/src/files.rs, crates/kubiq-proto/src/git.rs, crates/kubiq-proto/src/work.rs, crates/kubiq-host/src/work/mod.rs, crates/kubiq-proto/src/conversation.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-proto/src/tasksrc.rs, crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/assist.rs, crates/kubiq-proto/src/notifications.rs, crates/kubiq-proto/src/tools.rs, crates/kubiq-host/src/notifications/mod.rs, crates/kubiq-host/src/assist/mod.rs, crates/kubiq-host/src/assist/api.rs, crates/kubiq-host/src/assist/providers.rs, crates/kubiq-host/src/assist/subject.rs, crates/kubiq-host/src/assist/stub.rs, crates/kubiq-host/src/conversation.rs, crates/kubiq-host/src/conversation_record.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq-proto/src/wire.rs, crates/kubiq-proto/src/mcp.rs, crates/kubiq-proto/src/catalog.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-proto/src/plan.rs, crates/kubiq-host/src/plan/mod.rs, crates/kubiq-host/src/store/plan.rs, crates/kubiq-host/src/mcp/plan.rs, crates/kubiq-proto/src/mission.rs, crates/kubiq-host/src/mission/mod.rs, crates/kubiq-host/src/mission/runner.rs, crates/kubiq-host/src/mcp/tasks.rs, crates/kubiq-host/src/mcp/mission.rs, crates/kubiq-host/src/mcp/catalogue.rs, crates/kubiq-host/src/mcp/registry.rs, crates/kubiq-host/src/mcp/workspaces.rs, crates/kubiq-host/src/drone_modes.rs, crates/kubiq-host/src/mcp/proxy.rs, crates/kubiq-host/src/mcp/relay.rs, crates/kubiq-host/src/mcp/auth.rs, crates/kubiq-host/src/mcp/sign_in.rs]
 depends_on: [tech-architecture]
 review_cycle: monthly
 ---
@@ -1401,24 +1401,39 @@ configuration, a typed `Value`, a `ResultSet`, a `TableRef`, a `RowEdit`, a `Pla
 `crates/kubiq-db` and re-exported by `crates/kubiq-proto/src/db.rs`, which adds only the records
 below.
 
-Five ids, in `ids.rs`: `DbConnId` — minted by the **host** on the first save, on `AiProviderId`'s
+Seven ids, in `ids.rs`: `DbConnId` — minted by the **host** on the first save, on `AiProviderId`'s
 discipline, stable across a rename; `DbSessionId` — minted by the **interface**, one per table or SQL
 tab, so a reply for a closed tab is discarded by id; `DbQueryId` — minted by the interface per run,
 `SearchId`'s discipline, and the handle `DbCancel` stops a statement by; `DbProbeId` — one Test;
-`DbExportId` — one DBML export, minted by the interface.
+`DbExportId` — one DBML export, minted by the interface; `DbJobId` — one maintenance, backup, restore,
+import or export job, minted by the interface, the handle `DbJobCancel` stops it by; `DbPlanId` —
+one plan agents can name, minted by the host for `explain` and `analyze_plan` and by the interface
+for a plan tab's "Ask agent" (`D267`).
 
 | Message | Direction | Payload | Responds with |
 |---|---|---|---|
 | `DbConnections` | UI → host | `project_id` | `DbConnectionsListed` |
-| `SaveDbConnection` | UI → host | `project_id`, `id?`, `config` (password `None`), `password` (`SecretEdit`), `remember`, `agent?` (`DbAgentSettings`; `None` keeps what is saved), `ssh?` (`SshProfileId` to tunnel through; `None` is direct, always the whole choice), `advanced` (the advanced mode; the host stores it only for a writable PostgreSQL or SQL Server connection) | `DbConnectionsListed` |
+| `SaveDbConnection` | UI → host | `project_id`, `id?`, `config` (password `None`), `password` (`SecretEdit`), `remember`, `agent?` (`DbAgentSettings`; `None` keeps what is saved), `ssh?` (`SshProfileId` to tunnel through; `None` is direct, always the whole choice), `advanced` (the PostgreSQL advanced mode; the host stores it only for a writable PostgreSQL connection) | `DbConnectionsListed` |
 | `DeleteDbConnection` | UI → host | `project_id`, `id` | `DbConnectionsListed`; its sessions close and its sealed password goes |
 | `TestDbConnection` | UI → host | `project_id`, `probe`, `id?`, `config`, `password` (`Keep` = the saved one), `ssh?` (the profile the Test tunnels through) | `DbTested` |
 | `DbPassword` | UI → host | `project_id`, `conn`, `password` (`Secret`), `remember` | `DbConnectionState` |
 | `DbTree` | UI → host | `project_id`, `conn`, `node` (`DbNode`) | `DbTreeListing` |
 | `DbExportDbml` | UI → host | `project_id`, `conn`, `request` (`DbExportId`), `database?` (`None` = the session's current one), `scope` (`StructureScope`) — runs on the window's tree session, catalog reads only | `DbDbmlReady` |
-| `DbTableProps` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `table` (`TableRef`) — runs on the window's tree session, catalog reads only; PostgreSQL or SQL Server with the advanced mode on | `DbTablePropsResult` |
-| `DbRoles` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`) — runs on the window's tree session, catalog reads only; PostgreSQL or SQL Server with the advanced mode on | `DbRolesResult` |
-| `DbAdminApply` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `database?`, `changes` (`AdminBatch`, an engine enum with a `Pg` variant of `PgChange`s) — the changes travel as structures and the host renders them, and runs a batch only on a connection of its engine; one transaction unless a change cannot run in one, and such a `CONCURRENTLY` index change must be alone in its batch; PostgreSQL or SQL Server with the advanced mode on, not read-only | `DbAdminApplied` |
+| `DbTableProps` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `table` (`TableRef`) — runs on the window's tree session, catalog reads only; PostgreSQL with the advanced mode on | `DbTablePropsResult` |
+| `DbObjectProps` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `object` (`PgObjectRef`: a database, schema, view, sequence or function) — as `DbTableProps`, in the database the reference names | `DbObjectPropsResult` |
+| `DbRoles` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`) — runs on the window's tree session, catalog reads only; PostgreSQL with the advanced mode on | `DbRolesResult` |
+| `DbTablespaces` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`) — as `DbRoles` | `DbTablespacesResult` |
+| `DbSettings` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`) — as `DbRoles` | `DbSettingsResult` |
+| `DbActivity` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `database?` (`None` = all) — runs on the window's tree session, catalog reads only; PostgreSQL with the advanced mode on; the panel polls it | `DbActivityResult` |
+| `DbSignalBackend` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `pid`, `terminate` (`false` = cancel the query) — PostgreSQL with the advanced mode on, not read-only | `DbBackendSignaled` |
+| `DbMaintenance` | UI → host | `project_id`, `conn`, `job` (`DbJobId`), `database?`, `target` (`MaintenanceTarget`), `action` (`MaintenanceAction`) — runs autocommitted on the window's admin session of the connection, in `database` (else the one the connection opened on), under `statement_timeout = 0`; PostgreSQL with the advanced mode on, not read-only | `DbJobStarted`, `DbJobOutput`s, `DbJobFinished` |
+| `DbBackup` | UI → host | `project_id`, `conn`, `job`, `database`, `file` (a host path; relative is in the project's folder), `options` (`DumpOptions`) — `pg_dump` on the window's utility session of the connection (not the admin session, so a maintenance job does not wait behind it), connected as the session dialled (an SSH tunnel's port), the password in `PGPASSWORD` only; a `pg_dump` older than the server is refused; the statistics flags need `pg_dump` 18, and `--statistics` does not go with schema only or data only; PostgreSQL with the advanced mode on | `DbJobStarted` (the command line, password masked), `DbJobOutput`s (the tool's lines, no severity), `DbJobFinished` |
+| `DbRestore` | UI → host | `project_id`, `conn`, `job`, `database` (the target), `file` (inside the project's folder, relative or absolute; a regular file or a directory archive; the project must be known), `options` (`RestoreOptions`: also `functions`, `triggers`, `indexes` and `toc`, the dump ids to restore) — an archive through `pg_restore`, a plain SQL file through a `psql` with `\restrict` (else refused); the statistics flags need tool and server 18; a non-empty `toc` goes to `pg_restore --use-list` through a list file in a private temporary folder; otherwise as `DbBackup` | as `DbBackup` |
+| `DbUtilityTools` | UI → host | `project_id`, `conn`, `server` (`PgVersion`) — the tools the host picks for a server of that version: the per-major folders of the PostgreSQL tools setting first (absolute paths only), then `PATH` and the install folders; one search in flight for each window, a second ask is dropped | `DbUtilityToolsFound` |
+| `DbRestoreFile` | UI → host | `project_id`, `conn`, `file` (as `DbRestore`'s: inside the project's folder) — reads an archive's entries with the newest `pg_restore --list` found, or a regular SQL file's text (at most 8 MiB, the read bounded); one read in flight for each window, a second is refused | `DbRestoreFileRead` |
+| `DbCopy` | UI → host | `project_id`, `conn`, `job`, `database?`, `spec` (`CopySpec`: direction, a table with its columns or, for an export only, a view whose rows go through `COPY (SELECT …) TO STDOUT`, `CopyOptions`), `path` (a host path; relative is in the project's folder) — one `COPY … FROM STDIN` or `TO STDOUT` on the window's admin session; the host reads or writes the file and streams it over the driver's COPY protocol; an export writes a new `.<file>.<job>.part` beside the file and renames it on success; PostgreSQL with the advanced mode on, an import not read-only | `DbJobStarted`, `DbJobProgress`es, `DbJobOutput`s (an import's server notices, then one line of rows and bytes), `DbJobFinished` |
+| `DbJobCancel` | UI → host | `project_id`, `conn`, `job` | nothing — the job ends `Cancelled` through `pg_cancel_backend` (a backup or restore: the tool is killed), or without `DbJobStarted` when it was still queued |
+| `DbAdminApply` | UI → host | `project_id`, `conn`, `request` (`DbQueryId`), `database?`, `changes[]` (`PgChange`) — the changes travel as structures and the host renders them; one transaction unless a change cannot run in one, and such a change (a `CONCURRENTLY` index change, `CREATE` or `DROP TABLESPACE`, `CREATE` or `DROP DATABASE`, `ALTER DATABASE … SET TABLESPACE`) must be alone in its batch; a database-level batch that cannot connect to `postgres` runs in `template1` when nothing in it acts on `template1`; the host refuses a change the server's version cannot run (`Unsupported`); PostgreSQL with the advanced mode on, not read-only | `DbAdminApplied` |
 | `DbTablePage` | UI → host | `project_id`, `conn`, `session`, `query`, `table` (`TableRef`), `filter`, `order_by`, `limit`, `offset`, `count`, `read_only` | `DbTablePageResult` |
 | `DbQuery` | UI → host | `project_id`, `conn`, `session`, `query`, `database?`, `statements[]`, `run` (`DbRun`), `opts` (`DbRunOptions`) | one `DbQueryResult` per statement |
 | `DbApplyEdits` | UI → host | `project_id`, `conn`, `session`, `query`, `table`, `edits[]` (`RowEdit`) | `DbEditsApplied` |
@@ -1431,8 +1446,19 @@ tab, so a reply for a closed tab is discarded by id; `DbQueryId` — minted by t
 | `DbConnectionState` | host → UI | `project_id`, `conn`, `state` (`DbConnState`) | — |
 | `DbTreeListing` | host → UI | `project_id`, `conn`, `node`, `result` (`Result<DbListing, DbFailure>`) | — |
 | `DbDbmlReady` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<String /* DBML */, DbFailure>`) | — |
-| `DbTablePropsResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<Box<admin::TableProps>, DbFailure>`, an engine enum) — `Unsupported` off an advanced engine, with the mode off, or on SQL Server until the host serves it, `Unavailable` from a drone | — |
-| `DbRolesResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<Principals, DbFailure>`, an engine enum) — `Unsupported` off an advanced engine, with the mode off, or on SQL Server until the host serves it, `Unavailable` from a drone | — |
+| `DbTablePropsResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<Box<TableProps>, DbFailure>`) — `Unsupported` off PostgreSQL or with the mode off, `Unavailable` from a drone | — |
+| `DbObjectPropsResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<Box<PgObjectProps>, DbFailure>`) — the version, the role and tablespace names, the `PgObject` and its DDL; failures as `DbTablePropsResult` | — |
+| `DbRolesResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<Vec<PgRole>, DbFailure>`) — `Unsupported` off PostgreSQL or with the mode off, `Unavailable` from a drone | — |
+| `DbTablespacesResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<PgTablespaces, DbFailure>`) — the tablespaces and every role name; failures as `DbRolesResult` | — |
+| `DbSettingsResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<Vec<PgSetting>, DbFailure>`) — the rows of `pg_settings`; failures as `DbRolesResult` | — |
+| `DbActivityResult` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<Box<PgActivity>, DbFailure>`) — sessions, locks, prepared transactions and counters with the server's sample time; failures as `DbRolesResult` | — |
+| `DbBackendSignaled` | host → UI | `project_id`, `conn`, `request`, `pid`, `terminate`, `result` (`Result<bool /* the server's answer */, DbFailure>`) — `ReadOnly` on a read-only connection, failures as `DbRolesResult` | — |
+| `DbJobStarted` | host → UI | `project_id`, `conn`, `job`, `statement` (the host's rendering) | — |
+| `DbJobOutput` | host → UI | `project_id`, `job`, `lines[]` (`PgNotice`) — batched, at most every 250 ms, never after `DbJobFinished` | — |
+| `DbJobProgress` | host → UI | `project_id`, `job`, `done` (bytes), `total?` (the file's size on import, `None` on export until the end) — at most every 250 ms, the last one before `DbJobFinished` | — |
+| `DbJobFinished` | host → UI | `project_id`, `job`, `result` (`Result<(), DbFailure>`; `Cancelled` after `DbJobCancel`), `elapsed_ms` — `Unsupported` off PostgreSQL or with the mode off, `ReadOnly` on a read-only connection, `Unavailable` from a drone | — |
+| `DbUtilityToolsFound` | host → UI | `project_id`, `conn`, `tools[]` (`FoundTool`: the tool, its path, its version) — a tool the host cannot find is not in the list | — |
+| `DbRestoreFileRead` | host → UI | `project_id`, `conn`, `file`, `result` (`Result<RestoreFile, DbFailure>`: an archive's database name and `pg_restore --list` entries, or a script's text) | — |
 | `DbAdminApplied` | host → UI | `project_id`, `conn`, `request`, `result` (`Result<u32 /* statements run */, DbEditFailure>`) — `index` is the failing change (rendering or running), and `statement` its failing statement, with a password masked | — |
 | `DbTablePageResult` | host → UI | `project_id`, `session`, `query`, `result` (`Result<DbPage, DbFailure>`), `elapsed_ms` | — |
 | `DbQueryResult` | host → UI | `project_id`, `session`, `query`, `index`, `last`, `result` (`Result<DbOutcome, DbFailure>`), `elapsed_ms` | — |
@@ -1443,9 +1469,12 @@ tab, so a reply for a closed tab is discarded by id; `DbQueryId` — minted by t
 | `DbEditorEdit` | UI → host | `project_id`, `session`, `text`, `base_rev` | `DbEditorChanged` |
 | `DbEditorsListed` | host → UI | `project_id`, `editors[]` (`DbEditor`) | — |
 | `DbEditorChanged` | host → UI | `project_id`, `editor` (`DbEditor`), `reveal` | — |
+| `DbPlanPublish` | UI → host | `project_id`, `plan` (`DbPlanShared`) — a plan tab's "Ask agent"; a plan the host holds keeps its notes, proposals and agent | — |
+| `DbPlanProposalDone` | UI → host | `project_id`, `plan` (`DbPlanId`), `proposal` (`u32`), `applied` (the SQL went to a SQL tab, nothing ran yet) — the host drops the card and prompts the agent that proposed it once | `DbPlanAgent`, to everyone |
+| `DbPlanAgent` | host → UI | `project_id`, `state` (`DbPlanAgentState`), `reveal`, `node?` (`u32`) — after `show_plan`, `annotate_plan`, `propose` or a settled proposal. `state.plan.raw` is empty after the first message for a plan, unless `reveal`. The window opens a tab only from a message with the plan text, and a plan whose tab the user closed only on `reveal`. It never takes focus | — |
 | `DbAgentRun` | host → UI | `project_id`, `session`, `query`, `statements[]` | `DbQueryResult`s, to everyone, for the same `session` and `query` |
 
-`DbConnectionsListed`, `DbConnectionState`, `DbEditorChanged`, `DbAgentRun` and an agent run's
+`DbConnectionsListed`, `DbConnectionState`, `DbEditorChanged`, `DbPlanAgent`, `DbAgentRun` and an agent run's
 `DbQueryResult`s go to every window of the project, as
 `KbSourcesListed` does, so a settings form and an explorer agree by construction. Every other reply
 goes to the asker only.
@@ -1456,18 +1485,28 @@ goes to the asker only.
 | `DbAgentSettings` | `access` (`DbAgentAccess`), `default` (the connection an agent gets when it names none; at most one per project, never at `none`), `description` |
 | `DbAgentAccess` | `none` (default) · `ro` · `rw` — serialised lowercase |
 | `DbEditor` | `name`, `session` (`DbSessionId`), `conn`, `database?`, `text`, `rev` (bumped per change), `agent_key?`, `agent_title?` — a shared query editor, in the host's memory |
+| `DbPlanShared` | `id` (`DbPlanId`), `title`, `sql` (empty when not known), `raw` (the plan in its own format, at most `MAX_SHARED_PLAN`, 4 MiB), `conn?`, `database?`, `redacted` (`$n` in place of literals, in `sql`, `raw` and `title`) |
+| `DbPlanNote` | `node?` (`u32`, pre-order; none for the whole plan), `text`, `agent` (the agent's title) |
+| `DbProposalKind` | `index` · `rewrite` · `analyze` · `vacuum` · `setting` — serialised snake case |
+| `DbPlanProposal` | `id` (`u32`, from 1 per plan), `kind`, `sql`, `reason`, `findings[]` (`u32`, places in the plan's findings), `agent` (the title), `agent_id?` (`AgentId`, the proposer, told when it is settled) |
+| `DbPlanAgentState` | `plan` (`DbPlanShared`), `agent_title` (empty while unbound), `agent?` (`AgentId`), `notes[]`, `proposals[]` — the whole state, sent each time |
 | `PasswordState` | `None` · `Saved` · `Missing` (filed, cannot be opened) · `Session` (in the host's memory only) |
 | `SecretEdit` | `Keep` · `Set(Secret)` · `Clear` |
 | `DbKeystore` | `Ready` · `Unavailable(reason)` |
 | `DbNode` | `Databases` · `Schemas { database }` · `Objects { database, schema? }` · `Columns { table }` |
 | `DbListing` | `Names[]` · `Objects[]` (`DbObject`) · `Columns[]` (`ColumnMeta`) |
 | `StructureScope` | `schema?` (`None` = every schema bar the system ones; ignored without a schema level), `tables[]` (empty = all; each `name` or `schema.name`) — defined in `kubiq_db::dbml` |
-| `DbRun` | `Query` · `Explain { analyze }` |
+| `DbRun` | `Query` · `Explain { analyze, buffers, confirmed, generic_plan, memory, serialize, timing_off }` (every field but `analyze` defaults to `false`; PostgreSQL only, other engines ignore them. `confirmed`: the user agreed that the analyze may write. The last four ask for `GENERIC_PLAN`, `MEMORY`, `SERIALIZE` and `TIMING OFF`, and the capture drops each one the server version or the analyze flag does not allow) · `WhatIf { index, buffers, generic_plan }` (PostgreSQL with HypoPG: the plain plan as if `index`, one `CREATE INDEX`, existed. Always read-only, and nothing is built. A database without HypoPG fails it) |
 | `DbRunOptions` | `read_only`, `timeout_ms?`, `row_limit?` |
 | `DbOutcome` | `Rows(ResultSet)` · `Affected(u64)` · `Plan(Plan)` |
+| `MaintenanceTarget` | `Database { name }` · `Schema { name }` · `Table { schema, name }` · `Index { schema, name }` — defined in `kubiq_db::pg::maintenance` |
+| `MaintenanceAction` | `Vacuum(VacuumOptions)` · `Analyze(AnalyzeOptions)` · `Reindex(ReindexOptions)` · `Cluster(ClusterOptions)` — options travel as structures, the host renders the statement for the server's version |
+| `VacuumOptions` | `full`, `freeze`, `verbose`, `analyze`, `disable_page_skipping`, `skip_locked`, `index_cleanup?` (`IndexCleanup`: `Auto` · `On` · `Off`), `process_toast?`, `truncate?`, `parallel?`, `buffer_usage_limit?` — every field serde default |
+| `AnalyzeOptions` · `ReindexOptions` · `ClusterOptions` | `verbose`, `skip_locked` · `concurrently`, `verbose`, `tablespace?` · `verbose`, `index?` |
+| `PgNotice` | `severity` (`INFO`, `NOTICE`, `WARNING`, …), `message` — one server notice |
 | `DbPage` | `columns[]` (the table's own, key and defaults filled), `rows` (`ResultSet`), `exact_count?` |
 | `DbFailure` | `kind` (`DbFailureKind`), `message`, `position?` |
-| `DbFailureKind` | `Config` · `Connect` · `Query` · `ReadOnly` · `Cancelled` · `Timeout` · `NeedsPassword` · `NotFound` · `Disconnected` · `Unsupported` · `Unavailable` |
+| `DbFailureKind` | `Config` · `Connect` · `Query` · `ReadOnly` · `Cancelled` · `Timeout` · `NeedsPassword` · `NotFound` · `Disconnected` · `Unsupported` · `Unavailable` · `NeedsConfirm` (nothing ran: an analyze inside an open read-write transaction needs a confirmed resend) |
 | `DbEditFailure` | `index`, `statement`, `failure` — `index` is the failing item of the batch: the change for `DbAdminApplied`, the row edit for `DbEditsApplied` (one statement each). `statement` is the failing statement as logged, a secret masked, or empty when nothing ran |
 | `DbConnState` | `Idle` · `Connecting` · `Connected { server }` · `NeedsPassword` · `Failed(DbFailure)` |
 
@@ -3216,7 +3255,8 @@ a form opened on, and every field the user then changed is the user saying other
 **The MCP catalogue rides here** because an agent definition is where a pick is saved. `Mcps` answers with an
 `McpInfo` per server this *build* offers — a slug, a title, a paragraph, and an `McpToolInfo` per
 tool — `project-info`, `manage-kubiq-tasks`, `use-task`, `kubiq-kb`, `kubiq-doc` and the rest of
-`mcp::catalogue::SERVERS` — and
+`mcp::catalogue::SERVERS`, then the servers an edition registered in `Contributions::mcp_servers`
+(`mcp::ext`, `D268`), which the host adds to the catalogue as it starts — and
 `AgentDefinition.mcps` and
 `StartConversation.mcps` both name one of those slugs. Nothing on
 the wire says how a server is reached: the host binds one loopback port and hands each run a URL
@@ -4157,6 +4197,38 @@ and forgotten. A failure is a state, never a refusal of the write that caused it
 
 `HOST_SETTINGS_SCHEMA` is 27 for the field: an older build drops every mode, and its token, on its
 next write.
+
+## The extension family
+
+An edition's own messages, in one opaque envelope (`D265`). The base names no edition message.
+
+| Message | Direction | Payload | Responds with |
+|---|---|---|---|
+| `Ext` | either → either | `ExtMessage { ext, project_id?, pane_id?, payload, refused? }` | whatever the edition's handler sends, or a refusal |
+
+**The base reads four fields and never the payload.** `ext` is an owner-prefixed extension id
+(`studio.pg`). `project_id` routes the message to the host that serves the project, through
+`Message::project_id()`, and the host resolves the project's folder for the handler. A message
+with no project goes to the window's active host. `pane_id` routes it to the host that owns the
+pane, through `pane_id_of`. `payload` is a JSON value. The edition writes it with
+`ExtMessage::new` and reads it with `ExtMessage::decode`. `refused` is the base's own: only a host
+sets it.
+
+**The host hands it to one handler.** `kubiq_host::ext::Registry` holds the edition's handlers by
+id, empty in the base. The handler gets the asker's and every window's mailbox, the project's
+folder and `DbReach`, and it chooses the address of its answer. An edition's MCP server
+(`kubiq_host::mcp::ext`, `D268`) can send `Ext` too: it gets every window's mailbox, and a draft an
+agent proposes reaches a window unasked. The handler runs on the coordinator's thread
+and must not block. **A message the host cannot hand on gets a refusal**
+(`ExtMessage::refusal`): the same `ext`, `project_id` and `pane_id`, a `null` payload and a
+sentence in `refused`, sent to the asker. A host sends one when no handler is registered under the
+id, when the handler panics (the coordinator catches the panic and lives on), and when the host is
+a drone, which registers no handler. A refusal is never answered. **A window hands an inbound one
+to one receiver**, `kubiq::ext::message`, registered under the same id, refusals included, and
+drops and logs one with no receiver. The base registers one demo receiver, `kubiq.ext-demo`, and
+one demo panel, `kubiq.ext-demo-panel` (home region Bottom). The kitchen sink's extension page sends
+`kubiq.ext-demo`, which no host handler serves, so the refusal comes back to the receiver and the
+page shows it.
 
 ## The tunnel channel — not a family
 

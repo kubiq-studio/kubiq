@@ -125,6 +125,27 @@ impl AppState {
         result: Result<Box<TableProps>, DbFailure>,
         cx: &mut Context<Self>,
     ) {
+        // The explorer's Copy DDL asked for these properties: their DDL goes to the clipboard.
+        if let Some(open) = self.projects.get_mut(&project)
+            && let Some(at) = open.db.ddl_copies.iter().position(|r| *r == request)
+        {
+            open.db.ddl_copies.remove(at);
+            match result {
+                Ok(props) => {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(props.ddl));
+                    self.toast(crate::state::settings::Status::Ok, "DDL copied.", cx);
+                }
+                Err(failure) => self.toast(
+                    crate::state::settings::Status::Error,
+                    &format!(
+                        "Cannot copy the DDL: {}",
+                        crate::state::db::table::describe_failure(&failure)
+                    ),
+                    cx,
+                ),
+            }
+            return;
+        }
         let Some(tab) = self.projects.get_mut(&project).and_then(|open| {
             open.db
                 .tables
@@ -190,7 +211,7 @@ impl AppState {
     fn db_table_ddl(&self, key: &str, cx: &App) -> Option<String> {
         let (_, tab) = self.db_tab_with_db(key, cx)?;
         match &tab.props {
-            Some(Ok(props)) => Some(props.ddl().to_string()),
+            Some(Ok(props)) => Some(props.ddl.clone()),
             _ => None,
         }
     }

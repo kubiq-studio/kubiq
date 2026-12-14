@@ -217,6 +217,30 @@ fn a_session_serves_a_terminal_and_the_files_beside_it() {
         _ => None,
     });
 
+    // A maintenance job is refused as `Unavailable`, by its job id: a drone has no database.
+    let job = kubiq_proto::ids::DbJobId::generate();
+    session.say(Message::DbMaintenance {
+        project_id,
+        conn: kubiq_proto::ids::DbConnId::generate(),
+        job,
+        database: None,
+        target: kubiq_proto::db::MaintenanceTarget::Database {
+            name: "app".to_string(),
+        },
+        action: kubiq_proto::db::MaintenanceAction::Analyze(Default::default()),
+    });
+    session.wait_for("DbJobFinished", |message| match message {
+        Message::DbJobFinished {
+            job: done,
+            result: Err(failure),
+            ..
+        } if *done == job => {
+            assert_eq!(failure.kind, kubiq_proto::db::DbFailureKind::Unavailable);
+            Some(())
+        }
+        _ => None,
+    });
+
     // Closing takes the pseudo-terminal with it.
     session.say(Message::CloseWorkspace { pane_id });
     session.wait_for("PaneExited", |message| match message {

@@ -98,7 +98,6 @@ mod structure;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-pub use mssql::{MsSql, MsStep};
 pub use sqlite::create_sqlite_database;
 
 use crate::conn::{ConnectionConfig, DbKind};
@@ -119,6 +118,14 @@ pub trait CancelHandle: Send + Sync {
     /// `Ok` means the request was sent, not that anything was running. Postgres and MySQL open a
     /// short side connection for it, so this may block for a round trip (or a connect timeout).
     fn cancel(&self) -> Result<()>;
+
+    /// [`Self::cancel`], sent only if `still` answers `true` right before the request goes out.
+    /// A cancel that opens a side connection asks `still` after it connected, so a statement that
+    /// ended meanwhile is not hit by a request meant for it. A statement that starts between that
+    /// last check and the server acting on the request can still be hit.
+    fn cancel_if(&self, still: &dyn Fn() -> bool) -> Result<()> {
+        if still() { self.cancel() } else { Ok(()) }
+    }
 }
 
 /// A live session to one server or file. Blocking; see the module docs for threading.
@@ -157,6 +164,18 @@ pub trait Connection: Send {
     /// `None` when `connect` named none and nothing was selected since (MySQL, SQL Server).
     fn current_database(&self) -> Option<String>;
 
+    /// The database the connection opened on, before any [`Self::use_database`]. `None` for an
+    /// engine without databases to switch between.
+    fn home_database(&self) -> Option<String> {
+        None
+    }
+
+    /// Close the pooled session to `db`, so that the server can rename, move or drop it, or use
+    /// it as a template. Postgres keeps one session per database it visited. The current
+    /// database's session stays open. A later use of `db` opens a new session. The other engines
+    /// do nothing.
+    fn close_database(&mut self, _db: &str) {}
+
     /// Run a row-returning statement. With `Some(limit)` the driver reads at most `limit` rows
     /// and sets `truncated` if there were more — it does not rewrite the SQL. A statement that
     /// returns no rows yields an empty `ResultSet` with no columns.
@@ -185,6 +204,13 @@ pub trait Connection: Send {
     /// [`Connection::execute`] under `opts` (`row_limit` ignored).
     fn execute_with(&mut self, sql: &str, opts: &ExecOptions) -> Result<ExecOutcome>;
 
+    /// [`Connection::execute_with`] for text that must be exactly one statement: a definition the
+    /// user wrote. PostgreSQL sends it as a prepared statement (the extended protocol), and the
+    /// server refuses text that holds more than one command. Other engines run `execute_with`.
+    fn execute_one(&mut self, sql: &str, opts: &ExecOptions) -> Result<ExecOutcome> {
+        self.execute_with(sql, opts)
+    }
+
     /// Whether the connection was opened from a [`ConnectionConfig::read_only`] config — every
     /// call is then read-only whatever its options say.
     fn is_read_only(&self) -> bool;
@@ -196,6 +222,28 @@ pub trait Connection: Send {
     /// The plan of one statement (module docs, "Plans"). `analyze` executes it inside a
     /// transaction that is rolled back.
     fn explain(&mut self, sql: &str, analyze: bool) -> Result<Plan>;
+
+    /// [`Self::explain`] with every option. An engine reads what it supports: PostgreSQL adds
+    /// `BUFFERS`, `VERBOSE`, `SETTINGS` and `WAL` by server version (`pg::plan::explain_options`).
+    /// The others ignore everything but `analyze`.
+    fn explain_with(&mut self, sql: &str, opts: &crate::plan::ExplainOptions) -> Result<Plan> {
+        self.explain(sql, opts.analyze)
+    }
+
+    /// The plain plan of `sql` as if the index `index` (one `CREATE INDEX`) existed, without
+    /// building it (`crate::pg::plan::hypo`). Read-only, on one session, and the hypothetical
+    /// index is gone when it returns. `opts.analyze` is ignored. Only PostgreSQL with HypoPG has
+    /// it.
+    fn explain_hypothetical(
+        &mut self,
+        _sql: &str,
+        _index: &str,
+        _opts: &crate::plan::ExplainOptions,
+    ) -> Result<Plan> {
+        Err(DbError::Unsupported(
+            "a hypothetical index needs PostgreSQL with HypoPG".into(),
+        ))
+    }
 
     /// The structure of `database` within `scope` — tables, columns, indexes, foreign keys, enums
     /// and comments — for [`crate::dbml::to_dbml`]. Catalog queries only, unlogged; what each
@@ -210,18 +258,110 @@ pub trait Connection: Send {
         Ok(None)
     }
 
+    /// The advanced-mode property read of a database, a schema, a view, a sequence or a function
+    /// ([`crate::pg::objects::PgObjectProps`]), with its DDL. Catalog queries only, unlogged, in
+    /// the object's database. Only PostgreSQL has it; every other engine answers `Ok(None)`.
+    fn object_props(
+        &mut self,
+        _object: &crate::pg::objects::PgObjectRef,
+    ) -> Result<Option<crate::pg::objects::PgObjectProps>> {
+        Ok(None)
+    }
+
     /// Every role of the server ([`PgRole`]), for the Roles panel. Catalog queries only,
     /// unlogged. Only PostgreSQL has it; every other engine answers `Ok(None)`.
     fn roles(&mut self) -> Result<Option<Vec<PgRole>>> {
         Ok(None)
     }
 
-    /// The SQL Server session behind this connection, for the methods only that driver has (its
-    /// advanced-mode reads and apply). `None` on every other engine.
-    fn as_mssql(&mut self) -> Option<&mut MsSql> {
-        None
+    /// Every tablespace of the server, and every role name ([`crate::pg::PgTablespaces`]), for
+    /// the Tablespaces panel. Catalog queries only, unlogged. Only PostgreSQL has it.
+    fn tablespaces(&mut self) -> Result<Option<crate::pg::PgTablespaces>> {
+        Ok(None)
+    }
+
+    /// Every server setting ([`crate::pg::PgSetting`], `pg_settings`), for the Settings panel.
+    /// Catalog queries only, unlogged. Only PostgreSQL has it.
+    fn settings(&mut self) -> Result<Option<Vec<crate::pg::PgSetting>>> {
+        Ok(None)
+    }
+
+    /// One round of the Activity panel ([`crate::pg::activity::PgActivity`]): sessions, locks,
+    /// prepared transactions and counters, narrowed to `database` when given. Catalog queries
+    /// only, unlogged. Only PostgreSQL has it; every other engine answers `Ok(None)`.
+    fn activity(
+        &mut self,
+        _database: Option<&str>,
+    ) -> Result<Option<crate::pg::activity::PgActivity>> {
+        Ok(None)
+    }
+
+    /// Cancel the running query of backend `pid`, or end its session when `terminate`. Signals
+    /// only a client backend other than this connection's own and other than `reader` (the
+    /// backend that reads the activity, when it is another connection), started at
+    /// `backend_start` when given, and connected to `database` when given
+    /// ([`crate::pg::activity::guarded_signal_sql`]); any other target is a
+    /// [`crate::DbError::Query`] naming why. Answers whether the server sent the signal. Only
+    /// PostgreSQL has it; every other engine answers `Ok(None)`.
+    fn signal_backend(
+        &mut self,
+        _pid: i32,
+        _terminate: bool,
+        _backend_start: Option<&str>,
+        _reader: Option<i32>,
+        _database: Option<&str>,
+    ) -> Result<Option<bool>> {
+        Ok(None)
+    }
+
+    /// [`Connection::execute_with`], handing each server notice (`NOTICE`, `INFO`, `WARNING`) to
+    /// `notice` while the statement runs. The statement runs in autocommit, outside any
+    /// transaction block, so `VACUUM` can run. Only PostgreSQL sends notices; every other engine
+    /// runs the statement and sends none.
+    fn execute_noticed(
+        &mut self,
+        sql: &str,
+        opts: &ExecOptions,
+        notice: NoticeSink,
+    ) -> Result<ExecOutcome> {
+        let _ = notice;
+        self.execute_with(sql, opts)
+    }
+
+    /// Run one `COPY … FROM STDIN` ([`crate::pg::copy::render_copy`]) and stream `source` to it,
+    /// in chunks. `progress` gets the bytes sent so far after each chunk, and stops the copy
+    /// when it answers `false`: the copy is aborted and the call fails with
+    /// [`DbError::Cancelled`]. One `COPY` is one statement in autocommit, so a failure keeps no
+    /// row. The server's notices (the count of rows `ON_ERROR ignore` skipped) go to `notice`, as
+    /// [`Connection::execute_noticed`] hands them. Only PostgreSQL has it; every other engine
+    /// answers `Ok(None)`.
+    fn copy_in(
+        &mut self,
+        _sql: &str,
+        _source: &mut dyn std::io::Read,
+        _progress: &mut dyn FnMut(u64) -> bool,
+        _notice: NoticeSink,
+    ) -> Result<Option<crate::pg::copy::CopyOutcome>> {
+        Ok(None)
+    }
+
+    /// Run one `COPY … TO STDOUT` and write what the server sends to `sink`. `progress` gets the
+    /// bytes written so far, and stops the copy when it answers `false`: the server's statement
+    /// is cancelled from a side session, and the call fails with [`DbError::Cancelled`]. Only
+    /// PostgreSQL has it; every other engine answers `Ok(None)`.
+    fn copy_out(
+        &mut self,
+        _sql: &str,
+        _sink: &mut dyn std::io::Write,
+        _progress: &mut dyn FnMut(u64) -> bool,
+    ) -> Result<Option<crate::pg::copy::CopyOutcome>> {
+        Ok(None)
     }
 }
+
+/// Where [`Connection::execute_noticed`] hands each notice. Called on the thread that runs the
+/// statement, as the notice arrives.
+pub type NoticeSink = Arc<dyn Fn(crate::pg::maintenance::PgNotice) + Send + Sync>;
 
 /// `database`, or the current one when it is empty.
 fn database_or_current(current: Option<String>, database: &str) -> Result<String> {

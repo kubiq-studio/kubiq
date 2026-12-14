@@ -17,7 +17,7 @@ use gpui::{
 use gpui_component::input::{Input, Textarea};
 use gpui_component::{IconName, Sizable as _};
 
-use crate::app::AppState;
+use crate::app::{AppState, SubmitSearch};
 use crate::state::Layer;
 use crate::state::new_mission::PlanSource;
 use crate::theme;
@@ -26,7 +26,9 @@ use crate::ui::kit::{
     check_box, choice_pill, field, ghost_button, hint_row, icon_button, label_hint, modal, mono,
     primary_button, removable_tag,
 };
+use crate::ui::new_agent::{project_dots, project_rows};
 use crate::ui::{handler, indexed};
+use kubiq_proto::ids::ProjectId;
 use kubiq_proto::mission::{Driver, MissionWorkspace};
 
 const CONTROL_WIDTH: f32 = 230.;
@@ -39,6 +41,14 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
     let term = app.mission_term(cx);
 
     let mut body = div().flex().flex_col().gap_3().pt_1();
+
+    // Which project, where the dialog was not opened inside one. The file picker and the clipboard
+    // write into the active project, so a mission aimed at another one takes no attachment and no
+    // plan file.
+    if form.project.is_some() {
+        body = body.child(project_row(app, &form, cx));
+    }
+    let foreign = form.project.is_some() && app.new_mission_project(cx) != app.project(cx);
 
     body = body.child(
         div()
@@ -97,9 +107,11 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             ),
     );
 
-    body = body.child(attachments(app, &form, cx));
+    if !foreign {
+        body = body.child(attachments(app, &form, cx));
+    }
     body = body.child(linked_tasks(app, &form, window, cx));
-    body = body.child(initial_plan(app, &form, window, cx));
+    body = body.child(initial_plan(app, &form, !foreign, window, cx));
 
     body = body.child(div().h(px(1.)).w_full().bg(theme::border()));
 
@@ -205,7 +217,7 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         )
         .into_any_element();
 
-    modal(
+    let modal = modal(
         "new-mission",
         theme::accent(),
         &format!("New {}", term.to_lowercase()),
@@ -215,6 +227,62 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             this.close_new_mission(cx)
         }),
         window,
+    );
+    // ⌘⏎ starts the mission from anywhere inside the dialog, a field included. Enter stays a
+    // newline in the requirements and the plan.
+    div()
+        .on_action(cx.listener(|this, _: &SubmitSearch, _, cx| this.start_new_mission(cx)))
+        .child(modal)
+        .into_any_element()
+}
+
+/// The **Project** row: the window's projects, each with its colour.
+fn project_row(
+    app: &AppState,
+    form: &crate::state::new_mission::NewMissionForm,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let view = cx.entity();
+    let rows = project_rows(app, cx);
+    let dots = project_dots(&rows, cx);
+    let held = app.new_mission_project(cx);
+    let selected = rows.iter().position(|(_, id)| *id == held);
+    let trigger = selected
+        .and_then(|ix| rows.get(ix))
+        .map(|(label, _)| label.clone())
+        .unwrap_or_else(|| "choose a project".to_string());
+    let ids: Vec<Option<ProjectId>> = rows.iter().map(|(_, id)| *id).collect();
+    let mut picker = Picker::new("new-mission-project", trigger)
+        .items(rows.into_iter().map(|(label, _)| label))
+        .dots(dots)
+        .style(PickerStyle::Field)
+        .above_modal()
+        .open(form.project_open)
+        .on_toggle(handler(&view, |this, _window, cx| {
+            this.toggle_new_mission_project_list(cx)
+        }))
+        .on_dismiss(handler(&view, |this, _window, cx| {
+            this.toggle_new_mission_project_list(cx)
+        }))
+        // Read back by index off the same list that drew it.
+        .on_pick(indexed(&view, move |this, index, window, cx| {
+            if let Some(Some(id)) = ids.get(index).copied() {
+                this.pick_new_mission_project(id, window, cx);
+            }
+        }));
+    if let Some(selected) = selected {
+        picker = picker.selected(selected);
+    }
+    hint_row(
+        "new-mission-project-hint",
+        "Project",
+        "The project the mission is created in. Its tasks and its agent definitions fill the \
+         rows below.",
+        div()
+            .flex_none()
+            .w(px(CONTROL_WIDTH))
+            .child(picker)
+            .into_any_element(),
     )
 }
 
@@ -315,7 +383,7 @@ fn linked_tasks(
 ) -> AnyElement {
     let view = cx.entity();
     let candidates = app.new_mission_task_candidates(cx);
-    let Some(work) = app.work(cx) else {
+    let Some(work) = app.new_mission_work(cx) else {
         return div().into_any_element();
     };
     let labels: Vec<String> = candidates
@@ -448,6 +516,7 @@ fn definition_row(
 fn initial_plan(
     app: &AppState,
     form: &crate::state::new_mission::NewMissionForm,
+    file_offered: bool,
     window: &Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
@@ -485,14 +554,16 @@ fn initial_plan(
                         this.set_new_mission_plan_source(PlanSource::None, cx)
                     }),
                 ))
-                .child(choice_pill(
-                    "new-mission-plan-file",
-                    "File\u{2026}",
-                    file.is_some(),
-                    cx.listener(|this, _, window, cx| {
-                        this.raise_new_mission_plan_picker(window, cx)
-                    }),
-                ))
+                .when(file_offered, |row| {
+                    row.child(choice_pill(
+                        "new-mission-plan-file",
+                        "File\u{2026}",
+                        file.is_some(),
+                        cx.listener(|this, _, window, cx| {
+                            this.raise_new_mission_plan_picker(window, cx)
+                        }),
+                    ))
+                })
                 .child(choice_pill(
                     "new-mission-plan-paste",
                     "Paste",

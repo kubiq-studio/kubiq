@@ -1,6 +1,8 @@
 //! Confirmed writes: every change an agent asks of a database waits for the user's *Apply* (`D262`).
 //!
-//! A write tool (`execute`, `apply_changes`, `edit_rows`, a writing `run_editor`) runs nothing. It
+//! A write tool (`execute`, `apply_changes`, `edit_rows`, `cancel_backend`, `terminate_backend`,
+//! `run_maintenance`, `import_table`, `backup_database`, `restore_database`, a writing
+//! `run_editor`, and an `explain` with `analyze` on either server) runs nothing. It
 //! checks its arguments, renders the SQL it would run, files a [`PendingWrite`] here and arms a
 //! confirm dialog against the calling conversation ([`crate::armed::Armed`], `D210`). The tool
 //! returns at once. The dialog is raised when the turn ends, with the connection, the database and
@@ -22,7 +24,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use kubiq_db::admin::AdminBatch;
+use kubiq_db::pg::change::{PgChange, batch_is_transactional};
 use kubiq_proto::ask::{AskOption, AskOutcome, AskQuestion};
 use kubiq_proto::db::{DbEditFailure, DbFailureKind, RowEdit, TableRef};
 use kubiq_proto::ids::{AskId, ProjectId};
@@ -66,7 +68,7 @@ pub enum Write {
     },
     /// `apply_changes`: advanced-mode changes, rendered again by the host and run as one unit.
     Changes {
-        changes: AdminBatch,
+        changes: Vec<PgChange>,
         timeout: Duration,
     },
     /// `edit_rows`: row edits of one table, in one transaction.
@@ -74,6 +76,66 @@ pub enum Write {
         table: TableRef,
         edits: Vec<RowEdit>,
         timeout: Duration,
+    },
+    /// `cancel_backend` or `terminate_backend`: a signal to one server session.
+    Signal {
+        pid: i32,
+        terminate: bool,
+        /// The target's start, read when the write was filed: the signal runs only while the pid
+        /// still names that session.
+        backend_start: Option<String>,
+        /// The target as the dialog names it: user, application, database, state and query.
+        about: String,
+        timeout: Duration,
+    },
+    /// `explain` with `analyze`, on either server: it executes, in a transaction that is rolled
+    /// back. The report holds the plan's id and digest.
+    Explain {
+        sql: String,
+        buffers: bool,
+        /// The class `pg::plan::classify` gave: `read-only`, `write`, `may write` or `unknown`.
+        class: &'static str,
+        /// The class is `read-only`: it runs under `BEGIN READ ONLY`.
+        read_only: bool,
+        timeout: Duration,
+    },
+    /// `run_maintenance`: one `VACUUM`, `ANALYZE`, `REINDEX` or `CLUSTER`, in autocommit on the
+    /// agents' admin session, rendered again by the host for the server's version.
+    Maintenance {
+        target: kubiq_proto::db::MaintenanceTarget,
+        action: kubiq_proto::db::MaintenanceAction,
+        timeout: Duration,
+    },
+    /// `import_table`: one `COPY … FROM STDIN` of a file inside the project, on the agents'
+    /// admin session. Every row goes in, or none, unless `on_error_ignore` skips a row.
+    Import {
+        spec: kubiq_proto::db::CopySpec,
+        /// The file, resolved inside the project.
+        path: PathBuf,
+        /// The file as the agent named it, relative to the project.
+        file: String,
+        /// The file as the confirm saw it: SHA-256 of its name and bytes. The run hashes the bytes
+        /// as it sends them, and fails the `COPY` if the file changed since.
+        digest: Vec<u8>,
+        timeout: Duration,
+    },
+    /// `backup_database` or `restore_database`: `pg_dump` or `pg_restore` on a file inside the
+    /// project. The preview is the command line, password masked.
+    Utility {
+        task: crate::db::utility::Task,
+        /// The file as the agent named it, relative to the project.
+        file: String,
+        /// A restore's archive as the confirm saw it: SHA-256 of its bytes. The run refuses a
+        /// file that changed since.
+        digest: Option<Vec<u8>>,
+        timeout: Duration,
+    },
+    /// An edition's tool (`D268`) that writes one text file inside the project, new or in place
+    /// of the file there. The preview is the text. Nothing reaches a server.
+    File {
+        /// The file as the tool named it, relative to the project.
+        file: String,
+        text: String,
     },
 }
 
@@ -138,15 +200,68 @@ impl PendingWrite {
                 table.name,
                 plural(edits.len(), "row edit", "row edits")
             ),
+            Write::Signal {
+                pid,
+                terminate: true,
+                about,
+                ..
+            } => format!("end the session of pid {pid} ({about})"),
+            Write::Signal { pid, about, .. } => format!("cancel the query of pid {pid} ({about})"),
+            Write::Explain { class, .. } => format!(
+                "explain analyze one statement classed \"{class}\" (it executes, then is rolled \
+                 back; sequence values and work outside the database stay)"
+            ),
+            Write::Maintenance { target, action, .. } => format!(
+                "run {} on {}{}",
+                action.verb().to_lowercase(),
+                target.label(),
+                if action.locks_out() {
+                    " (it locks the table for its whole run)"
+                } else {
+                    ""
+                }
+            ),
+            Write::Import { spec, file, .. } => format!(
+                "import the file '{file}' into table {} ({})",
+                spec.source.label(),
+                if spec.options.on_error_ignore {
+                    "a row that does not convert is skipped, the others go in"
+                } else {
+                    "every row goes in, or none"
+                }
+            ),
+            Write::Utility {
+                task: crate::db::utility::Task::Backup(_),
+                file,
+                ..
+            } => format!("back up the database to the new file '{file}'"),
+            Write::Utility {
+                task: crate::db::utility::Task::Restore(o),
+                file,
+                ..
+            } if o.create => format!(
+                "restore the archive '{file}' with Create database: the database is {}made again \
+                 from the archive",
+                if o.clean { "dropped and " } else { "" }
+            ),
+            Write::Utility { file, .. } => format!(
+                "restore the archive '{file}' into the database (what the archive holds replaces \
+                 or adds to what is there)"
+            ),
+            Write::File { file, .. } => format!(
+                "write the file '{file}' in the project (it replaces the file there, if any)"
+            ),
         }
     }
 
-    /// The confirm dialog: one single-select question, the SQL in the *Apply* preview.
+    /// The confirm dialog: one single-select question, the SQL in the *Apply* preview. A backup or
+    /// a restore shows its command line, and a file write the file's text.
     pub fn question(&self) -> AskQuestion {
+        let command = matches!(self.write, Write::Utility { .. } | Write::File { .. });
         let sql = self
             .preview
             .iter()
-            .map(|s| format!("{s};"))
+            .map(|s| if command { s.clone() } else { format!("{s};") })
             .collect::<Vec<_>>()
             .join("\n");
         AskQuestion {
@@ -160,7 +275,13 @@ impl PendingWrite {
             options: vec![
                 AskOption {
                     label: APPLY.to_string(),
-                    description: "Run this SQL now.".to_string(),
+                    description: if matches!(self.write, Write::File { .. }) {
+                        "Write this file now.".to_string()
+                    } else if command {
+                        "Run this command now.".to_string()
+                    } else {
+                        "Run this SQL now.".to_string()
+                    },
                     preview: Some(sql),
                 },
                 AskOption {
@@ -343,6 +464,11 @@ pub fn failed_batch(
     format!("Failed {what}\nError: {text}\n{after}")
 }
 
+/// Whether a batch of changes runs as one transaction.
+pub fn transactional(changes: &[PgChange]) -> bool {
+    batch_is_transactional(changes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -460,6 +586,43 @@ mod tests {
     }
 
     #[test]
+    fn a_signal_is_confirmed_and_names_the_pid() {
+        let armed = Armed::new();
+        let writes = Writes::default();
+        let agent = AgentId::generate();
+        let mut write = pending(agent);
+        write.tool = "terminate_backend";
+        write.preview = vec!["SELECT pg_catalog.pg_terminate_backend(4133)".to_string()];
+        write.write = Write::Signal {
+            pid: 4133,
+            terminate: true,
+            backend_start: Some("1700000000.25".into()),
+            about: "user app, application api, database shop, idle in transaction, query: \
+                    SELECT 1"
+                .into(),
+            timeout: Duration::from_secs(1),
+        };
+        let ask_id = writes.file(&armed, write).unwrap();
+        assert!(armed.holds(ask_id));
+        let raised = armed.fire(agent);
+        let question = &raised[0].questions[0];
+        assert!(
+            question.question.contains("pid 4133"),
+            "{}",
+            question.question
+        );
+        assert!(
+            question.question.contains("application api") && question.question.contains("SELECT 1"),
+            "{}",
+            question.question
+        );
+        assert_eq!(
+            question.options[0].preview.as_deref(),
+            Some("SELECT pg_catalog.pg_terminate_backend(4133);")
+        );
+    }
+
+    #[test]
     fn a_write_runs_only_after_apply() {
         let (text, runs) = through(Some(picked(APPLY)));
         assert_eq!(runs, 1);
@@ -530,41 +693,6 @@ mod tests {
         let other = AgentId::generate();
         let id = writes.file(&armed, pending(other)).unwrap();
         assert_eq!(writes.owner(id), Some(other));
-    }
-
-    #[test]
-    fn a_sql_server_batch_previews_in_run_order_with_its_password_masked() {
-        use kubiq_db::admin::Render;
-        use kubiq_db::mssql::change::{LoginSource, MsChange, MsPassword};
-        let changes = AdminBatch::Ms(vec![
-            MsChange::DropLogin { name: "old".into() },
-            MsChange::CreateLogin {
-                name: "new".into(),
-                source: LoginSource::Password {
-                    password: MsPassword("s3cret".into()),
-                    must_change: false,
-                },
-                options: Default::default(),
-            },
-        ]);
-        let mut write = pending(AgentId::generate());
-        write.conn.kind = DbKind::MsSql;
-        write.tool = "apply_changes";
-        write.preview = changes.render(Render::Preview).unwrap();
-        write.write = Write::Changes {
-            changes,
-            timeout: Duration::from_secs(1),
-        };
-        let question = write.question();
-        let sql = question.options[0].preview.clone().unwrap();
-        assert!(sql.starts_with("CREATE LOGIN [new]"), "{sql}");
-        assert!(sql.ends_with("DROP LOGIN [old];"), "{sql}");
-        assert!(!sql.contains("s3cret"), "{sql}");
-        assert!(
-            question.question.contains("2 schema or role changes"),
-            "{}",
-            question.question
-        );
     }
 
     #[test]

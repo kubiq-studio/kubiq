@@ -388,10 +388,15 @@ impl WindowRegistry {
         let mut groups = ProjectGroups::default();
 
         if let Some(slot) = self.slot(id) {
+            // A slot holds the root the window shows for each project, and a linked workspace's
+            // root is not itself in `projects`. Resolve to the owner before matching, or a window
+            // showing a workspace loses that project from every group here — the picker's "This
+            // window" list, and the "All projects" modal's idea of what is open.
             groups.here = slot
                 .projects
                 .iter()
                 .copied()
+                .map(|p| self.project_of(p))
                 .filter(|p| matches(*p))
                 .collect();
         }

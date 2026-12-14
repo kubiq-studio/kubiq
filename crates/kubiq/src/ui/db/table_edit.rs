@@ -14,7 +14,7 @@ use gpui::{
 };
 use gpui_component::IconName;
 use gpui_component::input::Input;
-use kubiq_db::pg::acl::TABLE_PRIVILEGES;
+use kubiq_db::pg::acl::table_privileges;
 
 use crate::app::AppState;
 use crate::state::db::table::{DbTableTab, DialogKind};
@@ -266,7 +266,8 @@ pub(super) fn dialog(
             ),
         ],
         DialogKind::Grant => {
-            let boxes = TABLE_PRIVILEGES
+            let maintain = matches!(&tab.props, Some(Ok(p)) if p.general.maintain);
+            let boxes = table_privileges(maintain)
                 .iter()
                 .enumerate()
                 .map(|(ix, keyword)| {

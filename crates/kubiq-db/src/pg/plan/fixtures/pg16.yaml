@@ -1,0 +1,450 @@
+- Plan: 
+    Node Type: "Sort"
+    Parallel Aware: false
+    Async Capable: false
+    Startup Cost: 21498.40
+    Total Cost: 21665.15
+    Plan Rows: 66700
+    Plan Width: 53
+    Actual Startup Time: 14237.476
+    Actual Total Time: 14252.101
+    Actual Rows: 199650
+    Actual Loops: 1
+    Output: 
+      - "c.name"
+      - "o.id"
+      - "o.total"
+      - "($2)"
+      - "o.created_at"
+    Sort Key: 
+      - "o.created_at DESC"
+    Sort Method: "external merge"
+    Sort Space Used: 8224
+    Sort Space Type: "Disk"
+    Shared Hit Blocks: 3836
+    Shared Read Blocks: 0
+    Shared Dirtied Blocks: 0
+    Shared Written Blocks: 0
+    Local Hit Blocks: 0
+    Local Read Blocks: 0
+    Local Dirtied Blocks: 0
+    Local Written Blocks: 0
+    Temp Read Blocks: 2055
+    Temp Written Blocks: 2071
+    Plans: 
+      - Node Type: "Aggregate"
+        Strategy: "Hashed"
+        Partial Mode: "Finalize"
+        Parent Relationship: "InitPlan"
+        Subplan Name: "CTE big"
+        Parallel Aware: false
+        Async Capable: false
+        Startup Cost: 5798.06
+        Total Cost: 5823.06
+        Plan Rows: 2000
+        Plan Width: 36
+        Actual Startup Time: 47.136
+        Actual Total Time: 47.860
+        Actual Rows: 2000
+        Actual Loops: 1
+        Output: 
+          - "orders.customer_id"
+          - "sum(orders.total)"
+        Group Key: 
+          - "orders.customer_id"
+        Planned Partitions: 0
+        HashAgg Batches: 1
+        Peak Memory Usage: 945
+        Disk Usage: 0
+        Shared Hit Blocks: 1911
+        Shared Read Blocks: 0
+        Shared Dirtied Blocks: 0
+        Shared Written Blocks: 0
+        Local Hit Blocks: 0
+        Local Read Blocks: 0
+        Local Dirtied Blocks: 0
+        Local Written Blocks: 0
+        Temp Read Blocks: 0
+        Temp Written Blocks: 0
+        Plans: 
+          - Node Type: "Gather"
+            Parent Relationship: "Outer"
+            Parallel Aware: false
+            Async Capable: false
+            Startup Cost: 5558.06
+            Total Cost: 5783.06
+            Plan Rows: 2000
+            Plan Width: 36
+            Actual Startup Time: 43.065
+            Actual Total Time: 45.268
+            Actual Rows: 4000
+            Actual Loops: 1
+            Output: 
+              - "orders.customer_id"
+              - "(PARTIAL sum(orders.total))"
+            Workers Planned: 1
+            Workers Launched: 1
+            Single Copy: false
+            Shared Hit Blocks: 1911
+            Shared Read Blocks: 0
+            Shared Dirtied Blocks: 0
+            Shared Written Blocks: 0
+            Local Hit Blocks: 0
+            Local Read Blocks: 0
+            Local Dirtied Blocks: 0
+            Local Written Blocks: 0
+            Temp Read Blocks: 0
+            Temp Written Blocks: 0
+            Plans: 
+              - Node Type: "Aggregate"
+                Strategy: "Hashed"
+                Partial Mode: "Partial"
+                Parent Relationship: "Outer"
+                Parallel Aware: false
+                Async Capable: false
+                Startup Cost: 4558.06
+                Total Cost: 4583.06
+                Plan Rows: 2000
+                Plan Width: 36
+                Actual Startup Time: 36.394
+                Actual Total Time: 36.969
+                Actual Rows: 2000
+                Actual Loops: 2
+                Output: 
+                  - "orders.customer_id"
+                  - "PARTIAL sum(orders.total)"
+                Group Key: 
+                  - "orders.customer_id"
+                Planned Partitions: 0
+                HashAgg Batches: 1
+                Peak Memory Usage: 881
+                Disk Usage: 0
+                Shared Hit Blocks: 1911
+                Shared Read Blocks: 0
+                Shared Dirtied Blocks: 0
+                Shared Written Blocks: 0
+                Local Hit Blocks: 0
+                Local Read Blocks: 0
+                Local Dirtied Blocks: 0
+                Local Written Blocks: 0
+                Temp Read Blocks: 0
+                Temp Written Blocks: 0
+                Workers: 
+                  - Worker Number: 0
+                    Actual Startup Time: 29.943
+                    Actual Total Time: 30.435
+                    Actual Rows: 2000
+                    Actual Loops: 1
+                    HashAgg Batches: 1
+                    Peak Memory Usage: 881
+                    Disk Usage: 0
+                    Shared Hit Blocks: 738
+                    Shared Read Blocks: 0
+                    Shared Dirtied Blocks: 0
+                    Shared Written Blocks: 0
+                    Local Hit Blocks: 0
+                    Local Read Blocks: 0
+                    Local Dirtied Blocks: 0
+                    Local Written Blocks: 0
+                    Temp Read Blocks: 0
+                    Temp Written Blocks: 0
+                Plans: 
+                  - Node Type: "Seq Scan"
+                    Parent Relationship: "Outer"
+                    Parallel Aware: true
+                    Async Capable: false
+                    Relation Name: "orders"
+                    Schema: "public"
+                    Alias: "orders"
+                    Startup Cost: 0.00
+                    Total Cost: 3675.71
+                    Plan Rows: 176471
+                    Plan Width: 8
+                    Actual Startup Time: 0.005
+                    Actual Total Time: 10.698
+                    Actual Rows: 150000
+                    Actual Loops: 2
+                    Output: 
+                      - "orders.id"
+                      - "orders.customer_id"
+                      - "orders.total"
+                      - "orders.created_at"
+                    Shared Hit Blocks: 1911
+                    Shared Read Blocks: 0
+                    Shared Dirtied Blocks: 0
+                    Shared Written Blocks: 0
+                    Local Hit Blocks: 0
+                    Local Read Blocks: 0
+                    Local Dirtied Blocks: 0
+                    Local Written Blocks: 0
+                    Temp Read Blocks: 0
+                    Temp Written Blocks: 0
+                    Workers: 
+                      - Worker Number: 0
+                        Actual Startup Time: 0.009
+                        Actual Total Time: 8.286
+                        Actual Rows: 115839
+                        Actual Loops: 1
+                        Shared Hit Blocks: 738
+                        Shared Read Blocks: 0
+                        Shared Dirtied Blocks: 0
+                        Shared Written Blocks: 0
+                        Local Hit Blocks: 0
+                        Local Read Blocks: 0
+                        Local Dirtied Blocks: 0
+                        Local Written Blocks: 0
+                        Temp Read Blocks: 0
+                        Temp Written Blocks: 0
+      - Node Type: "Aggregate"
+        Strategy: "Plain"
+        Partial Mode: "Simple"
+        Parent Relationship: "InitPlan"
+        Subplan Name: "InitPlan 2 (returns $2)"
+        Parallel Aware: false
+        Async Capable: false
+        Startup Cost: 45.00
+        Total Cost: 45.01
+        Plan Rows: 1
+        Plan Width: 32
+        Actual Startup Time: 0.270
+        Actual Total Time: 0.271
+        Actual Rows: 1
+        Actual Loops: 1
+        Output: 
+          - "max(big.s)"
+        Shared Hit Blocks: 0
+        Shared Read Blocks: 0
+        Shared Dirtied Blocks: 0
+        Shared Written Blocks: 0
+        Local Hit Blocks: 0
+        Local Read Blocks: 0
+        Local Dirtied Blocks: 0
+        Local Written Blocks: 0
+        Temp Read Blocks: 0
+        Temp Written Blocks: 0
+        Plans: 
+          - Node Type: "CTE Scan"
+            Parent Relationship: "Outer"
+            Parallel Aware: false
+            Async Capable: false
+            CTE Name: "big"
+            Alias: "big"
+            Startup Cost: 0.00
+            Total Cost: 40.00
+            Plan Rows: 2000
+            Plan Width: 32
+            Actual Startup Time: 0.000
+            Actual Total Time: 0.108
+            Actual Rows: 2000
+            Actual Loops: 1
+            Output: 
+              - "big.customer_id"
+              - "big.s"
+            Shared Hit Blocks: 0
+            Shared Read Blocks: 0
+            Shared Dirtied Blocks: 0
+            Shared Written Blocks: 0
+            Local Hit Blocks: 0
+            Local Read Blocks: 0
+            Local Dirtied Blocks: 0
+            Local Written Blocks: 0
+            Temp Read Blocks: 0
+            Temp Written Blocks: 0
+      - Node Type: "Hash Join"
+        Parent Relationship: "Outer"
+        Parallel Aware: false
+        Async Capable: false
+        Join Type: "Inner"
+        Startup Cost: 52.67
+        Total Cost: 8003.86
+        Plan Rows: 66700
+        Plan Width: 53
+        Actual Startup Time: 48.550
+        Actual Total Time: 14182.467
+        Actual Rows: 199650
+        Actual Loops: 1
+        Output: 
+          - "c.name"
+          - "o.id"
+          - "o.total"
+          - "$2"
+          - "o.created_at"
+        Inner Unique: true
+        Hash Cond: "(o.customer_id = c.id)"
+        Join Filter: "(o.total > (SubPlan 3))"
+        Rows Removed by Join Filter: 450
+        Shared Hit Blocks: 3833
+        Shared Read Blocks: 0
+        Shared Dirtied Blocks: 0
+        Shared Written Blocks: 0
+        Local Hit Blocks: 0
+        Local Read Blocks: 0
+        Local Dirtied Blocks: 0
+        Local Written Blocks: 0
+        Temp Read Blocks: 0
+        Temp Written Blocks: 0
+        Plans: 
+          - Node Type: "Seq Scan"
+            Parent Relationship: "Outer"
+            Parallel Aware: false
+            Async Capable: false
+            Relation Name: "orders"
+            Schema: "public"
+            Alias: "o"
+            Startup Cost: 0.00
+            Total Cost: 4911.00
+            Plan Rows: 300000
+            Plan Width: 20
+            Actual Startup Time: 0.004
+            Actual Total Time: 27.910
+            Actual Rows: 300000
+            Actual Loops: 1
+            Output: 
+              - "o.id"
+              - "o.customer_id"
+              - "o.total"
+              - "o.created_at"
+            Shared Hit Blocks: 1911
+            Shared Read Blocks: 0
+            Shared Dirtied Blocks: 0
+            Shared Written Blocks: 0
+            Local Hit Blocks: 0
+            Local Read Blocks: 0
+            Local Dirtied Blocks: 0
+            Local Written Blocks: 0
+            Temp Read Blocks: 0
+            Temp Written Blocks: 0
+          - Node Type: "Hash"
+            Parent Relationship: "Inner"
+            Parallel Aware: false
+            Async Capable: false
+            Startup Cost: 36.00
+            Total Cost: 36.00
+            Plan Rows: 1334
+            Plan Width: 9
+            Actual Startup Time: 0.362
+            Actual Total Time: 0.364
+            Actual Rows: 1334
+            Actual Loops: 1
+            Output: 
+              - "c.name"
+              - "c.id"
+            Hash Buckets: 2048
+            Original Hash Buckets: 2048
+            Hash Batches: 1
+            Original Hash Batches: 1
+            Peak Memory Usage: 74
+            Shared Hit Blocks: 11
+            Shared Read Blocks: 0
+            Shared Dirtied Blocks: 0
+            Shared Written Blocks: 0
+            Local Hit Blocks: 0
+            Local Read Blocks: 0
+            Local Dirtied Blocks: 0
+            Local Written Blocks: 0
+            Temp Read Blocks: 0
+            Temp Written Blocks: 0
+            Plans: 
+              - Node Type: "Seq Scan"
+                Parent Relationship: "Outer"
+                Parallel Aware: false
+                Async Capable: false
+                Relation Name: "customers"
+                Schema: "public"
+                Alias: "c"
+                Startup Cost: 0.00
+                Total Cost: 36.00
+                Plan Rows: 1334
+                Plan Width: 9
+                Actual Startup Time: 0.006
+                Actual Total Time: 0.190
+                Actual Rows: 1334
+                Actual Loops: 1
+                Output: 
+                  - "c.name"
+                  - "c.id"
+                Filter: "(c.region = 'us'::text)"
+                Rows Removed by Filter: 666
+                Shared Hit Blocks: 11
+                Shared Read Blocks: 0
+                Shared Dirtied Blocks: 0
+                Shared Written Blocks: 0
+                Local Hit Blocks: 0
+                Local Read Blocks: 0
+                Local Dirtied Blocks: 0
+                Local Written Blocks: 0
+                Temp Read Blocks: 0
+                Temp Written Blocks: 0
+          - Node Type: "Aggregate"
+            Strategy: "Plain"
+            Partial Mode: "Simple"
+            Parent Relationship: "SubPlan"
+            Subplan Name: "SubPlan 3"
+            Parallel Aware: false
+            Async Capable: false
+            Startup Cost: 45.03
+            Total Cost: 45.04
+            Plan Rows: 1
+            Plan Width: 32
+            Actual Startup Time: 0.070
+            Actual Total Time: 0.070
+            Actual Rows: 1
+            Actual Loops: 200100
+            Output: 
+              - "(avg(b.s) / '2000'::numeric)"
+            Shared Hit Blocks: 1911
+            Shared Read Blocks: 0
+            Shared Dirtied Blocks: 0
+            Shared Written Blocks: 0
+            Local Hit Blocks: 0
+            Local Read Blocks: 0
+            Local Dirtied Blocks: 0
+            Local Written Blocks: 0
+            Temp Read Blocks: 0
+            Temp Written Blocks: 0
+            Plans: 
+              - Node Type: "CTE Scan"
+                Parent Relationship: "Outer"
+                Parallel Aware: false
+                Async Capable: false
+                CTE Name: "big"
+                Alias: "b"
+                Startup Cost: 0.00
+                Total Cost: 45.00
+                Plan Rows: 10
+                Plan Width: 32
+                Actual Startup Time: 0.035
+                Actual Total Time: 0.069
+                Actual Rows: 1
+                Actual Loops: 200100
+                Output: 
+                  - "b.customer_id"
+                  - "b.s"
+                Filter: "(b.customer_id = c.id)"
+                Rows Removed by Filter: 1999
+                Shared Hit Blocks: 1911
+                Shared Read Blocks: 0
+                Shared Dirtied Blocks: 0
+                Shared Written Blocks: 0
+                Local Hit Blocks: 0
+                Local Read Blocks: 0
+                Local Dirtied Blocks: 0
+                Local Written Blocks: 0
+                Temp Read Blocks: 0
+                Temp Written Blocks: 0
+  Settings: 
+    work_mem: "1MB"
+  Planning: 
+    Shared Hit Blocks: 249
+    Shared Read Blocks: 0
+    Shared Dirtied Blocks: 0
+    Shared Written Blocks: 0
+    Local Hit Blocks: 0
+    Local Read Blocks: 0
+    Local Dirtied Blocks: 0
+    Local Written Blocks: 0
+    Temp Read Blocks: 0
+    Temp Written Blocks: 0
+  Planning Time: 0.908
+  Triggers: 
+  Execution Time: 14263.765

@@ -925,6 +925,80 @@ fn cancelling_the_form_forgets_the_project_it_was_aimed_at(cx: &mut TestAppConte
     );
 }
 
+impl Fixture {
+    /// Open New agent on the Control screen, pick `project` on its **Project** row, and answer the
+    /// target question.
+    fn pick_project_on_control(&self, project: ProjectId, cx: &mut TestAppContext) {
+        self.state
+            .update(cx, |state, _| state.workbench.rail_mode = RailMode::CONTROL);
+        self._window
+            .update(cx, |_, window, cx| {
+                self.state.update(cx, |state, cx| {
+                    state.open_new_agent(Default::default(), window, cx);
+                    state.pick_new_agent_project(project, window, cx);
+                    state.pick_new_agent_target(
+                        Target::Harness {
+                            agent_type: "claude-code".to_string(),
+                            account: Some("work".to_string()),
+                        },
+                        window,
+                        cx,
+                    );
+                });
+            })
+            .expect("the window is open");
+        cx.run_until_parked();
+    }
+}
+
+/// **The skills and MCP lists follow the Project row.** The form's catalog scope is the picked
+/// project, and picking it asks the host for that project's catalog layer.
+#[gpui::test]
+fn the_project_row_pick_scopes_the_form_s_catalog(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let second = fixture.hold_a_second(cx);
+    fixture.answer_agent_types(cx);
+    let _ = fixture.said();
+
+    fixture.pick_project_on_control(second, cx);
+
+    fixture.state.read_with(cx, |state, cx| {
+        assert_eq!(state.form_catalog_scope(cx), Some(second));
+    });
+    assert!(
+        fixture.said().iter().any(|message| matches!(
+            message,
+            Message::ListCatalog { scope: Some(scope) } if *scope == second
+        )),
+        "picking the project asked for its catalog layer"
+    );
+}
+
+/// **Start in terminal spawns in the picked project**, not in the active one.
+#[gpui::test]
+fn start_in_terminal_spawns_in_the_picked_project(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let second = fixture.hold_a_second(cx);
+    fixture.answer_agent_types(cx);
+    fixture.pick_project_on_control(second, cx);
+    let _ = fixture.said();
+
+    fixture
+        .state
+        .update(cx, |state, cx| state.start_new_agent_in_terminal(cx));
+    cx.run_until_parked();
+
+    let spawned = fixture
+        .said()
+        .into_iter()
+        .find_map(|message| match message {
+            Message::SpawnWorkspace { project_id, .. } => Some(project_id),
+            _ => None,
+        })
+        .expect("the terminal start asks the host for a pane");
+    assert_eq!(spawned, second, "the pane runs in the picked project");
+}
+
 /// **The window span's view has to be laid out, or it is not a canvas.** Every wire arm that
 /// learns of an arrival lays the arriving project's own `TeamsView` out; the window span's view is
 /// a second arrangement over a second set of cards, and nothing in those arms reaches it. Left

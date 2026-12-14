@@ -7,22 +7,24 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use kubiq_db::conn::DbKind;
+use kubiq_db::conn::{ConnectionConfig, DbKind};
 use kubiq_db::driver::{self, CancelHandle, Connection};
-use kubiq_db::mssql::MsServer;
 use kubiq_proto::bus::{ClientId, Mailbox};
 use kubiq_proto::db::{DbConnState, DbFailure, DbFailureKind};
-use kubiq_proto::ids::{DbConnId, DbQueryId, DbSessionId, ProjectId};
+use kubiq_proto::ids::{DbConnId, DbJobId, DbQueryId, DbSessionId, ProjectId};
 use kubiq_proto::messages::Message;
 
 use super::jobs::{self, Job};
 use super::secrets::Secrets;
 use super::store;
 use super::tunnel::{self, SshLookup, Tunnel};
+
+/// How long a job's cancel waits before it goes out the second time ([`Runs::cancel_job`]).
+const REFIRE: Duration = Duration::from_secs(1);
 
 /// What a session knows about where it came from. Everything a job needs that is not the
 /// connection itself.
@@ -47,9 +49,17 @@ pub struct Origin {
     /// dial still in flight (a tunnel takes up to 20 s) then ends silently rather than announcing
     /// a `Connected` nobody asked for any more.
     pub closed: Arc<AtomicBool>,
-    /// The SQL Server facts of this session's connection (version, edition), read by the first
-    /// advanced-mode job and kept until the next dial. `None` until then, and on other engines.
-    pub ms_server: Mutex<Option<MsServer>>,
+    /// Whether a dial says where the connection stands (`DbConnectionState`). An admin session
+    /// says nothing: its dial is not the explorer's connection, and a failed one fails the job,
+    /// not the connection.
+    pub announce: bool,
+    /// The config the last dial used: the password filled in, and an SSH tunnel's local host and
+    /// port in place of the server's. A backup or restore tool connects with it
+    /// ([`super::utility`]). `None` until the first dial.
+    pub dialled: Option<ConnectionConfig>,
+    /// The backend pid of this session as its last Activity round read it (`0`: not read yet).
+    /// A window's signal session refuses it ([`Job::Signal`]).
+    pub activity_pid: Arc<AtomicI32>,
 }
 
 impl Origin {
@@ -62,6 +72,9 @@ impl Origin {
     }
 
     fn state(&self, state: DbConnState) {
+        if !self.announce {
+            return;
+        }
         self.say(Message::DbConnectionState {
             project_id: self.project,
             conn: self.conn,
@@ -79,6 +92,9 @@ impl Origin {
 #[derive(Default)]
 pub struct Runs {
     table: Mutex<HashMap<DbQueryId, Run>>,
+    /// Each maintenance job's run: a job is cancelled by its `DbJobId`, and runs as one statement
+    /// under a run id of its own.
+    jobs: Mutex<HashMap<DbJobId, (DbSessionId, DbQueryId)>>,
 }
 
 struct Run {
@@ -175,6 +191,82 @@ impl Runs {
         }
     }
 
+    /// Register a maintenance job, by the window that started it (`None`: an agent's). Answers
+    /// the run id the job arms its statement with.
+    pub fn begin_job(&self, client: Option<ClientId>, job: DbJobId) -> DbQueryId {
+        let (session, query) = (DbSessionId::generate(), DbQueryId::generate());
+        self.insert(client, session, query);
+        self.jobs().insert(job, (session, query));
+        query
+    }
+
+    /// Stop a maintenance job. `client` is the window that asks: it may stop its own job and an
+    /// agent's. `None` is an agent, which may stop only an agent's job.
+    ///
+    /// A job that is not armed yet is only marked, and [`Self::arm`] then refuses to start it. An
+    /// armed job's cancel goes out on a one-off thread, and only while the job is still in the
+    /// table ([`CancelHandle::cancel_if`]): the admin session runs its jobs one after the other on
+    /// one backend, and a Stop that lands late must not hit the next job. The cancel goes out a
+    /// second time after [`REFIRE`] if the job still runs, because a cancel that arrives between
+    /// the arm and the statement reaching the server finds the backend idle and does nothing.
+    /// A job that starts between the last check and the server acting on the request can still
+    /// be hit. That window is one round trip.
+    pub fn cancel_job(self: &Arc<Self>, client: Option<ClientId>, job: DbJobId) {
+        let Some((_, query)) = self.jobs().get(&job).copied() else {
+            return;
+        };
+        let handle = match self.table().get_mut(&query) {
+            Some(run) if run.client.is_none() || run.client == client => {
+                run.cancelled = true;
+                run.handle.take()
+            }
+            _ => None,
+        };
+        let Some(handle) = handle else {
+            return;
+        };
+        let runs = Arc::downgrade(self);
+        let spawned = std::thread::Builder::new()
+            .name("kubiq-db-cancel".into())
+            .spawn(move || {
+                let still = || {
+                    runs.upgrade()
+                        .is_some_and(|runs| runs.table().contains_key(&query))
+                };
+                for round in 0..2 {
+                    if round > 0 {
+                        std::thread::sleep(REFIRE);
+                    }
+                    if !still() {
+                        return;
+                    }
+                    if let Err(error) = handle.cancel_if(&still) {
+                        tracing::warn!("a database cancel failed: {error}");
+                    }
+                }
+            });
+        if let Err(error) = spawned {
+            tracing::warn!("a database cancel could not start a thread: {error}");
+        }
+    }
+
+    /// Whether a run was stopped: cancelled, or no longer in the table. A job that streams data
+    /// (an import or an export) asks between chunks.
+    pub fn stopped(&self, query: DbQueryId) -> bool {
+        self.table().get(&query).is_none_or(|run| run.cancelled)
+    }
+
+    /// The job is over, however it ended.
+    pub fn end_job(&self, job: DbJobId) {
+        if let Some((_, query)) = self.jobs().remove(&job) {
+            self.end(query);
+        }
+    }
+
+    fn jobs(&self) -> MutexGuard<'_, HashMap<DbJobId, (DbSessionId, DbQueryId)>> {
+        self.jobs.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     #[cfg(test)]
     pub fn in_flight(&self) -> usize {
         self.table().len()
@@ -203,6 +295,9 @@ pub struct Session {
     pub used: Instant,
     jobs: flume::Sender<Job>,
     closed: Arc<AtomicBool>,
+    activity_pid: Arc<AtomicI32>,
+    /// The jobs queued and not yet ended. A reaper never closes a session with one in flight.
+    busy: Arc<AtomicUsize>,
 }
 
 impl Drop for Session {
@@ -216,11 +311,14 @@ impl Session {
         let (tx, rx) = flume::unbounded();
         let conn = origin.conn;
         let closed = origin.closed.clone();
+        let activity_pid = origin.activity_pid.clone();
+        let busy = Arc::new(AtomicUsize::new(0));
         let worker = Worker {
             origin,
             conn: None,
             tunnel: None,
             server: String::new(),
+            busy: busy.clone(),
         };
         let started = std::thread::Builder::new()
             .name("kubiq-db-session".into())
@@ -234,12 +332,37 @@ impl Session {
             used: Instant::now(),
             jobs: tx,
             closed,
+            activity_pid,
+            busy,
         }
+    }
+
+    /// Whether no job is queued or running: the session may be closed for idleness.
+    pub fn idle(&self) -> bool {
+        self.busy.load(Ordering::Acquire) == 0
+    }
+
+    /// The backend pid of this session as its last Activity round read it, if one did.
+    pub fn activity_pid(&self) -> Option<i32> {
+        Some(self.activity_pid.load(Ordering::Acquire)).filter(|pid| *pid > 0)
     }
 
     /// Queue a job. A session whose thread has gone gives the job back.
     pub fn send(&self, job: Job) -> Result<(), Box<Job>> {
-        self.jobs.send(job).map_err(|e| Box::new(e.into_inner()))
+        self.busy.fetch_add(1, Ordering::AcqRel);
+        self.jobs.send(job).map_err(|e| {
+            self.busy.fetch_sub(1, Ordering::AcqRel);
+            Box::new(e.into_inner())
+        })
+    }
+}
+
+/// Counts a job as ended when it is dropped, however the worker left it.
+struct Ended<'a>(&'a AtomicUsize);
+
+impl Drop for Ended<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -251,17 +374,21 @@ struct Worker {
     tunnel: Option<Tunnel>,
     /// The server's version string, as of the last connect.
     server: String,
+    /// [`Session::busy`].
+    busy: Arc<AtomicUsize>,
 }
 
 impl Worker {
     fn run(mut self, jobs: flume::Receiver<Job>) {
+        let busy = self.busy.clone();
         for job in jobs {
+            let _ended = Ended(&busy);
             let (mut conn, fresh) = match self.conn.take() {
                 Some(conn) => (conn, false),
                 None => match self.connect() {
                     Ok(conn) => (conn, true),
-                    // Closed while dialling: whatever is still queued comes to nothing.
-                    Err(_) if self.origin.closed() => break,
+                    // Closed while dialling, too: each job still queued is answered with the
+                    // failure, so no asker waits for good. A closed session dials no more.
                     Err(failure) => {
                         if let Some(message) = job.refuse(&self.origin, failure) {
                             self.origin.say(message);
@@ -296,12 +423,14 @@ impl Worker {
         o.state(DbConnState::Connecting);
         // A redial after a lost connection gets a fresh forward; the old one goes first.
         self.tunnel = None;
-        // A redial may reach another server: its facts are read again.
-        *o.ms_server.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        let result = dial(o).map(|(conn, tunnel, server)| {
+        let mut dialled = None;
+        let result = dial(o).map(|(conn, tunnel, server, config)| {
             self.tunnel = tunnel;
+            dialled = Some(config);
             (conn, server)
         });
+        self.origin.dialled = dialled;
+        let o = &self.origin;
         if o.closed() {
             // Dropping the connection and the tunnel is the whole of it; nobody is told.
             self.tunnel = None;
@@ -323,13 +452,14 @@ impl Worker {
     }
 }
 
-type Dialled = (Box<dyn Connection>, Option<Tunnel>, String);
+/// The connection, its tunnel, the server's version, and the config as dialled.
+pub(super) type Dialled = (Box<dyn Connection>, Option<Tunnel>, String, ConnectionConfig);
 
 fn closed() -> DbFailure {
     DbFailure::new(DbFailureKind::Disconnected, "the session was closed")
 }
 
-fn dial(o: &Origin) -> Result<Dialled, DbFailure> {
+pub(super) fn dial(o: &Origin) -> Result<Dialled, DbFailure> {
     let root = Some(o.project_path.as_path()).filter(|p| !p.as_os_str().is_empty());
     let stored = store::load(&o.files, root)
         .map_err(|e| DbFailure::new(DbFailureKind::Config, e.to_string()))?
@@ -367,7 +497,7 @@ fn dial(o: &Origin) -> Result<Dialled, DbFailure> {
         failure
     })?;
     let server = version(&mut *conn);
-    Ok((conn, tunnel, server))
+    Ok((conn, tunnel, server, config))
 }
 
 /// The server's version string, first line of it; empty when it will not say.

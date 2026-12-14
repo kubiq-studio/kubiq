@@ -15,9 +15,9 @@
 //! names its columns as the Columns view shows them, that is by their new names, so it runs after
 //! the column renames.
 
-use kubiq_db::pg::acl::{TABLE_PRIVILEGES, rank};
+use kubiq_db::pg::acl::{TABLE_PRIVILEGES_17, rank};
 use kubiq_db::pg::change::{
-    ColumnDef, PgChange, Render, TableTarget, batch_is_transactional, carries_secret, render,
+    ColumnDef, Grantee, PgChange, Render, TableTarget, batch_is_transactional, carries_secret, render,
     render_batch,
 };
 use kubiq_db::pg::{PgColumn, TableProps};
@@ -53,8 +53,21 @@ pub enum Slot {
     DropRole(String),
     /// A grant or a revoke of one membership: the group, then the member.
     Membership(String, String),
-    /// One `ALTER ROLE … SET`: the role, then the parameter.
-    RoleParameter(String, String),
+    /// A revoke of one membership's admin option: the group, then the member. Its own slot, so
+    /// a revoke of the whole membership and its undo leave it as it was.
+    AdminOption(String, String),
+    /// One `ALTER ROLE … [IN DATABASE …] SET`: the role, the parameter, the database.
+    RoleParameter(String, String, Option<String>),
+    // ── Tablespaces (the Tablespaces panel), each by the original name ──
+    CreateTablespace(String),
+    TablespaceName(String),
+    TablespaceOwner(String),
+    TablespaceComment(String),
+    DropTablespace(String),
+    /// One edit of the object panel (`super::object`): `name`, `owner`, `comment`,
+    /// `definition`, `option:<name>`, `options`, `tablespace`, `sequence`, `value`, `refresh`,
+    /// `create`, `drop`. The panel edits one object, so the key alone is enough.
+    Object(String),
     /// A change no view makes. Never replaced.
     Other,
 }
@@ -99,8 +112,8 @@ pub fn slot(change: &PgChange) -> Slot {
                 .unwrap_or_else(|| index.columns.join(", ")),
         ),
         PgChange::DropIndex { name, .. } => Slot::DropIndex(name.clone()),
-        PgChange::Grant { grantee, .. } => Slot::Grant(grantee.clone()),
-        PgChange::Revoke { grantee, .. } => Slot::Revoke(grantee.clone()),
+        PgChange::Grant { grantee, .. } => Slot::Grant(grantee.to_string()),
+        PgChange::Revoke { grantee, .. } => Slot::Revoke(grantee.to_string()),
         PgChange::CreateRole { name, .. } => Slot::CreateRole(name.clone()),
         PgChange::AlterRole { name, attrs } if attrs.password.is_some() => {
             Slot::RolePassword(name.clone())
@@ -110,17 +123,65 @@ pub fn slot(change: &PgChange) -> Slot {
         PgChange::SetRoleComment { name, .. } => Slot::RoleComment(name.clone()),
         PgChange::DropRole { name } => Slot::DropRole(name.clone()),
         PgChange::GrantMembership { role, member, .. }
-        | PgChange::RevokeMembership { role, member } => {
+        | PgChange::RevokeMembership { role, member, .. } => {
             Slot::Membership(role.clone(), member.clone())
         }
-        PgChange::SetRoleParameter { role, name, .. } => {
-            Slot::RoleParameter(role.clone(), name.clone())
+        PgChange::RevokeAdminOption { role, member, .. } => {
+            Slot::AdminOption(role.clone(), member.clone())
         }
+        PgChange::SetRoleParameter {
+            role,
+            name,
+            database,
+            ..
+        } => Slot::RoleParameter(role.clone(), name.clone(), database.clone()),
+        PgChange::CreateTablespace { name, .. } => Slot::CreateTablespace(name.clone()),
+        PgChange::RenameTablespace { from, .. } => Slot::TablespaceName(from.clone()),
+        PgChange::SetTablespaceOwner { name, .. } => Slot::TablespaceOwner(name.clone()),
+        PgChange::SetTablespaceComment { name, .. } => Slot::TablespaceComment(name.clone()),
+        PgChange::DropTablespace { name } => Slot::DropTablespace(name.clone()),
+        PgChange::GrantOn { grantee, .. } => Slot::Grant(grantee.to_string()),
+        PgChange::RevokeOn { grantee, .. } => Slot::Revoke(grantee.to_string()),
+        PgChange::SetViewOption { name, .. } => Slot::Object(format!("option:{name}")),
+        other => Slot::Object(object_key(other).to_string()),
+    }
+}
+
+/// The [`Slot::Object`] key of an object panel's change.
+fn object_key(change: &PgChange) -> &'static str {
+    match change {
+        PgChange::RenameDatabase { .. }
+        | PgChange::RenameSchema { .. }
+        | PgChange::RenameView { .. }
+        | PgChange::RenameSequence { .. }
+        | PgChange::RenameFunction { .. } => "name",
+        PgChange::SetDatabaseOwner { .. }
+        | PgChange::SetSchemaOwner { .. }
+        | PgChange::SetViewOwner { .. }
+        | PgChange::SetSequenceOwner { .. }
+        | PgChange::SetFunctionOwner { .. } => "owner",
+        PgChange::SetDatabaseComment { .. }
+        | PgChange::SetSchemaComment { .. }
+        | PgChange::SetViewComment { .. }
+        | PgChange::SetSequenceComment { .. }
+        | PgChange::SetFunctionComment { .. } => "comment",
+        PgChange::ReplaceView { .. }
+        | PgChange::ReplaceFunction { .. }
+        | PgChange::ReplaceMaterializedView { .. } => "definition",
+        PgChange::SetDatabaseOptions { .. } => "options",
+        PgChange::SetDatabaseTablespace { .. } => "tablespace",
+        PgChange::AlterSequence { .. } => "sequence",
+        PgChange::SetSequenceValue { .. } => "value",
+        PgChange::RefreshMaterializedView { .. } => "refresh",
+        PgChange::CreateDatabase { .. } | PgChange::CreateSchema { .. } => "create",
+        PgChange::DropDatabase { .. } | PgChange::DropSchema { .. } => "drop",
+        _ => "other",
     }
 }
 
 /// Whether a change loses something that Apply cannot give back: a drop, a revoke, a column type
-/// change, or a role that loses SUPERUSER or LOGIN.
+/// change, a role that loses SUPERUSER or LOGIN, a database that refuses connections, a sequence
+/// value or range change, a refresh WITH NO DATA, or a replaced view or function definition.
 pub fn is_destructive(change: &PgChange) -> bool {
     target(change).is_some()
 }
@@ -139,7 +200,44 @@ fn target(change: &PgChange) -> Option<String> {
             ..
         } => format!("{} from {grantee}", privileges.join(", ")),
         PgChange::DropRole { name } => format!("role {name}"),
-        PgChange::RevokeMembership { role, member } => format!("{member} from {role}"),
+        PgChange::RevokeMembership { role, member, .. } => format!("{member} from {role}"),
+        PgChange::RevokeAdminOption { role, member, .. } => {
+            format!("the admin option of {member} in {role}")
+        }
+        PgChange::DropTablespace { name } => format!("tablespace {name}"),
+        PgChange::DropDatabase { name, .. } => format!("database {name}"),
+        PgChange::DropSchema { name, .. } => format!("schema {name}"),
+        PgChange::SetDatabaseOptions { name, options }
+            if options.allow_connections == Some(false) =>
+        {
+            format!("the connections to database {name}")
+        }
+        PgChange::SetSequenceValue { sequence, .. } => {
+            format!("the current value of sequence {}", sequence.name)
+        }
+        PgChange::AlterSequence { sequence, options }
+            if options.restart.is_some() || options.min.is_some() || options.max.is_some() =>
+        {
+            format!("the value range of sequence {}", sequence.name)
+        }
+        PgChange::RefreshMaterializedView {
+            view,
+            with_data: false,
+            ..
+        } => format!("the rows of materialized view {}", view.name),
+        PgChange::ReplaceView { view, .. } => format!("the definition of view {}", view.name),
+        PgChange::ReplaceMaterializedView { view, .. } => format!(
+            "materialized view {} (dropped and made again with the new query)",
+            view.name
+        ),
+        PgChange::ReplaceFunction { function, .. } => {
+            format!("the definition of function {}", function.name)
+        }
+        PgChange::RevokeOn {
+            grantee,
+            privileges,
+            ..
+        } => format!("{} from {grantee}", privileges.join(", ")),
         PgChange::AlterRole { name, attrs } => {
             let lost: Vec<&str> = [(attrs.superuser, "SUPERUSER"), (attrs.login, "LOGIN")]
                 .into_iter()
@@ -159,8 +257,9 @@ fn target(change: &PgChange) -> Option<String> {
 /// were made in.
 ///
 /// 0 drops, 1 column renames, 2 column adds and alters, 3 constraint and index adds, 4 privileges,
-/// comments and role changes, 5 the table and role renames, 6 the owner and the tablespace.
-/// The owner runs last: a role that gives the table away loses the right to alter it.
+/// comments and role changes, 5 the table, role and object renames, 6 the owner and the
+/// tablespace. The owner runs last: a role that gives the object away loses the right to alter
+/// it.
 pub fn phase(change: &PgChange) -> u8 {
     match change {
         PgChange::DropConstraint { .. }
@@ -171,9 +270,18 @@ pub fn phase(change: &PgChange) -> u8 {
         | PgChange::SetColumnType { .. }
         | PgChange::SetNotNull { .. }
         | PgChange::SetColumnDefault { .. } => 2,
+        // the drop and the create come before the object panel's other changes, which then
+        // apply to the view made again
+        PgChange::ReplaceMaterializedView { .. } => 2,
         PgChange::AddConstraint { .. } | PgChange::CreateIndex { .. } => 3,
-        PgChange::RenameTable { .. } | PgChange::RenameRole { .. } => 5,
+        PgChange::RenameTable { .. }
+        | PgChange::RenameRole { .. }
+        | PgChange::RenameTablespace { .. } => 5,
         PgChange::SetOwner { .. } | PgChange::SetTablespace { .. } => 6,
+        // The object panel: every other change names the object by its original name and runs
+        // before the rename. The owner runs after it and names the new name.
+        change if slot(change) == Slot::Object("name".into()) => 5,
+        change if slot(change) == Slot::Object("owner".into()) => 6,
         _ => 4,
     }
 }
@@ -181,7 +289,7 @@ pub fn phase(change: &PgChange) -> u8 {
 /// What every grant to one grantee adds up to, over all its grantors.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Held {
-    /// The privileges, in [`TABLE_PRIVILEGES`] order.
+    /// The privileges, in [`TABLE_PRIVILEGES_17`] order.
     pub privileges: Vec<String>,
     /// The privileges that some grantor gave with the grant option.
     pub grantable: Vec<String>,
@@ -315,17 +423,33 @@ impl ChangeBatch {
         &self.changes
     }
 
+    /// Whether a pending change has no effect of its own: a revoke of the admin option while the
+    /// whole membership is revoked too. It stays pending, so the membership revoke's undo gives
+    /// it back, but it does not run.
+    fn shadowed(&self, change: &PgChange) -> bool {
+        match change {
+            PgChange::RevokeAdminOption { role, member, .. } => matches!(
+                self.get(&Slot::Membership(role.clone(), member.clone())),
+                Some(PgChange::RevokeMembership { .. })
+            ),
+            _ => false,
+        }
+    }
+
     /// The order the batch runs in, as indices into [`Self::changes`]: by [`phase`], and inside a
-    /// phase in the order the changes were made.
+    /// phase in the order the changes were made. A [`Self::shadowed`] change does not run.
     pub fn order(&self) -> Vec<usize> {
-        let mut order: Vec<usize> = (0..self.changes.len()).collect();
+        let mut order: Vec<usize> = (0..self.changes.len())
+            .filter(|&i| !self.shadowed(&self.changes[i]))
+            .collect();
         order.sort_by_key(|&i| phase(&self.changes[i]));
         order
     }
 
     /// The change as it runs. A column change that runs after the column's rename names the new
     /// column name. The owner and tablespace changes run after the table rename and name the new
-    /// table name.
+    /// table name. An object panel's owner change names the object's new name too. A view's
+    /// `CREATE OR REPLACE` carries the pending view option changes.
     fn prepared(&self, change: &PgChange) -> PgChange {
         let mut change = change.clone();
         let renamed_column = |name: &str| {
@@ -348,9 +472,52 @@ impl ChangeBatch {
                     table.name = to.to_string();
                 }
             }
+            PgChange::SetDatabaseOwner { name, .. } | PgChange::SetSchemaOwner { name, .. } => {
+                if let Some(to) = self.object_renamed_to() {
+                    *name = to.to_string();
+                }
+            }
+            PgChange::SetViewOwner { view: t, .. }
+            | PgChange::SetSequenceOwner { sequence: t, .. } => {
+                if let Some(to) = self.object_renamed_to() {
+                    t.name = to.to_string();
+                }
+            }
+            PgChange::SetFunctionOwner { function, .. } => {
+                if let Some(to) = self.object_renamed_to() {
+                    function.name = to.to_string();
+                }
+            }
+            // CREATE OR REPLACE VIEW sets every option: it carries the pending option changes,
+            // or it would undo the ones that ran before it
+            PgChange::ReplaceView { options, .. } => {
+                for c in &self.changes {
+                    if let PgChange::SetViewOption { name, value, .. } = c {
+                        options.retain(|o| {
+                            o.split_once('=')
+                                .is_none_or(|(k, _)| !k.trim().eq_ignore_ascii_case(name))
+                        });
+                        if let Some(v) = value {
+                            options.push(format!("{name}={v}"));
+                        }
+                    }
+                }
+            }
             _ => {}
         }
         change
+    }
+
+    /// The new name of the object panel's pending rename.
+    fn object_renamed_to(&self) -> Option<&str> {
+        self.changes.iter().find_map(|c| match c {
+            PgChange::RenameDatabase { to, .. }
+            | PgChange::RenameSchema { to, .. }
+            | PgChange::RenameView { to, .. }
+            | PgChange::RenameSequence { to, .. }
+            | PgChange::RenameFunction { to, .. } => Some(to.as_str()),
+            _ => None,
+        })
     }
 
     /// The batch as it is sent: [`Self::changes`] in [`Self::order`], each as it runs.
@@ -428,7 +595,11 @@ impl ChangeBatch {
 
     /// What the destructive changes act on, for the confirm. Empty: nothing to ask.
     pub fn destructive_targets(&self) -> Vec<String> {
-        self.changes.iter().filter_map(target).collect()
+        self.changes
+            .iter()
+            .filter(|c| !self.shadowed(c))
+            .filter_map(target)
+            .collect()
     }
 
     /// Whether the batch changes the table's columns, so the data page must be read again.
@@ -656,7 +827,7 @@ impl ChangeBatch {
     ) {
         let (held, grantable) = (&held.privileges, &held.grantable);
         let ordered = |list: Vec<String>| {
-            TABLE_PRIVILEGES
+            TABLE_PRIVILEGES_17
                 .iter()
                 .filter(|k| list.iter().any(|p| p == *k))
                 .map(|k| k.to_string())
@@ -689,7 +860,7 @@ impl ChangeBatch {
             Slot::Revoke(grantee.to_string()),
             (!removed.is_empty()).then(|| PgChange::Revoke {
                 table: table.clone(),
-                grantee: grantee.to_string(),
+                grantee: Grantee::from_listed(grantee),
                 privileges: removed,
             }),
         );
@@ -697,7 +868,7 @@ impl ChangeBatch {
             Slot::Grant(grantee.to_string()),
             (!granted.is_empty()).then(|| PgChange::Grant {
                 table: table.clone(),
-                grantee: grantee.to_string(),
+                grantee: Grantee::from_listed(grantee),
                 privileges: granted,
                 with_grant,
             }),
@@ -709,8 +880,8 @@ impl ChangeBatch {
         self.changes
             .iter()
             .filter_map(|c| match c {
-                PgChange::Grant { grantee, .. } if !held.contains(&grantee.as_str()) => {
-                    Some(grantee.as_str())
+                PgChange::Grant { grantee, .. } if !held.contains(&grantee.listed()) => {
+                    Some(grantee.listed())
                 }
                 _ => None,
             })
@@ -1031,7 +1202,7 @@ mod tests {
             batch.get(&Slot::Revoke("app".into())),
             Some(&PgChange::Revoke {
                 table: table(),
-                grantee: "app".into(),
+                grantee: Grantee::Role("app".into()),
                 privileges: vec!["INSERT".into()],
             })
         );
@@ -1048,7 +1219,7 @@ mod tests {
             batch.get(&Slot::Grant("app".into())),
             Some(&PgChange::Grant {
                 table: table(),
-                grantee: "app".into(),
+                grantee: Grantee::Role("app".into()),
                 privileges: have.privileges.clone(),
                 with_grant: true,
             })
@@ -1088,7 +1259,7 @@ mod tests {
             batch.get(&Slot::Grant("app".into())),
             Some(&PgChange::Grant {
                 table: table(),
-                grantee: "app".into(),
+                grantee: Grantee::Role("app".into()),
                 privileges: vec!["UPDATE".into()],
                 with_grant: false,
             })
@@ -1103,7 +1274,7 @@ mod tests {
             batch.get(&Slot::Grant("app".into())),
             Some(&PgChange::Grant {
                 table: table(),
-                grantee: "app".into(),
+                grantee: Grantee::Role("app".into()),
                 privileges: vec!["INSERT".into(), "UPDATE".into(), "DELETE".into()],
                 with_grant: true,
             })

@@ -69,6 +69,7 @@ pub mod connectors;
 pub mod conversation;
 pub mod db;
 pub mod drone;
+pub mod ext;
 pub mod feedback;
 pub mod update;
 pub mod files;

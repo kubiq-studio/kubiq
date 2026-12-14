@@ -66,6 +66,7 @@ pub mod status;
 pub mod tasksrc;
 pub mod teams;
 pub mod teamsim;
+pub mod token_usage;
 pub mod ui_id;
 pub mod updates;
 pub mod viewport;

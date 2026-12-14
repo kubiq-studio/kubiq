@@ -126,13 +126,13 @@ pub fn render(
     let Some(widgets) = RolesWidgets::of(tab) else {
         return note("Opening roles…", theme::text_faint());
     };
+    let databases = db.tree.databases(tab.conn);
     // A panel whose connection left the advanced mode stays only to show its pending batch.
     let advanced = db
         .connection(tab.conn)
         .is_some_and(|conn| conn.is_advanced());
-    // Each engine draws its own view of its own principals.
     let body = match &tab.roles {
-        Some(Ok(kubiq_db::admin::Principals::Pg(_))) => div()
+        Some(Ok(_)) => div()
             .flex()
             .flex_row()
             .flex_1()
@@ -140,7 +140,6 @@ pub fn render(
             .child(list(tab, widgets, key, cx))
             .child(detail(tab, widgets, key, advanced, cx))
             .into_any_element(),
-        Some(Ok(kubiq_db::admin::Principals::Ms(principals))) => ms_placeholder(principals, key),
         Some(Err(error)) if !tab.loading() => div()
             .flex()
             .flex_col()
@@ -171,47 +170,8 @@ pub fn render(
         .bg(theme::pane_bg())
         .child(body)
         .children(pending(tab, key, advanced, cx))
-        .children(dialog(tab, widgets, key, window, cx))
+        .children(dialog(tab, widgets, &databases, key, window, cx))
         .children(confirm(tab, key, window, cx))
-        .into_any_element()
-}
-
-/// PLACEHOLDER, to be replaced by the SQL Server Logins and Users views: the names of the
-/// server's logins and server roles and of the database's users and roles, read-only.
-fn ms_placeholder(p: &kubiq_db::mssql::MsPrincipals, key: &str) -> AnyElement {
-    let group = |title: String, names: Vec<&str>| {
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(section_label(&title))
-            .children(names.into_iter().map(|name| div().child(name.to_string())))
-    };
-    div()
-        .id(eid("db-roles-ms", key))
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.))
-        .overflow_y_scroll()
-        .p_4()
-        .gap_4()
-        .child(group(
-            "Logins".into(),
-            p.logins.iter().map(|l| l.name.as_str()).collect(),
-        ))
-        .child(group(
-            "Server roles".into(),
-            p.server_roles.iter().map(|r| r.name.as_str()).collect(),
-        ))
-        .child(group(
-            format!("Users of {}", p.database),
-            p.users.iter().map(|u| u.name.as_str()).collect(),
-        ))
-        .child(group(
-            format!("Roles of {}", p.database),
-            p.database_roles.iter().map(|r| r.name.as_str()).collect(),
-        ))
         .into_any_element()
 }
 
@@ -790,16 +750,16 @@ fn membership(
     let rows = members.iter().map(|m| {
         let (group, admin_group) = (m.group.clone(), m.group.clone());
         let (k1, k2) = (key.to_string(), key.to_string());
-        let pending = m.added || m.revoked || m.admin_added;
-        let colour = if m.revoked {
+        let pending = m.added || m.revoked || m.admin_added || m.admin_revoked;
+        let colour = if m.revoked || m.admin_revoked {
             theme::danger()
         } else if pending {
             theme::accent()
         } else {
             theme::text()
         };
-        // A held admin option cannot be taken back here: that needs REVOKE ADMIN OPTION FOR.
-        let admin_editable = can_edit && !m.revoked && (!m.admin || m.added || m.admin_added);
+        // A held admin option is taken back alone, with REVOKE ADMIN OPTION FOR.
+        let admin_editable = can_edit && !m.revoked;
         div()
             .flex()
             .flex_row()
@@ -819,15 +779,14 @@ fn membership(
             .when(m.revoked, |this| {
                 this.child(badge("revoke", theme::danger()))
             })
+            .when(m.admin_revoked, |this| {
+                this.child(badge("revoke admin", theme::danger()))
+            })
             .child(check_box_if(
                 ElementId::Name(format!("db-role-admin:{key}:{}", m.group).into()),
                 m.admin,
                 admin_editable,
-                if m.admin && !m.revoked {
-                    "The admin option is taken back with a revoke of the membership"
-                } else {
-                    "The membership cannot be edited now"
-                },
+                "The membership cannot be edited now",
                 cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                     this.db_roles_toggle_member_admin(&k1, &admin_group, cx)
                 }),
@@ -954,6 +913,8 @@ fn parameters(
         .iter()
         .map(|p| {
             let name = p.name.clone();
+            let database = p.database.clone();
+            let scope = p.database.as_deref().unwrap_or("*");
             let tab_key = key.to_string();
             let pending = p.set || p.reset;
             let colour = if p.reset {
@@ -972,16 +933,19 @@ fn parameters(
                 .font_family(theme::MONO_FONT)
                 .child(
                     elided(
-                        ElementId::Name(format!("db-role-param:{key}:{}", p.name).into()),
+                        ElementId::Name(format!("db-role-param:{key}:{scope}:{}", p.name).into()),
                         format!("{} = {}", p.name, p.value),
                         colour,
                         theme::font(Family::Chrome, Role::Body),
                     )
                     .when(pending, |this| this.font_weight(FontWeight::BOLD)),
                 )
+                .when_some(p.database.clone(), |this, db| {
+                    this.child(badge(&format!("in {db}"), theme::text_muted()))
+                })
                 .when(p.reset, |this| this.child(badge("reset", theme::danger())))
                 .child(icon_button_if(
-                    ElementId::Name(format!("db-role-unparam:{key}:{}", p.name).into()),
+                    ElementId::Name(format!("db-role-unparam:{key}:{scope}:{}", p.name).into()),
                     if p.reset {
                         IconName::Undo
                     } else {
@@ -994,7 +958,7 @@ fn parameters(
                     },
                     can_edit,
                     cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                        this.db_roles_toggle_param(&tab_key, &name, cx)
+                        this.db_roles_toggle_param(&tab_key, &name, database.clone(), cx)
                     }),
                 ))
                 .into_any_element()
@@ -1227,6 +1191,7 @@ fn confirm(
 fn dialog(
     tab: &DbRolesTab,
     widgets: &RolesWidgets,
+    databases: &[String],
     key: &str,
     window: &Window,
     cx: &mut Context<AppState>,
@@ -1267,10 +1232,39 @@ fn dialog(
                 .into_any_element(),
             ],
         )],
-        RoleDialogKind::AddParameter => vec![form_group(
-            "Parameter",
-            vec![input(0, "Name"), input(1, "Value")],
-        )],
+        RoleDialogKind::AddParameter => {
+            // The database choice: every database first, then the connection's databases.
+            let mut items = vec!["All databases".to_string()];
+            items.extend(databases.iter().cloned());
+            let entity = cx.entity();
+            let (toggle, pick, dismiss) = (key.to_string(), key.to_string(), key.to_string());
+            let picked = databases.to_vec();
+            let picker = Picker::new(
+                "db-roles-dialog-db",
+                dialog.database.clone().unwrap_or_else(|| items[0].clone()),
+            )
+            .style(PickerStyle::Field)
+            .items(items.iter())
+            .open(dialog.db_menu)
+            .on_toggle(crate::ui::handler(&entity, move |this, _, cx| {
+                this.db_roles_toggle_db_menu(&toggle, cx)
+            }))
+            .on_pick(indexed(&entity, move |this, index, _, cx| {
+                let database = index.checked_sub(1).and_then(|i| picked.get(i).cloned());
+                this.db_roles_pick_db(&pick, database, cx);
+            }))
+            .on_dismiss(crate::ui::handler(&entity, move |this, _, cx| {
+                this.db_roles_toggle_db_menu(&dismiss, cx)
+            }));
+            vec![form_group(
+                "Parameter",
+                vec![
+                    input(0, "Name"),
+                    input(1, "Value"),
+                    labelled("Database", picker.into_any_element(), Vec::new()),
+                ],
+            )]
+        }
     };
     let body = div()
         .flex()
