@@ -2,19 +2,20 @@
 //! one of these engine enums: each variant holds one engine's own model, and no field is forced
 //! into a shape another engine shares.
 //!
-//! | Enum | PostgreSQL |
-//! |---|---|
-//! | [`AdminBatch`] | [`crate::pg::change::PgChange`] list |
-//! | [`TableProps`] | [`crate::pg::TableProps`] |
-//! | [`Principals`] | [`crate::pg::PgRole`] list |
+//! | Enum | PostgreSQL | SQL Server |
+//! |---|---|---|
+//! | [`AdminBatch`] | [`crate::pg::change::PgChange`] list | [`MsChange`] list |
+//! | [`TableProps`] | [`crate::pg::TableProps`] | [`crate::mssql::TableProps`] |
+//! | [`Principals`] | [`crate::pg::PgRole`] list | [`MsPrincipals`] |
 //!
-//! Only PostgreSQL has an advanced mode today. A new engine is a new variant, and every `match`
-//! here and in its users is exhaustive, so the compiler names each place it must be served.
-//! Pure, like [`crate::pg`]: no driver dependency.
+//! PostgreSQL and SQL Server have an advanced mode. A new engine is a new variant, and every
+//! `match` here and in its users is exhaustive, so the compiler names each place it must be
+//! served. Pure, like [`crate::pg`] and [`crate::mssql`]: no driver dependency.
 
 use serde::{Deserialize, Serialize};
 
 use crate::conn::DbKind;
+use crate::mssql::{self, MsPrincipals, change::MsChange};
 use crate::pg;
 use crate::pg::change::PgChange;
 
@@ -26,6 +27,7 @@ pub use crate::pg::change::Render;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AdminBatch {
     Pg(Vec<PgChange>),
+    Ms(Vec<MsChange>),
 }
 
 impl AdminBatch {
@@ -34,6 +36,7 @@ impl AdminBatch {
     pub fn engine(&self) -> DbKind {
         match self {
             AdminBatch::Pg(_) => DbKind::Postgres,
+            AdminBatch::Ms(_) => DbKind::MsSql,
         }
     }
 
@@ -41,6 +44,7 @@ impl AdminBatch {
     pub fn len(&self) -> usize {
         match self {
             AdminBatch::Pg(changes) => changes.len(),
+            AdminBatch::Ms(changes) => changes.len(),
         }
     }
 
@@ -49,10 +53,21 @@ impl AdminBatch {
     }
 
     /// Refuse a batch the engine cannot run as one unit. The error carries the index of the
-    /// change at fault.
+    /// change at fault. The server-dependent checks of SQL Server
+    /// ([`mssql::change::check_server`]) need the server's facts, and the host runs them.
     pub fn validate(&self) -> Result<(), (usize, String)> {
         match self {
             AdminBatch::Pg(changes) => pg::change::validate_batch(changes),
+            AdminBatch::Ms(changes) => mssql::change::validate_batch(changes),
+        }
+    }
+
+    /// The change indexes in the order the batch runs them: the given order for PostgreSQL,
+    /// [`mssql::change::run_order`] for SQL Server.
+    pub fn run_order(&self) -> Vec<usize> {
+        match self {
+            AdminBatch::Pg(changes) => (0..changes.len()).collect(),
+            AdminBatch::Ms(changes) => mssql::change::run_order(changes),
         }
     }
 
@@ -63,6 +78,9 @@ impl AdminBatch {
             AdminBatch::Pg(changes) => changes
                 .get(item)
                 .map_or_else(|| Ok(Vec::new()), |c| pg::change::render(c, mode)),
+            AdminBatch::Ms(changes) => changes
+                .get(item)
+                .map_or_else(|| Ok(Vec::new()), |c| mssql::change::render(c, mode)),
         }
     }
 
@@ -70,14 +88,16 @@ impl AdminBatch {
     pub fn item_carries_secret(&self, item: usize) -> bool {
         match self {
             AdminBatch::Pg(changes) => changes.get(item).is_some_and(pg::change::carries_secret),
+            AdminBatch::Ms(changes) => changes.get(item).is_some_and(mssql::change::carries_secret),
         }
     }
 
-    /// Every statement of the batch, in order. A batch [`AdminBatch::validate`] refuses is an
-    /// error.
+    /// Every statement of the batch, in [`AdminBatch::run_order`]. A batch
+    /// [`AdminBatch::validate`] refuses is an error.
     pub fn render(&self, mode: Render) -> Result<Vec<String>, String> {
         match self {
             AdminBatch::Pg(changes) => pg::change::render_batch(changes, mode),
+            AdminBatch::Ms(changes) => mssql::change::render_batch(changes, mode),
         }
     }
 
@@ -85,15 +105,19 @@ impl AdminBatch {
     pub fn is_transactional(&self) -> bool {
         match self {
             AdminBatch::Pg(changes) => pg::change::batch_is_transactional(changes),
+            AdminBatch::Ms(changes) => mssql::change::batch_is_transactional(changes),
         }
     }
 }
 
 /// Everything the property tabs show for one table, one engine's. Each engine draws its own set
-/// of views.
+/// of views. It travels boxed (`Box<TableProps>`), so the size of its largest variant costs
+/// nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum TableProps {
     Pg(pg::TableProps),
+    Ms(mssql::TableProps),
 }
 
 impl TableProps {
@@ -101,6 +125,7 @@ impl TableProps {
     pub fn engine(&self) -> DbKind {
         match self {
             TableProps::Pg(_) => DbKind::Postgres,
+            TableProps::Ms(_) => DbKind::MsSql,
         }
     }
 
@@ -108,6 +133,7 @@ impl TableProps {
     pub fn ddl(&self) -> &str {
         match self {
             TableProps::Pg(props) => &props.ddl,
+            TableProps::Ms(props) => &props.ddl,
         }
     }
 
@@ -115,6 +141,15 @@ impl TableProps {
     pub fn as_pg(&self) -> Option<&pg::TableProps> {
         match self {
             TableProps::Pg(props) => Some(props),
+            TableProps::Ms(_) => None,
+        }
+    }
+
+    /// The SQL Server properties, when the table is SQL Server's.
+    pub fn as_ms(&self) -> Option<&mssql::TableProps> {
+        match self {
+            TableProps::Ms(props) => Some(props),
+            TableProps::Pg(_) => None,
         }
     }
 }
@@ -124,6 +159,8 @@ impl TableProps {
 pub enum Principals {
     /// Every role of the server.
     Pg(Vec<pg::PgRole>),
+    /// The server's logins and server roles, and one database's users and roles.
+    Ms(MsPrincipals),
 }
 
 impl Principals {
@@ -131,6 +168,7 @@ impl Principals {
     pub fn engine(&self) -> DbKind {
         match self {
             Principals::Pg(_) => DbKind::Postgres,
+            Principals::Ms(_) => DbKind::MsSql,
         }
     }
 
@@ -138,6 +176,15 @@ impl Principals {
     pub fn as_pg(&self) -> Option<&[pg::PgRole]> {
         match self {
             Principals::Pg(roles) => Some(roles),
+            Principals::Ms(_) => None,
+        }
+    }
+
+    /// The SQL Server principals, when the server is SQL Server.
+    pub fn as_ms(&self) -> Option<&MsPrincipals> {
+        match self {
+            Principals::Ms(principals) => Some(principals),
+            Principals::Pg(_) => None,
         }
     }
 }
@@ -179,6 +226,47 @@ mod tests {
         let mixed = AdminBatch::Pg(vec![drop, concurrent()]);
         assert_eq!(mixed.validate().unwrap_err().0, 1);
         assert!(mixed.render(Render::Preview).is_err() && !mixed.is_transactional());
+    }
+
+    #[test]
+    fn an_ms_batch_dispatches_to_the_ms_rules_in_run_order() {
+        use crate::mssql::change::{LoginSource, MsPassword};
+        let drop = MsChange::DropLogin { name: "old".into() };
+        let create = MsChange::CreateLogin {
+            name: "new".into(),
+            source: LoginSource::Password {
+                password: MsPassword("s3cret".into()),
+                must_change: false,
+            },
+            options: Default::default(),
+        };
+        let batch = AdminBatch::Ms(vec![drop, create]);
+        assert_eq!(batch.engine(), DbKind::MsSql);
+        assert_eq!(batch.len(), 2);
+        // a drop runs after a create, whatever the order given
+        assert_eq!(batch.run_order(), [1, 0]);
+        assert!(batch.validate().is_ok() && batch.is_transactional());
+        let preview = batch.render(Render::Preview).unwrap();
+        assert_eq!(preview.last().map(String::as_str), Some("DROP LOGIN [old]"));
+        assert!(!preview.concat().contains("s3cret"));
+        assert!(batch.render_item(1, Render::Run).unwrap()[0].contains("s3cret"));
+        assert!(batch.item_carries_secret(1) && !batch.item_carries_secret(0));
+        assert!(batch.render_item(2, Render::Run).unwrap().is_empty());
+        assert_eq!(AdminBatch::Pg(vec![]).run_order(), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn ms_props_and_principals_name_their_engine() {
+        let props = TableProps::Ms(mssql::TableProps {
+            ddl: "CREATE TABLE [dbo].[t] ();".into(),
+            ..Default::default()
+        });
+        assert_eq!(props.engine(), DbKind::MsSql);
+        assert_eq!(props.ddl(), "CREATE TABLE [dbo].[t] ();");
+        assert!(props.as_pg().is_none() && props.as_ms().is_some());
+        let principals = Principals::Ms(MsPrincipals::default());
+        assert_eq!(principals.engine(), DbKind::MsSql);
+        assert!(principals.as_pg().is_none() && principals.as_ms().is_some());
     }
 
     #[test]

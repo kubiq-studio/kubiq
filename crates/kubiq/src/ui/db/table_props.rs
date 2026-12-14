@@ -103,6 +103,7 @@ pub(super) fn render(
     let props = match &tab.props {
         Some(Ok(props)) => match &**props {
             kubiq_db::admin::TableProps::Pg(props) => props,
+            kubiq_db::admin::TableProps::Ms(props) => return ms_placeholder(&props.ddl, key),
         },
         Some(Err(error)) if !tab.props_loading() => {
             return div()
@@ -155,6 +156,26 @@ struct Edit<'a> {
 }
 
 /// A view that scrolls as one column.
+/// PLACEHOLDER, to be replaced by the SQL Server property views: every view of a SQL Server
+/// table shows its scripted DDL, read-only.
+fn ms_placeholder(ddl: &str, key: &str) -> AnyElement {
+    scroller(
+        key,
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(muted("SQL Server · scripted DDL · read-only"))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .font_family(theme::MONO_FONT)
+                    .children(ddl.lines().map(|line| div().child(line.to_string()))),
+            ),
+    )
+}
+
 fn scroller(key: &str, body: Div) -> AnyElement {
     div()
         .id(eid("db-tbl-props-body", key))

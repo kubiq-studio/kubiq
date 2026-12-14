@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use kubiq_db::conn::DbKind;
 use kubiq_db::driver::{self, CancelHandle, Connection};
+use kubiq_db::mssql::MsServer;
 use kubiq_proto::bus::{ClientId, Mailbox};
 use kubiq_proto::db::{DbConnState, DbFailure, DbFailureKind};
 use kubiq_proto::ids::{DbConnId, DbQueryId, DbSessionId, ProjectId};
@@ -46,6 +47,9 @@ pub struct Origin {
     /// dial still in flight (a tunnel takes up to 20 s) then ends silently rather than announcing
     /// a `Connected` nobody asked for any more.
     pub closed: Arc<AtomicBool>,
+    /// The SQL Server facts of this session's connection (version, edition), read by the first
+    /// advanced-mode job and kept until the next dial. `None` until then, and on other engines.
+    pub ms_server: Mutex<Option<MsServer>>,
 }
 
 impl Origin {
@@ -292,6 +296,8 @@ impl Worker {
         o.state(DbConnState::Connecting);
         // A redial after a lost connection gets a fresh forward; the old one goes first.
         self.tunnel = None;
+        // A redial may reach another server: its facts are read again.
+        *o.ms_server.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let result = dial(o).map(|(conn, tunnel, server)| {
             self.tunnel = tunnel;
             (conn, server)

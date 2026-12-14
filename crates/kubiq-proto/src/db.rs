@@ -265,7 +265,9 @@ pub enum DbConnState {
     Idle,
     Connecting,
     /// `server` is the server's version string.
-    Connected { server: String },
+    Connected {
+        server: String,
+    },
     NeedsPassword,
     Failed(DbFailure),
 }
@@ -447,12 +449,41 @@ mod tests {
                 project_id,
                 conn,
                 request: query,
+                result: Ok(Box::new(TableProps::Ms(kubiq_db::mssql::TableProps {
+                    ddl: "CREATE TABLE [dbo].[orders] ([id] int NOT NULL)".into(),
+                    ..Default::default()
+                }))),
+            },
+            Message::DbTablePropsResult {
+                project_id,
+                conn,
+                request: query,
                 result: Err(failure()),
             },
             Message::DbRoles {
                 project_id,
                 conn,
                 request: query,
+                database: None,
+            },
+            Message::DbRoles {
+                project_id,
+                conn,
+                request: query,
+                database: Some("app".into()),
+            },
+            Message::DbRolesResult {
+                project_id,
+                conn,
+                request: query,
+                result: Ok(Principals::Ms(kubiq_db::mssql::MsPrincipals {
+                    database: "app".into(),
+                    logins: vec![kubiq_db::mssql::MsLogin {
+                        name: "app_login".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                })),
             },
             Message::DbRolesResult {
                 project_id,
@@ -483,6 +514,15 @@ mod tests {
                         attrs: Default::default(),
                     },
                 ]),
+            },
+            Message::DbAdminApply {
+                project_id,
+                conn,
+                request: query,
+                database: Some("app".into()),
+                changes: AdminBatch::Ms(vec![kubiq_db::mssql::change::MsChange::DropLogin {
+                    name: "old".into(),
+                }]),
             },
             Message::DbAdminApplied {
                 project_id,
@@ -560,7 +600,10 @@ mod tests {
                 node: DbNode::Schemas {
                     database: "orders".into(),
                 },
-                result: Err(DbFailure::new(DbFailureKind::NeedsPassword, "password needed")),
+                result: Err(DbFailure::new(
+                    DbFailureKind::NeedsPassword,
+                    "password needed",
+                )),
             },
             Message::DbTablePageResult {
                 project_id,
@@ -724,7 +767,10 @@ mod tests {
         let back: DbConnection = serde_json::from_value(value).unwrap();
         assert_eq!(back.agent, DbAgentSettings::default());
         assert_eq!(back.ssh, None, "an older record is a direct connection");
-        assert_eq!(serde_json::to_string(&DbAgentAccess::Rw).unwrap(), r#""rw""#);
+        assert_eq!(
+            serde_json::to_string(&DbAgentAccess::Rw).unwrap(),
+            r#""rw""#
+        );
     }
 
     #[test]
@@ -746,6 +792,19 @@ mod tests {
         assert!(!conn(DbKind::MsSql, true).is_advanced(), "never read-only");
         assert!(!conn(DbKind::MySql, false).is_advanced());
         assert!(!conn(DbKind::Sqlite, false).is_advanced());
+    }
+
+    #[test]
+    fn a_roles_request_without_a_database_reads_back_as_none() {
+        let id = |s: &str| format!("\"{s}\"");
+        let json = format!(
+            r#"{{"type":"DbRoles","payload":{{"project_id":{},"conn":{},"request":{}}}}}"#,
+            id(&ProjectId::generate().to_string()),
+            id(&DbConnId::generate().to_string()),
+            id(&DbQueryId::generate().to_string()),
+        );
+        let back: Message = serde_json::from_str(&json).unwrap();
+        assert!(matches!(back, Message::DbRoles { database: None, .. }));
     }
 
     #[test]

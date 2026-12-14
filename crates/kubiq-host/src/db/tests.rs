@@ -3,7 +3,6 @@
 
 use std::time::{Duration, Instant};
 
-use tempfile::TempDir;
 use kubiq_db::conn::DbKind;
 use kubiq_db::value::Value;
 use kubiq_proto::bus::{Client, HostEnd, Hub, To, hub};
@@ -13,6 +12,7 @@ use kubiq_proto::db::{
 };
 use kubiq_proto::ids::DbQueryId;
 use kubiq_proto::messages::Secret;
+use tempfile::TempDir;
 
 use super::secrets::MemoryKeys;
 use super::*;
@@ -384,6 +384,7 @@ fn roles_and_admin_changes_are_refused_off_postgres_advanced() {
         project_id: rig.project,
         conn,
         request,
+        database: None,
     });
     let (asked, result) = rig.next(|m| match m {
         Message::DbRolesResult {
@@ -412,6 +413,103 @@ fn roles_and_admin_changes_are_refused_off_postgres_advanced() {
     });
     assert_eq!(asked, request);
     assert_eq!(result.unwrap_err().failure.kind, DbFailureKind::Unsupported);
+}
+
+#[test]
+fn a_sql_server_batch_is_refused_off_sql_server_advanced() {
+    let rig = Rig::new();
+    let conn = rig.people_for_agents(DbAgentAccess::Rw);
+    let request = DbQueryId::generate();
+    rig.send(Message::DbAdminApply {
+        project_id: rig.project,
+        conn,
+        request,
+        database: None,
+        changes: kubiq_proto::db::AdminBatch::Ms(vec![
+            kubiq_db::mssql::change::MsChange::DropLogin { name: "x".into() },
+        ]),
+    });
+    let result = rig.next(|m| match m {
+        Message::DbAdminApplied {
+            request: r, result, ..
+        } if r == request => Some(result),
+        _ => None,
+    });
+    assert_eq!(result.unwrap_err().failure.kind, DbFailureKind::Unsupported);
+}
+
+#[test]
+fn a_batch_runs_only_on_its_own_engine() {
+    use jobs::same_engine;
+    assert!(same_engine(DbKind::MsSql, DbKind::MsSql).is_ok());
+    assert!(same_engine(DbKind::Postgres, DbKind::Postgres).is_ok());
+    let cross = same_engine(DbKind::MsSql, DbKind::Postgres).unwrap_err();
+    assert_eq!(cross.kind, DbFailureKind::Unsupported);
+    assert!(cross.message.contains("SQL Server"), "{}", cross.message);
+    let cross = same_engine(DbKind::Postgres, DbKind::MsSql).unwrap_err();
+    assert!(cross.message.contains("PostgreSQL"), "{}", cross.message);
+    // an engine with no advanced mode keeps its old answer
+    let none = same_engine(DbKind::Postgres, DbKind::Sqlite).unwrap_err();
+    assert_eq!(none.message, "This engine has no advanced mode.");
+}
+
+#[test]
+fn the_sql_server_advanced_mode_needs_2017_or_azure() {
+    use kubiq_db::mssql::{MsServer, version};
+    let server = |major, engine_edition| MsServer {
+        major,
+        engine_edition,
+        ..Default::default()
+    };
+    assert!(jobs::ms_gate(&server(14, version::ENGINE_STANDARD)).is_ok());
+    assert!(jobs::ms_gate(&server(16, version::ENGINE_ENTERPRISE)).is_ok());
+    // Azure SQL Database answers 12, and has the mode
+    assert!(jobs::ms_gate(&server(12, version::ENGINE_AZURE_SQL_DATABASE)).is_ok());
+    let old = jobs::ms_gate(&server(13, version::ENGINE_ENTERPRISE)).unwrap_err();
+    assert_eq!(old.kind, DbFailureKind::Unsupported);
+    assert!(old.message.contains("2017"), "{}", old.message);
+    assert!(old.message.contains("version 13"), "{}", old.message);
+}
+
+#[test]
+fn a_failing_sql_server_step_names_its_change_in_run_order() {
+    use kubiq_db::mssql::change::{LoginSource, MsChange, MsPassword};
+    // given order: drop a login, create one; run order: the create first
+    let batch = kubiq_proto::db::AdminBatch::Ms(vec![
+        MsChange::DropLogin { name: "old".into() },
+        MsChange::CreateLogin {
+            name: "new".into(),
+            source: LoginSource::Password {
+                password: MsPassword("s3cret".into()),
+                must_change: false,
+            },
+            options: Default::default(),
+        },
+    ]);
+    let steps = jobs::batch_steps(&batch).unwrap();
+    assert_eq!(
+        steps.iter().map(|s| s.item).collect::<Vec<_>>(),
+        [1, 0],
+        "the create runs before the drop"
+    );
+    // the password runs, and is shown masked
+    assert!(steps[0].secret && steps[0].run.contains("s3cret"));
+    assert!(!steps[0].shown.contains("s3cret"));
+    let (item, shown) = jobs::failed_step(&steps, 0);
+    assert_eq!(item, 1);
+    assert!(shown.starts_with("CREATE LOGIN [new]") && !shown.contains("s3cret"));
+    assert_eq!(jobs::failed_step(&steps, 1), (0, "DROP LOGIN [old]"));
+    // a step past the end (a failed COMMIT) is the last step
+    assert_eq!(jobs::failed_step(&steps, 9), (0, "DROP LOGIN [old]"));
+    assert_eq!(jobs::failed_step(&[], 0), (0, ""));
+
+    // PostgreSQL keeps the given order
+    let pg = kubiq_proto::db::AdminBatch::Pg(vec![
+        kubiq_db::pg::change::PgChange::DropRole { name: "b".into() },
+        kubiq_db::pg::change::PgChange::DropRole { name: "a".into() },
+    ]);
+    let steps = jobs::batch_steps(&pg).unwrap();
+    assert_eq!(steps.iter().map(|s| s.item).collect::<Vec<_>>(), [0, 1]);
 }
 
 const PERSON_DBML: &str =

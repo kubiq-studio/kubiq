@@ -140,6 +140,7 @@ pub fn render(
             .child(list(tab, widgets, key, cx))
             .child(detail(tab, widgets, key, advanced, cx))
             .into_any_element(),
+        Some(Ok(kubiq_db::admin::Principals::Ms(principals))) => ms_placeholder(principals, key),
         Some(Err(error)) if !tab.loading() => div()
             .flex()
             .flex_col()
@@ -172,6 +173,45 @@ pub fn render(
         .children(pending(tab, key, advanced, cx))
         .children(dialog(tab, widgets, key, window, cx))
         .children(confirm(tab, key, window, cx))
+        .into_any_element()
+}
+
+/// PLACEHOLDER, to be replaced by the SQL Server Logins and Users views: the names of the
+/// server's logins and server roles and of the database's users and roles, read-only.
+fn ms_placeholder(p: &kubiq_db::mssql::MsPrincipals, key: &str) -> AnyElement {
+    let group = |title: String, names: Vec<&str>| {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(section_label(&title))
+            .children(names.into_iter().map(|name| div().child(name.to_string())))
+    };
+    div()
+        .id(eid("db-roles-ms", key))
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.))
+        .overflow_y_scroll()
+        .p_4()
+        .gap_4()
+        .child(group(
+            "Logins".into(),
+            p.logins.iter().map(|l| l.name.as_str()).collect(),
+        ))
+        .child(group(
+            "Server roles".into(),
+            p.server_roles.iter().map(|r| r.name.as_str()).collect(),
+        ))
+        .child(group(
+            format!("Users of {}", p.database),
+            p.users.iter().map(|u| u.name.as_str()).collect(),
+        ))
+        .child(group(
+            format!("Roles of {}", p.database),
+            p.database_roles.iter().map(|r| r.name.as_str()).collect(),
+        ))
         .into_any_element()
 }
 

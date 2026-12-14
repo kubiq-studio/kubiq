@@ -249,13 +249,14 @@ impl Db {
                 project_id,
                 conn,
                 request,
+                database,
             } => self.inner.submit(
                 &ctx,
                 Key::Meta(ctx.client, conn),
                 project_id,
                 conn,
                 None,
-                Job::Roles { request },
+                Job::Roles { request, database },
             ),
             Message::DbAdminApply {
                 project_id,
@@ -562,6 +563,7 @@ impl Inner {
             ssh: this.ssh.clone(),
             config_root: this.root.clone(),
             closed: Default::default(),
+            ms_server: Default::default(),
         };
         for _ in 0..2 {
             let sent = {

@@ -12,9 +12,10 @@
 //! the turn. The outcome is the agent's next prompt. `confirm` holds the rest of that path.
 //!
 //! The advanced mode's tools (`table_properties`, `list_roles`, `apply_changes`) need a connection
-//! with the advanced mode on ([`AgentConn::advanced`]) of an engine they serve: PostgreSQL only
-//! today, and a SQL Server connection is refused by name. `preview_changes` is a pure rendering of
-//! PostgreSQL changes and needs no connection.
+//! with the advanced mode on ([`AgentConn::advanced`]) of an engine they serve: PostgreSQL or SQL
+//! Server. Each answers in the engine's own shape, and the change JSON is the engine's own
+//! (`PgChange` or `MsChange`). `preview_changes` is a pure rendering and needs no connection: its
+//! `engine` argument names the change JSON.
 //!
 //! - `encode`: a result as TOON, with the cell rules and the output cap
 //! - `blobs`: what a cut or binary cell was, kept for `get_blob`
@@ -36,15 +37,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use serde_json::{Map, Value, json};
-use kubiq_db::conn::DbKind;
 use kubiq_db::admin::{AdminBatch, Principals, Render, TableProps};
+use kubiq_db::conn::DbKind;
+use kubiq_db::mssql::change::MsChange;
 use kubiq_db::pg::change::PgChange;
 use kubiq_proto::db::{
     DbAgentAccess, DbFailure, DbFailureKind, DbListing, DbNode, DbOutcome, RowEdit,
 };
 use kubiq_proto::ids::{DbConnId, ProjectId};
 use kubiq_proto::work::AgentId;
+use serde_json::{Map, Value, json};
 
 use super::registry::AgentFacts;
 use crate::armed::Armed;
@@ -786,7 +788,9 @@ pub fn run_confirmed(reach: &SqlReach, write: &PendingWrite) -> String {
             match answer(conn, false, results, &limits, &who, reach) {
                 Ok(Value::String(text)) => text,
                 Ok(other) => other.to_string(),
-                Err(text) => format!("A statement failed. What ran before it stays applied.\n{text}"),
+                Err(text) => {
+                    format!("A statement failed. What ran before it stays applied.\n{text}")
+                }
             }
         }
         Write::Changes { changes, timeout } => {
@@ -843,11 +847,7 @@ fn advanced(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result<Age
         ));
     }
     match conn.kind {
-        DbKind::Postgres => Ok(conn),
-        DbKind::MsSql => Err(format!(
-            "connection '{}' is SQL Server: the advanced-mode tools do not support SQL Server yet",
-            conn.name
-        )),
+        DbKind::Postgres | DbKind::MsSql => Ok(conn),
         DbKind::MySql | DbKind::Sqlite => {
             Err(format!("connection '{}' has no advanced mode", conn.name))
         }
@@ -868,9 +868,16 @@ fn table_properties(
     reach: &SqlReach,
 ) -> Result<Value, String> {
     let conn = advanced(write, who, args, reach)?;
+    let default_schema = match conn.kind {
+        DbKind::MsSql => "dbo",
+        DbKind::Postgres | DbKind::MySql | DbKind::Sqlite => "public",
+    };
     let table = kubiq_db::TableRef {
         database: args.optional("database")?,
-        schema: Some(args.optional("schema")?.unwrap_or_else(|| "public".to_string())),
+        schema: Some(
+            args.optional("schema")?
+                .unwrap_or_else(|| default_schema.to_string()),
+        ),
         name: args.required_text("table")?.trim().to_string(),
     };
     let props = reach
@@ -887,6 +894,7 @@ fn table_properties(
     // The engine's own shape, untagged: an agent reads the properties of the engine it asked.
     let encoded = match &*props {
         TableProps::Pg(props) => serde_json::to_value(props),
+        TableProps::Ms(props) => serde_json::to_value(props),
     };
     let mut value = encoded.map_err(|error| format!("the answer could not be encoded: {error}"))?;
     if let Value::Object(map) = &mut value {
@@ -899,16 +907,45 @@ fn list_roles(write: bool, who: &Who, args: &Args, reach: &SqlReach) -> Result<V
     let conn = advanced(write, who, args, reach)?;
     let principals = reach
         .db
-        .roles(who.key, who.project, &who.path, conn.id, timeout_of(args)?)
+        .roles(
+            who.key,
+            who.project,
+            &who.path,
+            conn.id,
+            args.optional("database")?,
+            timeout_of(args)?,
+        )
         .map_err(|failure| failure_text(&failure))?;
     match principals {
         Principals::Pg(roles) => toon_of(&json!({"connection": conn.name, "roles": roles})),
+        // The engine's own shape: logins and server roles, one database's users and roles.
+        Principals::Ms(principals) => {
+            let mut value = serde_json::to_value(principals)
+                .map_err(|error| format!("the answer could not be encoded: {error}"))?;
+            if let Value::Object(map) = &mut value {
+                map.insert("connection".into(), json!(conn.name));
+            }
+            toon_of(&value)
+        }
     }
 }
 
-/// `changes`: a JSON list of `PgChange`, 1 to [`MAX_CHANGES`], each one rendering cleanly, as a
-/// PostgreSQL batch.
-fn changes_of(args: &Args) -> Result<AdminBatch, String> {
+/// One item of `changes`, read as `T`.
+fn change_list<T: serde::de::DeserializeOwned>(items: &[Value]) -> Result<Vec<T>, String> {
+    items
+        .iter()
+        .enumerate()
+        .map(|(at, item)| {
+            serde_json::from_value::<T>(item.clone())
+                .map_err(|error| format!("change {} could not be read: {error}", at + 1))
+        })
+        .collect()
+}
+
+/// `changes`: a JSON list of the engine's own change (`PgChange` for PostgreSQL, `MsChange` for
+/// SQL Server), 1 to [`MAX_CHANGES`], each one rendering cleanly, as one batch. An engine with no
+/// advanced mode is an error.
+fn changes_of(args: &Args, kind: DbKind) -> Result<AdminBatch, String> {
     let items = match args.0.get("changes") {
         Some(Value::Array(items)) => items,
         _ => return Err("'changes' is required: a list of changes".to_string()),
@@ -919,15 +956,13 @@ fn changes_of(args: &Args) -> Result<AdminBatch, String> {
             items.len()
         ));
     }
-    let changes = items
-        .iter()
-        .enumerate()
-        .map(|(at, item)| {
-            serde_json::from_value::<PgChange>(item.clone())
-                .map_err(|error| format!("change {} could not be read: {error}", at + 1))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let changes = AdminBatch::Pg(changes);
+    let changes = match kind {
+        DbKind::Postgres => AdminBatch::Pg(change_list::<PgChange>(items)?),
+        DbKind::MsSql => AdminBatch::Ms(change_list::<MsChange>(items)?),
+        DbKind::MySql | DbKind::Sqlite => {
+            return Err("this engine has no advanced mode".to_string());
+        }
+    };
     // the preview checks what the run would: a password's verifier is computed only to run it
     changes
         .render(Render::Preview)
@@ -935,8 +970,19 @@ fn changes_of(args: &Args) -> Result<AdminBatch, String> {
     Ok(changes)
 }
 
+/// `engine`: the change JSON `preview_changes` reads. Absent is PostgreSQL.
+fn engine_of(args: &Args) -> Result<DbKind, String> {
+    match args.text("engine")? {
+        None | Some("postgresql") => Ok(DbKind::Postgres),
+        Some("sqlserver") => Ok(DbKind::MsSql),
+        Some(other) => Err(format!(
+            "'engine' is postgresql or sqlserver, not '{other}'"
+        )),
+    }
+}
+
 fn preview_changes(args: &Args) -> Result<Value, String> {
-    let changes = changes_of(args)?;
+    let changes = changes_of(args, engine_of(args)?)?;
     let statements = changes
         .render(Render::Preview)
         .map_err(|error| format!("invalid change: {error}"))?;
@@ -947,10 +993,11 @@ fn preview_changes(args: &Args) -> Result<Value, String> {
 }
 
 fn apply_changes(who: &Who, args: &Args, reach: &SqlReach) -> Result<Value, String> {
-    let changes = changes_of(args)?;
     let timeout = timeout_of(args)?;
     let caller = who.caller()?;
     let conn = advanced(true, who, args, reach)?;
+    // The change JSON is the connection's engine's.
+    let changes = changes_of(args, conn.kind)?;
     // Another engine's SQL is never put before the user for this connection.
     if changes.engine() != conn.kind {
         return Err(format!(
@@ -1042,9 +1089,7 @@ fn row_edits_of(args: &Args, columns: &[kubiq_db::ColumnMeta]) -> Result<Vec<Row
                     key: cells("key", at, item.get("key"), columns)?,
                 },
                 _ => {
-                    return Err(format!(
-                        "edit {at}: 'op' must be insert, update or delete"
-                    ));
+                    return Err(format!("edit {at}: 'op' must be insert, update or delete"));
                 }
             };
             match &edit {
@@ -1372,7 +1417,9 @@ mod tests {
         assert!(statements_of(&Args(&json!({"statements": []}))).is_err());
         assert!(statements_of(&Args(&json!({"statements": ["  "]}))).is_err());
         assert!(statements_of(&Args(&json!({"statements": [1]}))).is_err());
-        let many: Vec<String> = (0..=MAX_STATEMENTS).map(|i| format!("SELECT {i}")).collect();
+        let many: Vec<String> = (0..=MAX_STATEMENTS)
+            .map(|i| format!("SELECT {i}"))
+            .collect();
         assert!(statements_of(&Args(&json!({"statements": many}))).is_err());
     }
 
@@ -1385,9 +1432,11 @@ mod tests {
             }},
             {"DropIndex": {"schema": "public", "name": "orders_idx", "concurrently": false}}
         ]});
-        let changes = changes_of(&Args(&args)).expect("two valid changes");
+        let changes = changes_of(&Args(&args), DbKind::Postgres).expect("two valid changes");
         assert_eq!(changes.len(), 2);
-        let AdminBatch::Pg(pg) = &changes;
+        let AdminBatch::Pg(pg) = &changes else {
+            panic!("a PostgreSQL batch");
+        };
         assert!(matches!(pg[0], PgChange::AddColumn { .. }));
         assert!(changes.is_transactional());
 
@@ -1395,22 +1444,99 @@ mod tests {
         let alone = json!({"changes": [
             {"DropIndex": {"schema": "public", "name": "orders_idx", "concurrently": true}}
         ]});
-        assert!(!changes_of(&Args(&alone)).unwrap().is_transactional());
+        assert!(
+            !changes_of(&Args(&alone), DbKind::Postgres)
+                .unwrap()
+                .is_transactional()
+        );
         let mixed = json!({"changes": [
             {"DropIndex": {"schema": "public", "name": "orders_idx", "concurrently": true}},
             {"DropRole": {"name": "old"}}
         ]});
-        assert!(changes_of(&Args(&mixed)).unwrap_err().contains("on its own"));
+        assert!(
+            changes_of(&Args(&mixed), DbKind::Postgres)
+                .unwrap_err()
+                .contains("on its own")
+        );
 
-        assert!(changes_of(&Args(&json!({}))).is_err());
-        assert!(changes_of(&Args(&json!({"changes": []}))).is_err());
-        let unknown = changes_of(&Args(&json!({"changes": [{"DropEverything": {}}]})));
+        assert!(changes_of(&Args(&json!({})), DbKind::Postgres).is_err());
+        assert!(changes_of(&Args(&json!({"changes": []})), DbKind::Postgres).is_err());
+        let unknown = changes_of(
+            &Args(&json!({"changes": [{"DropEverything": {}}]})),
+            DbKind::Postgres,
+        );
         assert!(unknown.unwrap_err().contains("change 1"));
         // A required boolean left out is an error that names the change.
         let missing = json!({"changes": [{"DropColumn": {
             "table": {"schema": "public", "name": "t"}, "name": "c"
         }}]});
-        assert!(changes_of(&Args(&missing)).unwrap_err().contains("change 1"));
+        assert!(
+            changes_of(&Args(&missing), DbKind::Postgres)
+                .unwrap_err()
+                .contains("change 1")
+        );
+    }
+
+    #[test]
+    fn changes_read_as_ms_change_json_on_sql_server() {
+        let table = json!({"database": "", "schema": "dbo", "name": "orders"});
+        let args = json!({"changes": [
+            {"DropLogin": {"name": "old"}},
+            {"Grant": {
+                "table": table, "grantee": "reporting", "permissions": ["SELECT"],
+                "columns": [], "with_grant": false
+            }}
+        ]});
+        let changes = changes_of(&Args(&args), DbKind::MsSql).expect("two valid changes");
+        assert_eq!(changes.engine(), DbKind::MsSql);
+        let AdminBatch::Ms(ms) = &changes else {
+            panic!("a SQL Server batch");
+        };
+        assert!(matches!(ms[0], MsChange::DropLogin { .. }));
+        assert!(changes.is_transactional());
+        // the grant runs before the drop of a login
+        let preview = changes.render(Render::Preview).unwrap();
+        assert!(preview[0].starts_with("GRANT SELECT"), "{preview:?}");
+        assert_eq!(preview[1], "DROP LOGIN [old]");
+
+        // A PostgreSQL change is not a SQL Server change, and the reverse.
+        let pg = json!({"changes": [{"DropRole": {"name": "old"}}]});
+        assert!(
+            changes_of(&Args(&pg), DbKind::MsSql)
+                .unwrap_err()
+                .contains("change 1")
+        );
+        let ms = json!({"changes": [{"DropLogin": {"name": "old"}}]});
+        assert!(
+            changes_of(&Args(&ms), DbKind::Postgres)
+                .unwrap_err()
+                .contains("change 1")
+        );
+        assert!(changes_of(&Args(&ms), DbKind::Sqlite).is_err());
+
+        // A resumable index change runs alone.
+        let index = json!({"name": "ix", "unique": false, "clustered": false,
+            "columns": ["id"], "include": [], "online": true, "resumable": true});
+        let mixed = json!({"changes": [
+            {"CreateIndex": {"table": table, "index": index}},
+            {"DropLogin": {"name": "old"}}
+        ]});
+        assert!(
+            changes_of(&Args(&mixed), DbKind::MsSql)
+                .unwrap_err()
+                .contains("on its own")
+        );
+    }
+
+    #[test]
+    fn preview_changes_reads_the_engine_it_is_given() {
+        let ms = json!({"engine": "sqlserver", "changes": [{"DropLogin": {"name": "old"}}]});
+        assert_eq!(engine_of(&Args(&ms)).unwrap(), DbKind::MsSql);
+        assert!(preview_changes(&Args(&ms)).is_ok());
+        let pg = json!({"changes": [{"DropRole": {"name": "old"}}]});
+        assert_eq!(engine_of(&Args(&pg)).unwrap(), DbKind::Postgres);
+        assert!(preview_changes(&Args(&pg)).is_ok());
+        assert!(engine_of(&Args(&json!({"engine": "mysql"}))).is_err());
     }
 
     fn columns() -> Vec<kubiq_db::ColumnMeta> {
@@ -1446,12 +1572,18 @@ mod tests {
     fn a_row_edit_must_be_well_formed() {
         let bad = |edit: Value| row_edits_of(&Args(&json!({"edits": [edit]})), &columns());
         assert!(bad(json!({"op": "upsert"})).is_err());
-        assert!(bad(json!({"op": "insert", "values": {"nope": 1}})).unwrap_err().contains("nope"));
+        assert!(
+            bad(json!({"op": "insert", "values": {"nope": 1}}))
+                .unwrap_err()
+                .contains("nope")
+        );
         assert!(bad(json!({"op": "insert", "values": {"id": "x"}})).is_err());
         // A key that leaves out the primary key could touch many rows.
-        assert!(bad(json!({"op": "delete", "key": {"status": "new"}}))
-            .unwrap_err()
-            .contains("primary key"));
+        assert!(
+            bad(json!({"op": "delete", "key": {"status": "new"}}))
+                .unwrap_err()
+                .contains("primary key")
+        );
         assert!(bad(json!({"op": "delete", "key": {}})).is_err());
         assert!(row_edits_of(&Args(&json!({"edits": []})), &columns()).is_err());
     }

@@ -19,8 +19,8 @@ use kubiq_db::conn::DbKind;
 use kubiq_db::sql;
 use kubiq_proto::bus::Mailbox;
 use kubiq_proto::db::{
-    DbAgentAccess, DbAgentSettings, DbEditFailure, DbFailure, DbFailureKind, DbListing, DbNode,
-    AdminBatch, DbOutcome, Principals, StructureScope, TableProps, TableRef,
+    AdminBatch, DbAgentAccess, DbAgentSettings, DbEditFailure, DbFailure, DbFailureKind, DbListing,
+    DbNode, DbOutcome, Principals, StructureScope, TableProps, TableRef,
 };
 use kubiq_proto::ids::{DbConnId, DbQueryId, DbSessionId, ProjectId};
 use kubiq_proto::messages::Message;
@@ -291,9 +291,7 @@ impl AgentDb {
             statement: String::new(),
             failure,
         };
-        let stored = self
-            .eligible(project, project_path, conn)
-            .map_err(fail)?;
+        let stored = self.eligible(project, project_path, conn).map_err(fail)?;
         if stored.agent.access != DbAgentAccess::Rw || stored.config.read_only {
             return Err(fail(DbFailure::new(
                 DbFailureKind::ReadOnly,
@@ -344,9 +342,7 @@ impl AgentDb {
             statement: String::new(),
             failure,
         };
-        let stored = self
-            .eligible(project, project_path, conn)
-            .map_err(fail)?;
+        let stored = self.eligible(project, project_path, conn).map_err(fail)?;
         if stored.agent.access != DbAgentAccess::Rw || stored.config.read_only {
             return Err(fail(DbFailure::new(
                 DbFailureKind::ReadOnly,
@@ -379,17 +375,19 @@ impl AgentDb {
         }
     }
 
-    /// The principals (PostgreSQL: every role) of an advanced connection. Blocks for at most
-    /// `timeout`.
+    /// The principals of an advanced connection (PostgreSQL: every role; SQL Server: the logins
+    /// and server roles, and the users and roles of `database`, `None` being the connection's
+    /// configured one). Blocks for at most `timeout`.
     pub fn roles(
         &self,
         agent_key: &str,
         project: ProjectId,
         project_path: &Path,
         conn: DbConnId,
+        database: Option<String>,
         timeout: Duration,
     ) -> Result<Principals, DbFailure> {
-        self.eligible(project, project_path, conn)?;
+        let stored = self.eligible(project, project_path, conn)?;
         let (reply, answer) = flume::bounded(1);
         self.submit(
             agent_key,
@@ -397,7 +395,10 @@ impl AgentDb {
             project_path,
             conn,
             None,
-            Job::AgentRoles { reply },
+            Job::AgentRoles {
+                database: database.or(stored.config.database),
+                reply,
+            },
         );
         answer.recv_timeout(timeout).unwrap_or_else(|_| {
             Err(DbFailure::new(

@@ -76,12 +76,18 @@ impl AppState {
     /// [`Self::db_roles_reload`] for a panel of `project`, which need not be the one on screen: a
     /// reply to an Apply names the project it was sent for.
     fn db_roles_reload_in(&mut self, project: ProjectId, key: &str, cx: &mut Context<Self>) {
-        let Some(conn) = self
-            .projects
-            .get(&project)
-            .and_then(|open| open.db.roles_tab(key))
-            .map(|tab| tab.conn)
-        else {
+        let Some((conn, database)) = self.projects.get(&project).and_then(|open| {
+            let conn = open.db.roles_tab(key)?.conn;
+            // SQL Server's users and roles are per database: the panel opens from the
+            // connection's Admin group, so it reads the connection's own database. PostgreSQL's
+            // roles belong to the cluster.
+            let database = open
+                .db
+                .connection(conn)
+                .filter(|c| c.config.kind == kubiq_proto::db::DbKind::MsSql)
+                .and_then(|c| c.config.database.clone());
+            Some((conn, database))
+        }) else {
             return;
         };
         let request = DbQueryId::generate();
@@ -89,6 +95,7 @@ impl AppState {
             project_id: project,
             conn,
             request,
+            database,
         });
         if let Some(tab) = self
             .projects
@@ -115,6 +122,11 @@ impl AppState {
         };
         let count = result.as_ref().ok().map(|principals| match principals {
             Principals::Pg(roles) => roles.iter().filter(|r| !r.builtin).count(),
+            // PLACEHOLDER until the SQL Server Roles view: the logins and users not built in.
+            Principals::Ms(p) => {
+                p.logins.iter().filter(|l| !l.builtin).count()
+                    + p.users.iter().filter(|u| !u.builtin).count()
+            }
         });
         let Some(tab) = open.db.roles_tab_mut(&db_roles_key(conn)) else {
             return;

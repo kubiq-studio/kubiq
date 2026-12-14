@@ -2713,12 +2713,17 @@ pub enum Message {
         database: Option<String>,
         changes: AdminBatch,
     },
-    /// The server's principals (PostgreSQL: every role) of an advanced connection, for the Roles
-    /// panel. Answered with [`Message::DbRolesResult`].
+    /// The server's principals of an advanced connection, for the Roles panel: PostgreSQL every
+    /// role, SQL Server the logins and server roles and one database's users and roles. Answered
+    /// with [`Message::DbRolesResult`].
     DbRoles {
         project_id: ProjectId,
         conn: DbConnId,
         request: DbQueryId,
+        /// SQL Server: the database whose users and roles to read; `None` or empty is the
+        /// session's current one. PostgreSQL ignores it: its roles are server-wide.
+        #[serde(default)]
+        database: Option<String>,
     },
 
     // ── Database family: host → UI ──────────────────────────────────

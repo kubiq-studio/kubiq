@@ -1383,6 +1383,7 @@ fn refusal(message: &Message) -> Option<Message> {
             project_id,
             conn,
             request,
+            ..
         } => DbRolesResult {
             project_id: *project_id,
             conn: *conn,

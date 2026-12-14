@@ -500,13 +500,13 @@ const SQL_RUN_EDITOR: ToolSpec = ToolSpec {
 
 const SQL_TABLE_PROPERTIES: ToolSpec = ToolSpec {
     name: "table_properties",
-    description: "Everything about one PostgreSQL table, as the user's Properties tabs show it: general (owner, tablespace, comment, size), columns, constraints, indexes, privileges, statistics and the DDL. Needs a connection with the PostgreSQL advanced mode on (list_connections says `advanced`).",
+    description: "Everything about one table, as the user's Properties tabs show it, in the engine's own shape. PostgreSQL: general (owner, tablespace, comment, size), columns, constraints, indexes, privileges, statistics and the DDL. SQL Server: general (owner, filegroup, partitioning, compression, temporal and memory-optimized facts, comment), columns, constraints, indexes, permissions, statistics, space usage and the scripted DDL. Needs a PostgreSQL or SQL Server connection with the advanced mode on (list_connections says `advanced`). The schema defaults to `public` on PostgreSQL and `dbo` on SQL Server.",
     schema: r#"{
         "type": "object",
         "properties": {
             "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
             "database": {"type": "string", "description": "Omit for the connection's own."},
-            "schema": {"type": "string", "default": "public"},
+            "schema": {"type": "string", "description": "Omit for `public` (PostgreSQL) or `dbo` (SQL Server)."},
             "table": {"type": "string"},
             "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
         },
@@ -515,11 +515,12 @@ const SQL_TABLE_PROPERTIES: ToolSpec = ToolSpec {
 };
 const SQL_LIST_ROLES: ToolSpec = ToolSpec {
     name: "list_roles",
-    description: "Every role of a PostgreSQL server: its attributes (login, superuser, createdb, createrole, inherit, replication, bypassrls, connection limit, expiry), memberships, parameters and comment. Needs a connection with the PostgreSQL advanced mode on.",
+    description: "The principals of a server, in the engine's own shape. PostgreSQL: every role, with its attributes (login, superuser, createdb, createrole, inherit, replication, bypassrls, connection limit, expiry), memberships, parameters and comment. SQL Server: the server's logins and server roles, and one database's users and database roles with their memberships. Needs a PostgreSQL or SQL Server connection with the advanced mode on.",
     schema: r#"{
         "type": "object",
         "properties": {
             "connection": {"type": "string", "description": "Connection name or id. Omit for the default."},
+            "database": {"type": "string", "description": "SQL Server: the database whose users and roles to list. Omit for the connection's own. PostgreSQL ignores it."},
             "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 300000, "default": 30000}
         }
     }"#,
@@ -527,18 +528,26 @@ const SQL_LIST_ROLES: ToolSpec = ToolSpec {
 /// The `PgChange` JSON shape, shared by the two change tools' descriptions.
 macro_rules! pg_change_shape {
     () => {
-        " `changes` is a list (1 to 50) of PgChange objects. Each object has exactly one key, the change kind, whose value holds its fields. `table` is always {\"schema\": \"public\", \"name\": \"orders\"}. Optional fields may be left out or null; boolean fields are required. Kinds and fields: RenameTable{table,to}; SetOwner{table,owner}; SetTablespace{table,tablespace|null}; SetTableComment{table,comment|null}; AddColumn{table,column:{name,data_type,not_null,default?,comment?}}; DropColumn{table,name,cascade}; RenameColumn{table,from,to}; SetColumnType{table,name,data_type,using?}; SetNotNull{table,name,not_null}; SetColumnDefault{table,name,default|null}; SetColumnComment{table,name,comment|null}; AddConstraint{table,name?,definition} (definition like \"CHECK (qty > 0)\" or \"FOREIGN KEY (c) REFERENCES t (id)\"); DropConstraint{table,name,cascade}; CreateIndex{table,index:{name?,unique,method?,columns:[...],predicate?,concurrently}}; DropIndex{schema,name,concurrently}; Grant{table,grantee,privileges:[\"SELECT\",...],with_grant}; Revoke{table,grantee,privileges}; CreateRole{name,attrs}; AlterRole{name,attrs}; RenameRole{from,to}; DropRole{name}; SetRoleComment{name,comment|null}; GrantMembership{role,member,admin}; RevokeMembership{role,member}; SetRoleParameter{role,name,value|null}. attrs holds optional login, superuser, createdb, createrole, inherit, replication, bypassrls (booleans), connection_limit (-1 is no limit), valid_until, password. A CreateIndex or DropIndex with concurrently true must be the only change of its batch. SQL fragments (data_type, default, definition, predicate, using) may not hold a `;`, a comment, a `$` outside quotes, an E'...' string or a backslash in a string literal. Example: [{\"AddColumn\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"column\": {\"name\": \"note\", \"data_type\": \"text\", \"not_null\": false}}}, {\"CreateIndex\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"index\": {\"unique\": false, \"columns\": [\"customer_id\"], \"concurrently\": false}}}, {\"Grant\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"grantee\": \"reporting\", \"privileges\": [\"SELECT\"], \"with_grant\": false}}]"
+        " PostgreSQL: `changes` is a list (1 to 50) of PgChange objects. Each object has exactly one key, the change kind, whose value holds its fields. `table` is always {\"schema\": \"public\", \"name\": \"orders\"}. Optional fields may be left out or null; boolean fields are required. Kinds and fields: RenameTable{table,to}; SetOwner{table,owner}; SetTablespace{table,tablespace|null}; SetTableComment{table,comment|null}; AddColumn{table,column:{name,data_type,not_null,default?,comment?}}; DropColumn{table,name,cascade}; RenameColumn{table,from,to}; SetColumnType{table,name,data_type,using?}; SetNotNull{table,name,not_null}; SetColumnDefault{table,name,default|null}; SetColumnComment{table,name,comment|null}; AddConstraint{table,name?,definition} (definition like \"CHECK (qty > 0)\" or \"FOREIGN KEY (c) REFERENCES t (id)\"); DropConstraint{table,name,cascade}; CreateIndex{table,index:{name?,unique,method?,columns:[...],predicate?,concurrently}}; DropIndex{schema,name,concurrently}; Grant{table,grantee,privileges:[\"SELECT\",...],with_grant}; Revoke{table,grantee,privileges}; CreateRole{name,attrs}; AlterRole{name,attrs}; RenameRole{from,to}; DropRole{name}; SetRoleComment{name,comment|null}; GrantMembership{role,member,admin}; RevokeMembership{role,member}; SetRoleParameter{role,name,value|null}. attrs holds optional login, superuser, createdb, createrole, inherit, replication, bypassrls (booleans), connection_limit (-1 is no limit), valid_until, password. A CreateIndex or DropIndex with concurrently true must be the only change of its batch. SQL fragments (data_type, default, definition, predicate, using) may not hold a `;`, a comment, a `$` outside quotes, an E'...' string or a backslash in a string literal. Example: [{\"AddColumn\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"column\": {\"name\": \"note\", \"data_type\": \"text\", \"not_null\": false}}}, {\"CreateIndex\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"index\": {\"unique\": false, \"columns\": [\"customer_id\"], \"concurrently\": false}}}, {\"Grant\": {\"table\": {\"schema\": \"public\", \"name\": \"orders\"}, \"grantee\": \"reporting\", \"privileges\": [\"SELECT\"], \"with_grant\": false}}]"
+    };
+}
+/// The `MsChange` JSON shape, shared by the two change tools' descriptions.
+macro_rules! ms_change_shape {
+    () => {
+        " SQL Server: `changes` is a list (1 to 50) of MsChange objects, in the same one-key form. `table` is always {\"database\": \"\", \"schema\": \"dbo\", \"name\": \"orders\"} (an empty database is the session's current one). Kinds and fields: RenameTable{table,to}; SetOwner{table,owner|null} (null is SCHEMA OWNER); SetTableComment{table,comment|null}; AddColumn{table,column:{name,data_type,not_null,default?,default_name?,identity?:{seed,increment},computed?,persisted,collation?,sparse,comment?}}; DropColumn{table,name}; RenameColumn{table,from,to}; AlterColumn{table,name,data_type,not_null,collation?}; SetColumnDefault{table,column,drop?,default?,name?} (drop names the DEFAULT constraint to drop first); SetColumnComment{table,name,comment|null}; AddConstraint{table,name?,definition,nocheck} (definition like \"CHECK (qty > 0)\" or \"FOREIGN KEY (c) REFERENCES dbo.t (id)\"); DropConstraint{table,name}; CheckConstraint{table,name}; CreateIndex{table,index:{name,unique,clustered,columns:[...],include:[...],filter?,fill_factor?,online,resumable}}; DropIndex{table,name}; RenameIndex{table,from,to}; Grant{table,grantee,permissions:[\"SELECT\",...],columns:[...],with_grant}; Deny{table,grantee,permissions,columns,cascade}; Revoke{table,grantee,permissions,columns,grant_option_only,cascade}; CreateLogin{name,source,options}; AlterLogin{name,options,password?:{password,must_change,unlock}}; RenameLogin{from,to}; SetLoginEnabled{name,enabled}; DropLogin{name}; CreateServerRole{name,owner?}; DropServerRole{name}; AddServerRoleMember{role,member}; DropServerRoleMember{role,member}; CreateUser{database,name,source,default_schema?}; AlterUser{database,name,attrs:{rename?,default_schema?,login?}}; DropUser{database,name}; CreateRole{database,name,owner?}; DropRole{database,name}; AddRoleMember{database,role,member}; DropRoleMember{database,role,member}. A login source is {\"Password\": {\"password\": \"...\", \"must_change\": false}}, \"Windows\" or \"External\"; options holds optional default_database, default_language, check_policy, check_expiration. A user source is {\"ForLogin\": \"login\"}, \"WithoutLogin\" or \"External\". Logins and server roles are server-wide; users and roles name their database. The batch runs in phases: logins and server roles, then users and roles, then table changes in the given order, then permissions, then the drops. A CreateIndex with resumable true must be the only change of its batch. ONLINE needs Enterprise, Developer or Azure, RESUMABLE SQL Server 2019 or Azure. SQL fragments (data_type, default, computed, definition, filter) may not hold a `;` outside quotes or a comment. Example: [{\"AddColumn\": {\"table\": {\"database\": \"\", \"schema\": \"dbo\", \"name\": \"orders\"}, \"column\": {\"name\": \"note\", \"data_type\": \"nvarchar(200)\", \"not_null\": false, \"persisted\": false, \"sparse\": false}}}, {\"Grant\": {\"table\": {\"database\": \"\", \"schema\": \"dbo\", \"name\": \"orders\"}, \"grantee\": \"reporting\", \"permissions\": [\"SELECT\"], \"columns\": [], \"with_grant\": false}}]"
     };
 }
 const SQL_PREVIEW_CHANGES: ToolSpec = ToolSpec {
     name: "preview_changes",
     description: concat!(
-        "Render PostgreSQL advanced-mode changes to the SQL they would run, without running anything. Secrets (role passwords) are masked. Use it to check a batch before apply_changes. `transactional` says whether the batch can run in one transaction (a CONCURRENTLY index change cannot, and must be alone in its batch).",
-        pg_change_shape!()
+        "Render advanced-mode changes to the SQL they would run, without running anything. The change JSON is per engine: `engine` says which (PostgreSQL unless it says sqlserver). Secrets (passwords) are masked. Use it to check a batch before apply_changes. `transactional` says whether the batch can run in one transaction (a PostgreSQL CONCURRENTLY or a SQL Server RESUMABLE index change cannot, and must be alone in its batch).",
+        pg_change_shape!(),
+        ms_change_shape!()
     ),
     schema: r#"{
         "type": "object",
         "properties": {
+            "engine": {"type": "string", "enum": ["postgresql", "sqlserver"], "default": "postgresql"},
             "changes": {"type": "array", "items": {"type": "object"}, "minItems": 1, "maxItems": 50}
         },
         "required": ["changes"]
@@ -547,8 +556,9 @@ const SQL_PREVIEW_CHANGES: ToolSpec = ToolSpec {
 const SQL_APPLY_CHANGES: ToolSpec = ToolSpec {
     name: "apply_changes",
     description: concat!(
-        "Ask to apply PostgreSQL advanced-mode changes (tables, columns, constraints, indexes, privileges, roles) on a connection with the advanced mode on. Nothing runs at once: the user is shown the SQL and asked to Apply or Reject it when your turn ends, so end your turn after this call. Once applied the host renders the changes again and runs them as one transaction where it can, and the result (statements run, or the failing statement) arrives as your next message.",
-        pg_change_shape!()
+        "Ask to apply advanced-mode changes (tables, columns, constraints, indexes, privileges or permissions, roles, and on SQL Server logins and users) on a PostgreSQL or SQL Server connection with the advanced mode on. The change JSON is per engine: write the shape of the connection's engine. Nothing runs at once: the user is shown the SQL and asked to Apply or Reject it when your turn ends, so end your turn after this call. Once applied the host renders the changes again and runs them as one transaction where it can, and the result (statements run, or the failing change) arrives as your next message.",
+        pg_change_shape!(),
+        ms_change_shape!()
     ),
     schema: r#"{
         "type": "object",
