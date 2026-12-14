@@ -140,6 +140,7 @@ recolour and a move on disk.
 | `ForgetProject` | UI → host | `project_id` | `ProjectForgotten` |
 | `UpdateProject` | UI → host | `project_id`, `name?`, `colour?`, `custom_colour?`, `search_excludes?`, `hidden?`, `index?`, `mission_term?`, `tools?`, `managed_repos?`, `lanes?`, `runs_on?`, `definitions_use_global?`, `definitions_allowed?` | `ProjectChanged` |
 | `SetProjectInitials` | UI → host | `project_id`, `initials` | `ProjectChanged` |
+| `SetProjectToolsShell` | UI → host | `project_id`, `terminal_env`, `shell` | `ProjectChanged` |
 | `SetProjectHarnessAgents` | UI → host | `project_id`, `harness_agents: { show, sync }` | `ProjectChanged` (to everyone) and `AgentDefinitions` |
 | `SyncProjectHarnessAgents` | UI → host | `project_id` | `AgentDefinitions` to the asker, then `UntrustedProjectSettings`; ignored while the project does not sync |
 | `LocateProject` | UI → host | `project_id`, `path` | `ProjectChanged` or `ProjectError` |
@@ -483,7 +484,7 @@ hands such a reply to the workspace it shows. `ProjectData::resolved` and `Proje
 normalise a workspace id to its owner too, so a stray id never makes a data directory of its own.
 The view blob, the index and the workarea stay per workspace, under
 `<config root>/projects/<workspace id>/local/`. The coordinator also rewrites the id of eight
-project-family messages to the owner: `UpdateProject`, `SetProjectInitials`,
+project-family messages to the owner: `UpdateProject`, `SetProjectInitials`, `SetProjectToolsShell`,
 `SetProjectHarnessAgents`, `SyncProjectHarnessAgents`, `SetProjectStorage`, `ForgetProject`,
 `LocateProject` and `RefreshProject`. A window that shows a linked workspace sends them with that
 workspace's id. `OpenedProject` keeps the root id. `ConversationStarted` names the root the agent

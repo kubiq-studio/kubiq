@@ -86,6 +86,20 @@ pub struct ProjectRecord {
     /// [`Message::UpdateProject`]: crate::messages::Message::UpdateProject
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<ToolDef>,
+    /// Whether a tool run in this project starts through the user's login, interactive shell
+    /// (`<shell> -l -i -c '<command>'`), so the tool sees the environment a terminal has. On
+    /// Unix only. Applies to the project's own tools and the machine-wide ones. Replaced through
+    /// [`Message::SetProjectToolsShell`].
+    ///
+    /// Purely additive: a record written before this field existed reads back `true`.
+    ///
+    /// [`Message::SetProjectToolsShell`]: crate::messages::Message::SetProjectToolsShell
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub tools_terminal_env: bool,
+    /// The shell [`Self::tools_terminal_env`] starts a tool through, as a program path. `None`
+    /// is the user's default shell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools_shell: Option<String>,
     /// How this project's task board draws each lane — which ones it draws at all, and which shut
     /// themselves when they hold nothing. Replaced whole through [`Message::UpdateProject`], the
     /// way `search_excludes` above is.
@@ -627,6 +641,8 @@ mod tests {
             initials: String::new(),
             storage: StorageMode::default(),
             definitions_use_global: true,
+            tools_terminal_env: true,
+            tools_shell: None,
             definitions_allowed: Vec::new(),
             harness_agents: Default::default(),
             workspaces: Vec::new(),

@@ -601,6 +601,8 @@ impl Projects {
             // A new project is on the globals, which is what every project was before the field
             // existed; narrowing it is a settings gesture, not a creation one.
             definitions_use_global: true,
+            tools_terminal_env: true,
+            tools_shell: None,
             definitions_allowed: Vec::new(),
             harness_agents: Default::default(),
             workspaces: Vec::new(),
@@ -686,6 +688,8 @@ impl Projects {
             initials: String::new(),
             storage: StorageMode::KubiqManaged,
             definitions_use_global: true,
+            tools_terminal_env: true,
+            tools_shell: None,
             definitions_allowed: Vec::new(),
             harness_agents: Default::default(),
             workspaces: Vec::new(),
@@ -956,6 +960,28 @@ impl Projects {
         let mut record = record.clone();
         record.initials = initials.trim().chars().take(3).collect();
 
+        let snapshot = self.snapshot(&record);
+        let mut replies = vec![Reply::Everyone(
+            kubiq_proto::messages::Message::ProjectChanged { project: snapshot },
+        )];
+        replies.extend(self.keep(record));
+        replies
+    }
+
+    /// Record whether a tool run in this project goes through a login shell, and which one.
+    /// An empty shell name is the user's default shell.
+    pub fn set_tools_shell(
+        &mut self,
+        id: ProjectId,
+        terminal_env: bool,
+        shell: Option<String>,
+    ) -> Vec<Reply> {
+        let Some(record) = self.find(id) else {
+            return vec![Reply::Asker(message_error(Some(id), "no such project"))];
+        };
+        let mut record = record.clone();
+        record.tools_terminal_env = terminal_env;
+        record.tools_shell = shell.filter(|shell| !shell.trim().is_empty());
         let snapshot = self.snapshot(&record);
         let mut replies = vec![Reply::Everyone(
             kubiq_proto::messages::Message::ProjectChanged { project: snapshot },

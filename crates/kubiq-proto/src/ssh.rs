@@ -104,7 +104,7 @@ fn persistent_command(profile: &SshProfile, inner: Option<&str>) -> String {
 }
 
 /// `text` as one POSIX single-quoted word.
-fn sh_quote(text: &str) -> String {
+pub fn sh_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 

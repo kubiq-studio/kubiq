@@ -363,6 +363,38 @@ fn label_from_path(program: &Path) -> String {
     "Command Prompt".to_string()
 }
 
+/// The program and arguments that start a tool.
+///
+/// `words` is the tool's command split into words, program first. With `terminal_env` on Unix the
+/// tool starts through `<shell> -l -i -c '<words, quoted>'`, so it gets the environment a
+/// terminal has. `shell` is a program path, and `None` is the user's default shell. With
+/// `terminal_env` off, and on Windows, the program is the first word and the rest are its
+/// arguments, as they always were.
+pub fn tool_argv(
+    words: Vec<String>,
+    terminal_env: bool,
+    shell: Option<&str>,
+) -> (String, Vec<String>) {
+    #[cfg(unix)]
+    if terminal_env && !words.is_empty() {
+        let script = words
+            .iter()
+            .map(|word| kubiq_proto::ssh::sh_quote(word))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let shell = shell
+            .filter(|shell| !shell.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(default_program);
+        return (shell, vec!["-l".into(), "-i".into(), "-c".into(), script]);
+    }
+    #[cfg(windows)]
+    let _ = (terminal_env, shell);
+    let mut words = words;
+    let program = words.remove(0);
+    (program, words)
+}
+
 /// Whether `program` is a shell, and so should be started the way a terminal application starts
 /// one — see [`crate::pty::spawn`], which is what the answer changes. On Unix a program
 /// `/etc/shells` names is one too, so a row [`available_system`] offers starts as a login shell.
@@ -759,6 +791,26 @@ fn is_executable(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tool_starts_through_a_login_interactive_shell_when_asked() {
+        let words = vec!["cargo".to_string(), "run".into(), "it's".into()];
+        let (program, args) = tool_argv(words.clone(), true, Some("/bin/zsh"));
+        assert_eq!(program, "/bin/zsh");
+        assert_eq!(args, ["-l", "-i", "-c", "'cargo' 'run' 'it'\\''s'"]);
+
+        let (program, args) = tool_argv(words, true, None);
+        assert_eq!(program, default_program());
+        assert_eq!(args[..3], ["-l", "-i", "-c"]);
+    }
+
+    #[test]
+    fn a_tool_starts_directly_when_the_terminal_environment_is_off() {
+        let (program, args) = tool_argv(vec!["./run".to_string(), "-x".into()], false, Some("/bin/zsh"));
+        assert_eq!(program, "./run");
+        assert_eq!(args, ["-x"]);
+    }
 
     #[cfg(unix)]
     #[test]

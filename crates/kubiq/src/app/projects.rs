@@ -680,6 +680,34 @@ impl AppState {
         cx.notify();
     }
 
+    /// The Tools section came on screen: ask for the shells its dropdown offers.
+    pub(crate) fn on_show_project_tools(&mut self, cx: &mut Context<Self>) {
+        self.ask_shells(cx);
+    }
+
+    /// Write whether a project's tool runs go through a login shell, and which one, sending it
+    /// at once and updating the snapshot every window redraws from.
+    pub fn set_project_tools_shell(
+        &mut self,
+        project: ProjectId,
+        terminal_env: bool,
+        shell: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut snapshot) = WindowRegistry::read(cx).project(project).cloned() else {
+            return;
+        };
+        snapshot.record.tools_terminal_env = terminal_env;
+        snapshot.record.tools_shell = shell.clone();
+        self.bus.send(Message::SetProjectToolsShell {
+            project_id: project,
+            terminal_env,
+            shell,
+        });
+        cx.global_mut::<WindowRegistry>().apply(snapshot);
+        cx.notify();
+    }
+
     /// Write a project's whole runnable-tools list, sending it at once and updating the
     /// snapshot every window redraws from — the same immediacy `set_project_search_excludes`
     /// gives the excludes, rather than waiting on the host's echo. The project tools panel

@@ -379,6 +379,8 @@ pub enum MenuId {
     /// The teamsim page's two dropdowns: which scenario is loaded, and which arrangement placed it.
     /// Two ids rather than one carrying a discriminant, for the same reason the clone modal's are.
     SinkTeamsimPreset,
+    /// The project Tools section's shell dropdown.
+    ProjectToolsShell,
     SinkTeamsimAlgo,
     /// A dropdown on the settings page. Which one is `SinkState::settings.menu`.
     SinkSettings,

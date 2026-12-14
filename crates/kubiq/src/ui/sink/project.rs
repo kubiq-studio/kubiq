@@ -411,6 +411,7 @@ pub fn sections(reg: &mut Registry<SettingsSectionSpec>) {
         ids::SETTINGS_PROJECT_CORE,
         SettingsSectionSpec {
             gate: SectionGate::WithRecord,
+            on_show: Some(AppState::on_show_project_tools),
             ..section(
                 ids::PROJECT_TOOLS,
                 "Tools",

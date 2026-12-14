@@ -1460,6 +1460,15 @@ pub enum Message {
         project_id: ProjectId,
         initials: String,
     },
+    /// Set whether a tool run in this project starts through a login, interactive shell, and
+    /// which one — see [`crate::projects::ProjectRecord::tools_terminal_env`]. Its own message on
+    /// [`Message::SetProjectInitials`]'s reasoning. Answered with a [`Message::ProjectChanged`] to
+    /// every window. `shell: None` is the user's default shell.
+    SetProjectToolsShell {
+        project_id: ProjectId,
+        terminal_env: bool,
+        shell: Option<String>,
+    },
     /// Set what this project does with its harness agent files (`D233`) — see
     /// [`crate::projects::ProjectRecord::harness_agents`]. Its own message on
     /// [`Message::SetProjectInitials`]'s reasoning, and because turning `sync` on is not
@@ -4715,6 +4724,7 @@ impl Message {
             | Message::ForgetProject { project_id, .. }
             | Message::UpdateProject { project_id, .. }
             | Message::SetProjectInitials { project_id, .. }
+            | Message::SetProjectToolsShell { project_id, .. }
             | Message::SetProjectHarnessAgents { project_id, .. }
             | Message::SyncProjectHarnessAgents { project_id }
             | Message::LocateProject { project_id, .. }

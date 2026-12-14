@@ -19,6 +19,10 @@ use kubiq_proto::tools::{TOOL_PLATFORMS, ToolDef, parse_env};
 
 use crate::app::AppState;
 use crate::state::settings::{ToolEditScope, ToolEditor};
+use crate::state::{MenuId, WindowRegistry};
+use crate::ui::kit::menu::{Picker, PickerStyle};
+use crate::ui::kit::setting_row;
+use crate::ui::{handler, indexed};
 use crate::theme;
 use crate::theme::{Family, Role};
 use crate::ui::kit::{
@@ -94,12 +98,16 @@ pub fn panel(
     } else {
         ListHeader::untitled(tools.len(), None)
     };
-    let mut body = vec![record_list(
+    let mut body = Vec::new();
+    if let ToolEditScope::Project(project) = &scope {
+        body.extend(shell_group(app, cx, *project));
+    }
+    body.push(record_list(
         &format!("{prefix}-list"),
         header,
         rows,
         empty_note("No tools. Add one to run it from the + menu."),
-    )];
+    ));
 
     // A project page shows the machine-wide rows too, read-only: they edit in application settings.
     if grouped {
@@ -121,6 +129,98 @@ pub fn panel(
     }
 
     section_page(prefix, bar, body)
+}
+
+/// The project's "how a tool starts" group: the terminal-environment toggle and the shell it
+/// starts through. The shell list is the host's own answer to `ListShells`, the one the new-pane
+/// menu draws from.
+fn shell_group(
+    app: &AppState,
+    cx: &mut Context<AppState>,
+    project: kubiq_proto::ids::ProjectId,
+) -> Option<AnyElement> {
+    let record = WindowRegistry::read(cx).project(project)?.record.clone();
+    let on = record.tools_terminal_env;
+    let view = cx.entity();
+
+    // Row 0 is the user's default shell, named by the host's own default row. The rest are the
+    // other shells the host offers, plus a saved one the host no longer lists.
+    let shells = &app.workbench.shells;
+    let default_label = shells
+        .iter()
+        .find(|shell| shell.is_default)
+        .map(|shell| shell.label.clone());
+    let mut programs: Vec<Option<String>> = vec![None];
+    let mut labels = vec![match default_label {
+        Some(label) => format!("Default shell ({label})"),
+        None => "Default shell".to_string(),
+    }];
+    for shell in shells.iter().filter(|shell| !shell.is_default) {
+        programs.push(Some(shell.program.clone()));
+        labels.push(shell.label.clone());
+    }
+    if let Some(saved) = &record.tools_shell
+        && !programs.contains(&Some(saved.clone()))
+    {
+        programs.push(Some(saved.clone()));
+        labels.push(saved.clone());
+    }
+    let selected = programs
+        .iter()
+        .position(|program| *program == record.tools_shell)
+        .unwrap_or(0);
+
+    let toggle_shell = record.tools_shell.clone();
+    let toggle = toggle_pill(
+        "project-tools-terminal-env",
+        "Run tools in the terminal environment",
+        theme::accent(),
+        on,
+        cx.listener(move |this, _, _, cx| {
+            this.set_project_tools_shell(project, !on, toggle_shell.clone(), cx);
+        }),
+    );
+
+    let mut picker = Picker::new("project-tools-shell", labels[selected].clone())
+        .style(PickerStyle::Field)
+        .above_modal()
+        .items(labels)
+        .selected(selected);
+    if on {
+        let pick_programs = programs;
+        picker = picker
+            .open(app.workbench.open_menu == Some(MenuId::ProjectToolsShell))
+            .on_toggle(handler(&view, |this, _, cx| {
+                this.open_menu(MenuId::ProjectToolsShell, cx)
+            }))
+            .on_dismiss(handler(&view, |this, _, cx| this.close_menu(cx)))
+            .on_pick(indexed(&view, move |this, index, _, cx| {
+                this.close_menu(cx);
+                if let Some(shell) = pick_programs.get(index) {
+                    this.set_project_tools_shell(project, true, shell.clone(), cx);
+                }
+            }));
+    }
+    let picker = div()
+        .w(px(TEXT_FIELD_MAX))
+        .when(!on, |this| this.opacity(0.5))
+        .child(picker);
+
+    Some(form_group(
+        "Starting a tool",
+        vec![
+            setting_row(
+                "Terminal environment",
+                "Starts a tool through a login, interactive shell, so it sees what a terminal sees.",
+                toggle.into_any_element(),
+            ),
+            setting_row(
+                "Shell",
+                "The shell that starts the tool. Off while the terminal environment is off.",
+                picker.into_any_element(),
+            ),
+        ],
+    ))
 }
 
 fn prefix(scope: &ToolEditScope) -> &'static str {

@@ -2120,6 +2120,7 @@ impl Coordinator {
         match &mut message {
             Message::UpdateProject { project_id, .. }
             | Message::SetProjectInitials { project_id, .. }
+            | Message::SetProjectToolsShell { project_id, .. }
             | Message::SetProjectHarnessAgents { project_id, .. }
             | Message::SyncProjectHarnessAgents { project_id, .. }
             | Message::SetProjectStorage { project_id, .. }
@@ -2413,6 +2414,16 @@ impl Coordinator {
                 initials,
             } => {
                 let replies = self.projects.set_initials(project_id, &initials);
+                self.answer(client, replies);
+            }
+            Message::SetProjectToolsShell {
+                project_id,
+                terminal_env,
+                shell,
+            } => {
+                let replies = self
+                    .projects
+                    .set_tools_shell(project_id, terminal_env, shell);
                 self.answer(client, replies);
             }
             // The definitions list follows, because it is what the answer changes: it gains or
@@ -10484,7 +10495,7 @@ impl Coordinator {
             );
             return;
         }
-        let mut words = crate::agent::split_command(&format!("{} {}", tool.command, tool.args));
+        let words = crate::agent::split_command(&format!("{} {}", tool.command, tool.args));
         if words.is_empty() {
             self.tool_error(
                 client,
@@ -10493,7 +10504,13 @@ impl Coordinator {
             );
             return;
         }
-        let program_name = crate::agent::resolve_bare(&words.remove(0));
+        let (terminal_env, tools_shell) = self
+            .projects
+            .record(project_id)
+            .map(|record| (record.tools_terminal_env, record.tools_shell.clone()))
+            .unwrap_or((true, None));
+        let (program_name, words) = shells::tool_argv(words, terminal_env, tools_shell.as_deref());
+        let program_name = crate::agent::resolve_bare(&program_name);
 
         // A pane runs in a project's folder, so everything about that folder is settled before
         // a pseudo-terminal exists — the same gate a shell spawn walks through, which refuses

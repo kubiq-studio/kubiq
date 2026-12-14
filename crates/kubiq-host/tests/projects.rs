@@ -45,6 +45,8 @@ fn record(name: &str, path: &str) -> ProjectRecord {
         runs_on: None,
         initials: String::new(),
         definitions_use_global: true,
+        tools_terminal_env: true,
+        tools_shell: None,
         definitions_allowed: Vec::new(),
         harness_agents: Default::default(),
         workspaces: Vec::new(),
