@@ -18,6 +18,7 @@ impl AppState {
         Some(Destination {
             project,
             view,
+            lens: None,
             locus,
         })
     }
@@ -44,7 +45,21 @@ impl AppState {
             self.activate_project(dest.project, cx);
         }
 
-        if let Some(mode) = rail_of(&dest.view, self.workbench.rail_mode) {
+        // A project file opens in the lens the §8.2 rule chooses, every other view in its mode.
+        let mode = match &dest.view {
+            View::Ide { key } => {
+                let path = from_tab_key(key).0;
+                Some(self.lens_for_file(&path, false, dest.lens.as_deref(), cx))
+            }
+            View::Explorer { path } => {
+                let is_dir = self.open_project(cx).is_some_and(|open| {
+                    crate::state::explorer::is_listed_dir(&open.explorer.root, path)
+                });
+                Some(self.lens_for_file(path, is_dir, dest.lens.as_deref(), cx))
+            }
+            view => rail_of(view, self.workbench.rail_mode),
+        };
+        if let Some(mode) = mode {
             self.set_rail_mode(mode, cx);
         }
         match &dest.view {
@@ -222,9 +237,12 @@ impl AppState {
     /// Point the tree at a path: the folders above it open, the cursor moves and the row scrolls
     /// into view — all of which [`Self::reveal_active_file`] already does for the selection.
     fn reveal_explorer(&mut self, path: String, cx: &mut Context<Self>) {
-        // The explorer comes out if it was put away.
+        // The explorer comes out if it was put away, and its project files section unfolds.
         self.pending_panels
             .push(PanelEdit::Reveal(PanelKind::Explorer));
+        self.workbench
+            .folded_roots
+            .remove(&crate::state::node::RootKind::Files);
         if let Some(open) = self.open_project_mut(cx) {
             open.explorer.selected = Some(path);
         }
@@ -258,6 +276,8 @@ impl AppState {
 
 /// Which rail mode a view is drawn in, arriving from `from`. `None` for the three that are panels
 /// rather than screens: they are revealed where they already sit, whatever mode is up.
+/// `navigate` does not ask this for a file or an explorer view: `AppState::lens_for_file` chooses
+/// their lens.
 pub fn rail_of(view: &View, from: RailMode) -> Option<RailMode> {
     Some(match view {
         View::Control => RailMode::CONTROL,

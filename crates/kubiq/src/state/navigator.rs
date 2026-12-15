@@ -350,6 +350,7 @@ fn symbol_row(project: ProjectId, symbol: &NavTarget) -> NavRow {
             view: View::Ide {
                 key: symbol.path.clone(),
             },
+            lens: None,
             locus: Some(Locus::Line { line: symbol.line }),
         }),
         adrift: false,

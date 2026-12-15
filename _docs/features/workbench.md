@@ -812,8 +812,12 @@ chip they wear.
 The span is not in the address, because the span is not part of the place: the same agent read on a
 canvas showing one project and on one showing six is the same agent, so a link built under the
 window span is one a window in the project span can follow. The fragment is `L42`,
-`L42-58`, `v=x,y,scale`, `n=key` or a heading slug. `%`, `#`, space and the control bytes are
-escaped and UTF-8 passes through raw, so a link stays readable. **The project is written as its id
+`L42-58`, `v=x,y,scale`, `n=key` or a heading slug. `%`, `#`, `?`, space and the control bytes are
+escaped and UTF-8 passes through raw, so a link stays readable. **A project file is a node
+address**, `files/<path>` (`inbox-unified-explorer` §8.1). An optional `?lens=<slug>` before the
+fragment names the lens to prefer, by its rail slug (`Destination::lens`). Any other query is no
+link. `ide/<path>` is an alias of `files/<path>?lens=ide`, and the printer writes that pair as
+`ide/`, so old links and bookmarks still work. **The project is written as its id
 and drawn as its name**: a name is not stable and a bookmark from three weeks ago needs one that
 is. **Parsing is total** — a string that does not parse is not a link, and nothing at all happens.
 `Copy link` is on the explorer's row menu and on a file tab's menu.
@@ -2525,6 +2529,16 @@ project-relative path, whether it is a folder, and the KB folder sources inside 
 in-project KB folders, the folders above them and the documents in them. It draws the project
 files section only when the project holds such a folder. The IDE and All lenses draw every file.
 The filter applies when the rows draw, so the keyboard still walks the rows it hides.
+
+**A link and Reveal in Explorer choose a file's lens by one rule** (§8.2).
+`AppState::lens_for_file()` takes the path, whether it is a folder, and the link's `?lens=`. The
+first enabled lens that shows the node wins: the named lens, the current lens, the home lens of the
+node kind (`Folder`, `File`, or `QueryFile` and then `File`), then All. From a full mode the current
+lens is skipped. A lens shows a file when it draws the project files root, its leaf rule passes the
+path, and it admits the file's tab. `navigate()` asks it for `View::Ide` and `View::Explorer`.
+Reveal in Explorer on a file tab is an explorer link, so it lands the same way, and
+`reveal_explorer()` unfolds the project files section. Reveal on a knowledge-base tab keeps the
+current lens when that lens draws the KB root and admits the tab, and moves to KB otherwise.
 
 **The bar menus are one list each, and the list carries its own actions** (`T-267`).
 `crate::ui::menus` is that list: a `MenuEntry` holds a label, an icon, a tooltip, an `enabled` and

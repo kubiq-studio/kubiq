@@ -23,6 +23,7 @@ fn mark(project: ProjectId, key: &str, line: u32) -> Bookmark {
         dest: Destination {
             project,
             view: View::Ide { key: key.into() },
+            lens: None,
             locus: Some(Locus::Line { line }),
         },
         note: String::new(),

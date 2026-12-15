@@ -96,6 +96,7 @@ fn every_arm_and_every_locus_round_trips() {
             let dest = Destination {
                 project,
                 view: view.clone(),
+                lens: None,
                 locus,
             };
             let text = dest.to_string();
@@ -119,6 +120,7 @@ fn the_written_examples_parse_as_what_they_say() {
                 view: View::Ide {
                     key: "crates/kubiq/src/app/wire.rs".into(),
                 },
+                lens: Some("ide".into()),
                 locus: Some(Locus::Line { line: 1712 }),
             },
         ),
@@ -129,6 +131,7 @@ fn the_written_examples_parse_as_what_they_say() {
                 view: View::Ide {
                     key: "README.md".into(),
                 },
+                lens: Some("ide".into()),
                 locus: Some(Locus::Span { from: 10, to: 24 }),
             },
         ),
@@ -139,6 +142,7 @@ fn the_written_examples_parse_as_what_they_say() {
                 view: View::Ide {
                     key: "_docs/INDEX.md".into(),
                 },
+                lens: Some("ide".into()),
                 locus: Some(Locus::Anchor {
                     slug: "catalogue".into(),
                 }),
@@ -165,6 +169,73 @@ fn a_reversed_span_is_the_same_two_lines() {
     let id = project();
     let dest = Destination::from_str(&format!("kubiq://{id}/ide/a.rs#L24-10")).unwrap();
     assert_eq!(dest.locus, Some(Locus::Span { from: 10, to: 24 }));
+}
+
+/// A project file is a node address (`inbox-unified-explorer` §8.1): `files/<path>`, with an
+/// optional `?lens=`. `ide/<path>` is `files/<path>?lens=ide`, and prints back as `ide/`.
+#[test]
+fn a_file_is_a_node_address_with_a_preferred_lens() {
+    let id = project();
+    let file = |lens: Option<&str>| Destination {
+        project: id,
+        view: View::Ide {
+            key: "src/main.rs".into(),
+        },
+        lens: lens.map(str::to_string),
+        locus: Some(Locus::Line { line: 3 }),
+    };
+    let cases = [
+        (format!("kubiq://{id}/files/src/main.rs#L3"), file(None)),
+        (
+            format!("kubiq://{id}/ide/src/main.rs#L3"),
+            file(Some("ide")),
+        ),
+        (
+            format!("kubiq://{id}/files/src/main.rs?lens=db#L3"),
+            file(Some("db")),
+        ),
+    ];
+    for (text, want) in cases {
+        assert_eq!(
+            Destination::from_str(&text).ok(),
+            Some(want.clone()),
+            "{text}"
+        );
+        assert_eq!(want.to_string(), text);
+    }
+    // The long form of the alias reads as the alias, and an alias's own query wins.
+    assert_eq!(
+        Destination::from_str(&format!("kubiq://{id}/files/src/main.rs?lens=ide#L3")).ok(),
+        Some(file(Some("ide")))
+    );
+    assert_eq!(
+        Destination::from_str(&format!("kubiq://{id}/ide/src/main.rs?lens=kb#L3"))
+            .unwrap()
+            .lens
+            .as_deref(),
+        Some("kb")
+    );
+    // A bare view still opens it, with or without a lens.
+    let db = Destination::from_str(&format!("kubiq://{id}/db")).unwrap();
+    assert_eq!((db.view, db.lens), (View::Db, None));
+    let db = Destination::from_str(&format!("kubiq://{id}/db?lens=all")).unwrap();
+    assert_eq!(db.lens.as_deref(), Some("all"));
+    // A `?` in a path is escaped, so it never reads as the query.
+    let odd = Destination::new(
+        id,
+        View::Ide {
+            key: "a?lens=x".into(),
+        },
+    );
+    assert_eq!(Destination::from_str(&odd.to_string()).ok(), Some(odd));
+    for text in [
+        format!("kubiq://{id}/files"),
+        format!("kubiq://{id}/files/a.rs?lens="),
+        format!("kubiq://{id}/files/a.rs?mode=ide"),
+        format!("kubiq://{id}/files/a.rs?lens=IDE"),
+    ] {
+        assert!(Destination::from_str(&text).is_err(), "{text} parsed");
+    }
 }
 
 #[test]
@@ -245,6 +316,7 @@ fn a_path_carrying_the_grammars_own_characters_survives() {
     let dest = Destination {
         project: id,
         view: View::Ide { key: key.clone() },
+        lens: None,
         locus: Some(Locus::Line { line: 3 }),
     };
     let text = dest.to_string();
@@ -275,6 +347,7 @@ fn an_anchor_that_looks_like_another_locus_says_it_is_an_anchor() {
         let dest = Destination {
             project: id,
             view: View::Ide { key: "a.md".into() },
+            lens: None,
             locus: Some(Locus::Anchor { slug: slug.into() }),
         };
         let text = dest.to_string();

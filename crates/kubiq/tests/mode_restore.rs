@@ -1159,3 +1159,94 @@ fn a_hidden_tab_opens_in_its_home_lens(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// A link and Reveal in Explorer pick a file's lens by one rule (`inbox-unified-explorer` §8.2):
+/// the named lens if it shows the file, else the current lens if it shows it, else the home lens,
+/// else All. From a full mode the current lens is skipped.
+#[gpui::test]
+fn a_file_opens_in_the_first_lens_that_shows_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let lens = |fixture: &Fixture,
+                path: &str,
+                is_dir: bool,
+                named: Option<&str>,
+                cx: &mut TestAppContext| {
+        fixture
+            .state
+            .read_with(cx, |state, cx| state.lens_for_file(path, is_dir, named, cx))
+    };
+    fixture.switch_to(RailMode::ALL, cx);
+    // All shows every file. DB is opt-in and off, so naming it changes nothing.
+    assert_eq!(
+        lens(&fixture, "src/main.rs", false, None, cx),
+        RailMode::ALL
+    );
+    assert_eq!(
+        lens(&fixture, "src/main.rs", false, Some("db"), cx),
+        RailMode::ALL
+    );
+    assert_eq!(
+        lens(&fixture, "src/main.rs", false, Some("ide"), cx),
+        RailMode::IDE
+    );
+    assert_eq!(
+        lens(&fixture, "src/main.rs", false, Some("nope"), cx),
+        RailMode::ALL
+    );
+    // The KB lens holds no KB folder here, so it shows no project file: the home lens wins.
+    fixture.switch_to(RailMode::KB, cx);
+    assert_eq!(lens(&fixture, "notes/a.md", false, None, cx), RailMode::IDE);
+    // From a full mode the home lens wins.
+    fixture.switch_to(RailMode::GIT, cx);
+    assert_eq!(
+        lens(&fixture, "src/main.rs", false, None, cx),
+        RailMode::IDE
+    );
+    assert_eq!(
+        lens(&fixture, "q/report.sql", false, None, cx),
+        RailMode::IDE
+    );
+    fixture
+        .state
+        .update(cx, |state, cx| state.toggle_mode(RailMode::DB, cx));
+    assert_eq!(
+        lens(&fixture, "q/report.sql", false, None, cx),
+        RailMode::DB
+    );
+    assert_eq!(
+        lens(&fixture, "q/report.sql", false, Some("all"), cx),
+        RailMode::ALL
+    );
+    // The DB lens shows folders and query files, and no other file.
+    fixture.switch_to(RailMode::DB, cx);
+    assert_eq!(lens(&fixture, "src", true, None, cx), RailMode::DB);
+    assert_eq!(
+        lens(&fixture, "src/main.rs", false, Some("db"), cx),
+        RailMode::IDE
+    );
+
+    // Reveal in Explorer moves to that lens and unfolds the project files section.
+    fixture.state.update(cx, |state, cx| {
+        state
+            .workbench
+            .folded_roots
+            .insert(kubiq::state::node::RootKind::Files);
+        let dest = kubiq::state::nav::Destination::new(
+            fixture.project,
+            kubiq::state::nav::View::Explorer {
+                path: "src/main.rs".into(),
+            },
+        );
+        state.navigate(dest, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(fixture.mode(cx), RailMode::IDE);
+    fixture.state.read_with(cx, |state, _| {
+        assert!(
+            !state
+                .workbench
+                .folded_roots
+                .contains(&kubiq::state::node::RootKind::Files)
+        );
+    });
+}

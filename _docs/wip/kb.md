@@ -183,7 +183,7 @@ see `backlog.md`.
 document gets the IDE's highlighting and its `ViewLayout` toggle exactly like a writable one, and
 simply has no way to write back (`T-31`; before it, a read-only source's document had no buffer and
 so no highlighting either, which is the gap `T-29` first exposed). The dock's tab menu offers `Reveal in
-Explorer` and `Save` next to `Close` and the pin row for a document's `PanelKind::Item`; `Reveal in Explorer` is `reveal_kb_doc()` (`app/kb.rs`), which lights the KB rail mode, re-shows its explorer panel and walks the tree down to the document (`KbState::advance_reveal`, each folder listed as it lands), then selects and scrolls the row. `save_kb_doc` is a no-op wherever
+Explorer` and `Save` next to `Close` and the pin row for a document's `PanelKind::Item`; `Reveal in Explorer` is `reveal_kb_doc()` (`app/kb.rs`), which keeps the current lens when it draws the KB root and admits the tab and lights the KB lens otherwise, unfolds the KB section, re-shows its explorer panel and walks the tree down to the document (`KbState::advance_reveal`, each folder listed as it lands), then selects and scrolls the row. `save_kb_doc` is a no-op wherever
 `savable_kb_doc` says no, so a stray keybinding cannot write through a read-only source. Confirmation
 of a write is the `KbChanged` naming the file's own parent directory that `WriteKbFile`'s own success
 already sends for the explorer's re-list; every document mid-save under that parent is found by it

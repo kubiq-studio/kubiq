@@ -127,7 +127,8 @@ impl AppState {
         cx.notify();
     }
 
-    /// "Reveal in Explorer" on a knowledge-base tab: the KB rail mode and its explorer come up,
+    /// "Reveal in Explorer" on a knowledge-base tab: the KB lens (or the current lens, when it
+    /// shows the document) and its explorer come up,
     /// every folder above the document opens (each one listed on demand), the row is selected and
     /// scrolled into view.
     pub fn reveal_kb_doc(&mut self, tab: &str, cx: &mut Context<Self>) {
@@ -137,7 +138,19 @@ impl AppState {
         let Some(project) = self.project(cx) else {
             return;
         };
-        self.set_rail_mode(RailMode::KB, cx);
+        // The current lens keeps the document when it shows it (§8.2), the KB lens otherwise.
+        let shown = self
+            .workbench
+            .rail_mode
+            .spec()
+            .and_then(|spec| spec.lens.as_ref())
+            .is_some_and(|lens| {
+                lens.roots.contains(&crate::state::node::RootKind::Kb)
+                    && (lens.admits)(&PanelKind::item(tab))
+            });
+        if !shown {
+            self.set_rail_mode(RailMode::KB, cx);
+        }
         self.workbench
             .folded_roots
             .remove(&crate::state::node::RootKind::Kb);

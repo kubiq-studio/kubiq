@@ -117,6 +117,7 @@ fn hit_dest(project: ProjectId, path: &str, line: Option<u32>) -> Destination {
         view: View::Ide {
             key: tab_key(path, Subject::File),
         },
+        lens: None,
         locus: line.map(|line| Locus::Line { line }),
     }
 }

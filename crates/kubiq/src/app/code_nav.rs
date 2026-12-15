@@ -506,6 +506,7 @@ impl AppState {
             Destination {
                 project,
                 view: View::Ide { key: key.clone() },
+                lens: None,
                 locus: Some(Locus::Line { line }),
             },
             cx,

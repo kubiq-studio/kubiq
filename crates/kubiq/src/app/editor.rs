@@ -605,6 +605,7 @@ impl AppState {
                 crate::state::nav::Destination {
                     project,
                     view: crate::state::nav::View::Ide { key: rel },
+                    lens: None,
                     locus,
                 },
                 cx,

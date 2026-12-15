@@ -30,6 +30,10 @@ use crate::state::teams::{TeamsInspectorTab, TeamsSelection};
 pub struct Destination {
     pub project: ProjectId,
     pub view: View,
+    /// The lens the link asks for, by its rail slug (`?lens=<slug>`, `inbox-unified-explorer`
+    /// §8.1). A preference, not a part of the place: arrival uses it only when that lens shows the
+    /// node (`AppState::lens_for_file`). A slug that names no lens is kept and ignored.
+    pub lens: Option<String>,
     pub locus: Option<Locus>,
 }
 
@@ -38,12 +42,13 @@ impl Destination {
         Self {
             project,
             view,
+            lens: None,
             locus: None,
         }
     }
 
-    /// Whether two destinations are the same *place*, the locus ignored. What "already there"
-    /// means, and what recents dedupe on.
+    /// Whether two destinations are the same *place*, the locus and the lens ignored. What
+    /// "already there" means, and what recents dedupe on.
     pub fn same_place(&self, other: &Destination) -> bool {
         self.project == other.project && self.view == other.view
     }

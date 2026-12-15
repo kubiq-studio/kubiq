@@ -712,6 +712,27 @@ pub fn locate(nodes: &[FileNode], root_listed: bool, path: &str) -> Presence {
     Presence::Dead
 }
 
+/// Whether `nodes` hold `path` as a folder. The empty path is the project folder. A path the tree
+/// has not listed reads as a file.
+pub fn is_listed_dir(nodes: &[FileNode], path: &str) -> bool {
+    if path.is_empty() {
+        return true;
+    }
+    let mut nodes = nodes;
+    let mut parts = path.split('/').peekable();
+    while let Some(name) = parts.next() {
+        let Some(node) = nodes.iter().find(|node| node.name == name) else {
+            return false;
+        };
+        match &node.kind {
+            NodeKind::Dir { .. } if parts.peek().is_none() => return true,
+            NodeKind::Dir { children, .. } => nodes = children.as_slice(),
+            NodeKind::File => return false,
+        }
+    }
+    false
+}
+
 pub struct ExplorerState {
     pub root: Arc<Vec<FileNode>>,
     /// The project's name, which is the tree's own first row. Empty until the window has the

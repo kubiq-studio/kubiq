@@ -852,8 +852,8 @@ full path, Copy link, Open in Finder, Open in Web, Rename, Reveal in Explorer an
 Save, Word Wrap and Pin (or Unpin). The first five of that group and Rename are the explorer's own
 rows (`ExplorerAction::SHARED_FILE`, run by `AppState::run_file_action`), so the two menus cannot
 drift; Rename goes through the explorer's rename dialog and the open tab follows the new name.
-Reveal in Explorer switches the rail to the explorer, opens the folders above the file and
-scrolls its row into view; Refresh re-reads the file from disk, asking first (the discard
+Reveal in Explorer moves to the lens the §8.2 rule chooses (`AppState::lens_for_file`), unfolds
+the project files section, opens the folders above the file and scrolls its row into view; Refresh re-reads the file from disk, asking first (the discard
 dialog's wording, "Reload") when the buffer holds unsaved edits. A guest tab skips Open in Web,
 Rename, Reveal and Refresh. The *closes* and the surround closes anchor
 on the tab that was clicked, Copy full path copying the file's absolute path to the clipboard, Open

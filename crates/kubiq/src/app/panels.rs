@@ -437,6 +437,58 @@ impl AppState {
         .unwrap_or(RailMode::ALL)
     }
 
+    /// The lens a project file or folder opens in (§8.2). The first lens that shows the node wins:
+    /// the lens `named` (a link's `?lens=`), the current lens, the node kind's home lens, then All.
+    /// From a full mode the current lens is skipped. Link arrival and Reveal in Explorer both ask
+    /// this.
+    pub fn lens_for_file(
+        &self,
+        path: &str,
+        is_dir: bool,
+        named: Option<&str>,
+        cx: &App,
+    ) -> RailMode {
+        use crate::state::node::NodeKind;
+        let kb_folders = ui::explorer::kb_folders(self, cx);
+        let tab = PanelKind::item(path);
+        let shows = |mode: RailMode| {
+            self.mode_enabled(mode, cx)
+                && mode
+                    .spec()
+                    .and_then(|spec| spec.lens.as_ref())
+                    .is_some_and(|lens| lens_shows_file(lens, &tab, path, is_dir, &kb_folders))
+        };
+        // A query file is a file too: when its home lens does not show it, the file's home may.
+        let kinds: &[NodeKind] = match &tab {
+            _ if is_dir => &[NodeKind::Folder],
+            PanelKind::Item(item) if item.is_query_file() => &[NodeKind::QueryFile, NodeKind::File],
+            _ => &[NodeKind::File],
+        };
+        let named = named.and_then(|slug| {
+            crate::ext::rail::modes()
+                .iter()
+                .find(|spec| spec.slug == slug && spec.lens.is_some())
+                .map(|spec| RailMode(spec.id))
+        });
+        let current = Some(self.workbench.rail_mode).filter(|mode| mode.is_lens());
+        let home = kinds.iter().find_map(|kind| {
+            crate::ext::rail::modes()
+                .iter()
+                .filter(|spec| {
+                    spec.lens
+                        .as_ref()
+                        .is_some_and(|l| l.home_for.contains(kind))
+                })
+                .map(|spec| RailMode(spec.id))
+                .find(|mode| shows(*mode))
+        });
+        named
+            .filter(|mode| shows(*mode))
+            .or(current.filter(|mode| shows(*mode)))
+            .or(home)
+            .unwrap_or(RailMode::ALL)
+    }
+
     /// Open a tab in its home lens and bring it to the front — what a pick in the hidden-unsaved
     /// list does.
     pub fn open_in_home_lens(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
@@ -1251,4 +1303,19 @@ fn mode_side_furniture(mode: RailMode, region: Region) -> Option<PanelKind> {
     mode.spec()
         .and_then(|spec| spec.side_furniture)
         .and_then(|table| table(region))
+}
+
+/// Whether a lens shows a project file or folder (§8.2): it draws the project files root, its leaf
+/// filter passes the path, and it admits the file's tab. A folder has no tab, so only the first two
+/// apply to one.
+fn lens_shows_file(
+    lens: &crate::ext::rail::LensSpec,
+    tab: &PanelKind,
+    path: &str,
+    is_dir: bool,
+    kb_folders: &[String],
+) -> bool {
+    lens.roots.contains(&crate::state::node::RootKind::Files)
+        && (lens.leaves)(path, is_dir, kb_folders)
+        && (is_dir || (lens.admits)(tab))
 }
