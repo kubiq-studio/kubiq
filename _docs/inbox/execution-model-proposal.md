@@ -3,10 +3,10 @@ id: inbox-execution-model
 title: Proposal — pluggable execution models for every channel that runs a process
 kind: proposal
 status: proposal
-summary: Only agent runs go through isol8 today, and every other process Kubiq starts for the user or an agent runs as the user; this proposes an execution model (a command wrapper plus a path mapping behind a host trait), a closed list of execution channels (agents, shells, tools, runbook, notebook, tests, drone), an open registry so an edition or a spike can plug a model in (sudo or administrator, a container, WSL, an environment wrapper, and SSH through Kubiq's own SSH profiles and drone, relayed by the window), an environment configuration on every instance (the source, App or the login shell's, shown where a desktop launch differs from a terminal as on macOS; variables to add; redaction patterns for isolated runs), default instances that reproduce today and named instances the user creates, an other-user kind reserved and disabled, defaults that reproduce today's behaviour exactly, a fail-closed rule, an origin rule for runs an agent starts, the wire and settings surface, a phased build order, the decisions it would add and the open questions.
+summary: Only agent runs go through isol8 today, and every other process Kubiq starts for the user or an agent runs as the user; this proposes an execution model (a command wrapper plus a path mapping behind a host trait), a closed list of execution channels (agents, shells, tools, runbook, notebook, tests, drone), an open registry so an edition or a spike can plug a model in (sudo or administrator, a container, WSL, an environment wrapper, and SSH through the saved SSH profiles and the runbook's SSH route), the runbook adapted onto the model (its connections bind to instances), an environment configuration on every instance (the source, App or the login shell's, shown where a desktop launch differs from a terminal as on macOS; variables to add; redaction patterns for isolated runs), default instances that reproduce today and named instances the user creates, an other-user kind reserved and disabled, defaults that reproduce today's behaviour exactly, a fail-closed rule, an origin rule for runs an agent starts, the wire and settings surface, a phased build order, the decisions it would add and the open questions.
 read_when: you are deciding how a shell, a tool, a runbook cell, a notebook kernel or a test run is confined, elevated or wrapped, or you are adding a way to run processes (a container, sudo, WSL, nix or direnv)
 updated: 2026-12-15
-depends_on: [inbox-isolation, inbox-policy-registry, inbox-test-runner, tech-agent-manager, tech-architecture, tech-transport, feat-panes, feat-workbench, feat-drone]
+depends_on: [inbox-isolation, inbox-policy-registry, inbox-test-runner, tech-agent-manager, tech-architecture, tech-transport, feat-panes, feat-workbench, feat-drone, feat-workbench-runbooks]
 ---
 
 # Proposal — pluggable execution models
@@ -33,7 +33,7 @@ the host defaults, then the agent definition's `policies`, then the launch pick 
 | Agents | `crates/kubiq-host/src/agent.rs`, `compose_run()`, then `pty::spawn()` | isol8 when `isolate_agents` is on, else the user |
 | Shells | `crates/kubiq-host/src/coordinator.rs`, the plain arm, `pty::Program::plain()` | The user |
 | Tools (`RunTool`, `ToolDef`) | `crates/kubiq-host/src/coordinator.rs`, `pty::spawn()` | The user |
-| Runbook cells | `crates/kubiq-runbook/src/service.rs`, through `kubiq_cells::process::spawn()` | The user |
+| Runbook cells | `crates/kubiq-runbook/src/service.rs`, through `kubiq_cells::process::spawn()` | The user. A cell with `target=<connection>` runs over the host's SSH route of a bound SSH profile (`D243`) |
 | Notebook kernels | `crates/kubiq-host/src/notebook/kernel.rs` | The user |
 | Drone tools | `crates/kubiq-drone/src/tools.rs` | The user on the drone. `crates/kubiq-proto/src/remote_tools.rs` says confinement is the drone's to enforce, and the drone does not enforce it |
 | Tests | The [test-runner proposal](./test-runner-proposal.md) | Not built |
@@ -50,7 +50,7 @@ agent panes only. A shell pane and a tool pane are not confined.
 | Open an administrator shell | Nothing. The user types `sudo` in a pane |
 | A test run that an agent starts is no wider than the agent | The host worker would run it as the user |
 | An edition adds a way to run (WSL, a remote container) | No seam |
-| Run a local project's tool, runbook cell or tests on another machine | A drone serves panes and remote tools for the window. A runbook shells out to the system `ssh` |
+| Run a local project's tool or tests on another machine | Only a runbook cell can, through its own connections and SSH route |
 | A tool started from a desktop launch sees the variables a terminal sees | Only `PATH` is repaired from the login shell |
 | Run a process as another account | Nothing |
 
@@ -87,12 +87,7 @@ Almost every candidate is a command wrapper:
 | `wsl` | `wsl.exe -d <distro> --cd <dir> -- <command>` | Mapped, `C:\` to `/mnt/c` |
 | `env` | `nix develop -c <command>`, `direnv exec <dir> <command>`, `mise exec -- <command>` | Identity |
 | `other-user` | `sudo -u <user> -i -- <command>` on Linux and macOS, `CreateProcessWithLogonW` on Windows (verify). **Reserved and disabled** | Identity, but the other user may not reach the project folder |
-
-One kind is not a wrapper:
-
-| Kind | How it runs | Paths |
-|---|---|---|
-| `ssh` | Handed to a drone that Kubiq reaches through a saved SSH profile. The drone spawns the process on its machine. No `ssh` command is built. Section "Run over SSH" | Mapped to a remote folder, not shared. Files cross through the drone's file family |
+| `ssh` | The route of a saved SSH profile, rendered by Kubiq's SSH layer as the runbook renders it (`D243`). Section "Run over SSH" | Mapped to a remote folder, not shared. Files cross over the same profile |
 
 So the host trait stays small:
 
@@ -100,7 +95,7 @@ So the host trait stays small:
 |---|---|
 | `capabilities()` | Pty, pipes, mapped paths, shared or unshared files, needs interactive authentication, platforms |
 | `available()` | Whether the kind can run on this host, with a reason when it cannot (no Docker, no Landlock, not Windows) |
-| `plan(spec, channel)` | One of three answers: **local**, the wrapped launch spec and the path mapping, for the host to spawn. **Delegated**, the mapped launch spec and the target (a drone, by SSH profile), for the window to relay. Or a refusal |
+| `plan(spec, channel)` | The wrapped launch spec and the path mapping, for the host to spawn, or a refusal |
 
 The path mapping answers two questions: a host path as the process sees it, and a path the process
 prints as the host sees it. A test report file, a notebook connection file, a runbook's evidence
@@ -201,8 +196,9 @@ it by name. The merge order, each layer overriding the one before it:
 3. The redaction, for an `isol8` instance
 4. `<config root>/environment.toml`, `[env]`: the machine-wide override (`crates/kubiq-host/src/environment.rs`)
 5. The instance's variables
-6. The variables the kind sets (the confine payload)
-7. The variables the channel sets (a pane's `TERM`, a kernel's connection file)
+6. The item's variables (a runbook's `env` and secrets)
+7. The variables the kind sets (the confine payload)
+8. The variables the channel sets (a pane's `TERM`, a kernel's connection file, `$RUNBOOK_ENV`)
 
 **Default instances and named instances.** Kubiq ships one default instance per enabled kind:
 "user" and "isolated" in the base. A default instance can be edited and cannot be deleted. The
@@ -227,47 +223,73 @@ how it reaches the project folder, and how Windows starts it on a pty.
 ### Run over SSH
 
 **The `ssh` kind runs a local project's process on another machine, through Kubiq's own SSH
-feature.** A saved SSH profile (`SshProfile` in `crates/kubiq-proto/src/settings.rs`, its secrets
-in the secret store by `SshProfileId`) reaches the machine. The drone (`crates/kubiq-drone`, the
-[drones feature](../features/drone.md)) serves it: a pseudo-terminal, files, search and remote
-tools over one SSH exec channel, a hash-pinned binary that the interface uploads when the remote
-`PATH` has none. Kubiq builds no `ssh <host> <command>` line, and the instance needs no system
-`ssh` configuration beyond what the profile already carries.
+layer.** A saved SSH profile (`SshProfile` in `crates/kubiq-proto/src/settings.rs`, its secret in
+the secret store by `SshProfileId`) names the machine and how to reach it. The host renders the
+route from the profile: `ssh_route()` and `HostResolver` in `crates/kubiq-host/src/runbook.rs`, with
+the options a database tunnel reads (`apply_connection_options()` in
+`crates/kubiq-proto/src/ssh.rs`), Kubiq's askpass helper for a profile with a filed secret, and
+`BatchMode` for a config alias. The command is never written by hand, and the instance holds no
+option of its own beyond the profile.
 
-**The window relays, as for remote tools.** A drone is attached to the window, not to the host
-(`D116`), and the host holds no link to it. So the host does not spawn an `ssh` run. Its plan is a
-delegation, and the window carries it to the drone that the profile names, dialling and deploying
-the drone through `dial_ssh()` (`crates/kubiq/src/app/ssh_connect.rs`) when no link is up. This is
-the shape of `D226`, where an agent's remote tool call goes from the host to one window and the
-window forwards it unchanged.
+**This route exists and works.** The runbook runs a cell with `target=<connection>` through it
+(`D243`). The `ssh` kind is that code moved out of the runbook into `crates/kubiq-host/src/exec/`,
+so every channel can pick it. The host spawns the route with pipes or a pty like any local plan, so
+an `ssh` run needs no window and no drone.
 
 | Channel | Over `ssh` |
 |---|---|
-| Shells, tools | The pane opens on the drone, as a drone pane does today. The pane's output routes to the window like any pane |
-| Runbook cells | The cell's command runs on the drone, and its output streams back through the window to the runbook worker. This replaces the runbook's own `ssh` spawn in `crates/kubiq-host/src/runbook.rs` |
-| Tests | The run executes on the drone in the mapped folder. The report file is read back through the drone's file family, so no copy command is needed. The remote checkout is the user's to keep in step |
+| Runbook cells | Unchanged in behaviour. The runbook becomes the first consumer of the kind (see "The runbook moves onto the model") |
+| Shells, tools | A pty route (`-t`). The pane is an ordinary pane whose process is the route |
+| Tests | The run executes in the mapped folder. The report file comes back over the same profile with the `scp` argv that `crates/kubiq-proto/src/ssh.rs` builds. The remote checkout is the user's to keep in step |
 | Notebook kernels | Not offered. A kernel needs its ZMQ ports reachable, and a tunnel per kernel (`D227`) is a later question |
-| Agents | Not offered. A project whose agents run on another machine has its origin on the drone (`DroneOrigin`), and the whole project is remote |
+| Agents | Not offered. A project whose agents run on another machine is opened from its drone, and the whole project is remote |
 
 The instance's parameters:
 
 | Parameter | Meaning |
 |---|---|
 | SSH profile | Which saved profile reaches the machine |
+| Far OS | Unix or Windows, which picks the interpreter for a script on stdin, as `target=ssh:<alias>@windows` does |
 | Remote folder | Where the project's root maps to on that machine. Paths under the root map under it. A path outside the root does not map, and a channel that needs it refuses |
-| Drone lifetime | One of the drone's lifetimes, so a long test run or an ops shell can outlive a dropped link |
 
 The environment configuration on an `ssh` instance:
 
-- **Source.** App means the drone's own environment. Login shell means the drone starts the process
-  under the remote user's login shell.
-- **Variables.** Sent with the launch spec and set by the drone on the child.
-- **Redaction.** Not offered. Kubiq's local environment never crosses to the drone, so there is
+- **Source.** App means the remote command's own environment. Login shell runs it under the remote
+  user's login shell.
+- **Variables.** Sent as `export` lines at the start of stdin on a Unix far side, as the runbook
+  sends `env` and secrets, never in the displayed command.
+- **Redaction.** Not offered. Kubiq's local environment does not cross the route, so there is
   nothing inherited to redact.
 
-**Fail closed.** No window open to relay, a profile that fails to dial, a drone that cannot be
-deployed, or a folder outside the mapping: each refuses the run with its reason. The run never
-falls back to the local machine.
+**Fail closed.** A profile that does not exist, a route that fails, or a folder outside the
+mapping: each refuses the run with its reason. The run never falls back to the local machine.
+
+**A drone is not a target here.** A project served by a drone runs its channels on the drone
+already, and the drone runs that project's runbooks (`D243`). Running a single process of a local
+project on a drone, with held panes and an uploaded binary, is open question 8.
+
+### The runbook moves onto the model
+
+**The runbook already has most of this, for itself.** It names where a cell runs, binds those names
+per machine, sets variables, injects secrets and reaches other machines over SSH profiles
+([runbooks](../features/workbench-runbooks.md), `D243`). The runbook is adapted to the model, and
+its concepts map onto it:
+
+| Runbook today | Under the model |
+|---|---|
+| `target: local`, the default | The runbook channel's default instance, "user". A runbook can pick "isolated" or any named instance |
+| `connections` in the front matter, and `target=<name>` on a cell | The names stay in the document, so it travels through git. A name binds, per machine in `settings.json`, to an **execution model instance** of any kind, not only to an SSH profile. `target=build` can be an `ssh` instance on one machine and a `container` instance on another |
+| `target=ssh:<alias>[@windows]` | Shorthand for an `ssh` instance over a config-alias profile, with the far OS. No binding needed |
+| The host's `ssh` route, askpass and `BatchMode` (`ssh_route()`, `HostResolver`) | The `ssh` kind, moved into `crates/kubiq-host/src/exec/` |
+| `env` in the front matter | The item's variables, a layer between the instance's variables and the kind's |
+| `secrets`, kept in the keychain and masked in the output | Stay the runbook's. A secret adds a declared variable, and redaction removes inherited ones. They are different things |
+| `$RUNBOOK_ENV` | A variable the channel sets |
+| The target is part of the approved hash | Unchanged. The hash covers the target name. The binding and the instance are this machine's settings, and an agent cannot change either |
+| A drone runs the runbooks of the projects it serves | Unchanged. A drone has no SSH profiles and offers `user` only, so a connection is the same lint there |
+
+What stays the runbook's: the gate, the evidence, the output masking, the preludes, the hash, the
+connection names. What it gains: a cell can run confined, in a container or under any kind that
+fits a pipe channel, and the same instance serves tests and tools.
 
 **The origin rule keeps agents local.** An agent-started run uses the agent's model, and no agent
 runs under `ssh`. An agent that needs another machine uses the remote tools (`D226`), which are a
@@ -351,9 +373,9 @@ own failure path, with the model's reason.
 |---|---|---|
 | 0 | The trait, the registry, the `user` and `isol8` kinds, the channel settings, the wire. Agents mirror `isolate_agents`. Every other channel defaults to `user`. No behaviour change | 1.5 to 2 weeks |
 | 1 | `isol8` offered on shells and tools (pty, the re-invocation exists), the `env` kind (identity paths) as the first plugin that proves the seam, and the environment source with the whole-environment capture | 1.5 to 2.5 weeks |
-| 2 | Pipe channels: runbook cells, notebook kernels, tests. The origin rule. The built-in grants per channel | 2 weeks |
+| 2 | Pipe channels: runbook cells, notebook kernels, tests. The origin rule. The built-in grants per channel. The runbook moves onto the model, and its SSH route becomes the `ssh` kind with no change in behaviour | 2.5 to 3 weeks |
 | 3 | The `container` kind with path mapping | 2 to 3 weeks |
-| 3b | The `ssh` kind: the delegated plan, the window relay, shells and tools on the drone, tests through the drone's batch `run` and file family, then runbook cells once the drone streams a pipe run | 2 to 3 weeks |
+| 3b | The `ssh` kind on shells, tools and tests: the pty route, the remote-folder mapping, the report file fetched over the profile | 1 to 1.5 weeks |
 | 4 | The `sudo` kind, pty only, one platform at a time | 2 weeks |
 
 The `other-user` kind is registered and disabled from phase 0, and no phase enables it.
@@ -390,10 +412,14 @@ The `other-user` kind is registered and disabled from phase 0, and no phase enab
 - `environment.toml` stays, as the machine-wide override below the instance's own variables, and
   both win over the redaction. **Cost:** three places a variable can come from, so the instance
   editor has to show the effective environment and where each variable came from.
-- The `ssh` kind runs through Kubiq's own SSH feature, a saved SSH profile and a drone, relayed by
-  the window as remote tools are (`D226`), never through an `ssh` command line. A plan can be
-  local or delegated. **Cost:** an `ssh` run needs a window open to relay it, the trait has a second
-  answer shape, and the remote checkout is the user's to keep in step.
+- The `ssh` kind is the runbook's SSH route (`D243`), moved into the execution layer: a saved SSH
+  profile rendered by Kubiq's SSH layer, spawned by the host, never a hand-written `ssh` line.
+  **Cost:** the far side has no isol8 and no redaction, and the remote checkout is the user's to
+  keep in step.
+- The runbook moves onto the model. Its connection names bind per machine to an execution model
+  instance of any kind, and its `env` is the item's variables. Its gate, evidence, secrets and
+  masking stay its own. **Cost:** a migration of `settings.json` bindings from SSH profiles to
+  instances, and a runbook's behaviour now depends on a setting outside the runbook.
 - The `other-user` kind is reserved and disabled. **Cost:** a kind that ships and does nothing, so
   the Settings page has to explain it.
 - Each channel adds the grants a confined run of it needs. **Cost:** every channel carries a small
@@ -417,13 +443,12 @@ The `other-user` kind is registered and disabled from phase 0, and no phase enab
    does the drone channel offer `user` only?
 7. Whether environment kinds (`env`) and security kinds (`isol8`, `sudo`) share one picker, or an
    environment is a second axis.
-8. A streamed pipe run on the drone. `RemoteOp::Run` in `crates/kubiq-drone/src/tools.rs` answers
-   once, with the output and the exit code. That serves an agent-first test run. A runbook cell
-   streams its output, so the drone needs a streamed run op, or a pty-less pane.
-9. Who relays an `ssh` run when several windows are open: the window that started it, any window
-   holding the profile's link, or the host's choice as for a browser command (`D224`). And what an
-   `ssh` run does when its relaying window closes: it ends, or it lives on the drone under a
-   detached lifetime and reattaches.
+8. A drone as a target for one process of a local project: held panes that survive a dropped
+   link, and the uploaded binary, without opening the project from the drone. A drone is attached
+   to the window, not the host (`D116`), so this needs the window to relay as remote tools do
+   (`D226`), and its `RemoteOp::Run` answers once, so a streamed run is missing.
+9. Whether a runbook's binding of a connection name to an SSH profile, in existing `settings.json`
+   files, converts into an implicit `ssh` instance on first read, or the user rebinds it.
 
 ## Related docs
 
@@ -433,5 +458,6 @@ The `other-user` kind is registered and disabled from phase 0, and no phase enab
 - [isol8 upstream](./isol8-upstream.md) — the platform gaps a confined channel can hit
 - [Agent manager](../tech/agent-manager.md) — `isolate`, the policy store and the harness launch
 - [Architecture](../tech/architecture.md) — the rules the wire family follows
-- [Drones](../features/drone.md) — the SSH profiles, the drone and its lifetimes the `ssh` kind runs through
-- [Decisions](../tech/decisions.md) — `D49`, `D116`, `D224`, `D226`, `D227`, `D230`, `D236`, `D237`, `D238`
+- [Runbooks](../features/workbench-runbooks.md) — the connections, `env`, secrets and SSH route the runbook moves onto the model
+- [Drones](../features/drone.md) — the SSH profiles, and the drone a remote project runs on
+- [Decisions](../tech/decisions.md) — `D49`, `D116`, `D226`, `D227`, `D230`, `D236`, `D237`, `D238`, `D243`
