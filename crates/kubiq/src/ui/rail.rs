@@ -182,7 +182,14 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             }),
             furniture: Some(|app| app.queue_furniture(PanelKind::Explorer)),
             side_furniture: Some(|region| (region == Region::Left).then_some(PanelKind::Explorer)),
-            on_enter: None,
+            // All draws the knowledge base's and the databases' sections too, so it asks for what
+            // they list the way their own lenses do on arrival.
+            on_enter: Some(|app, cx| {
+                app.ask_kb_sources_on_arrival(cx);
+                if app.mode_enabled(RailMode::DB, cx) {
+                    app.ask_db_connections_on_arrival(cx);
+                }
+            }),
             lens: Some(lens::all()),
         },
     );
@@ -267,9 +274,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             default_layout: Some(crate::ui::dock::default_db_layout),
             destination: Some(|_app, _project, _cx| Some(View::Db)),
             furniture: Some(AppState::queue_db_furniture),
-            side_furniture: Some(|region| {
-                (region == Region::Left).then_some(PanelKind::DbExplorer)
-            }),
+            side_furniture: Some(|region| (region == Region::Left).then_some(PanelKind::Explorer)),
             // The saved connections are asked for on arrival rather than on every frame.
             on_enter: Some(AppState::ask_db_connections_on_arrival),
             lens: Some(lens::db()),
@@ -356,9 +361,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             default_layout: Some(crate::ui::dock::default_kb_layout),
             destination: Some(|_app, _project, _cx| Some(View::Kb)),
             furniture: Some(AppState::queue_kb_furniture),
-            side_furniture: Some(|region| {
-                (region == Region::Left).then_some(PanelKind::KbExplorer)
-            }),
+            side_furniture: Some(|region| (region == Region::Left).then_some(PanelKind::Explorer)),
             // The configuration behind a blank explorer is asked for on arrival rather than on
             // every frame.
             on_enter: Some(AppState::ask_kb_sources_on_arrival),
@@ -707,12 +710,13 @@ fn rail_item(mode: RailMode, active: bool, cx: &mut Context<AppState>) -> AnyEle
 mod lens {
     use crate::ext::rail::LensSpec;
     use crate::state::dock::PanelKind;
-    use crate::state::node::NodeKind;
+    use crate::state::node::{NodeKind, RootKind};
 
     /// Everything a lens governs: every explorer, every side panel and every tab.
     pub fn all() -> LensSpec {
         LensSpec {
             admits: |_| true,
+            roots: &RootKind::ALL,
             home_for: &[],
         }
     }
@@ -730,6 +734,7 @@ mod lens {
                         | PanelKind::Item(_)
                 ) || kind.db_key().is_some()
             },
+            roots: &[RootKind::Files],
             home_for: &[NodeKind::Folder, NodeKind::File],
         }
     }
@@ -738,10 +743,11 @@ mod lens {
     pub fn kb() -> LensSpec {
         LensSpec {
             admits: |kind| match kind {
-                PanelKind::KbExplorer | PanelKind::Outline => true,
+                PanelKind::Explorer | PanelKind::Outline => true,
                 PanelKind::Item(item) => item.is_doc(),
                 _ => false,
             },
+            roots: &[RootKind::Kb],
             home_for: &[NodeKind::Document],
         }
     }
@@ -750,10 +756,11 @@ mod lens {
     pub fn db() -> LensSpec {
         LensSpec {
             admits: |kind| match kind {
-                PanelKind::DbExplorer | PanelKind::DbJobs => true,
+                PanelKind::Explorer | PanelKind::DbJobs => true,
                 PanelKind::Item(item) => item.is_query_file(),
                 _ => kind.db_key().is_some(),
             },
+            roots: &[RootKind::Data],
             home_for: &[
                 NodeKind::Connection,
                 NodeKind::Database,

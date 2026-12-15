@@ -360,7 +360,7 @@ impl AppState {
     /// mode had, and the explorer is not named by a blob until one exists.
     pub(crate) fn queue_kb_furniture(&mut self) {
         self.pending_panels
-            .push(PanelEdit::Open(PanelKind::KbExplorer));
+            .push(PanelEdit::Open(PanelKind::Explorer));
     }
 
     /// Queue the DB screen's own panel into its home region — the left-edge explorer, for
@@ -368,7 +368,7 @@ impl AppState {
     /// opened from the explorer.
     pub(crate) fn queue_db_furniture(&mut self) {
         self.pending_panels
-            .push(PanelEdit::Open(PanelKind::DbExplorer));
+            .push(PanelEdit::Open(PanelKind::Explorer));
     }
 
     /// The same for the three other screens with a side panel of their own: the IDE's file

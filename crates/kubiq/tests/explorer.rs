@@ -625,15 +625,25 @@ fn the_flat_list_has_no_project_row() {
 #[test]
 fn the_project_row_offers_a_folder_s_menu() {
     let mut tree = listed();
+    // What a folder row offers, read off a real folder's menu: the menu adds rows of its own (the
+    // share row) beyond `menu_entries`.
+    tree.open_menu(Some("src"), false, 0.0, 0.0);
+    let folder: Vec<_> = tree
+        .menu
+        .clone()
+        .expect("a menu is up")
+        .entries()
+        .iter()
+        .map(|e| e.action)
+        // The project's own row cannot be hidden from itself.
+        .filter(|action| *action != ExplorerAction::SetHidden)
+        .collect();
     tree.open_menu(Some(""), false, 0.0, 0.0);
     let menu = tree.menu.clone().expect("a menu is up");
     assert!(menu.is_dir && menu.readable && menu.expanded);
     assert_eq!(
         menu.entries().iter().map(|e| e.action).collect::<Vec<_>>(),
-        menu_entries(Some("src"), true, true, false, false)
-            .iter()
-            .map(|e| e.action)
-            .collect::<Vec<_>>()
+        folder
     );
 }
 

@@ -130,14 +130,22 @@ impl Fixture {
         let path = path.map(str::to_string);
         self.with(cx, |state, window, cx| {
             state.open_explorer_menu(path, (0.0, 0.0), cx);
-            let at = state
-                .explorer(cx)
-                .and_then(|explorer| explorer.menu.clone())
-                .expect("the menu is up")
-                .entries()
-                .iter()
-                .position(|entry| entry.label() == label)
-                .expect("the menu offers it");
+            let find = |state: &AppState, cx: &gpui::App, label: &str| {
+                state
+                    .explorer(cx)
+                    .and_then(|explorer| explorer.menu.clone())
+                    .expect("the menu is up")
+                    .entries()
+                    .iter()
+                    .position(|entry| entry.label() == label)
+            };
+            // The *New* entries are on the menu's second stage, behind "New ▸".
+            if find(state, cx, label).is_none()
+                && let Some(new) = find(state, cx, "New \u{25b8}")
+            {
+                state.pick_explorer_action(new, window, cx);
+            }
+            let at = find(state, cx, label).expect("the menu offers it");
             state.pick_explorer_action(at, window, cx);
         });
     }

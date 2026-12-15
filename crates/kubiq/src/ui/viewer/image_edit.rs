@@ -11,9 +11,9 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Stateful,
-    StatefulInteractiveElement, Styled, div, px,
+    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, StatefulInteractiveElement, Styled,
+    div, px,
 };
 
 use gpui_component::color_picker::ColorPicker;
@@ -63,11 +63,6 @@ pub fn stroke_rgba8(colour: gpui::Hsla) -> Rgba8 {
         b: (rgba.b * 255.0).round().clamp(0.0, 255.0) as u8,
         a: (rgba.a * 255.0).round().clamp(0.0, 255.0) as u8,
     }
-}
-
-/// An icon-only action, with the word it replaced as its tooltip.
-fn tip(button: Stateful<Div>, label: &'static str) -> impl IntoElement + use<> {
-    button.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(label).build(window, cx))
 }
 
 /// The header strip a picture grows: the View/Edit toggle every image carries, and — in Edit —
@@ -145,15 +140,12 @@ fn tools(
     let mut row = div().flex().items_center().gap_1();
     for entry in ImageTool::all() {
         let key = key.clone();
-        row = row.child(tip(
-            icon_button(
-                eid2("img-tool", &key, entry.label()),
-                tool_icon(entry),
-                entry.label(),
-                tool == entry,
-                cx.listener(move |this, _, _, cx| this.set_image_tool(&key, entry, cx)),
-            ),
+        row = row.child(icon_button(
+            eid2("img-tool", &key, entry.label()),
+            tool_icon(entry),
             entry.label(),
+            tool == entry,
+            cx.listener(move |this, _, _, cx| this.set_image_tool(&key, entry, cx)),
         ));
     }
 
@@ -181,37 +173,28 @@ fn tools(
     ));
 
     let key_undo = key.clone();
-    row = row.child(tip(
-        icon_button(
-            eid2("img-undo", &key, "undo"),
-            IconName::Undo,
-            "Undo",
-            false,
-            cx.listener(move |this, _, _, cx| this.undo_image(&key_undo, cx)),
-        ),
+    row = row.child(icon_button(
+        eid2("img-undo", &key, "undo"),
+        IconName::Undo,
         "Undo",
+        false,
+        cx.listener(move |this, _, _, cx| this.undo_image(&key_undo, cx)),
     ));
     let key_redo = key.clone();
-    row = row.child(tip(
-        icon_button(
-            eid2("img-redo", &key, "redo"),
-            IconName::Redo,
-            "Redo",
-            false,
-            cx.listener(move |this, _, _, cx| this.redo_image(&key_redo, cx)),
-        ),
+    row = row.child(icon_button(
+        eid2("img-redo", &key, "redo"),
+        IconName::Redo,
         "Redo",
+        false,
+        cx.listener(move |this, _, _, cx| this.redo_image(&key_redo, cx)),
     ));
     let key_delete = key.clone();
-    row = row.child(tip(
-        icon_button(
-            eid2("img-delete", &key, "delete"),
-            IconName::Delete,
-            "Delete selection",
-            false,
-            cx.listener(move |this, _, _, cx| this.delete_image_selection(&key_delete, cx)),
-        ),
+    row = row.child(icon_button(
+        eid2("img-delete", &key, "delete"),
+        IconName::Delete,
         "Delete selection",
+        false,
+        cx.listener(move |this, _, _, cx| this.delete_image_selection(&key_delete, cx)),
     ));
     row
 }

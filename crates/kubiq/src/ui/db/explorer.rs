@@ -93,7 +93,7 @@ fn answer(this: &mut AppState, key: DbKey, window: &mut Window, cx: &mut Context
     }
 }
 
-/// The panel body. Called by the dock's adapter for `PanelKind::DbExplorer`.
+/// The databases' section of the explorer. Called by `ui::explorer::render_sections`.
 pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
     let header = panel_header(
         "Databases",

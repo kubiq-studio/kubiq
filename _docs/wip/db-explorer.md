@@ -266,7 +266,7 @@ IDE's** — registration order is rail order:
 | `opens_left`, `opens_right` | `true`, `false` |
 | `centre` | `ui::db::centre` — the "no table open" page over `ui::mark::backdrop`, `ui::kb::centre`'s twin |
 | `default_layout` | `ui::dock::default_db_layout`: explorer left, centre page, an empty right, an empty bottom the first SQL tab lands in |
-| `furniture`, `side_furniture` | `queue_db_furniture`; `Left → DbExplorer` |
+| `furniture`, `side_furniture` | `queue_db_furniture`; `Left → Explorer`, which draws the Databases section in this lens |
 | `on_enter` | `ask_db_connections_on_arrival` — sends `DbConnections` once |
 | `lens` | `lens::db()` — DB is a lens of the shared arrangement: its explorer, the jobs, its tabs and query files. `default_layout` is read only when that arrangement cannot be restored |
 
@@ -274,11 +274,11 @@ IDE's** — registration order is rail order:
 
 | Kind | `name()` | Class / home | Drawn when | Payload |
 |---|---|---|---|---|
-| `DbExplorer` | `kubiq.db.explorer` | `Edge` / Left | project, DB mode | — |
+| `Explorer` (Databases section) | `kubiq.explorer` (`kubiq.db.explorer` restores as it) | `Edge` / Left | a lens whose roots include `Data` | — |
 | `DbTable(String)` | `kubiq.db.table` | `Centre` / Centre | project, DB mode, tab open | `db:<conn>:<database>:<schema>:<name>` |
 | `DbSql(String)` | `kubiq.db.sql` | `Free` / Bottom | project, DB mode, tab open | `dbsql:<session id>` |
 
-All three are mode-owned. `from_name` answers `DbExplorer` only; the two tabs are rebuilt from their
+All three are mode-owned. `from_name` answers the explorer only; the two tabs are rebuilt from their
 payload, as `Item(ItemKey)` is. A restored `DbTable` re-queries its first page; a restored `DbSql` gets
 its connection, database and text back from `ViewPrefs::db_sql_drafts` (the view blob, per machine,
 64 KiB a draft), with no result. Closing either sends `DbCloseSession`; a table with pending edits

@@ -52,7 +52,7 @@ use crate::state::item::ItemKey;
 use crate::state::settings::TabClose;
 use crate::theme;
 use crate::ui::{
-    agents, board, browser, chat, db, editor, empty, explorer, git, help, item, kb, logs, mission,
+    agents, board, browser, chat, db, editor, empty, explorer, git, help, item, logs, mission,
     outline, rail, references, search, terminal,
 };
 
@@ -283,8 +283,10 @@ impl WorkbenchPanel {
                     ..TabInfo::default()
                 }
             }
+            // The explorer is named for what the lens on screen shows: the one section's own name,
+            // or "Explorer" over several.
             PanelKind::Explorer => TabInfo {
-                label: "Explorer".into(),
+                label: explorer::title(app, cx).into(),
                 ..TabInfo::default()
             },
             // A chat tab's label names what it is attached to, the way a file's names what it
@@ -375,10 +377,6 @@ impl WorkbenchPanel {
                 label: "Diff".into(),
                 ..TabInfo::default()
             },
-            PanelKind::KbExplorer => TabInfo {
-                label: "Documents".into(),
-                ..TabInfo::default()
-            },
             // A document's tab is the document's own report, from the same two functions a file's
             // tab uses — it is the same `OpenFile`. There is no git colour: a source is not the
             // project, and the explorer has nothing to say about a path inside one.
@@ -401,10 +399,6 @@ impl WorkbenchPanel {
                     ),
                     ..TabInfo::default()
                 },
-            },
-            PanelKind::DbExplorer => TabInfo {
-                label: "Databases".into(),
-                ..TabInfo::default()
             },
             // The two database tabs report themselves, as a file's tab does: their label, their
             // dirty dot and their running pulse are the panel packages' to say.
@@ -858,7 +852,7 @@ fn body(
         PanelKind::Search => search::render(app, window, cx),
         PanelKind::References => references::render(app, window, cx),
         PanelKind::Outline => outline::render(app, window, cx),
-        PanelKind::Explorer => explorer::render(app, window, cx),
+        PanelKind::Explorer => explorer::render_sections(app, window, cx),
         PanelKind::Chat(id) => {
             chat::render(app, crate::state::ChatHost::Tab(*id), window, cx).into_any_element()
         }
@@ -869,8 +863,6 @@ fn body(
         PanelKind::GitChanges => git::changes::render(app, window, cx).into_any_element(),
         PanelKind::GitHistory => git::history::render(app, window, cx).into_any_element(),
         PanelKind::GitDiff => git::diff::render(app, cx).into_any_element(),
-        PanelKind::KbExplorer => kb::render(app, cx),
-        PanelKind::DbExplorer => db::explorer::render(app, cx),
         PanelKind::DbTable(key) => db::table::render(app, key, window, cx),
         PanelKind::DbSql(key) => db::sql::render(app, key, cx),
         PanelKind::DbRoles(key) => db::roles::render(app, key, window, cx),
@@ -1098,10 +1090,9 @@ pub(crate) fn default_kb_layout(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (Some(explorer), Some(centre)) = (
-        panel(PanelKind::KbExplorer, cx),
-        panel(PanelKind::Centre, cx),
-    ) else {
+    let (Some(explorer), Some(centre)) =
+        (panel(PanelKind::Explorer, cx), panel(PanelKind::Centre, cx))
+    else {
         return;
     };
     let explorer = WorkbenchPanel::handle(&explorer);
@@ -1150,10 +1141,9 @@ pub(crate) fn default_db_layout(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (Some(explorer), Some(centre)) = (
-        panel(PanelKind::DbExplorer, cx),
-        panel(PanelKind::Centre, cx),
-    ) else {
+    let (Some(explorer), Some(centre)) =
+        (panel(PanelKind::Explorer, cx), panel(PanelKind::Centre, cx))
+    else {
         return;
     };
     let explorer = WorkbenchPanel::handle(&explorer);
@@ -1894,7 +1884,7 @@ mod tests {
         let kinds = kinds_in(&blob);
         assert!(kinds.contains(&PanelKind::item("kb:x:a.md")), "{kinds:?}");
         assert!(kinds.contains(&PanelKind::Centre), "{kinds:?}");
-        assert!(kinds.contains(&PanelKind::KbExplorer), "{kinds:?}");
+        assert!(kinds.contains(&PanelKind::Explorer), "{kinds:?}");
         assert_eq!(kinds_in(&serde_json::json!({ "nonsense": 1 })), Vec::new());
     }
 }

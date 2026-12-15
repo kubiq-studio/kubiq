@@ -138,8 +138,11 @@ impl AppState {
             return;
         };
         self.set_rail_mode(RailMode::KB, cx);
+        self.workbench
+            .folded_roots
+            .remove(&crate::state::node::RootKind::Kb);
         self.pending_panels
-            .push(PanelEdit::Reveal(PanelKind::KbExplorer));
+            .push(PanelEdit::Reveal(PanelKind::Explorer));
         if let Some(open) = self.projects.get_mut(&project) {
             open.kb.view.cursor = Some(key.clone());
             open.kb.reveal = Some(key);

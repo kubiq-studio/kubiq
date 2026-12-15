@@ -143,6 +143,10 @@ pub struct LensSpec {
     /// the explorers, the item and database tabs, and the IDE's side panels
     /// ([`PanelKind::is_lens_governed`]). Every other panel keeps its own rule.
     pub admits: fn(&PanelKind) -> bool,
+    /// The roots the explorer draws a section for in this lens, in [`RootKind::ALL`]'s order.
+    ///
+    /// [`RootKind::ALL`]: crate::state::node::RootKind::ALL
+    pub roots: &'static [crate::state::node::RootKind],
     /// The node kinds whose home lens this is: where a link to one of them opens (§8.2).
     pub home_for: &'static [crate::state::node::NodeKind],
 }

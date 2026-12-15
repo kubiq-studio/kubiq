@@ -174,9 +174,6 @@ pub enum PanelKind {
     GitHistory,
     /// Git diff viewer panel: shows diff for selected file/commit.
     GitDiff,
-    /// The knowledge base's explorer: one row per configured root, and the documents under each.
-    /// KB mode's side panel — the centre is the documents it opens.
-    KbExplorer,
     /// The board's one task: the report for whatever is selected, or the form for one being
     /// written. Tasks mode's side panel — the columns are the centre, and this is what they select.
     ///
@@ -200,9 +197,6 @@ pub enum PanelKind {
     /// The same [`TaskId`] may be open as both shapes at once; they read one
     /// `state::mission::MissionView`, so the two are the same view twice rather than two views.
     MissionView(TaskId),
-    /// The database explorer: connections and their structure tree. DB mode's side panel — the
-    /// centre is the table tabs it opens.
-    DbExplorer,
     /// One open table, named by its tab key — `state/db`'s `db_table_key`,
     /// `db:<conn>:<database>:<schema>:<name>`. An editor-like centre tab, several at once.
     DbTable(String),
@@ -326,11 +320,7 @@ impl PanelKind {
             | PanelKind::GitDiff
             | PanelKind::DbJobs
             | PanelKind::Help => PanelClass::Free,
-            PanelKind::Explorer
-            | PanelKind::KbExplorer
-            | PanelKind::DbExplorer
-            | PanelKind::Task
-            | PanelKind::AgentsExplorer => PanelClass::Edge,
+            PanelKind::Explorer | PanelKind::Task | PanelKind::AgentsExplorer => PanelClass::Edge,
             PanelKind::Centre
             | PanelKind::Item(_)
             | PanelKind::DbTable(_)
@@ -361,11 +351,7 @@ impl PanelKind {
             | PanelKind::Search
             | PanelKind::References
             | PanelKind::DbJobs => Region::Bottom,
-            PanelKind::Explorer
-            | PanelKind::Outline
-            | PanelKind::KbExplorer
-            | PanelKind::DbExplorer
-            | PanelKind::AgentsExplorer => Region::Left,
+            PanelKind::Explorer | PanelKind::Outline | PanelKind::AgentsExplorer => Region::Left,
             PanelKind::Chat(_) | PanelKind::Task | PanelKind::Mission(_) | PanelKind::Help => {
                 Region::Right
             }
@@ -437,8 +423,6 @@ impl PanelKind {
             PanelKind::GitChanges => "kubiq.git.changes",
             PanelKind::GitHistory => "kubiq.git.history",
             PanelKind::GitDiff => "kubiq.git.diff",
-            PanelKind::KbExplorer => "kubiq.kb.explorer",
-            PanelKind::DbExplorer => "kubiq.db.explorer",
             PanelKind::DbTable(_) => Self::DB_TABLE,
             PanelKind::DbSql(_) => Self::DB_SQL,
             PanelKind::DbRoles(_) => Self::DB_ROLES,
@@ -479,8 +463,9 @@ impl PanelKind {
             "kubiq.git.changes" => Some(PanelKind::GitChanges),
             "kubiq.git.history" => Some(PanelKind::GitHistory),
             "kubiq.git.diff" => Some(PanelKind::GitDiff),
-            "kubiq.kb.explorer" => Some(PanelKind::KbExplorer),
-            "kubiq.db.explorer" => Some(PanelKind::DbExplorer),
+            // The knowledge base's and the databases' own explorers before they became sections
+            // of the one explorer (`inbox-unified-explorer` §6.1).
+            "kubiq.kb.explorer" | "kubiq.db.explorer" => Some(PanelKind::Explorer),
             "kubiq.task" => Some(PanelKind::Task),
             "kubiq.agents.explorer" => Some(PanelKind::AgentsExplorer),
             "kubiq.help" => Some(PanelKind::Help),
@@ -645,13 +630,6 @@ impl PanelKind {
             | PanelKind::GitChanges
             | PanelKind::GitHistory
             | PanelKind::GitDiff => at.has_project && matches!(at.rail_mode, Some(RailMode::GIT)),
-            // The same rule one mode along: the knowledge base's explorer is KB's own furniture,
-            // and a project is what it lists.
-            PanelKind::KbExplorer => at.has_project && self.lens_admits(at),
-            // The database explorer is the DB lens's furniture; its tabs are drawn while their tab
-            // is open (`file_open` carries that, as it does for a document) in a lens that admits
-            // them.
-            PanelKind::DbExplorer => at.has_project && self.lens_admits(at),
             // The jobs are furniture rather than a tab: no `file_open` clause.
             PanelKind::DbJobs => at.has_project && self.lens_admits(at),
             PanelKind::DbTable(_)
@@ -701,8 +679,6 @@ impl PanelKind {
         matches!(
             self,
             PanelKind::Explorer
-                | PanelKind::KbExplorer
-                | PanelKind::DbExplorer
                 | PanelKind::DbJobs
                 | PanelKind::Item(_)
                 | PanelKind::Search
@@ -742,8 +718,6 @@ impl PanelKind {
             || matches!(
                 self,
                 PanelKind::Explorer
-                    | PanelKind::KbExplorer
-                    | PanelKind::DbExplorer
                     | PanelKind::DbTable(_)
                     | PanelKind::DbSql(_)
                     | PanelKind::DbRoles(_)

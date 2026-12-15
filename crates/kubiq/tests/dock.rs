@@ -27,9 +27,7 @@ fn every_kind() -> Vec<PanelKind> {
         PanelKind::GitChanges,
         PanelKind::GitHistory,
         PanelKind::GitDiff,
-        PanelKind::KbExplorer,
         PanelKind::item("kb:01J0:notes.md".to_string()),
-        PanelKind::DbExplorer,
         PanelKind::DbTable("db:01J0::main:person".to_string()),
         PanelKind::DbSql("dbsql:01J0".to_string()),
         PanelKind::Task,
@@ -50,8 +48,6 @@ fn nothing() -> Visibility {
 fn an_edge_panel_lives_on_a_border_and_nowhere_else() {
     for kind in [
         PanelKind::Explorer,
-        PanelKind::KbExplorer,
-        PanelKind::DbExplorer,
         PanelKind::Task,
         PanelKind::AgentsExplorer,
     ] {
@@ -172,8 +168,16 @@ fn the_names_a_saved_layout_is_keyed_by_are_fixed() {
     assert_eq!(PanelKind::GitChanges.home(), Region::Right);
     assert_eq!(PanelKind::GitHistory.home(), Region::Centre);
     assert_eq!(PanelKind::GitDiff.home(), Region::Centre);
-    assert_eq!(PanelKind::KbExplorer.name(), "kubiq.kb.explorer");
-    assert_eq!(PanelKind::KbExplorer.home(), Region::Left);
+    // The knowledge base's and the databases' explorers are sections of the one explorer now, so
+    // a layout that names either restores as it.
+    assert_eq!(
+        PanelKind::from_name("kubiq.kb.explorer"),
+        Some(PanelKind::Explorer)
+    );
+    assert_eq!(
+        PanelKind::from_name("kubiq.db.explorer"),
+        Some(PanelKind::Explorer)
+    );
     assert_eq!(
         PanelKind::item("kb:01J0:notes.md".to_string()).name(),
         "kubiq.item"
@@ -182,8 +186,6 @@ fn the_names_a_saved_layout_is_keyed_by_are_fixed() {
         PanelKind::item("kb:01J0:notes.md".to_string()).home(),
         Region::Centre
     );
-    assert_eq!(PanelKind::DbExplorer.name(), "kubiq.db.explorer");
-    assert_eq!(PanelKind::DbExplorer.home(), Region::Left);
     assert_eq!(PanelKind::DbTable(String::new()).name(), "kubiq.db.table");
     assert_eq!(PanelKind::DbTable(String::new()).home(), Region::Centre);
     assert_eq!(PanelKind::DbSql(String::new()).name(), "kubiq.db.sql");
@@ -490,18 +492,14 @@ fn what_is_drawn_follows_the_mode_and_the_project() {
         ..nothing()
     }));
 
-    // The knowledge base's explorer wants its own mode and a project, and nothing else draws it.
+    // The one explorer is every lens's, and no full mode's.
     let kb = Visibility {
         has_project: true,
         rail_mode: Some(RailMode::KB),
         ..nothing()
     };
-    assert!(PanelKind::KbExplorer.is_drawn(kb));
-    assert!(!PanelKind::KbExplorer.is_drawn(Visibility {
-        rail_mode: Some(RailMode::KB),
-        ..nothing()
-    }));
-    assert!(!PanelKind::KbExplorer.is_drawn(git));
+    assert!(PanelKind::Explorer.is_drawn(kb));
+    assert!(!PanelKind::Explorer.is_drawn(git));
     // The centre stays in KB mode: it is the document the explorer selects.
     assert!(PanelKind::Centre.is_drawn(kb));
 
@@ -513,8 +511,7 @@ fn what_is_drawn_follows_the_mode_and_the_project() {
     };
     let table = PanelKind::DbTable("db:01J0::main:person".to_string());
     let sql = PanelKind::DbSql("dbsql:01J0".to_string());
-    assert!(PanelKind::DbExplorer.is_drawn(db));
-    assert!(!PanelKind::DbExplorer.is_drawn(kb));
+    assert!(PanelKind::Explorer.is_drawn(db));
     assert!(!table.is_drawn(db) && !sql.is_drawn(db), "no tab open");
     let open = Visibility {
         file_open: true,
@@ -545,8 +542,6 @@ fn a_mode_s_own_panels_say_so() {
                 | PanelKind::GitChanges
                 | PanelKind::GitHistory
                 | PanelKind::GitDiff
-                | PanelKind::KbExplorer
-                | PanelKind::DbExplorer
                 | PanelKind::DbTable(_)
                 | PanelKind::DbSql(_)
                 | PanelKind::Task
@@ -699,10 +694,11 @@ fn a_lens_draws_only_what_it_admits() {
     assert!(!code.is_drawn(kb) && !query.is_drawn(kb) && !table.is_drawn(kb));
     assert!(query.is_drawn(db) && table.is_drawn(db));
     assert!(!doc.is_drawn(db) && !code.is_drawn(db));
-    // Each lens draws its own explorer and no other.
-    assert!(PanelKind::Explorer.is_drawn(ide) && !PanelKind::Explorer.is_drawn(kb));
-    assert!(PanelKind::KbExplorer.is_drawn(kb) && !PanelKind::KbExplorer.is_drawn(db));
-    assert!(PanelKind::DbExplorer.is_drawn(db) && !PanelKind::DbExplorer.is_drawn(ide));
+    // Every lens draws the one explorer; the sections it draws are the lens's roots.
+    for at in [ide, kb, db] {
+        assert!(PanelKind::Explorer.is_drawn(at));
+    }
+    assert!(!PanelKind::Explorer.is_drawn(git));
 }
 
 /// Every lens writes its arrangement under the IDE's entry; a full mode keeps its own.

@@ -18,6 +18,8 @@ use gpui_component::{Icon, IconName, Sizable as _, Size};
 use kubiq_proto::files::Unwatched;
 
 use crate::app::{AppState, MIN_QUERY};
+use crate::state::RailMode;
+use crate::state::node::RootKind;
 use crate::state::{ExplorerKey, ExplorerView, Follow, GitStatus, MenuId, Row};
 use crate::theme;
 use crate::ui::eid;
@@ -26,6 +28,107 @@ use crate::ui::kit::{
     ContextItem, KubiqIcon, badge, context_menu, disclosure, elided, elided_with, file_row,
     filter_bar, icon_button, kind_icon, mono, panel, panel_header, twisty, view_switch,
 };
+
+/// The roots the explorer draws a section for: the lens on screen's, in `RootKind::ALL`'s order.
+/// The databases' section only while the project draws the DB mode, which is opt-in. A full mode
+/// draws no explorer, so this answers the files alone there.
+pub fn roots(app: &AppState, cx: &App) -> Vec<RootKind> {
+    let Some(lens) = app
+        .workbench
+        .rail_mode
+        .spec()
+        .and_then(|spec| spec.lens.as_ref())
+    else {
+        return vec![RootKind::Files];
+    };
+    lens.roots
+        .iter()
+        .copied()
+        .filter(|root| *root != RootKind::Data || app.mode_enabled(RailMode::DB, cx))
+        .collect()
+}
+
+/// The explorer's tab title: the one section's own name, or "Explorer" over several.
+pub fn title(app: &AppState, cx: &App) -> &'static str {
+    match roots(app, cx).as_slice() {
+        [RootKind::Kb] => "Documents",
+        [RootKind::Data] => "Databases",
+        _ => "Explorer",
+    }
+}
+
+/// The one explorer (`inbox-unified-explorer` §6.1): a section per root the lens on screen shows.
+///
+/// One section draws alone, exactly as its own panel did. Several draw one above the other, each
+/// under a heading that folds it, and a folded section draws its heading only.
+pub fn render_sections(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    let roots = roots(app, cx);
+    if let [root] = roots.as_slice() {
+        return section(*root, app, window, cx);
+    }
+    let mut column = panel();
+    for root in roots {
+        let folded = app.workbench.folded_roots.contains(&root);
+        column = column.child(section_heading(root, folded, cx));
+        if !folded {
+            column = column.child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .flex()
+                    .flex_col()
+                    .child(section(root, app, window, cx)),
+            );
+        }
+    }
+    column.into_any_element()
+}
+
+/// One root's section body: the panel each root used to have.
+fn section(
+    root: RootKind,
+    app: &AppState,
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    match root {
+        RootKind::Files => render(app, window, cx),
+        RootKind::Kb => crate::ui::kb::render(app, cx),
+        RootKind::Data => crate::ui::db::explorer::render(app, cx),
+    }
+}
+
+/// A section's heading: a twisty and the root's name. A press folds or unfolds the section.
+fn section_heading(root: RootKind, folded: bool, cx: &mut Context<AppState>) -> impl IntoElement {
+    let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_root_fold(root, cx));
+    div()
+        .id(SharedString::from(format!(
+            "explorer-section-{}",
+            root.label()
+        )))
+        .flex_none()
+        .h(px(24.))
+        .px_2()
+        .flex()
+        .items_center()
+        .gap_1()
+        .border_b_1()
+        .border_color(theme::border())
+        .cursor_pointer()
+        .hover(|this| this.bg(theme::hover()))
+        .text_size(theme::font(theme::Family::Chrome, theme::Role::Micro))
+        .text_color(theme::text_muted())
+        .child(
+            Icon::new(if folded {
+                IconName::ChevronRight
+            } else {
+                IconName::ChevronDown
+            })
+            .with_size(Size::XSmall),
+        )
+        .child(root.label())
+        .on_click(toggle)
+}
 
 /// The colour a row's name and dot take from its git state. Status is never shown by wording alone.
 ///

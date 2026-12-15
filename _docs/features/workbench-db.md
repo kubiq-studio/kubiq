@@ -173,7 +173,7 @@ The messages, ids and failure kinds are the database family of
 | Fact | Value |
 |---|---|
 | Rail slug, help context | `db`, `rail.db` |
-| Panel kinds | `DbExplorer` (`kubiq.db.explorer`, Edge / Left), `DbTable` (`kubiq.db.table`, Centre), `DbSql` (`kubiq.db.sql`, Free / Bottom) |
+| Panel kinds | the Databases section of the one `Explorer` (`kubiq.explorer`, Edge / Left), `DbTable` (`kubiq.db.table`, Centre), `DbSql` (`kubiq.db.sql`, Free / Bottom) |
 | Table and SQL tab payloads | `db:<conn>:<database>:<schema>:<name>`, `dbsql:<session id>` |
 | Settings slot | `ext_ids::PROJECT_DB`, section *Databases*, drawn like the knowledge base's |
 | Connection list | `<data dir>/db.toml`, tracked, no secret — follows the project's storage mode (`D173`) |
@@ -261,7 +261,7 @@ in `render`. A table or SQL tab mints a `DbSessionId` when it opens and every re
 a reply for a closed tab is discarded by id; a run mints a `DbQueryId`, which is also what
 Stop cancels by. The mode is registered in `ui/rail.rs`'s `modes()` straight after Git, with
 `RailMode::DB` (`state/workbench.rs`), `View::Db` (`state/nav.rs`) and the `PanelKind` arms in
-`state/dock.rs` (`DbExplorer`, `DbTable`, `DbSql`, `DbRoles`, `DbTablespaces`, `DbSettings` and `DbActivity`, keyed `dbroles:<conn>`, `dbtablespaces:<conn>`, `dbsettings:<conn>` and `dbactivity:<conn>`, and `DbJobs`, one per window, not restored). The Tablespaces and Settings panels are `tablespaces.rs` and `pg_settings.rs` in `app/db/` and `ui/db/`. Its colours are the `db_*` theme tokens, listed in
+`state/dock.rs` (`DbTable`, `DbSql`, `DbRoles`, `DbTablespaces`, `DbSettings` and `DbActivity`, keyed `dbroles:<conn>`, `dbtablespaces:<conn>`, `dbsettings:<conn>` and `dbactivity:<conn>`, and `DbJobs`, one per window, not restored). The Tablespaces and Settings panels are `tablespaces.rs` and `pg_settings.rs` in `app/db/` and `ui/db/`. Its colours are the `db_*` theme tokens, listed in
 [UI and design](../tech/ui-and-design.md).
 
 ## The SQL MCP servers

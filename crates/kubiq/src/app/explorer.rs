@@ -6,6 +6,14 @@ impl AppState {
     /// Which folders are open is persisted state, so a toggle is written down as well as drawn —
     /// except while a filter is typed, where what a twisty flips is the per-filter override and
     /// the answer on screen is a background walk that has to run again.
+    /// Fold or unfold one of the explorer's sections.
+    pub fn toggle_root_fold(&mut self, root: crate::state::node::RootKind, cx: &mut Context<Self>) {
+        if !self.workbench.folded_roots.remove(&root) {
+            self.workbench.folded_roots.insert(root);
+        }
+        cx.notify();
+    }
+
     pub fn toggle_folder(&mut self, path: String, cx: &mut Context<Self>) {
         let filter = self.workbench.file_filter.clone();
         let Some(project) = self.project(cx) else {

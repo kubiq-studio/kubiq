@@ -22,6 +22,32 @@ use kubiq_proto::ids::{DbConnId, KbSourceId, ProjectId};
 
 const SCHEME: &str = "kubiq://";
 
+/// A kind of root the explorer draws a section for. A lens names the kinds it shows
+/// (`LensSpec::roots`); the explorer draws one section per kind, in this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RootKind {
+    /// The project's files.
+    Files,
+    /// The knowledge base's sources.
+    Kb,
+    /// The database connections.
+    Data,
+}
+
+impl RootKind {
+    /// Every kind, in the order the explorer draws its sections.
+    pub const ALL: [RootKind; 3] = [RootKind::Files, RootKind::Kb, RootKind::Data];
+
+    /// The section's heading.
+    pub fn label(self) -> &'static str {
+        match self {
+            RootKind::Files => "Files",
+            RootKind::Kb => "Knowledge base",
+            RootKind::Data => "Databases",
+        }
+    }
+}
+
 /// The source a node belongs to, as its address names it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum SourceRef {

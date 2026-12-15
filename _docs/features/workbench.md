@@ -142,10 +142,10 @@ comes back with the chat tab it was left with, and the same tab rather than a fr
 
 **A side panel defaults to the dock, and only a panel meaningful in exactly one mode stays out of
 it.** `PanelKind` (`state/dock.rs`) is the shared, draggable, per-window arrangement — `Terminal`,
-`Logs`, `Explorer`, `Chat`, `File`, `Search`, `Outline`, the Git family, `KbExplorer`, `Kb` (one open
-knowledge-base document, the same `OpenFile` a `File` panel draws — `wip/kb.md`), `AgentsExplorer`,
-the database trio `DbExplorer`, `DbTable(key)` and `DbSql(key)` (the last two rebuilt from their
-payload, as `Kb` is), `Board(slug)` (one non-closable centre tab per named task board) and the
+`Logs`, `Explorer` (the one explorer, a section per root the lens shows), `Chat`, `Item` (one open
+file or knowledge-base document — `wip/kb.md`), `Search`, `Outline`, the Git family,
+`AgentsExplorer`, the database tabs `DbTable(key)` and `DbSql(key)` (rebuilt from their payload, as
+an `Item` is), `Board(slug)` (one non-closable centre tab per named task board) and the
 board's own `Task` panel all live there, so any of them can be dragged
 wherever the window is arranged that day; the board's popup flag only swaps that panel's *shape*,
 docked or modal, never whether the dock owns it. A screen that wants a panel with no meaning outside
@@ -2508,6 +2508,16 @@ a document tab holds unsaved changes. The skin counts a group's hidden dirty tab
 them by path. A pick calls `open_in_home_lens()`: `home_lens()` chooses the enabled lens whose
 `home_for` names the tab's node kind, else the first enabled lens that admits the tab, else All
 (§8.2). The window moves to that lens and reveals the tab.
+
+**One explorer draws every root a lens shows** (§6.1). `LensSpec::roots` names the root kinds
+(`state/node.rs`'s `RootKind`: `Files`, `Kb`, `Data`). `ui::explorer::render_sections` draws one
+section per kind, the databases' only while the project draws the DB mode. One section draws
+alone, as its panel did before: `ui::explorer::render`, `ui::kb::render` or
+`ui::db::explorer::render`. Several draw one above the other, each under a heading that folds it
+(`WorkbenchState::folded_roots`, `AppState::toggle_root_fold`). The tab is titled for what it shows
+(`ui::explorer::title`). The All lens asks for the knowledge base's sources and the databases'
+connections on arrival, as their own lenses do. `KbExplorer` and `DbExplorer` are gone. A layout
+that names `kubiq.kb.explorer` or `kubiq.db.explorer` restores the one explorer.
 
 **The bar menus are one list each, and the list carries its own actions** (`T-267`).
 `crate::ui::menus` is that list: a `MenuEntry` holds a label, an icon, a tooltip, an `enabled` and

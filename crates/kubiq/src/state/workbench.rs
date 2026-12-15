@@ -1015,6 +1015,9 @@ pub struct WorkbenchState {
     /// The list a strip's hidden-unsaved mark opened: the hidden tabs with unsaved changes, and
     /// where the press went down (`inbox-unified-explorer` §5.2).
     pub hidden_tabs: Option<(Vec<PanelKind>, (f32, f32))>,
+    /// The explorer's sections the user folded. A folded section draws its heading only. Memory
+    /// only, like the rest of the window's explorer state.
+    pub folded_roots: std::collections::HashSet<crate::state::node::RootKind>,
     /// The file question that is up, if one is. One at a time, and drawn from the window's root so
     /// that both the explorer and the editor's save-as reach it.
     pub file_dialog: Option<FileDialog>,
@@ -1267,6 +1270,7 @@ impl Default for WorkbenchState {
             file_filter: String::new(),
             tab_menu: None,
             hidden_tabs: None,
+            folded_roots: std::collections::HashSet::new(),
             file_dialog: None,
             move_unasked_until: None,
             url_choice: None,
