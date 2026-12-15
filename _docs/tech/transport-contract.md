@@ -117,11 +117,11 @@ the fresh snapshot is broadcast so every picker marks the row from the probe tha
 `rel_path` that escapes the root is refused the same way.
 
 `CloseWorkspace` names a pane rather than a workspace ID because the two are the same ID, and the
-pane is what the user closed. It kills and reaps the harness and removes the pane; it is the only variant
+pane is what the user closed. It removes the pane at once and stops the harness with everything it started; it is the only variant
 that removes one.
 
-`StopPane` ends the process and keeps the pane. The host kills the child (`Pty::kill`, which is
-SIGHUP on unix), the reaper's `PaneExited` follows, and the pane then closes or waits the way its
+`StopPane` ends the process and keeps the pane. The host stops what the pane started (`Pty::stop`:
+SIGTERM, then SIGHUP, then SIGKILL after 5 seconds), the reaper's `PaneExited` follows, and the pane then closes or waits the way its
 tool row's `wait_on_exit` and `wait_on_error` say. A stop for a pane the sender does not own, or one
 that holds no process, does nothing.
 

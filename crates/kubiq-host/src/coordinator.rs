@@ -1908,16 +1908,15 @@ impl Coordinator {
             .map(|(pane_id, _)| *pane_id)
             .collect();
 
-        // Taking the pseudo-terminal out of the map is most of the work: dropping it closes the
-        // master, the kernel hangs up the slave, and the harness goes. The kill is the guarantee
-        // for anything that ignores the hang-up.
+        // Dropping the pseudo-terminal would end nothing for certain: the reader thread holds the
+        // master open through a descriptor of its own. So each pane is stopped as a close stops it.
         for pane_id in owned {
             self.owners.remove(&pane_id);
-            if let Some(mut pane) = self.panes.remove(&pane_id) {
-                tracing::info!("{client} has gone; killing the harness in pane {pane_id}");
-                pane.kill();
+            let pane = self.panes.remove(&pane_id);
+            if pane.is_some() {
+                tracing::info!("{client} has gone; stopping the harness in pane {pane_id}");
             }
-            self.pane_gone(client, pane_id);
+            self.pane_gone(client, pane_id, pane);
         }
 
         let talking: Vec<AgentId> = self
@@ -2040,11 +2039,19 @@ impl Coordinator {
     }
 
     /// A pane has ended, however it ended: the project it belonged to has one fewer.
-    fn pane_gone(&mut self, client: ClientId, pane_id: PaneId) {
+    ///
+    /// `pane` is its pseudo-terminal, if it still had one. Everything it started is stopped here,
+    /// on a thread of its own, unless its harness had already exited by itself.
+    fn pane_gone(&mut self, client: ClientId, pane_id: PaneId, pane: Option<Pty>) {
         // The pane owned its run's configuration directory — credentials seeded into it included
-        // — so that goes when the pane does. A harness that exited by itself reaches here too:
-        // the interface closes the tab on `PaneExited`, and closing a tab is a `CloseWorkspace`.
-        self.agents.retire(pane_id);
+        // — so that goes when the pane's processes do: a harness saves its transcript there as it
+        // stops. A harness that exited by itself reaches here too: the interface closes the tab on
+        // `PaneExited`, and closing a tab is a `CloseWorkspace`.
+        let retire = self.agents.retiring(pane_id);
+        match pane {
+            Some(pane) => pane.close(retire),
+            None => retire(),
+        }
         // A login pane owns no run directory and no project, so the retire above and the
         // count below both find nothing — what it owns is the answer to whether it captured
         // anything, and this is the only moment that answer exists.
@@ -2213,19 +2220,19 @@ impl Coordinator {
                     return;
                 }
                 self.owners.remove(&pane_id);
-                if let Some(mut pane) = self.panes.remove(&pane_id) {
-                    tracing::info!("closing pane {pane_id}, killing its harness");
-                    pane.kill();
+                let pane = self.panes.remove(&pane_id);
+                if pane.is_some() {
+                    tracing::info!("closing pane {pane_id}, stopping its harness");
                 }
                 if self.focused.get(&client) == Some(&pane_id) {
                     self.focused.remove(&client);
                 }
-                self.pane_gone(client, pane_id);
+                self.pane_gone(client, pane_id, pane);
             }
 
             // Stop the process, keep the pane: the reaper's `PaneExited` follows, and the pane then
-            // closes or waits the way its tool row says. `Pty::kill` is the same SIGHUP / terminate
-            // a close sends — it is what `CloseWorkspace` does minus the removal.
+            // closes or waits the way its tool row says. `Pty::stop` is what `CloseWorkspace` does
+            // minus the removal.
             Message::StopPane { pane_id } => {
                 if !self.owns(client, pane_id) {
                     return;
@@ -2233,7 +2240,7 @@ impl Coordinator {
                 match self.panes.get_mut(&pane_id) {
                     Some(pane) => {
                         tracing::info!("stopping pane {pane_id}");
-                        pane.kill();
+                        pane.stop();
                     }
                     None => tracing::debug!("stop for pane {pane_id}, which holds no process"),
                 }
@@ -10301,7 +10308,7 @@ impl Coordinator {
         };
 
         let spawned = pty::spawn(&program, Some(cwd.as_path()), INITIAL_COLS, INITIAL_ROWS);
-        let (mut pane, mut child) = match spawned {
+        let (pane, mut child) = match spawned {
             Ok(spawned) => spawned,
             Err(error) => {
                 self.agents.retire(pane_id);
@@ -10334,7 +10341,7 @@ impl Coordinator {
         if let Err(error) = pane.forward_output(pane_id, mailbox.clone(), false) {
             self.owners.remove(&pane_id);
             // The reader never started, so nothing else will ever wait on this child.
-            pane.kill();
+            let _ = child.kill();
             let _ = child.wait();
             mailbox.send(Message::PaneError {
                 pane_id,
@@ -10342,7 +10349,7 @@ impl Coordinator {
             });
             return;
         }
-        pty::reap(pane_id, child, mailbox.clone());
+        pty::reap(&pane, pane_id, child, mailbox.clone());
         self.panes.insert(pane_id, pane);
 
         self.pane_addresses.insert(pane_id, address);
@@ -10636,7 +10643,7 @@ impl Coordinator {
         };
 
         let spawned = pty::spawn(&program, Some(cwd.as_path()), INITIAL_COLS, INITIAL_ROWS);
-        let (mut pane, mut child) = match spawned {
+        let (pane, mut child) = match spawned {
             Ok(spawned) => spawned,
             Err(error) => {
                 tracing::error!("pane {pane_id}: starting tool {name} failed: {error:#}");
@@ -10653,7 +10660,7 @@ impl Coordinator {
 
         if let Err(error) = pane.forward_output(pane_id, mailbox.clone(), false) {
             self.owners.remove(&pane_id);
-            pane.kill();
+            let _ = child.kill();
             let _ = child.wait();
             mailbox.send(Message::PaneError {
                 pane_id,
@@ -10661,7 +10668,7 @@ impl Coordinator {
             });
             return;
         }
-        pty::reap(pane_id, child, mailbox.clone());
+        pty::reap(&pane, pane_id, child, mailbox.clone());
         self.panes.insert(pane_id, pane);
 
         self.pane_addresses.insert(pane_id, address);
@@ -11016,7 +11023,7 @@ impl Coordinator {
             env_clear: launch.env_clear,
         };
         let pane_id = PaneId::generate();
-        let (mut pane, mut child) =
+        let (pane, mut child) =
             match pty::spawn(&program, Some(pending.home()), INITIAL_COLS, INITIAL_ROWS) {
                 Ok(spawned) => spawned,
                 Err(error) => return refuse(self, error.to_string()),
@@ -11027,11 +11034,17 @@ impl Coordinator {
         if let Err(error) = pane.forward_output(pane_id, mailbox.clone(), true) {
             self.owners.remove(&pane_id);
             // The reader never started, so nothing else will ever wait on this child.
-            pane.kill();
+            let _ = child.kill();
             let _ = child.wait();
             return refuse(self, error.to_string());
         }
-        pty::reap_noting(pane_id, child, mailbox.clone(), Some(pending.exit_slot()));
+        pty::reap_noting(
+            &pane,
+            pane_id,
+            child,
+            mailbox.clone(),
+            Some(pending.exit_slot()),
+        );
         self.panes.insert(pane_id, pane);
         self.logins.insert(pane_id, pending);
 

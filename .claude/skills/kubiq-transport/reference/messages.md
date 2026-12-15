@@ -74,7 +74,7 @@ which one is typing.
   missing or unreadable folder is refused with `ProjectError` **before a pseudo-terminal exists**.
 - **`CloseWorkspace` names a pane** because a pane id *is* a workspace id, and the pane is what the
   user closed. It is the only variant that removes a pane. `StopPane` ends the process and keeps the
-  pane: the host kills the child and the reaper's `PaneExited` follows.
+  pane: the host stops everything the pane started, as a close does, and the reaper's `PaneExited` follows.
 - **`ToolsListed` rows carry `origin`**: `Defined`, or `Discovered { runner }` for a target read from
   a project's runner file. Discovered rows are never stored; their `ToolId` is `ToolId::derived`
   from `runner:target`. The host answers `ListTools` from a cache and resends unasked when a scan

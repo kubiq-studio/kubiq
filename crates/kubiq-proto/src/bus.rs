@@ -292,9 +292,8 @@ impl Mailbox {
 
     /// Post a message, and answer whether the destination is still reachable.
     ///
-    /// The answer is what a pane's reader thread stops on: once the window that owned the pane has
-    /// gone, nothing is left to draw its output, and a reader that kept draining the
-    /// pseudo-terminal into nowhere would keep the harness alive with it.
+    /// The answer is what a pane's reader thread stops sending on: once the window that owned the
+    /// pane has gone, nothing is left to draw its output.
     pub fn send(&self, message: Message) -> bool {
         tape().record(Direction::Inbound, &message);
         post(&self.0, message)

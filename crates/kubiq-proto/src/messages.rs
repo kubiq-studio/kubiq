@@ -158,11 +158,12 @@ pub enum Message {
     WorkspaceSpawned {
         workspace: WorkspaceInfo,
     },
-    /// The user closed the pane: the harness is killed and reaped.
+    /// The user closed the pane: the harness and everything it started are stopped, gracefully
+    /// first and then by force. A harness that had already exited by itself is followed by no stop.
     CloseWorkspace {
         pane_id: PaneId,
     },
-    /// Stop the process in this pane without closing it: the host kills the child, the reaper's
+    /// Stop the process in this pane without closing it: the host stops it as a close does, the reaper's
     /// [`Message::PaneExited`] follows, and the pane stays or closes the way its `wait_on_exit` /
     /// `wait_on_error` says.
     StopPane {

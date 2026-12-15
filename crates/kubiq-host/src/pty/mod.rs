@@ -8,13 +8,18 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::thread;
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
 
 use anyhow::{Context, Result};
-use portable_pty::{ChildKiller, CommandBuilder, PtySize, native_pty_system};
 use kubiq_proto::bus::Mailbox;
 use kubiq_proto::ids::PaneId;
 use kubiq_proto::messages::Message;
+use portable_pty::{ChildKiller, CommandBuilder, PtySize, native_pty_system};
+
+mod stop;
+
+pub use stop::kill_all;
 
 /// How much output one read may return. Larger chunks mean fewer messages under a flood.
 const READ_CHUNK: usize = 8 * 1024;
@@ -23,7 +28,10 @@ const READ_CHUNK: usize = 8 * 1024;
 pub struct Pty {
     master: Box<dyn portable_pty::MasterPty + Send>,
     writer: Box<dyn Write + Send>,
+    /// Signals the child alone, where the process table cannot be read.
     killer: Box<dyn ChildKiller + Send + Sync>,
+    /// What the child started, and whether it has ended.
+    tree: Arc<stop::Tree>,
 }
 
 /// What a pane runs: a program, its arguments, and the environment it starts from.
@@ -91,6 +99,10 @@ pub fn spawn(
     for (key, value) in &program.env {
         command.env(key, value);
     }
+    // Last, so every pane has its own: a Kubiq started in a pane inherits that pane's. A minted id
+    // serves as a random value. It is not the pane's id and is told to nobody.
+    let marker = PaneId::generate().to_string();
+    command.env(stop::MARKER, &marker);
 
     let child = pair
         .slave
@@ -109,12 +121,16 @@ pub fn spawn(
         .take_writer()
         .context("taking the pseudo-terminal writer")?;
     let killer = child.clone_killer();
+    // `command_for` starts a shell with no arguments as an interactive one.
+    let shell = program.args.is_empty() && crate::shells::is_shell(&program.program);
+    let tree = stop::Tree::new(child.process_id(), shell, marker);
 
     Ok((
         Pty {
             master: pair.master,
             writer,
             killer,
+            tree,
         },
         child,
     ))
@@ -197,13 +213,20 @@ impl Pty {
     /// [`crate::links::LinkScanner`], and a `Message::HarnessLoginLink` is sent for each new URL
     /// it finds — always *after* the `TerminalOutput` carrying those same bytes, and never in
     /// place of it. An ordinary pane is scanned for nothing.
-    pub fn forward_output(&self, pane_id: PaneId, out: Mailbox, scan_links: bool) -> Result<()> {
+    ///
+    /// The answer is the reader's thread. Nothing has to wait for it.
+    pub fn forward_output(
+        &self,
+        pane_id: PaneId,
+        out: Mailbox,
+        scan_links: bool,
+    ) -> Result<JoinHandle<()>> {
         let mut reader = self
             .master
             .try_clone_reader()
             .context("cloning the pseudo-terminal reader")?;
 
-        thread::spawn(move || {
+        Ok(thread::spawn(move || {
             let mut buffer = vec![0u8; READ_CHUNK];
             let mut scanner = scan_links.then(crate::links::LinkScanner::new);
             loop {
@@ -213,18 +236,13 @@ impl Pty {
                         break;
                     }
                     Ok(n) => {
-                        // A window that has gone leaves nothing to draw this pane, so the reader
-                        // stops rather than draining the harness into nowhere.
-                        let delivered = out.send(Message::TerminalOutput {
+                        // A window that has gone leaves nothing to draw this pane. Its harness is
+                        // being stopped, and the reader reads on: a harness that blocks on a full
+                        // terminal cannot save its work in the grace period.
+                        out.send(Message::TerminalOutput {
                             pane_id,
                             bytes: buffer[..n].to_vec(),
                         });
-                        if !delivered {
-                            tracing::debug!(
-                                "pane {pane_id}: nobody is listening; the reader stops"
-                            );
-                            break;
-                        }
                         if let Some(scanner) = scanner.as_mut() {
                             for url in scanner.feed(&buffer[..n]) {
                                 out.send(Message::HarnessLoginLink { pane_id, url });
@@ -233,9 +251,7 @@ impl Pty {
                     }
                 }
             }
-        });
-
-        Ok(())
+        }))
     }
 
     pub fn write(&mut self, bytes: &[u8]) -> Result<()> {
@@ -255,31 +271,76 @@ impl Pty {
         Ok(())
     }
 
-    /// Kill the harness. Closing a pane is the only thing that does this.
-    pub fn kill(&mut self) {
-        let _ = self.killer.kill();
+    /// Stop the harness and everything it started, and keep the pseudo-terminal. Returns at once:
+    /// a thread asks the processes to end, waits [`stop::CLOSE_GRACE`], then kills what is left.
+    /// Does nothing for a harness that has ended.
+    pub fn stop(&mut self) {
+        if self.tree.has_exited() {
+            return;
+        }
+        if !self.tree.is_known() {
+            let _ = self.killer.kill();
+            return;
+        }
+        if !self.tree.begin() {
+            let tree = self.tree.clone();
+            thread::spawn(move || tree.stop(stop::CLOSE_GRACE));
+        }
+    }
+
+    /// [`stop`](Self::stop), then drop the pseudo-terminal and run `after` when the processes are
+    /// gone. Returns at once.
+    ///
+    /// The pseudo-terminal stays open for the whole stop. Dropping its writer types a newline and
+    /// an end-of-file into the terminal, and a shell that is still alive would run a command the
+    /// user had only half typed.
+    ///
+    /// A harness that ended by itself is not followed by a stop: what it left in the background
+    /// was left on purpose.
+    pub fn close(mut self, after: impl FnOnce() + Send + 'static) {
+        if self.tree.ended_by_itself() || self.tree.is_finished() || !self.tree.is_known() {
+            self.stop();
+            drop(self);
+            after();
+            return;
+        }
+        self.tree.begin();
+        thread::spawn(move || {
+            self.tree.stop(stop::CLOSE_GRACE);
+            drop(self);
+            after();
+        });
     }
 }
 
 /// Wait for the harness to end and report it, once, on the bus.
-pub fn reap(pane_id: PaneId, child: Box<dyn portable_pty::Child + Send + Sync>, out: Mailbox) {
-    reap_noting(pane_id, child, out, None);
+pub fn reap(
+    pane: &Pty,
+    pane_id: PaneId,
+    child: Box<dyn portable_pty::Child + Send + Sync>,
+    out: Mailbox,
+) {
+    reap_noting(pane, pane_id, child, out, None);
 }
 
 /// [`reap`], also writing the exit code into `noted` before the window hears of it — for a
 /// caller that judges the process by its code once the pane closes, which the window only asks
 /// for after `PaneExited` (a sign-in into an account's home, `D194`).
 pub fn reap_noting(
+    pane: &Pty,
     pane_id: PaneId,
     mut child: Box<dyn portable_pty::Child + Send + Sync>,
     out: Mailbox,
-    noted: Option<std::sync::Arc<std::sync::OnceLock<i32>>>,
+    noted: Option<Arc<std::sync::OnceLock<i32>>>,
 ) {
+    let tree = pane.tree.clone();
     thread::spawn(move || {
         let code = child
             .wait()
             .map(|status| status.exit_code() as i32)
             .unwrap_or(-1);
+        // Before the window hears of it, because the window answers with a close.
+        tree.note_exit();
         if let Some(noted) = noted {
             let _ = noted.set(code);
         }

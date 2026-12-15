@@ -242,17 +242,16 @@ impl Relay {
         holding.live.linger().expired(since.elapsed())
     }
 
-    /// Kill and reap every pane this drone still holds.
+    /// Stop every pane this drone still holds.
     ///
     /// **This is the path that matters most in the whole binary.** A drone runs on somebody
     /// else's machine, usually with no terminal anybody is watching, and a pseudo-terminal it
-    /// leaves behind is a process nobody knows to go and kill. Dropping the [`pty::Pty`] closes
-    /// the master so the kernel hangs up the slave; the kill is the guarantee for anything that
-    /// ignores the hang-up.
+    /// leaves behind is a process nobody knows to go and kill. A close only starts the stop, on a
+    /// thread the process does not wait for, so `main` calls [`pty::kill_all`] before it returns.
     fn shutdown(&mut self) {
-        for (pane_id, mut pane) in self.panes.drain() {
-            tracing::info!("the session is over: killing pane {pane_id}");
-            pane.kill();
+        for (pane_id, pane) in self.panes.drain() {
+            tracing::info!("the session is over: stopping pane {pane_id}");
+            pane.close(|| {});
         }
         self.owners.clear();
         self.focused.clear();
@@ -374,9 +373,9 @@ impl Relay {
             self.owners.remove(&pane_id);
             self.announced.remove(&pane_id);
             self.screens.forget(pane_id);
-            if let Some(mut pane) = self.panes.remove(&pane_id) {
-                tracing::info!("{client} has gone: killing pane {pane_id}");
-                pane.kill();
+            if let Some(pane) = self.panes.remove(&pane_id) {
+                tracing::info!("{client} has gone: stopping pane {pane_id}");
+                pane.close(|| {});
             }
         }
     }
@@ -409,7 +408,7 @@ impl Relay {
                     INITIAL_COLS,
                     INITIAL_ROWS,
                 );
-                let (mut pane, mut child) = match spawned {
+                let (pane, mut child) = match spawned {
                     Ok(spawned) => spawned,
                     Err(error) => {
                         host.send(
@@ -435,7 +434,7 @@ impl Relay {
                 if let Err(error) = pane.forward_output(pane_id, screen.clone(), false) {
                     self.owners.remove(&pane_id);
                     // The reader never started, so nothing else will ever wait on this child.
-                    pane.kill();
+                    let _ = child.kill();
                     let _ = child.wait();
                     mailbox.send(Message::PaneError {
                         pane_id,
@@ -443,7 +442,7 @@ impl Relay {
                     });
                     return;
                 }
-                pty::reap(pane_id, child, screen);
+                pty::reap(&pane, pane_id, child, screen);
                 self.panes.insert(pane_id, pane);
                 tracing::info!("pane {pane_id}: started {program} for {client}");
 
@@ -530,9 +529,9 @@ impl Relay {
                 self.owners.remove(&pane_id);
                 self.announced.remove(&pane_id);
                 self.screens.forget(pane_id);
-                if let Some(mut pane) = self.panes.remove(&pane_id) {
-                    tracing::info!("closing pane {pane_id}, killing what is in it");
-                    pane.kill();
+                if let Some(pane) = self.panes.remove(&pane_id) {
+                    tracing::info!("closing pane {pane_id}, stopping what is in it");
+                    pane.close(|| {});
                 }
                 if self.focused.get(&client) == Some(&pane_id) {
                     self.focused.remove(&client);

@@ -53,11 +53,11 @@ Your change updates the documents it touched, in the same commit. `just docs-tou
 6. **A resize is incomplete until the harness knows.** `Pty::resize` sets the pseudo-terminal size
    so the kernel signals the process. Visual-only resize is the classic corruption bug.
 7. **An exited harness closes its pane.** `pty::reap` waits on the child and sends `PaneExited`
-   once; the UI answers with `CloseWorkspace`. Closing a tab is still what kills a harness that has
-   not already ended (`D22`).
+   once; the UI answers with `CloseWorkspace`. A close stops everything the pane started
+   (`pty/stop.rs`), unless the harness had already ended by itself (`D22`).
 8. **One host per process**, started by the binary before the first window and outliving all of
    them — two hosts would race the catalogue file. Nothing drops when a window closes, so
-   `client_gone` reaps that window's pseudo-terminals deliberately (`D28`).
+   `client_gone` stops what that window's panes ran deliberately (`D28`).
 9. **Kubiq writes nothing of its own inside a project's folder** except the workarea it reserves
    and never reads (`D30`, architecture rule 6). The Git screen's `WriteProjectGit` is the
    exception that mutates the repository the user asked it to (`D122`).

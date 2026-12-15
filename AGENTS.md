@@ -109,7 +109,8 @@ each sentence, no semicolons, one term for one meaning. `_docs/_meta/authoring.m
 - **An exited harness closes its pane.** Typing `exit` or sending EOF (Ctrl+D) takes the tab with
   it. **A tab's × does what its `TabClose` setting says**, `Hide` or `Close`, per pane kind
   (`D103`, `D130`): `Hide` only detaches — the harness keeps running, its screen stays live, and
-  reopening a panel for that pane reattaches to it — `Close` kills the harness behind a confirm.
+  reopening a panel for that pane reattaches to it — `Close` stops the harness and
+  everything it started, gracefully and then by force, behind a confirm.
   The tab's right-click menu always offers both, `Hide` then `Close`.
 - **The coordinator's reader is never blocked by a slow UI** — that stalls the harness itself.
 - **Accounts carry credential references, never credential material.**

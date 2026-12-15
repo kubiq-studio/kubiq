@@ -5617,6 +5617,7 @@ dependencies = [
  "kubiq-proto",
  "kubiq-runbook",
  "kubiq-tunnel",
+ "libc",
  "memory-stats",
  "minisign-verify",
  "notify",

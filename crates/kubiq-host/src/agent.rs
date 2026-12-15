@@ -2312,60 +2312,7 @@ impl Agents {
     /// `session::sessions_root` — `AM_SESSIONS` must not be able to redirect a
     /// user's Kubiq transcripts into the library's store.
     fn sessions_dir(&self) -> PathBuf {
-        self.root.join("sessions")
-    }
-
-    /// Copy the harness's own record of the conversation out of a run directory when that run
-    /// ends — whether or not the directory is then deleted.
-    ///
-    /// Which files those are is the harness's answer, not Kubiq's — a path
-    /// literal here would be the boundary this module's header names. Entirely
-    /// best effort: this runs on teardown paths, and no session that cannot be
-    /// archived is a reason to fail a close. A run with no meta is a plain
-    /// shell pane, which is the common case rather than an error.
-    fn archive(&self, key: &str) {
-        let sessions = self.sessions_dir();
-        let Ok(mut meta) = session::load(&sessions, key) else {
-            return;
-        };
-        let Some(harness) = harness::resolve(&meta.harness) else {
-            return;
-        };
-
-        let dest = sessions.join(key).join("harness");
-        // A home the harness owns holds every run's sessions, so only this run's own is taken —
-        // the one the harness named, and nothing when it never named one.
-        let transcripts = match &meta.config {
-            Some(ConfigStrategy::Home { home, .. }) => {
-                session_transcripts(harness.as_ref(), Some(home), &meta)
-            }
-            Some(ConfigStrategy::Native { .. }) => {
-                session_transcripts(harness.as_ref(), None, &meta)
-            }
-            _ => harness.transcripts(&self.run_dir_for(key)),
-        };
-        for src in transcripts {
-            let Some(name) = src.file_name() else {
-                continue;
-            };
-            let _ = std::fs::create_dir_all(&dest);
-            // A session's companion directory (its subagents' transcripts) comes whole.
-            if src.is_dir() {
-                let _ = copy_tree(&src, &dest.join(name), Path::new(""));
-            } else {
-                let _ = std::fs::copy(&src, dest.join(name));
-            }
-        }
-
-        // Unix milliseconds, the library's unit (`session::SessionMeta::created_at` is the same)
-        // and the one the retention collector (`gc::stale_conversations`) reads.
-        meta.finished_at = Some(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64,
-        );
-        let _ = session::save(&sessions, &meta);
+        sessions_dir(&self.root)
     }
 
     /// Write down the harness's own id for a conversation, while it is still
@@ -2402,7 +2349,7 @@ impl Agents {
             dir = %self.agent_dir(agent).display(),
             "park_agent: conversation ended; keeping its run directory"
         );
-        self.archive(&key);
+        archive(&self.root, &key);
         // Its process has gone, so the MCP listener has nobody left to answer for at that
         // address. A parked conversation registers again when it is revived.
         self.mcp_agents.forget(&key);
@@ -2476,15 +2423,28 @@ impl Agents {
     /// cannot be deleted is a stale directory, not a reason to fail a close the
     /// user already saw happen.
     pub fn retire(&self, pane: PaneId) {
+        self.retiring(pane)();
+    }
+
+    /// [`retire`](Self::retire) in two steps, for a pane whose harness is still stopping. The MCP
+    /// listener forgets the pane now. The answer archives the transcript and removes the directory,
+    /// and it has to run after the harness has ended: the harness writes both as it stops.
+    ///
+    /// If Kubiq quits first, [`sweep`](Self::sweep) does the same at the next start.
+    pub fn retiring(&self, pane: PaneId) -> impl FnOnce() + Send + use<> {
+        let key = pane.to_string();
+        self.mcp_agents.forget(&key);
+        let root = self.root.clone();
         let dir = self.run_dir(pane);
-        self.archive(&pane.to_string());
-        self.mcp_agents.forget(&pane.to_string());
-        if std::fs::remove_dir_all(&dir).is_ok() {
-            tracing::info!(
-                pane = %pane,
-                dir = %dir.display(),
-                "retire: pane gone; removed its run directory"
-            );
+        move || {
+            archive(&root, &key);
+            if std::fs::remove_dir_all(&dir).is_ok() {
+                tracing::info!(
+                    pane = %key,
+                    dir = %dir.display(),
+                    "retire: pane gone; removed its run directory"
+                );
+            }
         }
     }
 
@@ -2510,7 +2470,7 @@ impl Agents {
             // A crashed run is where the record matters most, and its meta was
             // written when the run was composed, so this works verbatim here.
             let key = entry.file_name().to_string_lossy().into_owned();
-            self.archive(&key);
+            archive(&self.root, &key);
             if self.is_persistent(&key) {
                 parked += 1;
                 continue;
@@ -2541,7 +2501,7 @@ impl Agents {
     /// scratch, beside the home and never above it.
     pub fn retire_agent(&self, agent: AgentId) {
         let dir = self.agent_dir(agent);
-        self.archive(&agent.to_string());
+        archive(&self.root, &agent.to_string());
         self.mcp_agents.forget(&agent.to_string());
         if std::fs::remove_dir_all(&dir).is_ok() {
             tracing::info!(
@@ -2555,8 +2515,67 @@ impl Agents {
     /// One directory per run, named by whatever owns it — a pane or an agent.
     /// Both ids are ULIDs, so neither can be mistaken for the other's.
     fn run_dir_for(&self, key: &str) -> PathBuf {
-        self.root.join("runs").join(key)
+        run_dir_for(&self.root, key)
     }
+}
+
+fn sessions_dir(root: &Path) -> PathBuf {
+    root.join("sessions")
+}
+
+fn run_dir_for(root: &Path, key: &str) -> PathBuf {
+    root.join("runs").join(key)
+}
+
+/// Copy the harness's own record of the conversation out of a run directory when that run
+/// ends — whether or not the directory is then deleted.
+///
+/// Which files those are is the harness's answer, not Kubiq's — a path
+/// literal here would be the boundary this module's header names. Entirely
+/// best effort: this runs on teardown paths, and no session that cannot be
+/// archived is a reason to fail a close. A run with no meta is a plain
+/// shell pane, which is the common case rather than an error.
+fn archive(root: &Path, key: &str) {
+    let sessions = sessions_dir(root);
+    let Ok(mut meta) = session::load(&sessions, key) else {
+        return;
+    };
+    let Some(harness) = harness::resolve(&meta.harness) else {
+        return;
+    };
+
+    let dest = sessions.join(key).join("harness");
+    // A home the harness owns holds every run's sessions, so only this run's own is taken —
+    // the one the harness named, and nothing when it never named one.
+    let transcripts = match &meta.config {
+        Some(ConfigStrategy::Home { home, .. }) => {
+            session_transcripts(harness.as_ref(), Some(home), &meta)
+        }
+        Some(ConfigStrategy::Native { .. }) => session_transcripts(harness.as_ref(), None, &meta),
+        _ => harness.transcripts(&run_dir_for(root, key)),
+    };
+    for src in transcripts {
+        let Some(name) = src.file_name() else {
+            continue;
+        };
+        let _ = std::fs::create_dir_all(&dest);
+        // A session's companion directory (its subagents' transcripts) comes whole.
+        if src.is_dir() {
+            let _ = copy_tree(&src, &dest.join(name), Path::new(""));
+        } else {
+            let _ = std::fs::copy(&src, dest.join(name));
+        }
+    }
+
+    // Unix milliseconds, the library's unit (`session::SessionMeta::created_at` is the same)
+    // and the one the retention collector (`gc::stale_conversations`) reads.
+    meta.finished_at = Some(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64,
+    );
+    let _ = session::save(&sessions, &meta);
 }
 
 /// The files `harness` wrote for this run's one session in a shared config home — `home`, or
@@ -4578,12 +4597,12 @@ mod tests {
         session::save(&agents.sessions_dir(), &meta).unwrap();
 
         // No session named yet: nothing is taken.
-        agents.archive(&key);
+        archive(&agents.root, &key);
         let archived = agents.sessions_dir().join(&key).join("harness");
         assert!(!archived.exists());
 
         agents.remember_session(agent, "mine");
-        agents.archive(&key);
+        archive(&agents.root, &key);
 
         let mut names: Vec<String> = std::fs::read_dir(&archived)
             .unwrap()

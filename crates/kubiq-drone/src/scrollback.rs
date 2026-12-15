@@ -1,10 +1,9 @@
 //! Where a pane's output goes when nobody is attached to see it.
 //!
 //! A detached drone holds live pseudo-terminals whose clients have gone, and two things follow
-//! from that. The reader thread behind each pane must not stop — `Pty::forward_output` gives up
-//! the moment its sink says the destination has gone, which is right for a window that closed and
-//! wrong for a link that dropped — and the bytes it reads in the meantime have to land somewhere
-//! a reattaching client can be shown, or the user gets a live-but-blank terminal until the next
+//! from that. A sink addressed to the client would lose the pane for good — its sends go nowhere
+//! once the client has gone, which is right for a window that closed and wrong for a link that
+//! dropped — and the bytes the reader reads in the meantime have to land somewhere a reattaching client can be shown, or the user gets a live-but-blank terminal until the next
 //! keystroke happens to produce output.
 //!
 //! So every pane's reader and reaper are given a sink that **never** goes away: a private hub
@@ -112,7 +111,7 @@ impl Scrollback {
             .spawn(move || {
                 // Held for the life of the thread on purpose: the sink above is a clone of this
                 // client's sender, and a dropped client is a sink that reports its destination
-                // gone — which is exactly what stops a pane's reader.
+                // gone, and then the pane's output is lost.
                 let _hub = hub;
                 let _end = end;
                 while let Ok(message) = client.from_host().recv() {

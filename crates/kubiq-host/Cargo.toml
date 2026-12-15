@@ -369,6 +369,11 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 # stays green.
 foundation-models = { version = "0.11", features = ["macos_26_0"], optional = true }
 
+[target.'cfg(unix)'.dependencies]
+# `kill`, and the process table on macOS, for stopping what a pane started (`pty/stop.rs`). Already
+# in the lockfile.
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 # The per-user registry keys `shell_integration` writes for Explorer's *Open in Kubiq* entries. Already
 # in the lockfile through `embed-resource`, so this pulls nothing new. Named by `desktop` on every

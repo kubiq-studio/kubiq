@@ -39,7 +39,7 @@ SpawnWorkspace ──► resolve_cwd            record → health::probe → fil
                    Agents::compose / Program::plain
                      │ refused            PaneError + agents.retire(pane_id)
                      ▼
-                   pty::spawn(80×24)      TERM/COLORTERM, slave dropped, writer + killer taken
+                   pty::spawn(80×24)      TERM/COLORTERM, slave dropped, writer taken, Tree noted
                    owners.insert          ◄── before anything is announced
                    forward_output         reader thread → TerminalOutput
                    pty::reap              reaper thread → PaneExited
@@ -51,10 +51,13 @@ TerminalInput ──► owns() ──► Pty::write            failure ⇒ PaneE
 TerminalResize ─► owns() ──► Pty::resize           a resize for a pane that has gone is ignored
 Focus ─────────► owns() ──► focused.insert(client, pane_id)
 
-CloseWorkspace ─► owns() ──► owners.remove, panes.remove + kill, focused clear, pane_gone
-StopPane ───────► owns() ──► Pty::kill             the pane stays; PaneExited follows from the reaper
+CloseWorkspace ─► owns() ──► owners.remove, panes.remove, focused clear, pane_gone
+StopPane ───────► owns() ──► Pty::stop             the pane stays; PaneExited follows from the reaper
 PaneExited ─────► (the UI closes the tab, which sends CloseWorkspace)
-pane_gone ──────► agents.retire(pane_id)   the run directory
+pane_gone ──────► Pty::close(after)        stops the process tree on a thread (pty/stop.rs), unless
+                                            the harness exited by itself
+                  agents.retiring(pane_id) the MCP entry now; the transcript and the run directory
+                                            in `after`, when the processes are gone
                   login_gone(client, pane)  the only moment "did this sign-in work" exists;
                                             a clean exit records the account and broadcasts Accounts
                   projects.pane_closed      the picker's count
@@ -66,7 +69,7 @@ Three ordering rules matter and are easy to break:
    has never heard of.
 2. **A failure after `spawn` but before the reader** must kill the child *and* `wait()` it — nothing
    else will ever wait on it — then send `PaneError` and remove the owner.
-3. **`agents.retire` happens in `pane_gone`,** which every ending reaches: a close, an exit, and a
+3. **The retire starts in `pane_gone`,** which every ending reaches: a close, an exit, and a
    window going away. A harness that exited by itself gets there because the UI answers `PaneExited`
    with `CloseWorkspace`.
 
@@ -86,10 +89,8 @@ config root, and the status bar says so when the run is pointed somewhere unusua
    debounce thread. For each project no *other* client still watches, submit `index::Job::Drop`: an
    index is worth keeping only while somebody has the project open, and the watch map is the only
    record of who has what.
-3. For every pane it owned: remove the owner, remove and `kill()` the `Pty`, then `pane_gone`.
-   Taking the `Pty` out of the map is most of the work — dropping it closes the master, the kernel
-   hangs up the slave and the harness goes; the kill is the guarantee for anything that ignores the
-   hang-up.
+3. For every pane it owned: remove the owner, remove the `Pty`, then `pane_gone`, which stops
+   its processes. Dropping the `Pty` is not enough: the reader thread holds the master open.
 4. `end_conversation(.., StopReason::Cancelled)` for every conversation it owned.
 5. `connectors.client_gone` and `repos.client_gone` — dropping a flow's sender is what stops a
    transfer mid-fetch.

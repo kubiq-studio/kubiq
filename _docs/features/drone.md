@@ -5,7 +5,7 @@ kind: feature
 status: current
 summary: One small executable Kubiq places on a machine it is not running on, serving that machine's terminal, files, search and machine facts over a single duplex byte stream — attached as an ordinary host over an SSH exec channel, with three lifetimes, a per-project origin, and a hash-pinned binary the interface uploads when the remote `PATH` has none.
 read_when: you are changing how Kubiq reaches a machine it is not running on — the drone binary, its handshake, its lifetime, its deployment, or the SSH profiles and surfaces behind it
-updated: 2026-11-02
+updated: 2026-12-15
 verified: 2026-12-15
 code_anchors: [crates/kubiq-drone/src/main.rs, crates/kubiq-drone/src/lib.rs, crates/kubiq-drone/src/relay.rs, crates/kubiq-drone/src/socket.rs, crates/kubiq-drone/src/held.rs, crates/kubiq-drone/src/linger.rs, crates/kubiq-drone/src/state.rs, crates/kubiq-drone/src/search.rs, crates/kubiq-drone/src/scrollback.rs, crates/kubiq-drone/src/tunnel.rs, crates/kubiq/src/app/tunnels.rs, crates/kubiq/src/ui/tunnels.rs, crates/kubiq-host/src/carrier.rs, crates/kubiq-proto/src/carrier.rs, crates/kubiq-proto/src/drone/mod.rs, crates/kubiq-proto/src/drone/manifest.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-proto/src/ssh.rs, crates/kubiq-proto/src/projects.rs, crates/kubiq-host/src/settings.rs, crates/kubiq/src/app/ssh_connect.rs, crates/kubiq/src/app/unix_connect.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq/src/app/hosts.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/ui/remote_connect.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq/src/app/host_browse.rs, crates/kubiq/src/ext/origin.rs, crates/kubiq-host/src/store/file.rs, crates/kubiq-app/src/lib.rs, crates/kubiq-host/src/drone_modes.rs, crates/kubiq-host/src/remote.rs, _tools/drone.py]
 depends_on: [tech-architecture, tech-transport, tech-structure, wip-drone]
@@ -124,14 +124,14 @@ drones for one project, and its containing directory is forced to `0700` before 
 **The linger is the drone's own timer,** because the whole point is that Kubiq may be gone. It is
 re-asserted on each attach over one line the attaching process writes before the handshake — the
 drone's two halves talking over a socket only they can open — and a thirty-second startup grace
-covers a zero linger expiring in the gap before the first client arrives. On expiry the drone kills
-its panes and exits.
+covers a zero linger expiring in the gap before the first client arrives. On expiry the drone stops
+its panes, kills what is left after about a second, and exits.
 
 **Reattaching is a new host attach, not a resumed one.** A dropped link takes the lost host's panes
 with it; on the new connection the drone re-announces each live pane and replays a bounded per-pane
 scrollback ring, 256 KiB and oldest first, kept only while the drone is detached. Pane ids are
 minted by the drone and stay stable, so it is the same pane rather than a live-but-blank one.
-Closing a *pane* kills its harness (`D22`); what a dropped link ends is the link.
+Closing a *pane* stops everything it started (`D22`); what a dropped link ends is the link.
 
 **Holding panes does not depend on the socket.** `held::serve` takes an iterator of `Link`s — a
 reader, a writer, a closer and an optional linger each — and does everything above: one relay, one

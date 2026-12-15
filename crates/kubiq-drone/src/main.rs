@@ -245,12 +245,17 @@ fn serve_stdio(roots: Vec<Root>) {
         eprintln!("kubiq-drone: {refusal}");
         std::process::exit(1);
     }
+    // The relay has closed its panes, and the threads that stop them end with this process.
+    kubiq_host::pty::kill_all();
 }
 
 /// Bind the socket and serve every attach on it until the linger runs out.
 fn listen(roots: Vec<Root>, path: &std::path::Path, linger: Linger) {
     repair_path();
-    if let Err(error) = socket::listen(roots, path, linger) {
+    let served = socket::listen(roots, path, linger);
+    // See `serve_stdio`.
+    kubiq_host::pty::kill_all();
+    if let Err(error) = served {
         eprintln!("kubiq-drone: listening on {}: {error}", path.display());
         std::process::exit(1);
     }

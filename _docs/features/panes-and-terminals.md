@@ -5,9 +5,9 @@ kind: feature
 status: draft
 summary: What a pane shows, how exactly one of them holds focus, how a resize reaches the harness, and how a pane is moved around the window's dock.
 read_when: you are changing where a pane sits, pane focus, resize, pane chrome, or how terminal bytes reach the screen
-updated: 2026-10-12
+updated: 2026-12-15
 verified: 2026-12-15
-code_anchors: [crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/settings.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/app/editor.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/state/workbench.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/new_pane_menu.rs, crates/kubiq/src/ui/menus.rs, crates/kubiq/src/ui/hidden_agents_menu.rs, crates/kubiq/src/ui/tab_menu.rs, crates/kubiq/src/ui/tools.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-host/tests/coordinator.rs, crates/kubiq-host/src/pty/mod.rs, crates/kubiq-host/src/shells.rs, vendor/gpui-terminal/src/view.rs, vendor/gpui-terminal/src/render.rs, vendor/gpui-terminal/src/input.rs, vendor/gpui-terminal/src/mouse.rs, vendor/gpui-terminal/src/clipboard.rs, vendor/gpui-terminal/src/event.rs, vendor/gpui-terminal/src/terminal.rs, crates/kubiq-host/src/runners/mod.rs]
+code_anchors: [crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/settings.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/app/editor.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq-proto/src/bus.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/state/workbench.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/new_pane_menu.rs, crates/kubiq/src/ui/menus.rs, crates/kubiq/src/ui/hidden_agents_menu.rs, crates/kubiq/src/ui/tab_menu.rs, crates/kubiq/src/ui/tools.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-host/tests/coordinator.rs, crates/kubiq-host/src/pty/mod.rs, crates/kubiq-host/src/shells.rs, vendor/gpui-terminal/src/view.rs, vendor/gpui-terminal/src/render.rs, vendor/gpui-terminal/src/input.rs, vendor/gpui-terminal/src/mouse.rs, vendor/gpui-terminal/src/clipboard.rs, vendor/gpui-terminal/src/event.rs, vendor/gpui-terminal/src/terminal.rs, crates/kubiq-host/src/runners/mod.rs, crates/kubiq-host/src/pty/stop.rs]
 depends_on: [tech-transport]
 review_cycle: monthly
 ---
@@ -142,7 +142,7 @@ Close (offered regardless of pinning); the × runs whichever `UiSettings::termin
 
 **Closing is the explicit end, and it asks first.** Close — from the menu, or from the × when its
 setting says `Close` — raises a confirm naming the harness that is killed and the screen that is
-dropped; answering it signals and reaps the child, and the panel and its emulator go with it. So
+dropped; answering it stops everything the pane started, and the panel and its emulator go at once. So
 does an exited harness, on its own, with no confirm needed. A panel displaced by a whole
 arrangement being installed over it has not been closed at all and its harness is untouched.
 
@@ -280,9 +280,27 @@ sent again, in that order, so a tool restricted to one run at a time is not refu
 restart. The row is offered on a tool pane alone, ended or still running — closing a running one
 kills it — because a shell has no tool to run again.
 
+**A close stops everything the pane started.** The host finds the child's descendants and the members
+of their terminal sessions, so a background job, a `nohup` command and a tool with a session of its
+own are all found. It asks them to end with SIGTERM, and later with SIGHUP for the shells that ignore
+SIGTERM. After 5 seconds it kills what is left. The tab does not wait for this. A closed window does
+the same for each pane it owned. A quit does the same for all panes together, in about one second.
+Hide stops nothing. A harness that exits by itself is different: a server it left in the background
+goes on. On Windows a close ends the child alone.
+
+**A server whose tool shell ended is found by a marker.** An agent runs each command in a session of
+its own, so `npm run dev &` leaves a server with no link to the pane. Each pane's child starts with a
+random `KUBIQ_PANE_RUN` value in its environment, and the host looks for it in the orphaned processes.
+An orphan that leads its own session is a deliberate daemon, such as a `tmux` server, and it goes on
+with what runs in its session. An app opened from the Dock is never touched, also when `code .` in
+the pane gave it the pane's environment. Two kinds of orphan are not found: one that changed or cleared its
+environment, and on macOS a program the system protects, such as `/bin/sh` or `/bin/sleep`,
+because macOS hides its environment.
+Such a shell is still found while a program that can be read, such as `node`, runs under it.
+
 **A tool has one live pane.** The run picker offers a tool with a running pane Stop and Restart and
 no Play, and clicking its name brings that pane forward instead of starting a second. Stop sends
-`StopPane`: the process is killed, the pane stays, and `PaneExited` turns the dot to stopped (or
+`StopPane`: everything the pane started is stopped as on a close, the pane stays, and `PaneExited` turns the dot to stopped (or
 closes the tab, when the row does not wait).
 
 **A pane's chrome is its tab.** The title says which agent, and the dot beside it says whether the
@@ -439,7 +457,7 @@ into it leaves as `TerminalInput` for that pane ID.
 
 A pane belongs to the window that spawned it: the host records the owner before it answers, routes
 everything the pane emits to that window alone and refuses a message about it from any other. When a
-window goes, the host reaps the pseudo-terminals it owned. `Message::AdoptProject` re-homes every pane
+window goes, the host stops what its pseudo-terminals ran. `Message::AdoptProject` re-homes every pane
 and conversation of one project onto the sender (two maps, `owners` and `conversation_owners`, and the
 `MovingAddress` beside each pane); `Sink::Moving` exists because a reader thread is handed one mailbox
 and never asks again, so the destination sits behind a handle the host can re-point. The host takes the
@@ -466,13 +484,13 @@ The paths through the two halves, in call order:
 | Opens a pane | `spawn_pane()` sends `SpawnWorkspace`, or does nothing when the window holds no project; the coordinator looks the record up, probes its folder, resolves the working directory, then `pty::spawn` opens a pseudo-terminal and starts the child, and the answer `WorkspaceSpawned` reaches `open_pane()`, which routes on its `project_id`, builds the emulator and queues a `PanelEdit::Open`; `settle_panels()` puts the panel in the region terminals live in on the next frame, because a panel reaches the dock through a window and a message does not come with one |
 | Runs a tool | `run_tool()` asks for the pane region through `reveal_pane_region()`, then sends `RunTool` with the row's scope and id; the coordinator resolves the row, spawns its command, arguments and environment in the project's folder — or in the row's own `starting_folder` instead, when it names one — and, on Unix, through `<shell> -l -i -c '<command, quoted>'` while the project's `tools_terminal_env` is on (the default; `tools_shell` picks the shell, `None` is `$SHELL`; `shells::tool_argv` builds the argv; set in the project's Tools section through `SetProjectToolsShell`), so the tool sees the environment a terminal has. Windows and a project with the setting off spawn the program directly — and the answer `WorkspaceSpawned` carries the tool's name, its wait flag and its `ToolRun`, which `open_pane()` numbers onto the tab and keeps on the pane |
 | Restarts a tool | `restart_pane_tool()` runs `close_pane()` and then `run_tool()` on the pane's own `ToolRun`, in that order, so a `single_instance` row's claim is released before the second run asks for it. It acts on a running pane too |
-| Picks from the run picker | `open_run_tool_menu()` asks `ListTools` and opens the filter field; `activate_tool()` focuses the pane `tool_pane()` finds for the row, else `run_tool_at()` sends `RunTool` and records the id in the project's `tool_recents`. Stop is `stop_tool()`, which sends `StopPane`; the coordinator's `Pty::kill` ends the child, the reaper sends `PaneExited`, and the row turns back to Play |
+| Picks from the run picker | `open_run_tool_menu()` asks `ListTools` and opens the filter field; `activate_tool()` focuses the pane `tool_pane()` finds for the row, else `run_tool_at()` sends `RunTool` and records the id in the project's `tool_recents`. Stop is `stop_tool()`, which sends `StopPane`; the coordinator's `Pty::stop` ends what the pane started, the reaper sends `PaneExited`, and the row turns back to Play |
 | Types | the emulator writes into `PaneInput`, which posts `TerminalInput`; the coordinator finds the pane's `Pty` and writes to the pseudo-terminal |
 | Watches output | `Pty::forward_output` puts a reader thread on the pseudo-terminal, sending `TerminalOutput` in fixed chunks; `receive()` hands the bytes to the pane's output sender, and the emulator reads them |
 | Resizes | the emulator measures its own bounds and its resize callback sends `TerminalResize`; `Pty::resize` sets the size and the kernel signals the harness |
 | Brings a pane's tab forward | the dock displays the panel and gives it the keyboard, which for a terminal is its emulator's own handle; `set_active()` calls `focus_pane()`, which sends `Focus` on the transition and no other |
 | Drags a pane somewhere else | the dock re-parents the panel by id, leaving the emulator, its stream and the pane ID alone; the panel is laid out in its new rectangle, the emulator measures it, and the resize callback sends `TerminalResize` — the move and the resize are one path |
-| Closes a pane | the tab's × takes the panel out of the dock; `on_removed()` defers a turn so a displaced panel is not mistaken for a closed one, then reads the pane's `TabClose` setting — `close_pane()` sends `CloseWorkspace` and drops the emulator on `Close`, `detach_pane()` leaves both alone on `Hide`; the tab menu's own Close asks first, through `ask_close_pane()`'s confirm; the coordinator kills the child, and the thread `pty::reap` left waiting on it collects the exit |
+| Closes a pane | the tab's × takes the panel out of the dock; `on_removed()` defers a turn so a displaced panel is not mistaken for a closed one, then reads the pane's `TabClose` setting — `close_pane()` sends `CloseWorkspace` and drops the emulator on `Close`, `detach_pane()` leaves both alone on `Hide`; the tab menu's own Close asks first, through `ask_close_pane()`'s confirm; the coordinator hands the pseudo-terminal to `Pty::close()`, whose thread runs `pty/stop.rs` and then removes the run directory, and the thread `pty::reap` left waiting on the child collects the exit. The quit and panic hooks call `pty::kill_all()` |
 | The harness exits | `PaneExited` reaches `close_pane()`, which queues the same panel close and sends `CloseWorkspace` so the host drops the pseudo-terminal |
 
 `crates/kubiq-host/src/coordinator.rs` holds one `Pty` per pane ID and nothing about layout or colour;
@@ -489,6 +507,7 @@ stalled reader stalls the harness.
 | A resize arrives for an unknown pane | Ignored; a pane that has gone is not an error the user needs |
 | A panel is displaced by an arrangement being installed over it | Its pane is untouched. Only a closed tab closes a pane |
 | The harness exits, whichever tab it is | `PaneExited`; `close_pane()` takes the tab out of that project's dock. Focus moves to another pane, or to none if it was the last |
+| A process of a closed pane ignores SIGTERM and SIGHUP | SIGKILL after the 5 seconds. A `sudo` command that ignores its terminal stays, because Kubiq may not signal another user's process. On Linux the log says so. On macOS Kubiq cannot see the process, so it counts as gone |
 | A waiting tool's process exits | `PaneExited` dims the dot through `pane_stopped()` and the tab stays with its output; × still closes it through `close_pane()` |
 | A tool run is refused | `ToolError`: unknown row, wrong platform, empty command, or a `single_instance` row whose pane is still held. A log line, no tab — the interface was never told of a pane |
 | The harness cannot be started | `PaneError` against a pane ID the UI never drew; no tab appears |

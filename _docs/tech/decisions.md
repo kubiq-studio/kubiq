@@ -236,7 +236,8 @@ tells a blocking reader the process is gone.
 
 ### D22 — Closing a pane kills its harness
 
-Closing the tab signals the child and reaps it. The alternative was to let the harness run on
+Closing the tab stops everything the pane started: a request to end, 5 seconds to do it, then a kill.
+A harness that exits by itself leaves its background processes alone. The alternative was to let the harness run on
 unattended, or to keep the pane alive until the agent finished.
 
 **Why:** a pane is the only handle the user has on a harness. An agent with no pane is an agent
@@ -4951,8 +4952,8 @@ row list to register, and a second edition adds a runner by registering a source
 
 **Cost:** a target added to a runner file appears on the next open or scan, not instantly, because
 nothing watches the file. Two projects' `just build` share one id, so the id alone does not say
-which project a run belongs to and the host checks `single_instance` per project. `StopPane` is a
-hangup, not a graceful terminate, until `Pty` exposes a pid. A hung runner CLI costs two seconds of
+which project a run belongs to and the host checks `single_instance` per project. `StopPane` stops
+everything the pane started, gracefully first (`D22`). A hung runner CLI costs two seconds of
 staleness and no more, and a CLI that is not installed is an empty list with no message saying so.
 
 ### D198 — *Open in Kubiq* is three per-user registry verbs, each marked with the executable it launches, and the machine is the record

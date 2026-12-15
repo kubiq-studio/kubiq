@@ -77,12 +77,14 @@ and retires the run directory.
 | Item | Is |
 |---|---|
 | `READ_CHUNK` | 8 KiB. Larger chunks mean fewer messages under a flood |
-| `struct Pty` | `master`, `writer`, `killer` — nothing else |
+| `struct Pty` | `master`, `writer`, `killer` (the fallback where no process table can be read) and `tree` |
 | `struct Program` | `program`, `args`, `env`, `env_remove`, `env_clear`. `Program::plain` is the shell case |
-| `spawn(program, folder, cols, rows)` | Opens the pair, sets `TERM=xterm-256color` and `COLORTERM=truecolor` **before** the program's own env (so a confined run keeps its answer), spawns, **drops the slave**, takes the writer and a killer |
-| `Pty::forward_output(pane_id, out, scan_links)` | The reader thread. `scan_links` is on only for a login pane. A send that is not delivered stops the reader — nobody is drawing this pane |
-| `Pty::write` / `Pty::resize` / `Pty::kill` | Keystrokes in; geometry to the kernel; the guarantee for a harness that ignores the hang-up |
-| `reap(pane_id, child, out)` | A thread that waits and sends `PaneExited { code }` once. `-1` when the wait itself failed |
+| `spawn(program, folder, cols, rows)` | Opens the pair, sets `TERM=xterm-256color` and `COLORTERM=truecolor` **before** the program's own env (so a confined run keeps its answer), spawns, **drops the slave**, takes the writer, and notes the child's pid and start time in a `stop::Tree` |
+| `Pty::forward_output(pane_id, out, scan_links)` | The reader thread. `scan_links` is on only for a login pane. It reads to the end of the stream even when nobody is drawing the pane, so a stopping harness never blocks on a full terminal |
+| `Pty::write` / `Pty::resize` | Keystrokes in; geometry to the kernel |
+| `Pty::stop` / `Pty::close(after)` | Stop everything the pane started, on a thread. `close` keeps the pseudo-terminal open until then, drops it, and runs `after` |
+| `stop.rs` | The process tree by pid and start time, the orphans by the `KUBIQ_PANE_RUN` value in their environment, the signals and `CLOSE_GRACE` (5 s). `kill_all` is for the quit and panic hooks |
+| `reap(pane, pane_id, child, out)` | A thread that waits and sends `PaneExited { code }` once. `-1` when the wait itself failed |
 | `command_for` (private) | A no-argument shell becomes a login shell via `new_default_prog` + `SHELL`; everything else is built plainly |
 | `spawn_cwd` (private) | Strips Windows' `\\?\` and `\\?\UNC\` verbatim prefixes — file operations want them, `cmd.exe` refuses them as a working directory |
 
