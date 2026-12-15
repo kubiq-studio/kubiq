@@ -6,7 +6,7 @@
 //! [`Runs`]), which is how a closed tab's backlog comes to nothing.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -64,6 +64,106 @@ pub struct Origin {
     /// The SQL Server facts of this session's connection (version, edition), read by the first
     /// advanced-mode job and kept until the next dial. `None` until then, and on other engines.
     pub ms_server: Mutex<Option<MsServer>>,
+    /// The linked workspace the window shows, for the bindings (§11). `None`: the main workspace,
+    /// whose folder is `project_path`.
+    pub workspace: Option<Workspace>,
+    /// Set by a dial that put a workspace into the connection's parameters. Such a session serves
+    /// that workspace only ([`Session::serves`]).
+    pub bound: Arc<AtomicBool>,
+}
+
+/// A linked workspace, as a dial binds it (§11).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Workspace {
+    /// The workspace's name: what `{workspace}` becomes.
+    pub name: String,
+    /// The workspace's folder, where git says which branch is checked out.
+    pub folder: PathBuf,
+    /// The branch the catalogue recorded, when git does not answer.
+    pub branch: Option<String>,
+}
+
+/// The placeholder a connection parameter holds for the workspace's name.
+pub const WORKSPACE_PLACEHOLDER: &str = "{workspace}";
+/// The placeholder a connection parameter holds for the branch checked out in the workspace.
+pub const BRANCH_PLACEHOLDER: &str = "{branch}";
+
+/// A name made safe for a database parameter: every character that is not an ASCII letter, a
+/// digit or `_` becomes `_`. `feat/storage` becomes `feat_storage`.
+pub fn safe_name(name: &str) -> String {
+    name.chars()
+        .map(|c| match c.is_ascii_alphanumeric() || c == '_' {
+            true => c,
+            false => '_',
+        })
+        .collect()
+}
+
+/// Put the workspace into the parameters that hold a placeholder: the host, the instance, the
+/// database, the user and a SQLite file. Both values are made safe first ([`safe_name`]). Answers
+/// whether any parameter held one: the opt-in is writing the placeholder.
+pub fn bind(config: &mut ConnectionConfig, workspace: &str, branch: &str) -> bool {
+    let (workspace, branch) = (safe_name(workspace), safe_name(branch));
+    let mut bound = false;
+    let mut put = |value: &mut String| {
+        if value.contains(WORKSPACE_PLACEHOLDER) || value.contains(BRANCH_PLACEHOLDER) {
+            *value = value
+                .replace(WORKSPACE_PLACEHOLDER, &workspace)
+                .replace(BRANCH_PLACEHOLDER, &branch);
+            bound = true;
+        }
+    };
+    for field in [
+        &mut config.host,
+        &mut config.instance,
+        &mut config.database,
+        &mut config.user,
+    ] {
+        if let Some(value) = field.as_mut() {
+            put(value);
+        }
+    }
+    if let Some(path) = config.path.as_mut()
+        && let Some(text) = path.to_str()
+    {
+        let mut text = text.to_string();
+        put(&mut text);
+        *path = PathBuf::from(text);
+    }
+    bound
+}
+
+/// Bind a connection to a workspace: the linked one named, else the main workspace in
+/// `project_path`, named `main`. The branch is what git reads in the folder, else the recorded
+/// branch, else the workspace's name. Answers whether a parameter held a placeholder.
+pub fn bind_workspace(
+    config: &mut ConnectionConfig,
+    workspace: Option<&Workspace>,
+    project_path: &Path,
+) -> bool {
+    let probe = &mut config.clone();
+    if !bind(probe, "", "") {
+        return false;
+    }
+    let (name, folder, recorded) = match workspace {
+        Some(ws) => (ws.name.as_str(), ws.folder.as_path(), ws.branch.clone()),
+        None => ("main", project_path, None),
+    };
+    let branch = head_branch(folder)
+        .or(recorded)
+        .unwrap_or_else(|| name.to_string());
+    bind(config, name, &branch)
+}
+
+/// The branch checked out in a folder, when version control is in the build.
+#[cfg(feature = "git")]
+fn head_branch(folder: &Path) -> Option<String> {
+    crate::git::worktree::head_branch(folder)
+}
+
+#[cfg(not(feature = "git"))]
+fn head_branch(_folder: &Path) -> Option<String> {
+    None
 }
 
 impl Origin {
@@ -302,6 +402,10 @@ pub struct Session {
     activity_pid: Arc<AtomicI32>,
     /// The jobs queued and not yet ended. A reaper never closes a session with one in flight.
     busy: Arc<AtomicUsize>,
+    /// The linked workspace's folder the session was started for. `None`: the main workspace.
+    workspace: Option<PathBuf>,
+    /// Set once a dial put that workspace into the connection's parameters.
+    bound: Arc<AtomicBool>,
 }
 
 impl Drop for Session {
@@ -316,6 +420,8 @@ impl Session {
         let conn = origin.conn;
         let closed = origin.closed.clone();
         let activity_pid = origin.activity_pid.clone();
+        let workspace = origin.workspace.as_ref().map(|ws| ws.folder.clone());
+        let bound = origin.bound.clone();
         let busy = Arc::new(AtomicUsize::new(0));
         let worker = Worker {
             origin,
@@ -338,7 +444,15 @@ impl Session {
             closed,
             activity_pid,
             busy,
+            workspace,
+            bound,
         }
+    }
+
+    /// Whether the session may serve a job from this workspace (`None`: the main one). A session
+    /// whose dial bound no placeholder serves every workspace. A bound one serves its own only.
+    pub fn serves(&self, workspace: Option<&Path>) -> bool {
+        !self.bound.load(Ordering::Acquire) || self.workspace.as_deref() == workspace
     }
 
     /// Whether no job is queued or running: the session may be closed for idleness.
@@ -481,6 +595,10 @@ pub(super) fn dial(o: &Origin) -> Result<Dialled, DbFailure> {
             DbFailure::new(DbFailureKind::NotFound, "the connection no longer exists")
         })?;
     let mut config = stored.config;
+    let project_path = root.unwrap_or(Path::new(""));
+    if bind_workspace(&mut config, o.workspace.as_ref(), project_path) {
+        o.bound.store(true, Ordering::Release);
+    }
     match o.secrets.password(o.project, o.conn) {
         Some(password) => config.password = Some(password),
         None if o.secrets.state(o.project, o.conn) == kubiq_proto::db::PasswordState::Missing => {

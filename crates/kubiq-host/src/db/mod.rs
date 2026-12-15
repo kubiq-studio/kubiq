@@ -32,12 +32,12 @@ pub mod copy;
 pub mod editors;
 pub mod jobs;
 pub mod maintenance;
+pub mod queries;
 pub mod reach;
 pub mod secrets;
 pub mod session;
 pub mod store;
 pub mod tunnel;
-pub mod queries;
 pub mod utility;
 
 #[cfg(test)]
@@ -66,6 +66,7 @@ use jobs::Job;
 pub use kubiq_db::driver::Connection;
 pub use reach::{DbReach, Opened, ReachConn};
 use secrets::{KeySource, Secrets};
+pub use session::Workspace;
 use session::{Origin, Runs, Session};
 use store::StoredConnection;
 pub use tunnel::SshLookup;
@@ -80,6 +81,9 @@ pub struct Ctx {
     pub everyone: Mailbox,
     /// The project's folder, or empty when the catalogue does not know it.
     pub project_path: PathBuf,
+    /// The linked workspace the window shows, for the bindings `{workspace}` and `{branch}`.
+    /// `None` for the main workspace.
+    pub workspace: Option<Workspace>,
 }
 
 /// A session is a tab's (`Tab`) or a connection's tree (`Meta`), per window; or an agent's, per
@@ -848,6 +852,7 @@ impl Db {
                 };
                 let root = Some(ctx.project_path.as_path()).filter(|p| !p.as_os_str().is_empty());
                 store::absolutise(&mut config, root);
+                session::bind_workspace(&mut config, ctx.workspace.as_ref(), &ctx.project_path);
                 let result =
                     tunnel::route(&mut config, ssh, &lookup, &config_root).and_then(|_tunnel| {
                         driver::connect(&config)
@@ -979,9 +984,11 @@ impl Inner {
         session: Option<DbSessionId>,
         job: Job,
     ) {
-        self.submit_to(
+        // A window's session binds the workspace the window shows.
+        self.submit_in(
             &ctx.asker,
             &ctx.project_path,
+            ctx.workspace.clone(),
             key,
             project,
             conn,
@@ -1000,8 +1007,26 @@ impl Inner {
         project: ProjectId,
         conn: DbConnId,
         session: Option<DbSessionId>,
+        job: Job,
+    ) {
+        self.submit_in(reply, project_path, None, key, project, conn, session, job);
+    }
+
+    /// [`Self::submit_to`] in one workspace. A session whose dial bound a workspace serves that
+    /// workspace only: a job from another one closes it, and the next dial binds again (§11).
+    #[allow(clippy::too_many_arguments)]
+    fn submit_in(
+        &self,
+        reply: &Mailbox,
+        project_path: &Path,
+        workspace: Option<Workspace>,
+        key: Key,
+        project: ProjectId,
+        conn: DbConnId,
+        session: Option<DbSessionId>,
         mut job: Job,
     ) {
+        let folder = workspace.as_ref().map(|ws| ws.folder.clone());
         let announce = !matches!(key, Key::Admin(..) | Key::Utility(..) | Key::Signal(..));
         let origin = |this: &Self| Origin {
             project,
@@ -1019,11 +1044,16 @@ impl Inner {
             dialled: None,
             activity_pid: Default::default(),
             ms_server: Default::default(),
+            workspace: workspace.clone(),
+            bound: Default::default(),
         };
         for _ in 0..2 {
             let sent = {
                 let mut sessions = self.sessions();
-                if sessions.get(&key).is_some_and(|held| held.conn != conn) {
+                if sessions
+                    .get(&key)
+                    .is_some_and(|held| held.conn != conn || !held.serves(folder.as_deref()))
+                {
                     sessions.remove(&key);
                 }
                 let held = sessions

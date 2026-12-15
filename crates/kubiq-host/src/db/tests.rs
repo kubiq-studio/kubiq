@@ -56,6 +56,7 @@ impl Rig {
             asker: self.host.mailbox(To::Client(self.client.id())),
             everyone: self.host.mailbox(To::Everyone),
             project_path: self.project_path(),
+            workspace: None,
         }
     }
 
@@ -255,6 +256,97 @@ fn agent(access: DbAgentAccess, default: bool, description: &str) -> DbAgentSett
         default,
         description: description.into(),
     }
+}
+
+#[test]
+fn a_binding_makes_the_branch_safe_and_is_opt_in() {
+    use session::{bind, bind_workspace, safe_name};
+    assert_eq!(safe_name("feat/storage"), "feat_storage");
+    assert_eq!(safe_name("a-b.c_d9"), "a_b_c_d9");
+
+    let mut config = ConnectionConfig::new(DbKind::Postgres);
+    config.host = Some("db-{workspace}.local".into());
+    config.database = Some("app_{branch}".into());
+    config.user = Some("dev".into());
+    assert!(bind(&mut config, "x", "feat/storage"));
+    assert_eq!(config.host.as_deref(), Some("db-x.local"));
+    assert_eq!(config.database.as_deref(), Some("app_feat_storage"));
+    assert_eq!(config.user.as_deref(), Some("dev"));
+
+    let mut plain = ConnectionConfig::new(DbKind::Postgres);
+    plain.database = Some("app".into());
+    let before = plain.clone();
+    assert!(!bind_workspace(&mut plain, None, Path::new("")));
+    assert_eq!(plain, before, "no placeholder, no change");
+
+    // The main workspace outside a repository is `main`. A linked one with no repository takes
+    // its recorded branch.
+    let mut main = ConnectionConfig::new(DbKind::Postgres);
+    main.database = Some("app_{branch}".into());
+    assert!(bind_workspace(&mut main, None, Path::new("/nowhere")));
+    assert_eq!(main.database.as_deref(), Some("app_main"));
+    let ws = Workspace {
+        name: "x".into(),
+        folder: "/nowhere/x".into(),
+        branch: Some("feat/x".into()),
+    };
+    let mut linked = ConnectionConfig::new(DbKind::Postgres);
+    linked.database = Some("app_{branch}_{workspace}".into());
+    assert!(bind_workspace(
+        &mut linked,
+        Some(&ws),
+        Path::new("/nowhere")
+    ));
+    assert_eq!(linked.database.as_deref(), Some("app_feat_x_x"));
+}
+
+/// A bound connection's session serves one workspace: a job from another workspace dials again,
+/// onto that workspace's database.
+#[test]
+fn a_bound_session_does_not_cross_workspaces() {
+    let rig = Rig::new();
+    let main = rig.dir.path().join("main.sqlite");
+    let feat = rig.dir.path().join("feat_x.sqlite");
+    driver::create_sqlite_database(&main).unwrap();
+    driver::create_sqlite_database(&feat).unwrap();
+    let mut config = ConnectionConfig::new(DbKind::Sqlite);
+    config.name = "per-branch".into();
+    config.path = Some(rig.dir.path().join("{branch}.sqlite"));
+    let conn = rig.save(None, config, SecretEdit::Keep)[0].id;
+    let session = DbSessionId::generate();
+    let ws = Workspace {
+        name: "x".into(),
+        folder: rig.dir.path().join("nowhere"),
+        branch: Some("feat/x".into()),
+    };
+    let run = |workspace: Option<Workspace>, sql: &str| {
+        let query = DbQueryId::generate();
+        rig.db.handle(
+            Ctx {
+                workspace,
+                ..rig.ctx()
+            },
+            Message::DbQuery {
+                project_id: rig.project,
+                conn,
+                session,
+                query,
+                database: None,
+                statements: vec![sql.to_string()],
+                run: DbRun::Query,
+                opts: DbRunOptions::default(),
+            },
+        );
+        rig.collect(query).remove(0)
+    };
+    assert!(run(None, "CREATE TABLE only_main (id INTEGER)").is_ok());
+    let tables = "SELECT count(*) FROM sqlite_master WHERE name = 'only_main'";
+    let count = |result: Result<DbOutcome, DbFailure>| match result {
+        Ok(DbOutcome::Rows(rows)) => rows.rows[0][0].clone(),
+        other => panic!("expected rows, got {other:?}"),
+    };
+    assert_eq!(count(run(Some(ws.clone()), tables)), Value::Int(0));
+    assert_eq!(count(run(None, tables)), Value::Int(1));
 }
 
 #[test]

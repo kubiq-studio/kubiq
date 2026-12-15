@@ -73,6 +73,17 @@ keep-alive options (`StrictHostKeyChecking=accept-new`, `ServerAliveInterval=15`
 the SSH machine sees them. The driver dials the local end; the `ssh` lives as long as the session's
 connection, or the Test's thread, and is killed when it goes. A SQLite connection ignores it.
 
+**A connection parameter may bind the workspace** (`inbox-unified-explorer` §11, `D271`). The host,
+the SQL Server instance, the database, the user and a SQLite file may hold `{workspace}` or
+`{branch}`. The opt-in is writing the placeholder in the form. A dial and a Test put in the
+workspace the window shows: `{workspace}` is the linked workspace's name, `main` for the main
+workspace, and `{branch}` is the branch git reads in the workspace's folder, else the branch the
+catalogue recorded, else the workspace's name. Both are made safe first: every character that is
+not an ASCII letter, a digit or `_` becomes `_` (`feat/storage` → `feat_storage`). So one record
+serves a database per branch. A session whose dial bound a placeholder serves that workspace only:
+a job from another workspace closes it and dials again. An agent's session and an edition's reach
+bind the main workspace.
+
 **A password is typed and never read back.** The form's password field is empty on open even when
 one is saved; beside it a word says `saved` or `not saved`. Saving with nothing typed keeps the
 saved password, typing replaces it, and *Forget password* clears it. *Remember* decides whether a
@@ -219,6 +230,7 @@ The messages, ids and failure kinds are the database family of
 | Agent settings | `description` in `db.toml` (omitted when empty); `access` (`none`, `ro`, `rw`) and `default` in `<config root>/projects/<ulid>/local/db-agents.toml`, `[[agent]] id, access, default`, per machine, never tracked — a connection it does not name has no agent access |
 | Advanced mode | `advanced = true` in `db.toml`, omitted when off. `SaveDbConnection` carries it as `advanced`. It is in effect only when `DbConnection::is_advanced` (PostgreSQL or SQL Server, never read-only). The store's `normalise` and the connection form use the same test, `kubiq_proto::db::engine_has_advanced` |
 | SSH tunnel | `ssh = "<SSH profile id>"` on the same `[[agent]]` row of `db-agents.toml` — a profile is this machine's app setting — absent is a direct connection; the record and `SaveDbConnection` / `TestDbConnection` carry it as `ssh` |
+| Workspace binding | `{workspace}` and `{branch}` in `host`, `instance`, `database`, `user` or a SQLite `path`, kept literally in `db.toml`. The host substitutes at dial time (`db::session::bind_workspace`), with the root id the window sent, before the coordinator turns it into the owner's (`Ctx::workspace`). No message carries it |
 | Agent invariants | on every save and load: a read-only connection's `rw` reads `ro`; `none` is never the default; saving a default clears every other; several defaults on disk — the first in `db.toml`'s order wins |
 | Shared editors | host memory only, keyed `(agent, name)` per project; `rev` bumped per change of text, identical text no change |
 | Password key | one per install, 32 bytes, in the OS keychain as `db` / `secrets-key` |

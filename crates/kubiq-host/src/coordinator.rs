@@ -249,8 +249,17 @@ pub fn start_with(
         .name("kubiq-coordinator".to_string())
         .spawn(move || {
             let mut coordinator = Coordinator::new(
-                host, root, projects, work, settings, providers, runners, pending, drones,
-                runbooks, mcp_servers,
+                host,
+                root,
+                projects,
+                work,
+                settings,
+                providers,
+                runners,
+                pending,
+                drones,
+                runbooks,
+                mcp_servers,
             );
             coordinator.exts = exts;
             coordinator.sync_drone_modes();
@@ -1236,10 +1245,8 @@ impl Coordinator {
         let code_asks = flume::unbounded();
         // The SQL servers' reach, kept here as well: a database write an agent asks for is armed
         // as its confirm dialog, and this thread decides it and runs it once applied (`D262`).
-        let sql = crate::mcp::SqlReach::new(
-            db.agent_handle(host.mailbox(To::Everyone)),
-            armed.clone(),
-        );
+        let sql =
+            crate::mcp::SqlReach::new(db.agent_handle(host.mailbox(To::Everyone)), armed.clone());
         let mcp = crate::mcp::start(
             mcp_agents.clone(),
             host.voice(),
@@ -2112,6 +2119,9 @@ impl Coordinator {
         self.capture_inbound(&message);
         // D250: a data message keys on the project, never on a workspace, so one project has one
         // store and the answer names the owner. The window redirects it to the workspace it shows.
+        // The root the window sent is kept: a database connection binds `{workspace}` and
+        // `{branch}` to it (§11).
+        let data_root = message.project_data_id_mut().map(|id| *id);
         if let Some(id) = message.project_data_id_mut() {
             *id = self.projects.project_of(*id);
         }
@@ -5368,12 +5378,14 @@ impl Coordinator {
                     .project_id()
                     .map(|project_id| self.kb_project_path(project_id))
                     .unwrap_or_default();
+                let workspace = data_root.and_then(|root| self.db_workspace(root));
                 self.db.handle(
                     crate::db::Ctx {
                         client,
                         asker: self.host.mailbox(To::Client(client)),
                         everyone: self.host.mailbox(To::Everyone),
                         project_path,
+                        workspace,
                     },
                     message,
                 );
@@ -7923,7 +7935,12 @@ impl Coordinator {
     /// a write waits on a server. That thread then prompts the agent once, through the host's own
     /// voice, with the answers and every write's outcome. A batch with no write is the plain
     /// answer, as before.
-    fn settle_batch(&mut self, client: ClientId, agent_id: AgentId, settled: crate::armed::Settled) {
+    fn settle_batch(
+        &mut self,
+        client: ClientId,
+        agent_id: AgentId,
+        settled: crate::armed::Settled,
+    ) {
         let said = crate::armed::prose(&settled);
         let writes = self.sql.writes.take(&settled.rows);
         if writes.is_empty() {
@@ -7952,7 +7969,9 @@ impl Coordinator {
                 }
             });
         if let Err(error) = spawned {
-            tracing::error!("confirmed database writes could not be run on a thread of their own: {error}");
+            tracing::error!(
+                "confirmed database writes could not be run on a thread of their own: {error}"
+            );
         }
     }
 
@@ -8630,6 +8649,25 @@ impl Coordinator {
     /// back to resolves nothing — `project_dir::resolve_in` leaves a path as written against it.
     fn kb_project_path(&self, project_id: ProjectId) -> PathBuf {
         self.project_root(project_id).unwrap_or_default()
+    }
+
+    /// The linked workspace a database message came from, for the bindings `{workspace}` and
+    /// `{branch}` (§11). `None` for the main workspace: a dial then binds the project's folder.
+    fn db_workspace(&self, root: ProjectId) -> Option<crate::db::Workspace> {
+        if !self.projects.is_workspace(root) {
+            return None;
+        }
+        let ws = self
+            .projects
+            .owner_record(root)?
+            .workspaces
+            .iter()
+            .find(|ws| ws.id == root)?;
+        Some(crate::db::Workspace {
+            name: ws.name.clone(),
+            folder: PathBuf::from(&ws.path),
+            branch: ws.branch.clone(),
+        })
     }
 
     /// Hand one knowledge-base request to the worker.
