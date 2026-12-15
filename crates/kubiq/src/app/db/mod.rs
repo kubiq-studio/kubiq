@@ -481,9 +481,9 @@ impl AppState {
     /// ⌘W over a database tab: close the displayed SQL or object tab. Returns whether one was the
     /// displayed panel, so the caller knows the key was answered.
     ///
-    /// A SQL tab holds nothing to lose (its text is kept as a draft as it is typed), so it closes
-    /// at once. An object tab with pending row edits or a pending property batch asks first, on
-    /// the file tabs' discard dialog.
+    /// A SQL tab here is an agent's shared editor, and the host holds its text, so it closes at
+    /// once. A query file's SQL tab is an item tab and does not close here. An object tab with
+    /// pending row edits or a pending property batch asks first, on the file tabs' discard dialog.
     pub fn close_active_db_tab(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(
             kind @ (PanelKind::DbItem(_)
@@ -602,6 +602,8 @@ impl AppState {
     ) -> Option<Message> {
         match message {
             message @ (Message::QueryFilesListed { .. }
+            | Message::QueryFileCreated { .. }
+            | Message::QueryFileEdited { .. }
             | Message::QueryFileText { .. }
             | Message::QueryFileFailed { .. }) => return self.receive_queries(message, cx),
             Message::DbConnectionsListed {

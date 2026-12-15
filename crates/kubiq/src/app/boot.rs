@@ -2018,6 +2018,7 @@ impl AppState {
             nav_pane: PaneId::generate(),
             dock,
             hidden_marks,
+            hidden_unplaced: Vec::new(),
             panels,
             tab_names: HashMap::new(),
             pinned_tabs: HashSet::new(),

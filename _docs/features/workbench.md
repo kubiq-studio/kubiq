@@ -2515,8 +2515,9 @@ tab holds changes a close would lose: a file or a document with unsaved edits, o
 or admin tab with a pending batch. `AppState::settle_hidden_marks()` runs after the visibility pass
 and writes, per tab group, the hidden dirty tabs its strip lists (`skin::HiddenMarks`, shared with
 the skin). A group with no tab on screen is not drawn, so its hidden dirty tabs go on the first
-drawn group: the centre's first, else the first in any region (`dock::groups`). The skin draws one
-`● N` mark at the right of the strip, in the warning colour. A press hands the tabs across the
+drawn group: the centre's first, else the first in any region (`dock::groups`). With no drawn group
+at all, they go to `AppState::hidden_unplaced`, and the status bar draws the same mark. The skin
+draws one `● N` mark at the right of the strip, in the warning colour. A press hands the tabs across the
 `HiddenTabsRun` seam to `AppState::open_hidden_tabs()`, and `ui::tab_menu::hidden_overlay` lists
 them by path. A pick calls `open_in_home_lens()`: `home_lens()` chooses the enabled lens whose
 `home_for` names the tab's node kind, else the first enabled lens that admits the tab, else All

@@ -13,7 +13,7 @@ use crate::state::dock::PanelKind;
 use crate::state::item::query_tab_key;
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::tree::{Disclosure, tree_line};
-use crate::ui::kit::{elided_with, icon_button, loading};
+use crate::ui::kit::{elided_with, icon_button_if, loading};
 
 /// The section's body.
 pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
@@ -30,11 +30,12 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         .text_size(theme::font(Family::Chrome, Role::Micro))
         .text_color(theme::text_faint())
         .child(div().flex_1().child("Private to you"))
-        .child(icon_button(
+        // The host names a new file from the store it holds, so `+` waits for the listing.
+        .child(icon_button_if(
             "db-queries-new",
             IconName::Plus,
             "New query",
-            false,
+            db.queries.loaded,
             cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.new_query_file(None, None, String::new(), cx);
             }),

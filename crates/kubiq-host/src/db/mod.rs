@@ -664,25 +664,54 @@ impl Db {
                     },
                 });
             }),
+            // The host chooses the name, so a create never lands on a file that exists. The
+            // listing goes to every window of the project, not only to the asker.
+            Message::CreateQueryFile {
+                project_id,
+                request,
+                stem,
+                text,
+                conn,
+                database,
+            } => self.on_admin(move |db| {
+                let data = db.dirs.data(project_id);
+                let result = queries::create(&data, &stem, &text, conn, database);
+                let made = result.is_ok();
+                ctx.asker.send(Message::QueryFileCreated {
+                    project_id,
+                    request,
+                    result,
+                });
+                if made {
+                    ctx.everyone.send(queries_listed(db, project_id));
+                }
+            }),
+            // Every window that shows the file takes the new text (`QueryFileText`).
             Message::WriteQueryFile {
                 project_id,
                 path,
                 text,
-                create,
             } => self.on_admin(move |db| {
                 let data = db.dirs.data(project_id);
-                let answer = match queries::write(&data, &path, &text, create) {
-                    Ok(()) if create => Some(queries_listed(db, project_id)),
-                    Ok(()) => None,
-                    Err(message) => Some(Message::QueryFileFailed {
-                        project_id,
-                        path,
-                        message,
-                    }),
+                let answer = match queries::write(&data, &path, &text) {
+                    Ok(()) => (
+                        &ctx.everyone,
+                        Message::QueryFileText {
+                            project_id,
+                            path,
+                            text,
+                        },
+                    ),
+                    Err(message) => (
+                        &ctx.asker,
+                        Message::QueryFileFailed {
+                            project_id,
+                            path,
+                            message,
+                        },
+                    ),
                 };
-                if let Some(answer) = answer {
-                    ctx.asker.send(answer);
-                }
+                answer.0.send(answer.1);
             }),
             Message::EditQueryFile {
                 project_id,
@@ -694,21 +723,31 @@ impl Db {
                     Some(to) => queries::rename(&data, &path, to),
                     None => queries::delete(&data, &path),
                 };
-                ctx.asker.send(match done {
-                    Ok(()) => queries_listed(db, project_id),
-                    Err(message) => Message::QueryFileFailed {
-                        project_id,
-                        path,
-                        message,
-                    },
-                });
+                match done {
+                    Ok(()) => {
+                        ctx.everyone.send(Message::QueryFileEdited {
+                            project_id,
+                            path,
+                            to,
+                        });
+                        ctx.everyone.send(queries_listed(db, project_id));
+                    }
+                    Err(message) => {
+                        ctx.asker.send(Message::QueryFileFailed {
+                            project_id,
+                            path,
+                            message,
+                        });
+                    }
+                }
             }),
             Message::SetQueryConnection {
                 project_id,
                 address,
                 conn,
+                database,
             } => self.on_admin(move |db| {
-                queries::set_connection(&db.dirs.data(project_id), &address, conn);
+                queries::set_connection(&db.dirs.data(project_id), &address, conn, database);
             }),
             Message::RekeyQueryConnections {
                 project_id,
@@ -875,10 +914,12 @@ fn one_off_for(client: ClientId, name: &'static str, work: impl FnOnce() + Send 
 /// The query store's listing and the connection cache, as one answer.
 fn queries_listed(db: &Inner, project_id: ProjectId) -> Message {
     let data = db.dirs.data(project_id);
+    let cache = queries::cache(&data);
     Message::QueryFilesListed {
         project_id,
         files: queries::list(&data),
-        connections: queries::connections(&data),
+        connections: cache.connections,
+        databases: cache.databases,
     }
 }
 

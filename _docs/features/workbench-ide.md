@@ -1042,7 +1042,7 @@ only when two or more claim it. A facet is a `FacetSpec` — `id`, `label`, `cla
 installed from `Contributions::facets`. The base registers two. Content (`kubiq.content`) draws
 the editor for a file and the document for a knowledge base key, so a tab looks as it did before
 facets. Query (`kubiq.query`) draws a query file: a project `.sql` file and a query store file
-(`queries:<path>`) are `NodeKind::QueryFile`, so a `.sql` tab has the two subtabs and a store
+(`queries://<path>`, a prefix no relative or absolute path makes) are `NodeKind::QueryFile`, so a `.sql` tab has the two subtabs and a store
 file, which Content does not claim, has Query alone ([DB mode](./workbench-db.md)). The active facet lives in `AppState::item_facets` and is not saved with the layout.
 `markdown.rs` — the `TextView`
 renderer — still draws help pages, the docs fixture and the plan surface's blocks, which is all it

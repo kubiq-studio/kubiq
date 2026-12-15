@@ -714,12 +714,12 @@ impl BasePanel for WorkbenchPanel {
                     // A closed tab forgets the facet it was on: reopened, it starts on its default.
                     app.item_facets.remove(item);
                     // A query file's SQL tab goes with it: what a store file holds is written
-                    // first, and a store file's panel goes there too.
-                    app.closed_query_item(item, cx);
+                    // first, and a store file's panel goes there too. A project file with unsaved
+                    // changes asks first, and its SQL tab goes only if the close goes on.
                     match (item.is_doc(), item.is_store_query()) {
                         (true, _) => app.closed_kb_panel(&item.tab, cx),
-                        (false, true) => {}
-                        (false, false) => app.closed_file_panel(&item.tab, cx),
+                        (false, true) => app.closed_query_item(item, cx),
+                        (false, false) => app.closed_project_item(item, cx),
                     }
                 }
                 PanelKind::DbItem(_)
@@ -1727,10 +1727,11 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
     // document tab under: the key alone says which store holds the buffer (`state::item`).
     let is_item =
         name == PanelKind::ITEM || name == PanelKind::LEGACY_FILE || name == PanelKind::LEGACY_DOC;
-    // The object tab and the SQL tab write the same payload under names of their own, and rebuild
-    // from the key alone: a restored table re-queries its first page on Data, a restored SQL tab
-    // gets its text back from `ViewPrefs::db_sql_drafts`. The names a layout from before the object
-    // tab wrote a table tab and an object panel under restore as the object tab of their key.
+    // The object tab and the SQL tab write the same payload under names of their own. A restored
+    // object tab rebuilds from the key alone and re-queries its first page on Data. A restored SQL
+    // tab has no state after a restart and stays hidden. When an old draft moves into the query
+    // store, its query file's item tab replaces it. The names a layout from before the object tab
+    // wrote a table tab and an object panel under restore as the object tab of their key.
     let is_table = name == PanelKind::DB_ITEM
         || name == PanelKind::LEGACY_DB_TABLE
         || name == PanelKind::LEGACY_DB_OBJECT;

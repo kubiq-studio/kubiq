@@ -156,17 +156,27 @@ facet. The Query facet edits the file's own buffer, so the file saves the way ev
 The **query store** is a private folder in the project's data directory. It is the explorer's
 **Queries** section in the DB lens and in All, one row per file, with a `+` that makes a new query.
 A store file has the Query facet only, and its text is written to the store 1.5 s after typing
-stops. Every new query is a store file named after its connection (`main.sql`, then `main 2.sql`):
-*New SQL*, *Open in SQL editor* and every other gesture that opened a SQL tab make a store file. The
-file names no connection. The toolbar's connection name is the **connection picker**: a press opens
+stops. Its editor is read-only until its text arrives, and it stays read-only with an error when
+the read fails, so no typing is lost. A save never creates a file: a file that is gone refuses it.
+Every new query is a store file named after its connection (`main.sql`, then `main 2.sql`):
+*New SQL*, *Open in SQL editor* and every other gesture that opened a SQL tab make a store file.
+**The host chooses the name** from the store it holds, and the tab opens on its answer. A create
+that fails opens no tab. The `+` waits for the store's listing. The file names no connection. The toolbar's connection name is the **connection picker**: a press opens
 the project's connections, and a choice applies at once and updates the **connection cache**. A
 file with no cache entry shows "Choose a connection" and its first Run or Explain asks for one
 instead of running. A connection that leaves the list leaves its query tabs open and asks again. A
 move of a project file or folder inside Kubiq carries its cache entries. A rename outside Kubiq
-loses them, and that costs one choice in the picker. The old SQL tabs' drafts move into the store
-once, on the first project open after the change: one file each, its connection cached, its tab
-opened as the file's item tab, and the drafts dropped from the view blob. The tab's place in the
-saved layout is not kept. The agent's shared editor stays a `DbSql` tab of its own.
+loses them, and that costs one choice in the picker. A rename or a delete of a store file applies in
+the window only when the host confirms it. Every window of the project gets the store's listings,
+its renames and deletes, and the text of each save. A window whose tab of the file holds no unsaved
+typing takes the new text. A tab with unsaved typing keeps it, and its next save wins (G564). A
+store file's tab menu offers **Hide**, which closes the tab and keeps its SQL tab and results for
+the next open, and **Close**, which ends its session. The old SQL tabs' drafts move into the store
+once per window, when the view blob, the connection list and the store listing have all arrived:
+one file each, named by the host, with the draft's connection and database cached, its tab opened as
+the file's item tab. A draft leaves the view blob only when the host confirms its file, so a failed
+create keeps it for the next start. The tab's place in the saved layout is not kept. The agent's
+shared editor stays a `DbSql` tab of its own.
 
 **An agent can drive a SQL tab.** `DbEditorChanged` opens the tab for the editor's session if the
 window has none (`DbEditorsListed`, answering the `DbEditors` asked once the connections load, opens
@@ -202,7 +212,7 @@ The messages, ids and failure kinds are the database family of
 |---|---|
 | Rail slug, help context | `db`, `rail.db` |
 | Panel kinds | the Databases section of the one `Explorer` (`kubiq.explorer`, Edge / Left), `DbItem` (the object tab, `kubiq.db.item`, Centre), `DbSql` (an agent's shared editor, `kubiq.db.sql`, Free / Bottom), a query file's item tab (`kubiq.item`, Centre), the Queries section of the one `Explorer` |
-| Object and SQL tab payloads | `db:<conn>:<database>:<schema>:<name>` (a relation) or `dbobject:<conn>:<object>` (an object of an advanced connection), `dbsql:<session id>`, `queries:<path>` (a query store file's item tab) |
+| Object and SQL tab payloads | `db:<conn>:<database>:<schema>:<name>` (a relation) or `dbobject:<conn>:<object>` (an object of an advanced connection), `dbsql:<session id>`, `queries://<path>` (a query store file's item tab) |
 | Settings slot | `ext_ids::PROJECT_DB`, section *Databases*, drawn like the knowledge base's |
 | Connection list | `<data dir>/db.toml`, tracked, no secret — follows the project's storage mode (`D173`) |
 | Sealed passwords | `<config root>/projects/<ulid>/local/db-secrets.toml`, per machine, never tracked |
@@ -215,9 +225,9 @@ The messages, ids and failure kinds are the database family of
 | Sealing | AES-256-GCM through `ring`, a fresh 96-bit nonce per write, associated data `kubiq-db:v1:<project id>:<connection id>` |
 | Log | target `kubiq_db::sql` and `kubiq_host::db`, subsystem Database; SQL cut at 2 000 characters; no connection string or password |
 | Query store | `<data dir>/local/queries/`, one file per query, store paths relative to it with `/`; private, never tracked |
-| Connection cache | `<data dir>/local/query-connections.toml`, `version = 1` and a `[connections]` table from a query file's address (`queries/<path>` or `files/<path>`) to a connection id; missing or broken reads as empty |
+| Connection cache | `<data dir>/local/query-connections.toml`, `version = 1`, a `[connections]` table from a query file's address (`queries/<path>` or `files/<path>`) to a connection id, and a `[databases]` table from an address to the database it selects first; missing or broken reads as empty |
 | Query address | `kubiq://<project>/queries/<path>` (`View::Query`), opened in the DB lens |
-| Old drafts | `db_sql_drafts` in the view blob is read once, moved into the store and emptied (`DB_SQL_DRAFT_MAX`, 64 KiB, was its limit) |
+| Old drafts | `db_sql_drafts` in the view blob is read once per window and moved into the store. Each draft leaves the blob when the host confirms its file (`DB_SQL_DRAFT_MAX`, 64 KiB, was its limit) |
 
 A `db.toml` drops every parameter that names a secret (`password`, `pwd`, `sslpassword`, `sslkey`)
 and stores a SQLite path inside the project relative to its root. A file written by a newer version
@@ -291,6 +301,8 @@ Queries section), `conn_form.rs`, `settings.rs`, and `keys.rs` for the actions a
 bindings in the `DbTable` and `DbSql` key contexts. Widgets that need a `Window` are queued and built
 in `render`. A query file's SQL tab is a `DbSqlTab` whose `file` is its address. `app/db/queries.rs`
 makes one for each query item tab (`ensure_query_tabs`), writes a store file (`save_query_file`),
+opens a new file's tab on the host's answer (`created_query_file`), follows a confirmed rename or
+delete (`edited_query_file`), takes another window's save (`query_file_text`),
 answers the picker (`pick_query_connection`), carries a project move (`moved_project_query_path`)
 and migrates the old drafts (`migrate_db_sql_drafts`). `state/db/queries.rs` holds the window's copy
 of the store and the cache (`QueryStore`). On the host, `db/queries.rs` is the store and the cache,

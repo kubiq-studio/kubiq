@@ -1159,11 +1159,11 @@ impl AppState {
             return;
         };
         match &kind {
-            PanelKind::Item(item) if item.is_store_query() => {
-                if row == "Close" {
-                    self.pending_panels.push(PanelEdit::Close(kind.clone()));
-                }
-            }
+            PanelKind::Item(item) if item.is_store_query() => match row {
+                "Hide" => self.hide_query_item(item, cx),
+                "Close" => self.close_query_item(item, cx),
+                _ => {}
+            },
             PanelKind::Item(item) if !item.is_doc() => {
                 let key = item.tab.clone();
                 if let Some(action) = ExplorerAction::SHARED_FILE
@@ -1950,12 +1950,16 @@ impl AppState {
         if self.close_active_db_tab(cx) || self.close_active_browser_tab(cx) {
             return;
         }
-        // A query store file holds nothing a close can lose: its text is in the store.
-        if let Some(kind) = self.workbench.active_panel.clone()
-            && kind.item_key().is_some_and(|item| item.is_store_query())
+        // A query store file holds nothing a close can lose: its text is written as it closes.
+        if let Some(item) = self
+            .workbench
+            .active_panel
+            .as_ref()
+            .and_then(PanelKind::item_key)
+            .filter(|item| item.is_store_query())
+            .cloned()
         {
-            self.pending_panels.push(PanelEdit::Close(kind));
-            cx.notify();
+            self.close_query_item(&item, cx);
             return;
         }
         let Some(project) = self.project(cx) else {

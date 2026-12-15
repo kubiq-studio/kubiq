@@ -5,9 +5,9 @@
 //! dropped, and so is one whose `DbQueryId` is not the run the tab is waiting on.
 //!
 //! **The editor needs a `Window`**, so a tab is born without one and `build_db_sql_widgets` — called
-//! from `render` — gives it an editor, then a grid for each result that arrived without one. A tab
-//! the dock restored (its panel is in the layout, its state is not) is brought back there too, from
-//! `ViewPrefs::db_sql_drafts`.
+//! from `render` — gives it an editor, then a grid for each result that arrived without one. A
+//! query item tab the dock restored gets its SQL tab there too (`ensure_query_tabs`), and a store
+//! file's text is read from the query store.
 
 use std::time::{Duration, Instant};
 

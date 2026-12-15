@@ -5359,6 +5359,7 @@ impl Coordinator {
             | Message::CreateDbFile { .. }
             | Message::QueryFiles { .. }
             | Message::ReadQueryFile { .. }
+            | Message::CreateQueryFile { .. }
             | Message::WriteQueryFile { .. }
             | Message::EditQueryFile { .. }
             | Message::SetQueryConnection { .. }

@@ -1281,7 +1281,8 @@ impl AppState {
 
     /// Decide which strip's hidden-unsaved mark lists which tabs. A drawn group lists its own
     /// hidden dirty tabs. A group with no tab on screen is not drawn, so its hidden dirty tabs go
-    /// on the first drawn group: the centre's first, else the first in any region.
+    /// on the first drawn group: the centre's first, else the first in any region. With no drawn
+    /// group, they go to `hidden_unplaced`, and the status bar shows them.
     fn settle_hidden_marks(&mut self, cx: &App) {
         let by_id: HashMap<PanelId, (&PanelKind, bool)> = self
             .panels
@@ -1316,11 +1317,16 @@ impl AppState {
                 marks.insert(node, dirty);
             }
         }
+        // With no group drawn at all, the status bar shows the mark.
         if let Some(node) = carrier
             && !carried.is_empty()
         {
-            marks.entry(node).or_default().extend(carried);
+            marks
+                .entry(node)
+                .or_default()
+                .extend(std::mem::take(&mut carried));
         }
+        self.hidden_unplaced = carried;
         *self.hidden_marks.borrow_mut() = marks;
     }
 

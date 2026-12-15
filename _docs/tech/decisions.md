@@ -6649,12 +6649,16 @@ A new query is a file of the project's query store, `local/queries/` in the data
 opens as an item tab on the Query facet. A project `.sql` file is a query file too. No file names
 its connection. The cache `local/query-connections.toml` maps a query file's address to the last
 connection it ran on. The host owns both, through the `QueryFiles` messages on the `Db` service's
-admin thread. The old `DbSql` drafts in the view blob move into the store once.
+admin thread. The host chooses the name of a new store file and answers with it, and a save never
+creates a file. A rename or a delete applies in a window only on the host's answer, and every window
+of the project hears it. The old `DbSql` drafts in the view blob move into the store once, and a
+draft leaves the blob only when its file exists.
 
 **Why:** a file can be saved, diffed, committed and given to an agent as a path. A draft in the
 view blob could be none of these. The store is on the `local/` side because it is one person's
 scratch work, not the project's. A connection named in the file would put one machine's id in
-text that travels.
+text that travels. Only the host sees the whole store, so a name a window chose from its copy could
+land on a file that exists, and a later save would overwrite it.
 
 **Cost:** a rename outside Kubiq loses the cache entry, and the next Run asks again. A migrated
 draft's tab loses its place in the saved layout. The agent's shared editor stays a `DbSql` tab.

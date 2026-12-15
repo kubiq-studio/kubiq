@@ -623,7 +623,10 @@ fn confirm_bar(
 /// The code editor, with a strip over it while the tab cannot write.
 fn editor_pane(tab: &DbSqlTab, ro: bool) -> AnyElement {
     let body = match &tab.editor {
+        // A store file whose text has not arrived, or failed to arrive, takes no typing: nothing
+        // typed there could be saved.
         Some(editor) => Editor::new(editor)
+            .readonly(!tab.loaded)
             .h(relative(1.))
             .p_0()
             .border_0()

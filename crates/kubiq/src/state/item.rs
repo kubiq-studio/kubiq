@@ -23,10 +23,12 @@ pub fn is_query_path(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".sql")
 }
 
-/// What starts the tab key of a query store file: `queries:<path>`. A project path never starts
-/// with it, because a project file's key is its bare `rel_path` or a diff prefix ending in `:`
-/// before a path (`state::editor::tab_key`), and no diff prefix is `queries`.
-pub const QUERY_TAB_PREFIX: &str = "queries:";
+/// What starts the tab key of a query store file: `queries://<path>`. No other tab key starts with
+/// it. A project file's key is a relative path, perhaps behind a diff prefix
+/// (`state::editor::tab_key`). The explorer never makes a path with an empty segment, so a folder
+/// named `queries:` is never followed by `//`. A guest file's key is an absolute path, and an
+/// absolute path does not start with `queries:`.
+pub const QUERY_TAB_PREFIX: &str = "queries://";
 
 /// The tab key of the query store file at `path`.
 pub fn query_tab_key(path: &str) -> String {
@@ -180,6 +182,13 @@ mod tests {
 
         let file = ItemKey::new("sql/one.sql");
         assert!(!file.is_store_query());
+        // A project file whose name looks like the prefix stays a project file.
+        let lookalike = ItemKey::new("queries:x.sql");
+        assert!(!lookalike.is_store_query());
+        assert_eq!(
+            lookalike.query_address().as_deref(),
+            Some("files/queries:x.sql")
+        );
         assert_eq!(file.query_address().as_deref(), Some("files/sql/one.sql"));
         assert_eq!(file.describe(Some(project)).kind, NodeKind::QueryFile);
         assert_eq!(ItemKey::new("src/main.rs").query_address(), None);

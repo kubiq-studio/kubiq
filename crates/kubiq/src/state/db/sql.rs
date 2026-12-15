@@ -342,7 +342,8 @@ pub struct DbSqlTab {
     /// placeholder, and Run asks for a connection first.
     pub unpicked: bool,
     /// The store file's text has arrived. Until then nothing is saved, so an empty editor never
-    /// writes over the file. Always true for a tab with no store file.
+    /// writes over the file, and the editor is read-only, so no typing is lost. It stays false
+    /// after a read that failed. Always true for a tab with no store file.
     pub loaded: bool,
     /// The text the store file last held, as the window wrote or read it. A save goes out only
     /// when the editor differs from it.

@@ -1802,6 +1802,8 @@ impl AppState {
                 if let Some(view) = restore {
                     self.restore_chats(id, &view);
                     self.restore_files(id, &view, cx);
+                    // The old SQL drafts wait for the blob as well as for the store.
+                    self.migrate_db_sql_drafts(id);
                 }
             }
         }
