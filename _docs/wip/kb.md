@@ -124,7 +124,7 @@ moves `KbState`, on `KbState::accept`'s own merge, which keeps an already-open s
 rename, drops only what a filter edit invalidates, and closes any tab whose source is gone. A
 `KbSourceChanged` to Ready (sync, unlock, clone) keeps the tree and re-lists the root and every open
 folder (`KbState::source_changed`); `enter_project` runs the mode's `on_enter`, so a project
-reopened in KB mode or in the All lens asks for the sources. The answer's `KbSourcesListed` arm asks
+reopened in KB mode or in the Explorer lens asks for the sources. The answer's `KbSourcesListed` arm asks
 for every open root never listed (`KbState::take_unlisted_roots`), so a first show is not an
 expanded row with no children. `⌘S` (`SaveFile`) in KB mode, or in any lens with a document's tab
 in front, writes every dirty document through `save_kb_doc`.

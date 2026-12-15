@@ -2490,11 +2490,11 @@ that mode's blob to `pending_layout` and, for a mode never arranged, its `defaul
 `pending_regions` and Git's own panels to `queue_git_furniture()` — a project left in Git opens on
 Git's screen, side panels and all, rather than wearing the IDE's regions.
 
-**The All, IDE, KB and DB modes are lenses of one arrangement** (`inbox-unified-explorer` §5). A lens is
+**The Explorer, IDE, KB and DB modes are lenses of one arrangement** (`inbox-unified-explorer` §5). A lens is
 a rail mode whose `RailModeSpec::lens` is `Some(LensSpec)` (`ext/rail.rs`): an `admits` filter over
 panel kinds and the node kinds it is home for. The base's four are in `ui/rail.rs`'s `lens`
-module. All admits every kind a lens governs. It is first in the rail's PROJECT group (`ctrl-1`)
-and the mode a new project opens in (`ViewPrefs::default`). Its centre is the editor's, like IDE's
+module. Explorer admits every kind a lens governs. It is first in the rail's PROJECT group (`ctrl-1`)
+and the mode a new project opens in (`ViewPrefs::default`). It was called All once. The saved id `kubiq.rail.all` (`RENAMED_IDS` in `ext/rail.rs`) and the link slug `?lens=all` (`parse_lens`) still read as Explorer. Its centre is the editor's, like IDE's
 (`RailMode::is_editor`). IDE admits the file explorer, the outline, search, references and every item and database
 tab. KB admits its explorer, the outline and documents. DB admits its explorer, the jobs, its tabs
 and query files (`ItemKey::is_query_file`). Every lens writes its arrangement under the IDE's entry
@@ -2521,7 +2521,7 @@ at all, they go to `AppState::hidden_unplaced`, and the status bar draws the sam
 draws one `● N` mark at the right of the strip, in the warning colour. A press hands the tabs across the
 `HiddenTabsRun` seam to `AppState::open_hidden_tabs()`, and `ui::tab_menu::hidden_overlay` lists
 them by path. A pick calls `open_in_home_lens()`: `home_lens()` chooses the enabled lens whose
-`home_for` names the tab's node kind, else the first enabled lens that admits the tab, else All
+`home_for` names the tab's node kind, else the first enabled lens that admits the tab, else Explorer
 (§8.2). The window moves to that lens and reveals the tab.
 
 **One explorer draws every root a lens shows** (§6.1). `LensSpec::roots` names the root kinds
@@ -2530,7 +2530,7 @@ section per kind, the databases' only while the project draws the DB mode. One s
 alone, as its panel did before: `ui::explorer::render`, `ui::kb::render` or
 `ui::db::explorer::render`. Several draw one above the other, each under a heading that folds it
 (`WorkbenchState::folded_roots`, `AppState::toggle_root_fold`). The tab is titled for what it shows
-(`ui::explorer::title`). The All lens asks for the knowledge base's sources and the databases'
+(`ui::explorer::title`). The Explorer lens asks for the knowledge base's sources and the databases'
 connections on arrival, as their own lenses do. The IDE asks for the connections too, because it
 admits the database tabs and a restored one waits for them. Entering a project runs its mode's
 `on_enter` as a mode switch does, so a project that opens in a lens asks for what that lens lists.
@@ -2551,7 +2551,7 @@ is told are one list.
 **A link and Reveal in Explorer choose a file's lens by one rule** (§8.2).
 `AppState::lens_for_file()` takes the path, whether it is a folder, and the link's `?lens=`. The
 first enabled lens that shows the node wins: the named lens, the current lens, the home lens of the
-node kind (`Folder`, `File`, or `QueryFile` and then `File`), then All. From a full mode the current
+node kind (`Folder`, `File`, or `QueryFile` and then `File`), then Explorer. From a full mode the current
 lens is skipped. A lens shows a file when it draws the project files root, its leaf rule passes the
 path, and it admits the file's tab. `navigate()` asks it for `View::Ide` and `View::Explorer`.
 `select_file()` and `select_file_temporary()` ask it too while a lens is on screen, so a file never
@@ -2574,7 +2574,7 @@ a menu of its siblings. The database object tab has no breadcrumb.
 **⌘P searches every source the lens on screen draws** (§8.3). The explorer's filter field is the
 one field. `state::quick_open::scope()` reads its text: `f:` searches project files, `k:` KB
 documents, `t:` tables and views, `q:` query store files, and `*` every source. With no prefix the
-field searches the roots the explorer draws (`ui::explorer::roots`). The All lens is the exception:
+field searches the roots the explorer draws (`ui::explorer::roots`). The Explorer lens is the exception:
 with no prefix it searches the project files alone (`AppState::quick_scope`), so the field stays the
 tree filter there, as in the IDE lens. When the scope is the project files alone, the field stays
 the tree filter. Any other scope, and any prefix, puts a flat hit list in

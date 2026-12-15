@@ -67,8 +67,8 @@ impl RailMode {
     }
 
     pub const CONTROL: RailMode = RailMode(ids::RAIL_CONTROL);
-    /// The All lens: every source at once, the one the lenses filter (`inbox-unified-explorer` §5).
-    pub const ALL: RailMode = RailMode(ids::RAIL_ALL);
+    /// The Explorer lens: every source at once, the one the lenses filter (`inbox-unified-explorer` §5).
+    pub const EXPLORER: RailMode = RailMode(ids::RAIL_EXPLORER);
     pub const IDE: RailMode = RailMode(ids::RAIL_IDE);
     pub const GIT: RailMode = RailMode(ids::RAIL_GIT);
     pub const AGENTS: RailMode = RailMode(ids::RAIL_AGENTS);
@@ -93,10 +93,10 @@ impl RailMode {
         self == RailMode::IDE
     }
 
-    /// Whether the centre of this mode is the editor's strip of open files: IDE, and the All lens
+    /// Whether the centre of this mode is the editor's strip of open files: IDE, and the Explorer lens
     /// that draws everything IDE does.
     pub fn is_editor(self) -> bool {
-        self == RailMode::IDE || self == RailMode::ALL
+        self == RailMode::IDE || self == RailMode::EXPLORER
     }
 
     /// Whether this mode is a lens of the Explore workbench rather than a full mode.

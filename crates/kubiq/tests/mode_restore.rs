@@ -318,8 +318,8 @@ fn returning_from_any_non_ide_mode_restores_the_side_panels(cx: &mut TestAppCont
     let fixture = Fixture::open(cx);
     assert_eq!(
         fixture.mode(cx),
-        RailMode::ALL,
-        "a new project opens on the All lens"
+        RailMode::EXPLORER,
+        "a new project opens on the Explorer lens"
     );
     assert_eq!(
         fixture.regions_open(cx),
@@ -776,8 +776,8 @@ fn a_project_stored_in_git_starts_with_its_side_panels(cx: &mut TestAppContext) 
     let fixture = Fixture::open(cx);
     assert_eq!(
         fixture.mode(cx),
-        RailMode::ALL,
-        "a new project opens on the All lens"
+        RailMode::EXPLORER,
+        "a new project opens on the Explorer lens"
     );
 
     let view = prefs::ViewPrefs {
@@ -988,8 +988,8 @@ fn a_document_and_its_view_mode_survive_a_trip_away_from_ide(cx: &mut TestAppCon
     let fixture = Fixture::open(cx);
     assert_eq!(
         fixture.mode(cx),
-        RailMode::ALL,
-        "a new project opens on the All lens"
+        RailMode::EXPLORER,
+        "a new project opens on the Explorer lens"
     );
 
     fixture.open_file("README.md", cx);
@@ -1146,7 +1146,7 @@ fn a_hidden_tab_opens_in_its_home_lens(cx: &mut TestAppContext) {
         );
         assert_eq!(
             state.home_lens(&PanelKind::item("q/report.sql"), cx),
-            RailMode::ALL
+            RailMode::EXPLORER
         );
     });
     fixture
@@ -1175,15 +1175,15 @@ fn a_file_opens_in_the_first_lens_that_shows_it(cx: &mut TestAppContext) {
             .state
             .read_with(cx, |state, cx| state.lens_for_file(path, is_dir, named, cx))
     };
-    fixture.switch_to(RailMode::ALL, cx);
+    fixture.switch_to(RailMode::EXPLORER, cx);
     // All shows every file. DB is opt-in and off, so naming it changes nothing.
     assert_eq!(
         lens(&fixture, "src/main.rs", false, None, cx),
-        RailMode::ALL
+        RailMode::EXPLORER
     );
     assert_eq!(
         lens(&fixture, "src/main.rs", false, Some("db"), cx),
-        RailMode::ALL
+        RailMode::EXPLORER
     );
     assert_eq!(
         lens(&fixture, "src/main.rs", false, Some("ide"), cx),
@@ -1191,7 +1191,7 @@ fn a_file_opens_in_the_first_lens_that_shows_it(cx: &mut TestAppContext) {
     );
     assert_eq!(
         lens(&fixture, "src/main.rs", false, Some("nope"), cx),
-        RailMode::ALL
+        RailMode::EXPLORER
     );
     // The KB lens holds no KB folder here, so it shows no project file: the home lens wins.
     fixture.switch_to(RailMode::KB, cx);
@@ -1214,8 +1214,8 @@ fn a_file_opens_in_the_first_lens_that_shows_it(cx: &mut TestAppContext) {
         RailMode::DB
     );
     assert_eq!(
-        lens(&fixture, "q/report.sql", false, Some("all"), cx),
-        RailMode::ALL
+        lens(&fixture, "q/report.sql", false, Some("explorer"), cx),
+        RailMode::EXPLORER
     );
     // The DB lens shows folders and query files, and no other file.
     fixture.switch_to(RailMode::DB, cx);

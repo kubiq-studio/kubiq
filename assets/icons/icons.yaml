@@ -180,7 +180,7 @@ categories:
   # first two because the borrowed variant names a part of the mode rather than the mode, and
   # `Agents` because the asterisk is Claude's mark and cannot stand for every harness.
   mode:
-    mode-all: {goal: every source of the project at once — the All lens, sources stacked as layers, source: "adopted:Layers"}
+    mode-explorer: {goal: every source of the project at once — the Explorer lens, sources stacked as layers, source: "adopted:Layers"}
     mode-control: {goal: the application's own dashboard, source: "adopted:LayoutDashboard"}
     mode-teams:
       goal: the orchestration graph of agents working together

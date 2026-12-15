@@ -11,11 +11,11 @@ use crate::state::quick_open::{self, Candidates, DocEntry, Hit, Scope, TableEntr
 impl AppState {
     /// What the explorer's filter asks for now, read off the field.
     ///
-    /// In the All lens a text with no prefix searches the project files alone, so it stays the
+    /// In the Explorer lens a text with no prefix searches the project files alone, so it stays the
     /// tree filter. The flat hit list there needs a prefix.
     pub fn quick_scope(&self, cx: &App) -> Scope {
         let text = self.file_filter.read(cx).value().to_string();
-        let shown = match self.workbench.rail_mode == RailMode::ALL {
+        let shown = match self.workbench.rail_mode == RailMode::EXPLORER {
             true => vec![RootKind::Files],
             false => ui::explorer::roots(self, cx),
         };

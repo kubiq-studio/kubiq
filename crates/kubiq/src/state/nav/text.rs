@@ -53,6 +53,11 @@ const LENS_KEY: &str = "lens=";
 /// The IDE lens's slug, which the older `ide/` form implies.
 const IDE_LENS: &str = "ide";
 
+/// The Explorer lens was called "All" before it was renamed. A link with the old slug reads as the
+/// new one, so a saved or shared link keeps working.
+const LEGACY_ALL_LENS: &str = "all";
+const EXPLORER_LENS: &str = "explorer";
+
 impl View {
     /// The word this view is written as in a link.
     ///
@@ -237,7 +242,11 @@ fn parse_lens(query: &str) -> Result<String, NotALink> {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');
     if valid {
-        Ok(slug.to_string())
+        Ok(if slug == LEGACY_ALL_LENS {
+            EXPLORER_LENS.to_string()
+        } else {
+            slug.to_string()
+        })
     } else {
         Err(NotALink)
     }

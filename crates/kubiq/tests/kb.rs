@@ -1376,7 +1376,7 @@ fn an_in_project_source(fixture: &Fixture, cx: &mut TestAppContext) -> KbSourceI
     id
 }
 
-/// A new project opens in the All lens, which draws the knowledge base's section. Entering the
+/// A new project opens in the Explorer lens, which draws the knowledge base's section. Entering the
 /// project asks for its sources once, without a mode switch.
 #[gpui::test]
 fn entering_a_project_in_the_all_lens_asks_for_its_kb_sources_once(cx: &mut TestAppContext) {
@@ -1384,7 +1384,7 @@ fn entering_a_project_in_the_all_lens_asks_for_its_kb_sources_once(cx: &mut Test
     let mode = fixture
         .state
         .read_with(cx, |state, _| state.workbench.rail_mode);
-    assert_eq!(mode, kubiq::state::RailMode::ALL);
+    assert_eq!(mode, kubiq::state::RailMode::EXPLORER);
     let asked = fixture
         .said()
         .iter()

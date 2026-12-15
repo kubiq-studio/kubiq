@@ -240,7 +240,7 @@ pub const RAIL_PROJECTS: UiId = UiId::new("rail.projects");
 /// help page and a user's personalisation both point at. The match in [`rail_mode`] is
 /// exhaustive, so a *new* mode is a compile error here until it is named.
 pub const RAIL_MODE_CONTROL: UiId = UiId::new("rail.mode.control");
-pub const RAIL_MODE_ALL: UiId = UiId::new("rail.mode.all");
+pub const RAIL_MODE_EXPLORER: UiId = UiId::new("rail.mode.explorer");
 pub const RAIL_MODE_IDE: UiId = UiId::new("rail.mode.ide");
 pub const RAIL_MODE_GIT: UiId = UiId::new("rail.mode.git");
 pub const RAIL_MODE_AGENTS: UiId = UiId::new("rail.mode.agents");
@@ -304,7 +304,7 @@ pub const CATALOGUE: &[UiId] = &[
     RAIL_MODES,
     RAIL_PROJECTS,
     RAIL_MODE_CONTROL,
-    RAIL_MODE_ALL,
+    RAIL_MODE_EXPLORER,
     RAIL_MODE_IDE,
     RAIL_MODE_GIT,
     RAIL_MODE_AGENTS,
@@ -416,9 +416,9 @@ const DESCRIPTIONS: &[(UiId, TargetInfo)] = &[
         },
     ),
     (
-        RAIL_MODE_ALL,
+        RAIL_MODE_EXPLORER,
         TargetInfo {
-            label: "All",
+            label: "Explorer",
             blurb: "Every source of the project at once: files, documents and databases, in one \
                     explorer and one set of tabs.",
         },

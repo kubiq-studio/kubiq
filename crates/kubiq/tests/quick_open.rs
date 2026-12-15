@@ -378,7 +378,7 @@ fn the_filter_searches_the_lens_s_sources_and_a_prefix_overrides_it(cx: &mut Tes
     assert_eq!(fixture.hit_targets(cx), Some(vec![doc]));
 }
 
-/// The All lens draws every source, but a text with no prefix stays the tree filter on the
+/// The Explorer lens draws every source, but a text with no prefix stays the tree filter on the
 /// project files, as in the IDE lens. A prefix brings the flat hit list.
 #[gpui::test]
 fn the_all_lens_filters_the_tree_without_a_prefix(cx: &mut TestAppContext) {
@@ -386,13 +386,13 @@ fn the_all_lens_filters_the_tree_without_a_prefix(cx: &mut TestAppContext) {
     let source = fixture.kb_source(cx);
     let doc = Target::Doc(KbDocKey::new(source, "guide/orders.md"));
 
-    fixture.with(cx, |state, _, cx| state.set_rail_mode(RailMode::ALL, cx));
+    fixture.with(cx, |state, _, cx| state.set_rail_mode(RailMode::EXPLORER, cx));
     assert!(fixture.shows(RootKind::Kb, cx));
     fixture.type_filter("orders", cx);
     assert_eq!(
         fixture.hit_targets(cx),
         None,
-        "the All lens keeps the tree filter"
+        "the Explorer lens keeps the tree filter"
     );
     fixture.state.read_with(cx, |state, cx| {
         assert_eq!(state.quick_scope(cx).roots, vec![RootKind::Files]);

@@ -92,12 +92,12 @@ pub enum KubiqIcon {
     Isolation,
     /// the columns of agent conversations, no harness named
     ModeAgents,
-    /// every source of the project at once — the All lens
-    ModeAll,
     /// the application's own dashboard
     ModeControl,
     /// the project's databases — a stack of disks, the mark for a data store
     ModeDb,
+    /// every source of the project at once — the Explorer lens
+    ModeExplorer,
     /// the project's git state — a commit graph that branches and merges back
     ModeGit,
     /// the editor and its panels — the mode, not the terminal inside it
@@ -242,9 +242,9 @@ impl IconNamed for KubiqIcon {
             Self::HostRemote => "icons/host-remote.svg",
             Self::Isolation => "icons/isolation.svg",
             Self::ModeAgents => "icons/mode-agents.svg",
-            Self::ModeAll => "icons/mode-all.svg",
             Self::ModeControl => "icons/mode-control.svg",
             Self::ModeDb => "icons/mode-db.svg",
+            Self::ModeExplorer => "icons/mode-explorer.svg",
             Self::ModeGit => "icons/mode-git.svg",
             Self::ModeIde => "icons/mode-ide.svg",
             Self::ModeKb => "icons/mode-kb.svg",
@@ -340,9 +340,9 @@ pub const ALL: &[KubiqIcon] = &[
     KubiqIcon::HostRemote,
     KubiqIcon::Isolation,
     KubiqIcon::ModeAgents,
-    KubiqIcon::ModeAll,
     KubiqIcon::ModeControl,
     KubiqIcon::ModeDb,
+    KubiqIcon::ModeExplorer,
     KubiqIcon::ModeGit,
     KubiqIcon::ModeIde,
     KubiqIcon::ModeKb,
@@ -448,9 +448,9 @@ pub fn bytes(path: &str) -> Option<&'static [u8]> {
         "icons/host-remote.svg" => ours!("host-remote"),
         "icons/isolation.svg" => ours!("isolation"),
         "icons/mode-agents.svg" => ours!("mode-agents"),
-        "icons/mode-all.svg" => ours!("mode-all"),
         "icons/mode-control.svg" => ours!("mode-control"),
         "icons/mode-db.svg" => ours!("mode-db"),
+        "icons/mode-explorer.svg" => ours!("mode-explorer"),
         "icons/mode-git.svg" => ours!("mode-git"),
         "icons/mode-ide.svg" => ours!("mode-ide"),
         "icons/mode-kb.svg" => ours!("mode-kb"),

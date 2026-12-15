@@ -3,7 +3,7 @@
 //!
 //! **A prefix chooses the sources.** `f:` searches files, `k:` KB documents, `t:` tables, `q:`
 //! query store files, and `*` every source. With no prefix the filter searches the sources the
-//! explorer draws. The All lens is the exception: there it searches the project files alone
+//! explorer draws. The Explorer lens is the exception: there it searches the project files alone
 //! (`AppState::quick_scope`). When the scope is the project files alone, the filter stays the tree
 //! filter it always was. Every other scope draws a flat list of hits in place of the sections.
 //!

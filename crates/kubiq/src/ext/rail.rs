@@ -304,6 +304,10 @@ const LEGACY_NAMES: &[(&str, SlotId)] = &[
 /// mode nothing draws.
 const RETIRED_IDS: &[(&str, SlotId)] = &[("kubiq.rail.teams-old", ids::RAIL_TEAMS)];
 
+/// Ids this build renamed, read back as the mode that carries the new name. Unlike a retired id, a
+/// renamed one describes the same screen, so a per-mode arrangement saved under it still applies.
+const RENAMED_IDS: &[(&str, SlotId)] = &[("kubiq.rail.all", ids::RAIL_EXPLORER)];
+
 /// Whether a saved key names a mode this build retired. [`decode_id`] still reads such a key as its
 /// successor so `rail_mode` lands somewhere, but a per-mode arrangement keyed by it described a
 /// different screen and must never stand in for the successor's own.
@@ -322,6 +326,7 @@ pub fn decode_id(text: &str) -> SlotId {
     LEGACY_NAMES
         .iter()
         .chain(RETIRED_IDS)
+        .chain(RENAMED_IDS)
         .find(|(name, _)| *name == text)
         .map(|(_, id)| *id)
         .unwrap_or_else(|| SlotId::intern(text))
@@ -344,6 +349,13 @@ mod tests {
                 "legacy name `{name}` maps to `{id}`, which nothing is registered under"
             );
         }
+    }
+
+    #[test]
+    fn the_renamed_all_lens_reads_back_as_the_explorer_lens() {
+        assert_eq!(decode_id("kubiq.rail.all"), ids::RAIL_EXPLORER);
+        assert_eq!(decode_id("kubiq.rail.explorer"), ids::RAIL_EXPLORER);
+        assert!(!is_retired("kubiq.rail.all"));
     }
 
     #[test]

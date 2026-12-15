@@ -10,9 +10,9 @@ hidden: true
 A project is seen through **modes**, listed on the rail. Each is a different screen over the same
 folder:
 
-- **All** for every source at once,
+- **Explorer** for every source at once,
 - the **IDE** for files, editors and terminals — it shares one arrangement of panels and tabs with
-  **All**, the **knowledge base** and **DB**,
+  **Explorer**, the **knowledge base** and **DB**,
 - **Git** for the repository,
 - the **agents** and **teams** screens for the harnesses at work,
 - **tasks**, the **knowledge base** and the rest, as the project turns them on.

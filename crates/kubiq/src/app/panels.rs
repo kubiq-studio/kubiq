@@ -439,7 +439,7 @@ impl AppState {
         })
         .or_else(|| lenses.iter().find(|(_, lens)| (lens.admits)(kind)))
         .map(|(mode, _)| *mode)
-        .unwrap_or(RailMode::ALL)
+        .unwrap_or(RailMode::EXPLORER)
     }
 
     /// The lens a project file or folder opens in (§8.2). The first lens that shows the node wins:
@@ -491,7 +491,7 @@ impl AppState {
             .filter(|mode| shows(*mode))
             .or(current.filter(|mode| shows(*mode)))
             .or(home)
-            .unwrap_or(RailMode::ALL)
+            .unwrap_or(RailMode::EXPLORER)
     }
 
     /// Make sure the lens on screen shows a node of `root` whose tab is `kind` (§8.2): the current

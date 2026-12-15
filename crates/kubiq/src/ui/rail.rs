@@ -157,17 +157,17 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
     );
 
     // ── The project's own, in rail order — `ctrl-1` is the first of these ──
-    // The All lens comes first: the whole project, with the other lenses filtering it.
+    // The Explorer lens comes first: the whole project, with the other lenses filtering it.
     register(
         reg,
         RailModeSpec {
-            id: ids::RAIL_ALL,
+            id: ids::RAIL_EXPLORER,
             group: ids::RAIL_PROJECT,
-            label: "All",
+            label: "Explorer",
             note: "",
-            slug: "all",
-            icon: || Icon::new(KubiqIcon::ModeAll),
-            ui_id: uid::RAIL_MODE_ALL,
+            slug: "explorer",
+            icon: || Icon::new(KubiqIcon::ModeExplorer),
+            ui_id: uid::RAIL_MODE_EXPLORER,
             availability: Availability::Always,
             has_pane_region: true,
             needs_project: true,
@@ -190,7 +190,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
                     app.ask_db_connections_on_arrival(cx);
                 }
             }),
-            lens: Some(lens::all()),
+            lens: Some(lens::explorer()),
         },
     );
     register(
@@ -718,7 +718,7 @@ mod lens {
     use crate::state::node::{NodeKind, RootKind};
 
     /// Everything a lens governs: every explorer, every side panel and every tab.
-    pub fn all() -> LensSpec {
+    pub fn explorer() -> LensSpec {
         LensSpec {
             admits: |_| true,
             roots: &RootKind::ALL,

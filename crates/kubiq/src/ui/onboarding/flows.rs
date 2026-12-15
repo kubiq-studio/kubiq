@@ -168,7 +168,7 @@ fn tour() -> Flow {
     }
 }
 
-/// The first visit to a project, on the All lens: the rail, then every project mode it draws.
+/// The first visit to a project, on the Explorer lens: the rail, then every project mode it draws.
 fn ide(app: &AppState, cx: &App) -> Flow {
     let mut steps = vec![
         Step::markdown("Project modes", IDE_MD),
@@ -177,7 +177,7 @@ fn ide(app: &AppState, cx: &App) -> Flow {
             ui_id::RAIL_MODES,
             "Every screen this project offers. Click one, or press ⌃ and its number.",
         )
-        .entering(StepAction::EnterMode(RailMode::ALL)),
+        .entering(StepAction::EnterMode(RailMode::EXPLORER)),
     ];
     steps.extend(
         RailMode::project_modes()
@@ -193,12 +193,13 @@ fn ide(app: &AppState, cx: &App) -> Flow {
             }),
     );
     steps.push(
-        Step::markdown("Back to All", IDE_DONE_MD).entering(StepAction::EnterMode(RailMode::ALL)),
+        Step::markdown("Back to Explorer", IDE_DONE_MD)
+            .entering(StepAction::EnterMode(RailMode::EXPLORER)),
     );
     Flow {
         id: IDE,
         title: "Project modes".into(),
-        trigger: Trigger::EnterMode(RailMode::ALL),
+        trigger: Trigger::EnterMode(RailMode::EXPLORER),
         then: None,
         steps,
     }

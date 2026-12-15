@@ -242,7 +242,13 @@ fn a_file_is_a_node_address_with_a_preferred_lens() {
     let db = Destination::from_str(&format!("kubiq://{id}/db")).unwrap();
     assert_eq!((db.view, db.lens), (View::Db, None));
     let db = Destination::from_str(&format!("kubiq://{id}/db?lens=all")).unwrap();
-    assert_eq!(db.lens.as_deref(), Some("all"));
+    assert_eq!(
+        db.lens.as_deref(),
+        Some("explorer"),
+        "the old `all` slug reads as the Explorer lens"
+    );
+    let db = Destination::from_str(&format!("kubiq://{id}/db?lens=explorer")).unwrap();
+    assert_eq!(db.lens.as_deref(), Some("explorer"));
     // A `?` in a path is escaped, so it never reads as the query.
     let odd = Destination::new(
         id,

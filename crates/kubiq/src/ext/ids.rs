@@ -114,7 +114,7 @@ pub const RAIL_PROJECT: SlotId = SlotId::new("rail/project");
 // the key and needs an alias beside it in `state::prefs` — the same trade `D178` already takes.
 
 pub const RAIL_CONTROL: SlotId = SlotId::new("kubiq.rail.control");
-pub const RAIL_ALL: SlotId = SlotId::new("kubiq.rail.all");
+pub const RAIL_EXPLORER: SlotId = SlotId::new("kubiq.rail.explorer");
 pub const RAIL_IDE: SlotId = SlotId::new("kubiq.rail.ide");
 pub const RAIL_GIT: SlotId = SlotId::new("kubiq.rail.git");
 pub const RAIL_AGENTS: SlotId = SlotId::new("kubiq.rail.agents");

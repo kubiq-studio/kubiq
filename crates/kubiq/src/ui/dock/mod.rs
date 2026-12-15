@@ -535,7 +535,7 @@ fn did_save_or_dirty(file: &crate::state::OpenFile) -> bool {
 /// selects between.
 fn centre_title(mode: RailMode) -> &'static str {
     match mode {
-        RailMode::IDE | RailMode::ALL => "Editor",
+        RailMode::IDE | RailMode::EXPLORER => "Editor",
         // The centre is one document, not the mode, so the tab says what it holds.
         RailMode::KB => "Document",
         RailMode::DB => "Table",
