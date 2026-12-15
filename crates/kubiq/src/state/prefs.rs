@@ -522,7 +522,8 @@ impl Default for ViewPrefs {
     fn default() -> Self {
         Self {
             schema: SCHEMA,
-            rail_mode: RailMode::IDE,
+            // A project never opened before opens on the All lens (`inbox-unified-explorer` §5).
+            rail_mode: RailMode::ALL,
             modes: std::collections::HashMap::new(),
             open_files: Vec::new(),
             scratch: Vec::new(),

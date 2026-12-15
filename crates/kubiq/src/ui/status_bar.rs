@@ -214,7 +214,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
     };
 
     // The file name and kind belong to the IDE alone; Git, KB and the rest report no file.
-    let is_ide = app.workbench.rail_mode == RailMode::IDE;
+    let is_ide = app.workbench.rail_mode.is_editor();
     // The branch item opens the workspace menu (D254).
     let branch = git_readout(app, cx).map(IntoElement::into_any_element);
     let branch = branch.map(|readout| crate::ui::workspace::status_trigger(app, readout, cx));
@@ -427,7 +427,7 @@ fn counts_label(counts: GitCounts) -> String {
 /// tab, whichever the rail mode and the active panel make the one being typed in. Absent when the
 /// active panel is not a text editor, the way every other value in this strip is.
 fn caret_item(app: &AppState, cx: &App) -> Option<impl IntoElement> {
-    let (line, column) = if app.workbench.rail_mode == RailMode::IDE {
+    let (line, column) = if app.workbench.rail_mode.is_editor() {
         app.cursor_line_column(cx)?
     } else {
         let open = app.open_project(cx)?;

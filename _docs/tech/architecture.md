@@ -308,7 +308,7 @@ first window (`D177`) — and `Boot::default()` is the base itself, not a reduce
 nothing in the sequence is conditional on the binary composing it, and `Contributions::default()`
 carries the base's own registrations and nothing else, which is exactly the path the base binary
 takes. Each registry on it **arrives seeded with the base's own items** — the settings container's
-15 overlay sections and 8 project-dialog ones (`D180`), the rail container's 10 modes (`D184`), the
+15 overlay sections and 8 project-dialog ones (`D180`), the rail container's 11 modes (`D184`), the
 bar-menu container's 4 blocks, one per top-bar menu (`T-267`), the runner-kind container's three
 kinds, make, just and mise (`D197`), the task-source container's one provider, Trello (`D189`), the
 facet container's one facet, Content (`ext::facet`), and the runner-source registry's same three —

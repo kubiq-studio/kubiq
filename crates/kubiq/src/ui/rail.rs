@@ -157,6 +157,35 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
     );
 
     // ── The project's own, in rail order — `ctrl-1` is the first of these ──
+    // The All lens comes first: the whole project, with the other lenses filtering it.
+    register(
+        reg,
+        RailModeSpec {
+            id: ids::RAIL_ALL,
+            group: ids::RAIL_PROJECT,
+            label: "All",
+            note: "",
+            slug: "all",
+            icon: || Icon::new(KubiqIcon::ModeAll),
+            ui_id: uid::RAIL_MODE_ALL,
+            availability: Availability::Always,
+            has_pane_region: true,
+            needs_project: true,
+            opens_left: true,
+            opens_right: false,
+            centre: Some(|app, _window, cx| crate::ui::editor::render(app, cx)),
+            default_layout: None,
+            destination: Some(|app, _project, cx| {
+                Some(View::Ide {
+                    key: app.editor(cx)?.active_file()?.key(),
+                })
+            }),
+            furniture: Some(|app| app.queue_furniture(PanelKind::Explorer)),
+            side_furniture: Some(|region| (region == Region::Left).then_some(PanelKind::Explorer)),
+            on_enter: None,
+            lens: Some(lens::all()),
+        },
+    );
     register(
         reg,
         RailModeSpec {
@@ -679,6 +708,14 @@ mod lens {
     use crate::ext::rail::LensSpec;
     use crate::state::dock::PanelKind;
     use crate::state::node::NodeKind;
+
+    /// Everything a lens governs: every explorer, every side panel and every tab.
+    pub fn all() -> LensSpec {
+        LensSpec {
+            admits: |_| true,
+            home_for: &[],
+        }
+    }
 
     /// Project files, with the IDE's side panels. Every item and database tab.
     pub fn ide() -> LensSpec {

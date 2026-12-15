@@ -92,6 +92,8 @@ pub enum KubiqIcon {
     Isolation,
     /// the columns of agent conversations, no harness named
     ModeAgents,
+    /// every source of the project at once — the All lens
+    ModeAll,
     /// the application's own dashboard
     ModeControl,
     /// the project's databases — a stack of disks, the mark for a data store
@@ -240,6 +242,7 @@ impl IconNamed for KubiqIcon {
             Self::HostRemote => "icons/host-remote.svg",
             Self::Isolation => "icons/isolation.svg",
             Self::ModeAgents => "icons/mode-agents.svg",
+            Self::ModeAll => "icons/mode-all.svg",
             Self::ModeControl => "icons/mode-control.svg",
             Self::ModeDb => "icons/mode-db.svg",
             Self::ModeGit => "icons/mode-git.svg",
@@ -337,6 +340,7 @@ pub const ALL: &[KubiqIcon] = &[
     KubiqIcon::HostRemote,
     KubiqIcon::Isolation,
     KubiqIcon::ModeAgents,
+    KubiqIcon::ModeAll,
     KubiqIcon::ModeControl,
     KubiqIcon::ModeDb,
     KubiqIcon::ModeGit,
@@ -444,6 +448,7 @@ pub fn bytes(path: &str) -> Option<&'static [u8]> {
         "icons/host-remote.svg" => ours!("host-remote"),
         "icons/isolation.svg" => ours!("isolation"),
         "icons/mode-agents.svg" => ours!("mode-agents"),
+        "icons/mode-all.svg" => ours!("mode-all"),
         "icons/mode-control.svg" => ours!("mode-control"),
         "icons/mode-db.svg" => ours!("mode-db"),
         "icons/mode-git.svg" => ours!("mode-git"),

@@ -158,6 +158,7 @@ This table is also the screenshot-rot index: when an interface area changes, its
 | dialog.size-naming | §4.4 | settings/appearance | — (rung 1) | done | — |
 | dialog.close-pane | §4.4 | concepts/panes | — (rung 1) | done | — |
 | dialog.end-conversation | §4.4 | how-to/hide-or-close-a-tab | — (rung 1) | done | — |
+| rail.mode.all | §4.1 (rail) | workbench/modes | rail.all | done | — |
 | rail.mode.ide | §4.1 (rail; not in §4) | workbench/modes | rail.ide | done | — |
 | rail.mode.db | §4.1 (rail; not in §4) | db/overview | rail.db | done | guides/query-a-database |
 | rail.mode.git | §4.1 (rail) | git/overview | rail.git | done | — |

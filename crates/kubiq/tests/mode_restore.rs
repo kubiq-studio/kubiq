@@ -316,7 +316,11 @@ fn collect_names(value: &serde_json::Value, into: &mut Vec<String>) {
 #[gpui::test]
 fn returning_from_any_non_ide_mode_restores_the_side_panels(cx: &mut TestAppContext) {
     let fixture = Fixture::open(cx);
-    assert_eq!(fixture.mode(cx), RailMode::IDE);
+    assert_eq!(
+        fixture.mode(cx),
+        RailMode::ALL,
+        "a new project opens on the All lens"
+    );
     assert_eq!(
         fixture.regions_open(cx),
         (true, false, false),
@@ -770,7 +774,11 @@ fn git_opens_with_its_side_panels(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_project_stored_in_git_starts_with_its_side_panels(cx: &mut TestAppContext) {
     let fixture = Fixture::open(cx);
-    assert_eq!(fixture.mode(cx), RailMode::IDE);
+    assert_eq!(
+        fixture.mode(cx),
+        RailMode::ALL,
+        "a new project opens on the All lens"
+    );
 
     let view = prefs::ViewPrefs {
         rail_mode: RailMode::GIT,
@@ -978,7 +986,11 @@ fn the_db_mode_is_off_until_a_project_opts_in(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_document_and_its_view_mode_survive_a_trip_away_from_ide(cx: &mut TestAppContext) {
     let fixture = Fixture::open(cx);
-    assert_eq!(fixture.mode(cx), RailMode::IDE);
+    assert_eq!(
+        fixture.mode(cx),
+        RailMode::ALL,
+        "a new project opens on the All lens"
+    );
 
     fixture.open_file("README.md", cx);
     fixture.open_file("notes.md", cx);

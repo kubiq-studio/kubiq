@@ -6,7 +6,7 @@ status: draft
 summary: The first-run wizard — a welcome with a palette choice and a highlighted tour of the main screen as one sub-flow step, a per-mode walk through the IDE — as locked dialogs and outlined callouts, its pages authored as hidden help pages, with completion remembered per flow in the interface preferences and a menu entry that restarts it.
 read_when: you are adding or changing an onboarding flow or step, changing when a flow starts by itself, touching the locked dialog or the highlight callout, or deciding where a first-run message belongs
 updated: 2026-11-05
-verified: 2026-11-05
+verified: 2026-12-15
 code_anchors: [crates/kubiq/src/state/onboarding.rs, crates/kubiq/src/app/onboarding.rs, crates/kubiq/src/ui/onboarding/mod.rs, crates/kubiq/src/ui/onboarding/flows.rs, crates/kubiq/tests/onboarding.rs, crates/kubiq/src/state/agent_setup.rs, crates/kubiq/src/app/agent_setup.rs, crates/kubiq/src/ui/onboarding/agent_setup.rs, crates/kubiq/tests/agent_setup.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/src/ui/kit/overlay.rs, help/onboarding/welcome.md, help/onboarding/tour.md, help/onboarding/done.md, help/onboarding/ide.md, help/onboarding/ide-done.md]
 depends_on: [tech-ui, feat-workbench]
 review_cycle: monthly

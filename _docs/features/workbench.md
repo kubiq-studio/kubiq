@@ -3,7 +3,7 @@ id: feat-workbench
 title: The workbench
 kind: feature
 status: draft
-summary: The window's shell — the activity rail and the ten modes it selects between, the dock of movable panels the user arranges around the centre, the titlebar and its navigator, the projects a window holds and the empty state one with none shows, the picker that adds, clones and opens them, project and application settings, the Tools dialog, the file picker any screen raises, and the status bar that reports on all of it. Each mode's own screen has a document of its own.
+summary: The window's shell — the activity rail and the eleven modes it selects between, the dock of movable panels the user arranges around the centre, the titlebar and its navigator, the projects a window holds and the empty state one with none shows, the picker that adds, clones and opens them, project and application settings, the Tools dialog, the file picker any screen raises, and the status bar that reports on all of it. Each mode's own screen has a document of its own.
 read_when: you are changing the window layout, the rail, the dock, where a panel may sit or when it is drawn, the titlebar, the navigator, the project picker, cloning a project, project or application settings, the Tools dialog, remote hosts, the file picker, vim mode, or the status bar
 updated: 2026-12-15
 verified: 2026-12-15
@@ -2483,10 +2483,12 @@ that mode's blob to `pending_layout` and, for a mode never arranged, its `defaul
 `pending_regions` and Git's own panels to `queue_git_furniture()` — a project left in Git opens on
 Git's screen, side panels and all, rather than wearing the IDE's regions.
 
-**The IDE, KB and DB modes are lenses of one arrangement** (`inbox-unified-explorer` §5). A lens is
+**The All, IDE, KB and DB modes are lenses of one arrangement** (`inbox-unified-explorer` §5). A lens is
 a rail mode whose `RailModeSpec::lens` is `Some(LensSpec)` (`ext/rail.rs`): an `admits` filter over
-panel kinds and the node kinds it is home for. The base's three are in `ui/rail.rs`'s `lens`
-module. IDE admits the file explorer, the outline, search, references and every item and database
+panel kinds and the node kinds it is home for. The base's four are in `ui/rail.rs`'s `lens`
+module. All admits every kind a lens governs. It is first in the rail's PROJECT group (`ctrl-1`)
+and the mode a new project opens in (`ViewPrefs::default`). Its centre is the editor's, like IDE's
+(`RailMode::is_editor`). IDE admits the file explorer, the outline, search, references and every item and database
 tab. KB admits its explorer, the outline and documents. DB admits its explorer, the jobs, its tabs
 and query files (`ItemKey::is_query_file`). Every lens writes its arrangement under the IDE's entry
 (`RailMode::layout_slot`), so a switch between two lenses rebuilds nothing. `enter_rail_mode()`
