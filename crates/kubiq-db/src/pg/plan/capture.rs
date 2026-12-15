@@ -122,12 +122,21 @@ pub struct AnalyzeCheck {
     pub kind: String,
     /// What the read-only check refused, one line each.
     pub reasons: Vec<String>,
+    /// The statement is T-SQL: the confirm says [`MSSQL_ROLLBACK_LIMITS`].
+    #[serde(default)]
+    pub sql_server: bool,
 }
 
 /// What a rollback does not undo. The confirm of a writing analyze says it.
 pub const ROLLBACK_LIMITS: &str = "The transaction is rolled back. A rollback does not undo \
     sequence values, work outside the database (dblink, foreign tables, untrusted functions) or \
     the time locks were held.";
+
+/// The same for SQL Server. Nothing stops a batch from ending the transaction around it.
+pub const MSSQL_ROLLBACK_LIMITS: &str = "The batch runs in a transaction that is rolled back at \
+    the end. A COMMIT in the batch, or in a procedure it calls, keeps the changes: the rollback \
+    cannot undo them. A rollback also does not undo identity and sequence values, work outside \
+    the database (linked servers, xp_cmdshell) or the time locks were held.";
 
 /// Why an analyze inside an open read-write transaction asks first, whatever its class.
 pub const IN_TRANSACTION: &str = "A read-write transaction is open on this connection. The \
@@ -166,7 +175,11 @@ impl AnalyzeCheck {
             text.push_str(&self.reasons.join(" "));
         }
         text.push(' ');
-        text.push_str(ROLLBACK_LIMITS);
+        text.push_str(if self.sql_server {
+            MSSQL_ROLLBACK_LIMITS
+        } else {
+            ROLLBACK_LIMITS
+        });
         text
     }
 }
@@ -176,11 +189,13 @@ pub fn classify(statement: &str, dialect: Dialect) -> AnalyzeCheck {
     let analysis = sql::analyze(statement, dialect);
     let first = analysis.statements.first();
     let kind = first.map(|s| s.kind.clone()).unwrap_or_default();
+    let sql_server = dialect == Dialect::MsSql;
     if analysis.error.is_some() || first.is_none() {
         return AnalyzeCheck {
             class: WriteClass::Unknown,
             kind,
             reasons: vec!["The statement does not parse.".into()],
+            sql_server,
         };
     }
     let violations = match sql::check_read_only(statement, dialect) {
@@ -189,6 +204,7 @@ pub fn classify(statement: &str, dialect: Dialect) -> AnalyzeCheck {
                 class: WriteClass::ReadOnly,
                 kind,
                 reasons: Vec::new(),
+                sql_server,
             };
         }
         ReadOnlyVerdict::Denied(v) => v,
@@ -225,5 +241,6 @@ pub fn classify(statement: &str, dialect: Dialect) -> AnalyzeCheck {
         class,
         kind,
         reasons,
+        sql_server,
     }
 }

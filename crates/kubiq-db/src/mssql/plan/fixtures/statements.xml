@@ -1,0 +1,10 @@
+<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan" Version="1.564" Build="16.0.1000.6">
+<BatchSequence><Batch><Statements>
+<StmtSimple StatementId="1" StatementText="DECLARE @n int = 5" StatementType="ASSIGN"/>
+<StmtCond StatementId="2" StatementText="IF EXISTS (SELECT 1 FROM a)" StatementType="COND WITH QUERY">
+<Condition><QueryPlan CompileTime="1"><RelOp NodeId="0" PhysicalOp="Constant Scan" LogicalOp="Constant Scan" EstimateRows="1" EstimatedTotalSubtreeCost="0.001"><OutputList/><ConstantScan/></RelOp></QueryPlan></Condition>
+<Then><Statements><StmtSimple StatementId="3" StatementText="SELECT 2" StatementType="SELECT"><QueryPlan CompileTime="2"><RelOp NodeId="0" PhysicalOp="Table Scan" LogicalOp="Table Scan" EstimateRows="2" EstimatedTotalSubtreeCost="0.002"><OutputList/><TableScan><Object Table="[b]"/></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Then>
+</StmtCond>
+</Statements></Batch></BatchSequence>
+</ShowPlanXML>
+<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan" Version="1.564" Build="16.0.1000.6"><BatchSequence><Batch><Statements><StmtSimple StatementId="1" StatementText="SELECT 3" StatementType="SELECT"><QueryPlan CompileTime="3"><RelOp NodeId="0" PhysicalOp="Table Scan" LogicalOp="Table Scan" EstimateRows="3" EstimatedTotalSubtreeCost="0.003"><OutputList/><TableScan><Object Table="[c]"/></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>

@@ -1,36 +1,39 @@
 ---
 id: feat-workbench-db-plan
-title: Plan analyzer — PostgreSQL plans
+title: Plan analyzer — PostgreSQL and SQL Server plans
 kind: feature
 status: draft
-summary: DB mode's plan analyzer — the centre tab a PostgreSQL plan opens in (graph, table, stats and raw views, findings, Re-explain, Ask agent), the capture and pev2-style enrichment, the readers for JSON, XML, YAML and text plans, a pasted plan, and the `*.pgplan.md` document and its viewer.
-read_when: you are changing the plan analyzer — its tab, the plan capture, the enrichment or the finding rules, a plan format reader, the plan tools and "Ask agent", or a `*.pgplan.md` document
-updated: 2026-12-13
+summary: DB mode's plan analyzer — the centre tab a PostgreSQL plan or a SQL Server showplan opens in (graph, table, stats and raw views, findings, Re-explain, Ask agent), the capture and pev2-style enrichment, the readers for JSON, XML, YAML and text plans and for showplan XML, a pasted plan, and the `*.pgplan.md` document and its viewer.
+read_when: you are changing the plan analyzer — its tab, the plan capture, the enrichment or the finding rules, a plan format reader, the showplan reader or its rules, the plan tools and "Ask agent", or a `*.pgplan.md` document
+updated: 2026-12-15
 verified: 2026-11-10
-code_anchors: [crates/kubiq-db/src/pg/plan/mod.rs, crates/kubiq-db/src/pg/plan/compare.rs, crates/kubiq-db/src/pg/plan/hypo.rs, crates/kubiq-db/src/pg/plan/redact.rs, crates/kubiq-db/src/pg/plan/answer.rs, crates/kubiq-host/src/mcp/sql/plan_tools.rs, crates/kubiq-host/src/mcp/sql/plans.rs, crates/kubiq/src/ui/db/analyzer.rs]
+code_anchors: [crates/kubiq-db/src/pg/plan/mod.rs, crates/kubiq-db/src/pg/plan/compare.rs, crates/kubiq-db/src/pg/plan/hypo.rs, crates/kubiq-db/src/pg/plan/redact.rs, crates/kubiq-db/src/pg/plan/answer.rs, crates/kubiq-db/src/mssql/plan/mod.rs, crates/kubiq-db/src/mssql/plan/findings.rs, crates/kubiq-db/src/mssql/plan/redact.rs, crates/kubiq-host/src/mcp/sql/plan_tools.rs, crates/kubiq-host/src/mcp/sql/plans.rs, crates/kubiq/src/ui/db/analyzer.rs, crates/kubiq/src/ui/db/analyzer/showplan.rs, crates/kubiq/src/ui/db/analyzer/raw_text.rs]
 depends_on: [feat-workbench-db, tech-decisions]
 review_cycle: monthly
 ---
 
-# Plan analyzer — PostgreSQL plans
+# Plan analyzer — PostgreSQL and SQL Server plans
 
 ## Purpose
 
-The plan analyzer reads a PostgreSQL plan and shows where its time goes. A SQL tab's plan opens
+The plan analyzer reads a PostgreSQL plan or a SQL Server showplan and shows where its time goes. A SQL tab's plan opens
 it, and so do a pasted plan and a `*.pgplan.md` file. The SQL tab and its **Explain** belong to
 [DB mode](./workbench-db.md). The decisions behind the analyzer are `D263`, `D266` and `D267` in
 [the decision register](../tech/decisions.md).
 
 ## Behaviour
 
-**Open in analyzer** on a PostgreSQL plan opens a centre tab, `Plan · <first words>`, on its own
+**Open in analyzer** on a PostgreSQL or SQL Server plan opens a centre tab, `Plan · <first words>`, on its own
 session (`D263`). Its toolbar has the views **Graph**, **Table**, **Stats** and **Raw** (and
 **Compare** when the tab holds two plans), **Re-explain**, the **Analyze** and **Buffers** toggles,
 the toggles the server version allows (**Generic plan** from 16, off with Analyze and a tooltip that
 says why, **Memory** from 17, **Serialize** from 17 with Analyze, **Timing** with Analyze), **Save
 plan…** with **Redact literals**, **Export…**, **Analyze a plan…** and **Ask agent**. A statement
 with a `$n` and no Generic plan fails with an error that names Generic plan, and says to turn
-Analyze off when it is on. The Raw view is selectable text. A
+Analyze off when it is on. The Raw view is selectable text, with a **Copy** of the engine's exact
+output. JSON and a showplan are indented for reading, and Copy keeps the original. A text over
+1 MiB is drawn line by line, with Copy but no selection. The SQL tab draws its raw plan with the
+same view, for every engine. A
 re-explain keeps the plan it replaces, and **Compare** shows the totals and each node's figures
 side by side, before and after. The graph draws one card
 for each node, with its exclusive time, a meter and its findings. The left edge of a card has the
@@ -38,6 +41,26 @@ colour of its worst finding (`danger`, `warning`, `info`). The detail pane shows
 node's figures, its findings and every field, grouped. The findings list at the bottom selects a
 node on click. The arrow keys walk the tree, Enter opens or closes the detail, and cmd/ctrl-Enter
 re-explains (key context `DbPlan`).
+
+**A SQL Server plan** uses the same tab. The graph shows each operator's own time, or its own cost
+and its share of the statement's cost when the plan has no times. An estimated plan shows no rows,
+no times and no reads. The detail pane lists the operator's fields in SQL Server's words: the
+operators, the object, the costs, the rows, the executions, the times, the reads, the predicates,
+the output columns and the warnings. The root operator also shows the statement: its text, the
+degree of parallelism, the memory grant, the waits and the parameter values. A batch gives one
+**Plan n** pill for each statement with a plan. Re-explain keeps the statement on screen and
+compares it. Re-explain and Analyze take the SQL tab's path, with its lock and its confirm. On SQL
+Server the confirm says that a `COMMIT` in the batch, or in a procedure it calls, keeps the changes
+(`capture::MSSQL_ROLLBACK_LIMITS`). The options of PostgreSQL's `EXPLAIN` (**Buffers**, **Generic plan**, **Memory**, **Serialize**,
+**Timing**) are not drawn on a SQL Server connection, and **Try** and its probe never run there.
+Save plan…, Export…, Redact literals, Compare and Ask agent work on a showplan. An agent gets the
+statement on screen alone, so another pill is another plan for agents, and the notes go. An agent
+that waits on an applied proposal is told when the user picks another pill, or when the statement is
+redacted and cannot run again. The findings are the optimizer's missing indexes (with the `CREATE INDEX`), spills to tempdb, a missing
+join predicate, type conversions, missing statistics, a key or RID lookup that runs more than 1 000
+times, and a misestimate of more than 10 times on 1 000 rows or more. A broadcast exchange has no
+misestimate, because it counts each row once for each thread. A MySQL or SQLite plan has no
+analyzer.
 
 **Agents** work on the same plan (`D267`). **Ask agent** is in the toolbar (the whole plan), in a
 node card's context menu (**Ask agent about this node**), on each finding (to fix it) and on the
@@ -106,7 +129,8 @@ from 13). The PostgreSQL driver's `explain_with` runs it. A statement that `capt
 read-only runs in `BEGIN READ ONLY`, and so does a plain plan under the read-only guard
 (`ExplainOptions::read_only`). `capture::ExplainGates` decides which of `GENERIC_PLAN`, `MEMORY`,
 `SERIALIZE` and `TIMING OFF` a server and the Analyze toggle allow, and the tab shows only those
-toggles. Every analyze is rolled back. Re-explain reads the SQL tab's lock
+toggles. Every analyze is rolled back. On SQL Server a `COMMIT` in the batch escapes that rollback.
+Re-explain reads the SQL tab's lock
 again each time. `BEGIN READ ONLY` does not make a plain plan free of effects: planning evaluates
 `IMMUTABLE` and `STABLE` functions on constants, and what such a function does outside the
 transaction stays (an advisory lock, `set_config(…, false)`, a `dblink` call). An agent's plain
@@ -142,6 +166,24 @@ Memoize misses, disabled nodes, startup cost under a Limit, JIT, planning time, 
 that no node accounts for. The tab's state is `state/db/analyzer.rs`, its handlers
 `app/db/analyzer.rs`, and its view `ui/db/analyzer.rs`.
 
+**The showplan reader** is `kubiq-db`'s `mssql/plan/`. It maps one `RelOp` to one `PgNode` and one
+`QueryPlan` to one `PgPlan`, with `Engine::SqlServer` on the plan. `pg::plan::analyze_as` sends a
+showplan there, so every caller reads both engines. What PostgreSQL's fields cannot hold is in
+`mssql::plan::Operator` and `Statement`. PostgreSQL's enrichment and rules do not run on it. The
+figures follow the showplan. The counters are for each thread: rows, reads, CPU time and executions
+are summed, and the elapsed time is the slowest thread's. A row-mode operator's time includes its
+children, and a batch-mode operator's time is its own. So the own time of a row-mode operator is its
+time minus its children's, never negative. In a parallel plan that is an approximation, because the
+two sides of an exchange run at the same time. `EstimateRows` is for one execution. A parallel
+operator that each thread ran once counts as one execution, except on the inner side of a loop. The
+own cost is the subtree cost minus the children's. The reads are the operator's own, in pages of
+8 kB. The reader starts at the first `<ShowPlanXML` tag, so a paste with the `sqlcmd` heading opens.
+A dropped UTF-16 file, as SSMS saves it, is decoded by its byte order mark (`xml::decode`).
+`mssql/plan/redact.rs` redacts the XML with a T-SQL reader: the statement text, every expression,
+each constant and each parameter value. A `RemoteQuery` becomes one placeholder, because it is in
+the linked server's dialect. The reader takes a `"…"` as a literal, because T-SQL can read it as a
+string, and it drops comments, free text and the text before the showplan. The views' own words for a showplan are in `ui/db/analyzer/showplan.rs`.
+
 The analyzer reads every `EXPLAIN` format (`pg/plan/read.rs`): JSON, XML (`quick-xml`), YAML
 (`serde-saphyr`, under depth and alias limits) and text (`pg/plan/text.rs`, a port of pev2's
 `fromText`). The format is detected for each chunk, and each plan keeps the format of its chunk. A
@@ -161,7 +203,7 @@ plan…** until it is done, and an answer older than the tab's last job is dropp
 several plans gives one **Plan n** pill for each. **Analyze a plan…** (the DB explorer's header,
 the analyzer's toolbar, and the `⌘K` navigator's command) opens a dialog: a plan field filled from
 the clipboard (up to `read::MAX_PASTE`), the detected format (read again only when the text or the
-override changes) and a format override, a query field, and an optional connection that gives the
+override changes), a showplan too, and a format override, a query field, and an optional connection that gives the
 tab Re-explain and the toggles. Escape closes it. An empty plan field with a query and a
 connection explains the query (`AppState::db_plan_explain`): a plain plan, generic when the query
 has a `$n` parameter (`capture::has_parameters`) and the server takes `GENERIC_PLAN`. On a server
@@ -175,7 +217,9 @@ expressions with a `$n` parameter, and the front matter's `options` list says `r
 literal is `'…'`, `E'…'`, `$tag$…$tag$` or a number (also `0x`, `0o`, `0b`, `_`). A literal with
 a line break is one parameter. A comment keeps its marks and loses its words. The expression keys
 include `Conflict Filter` and `Remote SQL`. **Export…** writes the plan alone, in its own format,
-redacted when Redact literals is on. Save plan… opens an untitled tab and the Save as question,
+redacted when Redact literals is on. The title and the file name are then made from the redacted
+statement. A plan that cannot be read cannot be redacted: with Redact literals on, a sentence takes
+its place in Save plan…, Export… and Ask agent. Save plan… opens an untitled tab and the Save as question,
 seeded with `plans/<title>.pgplan.md`. A second untitled tab of the same name is numbered before
 the compound suffix (`<title>-2.pgplan.md`), so the viewer still claims it. The front matter is
 read to the end of each line: a `#` in a title is text. A `*.pgplan.md` file opens in the **Plan

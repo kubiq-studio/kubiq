@@ -54,7 +54,7 @@ pub fn node(a: &Analysis, id: usize) -> Result<Value, String> {
         "detail": n.detail(),
         "exclusive_ms": c.exclusive_ms.map(round),
         "percent": c.exclusive_pct.map(round),
-        "exclusive_cost": c.exclusive_cost.map(round),
+        "exclusive_cost": c.exclusive_cost.map(|v| a.plan.engine.round_cost(v)),
         "rows": c.rows,
         "plan_rows": c.plan_rows,
         "estimate_factor": c.estimate.as_ref().map(|e| round(e.factor)),
@@ -81,7 +81,7 @@ pub fn subtree(a: &Analysis, id: usize) -> Result<Value, String> {
                 "label": n.label(),
                 "exclusive_ms": c.exclusive_ms.map(round),
                 "percent": c.exclusive_pct.map(round),
-                "exclusive_cost": c.exclusive_cost.map(round),
+                "exclusive_cost": c.exclusive_cost.map(|v| a.plan.engine.round_cost(v)),
                 "rows": c.rows,
                 "plan_rows": c.plan_rows,
                 "findings": a.on_node(c.id).count(),
@@ -112,8 +112,8 @@ pub fn comparison(c: &Comparison) -> Value {
         .map(|t| {
             json!({
                 "total": t.label,
-                "before": t.before.map(round),
-                "after": t.after.map(round),
+                "before": t.before.map(|v| t.round(v)),
+                "after": t.after.map(|v| t.round(v)),
                 "change_percent": change(t.before, t.after).map(round),
             })
         })

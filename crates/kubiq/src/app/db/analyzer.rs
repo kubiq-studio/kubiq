@@ -24,12 +24,22 @@ use crate::state::db::analyzer::{
     AnalyzeDialog, Applying, AskAbout, AskDialog, Before, DbPlanTab, PlanJob, PlanView, Step,
     loop_failed, loop_report, plan_docs,
 };
-use kubiq_db::pg::plan::hypo;
+use kubiq_db::pg::plan::{Engine, hypo};
 use kubiq_db::pg::version::PgVersion;
 use kubiq_proto::db::DbConnState;
 
-/// A connection's server version, while it is connected.
+/// A connection's SQL dialect.
+fn conn_dialect(db: &DbState, conn: DbConnId) -> Dialect {
+    db.connection(conn)
+        .map_or(Dialect::Generic, |c| Dialect::from(c.config.kind))
+}
+
+/// A PostgreSQL connection's server version, while it is connected. It gates the PostgreSQL
+/// options and the HypoPG probe, so any other server has none.
 fn conn_version(db: &DbState, conn: DbConnId) -> Option<PgVersion> {
+    if conn_dialect(db, conn) != Dialect::Postgres {
+        return None;
+    }
     match db.state_of(conn) {
         DbConnState::Connected { server } => PgVersion::from_server_version(server),
         _ => None,
@@ -190,6 +200,7 @@ impl AppState {
         plan.forced = dialog.format;
         if let Some(c) = conn {
             plan.read_only = db.is_read_only(c);
+            plan.dialect = conn_dialect(db, c);
             plan.version = conn_version(db, c);
         }
         // A query and a connection without a plan: explain the query.
@@ -225,6 +236,7 @@ impl AppState {
         open.db.connection(conn)?;
         let mut plan = DbPlanTab::empty(Some(conn), database, sql);
         plan.read_only = open.db.is_read_only(conn);
+        plan.dialect = conn_dialect(&open.db, conn);
         plan.version = conn_version(&open.db, conn);
         plan.generic_plan = kubiq_db::pg::plan::capture::has_parameters(&plan.sql)
             && kubiq_db::pg::plan::capture::ExplainGates::of(plan.version, false).generic_plan;
@@ -286,7 +298,7 @@ impl AppState {
                     if raw.len() > max {
                         return Err(too_big());
                     }
-                    let raw = String::from_utf8_lossy(&raw).into_owned();
+                    let raw = kubiq_db::mssql::plan::xml::decode(&raw);
                     let raw = if kubiq_db::pg::plan::doc::is_plan_doc(&name) {
                         let doc = kubiq_db::pg::plan::doc::read(&raw);
                         doc.plans.first().map(|p| p.raw.clone()).unwrap_or_default()
@@ -320,9 +332,21 @@ impl AppState {
 
     /// Show another plan of a paste that holds several.
     pub fn db_plan_pick(&mut self, key: &str, index: usize, cx: &mut Context<Self>) {
-        let job = self
-            .db_plan_mut(key, cx)
-            .and_then(|tab| tab.pick_job(index));
+        let Some(project) = self.project(cx) else {
+            return;
+        };
+        let Some(tab) = self.db_plan_mut(key, cx) else {
+            return;
+        };
+        // the loop's agent loses the plan here: it hears that before the plan's id goes
+        let tell = tab
+            .pick_drops_agents(index)
+            .then(|| tab.end_loop("the user opened another statement of the batch"))
+            .flatten();
+        let job = tab.pick_job(index);
+        if let Some((agent, text)) = tell {
+            self.db_plan_tell(project, agent, text);
+        }
         if let Some((generation, job)) = job {
             self.db_plan_spawn(key.to_string(), generation, job, cx);
         }
@@ -355,7 +379,7 @@ impl AppState {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let text = tab.document(name, now);
-        let file = kubiq_db::pg::plan::doc::file_name(tab.short_title());
+        let file = tab.file_name();
         self.db_plan_save_as(&file, text, window, cx);
     }
 
@@ -426,6 +450,7 @@ impl AppState {
         );
         plan.read_only = tab.effective_read_only(locked);
         plan.source = Some(session);
+        plan.dialect = conn_dialect(&open.db, conn);
         plan.version = conn_version(&open.db, conn);
         let key = plan.key.clone();
         open.db.plans.push(plan);
@@ -449,7 +474,10 @@ impl AppState {
             return;
         };
         // only on a connected PostgreSQL connection: the version says it is one
-        let Some(conn) = tab.conn.filter(|_| tab.version.is_some()) else {
+        let Some(conn) = tab
+            .conn
+            .filter(|_| tab.version.is_some() && tab.dialect == Dialect::Postgres)
+        else {
             return;
         };
         if tab.hypopg.is_some() || tab.probe.is_some() {
@@ -582,7 +610,7 @@ impl AppState {
             return;
         }
         if tab.analyze && !tab.read_only {
-            let check = kubiq_db::pg::plan::classify(&tab.sql, Dialect::Postgres);
+            let check = kubiq_db::pg::plan::classify(&tab.sql, tab.dialect);
             if check.needs_confirm() {
                 tab.confirm = Some(check);
                 cx.notify();
@@ -664,6 +692,21 @@ impl AppState {
         let Some(conn) = tab.conn else {
             return;
         };
+        if tab.sql_redacted && tab.dialect != Dialect::Postgres {
+            tab.confirm = None;
+            tab.error =
+                Some("The literals of this statement are redacted, so it cannot run again.".into());
+            // the loop's Re-explain stops here: the agent hears that
+            let ran = tab.applying.as_ref().is_some_and(|a| a.ran);
+            let tell = ran
+                .then(|| tab.end_loop("the plan's statement is redacted and cannot run again"))
+                .flatten();
+            if let Some((agent, text)) = tell {
+                self.db_plan_tell(project, agent, text);
+            }
+            cx.notify();
+            return;
+        }
         let request = DbQueryRequest {
             conn,
             session: tab.session,
@@ -756,7 +799,10 @@ impl AppState {
                     Some(old) => Before::Plan(Box::new(old)),
                     None => Before::None,
                 };
-                tab.index = 0;
+                // the same statement of a SQL Server batch stays on screen, and is compared
+                if tab.engine() != Engine::SqlServer {
+                    tab.index = 0;
+                }
                 let key = tab.key.clone();
                 let (generation, job) = tab.job(plan.raw, before);
                 self.db_plan_spawn(key.clone(), generation, job, cx);
@@ -765,7 +811,7 @@ impl AppState {
             Ok(_) => tab.error = Some("Re-explain failed: no plan in the answer".into()),
             // an analyze inside an open read-write transaction: nothing ran, the confirm asks
             Err(failure) if failure.kind == kubiq_proto::db::DbFailureKind::NeedsConfirm => {
-                let check = kubiq_db::pg::plan::classify(&tab.sql, Dialect::Postgres);
+                let check = kubiq_db::pg::plan::classify(&tab.sql, tab.dialect);
                 tab.confirm = Some(check.in_transaction());
             }
             Err(failure) => {
@@ -1133,6 +1179,10 @@ impl AppState {
                 let mut tab = DbPlanTab::empty(p.conn, p.database.clone(), p.sql.clone());
                 tab.title = format!("Plan · {}", p.title);
                 tab.redact = p.redacted;
+                tab.sql_redacted = p.redacted;
+                if let Some(c) = p.conn {
+                    tab.dialect = conn_dialect(&open.db, c);
+                }
                 tab.version = p.conn.and_then(|c| conn_version(&open.db, c));
                 tab.read_only = p.conn.is_none_or(|c| open.db.is_read_only(c));
                 tab.adopt(&state);

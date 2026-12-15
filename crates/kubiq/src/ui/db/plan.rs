@@ -19,6 +19,7 @@ use kubiq_proto::db::{Plan, PlanFormat, PlanNode};
 use kubiq_proto::ids::DbSessionId;
 
 use crate::app::AppState;
+use crate::state::db::analyzer::raw_text::RawText;
 use crate::theme::{self, Family, Role};
 use crate::ui::kit::{choice_pill, ghost_button, mono};
 
@@ -232,27 +233,39 @@ pub enum PlanAction {
 /// A plan and how it is being read: which nodes are folded, tree or raw.
 pub struct PlanState {
     pub plan: Plan,
-    /// A PostgreSQL JSON plan, read and checked (`kubiq_db::pg::plan`): the top findings shown
-    /// over the tree, and what "Open in analyzer" opens.
+    /// A plan the analyzer reads: PostgreSQL JSON or a SQL Server showplan, read and checked
+    /// (`kubiq_db::pg::plan`). The top findings shown over the tree, and what "Open in
+    /// analyzer" opens. Of a batch with several plans, the first.
     pub analysis: Option<kubiq_db::pg::plan::Analysis>,
+    /// How many statements of the text have a plan.
+    pub statements: usize,
     /// The statement explained, for the analyzer's title and its Re-explain.
     pub sql: String,
     pub collapsed: HashSet<Vec<usize>>,
     pub hot: Option<Vec<usize>>,
     pub metric: Option<Metric>,
     pub raw: bool,
+    /// The Raw view's text, made with the plan.
+    pub raw_text: RawText,
 }
 
 impl PlanState {
     pub fn new(plan: Plan) -> Self {
-        let analysis = (plan.format == PlanFormat::Json)
-            .then(|| kubiq_db::pg::plan::analyze(&plan.raw).ok())
-            .flatten();
+        let mut all = match plan.format {
+            PlanFormat::Json | PlanFormat::Xml => {
+                kubiq_db::pg::plan::analyze_as(&plan.raw, None).unwrap_or_default()
+            }
+            PlanFormat::Text | PlanFormat::Table => Vec::new(),
+        };
+        let statements = all.len();
+        let analysis = (!all.is_empty()).then(|| all.swap_remove(0));
         Self {
             analysis,
+            statements,
             sql: String::new(),
             hot: hottest(&plan.root),
             metric: metric_of(&plan.root),
+            raw_text: RawText::new(&plan.raw),
             plan,
             collapsed: HashSet::new(),
             raw: false,
@@ -305,6 +318,10 @@ pub fn view(
         format_name(state.plan.format),
         if measured { " · analyzed" } else { "" },
     );
+    let summary = match state.statements {
+        0 | 1 => summary,
+        n => format!("{summary} · findings of plan 1 of {n}"),
+    };
     let header = div()
         .flex()
         .flex_row()
@@ -379,7 +396,7 @@ pub fn view(
         .filter(|_| !state.raw);
 
     let body = if state.raw {
-        raw(session, result, &state.plan.raw)
+        super::super::analyzer::raw_text::view(&format!("{session}-{result}"), &state.raw_text)
     } else {
         tree(session, result, state, cx)
     };
@@ -391,26 +408,6 @@ pub fn view(
         .child(header)
         .children(top)
         .child(body)
-        .into_any_element()
-}
-
-/// The engine's own output, a line per row so its indentation survives.
-fn raw(session: DbSessionId, result: usize, text: &str) -> AnyElement {
-    div()
-        .id(crate::ui::eid2("db-plan-raw-scroll", session, result))
-        .flex_1()
-        .min_h(px(0.))
-        .overflow_scroll()
-        .p_2()
-        .children(text.lines().map(|line| {
-            div()
-                .flex_none()
-                .whitespace_nowrap()
-                .font_family(theme::MONO_FONT)
-                .text_size(theme::font(Family::Content, Role::Dense))
-                .text_color(theme::text())
-                .child(SharedString::from(line.to_string()))
-        }))
         .into_any_element()
 }
 
@@ -627,6 +624,34 @@ mod tests {
         assert!(state.collapsed.is_empty());
         state.apply(PlanAction::Raw(true));
         assert!(state.raw);
+    }
+
+    #[test]
+    fn the_analyzer_opens_postgres_and_sql_server_plans_only() {
+        let state = |raw: &str, format| {
+            PlanState::new(Plan {
+                root: PlanNode::new("x"),
+                raw: raw.into(),
+                format,
+            })
+        };
+        let op = "<QueryPlan><RelOp PhysicalOp=\"Table Scan\"/></QueryPlan>";
+        let xml = format!("<ShowPlanXML><StmtSimple>{op}</StmtSimple></ShowPlanXML>");
+        let s = state(&xml, PlanFormat::Xml);
+        assert!(s.analysis.is_some());
+        assert_eq!(s.statements, 1);
+        assert_eq!(s.raw_text.exact.as_ref(), xml);
+        let pg = "[{\"Plan\": {\"Node Type\": \"Result\"}}]";
+        assert!(state(pg, PlanFormat::Json).analysis.is_some());
+        // MySQL and SQLite: the raw text, and no analyzer
+        for format in [PlanFormat::Text, PlanFormat::Table] {
+            let s = state("-> Table scan on t", format);
+            assert!(s.analysis.is_none());
+            assert_eq!(s.raw_text.exact.as_ref(), "-> Table scan on t");
+        }
+        // a batch with no plan of its own
+        let set = "<ShowPlanXML><StmtSimple StatementText=\"SET @a = 1\"/></ShowPlanXML>";
+        assert!(state(set, PlanFormat::Xml).analysis.is_none());
     }
 
     #[test]

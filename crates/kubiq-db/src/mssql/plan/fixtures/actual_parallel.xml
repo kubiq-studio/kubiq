@@ -1,0 +1,31 @@
+<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan" Version="1.564" Build="16.0.1000.6">
+<BatchSequence><Batch><Statements>
+<StmtSimple StatementId="1" StatementText="SELECT COUNT(*) FROM dbo.orders WHERE total &gt; 10" StatementType="SELECT" StatementSubTreeCost="12.4">
+<QueryPlan DegreeOfParallelism="2" CompileTime="5" MemoryGrant="2048">
+<MemoryGrantInfo SerialRequiredMemory="512" GrantedMemory="2048" MaxUsedMemory="640"/>
+<WaitStats><Wait WaitType="CXPACKET" WaitTimeMs="120" WaitCount="4"/></WaitStats>
+<QueryTimeStats CpuTime="380" ElapsedTime="210"/>
+<RelOp NodeId="0" PhysicalOp="Parallelism" LogicalOp="Gather Streams" EstimateRows="50" EstimateIO="0" EstimateCPU="0.03" AvgRowSize="11" EstimatedTotalSubtreeCost="12.4" EstimateRebinds="0" EstimateRewinds="0" Parallel="1" EstimatedExecutionMode="Row">
+<OutputList/>
+<RunTimeInformation>
+<RunTimeCountersPerThread Thread="0" ActualRows="5000" Batches="0" ActualExecutions="1" ActualExecutionMode="Row" ActualElapsedms="205" ActualCPUms="4"/>
+</RunTimeInformation>
+<Parallelism>
+<RelOp NodeId="1" PhysicalOp="Clustered Index Scan" LogicalOp="Clustered Index Scan" EstimateRows="50" EstimatedRowsRead="900000" EstimateIO="11.9" EstimateCPU="0.4" AvgRowSize="15" EstimatedTotalSubtreeCost="12.37" EstimateRebinds="0" EstimateRewinds="0" Parallel="1" EstimatedExecutionMode="Row">
+<OutputList/>
+<RunTimeInformation>
+<RunTimeCountersPerThread Thread="0" ActualRows="0" ActualExecutions="0"/>
+<RunTimeCountersPerThread Thread="1" ActualRows="2000" ActualRowsRead="400000" ActualExecutions="1" ActualExecutionMode="Row" ActualElapsedms="150" ActualCPUms="140" ActualLogicalReads="6000" ActualPhysicalReads="10" ActualReadAheads="5900"/>
+<RunTimeCountersPerThread Thread="2" ActualRows="3000" ActualRowsRead="500000" ActualExecutions="1" ActualExecutionMode="Row" ActualElapsedms="190" ActualCPUms="180" ActualLogicalReads="7000" ActualPhysicalReads="5" ActualReadAheads="6900"/>
+</RunTimeInformation>
+<IndexScan Ordered="0" Storage="RowStore">
+<Object Database="[shop]" Schema="[dbo]" Table="[orders]" Index="[PK_orders]" IndexKind="Clustered"/>
+<Predicate><ScalarOperator ScalarString="[shop].[dbo].[orders].[total]&gt;(10)"/></Predicate>
+</IndexScan>
+</RelOp>
+</Parallelism>
+</RelOp>
+</QueryPlan>
+</StmtSimple>
+</Statements></Batch></BatchSequence>
+</ShowPlanXML>

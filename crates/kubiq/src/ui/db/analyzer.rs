@@ -1,5 +1,5 @@
-//! The plan analyzer tab (`PanelKind::DbPlan`): one PostgreSQL plan, read by
-//! `kubiq_db::pg::plan`.
+//! The plan analyzer tab (`PanelKind::DbPlan`): one PostgreSQL plan or SQL Server showplan, read
+//! by `kubiq_db::pg::plan`. The words a showplan needs are in [`showplan`].
 //!
 //! Top to bottom: the toolbar (Graph, Table, Stats, Raw; Re-explain; the Analyze and Buffers
 //! toggles; Ask agent; the totals at the right), the analyze confirm when one waits, the view beside
@@ -20,16 +20,16 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, ClickEvent, ClipboardItem, Context, ExternalPaths, Focusable as _, FontWeight,
+    AnyElement, Context, ExternalPaths, Focusable as _, FontWeight,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Rgba,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, point, px,
 };
 use gpui_component::IconName;
 use gpui_component::input::{Textarea, TextareaState};
-use gpui_component::text::TextView;
-use kubiq_db::pg::plan::compare::change;
+use kubiq_db::pg::plan::compare::{Total, change};
 use kubiq_db::pg::plan::findings::{blocks, count, ms};
-use kubiq_db::pg::plan::{Analysis, Direction, Finding, Format, Group, PgNode, Severity};
+use kubiq_db::pg::plan::{Analysis, Direction, Engine, Finding, Format, Group, PgNode, Severity};
+use kubiq_db::sql::Dialect;
 
 use crate::app::AppState;
 use crate::state::db::analyzer::{
@@ -51,6 +51,9 @@ use super::keys::{
     DbPlanDetail, DbPlanDown, DbPlanLeft, DbPlanReexplain, DbPlanRight, DbPlanUp, PLAN_CONTEXT,
 };
 use super::table::{bar, click, strip};
+
+pub mod raw_text;
+mod showplan;
 
 /// The width of the node detail pane.
 const DETAIL_WIDTH: f32 = 320.0;
@@ -243,8 +246,14 @@ fn toolbar(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> AnyElement
     let totals = tab.analysis.as_ref().map(|a| {
         let p = &a.plan;
         match (p.execution_ms, p.planning_ms) {
+            (Some(e), Some(pl)) if showplan::is(a) => format!("{} · compile {}", ms(e), ms(pl)),
             (Some(e), Some(pl)) => format!("{} · planning {}", ms(e), ms(pl)),
             (Some(e), None) => ms(e),
+            _ if showplan::is(a) => format!(
+                "{} · cost {}",
+                if p.summary.analyzed { "actual" } else { "estimated" },
+                p.engine.cost(p.root.total_cost.unwrap_or(0.0))
+            ),
             _ => format!(
                 "estimated · cost {}",
                 kubiq_db::pg::plan::model::number(p.root.total_cost.unwrap_or(0.0))
@@ -266,13 +275,16 @@ fn toolbar(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> AnyElement
                 tab.analyze,
                 click(cx, key, |this, k, _, cx| this.db_plan_toggle_analyze(k, cx)),
             ))
-            .child(toggle_pill(
-                crate::ui::eid("db-plan-buffers", tab.session),
-                "Buffers",
-                theme::accent(),
-                tab.buffers,
-                click(cx, key, |this, k, _, cx| this.db_plan_toggle_buffers(k, cx)),
-            ))
+            // the options of PostgreSQL's EXPLAIN: a showplan has none
+            .children((tab.dialect == Dialect::Postgres).then(|| {
+                toggle_pill(
+                    crate::ui::eid("db-plan-buffers", tab.session),
+                    "Buffers",
+                    theme::accent(),
+                    tab.buffers,
+                    click(cx, key, |this, k, _, cx| this.db_plan_toggle_buffers(k, cx)),
+                )
+            }))
             .children(gated_toggles(tab, key, cx))
         })
         .when(tab.analysis.is_some(), |this| {
@@ -389,6 +401,9 @@ fn toolbar(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> AnyElement
 /// `Timing` (with Analyze). An option the server does not take is not drawn. `Generic plan` on a
 /// server that takes it is drawn off with Analyze, and its tooltip says why.
 fn gated_toggles(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> Vec<AnyElement> {
+    if tab.dialect != Dialect::Postgres {
+        return Vec::new();
+    }
     let gates = tab.gates();
     let generic_offered =
         kubiq_db::pg::plan::capture::ExplainGates::of(tab.version, false).generic_plan;
@@ -474,7 +489,10 @@ pub fn dialog(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
     let conns: Vec<(kubiq_proto::ids::DbConnId, String)> = db
         .connections
         .iter()
-        .filter(|c| c.config.kind == kubiq_db::conn::DbKind::Postgres)
+        .filter(|c| {
+            use kubiq_db::conn::DbKind;
+            matches!(c.config.kind, DbKind::Postgres | DbKind::MsSql)
+        })
         .map(|c| (c.id, c.config.name.clone()))
         .collect();
     let mut conn_labels: Vec<(&str, Option<&str>)> = vec![("None", None)];
@@ -766,10 +784,11 @@ fn confirm_bar(key: &str, text: &str, cx: &mut Context<AppState>) -> AnyElement 
 }
 
 /// `774 ms · 95 %`, or the exclusive cost when nothing was measured.
-fn time_text(n: &PgNode) -> String {
+fn time_text(a: &Analysis, n: &PgNode) -> String {
     match (n.calc.exclusive_ms, n.calc.exclusive_pct) {
         (Some(t), Some(p)) => format!("{} · {p:.0} %", ms(t)),
         (Some(t), None) => ms(t),
+        _ if showplan::is(a) => showplan::cost(a, n).unwrap_or_default(),
         _ => format!(
             "cost {}",
             kubiq_db::pg::plan::model::number(n.calc.exclusive_cost.unwrap_or(0.0).round())
@@ -870,7 +889,7 @@ fn graph(
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(mono(time_text(n), theme::text()).text_size(meta()))
+                .child(mono(time_text(a, n), theme::text()).text_size(meta()))
                 .child(div().flex_1().child(meter(
                     share(a, n),
                     worst.map_or_else(theme::accent, severity_colour),
@@ -938,6 +957,9 @@ fn estimate_text(n: &PgNode) -> String {
 }
 
 fn buffers_text(n: &PgNode) -> String {
+    if let Some(text) = showplan::reads(n) {
+        return text;
+    }
     let b = n.calc.buffers;
     let mut parts = Vec::new();
     if b.shared_hit > 0.0 {
@@ -996,7 +1018,7 @@ fn table(tab: &DbPlanTab, a: &Analysis, key: &str, cx: &mut Context<AppState>) -
         .children(
             TABLE_COLUMNS
                 .iter()
-                .map(|(h, w, n)| cell(*h, *w, *n, theme::text_faint())),
+                .map(|(h, w, n)| cell(showplan::word(a, h), *w, *n, theme::text_faint())),
         );
     let rows = a.plan.nodes().into_iter().map(|n| {
         let id = n.calc.id;
@@ -1006,6 +1028,8 @@ fn table(tab: &DbPlanTab, a: &Analysis, key: &str, cx: &mut Context<AppState>) -
             .calc
             .exclusive_pct
             .map_or_else(|| "—".to_string(), |p| format!("{p:.0}"));
+        let own = n.calc.exclusive_ms.map_or_else(|| "—".to_string(), ms);
+        let (own, pct) = showplan::own(a, n).unwrap_or((own, pct));
         let opt = |v: Option<f64>| v.map_or_else(|| "—".to_string(), count);
         div()
             .id(crate::ui::eid2("db-plan-row", tab.session, id))
@@ -1034,7 +1058,7 @@ fn table(tab: &DbPlanTab, a: &Analysis, key: &str, cx: &mut Context<AppState>) -
             )
             .child(cell(id.to_string(), 36.0, true, theme::text_faint()))
             .child(cell(
-                n.calc.exclusive_ms.map_or_else(|| "—".to_string(), ms),
+                own,
                 92.0,
                 true,
                 tint.unwrap_or_else(theme::text),
@@ -1087,9 +1111,9 @@ fn tile(value: String, caption: &str) -> AnyElement {
         .into_any_element()
 }
 
-fn stat_table(title: &str, rows: Vec<StatRow>, a: &Analysis) -> AnyElement {
+fn stat_table(title: &'static str, rows: Vec<StatRow>, a: &Analysis) -> AnyElement {
     let total = a.plan.summary.execution_ms;
-    let analyzed = a.plan.summary.analyzed;
+    let analyzed = a.plan.summary.timed();
     div()
         .flex()
         .flex_col()
@@ -1103,7 +1127,12 @@ fn stat_table(title: &str, rows: Vec<StatRow>, a: &Analysis) -> AnyElement {
                 .border_b(px(theme::hairline()))
                 .border_color(theme::border())
                 .text_size(meta())
-                .child(cell(title, 240.0, false, theme::text_faint()))
+                .child(cell(
+                    showplan::word(a, title),
+                    240.0,
+                    false,
+                    theme::text_faint(),
+                ))
                 .child(cell("Nodes", 64.0, true, theme::text_faint()))
                 .child(cell(
                     if analyzed { "Exclusive" } else { "Cost" },
@@ -1112,7 +1141,12 @@ fn stat_table(title: &str, rows: Vec<StatRow>, a: &Analysis) -> AnyElement {
                     theme::text_faint(),
                 ))
                 .child(cell("%", 52.0, true, theme::text_faint()))
-                .child(cell("Shared read", 110.0, true, theme::text_faint())),
+                .child(cell(
+                    showplan::word(a, "Shared read"),
+                    110.0,
+                    true,
+                    theme::text_faint(),
+                )),
         )
         .children(rows.into_iter().map(|r| {
             let pct = match total {
@@ -1130,7 +1164,7 @@ fn stat_table(title: &str, rows: Vec<StatRow>, a: &Analysis) -> AnyElement {
                     if analyzed {
                         ms(r.exclusive_ms)
                     } else {
-                        kubiq_db::pg::plan::model::number(r.exclusive_cost.round())
+                        a.plan.engine.cost(r.exclusive_cost)
                     },
                     100.0,
                     true,
@@ -1166,6 +1200,7 @@ fn stats(tab: &DbPlanTab, a: &Analysis) -> AnyElement {
             "Workers launched",
         ));
     }
+    let tiles = showplan::tiles(a).unwrap_or(tiles);
     div()
         .id(crate::ui::eid("db-plan-stats", tab.session))
         .flex_1()
@@ -1178,85 +1213,9 @@ fn stats(tab: &DbPlanTab, a: &Analysis) -> AnyElement {
         .into_any_element()
 }
 
-/// The largest Raw text drawn as selectable text. A larger plan is drawn line by line, with Copy.
-const SELECTABLE_RAW: usize = 1024 * 1024;
-
-/// A fence the text itself does not close.
-fn fenced(text: &str, lang: &str) -> String {
-    let mut fence = "```".to_string();
-    while text.contains(&fence) {
-        fence.push('`');
-    }
-    format!("{fence}{lang}\n{text}\n{fence}")
-}
-
-/// The plan as captured (JSON pretty-printed, any other format as it came), selectable, with a
-/// Copy. The text is made with the plan (`DbPlanTab::raw_text`), not on each frame.
+/// The plan as captured, selectable, with a Copy ([`raw_text`]).
 fn raw(tab: &DbPlanTab) -> AnyElement {
-    let pretty = tab.raw_text.clone();
-    let copy = pretty.clone();
-    let lang = match tab.format {
-        Some(Format::Json) => "json",
-        Some(Format::Xml) => "xml",
-        Some(Format::Yaml) => "yaml",
-        _ => "text",
-    };
-    let body = if pretty.len() <= SELECTABLE_RAW {
-        div()
-            .id(crate::ui::eid("db-plan-raw", tab.session))
-            .flex_1()
-            .min_h(px(0.))
-            .overflow_scroll()
-            .p_2()
-            .cursor_text()
-            .child(
-                TextView::markdown(
-                    crate::ui::eid("db-plan-raw-text", tab.session),
-                    fenced(&pretty, lang),
-                )
-                .selectable(true)
-                .text_size(theme::font(Family::Content, Role::Dense)),
-            )
-    } else {
-        div()
-            .id(crate::ui::eid("db-plan-raw", tab.session))
-            .flex_1()
-            .min_h(px(0.))
-            .overflow_scroll()
-            .p_2()
-            .children(pretty.lines().map(|line| {
-                div()
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .font_family(theme::MONO_FONT)
-                    .text_size(theme::font(Family::Content, Role::Dense))
-                    .text_color(theme::text())
-                    .child(SharedString::from(line.to_string()))
-            }))
-    };
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h(px(0.))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_none()
-                .px_2()
-                .py_1()
-                .child(ghost_button(
-                    crate::ui::eid("db-plan-copy", tab.session),
-                    Some(IconName::Copy),
-                    "Copy",
-                    move |_: &ClickEvent, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(copy.to_string()))
-                    },
-                )),
-        )
-        .child(body)
-        .into_any_element()
+    raw_text::view(&tab.session.to_string(), &tab.raw_text)
 }
 
 /// A figure of the Compare view, or a dash.
@@ -1269,6 +1228,10 @@ fn figure(v: Option<f64>) -> String {
 
 fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
+}
+
+fn total_text(t: &Total, v: Option<f64>) -> String {
+    v.map_or_else(|| "—".to_string(), |v| t.text(v))
 }
 
 /// `-75 %`, coloured: less is better, so a drop is `success` and a rise is `danger`.
@@ -1313,15 +1276,20 @@ fn compare_view(tab: &DbPlanTab) -> AnyElement {
             .py_0p5()
             .text_size(theme::font(Family::Content, Role::Dense))
             .child(cell(t.label, 180.0, false, theme::text()))
-            .child(cell(figure(t.before), 120.0, true, theme::text_muted()))
-            .child(cell(figure(t.after), 120.0, true, theme::text()))
+            .child(cell(total_text(t, t.before), 120.0, true, theme::text_muted()))
+            .child(cell(total_text(t, t.after), 120.0, true, theme::text()))
             .child(change_cell(t.before, t.after, 80.0))
     });
+    let showplan = tab.analysis.as_ref().is_some_and(showplan::is);
+    let cost_of = |v: Option<f64>| match v {
+        Some(v) if showplan => format!("cost {}", Engine::SqlServer.cost(v)),
+        v => format!("cost {}", figure(v)),
+    };
     let side = |s: &Option<kubiq_db::pg::plan::compare::Side>| match s {
         Some(s) => (
             s.label.clone(),
             s.exclusive_ms
-                .map_or_else(|| format!("cost {}", figure(s.exclusive_cost)), ms),
+                .map_or_else(|| cost_of(s.exclusive_cost), ms),
             figure(s.rows),
             s.depth,
         ),
@@ -1569,8 +1537,14 @@ fn detail(tab: &DbPlanTab, a: &Analysis, key: &str, cx: &mut Context<AppState>) 
     let c = &n.calc;
     let hot = c.exclusive_pct.is_some_and(|p| p > 50.0);
     let mut rows = vec![kv(
-        "Exclusive",
-        time_text(n),
+        if c.exclusive_ms.is_none() {
+            showplan::word(a, "Exclusive")
+        } else if showplan::is(a) {
+            "Own time"
+        } else {
+            "Exclusive"
+        },
+        time_text(a, n),
         if hot { theme::danger() } else { theme::text() },
     )];
     if let Some(r) = c.rows {
@@ -1589,7 +1563,7 @@ fn detail(tab: &DbPlanTab, a: &Analysis, key: &str, cx: &mut Context<AppState>) 
         ));
     }
     if let Some(l) = n.actual_loops {
-        rows.push(kv("Loops", count(l), theme::text()));
+        rows.push(kv(showplan::word(a, "Loops"), count(l), theme::text()));
     }
     if let Some(r) = c.removed.filter(|r| *r > 0.0) {
         let pct = c
@@ -1601,7 +1575,9 @@ fn detail(tab: &DbPlanTab, a: &Analysis, key: &str, cx: &mut Context<AppState>) 
     if let Some(f) = &n.filter {
         rows.push(kv("Filter", f.clone(), theme::text()));
     }
-    if tab.buffers && !c.buffers.is_zero() {
+    if let Some(reads) = showplan::reads(n).filter(|r| r != "—") {
+        rows.push(kv("Reads", reads, theme::text()));
+    } else if tab.buffers && !c.buffers.is_zero() {
         rows.push(kv("Buffers", buffers_text(n), theme::text()));
     }
     let on: Vec<&Finding> = a.on_node(c.id).collect();

@@ -180,6 +180,14 @@ pub struct Summary {
     pub has_buffers: bool,
 }
 
+impl Summary {
+    /// Some node has an exclusive time, so time ranks the nodes. Else the cost does: an actual
+    /// showplan of an old SQL Server has rows and no times.
+    pub fn timed(&self) -> bool {
+        self.slowest.is_some()
+    }
+}
+
 /// Compute every [`Calc`] and the [`Summary`].
 pub fn enrich(plan: &mut PgPlan) {
     let mut next = 0;

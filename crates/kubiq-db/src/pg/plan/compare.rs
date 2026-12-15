@@ -4,7 +4,7 @@
 //! Nodes are paired by their place in the tree (the pre-order id). A pair whose labels differ is
 //! marked: the two plans have another shape there, and the figures are not of the same work.
 
-use super::{Analysis, PgNode};
+use super::{Analysis, Engine, PgNode};
 
 /// One total of each side: `Execution`, `Planning`, `Total cost`, the blocks, the node count.
 #[derive(Clone, Debug, PartialEq)]
@@ -12,6 +12,30 @@ pub struct Total {
     pub label: &'static str,
     pub before: Option<f64>,
     pub after: Option<f64>,
+}
+
+/// The total only a showplan has: its figures are small.
+const SUBTREE_COST: &str = "Subtree cost";
+
+impl Total {
+    /// A figure of this total as text: the small costs of a showplan keep their digits.
+    pub fn text(&self, v: f64) -> String {
+        if self.label == SUBTREE_COST {
+            Engine::SqlServer.cost(v)
+        } else {
+            super::model::number((v * 100.0).round() / 100.0)
+        }
+    }
+
+    /// A figure of this total, rounded for an answer.
+    pub fn round(&self, v: f64) -> f64 {
+        let engine = if self.label == SUBTREE_COST {
+            Engine::SqlServer
+        } else {
+            Engine::Postgres
+        };
+        engine.round_cost(v)
+    }
 }
 
 /// One node of each side, at the same place in the tree.
@@ -61,7 +85,11 @@ fn side(n: &PgNode) -> Side {
         depth: n.calc.depth,
         exclusive_ms: n.calc.exclusive_ms,
         exclusive_cost: n.calc.exclusive_cost,
-        rows: n.calc.rows.or(n.plan_rows),
+        rows: n.calc.rows.or(if n.showplan.is_some() {
+            n.calc.plan_rows
+        } else {
+            n.plan_rows
+        }),
     }
 }
 
@@ -85,19 +113,35 @@ pub fn compare(before: &Analysis, after: &Analysis) -> Comparison {
         before: f(before),
         after: f(after),
     };
-    let totals = vec![
-        total("Execution ms", &|a| a.plan.execution_ms),
-        total("Planning ms", &|a| a.plan.planning_ms),
-        total("Total cost", &|a| a.plan.root.total_cost),
-        total("Shared hit blocks", &|a| {
-            Some(a.plan.summary.buffers.shared_hit)
-        }),
-        total("Shared read blocks", &|a| {
-            Some(a.plan.summary.buffers.shared_read)
-        }),
-        total("Temp blocks", &|a| Some(a.plan.summary.buffers.temp())),
-        total("Nodes", &|a| Some(a.plan.summary.nodes as f64)),
-    ];
+    let totals =
+        if before.plan.engine == Engine::SqlServer || after.plan.engine == Engine::SqlServer {
+            let reads = |a: &Analysis| a.plan.statement.as_ref().and_then(|s| s.reads);
+            vec![
+                total("Execution ms", &|a| a.plan.execution_ms),
+                total("Compile ms", &|a| a.plan.planning_ms),
+                total("CPU ms", &|a| {
+                    a.plan.statement.as_ref().and_then(|s| s.cpu_ms)
+                }),
+                total(SUBTREE_COST, &|a| a.plan.root.total_cost),
+                total("Logical reads, pages", &|a| reads(a).map(|r| r.logical)),
+                total("Physical reads, pages", &|a| reads(a).map(|r| r.physical)),
+                total("Operators", &|a| Some(a.plan.summary.nodes as f64)),
+            ]
+        } else {
+            vec![
+                total("Execution ms", &|a| a.plan.execution_ms),
+                total("Planning ms", &|a| a.plan.planning_ms),
+                total("Total cost", &|a| a.plan.root.total_cost),
+                total("Shared hit blocks", &|a| {
+                    Some(a.plan.summary.buffers.shared_hit)
+                }),
+                total("Shared read blocks", &|a| {
+                    Some(a.plan.summary.buffers.shared_read)
+                }),
+                total("Temp blocks", &|a| Some(a.plan.summary.buffers.temp())),
+                total("Nodes", &|a| Some(a.plan.summary.nodes as f64)),
+            ]
+        };
     let (b, a) = (before.plan.nodes(), after.plan.nodes());
     let nodes = (0..b.len().max(a.len()))
         .map(|id| NodePair {
@@ -125,6 +169,13 @@ pub fn summary(c: &Comparison) -> String {
             format!("{v:.2}")
         }
     };
+    let text = |t: &Total, v: f64| {
+        if t.label == SUBTREE_COST {
+            Engine::SqlServer.cost(v)
+        } else {
+            fmt(v)
+        }
+    };
     let mut lines: Vec<String> = c
         .totals
         .iter()
@@ -132,7 +183,7 @@ pub fn summary(c: &Comparison) -> String {
             (Some(b), Some(a)) if b != a => {
                 let pct =
                     change(t.before, t.after).map_or_else(String::new, |p| format!(" ({p:+.0} %)"));
-                Some(format!("{}: {} → {}{pct}", t.label, fmt(b), fmt(a)))
+                Some(format!("{}: {} → {}{pct}", t.label, text(t, b), text(t, a)))
             }
             _ => None,
         })

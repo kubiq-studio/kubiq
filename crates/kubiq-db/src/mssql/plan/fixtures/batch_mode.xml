@@ -1,0 +1,25 @@
+<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan" Version="1.564" Build="16.0.1000.6">
+<BatchSequence><Batch><Statements>
+<StmtSimple StatementId="1" StatementText="SELECT region, SUM(total) FROM dbo.sales GROUP BY region ORDER BY region" StatementType="SELECT" StatementSubTreeCost="3">
+<QueryPlan DegreeOfParallelism="1" CompileTime="2">
+<QueryTimeStats CpuTime="100" ElapsedTime="100"/>
+<RelOp NodeId="0" PhysicalOp="Sort" LogicalOp="Sort" EstimateRows="10" EstimatedTotalSubtreeCost="3" EstimatedExecutionMode="Row">
+<OutputList/>
+<RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="10" ActualExecutions="1" ActualExecutionMode="Row" ActualElapsedms="100" ActualCPUms="100"/></RunTimeInformation>
+<Sort Distinct="0"><OrderBy><OrderByColumn Ascending="0"><ColumnReference Table="[sales]" Column="region"/></OrderByColumn></OrderBy>
+<RelOp NodeId="1" PhysicalOp="Compute Scalar" LogicalOp="Compute Scalar" EstimateRows="10" EstimatedTotalSubtreeCost="2.9" EstimatedExecutionMode="Batch">
+<OutputList/>
+<ComputeScalar><DefinedValues><DefinedValue><ColumnReference Column="Expr1003"/><ScalarOperator ScalarString="SUM([total])"/></DefinedValue></DefinedValues>
+<RelOp NodeId="2" PhysicalOp="Hash Match" LogicalOp="Aggregate" EstimateRows="10" EstimatedTotalSubtreeCost="2.8" EstimatedExecutionMode="Batch">
+<OutputList/>
+<RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="10" Batches="1" ActualExecutions="1" ActualExecutionMode="Batch" ActualElapsedms="30" ActualCPUms="30"/></RunTimeInformation>
+<Hash><HashKeysBuild><ColumnReference Table="[sales]" Column="region"/></HashKeysBuild>
+<RelOp NodeId="3" PhysicalOp="Clustered Index Scan" LogicalOp="Clustered Index Scan" EstimateRows="1000000" EstimatedTotalSubtreeCost="1.8" EstimatedExecutionMode="Batch">
+<OutputList/>
+<RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="1000000" Batches="1112" ActualExecutions="1" ActualExecutionMode="Batch" ActualElapsedms="50" ActualCPUms="50"/></RunTimeInformation>
+<IndexScan Storage="ColumnStore"><Object Schema="[dbo]" Table="[sales]" Index="[CCI_sales]" Storage="ColumnStore"/></IndexScan>
+</RelOp></Hash></RelOp></ComputeScalar></RelOp></Sort></RelOp>
+</QueryPlan>
+</StmtSimple>
+</Statements></Batch></BatchSequence>
+</ShowPlanXML>

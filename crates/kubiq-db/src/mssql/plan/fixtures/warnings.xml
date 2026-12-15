@@ -1,0 +1,32 @@
+<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan" Version="1.564" Build="16.0.1000.6">
+<BatchSequence><Batch><Statements>
+<StmtSimple StatementId="1" StatementText="SELECT * FROM a, b ORDER BY 1" StatementType="SELECT" StatementSubTreeCost="9">
+<QueryPlan CompileTime="1">
+<Warnings>
+<PlanAffectingConvert ConvertIssue="Seek Plan" Expression="CONVERT_IMPLICIT(nvarchar(20),[shop].[dbo].[a].[code],0)=[@code]"/>
+<PlanAffectingConvert ConvertIssue="Cardinality Estimate" Expression="CONVERT(varchar(10),[shop].[dbo].[a].[at],120)"/>
+</Warnings>
+<MissingIndexes><MissingIndexGroup Impact="40.2"><MissingIndex Database="[shop]" Schema="[dbo]" Table="[a]"><ColumnGroup Usage="EQUALITY"><Column Name="[code]" ColumnId="2"/></ColumnGroup></MissingIndex></MissingIndexGroup></MissingIndexes>
+<RelOp NodeId="0" PhysicalOp="Sort" LogicalOp="Sort" EstimateRows="10" EstimatedTotalSubtreeCost="9">
+<OutputList/>
+<Warnings><SpillToTempDb SpillLevel="2" SpilledThreadCount="1"/><SortSpillDetails GrantedMemoryKb="1024" UsedMemoryKb="1024" WritesToTempDb="1280" ReadsFromTempDb="1280"/></Warnings>
+<RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="200000" ActualExecutions="1"/></RunTimeInformation>
+<Sort><RelOp NodeId="1" PhysicalOp="Nested Loops" LogicalOp="Inner Join" EstimateRows="200000" EstimatedTotalSubtreeCost="8">
+<OutputList/>
+<Warnings NoJoinPredicate="1"/>
+<RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="200000" ActualExecutions="1"/></RunTimeInformation>
+<NestedLoops Optimized="0">
+<RelOp NodeId="2" PhysicalOp="Table Scan" LogicalOp="Table Scan" EstimateRows="20000" EstimatedTotalSubtreeCost="1">
+<OutputList/>
+<Warnings><ColumnsWithNoStatistics><ColumnReference Schema="[dbo]" Table="[a]" Column="code"/></ColumnsWithNoStatistics></Warnings>
+<RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="20000" ActualExecutions="1"/></RunTimeInformation>
+<TableScan Ordered="0"><Object Schema="[dbo]" Table="[a]"/></TableScan></RelOp>
+<RelOp NodeId="3" PhysicalOp="RID Lookup" LogicalOp="RID Lookup" EstimateRows="10" EstimateRebinds="19999" EstimatedTotalSubtreeCost="6">
+<OutputList><ColumnReference Schema="[dbo]" Table="[b]" Column="name"/></OutputList>
+<RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="200000" ActualExecutions="20000"/></RunTimeInformation>
+<IndexScan Lookup="1"><Object Schema="[dbo]" Table="[b]" IndexKind="Heap"/></IndexScan></RelOp>
+</NestedLoops></RelOp></Sort></RelOp>
+</QueryPlan>
+</StmtSimple>
+</Statements></Batch></BatchSequence>
+</ShowPlanXML>

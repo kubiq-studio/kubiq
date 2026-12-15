@@ -59,6 +59,13 @@ pub enum Rule {
     UnaccountedTime,
     DisabledNode,
     HighStartupCost,
+    // the rules of a showplan (`crate::mssql::plan::findings`)
+    MissingIndex,
+    TypeConversion,
+    NoJoinPredicate,
+    TempdbSpill,
+    MissingStatistics,
+    KeyLookup,
 }
 
 /// A candidate change. Nothing applies it on its own.

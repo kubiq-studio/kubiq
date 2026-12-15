@@ -145,8 +145,10 @@ analyze** executes the statement and measures it, so it asks first. On PostgreSQ
 names the statement's class (writes, may write, unknown), and the statement runs in a transaction
 that is rolled back. Inside a read-write transaction the session left open, every analyze asks
 (`DbFailureKind::NeedsConfirm`, then a confirmed resend), because it runs in that transaction under
-a savepoint that is rolled back to. A PostgreSQL plan adds its three worst findings and **Open in analyzer** (see
-[the plan analyzer](./workbench-db-plan.md)). The toolbar is flush chrome
+a savepoint that is rolled back to. On SQL Server the question says that a `COMMIT` in the batch
+keeps the changes. A PostgreSQL or SQL Server plan adds its three worst findings
+and **Open in analyzer**. The raw text of every engine is selectable, and its **Copy** takes the
+engine's exact output (see [the plan analyzer](./workbench-db-plan.md)). The toolbar is flush chrome
 (buttons full height, icon beside each label, no margin). The result grid is dense: the explorer's
 row height, the `Dense` text role, 6px cell padding. A read-only toggle sits in the toolbar as an
 icon-only button, yellow (`warning`) while on, locked on for a read-only connection; its tab takes
@@ -483,7 +485,7 @@ Views, sequences, triggers and check constraints are never written. The DBML's r
 
 - [The workbench](./workbench.md) — the rail, opt-in modes, the dock and the settings dialog
 - [DB advanced mode](./workbench-db-advanced.md) — the PostgreSQL property views, Admin panels and jobs
-- [The plan analyzer](./workbench-db-plan.md) — the PostgreSQL plan tab and `*.pgplan.md`
+- [The plan analyzer](./workbench-db-plan.md) — the PostgreSQL and SQL Server plan tab and `*.pgplan.md`
 - [Transport contract](../tech/transport-contract.md) — the database family
 - [Decision register](../tech/decisions.md) — `D199`, `D200`, `D201` and `D263`
 - [UI and design](../tech/ui-and-design.md) — the `db_*` tokens and the kit the explorer is built from

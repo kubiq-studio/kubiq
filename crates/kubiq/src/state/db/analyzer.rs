@@ -1,5 +1,5 @@
-//! One plan analyzer tab (`PanelKind::DbPlan`): a PostgreSQL plan read by `kubiq_db::pg::plan`,
-//! the view it is shown in, the selected node, and the toggles a Re-explain sends.
+//! One plan analyzer tab (`PanelKind::DbPlan`): a PostgreSQL plan or a SQL Server showplan, read
+//! by `kubiq_db::pg::plan`, the view it is shown in, the selected node, and the toggles a Re-explain sends.
 //!
 //! The tab is opened from a SQL tab's plan result ("Open in analyzer") with that plan, and keeps
 //! the statement, the connection and the database. Re-explain needs only the SQL tab's read-only
@@ -23,15 +23,23 @@
 
 use std::collections::HashMap;
 
-use gpui::{App, Entity, Global, ScrollHandle, SharedString};
+use gpui::{App, Entity, Global, ScrollHandle};
 use gpui_component::input::TextareaState;
 use kubiq_db::pg::plan::capture::ExplainGates;
 use kubiq_db::pg::plan::compare::{Comparison, compare};
-use kubiq_db::pg::plan::{Analysis, AnalyzeCheck, Format, PgNode, Severity, doc, hypo, redact};
+use kubiq_db::pg::plan::{
+    Analysis, AnalyzeCheck, Engine, Format, PgNode, Severity, doc, hypo, redact,
+};
 use kubiq_db::pg::version::PgVersion;
+use kubiq_db::sql::Dialect;
 use kubiq_proto::db::{DbPlanAgentState, DbPlanNote, DbPlanProposal, DbPlanShared};
 use kubiq_proto::ids::{DbConnId, DbPlanId, DbQueryId, DbSessionId, ProjectId};
 use kubiq_proto::work::AgentId;
+
+pub mod raw_text;
+#[cfg(test)]
+mod showplan_tests;
+use raw_text::RawText;
 
 /// What every plan tab key starts with.
 const PREFIX: &str = "dbplan:";
@@ -113,20 +121,11 @@ pub struct Loaded {
     pub analysis: Analysis,
     pub layout: Vec<(f32, f32)>,
     pub marks: Vec<NodeMarks>,
-    /// The Raw view's text: a JSON plan pretty-printed, any other plan as it came.
-    pub raw_text: String,
+    pub raw_text: RawText,
     /// `None` with `keep` set: the tab keeps the comparison it has.
     pub compare: Option<(Comparison, [String; 2])>,
     pub keep: bool,
     pub keep_place: bool,
-}
-
-/// The Raw view's text.
-pub fn raw_text(raw: &str) -> String {
-    serde_json::from_str::<serde_json::Value>(raw)
-        .ok()
-        .and_then(|v| serde_json::to_string_pretty(&v).ok())
-        .unwrap_or_else(|| raw.to_string())
 }
 
 impl PlanJob {
@@ -135,6 +134,11 @@ impl PlanJob {
         let mut all = kubiq_db::pg::plan::analyze_as(&self.raw, self.format)?;
         let count = all.len();
         let index = self.index.min(count - 1);
+        // Two statements of one SQL Server batch are not two plans of one statement.
+        let unlike = matches!(self.before, Before::None)
+            && count >= 2
+            && all[0].plan.statement.as_ref().map(|s| &s.text)
+                != all[1].plan.statement.as_ref().map(|s| &s.text);
         let two = |a: &str, b: &str| [a.to_string(), b.to_string()];
         let (compare, keep) = match self.before {
             Before::Keep => (None, true),
@@ -154,13 +158,14 @@ impl PlanJob {
             ),
             Before::None => (None, false),
         };
+        let compare = compare.filter(|_| !unlike);
         let analysis = all.swap_remove(index);
         Ok(Loaded {
             count,
             index,
             layout: layout(&analysis),
             marks: marks(&analysis),
-            raw_text: raw_text(&self.raw),
+            raw_text: RawText::new(&self.raw),
             analysis,
             compare,
             keep,
@@ -205,6 +210,9 @@ impl AnalyzeDialog {
 /// The dialog's line under the plan field: the format detected, or the one forced.
 pub fn detected(plan: &str, forced: Option<Format>) -> String {
     let t = plan.trim();
+    if forced.is_none() && kubiq_db::mssql::plan::is_showplan(t) {
+        return "Detected: SQL Server showplan.".into();
+    }
     if t.is_empty() {
         return "Paste EXPLAIN output: JSON, XML, YAML or text.".into();
     }
@@ -303,9 +311,15 @@ pub struct DbPlanTab {
     pub session: DbSessionId,
     /// `None` for a pasted plan or a document's: nothing to re-explain on.
     pub conn: Option<DbConnId>,
+    /// The connection's SQL dialect. It decides the toggles Re-explain offers and how a
+    /// statement is classed before an analyze. PostgreSQL for a plan with no connection.
+    pub dialect: Dialect,
     pub database: Option<String>,
     /// The statement the plan is of.
     pub sql: String,
+    /// The statement came redacted, so Re-explain cannot run it. SQL Server reads a `$1` as
+    /// money, and would plan another statement without an error.
+    pub sql_redacted: bool,
     /// The tab label: `Plan · <first words>`.
     pub title: String,
     /// The plan as read, `None` while the first one is out or when it did not read.
@@ -344,7 +358,7 @@ pub struct DbPlanTab {
     /// The last job's number.
     pub generation: u64,
     /// The Raw view's text, made with the plan.
-    pub raw_text: SharedString,
+    pub raw_text: RawText,
     /// The plan compared with another, and the two sides' labels.
     pub compare: Option<(Comparison, [String; 2])>,
     /// Save plan… replaces the literals with `$n` placeholders (§12.2).
@@ -434,9 +448,11 @@ impl DbPlanTab {
             key: db_plan_key(session),
             session,
             conn,
+            dialect: Dialect::Postgres,
             database,
             title: plan_title(&sql),
             sql,
+            sql_redacted: false,
             analysis: None,
             raw: String::new(),
             format: None,
@@ -457,7 +473,7 @@ impl DbPlanTab {
             forced: None,
             reading: None,
             generation: 0,
-            raw_text: SharedString::default(),
+            raw_text: RawText::default(),
             compare: None,
             redact: false,
             source: None,
@@ -484,22 +500,12 @@ impl DbPlanTab {
 
     /// The plan as the host keeps it for agents, under `id`: redacted when Redact literals is on.
     pub fn shared(&self, id: DbPlanId) -> DbPlanShared {
-        let (sql, raw) = if self.redact {
-            redact::redact(&self.sql, &self.raw)
-        } else {
-            (self.sql.clone(), self.raw.clone())
-        };
-        // The tab's title holds the statement's first words: with Redact on, it is made again
-        // from the redacted statement, so no literal leaves in it.
-        let title = if self.redact && !sql.trim().is_empty() {
-            let t = plan_title(&sql);
-            t.strip_prefix("Plan · ")
-                .unwrap_or(&t)
-                .trim_end_matches('…')
-                .to_string()
-        } else {
-            self.short_title().to_string()
-        };
+        // The plan tools read the first plan of a text. Of a batch's showplan they get the
+        // statement on screen, so a node id means the same on both sides.
+        let one = (self.count > 1 && self.engine() == Engine::SqlServer)
+            .then(|| kubiq_db::mssql::plan::xml::one_statement(&self.raw, self.index))
+            .flatten();
+        let (title, sql, raw) = self.outgoing(one.as_ref().unwrap_or(&self.raw));
         DbPlanShared {
             id,
             title,
@@ -509,6 +515,80 @@ impl DbPlanTab {
             database: self.database.clone(),
             redacted: self.redact,
         }
+    }
+
+    /// The title, the statement and the plan as they leave the tab: every way out takes them from
+    /// here. With [`Self::redact`], each is redacted, and a plan that cannot be read is left out.
+    fn outgoing(&self, raw: &str) -> (String, String, String) {
+        if !self.redact {
+            return (
+                self.short_title().to_string(),
+                self.sql.clone(),
+                raw.to_string(),
+            );
+        }
+        // `raw` is newer than `analysis` while a read runs.
+        let readable = if self.reading.is_some() {
+            kubiq_db::pg::plan::analyze_as(raw, self.forced).is_ok()
+        } else {
+            self.analysis.is_some()
+        };
+        let (sql, raw) = if readable {
+            redact::redact(&self.sql, raw)
+        } else {
+            use kubiq_db::mssql::plan::redact as tsql;
+            let sql = if self.dialect == Dialect::MsSql || raw.contains("ShowPlanXML") {
+                tsql::redact(&self.sql, "").0
+            } else {
+                redact::redact(&self.sql, "").0
+            };
+            let left = if raw.trim().is_empty() {
+                ""
+            } else {
+                tsql::LEFT_OUT
+            };
+            (sql, left.to_string())
+        };
+        // The tab's title holds the statement's first words: it is made again from the redacted
+        // statement, so no literal leaves in it.
+        let title = if sql.trim().is_empty() {
+            redact::redact(self.short_title(), "").0
+        } else {
+            short(&plan_title(&sql)).to_string()
+        };
+        (title, sql, raw)
+    }
+
+    /// The `*.pgplan.md` name [`Self::document`] saves under, made from the title that leaves.
+    pub fn file_name(&self) -> String {
+        doc::file_name(&self.outgoing(&self.raw).0)
+    }
+
+    /// Picking `index` takes the plan away from its agents: they hold one statement of a showplan
+    /// ([`Self::shared`]), and another one is another plan.
+    pub fn pick_drops_agents(&self, index: usize) -> bool {
+        index < self.count && index != self.index && self.engine() == Engine::SqlServer
+    }
+
+    /// Stop waiting on an applied proposal that gets no new plan: the agent to tell, and the
+    /// text. `None` when the tab waits on none.
+    pub fn end_loop(&mut self, why: &str) -> Option<(Option<AgentId>, String)> {
+        let plan = self.plan_id?;
+        let applying = self.applying.take()?;
+        let why = if applying.ran {
+            format!("the statement ran, but {why}")
+        } else {
+            format!("the result of the statement is not known, because {why}")
+        };
+        Some((applying.agent, loop_failed(&applying, plan, &why)))
+    }
+
+    /// The server the plan on screen comes from.
+    pub fn engine(&self) -> Engine {
+        self.analysis
+            .as_ref()
+            .map(|a| a.plan.engine)
+            .unwrap_or_default()
     }
 
     /// Take what agents left on the plan.
@@ -531,6 +611,7 @@ impl DbPlanTab {
         } else {
             ""
         };
+        let engine = self.engine().label();
         let finding = |i: usize| {
             self.analysis
                 .as_ref()
@@ -539,17 +620,17 @@ impl DbPlanTab {
         };
         let (question, node) = match about {
             AskAbout::Plan => (
-                "Why is this PostgreSQL plan slow, and what would make it faster?".to_string(),
+                format!("Why is this {engine} plan slow, and what would make it faster?"),
                 self.selected,
             ),
             AskAbout::Node(n) => (
-                format!("Why is node {n} of this PostgreSQL plan slow, and what would help it?"),
+                format!("Why is node {n} of this {engine} plan slow, and what would help it?"),
                 n,
             ),
             AskAbout::Finding(i) => {
                 let (title, node) = finding(i).unwrap_or_default();
                 (
-                    format!("Fix finding {i} (\"{title}\") of this PostgreSQL plan."),
+                    format!("Fix finding {i} (\"{title}\") of this {engine} plan."),
                     node.unwrap_or(self.selected),
                 )
             }
@@ -639,7 +720,7 @@ impl DbPlanTab {
                 self.format = Some(l.analysis.format);
                 self.layout = l.layout;
                 self.marks = l.marks;
-                self.raw_text = l.raw_text.into();
+                self.raw_text = l.raw_text;
                 if !l.keep {
                     self.compare = l.compare;
                     self.what_if = None;
@@ -652,7 +733,7 @@ impl DbPlanTab {
                 self.analysis = None;
                 self.layout.clear();
                 self.marks.clear();
-                self.raw_text = SharedString::default();
+                self.raw_text = RawText::default();
                 self.compare = None;
                 self.error = Some(format!("Plan not read: {e}"));
             }
@@ -682,7 +763,15 @@ impl DbPlanTab {
         if index >= self.count || index == self.index {
             return None;
         }
+        let drops = self.pick_drops_agents(index);
         self.index = index;
+        if drops {
+            self.plan_id = None;
+            self.agent = None;
+            self.agent_title.clear();
+            self.notes.clear();
+            self.proposals.clear();
+        }
         let raw = self.raw.clone();
         Some(self.job(raw, Before::Keep))
     }
@@ -697,22 +786,16 @@ impl DbPlanTab {
             Format::Yaml => "yaml",
             Format::Text => "txt",
         };
-        let name = doc::file_name(self.short_title());
+        let (title, _, raw) = self.outgoing(&self.raw);
+        let name = doc::file_name(&title);
         let stem = name.strip_suffix(doc::SUFFIX).unwrap_or(&name);
-        let raw = if self.redact {
-            redact::redact(&self.sql, &self.raw).1
-        } else {
-            self.raw.clone()
-        };
         (format!("{stem}.{ext}"), raw)
     }
 
-    /// The title without `Plan · ` and without a trailing `…`.
-    pub fn short_title(&self) -> &str {
-        self.title
-            .strip_prefix("Plan · ")
-            .unwrap_or(&self.title)
-            .trim_end_matches('…')
+    /// The title without `Plan · ` and without a trailing `…`. Not redacted: what leaves the tab
+    /// takes its title from [`Self::outgoing`].
+    fn short_title(&self) -> &str {
+        short(&self.title)
     }
 
     /// The `*.pgplan.md` text this plan saves as (§11.7): the plan verbatim, the statement, and
@@ -720,7 +803,11 @@ impl DbPlanTab {
     /// literals of the statement and the plan are `$n` placeholders (§12.2).
     pub fn document(&self, connection: Option<String>, now_secs: u64) -> String {
         let mut options = Vec::new();
-        if self.conn.is_some() {
+        if self.conn.is_some() && self.dialect != Dialect::Postgres {
+            if self.analyze {
+                options.push("analyze".to_string());
+            }
+        } else if self.conn.is_some() {
             let gates = self.gates();
             for (on, name) in [
                 (self.analyze, "analyze"),
@@ -738,9 +825,9 @@ impl DbPlanTab {
         if self.redact {
             options.push("redacted".to_string());
         }
-        let title = self.short_title();
+        let (title, sql, raw) = self.outgoing(&self.raw);
         let meta = doc::Meta {
-            title: title.to_string(),
+            title,
             format: self.format,
             captured: doc::timestamp(now_secs),
             source: if self.conn.is_some() {
@@ -753,11 +840,6 @@ impl DbPlanTab {
             database: self.database.clone(),
             server_version: self.version.map(|v| v.0),
             options,
-        };
-        let (sql, raw) = if self.redact {
-            redact::redact(&self.sql, &self.raw)
-        } else {
-            (self.sql.clone(), self.raw.clone())
         };
         let sql = (!sql.trim().is_empty()).then_some(sql.as_str());
         doc::write(&meta, sql, &raw)
@@ -905,6 +987,13 @@ pub fn doc_tab(
     (tab, Some((generation, job)))
 }
 
+fn short(title: &str) -> &str {
+    title
+        .strip_prefix("Plan · ")
+        .unwrap_or(title)
+        .trim_end_matches('…')
+}
+
 /// `Plan · <first words of the statement>`, at most about 32 characters.
 pub fn plan_title(sql: &str) -> String {
     let words: Vec<&str> = sql
@@ -966,7 +1055,7 @@ pub struct StatRow {
     pub count: usize,
     pub exclusive_ms: f64,
     pub exclusive_cost: f64,
-    /// Shared blocks read, exclusive.
+    /// Shared blocks read, exclusive. The logical reads of a showplan.
     pub read: f64,
 }
 
@@ -993,9 +1082,12 @@ fn group(a: &Analysis, key: impl Fn(&PgNode) -> Option<String>) -> Vec<StatRow> 
         r.count += 1;
         r.exclusive_ms += n.calc.exclusive_ms.unwrap_or(0.0);
         r.exclusive_cost += n.calc.exclusive_cost.unwrap_or(0.0);
-        r.read += n.calc.buffers.shared_read;
+        r.read += match &n.showplan {
+            Some(op) => op.reads.map_or(0.0, |r| r.logical),
+            None => n.calc.buffers.shared_read,
+        };
     }
-    let analyzed = a.plan.summary.analyzed;
+    let analyzed = a.plan.summary.timed();
     rows.sort_by(|x, y| {
         let (a, b) = if analyzed {
             (x.exclusive_ms, y.exclusive_ms)
@@ -1348,7 +1440,7 @@ mod tests {
         t.apply(new, new_job.run());
         assert_eq!(t.reading, None);
         assert_eq!(t.analysis.as_ref().unwrap().plan.summary.nodes, 1);
-        assert!(t.raw_text.starts_with("Seq Scan"));
+        assert!(t.raw_text.exact.starts_with("Seq Scan"));
     }
 
     #[test]
@@ -1367,7 +1459,10 @@ mod tests {
         assert_eq!(t.view, PlanView::Graph);
         // pretty JSON in the Raw view
         t.set_plan(PLAN.into());
-        assert!(t.raw_text.contains("\n  {\n    \"Plan\""));
+        let raw_text::Shown::Selectable(shown) = &t.raw_text.shown else {
+            panic!("a small plan is selectable")
+        };
+        assert!(shown.contains("\n  {\n    \"Plan\""));
     }
 
     #[test]

@@ -8,6 +8,41 @@ use serde_json::Value;
 
 use super::enrich::{Calc, Summary};
 
+/// The server a plan comes from. It decides the words and the units the analyzer shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Engine {
+    #[default]
+    Postgres,
+    /// A showplan, read by [`crate::mssql::plan`].
+    SqlServer,
+}
+
+impl Engine {
+    pub fn label(self) -> &'static str {
+        match self {
+            Engine::Postgres => "PostgreSQL",
+            Engine::SqlServer => "SQL Server",
+        }
+    }
+
+    /// A cost as text. SQL Server's costs are often far below 1.
+    pub fn cost(self, v: f64) -> String {
+        match self {
+            Engine::Postgres => number(v.round()),
+            Engine::SqlServer => crate::mssql::plan::cost_text(v),
+        }
+    }
+
+    /// A cost for an agent's answer: two decimals, or six for a showplan.
+    pub fn round_cost(self, v: f64) -> f64 {
+        let unit = match self {
+            Engine::Postgres => 100.0,
+            Engine::SqlServer => 1_000_000.0,
+        };
+        (v * unit).round() / unit
+    }
+}
+
 /// The group a field is shown under in the node detail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Group {
@@ -18,6 +53,11 @@ pub enum Group {
     Io,
     Workers,
     SortHash,
+    /// The groups a showplan adds.
+    Statement,
+    Cost,
+    Time,
+    Warnings,
     /// A field the model does not know.
     Other,
 }
@@ -32,6 +72,10 @@ impl Group {
             Group::Io => "I/O",
             Group::Workers => "Workers",
             Group::SortHash => "Sort / Hash / Memoize",
+            Group::Statement => "Statement",
+            Group::Cost => "Cost",
+            Group::Time => "Time",
+            Group::Warnings => "Warnings",
             Group::Other => "Other",
         }
     }
@@ -92,12 +136,19 @@ macro_rules! pg_node {
             pub extra: BTreeMap<String, Value>,
             #[serde(skip)]
             pub calc: Calc,
+            /// The operator of a SQL Server showplan. `None` for a PostgreSQL node.
+            #[serde(skip)]
+            pub showplan: Option<Box<crate::mssql::plan::Operator>>,
         }
 
         impl PgNode {
             /// Every field the node carries, typed or not, in display form, in declaration order
-            /// and then the unknown fields by name. `Plans` is not a field here.
+            /// and then the unknown fields by name. `Plans` is not a field here. A showplan's
+            /// operator gives its own list.
             pub fn fields(&self) -> Vec<(Group, String, String)> {
+                if let Some(op) = &self.showplan {
+                    return op.fields.clone();
+                }
                 let mut out = Vec::new();
                 $(
                     if let Some(v) = &self.$field {
@@ -237,6 +288,9 @@ impl PgNode {
     /// The one line under the label: the first condition the node has, else its join type or
     /// strategy.
     pub fn detail(&self) -> Option<String> {
+        if let Some(op) = &self.showplan {
+            return op.detail.clone();
+        }
         let conds = [
             &self.hash_cond,
             &self.merge_cond,
@@ -400,6 +454,11 @@ pub struct PgPlan {
     /// What [`super::enrich`] computed for the whole plan.
     #[serde(skip)]
     pub summary: Summary,
+    #[serde(skip)]
+    pub engine: Engine,
+    /// The statement of a SQL Server showplan. `None` for a PostgreSQL plan.
+    #[serde(skip)]
+    pub statement: Option<Box<crate::mssql::plan::Statement>>,
 }
 
 impl PgPlan {

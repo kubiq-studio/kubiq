@@ -10,6 +10,7 @@
 
 pub mod change;
 pub mod ddl;
+pub mod plan;
 pub mod version;
 
 pub use version::MsServer;

@@ -14,6 +14,9 @@
 //! - [`answer`]: the plan tools' answers — one node, a subtree, a comparison
 //! - [`hypo`]: what-if indexes with HypoPG — the index check and the SQL around it
 //!
+//! A SQL Server showplan is read by [`crate::mssql::plan`] into the same model, with
+//! [`Engine::SqlServer`] on the plan: no rule, figure or unit of PostgreSQL is applied to it.
+//!
 //! [`analyze`] reads, enriches and checks in one call. [`digest`] is what an agent gets from
 //! `explain` and `analyze_plan`: a compact summary with the finding ids. All of it is pure: no
 //! driver, no server.
@@ -42,7 +45,7 @@ use serde_json::{Value, json};
 pub use capture::{AnalyzeCheck, WriteClass, classify, explain_options};
 pub use enrich::{Blocks, Calc, Direction, Estimate, Summary};
 pub use findings::{Finding, Rule, Severity, Suggestion};
-pub use model::{Group, PgNode, PgPlan};
+pub use model::{Engine, Group, PgNode, PgPlan};
 pub use read::Format;
 
 /// One plan, read and checked.
@@ -95,6 +98,22 @@ pub fn analyze_as(raw: &str, format: Option<Format>) -> Result<Vec<Analysis>, St
 const DEEP_STACK: usize = 256 * 1024 * 1024;
 
 fn analyze_here(raw: &str, format: Option<Format>) -> Result<Vec<Analysis>, String> {
+    if matches!(format, None | Some(Format::Xml)) && crate::mssql::plan::is_showplan(raw) {
+        if raw.len() > read::MAX_PASTE {
+            return Err(format!(
+                "the plan is larger than {} MiB",
+                read::MAX_PASTE >> 20
+            ));
+        }
+        return Ok(crate::mssql::plan::read(raw)?
+            .into_iter()
+            .map(|plan| Analysis {
+                format: Format::Xml,
+                findings: crate::mssql::plan::findings::findings(&plan),
+                plan,
+            })
+            .collect());
+    }
     read::read(raw, format)?
         .into_iter()
         .map(|(format, v)| {
@@ -120,7 +139,7 @@ pub fn digest(a: &Analysis, top: usize) -> Value {
     let p = &a.plan;
     let s = &p.summary;
     let mut nodes: Vec<&PgNode> = p.nodes();
-    if s.analyzed {
+    if s.timed() {
         nodes.sort_by(|x, y| {
             y.calc
                 .exclusive_ms
@@ -146,9 +165,10 @@ pub fn digest(a: &Analysis, top: usize) -> Value {
                 "detail": n.detail(),
                 "exclusive_ms": c.exclusive_ms.map(round),
                 "percent": c.exclusive_pct.map(round),
-                "exclusive_cost": c.exclusive_cost.map(round),
+                "exclusive_cost": c.exclusive_cost.map(|v| p.engine.round_cost(v)),
                 "rows": c.rows,
-                "plan_rows": n.plan_rows,
+                // a showplan's estimate is over every execution, as its rows are
+                "plan_rows": if n.showplan.is_some() { c.plan_rows } else { n.plan_rows },
                 "loops": n.actual_loops,
             })
         })
@@ -170,6 +190,22 @@ pub fn digest(a: &Analysis, top: usize) -> Value {
             })
         })
         .collect();
+    if let Some(st) = &p.statement {
+        return json!({
+            "engine": p.engine.label(),
+            "analyzed": s.analyzed,
+            "execution_ms": p.execution_ms.map(round),
+            "compile_ms": p.planning_ms.map(round),
+            "cpu_ms": st.cpu_ms.map(round),
+            "nodes": s.nodes,
+            "total_cost": p.root.total_cost,
+            "logical_read_pages": st.reads.map(|r| r.logical),
+            "physical_read_pages": st.reads.map(|r| r.physical),
+            "degree_of_parallelism": st.dop,
+            "slowest": slowest,
+            "findings": findings,
+        });
+    }
     json!({
         "analyzed": s.analyzed,
         "execution_ms": p.execution_ms.map(round),

@@ -49,7 +49,14 @@ pub struct Redactor {
 }
 
 /// Redact a statement and its plan together, so a literal gets the same placeholder in both.
+/// A showplan and its T-SQL go to [`crate::mssql::plan::redact`]. So does any other text that
+/// names `ShowPlanXML`, unless it is a PostgreSQL plan with that word in a literal.
 pub fn redact(sql: &str, plan: &str) -> (String, String) {
+    if crate::mssql::plan::is_showplan(plan)
+        || (plan.contains("ShowPlanXML") && super::read::read(plan, None).is_err())
+    {
+        return crate::mssql::plan::redact::redact(sql, plan);
+    }
     let mut r = Redactor::new(&[sql, plan]);
     (r.expression(sql), r.plan(plan))
 }
