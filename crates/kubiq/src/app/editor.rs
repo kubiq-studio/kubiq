@@ -784,6 +784,8 @@ impl AppState {
                     new: None,
                     ignore_eol: true,
                 }),
+                // The two buffers fill it: `AppState::settle_compares` reads them.
+                Subject::Compare(_) => {}
             }
         }
         self.reach_wanted(project, cx);

@@ -1675,7 +1675,7 @@ mod vim;
 mod web_panel;
 mod wire;
 mod workspace;
-pub use workspace::TabWorkspaceRow;
+pub use workspace::{TabWorkspaceRow, WorkspaceRowAction};
 
 /// A comma-separated line as a list: trimmed, and without the empties a trailing comma leaves.
 pub fn comma_list(text: &str) -> Vec<String> {

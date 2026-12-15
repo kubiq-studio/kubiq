@@ -519,6 +519,7 @@ impl AppState {
             (Some(project), Some(rel)) => self.shares.of_path(project, rel).is_some(),
             _ => false,
         };
+        let compare_with = self.compare_targets(cx);
         if let Some(open) = self.open_project_mut(cx) {
             open.explorer
                 .open_menu(path.as_deref(), is_excluded, at.0, at.1);
@@ -526,6 +527,7 @@ impl AppState {
                 menu.published = published;
                 menu.shared = shared;
                 menu.remote = remote;
+                menu.compare_with = compare_with;
             }
             if foreign && let Some(menu) = open.explorer.menu.as_mut() {
                 menu.can_paste = true;
@@ -632,10 +634,10 @@ impl AppState {
             }
             open.explorer.menu = None;
             self.workbench.open_menu = None;
-            (entry, menu.path)
+            (entry, menu.path, menu.compare_with)
         };
 
-        let (entry, path) = picked;
+        let (entry, path, compare_with) = picked;
         if !entry.enabled {
             cx.notify();
             return;
@@ -650,6 +652,11 @@ impl AppState {
             ExplorerAction::OpenDiff => {
                 if let Some(path) = path {
                     self.open_diff(path, DiffBase::Head, cx);
+                }
+            }
+            ExplorerAction::CompareWith(ix) => {
+                if let (Some(path), Some((root, _))) = (path, compare_with.get(ix)) {
+                    self.open_compare(path, *root, cx);
                 }
             }
             // Handled above, before the menu was taken down.

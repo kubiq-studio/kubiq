@@ -773,10 +773,16 @@ fn a_tab_opened_in_another_workspace_wears_its_mark_and_follows(cx: &mut TestApp
     let rows = cx.update(|cx| state.read(cx).tab_workspace_rows(&local, cx));
     assert_eq!(
         rows,
-        vec![(
-            "Open in \u{2387} feat/x".to_string(),
-            TabWorkspaceRow::OpenIn(ws)
-        )]
+        vec![
+            (
+                "Open in \u{2387} feat/x".to_string(),
+                TabWorkspaceRow::OpenIn(ws)
+            ),
+            (
+                "Compare with \u{2387} feat/x".to_string(),
+                TabWorkspaceRow::Compare(ws)
+            ),
+        ]
     );
     fx.act(cx, |s, _, cx| {
         s.pick_tab_workspace_row(&local, TabWorkspaceRow::OpenIn(ws), cx)
@@ -819,7 +825,16 @@ fn a_tab_opened_in_another_workspace_wears_its_mark_and_follows(cx: &mut TestApp
     });
 
     let rows = cx.update(|cx| state.read(cx).tab_workspace_rows(&foreign_kind, cx));
-    assert_eq!(rows, vec![("Follow".to_string(), TabWorkspaceRow::Follow)]);
+    assert_eq!(
+        rows,
+        vec![
+            ("Follow".to_string(), TabWorkspaceRow::Follow),
+            (
+                "Compare with \u{2387} main".to_string(),
+                TabWorkspaceRow::Compare(p)
+            ),
+        ]
+    );
     fx.act(cx, |s, _, cx| {
         s.pick_tab_workspace_row(&foreign_kind, TabWorkspaceRow::Follow, cx)
     });
@@ -834,4 +849,130 @@ fn a_tab_opened_in_another_workspace_wears_its_mark_and_follows(cx: &mut TestApp
             "the tab reads the workspace on screen"
         );
     });
+}
+
+/// The bytes of one file, as the host answers a read.
+fn contents(project_id: ProjectId, rel_path: &str, text: &str) -> Message {
+    Message::ProjectFileContents {
+        project_id,
+        rel_path: rel_path.into(),
+        contents: kubiq_proto::files::FileContents {
+            bytes: text.as_bytes().to_vec(),
+            len: text.len() as u64,
+            truncated: false,
+            is_binary: false,
+            version: None,
+        },
+    }
+}
+
+/// Workspaces as roots (§11): with two open workspaces the Explorer lens draws a files section
+/// for each, the shown one first. Another lens, or one open workspace, changes nothing. A file of
+/// another workspace's section opens a tab that keeps that workspace.
+#[gpui::test]
+fn the_explorer_lens_draws_a_section_per_open_workspace(cx: &mut TestAppContext) {
+    use kubiq::state::PanelKind;
+    use kubiq::state::RailMode;
+    use kubiq::state::item::ItemKey;
+    let fx = Fixture::open(cx);
+    let p = fx.project;
+    let ws = ProjectId::generate();
+    fx.deliver(with_feature(p, ws), cx);
+    fx.act(cx, |s, _, cx| s.set_rail_mode(RailMode::EXPLORER, cx));
+    let state = fx.state.clone();
+    let roots = cx.update(|cx| state.read(cx).explorer_workspace_roots(cx));
+    assert!(roots.is_empty(), "one open workspace draws as before");
+
+    fx.act(cx, |s, _, cx| s.switch_workspace(ws, cx));
+    let roots = cx.update(|cx| state.read(cx).explorer_workspace_roots(cx));
+    assert_eq!(roots, vec![ws, p], "the shown workspace comes first");
+    fx.act(cx, |s, _, cx| s.switch_workspace(p, cx));
+    let roots = cx.update(|cx| state.read(cx).explorer_workspace_roots(cx));
+    assert_eq!(roots, vec![p, ws]);
+
+    fx.act(cx, |s, _, cx| s.toggle_workspace_fold(ws, cx));
+    cx.update(|cx| assert!(state.read(cx).workbench.folded_workspaces.contains(&ws)));
+
+    fx.act(cx, |s, _, cx| s.set_rail_mode(RailMode::IDE, cx));
+    let roots = cx.update(|cx| state.read(cx).explorer_workspace_roots(cx));
+    assert!(roots.is_empty(), "the other lenses stay as they were");
+    fx.act(cx, |s, _, cx| s.set_rail_mode(RailMode::EXPLORER, cx));
+
+    fx.said();
+    fx.act(cx, |s, _, cx| {
+        s.open_in_workspace_section(ws, "src/a.rs".into(), cx)
+    });
+    let read = fx.said().into_iter().any(|m| {
+        matches!(m, Message::ReadProjectFile { project_id, rel_path, .. }
+            if project_id == ws && rel_path == "src/a.rs")
+    });
+    assert!(read, "the workspace's editor reads the file");
+    let foreign = PanelKind::Item(ItemKey::in_workspace("src/a.rs", ws));
+    cx.update(|cx| assert!(state.read(cx).holds_panel(&foreign)));
+
+    // A folder row offers nothing, and a row the tree does not hold is not a file.
+    fx.act(cx, |s, _, cx| {
+        s.open_workspace_row_menu(ws, "src".into(), (0., 0.), cx)
+    });
+    let rows = cx.update(|cx| state.read(cx).workspace_row_menu_rows(cx));
+    assert!(rows.is_empty());
+    fx.act(cx, |s, _, cx| s.dismiss_workspace_row_menu(cx));
+}
+
+/// The compare facet (§11): a file tab of the shown workspace offers **Compare with ⎇ …** for
+/// each other open workspace. The compare tab holds the diff of the two buffers.
+#[gpui::test]
+fn compare_with_another_workspace_diffs_the_two_buffers(cx: &mut TestAppContext) {
+    use kubiq::app::TabWorkspaceRow;
+    use kubiq::state::PanelKind;
+    use kubiq::state::editor::{FileBody, Subject, tab_key};
+    use kubiq::state::item::ItemKey;
+    let fx = Fixture::open(cx);
+    let p = fx.project;
+    let ws = ProjectId::generate();
+    fx.deliver(with_feature(p, ws), cx);
+    fx.act(cx, |s, _, cx| s.switch_workspace(ws, cx));
+    fx.act(cx, |s, _, cx| s.switch_workspace(p, cx));
+    fx.act(cx, |s, _, cx| s.select_file("src/a.rs".into(), cx));
+    fx.deliver(contents(p, "src/a.rs", "one\ntwo\n"), cx);
+    fx.said();
+
+    let local = PanelKind::item("src/a.rs");
+    let state = fx.state.clone();
+    let rows = cx.update(|cx| state.read(cx).tab_workspace_rows(&local, cx));
+    assert!(rows.contains(&(
+        "Compare with \u{2387} feat/x".to_string(),
+        TabWorkspaceRow::Compare(ws)
+    )));
+    fx.act(cx, |s, _, cx| {
+        s.pick_tab_workspace_row(&local, TabWorkspaceRow::Compare(ws), cx)
+    });
+    let read = fx.said().into_iter().any(|m| {
+        matches!(m, Message::ReadProjectFile { project_id, rel_path, .. }
+            if project_id == ws && rel_path == "src/a.rs")
+    });
+    assert!(read, "the other workspace's file is read");
+    let key = tab_key("src/a.rs", Subject::Compare(ws));
+    cx.update(|cx| {
+        let s = state.read(cx);
+        assert!(s.holds_panel(&PanelKind::item(key.clone())));
+        assert!(s.file(&key, cx).is_some_and(|file| file.is_loading()));
+    });
+
+    fx.deliver(contents(ws, "src/a.rs", "one\nthree\n"), cx);
+    // The settle runs on the next frame.
+    fx.act(cx, |_, window, _| window.refresh());
+    cx.update(|cx| {
+        let s = state.read(cx);
+        let file = s.file(&key, cx).expect("the compare tab");
+        let FileBody::Diff(diff) = &file.body else {
+            panic!("the compare tab holds a diff");
+        };
+        assert_eq!(diff.hunks.len(), 1);
+    });
+
+    // A tab of the other workspace compares with the workspace on screen only.
+    let foreign = ItemKey::in_workspace("src/a.rs", ws);
+    let rows = cx.update(|cx| state.read(cx).item_compare_targets(&foreign, cx));
+    assert_eq!(rows, vec![(p, "main".to_string())]);
 }

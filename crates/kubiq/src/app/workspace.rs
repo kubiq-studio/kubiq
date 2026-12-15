@@ -30,6 +30,17 @@ pub enum TabWorkspaceRow {
     Follow,
     /// Open the same path as a tab that reads from this workspace root.
     OpenIn(ProjectId),
+    /// Open a diff of the tab's file against the same path in this workspace root.
+    Compare(ProjectId),
+}
+
+/// A row of the right-click menu on a row of another workspace's explorer section (§11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceRowAction {
+    /// Open the file as a tab that reads from that workspace.
+    Open,
+    /// Open a diff of the file against the same path in the workspace on screen.
+    CompareWithShown,
 }
 
 impl AppState {
@@ -538,7 +549,43 @@ impl AppState {
                 TabWorkspaceRow::OpenIn(root),
             ));
         }
+        for (root, name) in self.item_compare_targets(item, cx) {
+            rows.push((
+                format!("Compare with \u{2387} {name}"),
+                TabWorkspaceRow::Compare(root),
+            ));
+        }
         rows
+    }
+
+    /// The workspaces a project file's tab offers **Compare with ⎇ …** for. A tab of the
+    /// workspace on screen offers every other open workspace. A tab of another workspace offers
+    /// the one on screen only, because the compare tab sits in the shown workspace's editor.
+    pub fn item_compare_targets(&self, item: &ItemKey, cx: &App) -> Vec<(ProjectId, String)> {
+        let (Some(shown), Some(from)) = (self.project(cx), self.item_root(item, cx)) else {
+            return Vec::new();
+        };
+        let (_, subject) = crate::state::editor::from_tab_key(&item.tab);
+        if item.is_doc() || item.is_store_query() || subject != Subject::File {
+            return Vec::new();
+        }
+        if from != shown {
+            return vec![(shown, self.root_label(shown, cx))];
+        }
+        self.compare_targets(cx)
+    }
+
+    /// The other open workspaces of the project on screen, with their branch: what a file of the
+    /// shown workspace can be compared with.
+    pub fn compare_targets(&self, cx: &App) -> Vec<(ProjectId, String)> {
+        let Some(shown) = self.project(cx) else {
+            return Vec::new();
+        };
+        self.open_roots(shown, cx)
+            .into_iter()
+            .filter(|root| *root != shown)
+            .map(|root| (root, self.root_label(root, cx)))
+            .collect()
     }
 
     /// Act on one of [`Self::tab_workspace_rows`].
@@ -554,6 +601,15 @@ impl AppState {
         match row {
             TabWorkspaceRow::Follow => self.follow_item(&item, cx),
             TabWorkspaceRow::OpenIn(root) => self.open_item_in_workspace(&item, root, cx),
+            TabWorkspaceRow::Compare(root) => {
+                let path = crate::state::editor::from_tab_key(&item.tab).0;
+                // A tab of another workspace compares that workspace with the one on screen.
+                let other = match item.workspace {
+                    Some(from) if Some(root) == self.project(cx) => from,
+                    _ => root,
+                };
+                self.open_compare(path, other, cx);
+            }
         }
     }
 
@@ -708,6 +764,240 @@ impl AppState {
             }
             let path = crate::state::editor::from_tab_key(&item.tab).0;
             self.read_in_root(root, &path, cx);
+        }
+    }
+
+    // ── the compare facet (§11) ─────────────────────────────────────
+
+    /// **Compare with ⎇ …**: open a diff of a file of the workspace on screen against the same
+    /// path in another open workspace. The tab sits in the shown workspace's editor. The window
+    /// reads both files and computes the diff itself (`settle_compares`).
+    pub fn open_compare(&mut self, path: String, other: ProjectId, cx: &mut Context<Self>) {
+        let Some(shown) = self.project(cx) else {
+            return;
+        };
+        if other == shown || !self.ensure_item_root(other, cx) {
+            return;
+        }
+        // The shown side is the file's own tab, opened if it is not open yet.
+        let held = self
+            .projects
+            .get(&shown)
+            .is_some_and(|open| open.editor.index_of(&path).is_some());
+        if !held {
+            self.select_file(path.clone(), cx);
+        }
+        self.read_in_root(other, &path, cx);
+        let subject = Subject::Compare(other);
+        let key = tab_key(&path, subject);
+        let Some(open) = self.projects.get_mut(&shown) else {
+            return;
+        };
+        let fresh = open.editor.index_of_key(&key).is_none();
+        if fresh {
+            open.editor.open.push(OpenFile::pending_on(&path, subject));
+        }
+        open.editor.active = open.editor.index_of_key(&key).unwrap_or(0);
+        let kind = PanelKind::item(key);
+        match fresh {
+            true => self.pending_panels.push(PanelEdit::Open(kind)),
+            false => self.pending_panels.push(PanelEdit::Reveal(kind)),
+        }
+        self.remember(shown, cx);
+        cx.notify();
+    }
+
+    /// Fill every compare tab that waits: once both workspaces hold the file, the diff is the
+    /// other workspace's text against the shown one's. A side that is not read yet is asked for.
+    /// A side that failed fails the tab with its reason. Runs each frame before the panel edits.
+    pub(super) fn settle_compares(&mut self, cx: &mut Context<Self>) {
+        let Some(shown) = self.project(cx) else {
+            return;
+        };
+        let waiting: Vec<(String, ProjectId)> = self
+            .projects
+            .get(&shown)
+            .map(|open| {
+                open.editor
+                    .open
+                    .iter()
+                    .filter(|file| file.is_loading())
+                    .filter_map(|file| match file.subject {
+                        Subject::Compare(other) => Some((file.path.clone(), other)),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (path, other) in waiting {
+            let old = self.compare_side(other, &path, cx);
+            let new = self.compare_side(shown, &path, cx);
+            let outcome = match (old, new) {
+                (Some(Ok(old)), Some(Ok(new))) => Ok(crate::devtools::diff::line_diff(&old, &new)),
+                (Some(Err(reason)), _) | (_, Some(Err(reason))) => Err(reason),
+                (old, new) => {
+                    for (root, side) in [(other, &old), (shown, &new)] {
+                        if side.is_none() && self.ensure_item_root(root, cx) {
+                            self.read_in_root(root, &path, cx);
+                        }
+                    }
+                    continue;
+                }
+            };
+            let key = tab_key(&path, Subject::Compare(other));
+            if let Some(file) = self
+                .projects
+                .get_mut(&shown)
+                .and_then(|open| open.editor.find_key_mut(&key))
+            {
+                match outcome {
+                    Ok(diff) => file.attach_diff(diff),
+                    Err(reason) => file.set_failed(format!("Compare failed: {reason}")),
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    /// One side of a compare: the text a root's editor holds for a path. `None` while the root's
+    /// editor does not hold it or waits for its bytes. An error says why it has no text.
+    fn compare_side(
+        &self,
+        root: ProjectId,
+        path: &str,
+        cx: &App,
+    ) -> Option<Result<String, String>> {
+        let file = self
+            .projects
+            .get(&root)?
+            .editor
+            .find_key(&tab_key(path, Subject::File))?;
+        let label = || self.root_label(root, cx);
+        match &file.body {
+            crate::state::editor::FileBody::Loading => None,
+            crate::state::editor::FileBody::Text { state, .. } => {
+                Some(Ok(state.read(cx).value().to_string()))
+            }
+            crate::state::editor::FileBody::Failed(reason) => {
+                Some(Err(format!("{path} in \u{2387} {}: {reason}", label())))
+            }
+            _ => Some(Err(format!("{path} in \u{2387} {} is not text", label()))),
+        }
+    }
+
+    // ── workspaces as roots (§11) ───────────────────────────────────
+
+    /// The roots the Explorer lens draws a files section for: every open workspace of the project
+    /// on screen, the shown one first, while there are two or more. Empty otherwise, and in every
+    /// other lens, where the explorer stays as it was.
+    pub fn explorer_workspace_roots(&self, cx: &App) -> Vec<ProjectId> {
+        if self.workbench.rail_mode != crate::state::RailMode::EXPLORER {
+            return Vec::new();
+        }
+        let Some(shown) = self.project(cx) else {
+            return Vec::new();
+        };
+        let mut roots = self.open_roots(shown, cx);
+        if roots.len() < 2 {
+            return Vec::new();
+        }
+        roots.retain(|root| *root != shown);
+        roots.insert(0, shown);
+        roots
+    }
+
+    /// The file tree of one open root, for another workspace's section of the Explorer lens.
+    pub fn root_explorer(&self, root: ProjectId) -> Option<&ExplorerState> {
+        self.projects.get(&root).map(|open| &open.explorer)
+    }
+
+    /// Fold or unfold one workspace's section of the Explorer lens.
+    pub fn toggle_workspace_fold(&mut self, root: ProjectId, cx: &mut Context<Self>) {
+        if !self.workbench.folded_workspaces.remove(&root) {
+            self.workbench.folded_workspaces.insert(root);
+        }
+        cx.notify();
+    }
+
+    /// Open or shut a folder in the section of a workspace that is not on screen, asking the host
+    /// what is inside it the first time. That section draws no filter.
+    pub fn toggle_folder_in(&mut self, root: ProjectId, path: String, cx: &mut Context<Self>) {
+        let Some(open) = self.projects.get_mut(&root) else {
+            return;
+        };
+        open.explorer.set_cursor(&path);
+        if open.explorer.toggle_drawn(&path, "") == crate::state::Toggle::Listing {
+            open.explorer.set_loading(&path, true);
+            self.bus.send(Message::ProjectTree {
+                project_id: root,
+                rel_path: path,
+                depth: EXPAND_DEPTH,
+                prefetch: false,
+            });
+        }
+        cx.notify();
+    }
+
+    /// A press on a file row of another workspace's section: a tab that reads from it.
+    pub fn open_in_workspace_section(
+        &mut self,
+        root: ProjectId,
+        path: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_item_in_workspace(&ItemKey::new(tab_key(&path, Subject::File)), root, cx);
+    }
+
+    /// Raise the right-click menu on a row of another workspace's section.
+    pub fn open_workspace_row_menu(
+        &mut self,
+        root: ProjectId,
+        path: String,
+        at: (f32, f32),
+        cx: &mut Context<Self>,
+    ) {
+        self.workbench.workspace_row_menu = Some((root, path, at));
+        cx.notify();
+    }
+
+    /// Take the menu of a workspace section's row down.
+    pub fn dismiss_workspace_row_menu(&mut self, cx: &mut Context<Self>) {
+        self.workbench.workspace_row_menu = None;
+        cx.notify();
+    }
+
+    /// What the menu on a row of another workspace's section offers: Open and **Compare with ⎇
+    /// <shown>** on a file, nothing on a folder.
+    pub fn workspace_row_menu_rows(&self, cx: &App) -> Vec<(String, WorkspaceRowAction)> {
+        let Some((root, path, _)) = &self.workbench.workspace_row_menu else {
+            return Vec::new();
+        };
+        let is_file = self.projects.get(root).is_some_and(|open| {
+            crate::state::explorer::node_of(&open.explorer.root, path)
+                .is_some_and(|node| matches!(node.kind, crate::state::NodeKind::File))
+        });
+        let Some(shown) = self.project(cx).filter(|_| is_file) else {
+            return Vec::new();
+        };
+        vec![
+            ("Open".to_string(), WorkspaceRowAction::Open),
+            (
+                format!("Compare with \u{2387} {}", self.root_label(shown, cx)),
+                WorkspaceRowAction::CompareWithShown,
+            ),
+        ]
+    }
+
+    /// Act on one row of [`Self::workspace_row_menu_rows`].
+    pub fn pick_workspace_row_menu(&mut self, index: usize, cx: &mut Context<Self>) {
+        let rows = self.workspace_row_menu_rows(cx);
+        let Some((root, path, _)) = self.workbench.workspace_row_menu.take() else {
+            return;
+        };
+        match rows.get(index).map(|(_, action)| *action) {
+            Some(WorkspaceRowAction::Open) => self.open_in_workspace_section(root, path, cx),
+            Some(WorkspaceRowAction::CompareWithShown) => self.open_compare(path, root, cx),
+            None => cx.notify(),
         }
     }
 

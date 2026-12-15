@@ -2630,6 +2630,30 @@ the root on screen. A restored tab whose root is not open opens that root in the
 (`settle_foreign_items()`). "Open workspaces" are the roots the window holds: the one on screen and
 those kept in the background after a switch.
 
+**In the Explorer lens each open workspace is a root** (§11, batch B). With two or more open
+workspaces, `ui::explorer::render_sections()` draws a files section per workspace
+(`AppState::explorer_workspace_roots()`, the one on screen first), each under a `⎇ <branch>`
+heading that folds it (`WorkbenchState::folded_workspaces`, memory only). The shown workspace's
+section is the explorer as before, with its header, filter and menus. The section of another
+workspace draws that root's tree read only (`workspace_section()`): a press on a folder opens it in
+that root (`toggle_folder_in()`), a press on a file opens a tab that keeps that workspace
+(`open_in_workspace_section()`, the batch A tab), and the right-click menu offers **Open** and
+**Compare with ⎇ <shown>** on a file (`workspace_row_menu_rows()`). The filter reaches the shown
+workspace's section only. The shared sources follow under one `SHARED` label, each under its own
+heading as before. With one open workspace, and in every other lens, the explorer is unchanged.
+
+**Compare with ⎇ <name>** opens a diff of a project file against the same path in another open
+workspace. A file row of the shown tree offers one row per other open workspace after **Open diff
+vs HEAD** (`ExplorerMenu::compare_with`, `ExplorerAction::CompareWith`). A file tab of the shown
+workspace offers the same rows in its right-click menu. A tab of another workspace offers
+**Compare with ⎇ <shown>** only (`item_compare_targets()`). `AppState::open_compare()` opens the
+file in the shown workspace if it is not open, reads it in the other root (`read_in_root()`), and
+opens a tab of `Subject::Compare(<other root>)`, key `compare:<root id>:<path>`, title
+`<name> · compare`, in the shown workspace's editor. `settle_compares()` waits for both buffers,
+then computes the diff in the window (`devtools::diff::line_diff`, the other workspace's text as
+the old side) and draws it with the diff viewer. A side that fails fails the tab with its reason.
+No message changed.
+
 **The bar menus are one list each, and the list carries its own actions** (`T-267`).
 `crate::ui::menus` is that list: a `MenuEntry` holds a label, an icon, a tooltip, an `enabled` and
 a `visible` predicate, an optional nested `submenu`, and the closure the row runs. One walker —

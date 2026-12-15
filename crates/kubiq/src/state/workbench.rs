@@ -1021,6 +1021,11 @@ pub struct WorkbenchState {
     /// The explorer's sections the user folded. A folded section draws its heading only. Memory
     /// only, like the rest of the window's explorer state.
     pub folded_roots: std::collections::HashSet<crate::state::node::RootKind>,
+    /// The workspace sections of the Explorer lens the user folded, by root id (§11). Memory only.
+    pub folded_workspaces: std::collections::HashSet<kubiq_proto::ids::ProjectId>,
+    /// The right-click menu of a row in the section of a workspace that is not on screen: the
+    /// root, the path and where the press went down.
+    pub workspace_row_menu: Option<(kubiq_proto::ids::ProjectId, String, (f32, f32))>,
     /// The file question that is up, if one is. One at a time, and drawn from the window's root so
     /// that both the explorer and the editor's save-as reach it.
     pub file_dialog: Option<FileDialog>,
@@ -1275,6 +1280,8 @@ impl Default for WorkbenchState {
             tab_menu: None,
             hidden_tabs: None,
             folded_roots: std::collections::HashSet::new(),
+            folded_workspaces: std::collections::HashSet::new(),
+            workspace_row_menu: None,
             file_dialog: None,
             move_unasked_until: None,
             url_choice: None,

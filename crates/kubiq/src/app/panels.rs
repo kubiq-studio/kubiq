@@ -840,6 +840,7 @@ impl AppState {
         // message — it is noticed in the frame that draws the new one.
         self.settle_outline(cx);
         self.settle_foreign_items(cx);
+        self.settle_compares(cx);
         if self.pending_panels.is_empty() {
             return;
         }

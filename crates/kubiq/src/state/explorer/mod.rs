@@ -313,6 +313,9 @@ pub enum ExplorerPressed {
 pub enum ExplorerAction {
     Open,
     OpenDiff,
+    /// "Compare with ⎇ …": the file against the same path in another open workspace, by its
+    /// index in [`ExplorerMenu::compare_with`] (§11).
+    CompareWith(usize),
     /// "Open with ▸": swaps the menu for the viewers that can draw the file. Offered only when
     /// there is more than one (`ViewerKind::open_with`).
     OpenWith,
@@ -395,6 +398,8 @@ impl ExplorerAction {
         match self {
             ExplorerAction::Open => "Open",
             ExplorerAction::OpenDiff => "Open diff vs HEAD",
+            // The menu draws the workspace's name: `ExplorerMenu::label_of`.
+            ExplorerAction::CompareWith(_) => "Compare with \u{2387} \u{2026}",
             ExplorerAction::OpenWith => "Open with \u{25b8}",
             ExplorerAction::OpenWithViewer(kind) => kind.label(),
             ExplorerAction::Annotate => "Open in annotation mode",
@@ -505,11 +510,25 @@ pub struct ExplorerMenu {
     /// Whether "New ▸" was picked: the menu then lists every *New* entry, the same second-stage
     /// shape as [`Self::open_with`].
     pub new_menu: bool,
+    /// The other open workspaces a file row can be compared with, as of when the menu opened:
+    /// each root and its branch (§11). The window fills it, as it fills `published`.
+    pub compare_with: Vec<(kubiq_proto::ids::ProjectId, String)>,
     pub x: f32,
     pub y: f32,
 }
 
 impl ExplorerMenu {
+    /// What one entry says: its action's label, with the workspace's name on a compare row.
+    pub fn label_of(&self, entry: ExplorerEntry) -> String {
+        match entry.action {
+            ExplorerAction::CompareWith(ix) => match self.compare_with.get(ix) {
+                Some((_, name)) => format!("Compare with \u{2387} {name}"),
+                None => entry.label().to_string(),
+            },
+            _ => entry.label().to_string(),
+        }
+    }
+
     /// What this click offers, in the order the menu draws it.
     pub fn entries(&self) -> Vec<ExplorerEntry> {
         if self.new_menu {
@@ -533,6 +552,19 @@ impl ExplorerMenu {
             self.can_paste,
             self.is_excluded,
         );
+        // One compare row per other open workspace follows the diff row, on a file only.
+        if let Some(at) = items
+            .iter()
+            .position(|item| item.action == ExplorerAction::OpenDiff)
+        {
+            items.splice(
+                at + 1..at + 1,
+                (0..self.compare_with.len()).map(|ix| ExplorerEntry {
+                    action: ExplorerAction::CompareWith(ix),
+                    enabled: true,
+                }),
+            );
+        }
         // The share row ends the path group, on a file as well as a folder.
         if !self.remote
             && self.path.is_some()
@@ -952,6 +984,47 @@ mod absent_tests {
         assert!(
             !is_listed_absent(&[], "a.rs"),
             "an unlisted root cannot tell"
+        );
+    }
+
+    #[test]
+    fn a_file_row_offers_one_compare_per_other_workspace() {
+        let root = kubiq_proto::ids::ProjectId::generate();
+        let menu = |path: &str, is_dir: bool| ExplorerMenu {
+            epoch: 0,
+            path: Some(path.to_string()),
+            is_dir,
+            readable: true,
+            expanded: false,
+            can_paste: false,
+            is_excluded: false,
+            published: false,
+            shared: false,
+            remote: true,
+            open_with: false,
+            new_menu: false,
+            compare_with: vec![(root, "feat/x".to_string())],
+            x: 0.,
+            y: 0.,
+        };
+        let file = menu("a.rs", false);
+        let entries = file.entries();
+        let at = entries
+            .iter()
+            .position(|entry| entry.action == ExplorerAction::OpenDiff)
+            .expect("the diff row");
+        assert_eq!(entries[at + 1].action, ExplorerAction::CompareWith(0));
+        assert_eq!(
+            file.label_of(entries[at + 1]),
+            "Compare with \u{2387} feat/x"
+        );
+        let folder = menu("src", true);
+        assert!(
+            !folder
+                .entries()
+                .iter()
+                .any(|entry| matches!(entry.action, ExplorerAction::CompareWith(_))),
+            "a folder offers no compare"
         );
     }
 }

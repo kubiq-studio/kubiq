@@ -130,6 +130,10 @@ pub fn render_sections(app: &AppState, window: &Window, cx: &mut Context<AppStat
         return quick_list(app, hits, window, cx);
     }
     let roots = roots(app, cx);
+    let workspaces = app.explorer_workspace_roots(cx);
+    if !workspaces.is_empty() && roots.contains(&RootKind::Files) {
+        return workspace_sections(app, &workspaces, &roots, window, cx);
+    }
     let own_field = has_project && !roots.contains(&RootKind::Files);
     if let [root] = roots.as_slice()
         && !own_field
@@ -307,11 +311,218 @@ fn quick_list(
 /// A section's heading: a twisty and the root's name. A press folds or unfolds the section.
 fn section_heading(root: RootKind, folded: bool, cx: &mut Context<AppState>) -> impl IntoElement {
     let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_root_fold(root, cx));
-    div()
+    fold_heading(
+        SharedString::from(format!("explorer-section-{}", root.label())),
+        root.label().into(),
+        folded,
+    )
+    .on_click(toggle)
+}
+
+/// The Explorer lens with two or more open workspaces (§11): a files section per workspace, the
+/// one on screen first, each under a `⎇ <branch>` heading that folds it. The shared sources
+/// follow under one `SHARED` label, each under its own heading as before.
+fn workspace_sections(
+    app: &AppState,
+    workspaces: &[kubiq_proto::ids::ProjectId],
+    roots: &[RootKind],
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let mut column = panel();
+    for (ix, root) in workspaces.iter().copied().enumerate() {
+        let folded = app.workbench.folded_workspaces.contains(&root);
+        let label = format!("\u{2387} {}", app.root_label(root, cx));
+        column =
+            column.child(
+                fold_heading(
+                    SharedString::from(format!("explorer-workspace-{root}")),
+                    label.into(),
+                    folded,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.toggle_workspace_fold(root, cx)
+                })),
+            );
+        if folded {
+            continue;
+        }
+        let body = match ix {
+            // The shown workspace's section is the explorer as it always was.
+            0 => render(app, window, cx),
+            _ => workspace_section(app, root, cx),
+        };
+        column = column.child(div().flex_1().min_h(px(0.)).flex().flex_col().child(body));
+    }
+    let shared: Vec<RootKind> = roots
+        .iter()
+        .copied()
+        .filter(|root| *root != RootKind::Files)
+        .collect();
+    if !shared.is_empty() {
+        column = column.child(
+            div()
+                .flex_none()
+                .h(px(theme::scaled(22.0)))
+                .px_2()
+                .flex()
+                .items_center()
+                .text_size(theme::font(theme::Family::Chrome, theme::Role::Micro))
+                .text_color(theme::text_faint())
+                .child("SHARED"),
+        );
+    }
+    for root in shared {
+        let folded = app.workbench.folded_roots.contains(&root);
+        column = column.child(section_heading(root, folded, cx));
+        if !folded {
+            column = column.child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .flex()
+                    .flex_col()
+                    .child(section(root, app, window, cx)),
+            );
+        }
+    }
+    column.into_any_element()
+}
+
+/// The files section of a workspace that is not on screen: its tree, read only. A press on a file
+/// opens a tab that reads from that workspace. A press on a folder opens or shuts it. The
+/// right-click menu offers Open and **Compare with ⎇ <shown>**. The filter does not reach it.
+fn workspace_section(
+    app: &AppState,
+    root: kubiq_proto::ids::ProjectId,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let Some(explorer) = app.root_explorer(root) else {
+        return div().into_any_element();
+    };
+    let font = f32::from(theme::font(theme::Family::Content, theme::Role::Dense));
+    let tree = explorer.view == ExplorerView::Tree;
+    let rows: Vec<AnyElement> = explorer
+        .drawn_rows("")
+        .iter()
+        .map(|row| workspace_line(root, row, tree, font, cx))
+        .collect();
+    let mut body = div()
         .id(SharedString::from(format!(
-            "explorer-section-{}",
-            root.label()
+            "explorer-workspace-tree-{root}"
         )))
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.))
+        .overflow_y_scroll()
+        .border_r_1()
+        .border_color(theme::border())
+        .children(rows);
+    if let Some((menu_root, _, at)) = &app.workbench.workspace_row_menu
+        && *menu_root == root
+    {
+        let items: Vec<ContextItem> = app
+            .workspace_row_menu_rows(cx)
+            .into_iter()
+            .map(|(label, _)| ContextItem::new(label))
+            .collect();
+        body = body.child(context_menu(
+            "explorer-workspace-menu",
+            point(px(at.0), px(at.1)),
+            items,
+            crate::ui::indexed(&cx.entity(), |this, index, _, cx| {
+                this.pick_workspace_row_menu(index, cx);
+            }),
+            crate::ui::handler(&cx.entity(), |this, _, cx| {
+                this.dismiss_workspace_row_menu(cx)
+            }),
+        ));
+    }
+    body.into_any_element()
+}
+
+/// One row of another workspace's section: the twisty, the icon, the name and the git badge.
+fn workspace_line(
+    root: kubiq_proto::ids::ProjectId,
+    row: &Row,
+    tree: bool,
+    font_size: f32,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let id = format!("{root}/{}", row.path);
+    let mut line = file_row(
+        eid("explorer-workspace-row", &id),
+        row.depth,
+        false,
+        false,
+        false,
+        font_size,
+    );
+    if tree && row.is_dir {
+        let folder = row.path.clone();
+        line = line.child(twisty(
+            eid("explorer-workspace-twisty", &id),
+            row.expanded,
+            cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.toggle_folder_in(root, folder.clone(), cx);
+            }),
+        ));
+    }
+    line = line
+        .child(kind_icon(row.is_dir, icon_colour(row.git, row.readable)))
+        .child(elided_with(
+            eid("explorer-workspace-name", &id),
+            row.name.clone(),
+            match row.path.is_empty() {
+                true => row.name.clone(),
+                false => row.path.clone(),
+            },
+            name_colour(row.git, row.readable),
+            px(font_size),
+        ));
+    if let Some(text) = row.git.and_then(GitStatus::badge) {
+        line = line.child(badge(text, git_colour(row.git)));
+    }
+    if row.loading && row.expanded {
+        line = line.child(
+            mono("\u{2026}", theme::text_faint())
+                .text_size(theme::font(theme::Family::Content, theme::Role::Meta))
+                .flex_none(),
+        );
+    }
+    let menu_path = row.path.clone();
+    line = line.on_mouse_down(
+        MouseButton::Right,
+        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            this.open_workspace_row_menu(
+                root,
+                menu_path.clone(),
+                (f32::from(event.position.x), f32::from(event.position.y)),
+                cx,
+            );
+        }),
+    );
+    if !row.readable {
+        return line.into_any_element();
+    }
+    let path = row.path.clone();
+    let is_dir = row.is_dir;
+    line.on_click(
+        cx.listener(move |this, _: &ClickEvent, _, cx| match is_dir {
+            true => this.toggle_folder_in(root, path.clone(), cx),
+            false => this.open_in_workspace_section(root, path.clone(), cx),
+        }),
+    )
+    .into_any_element()
+}
+
+/// A heading that folds what is under it: a twisty and a label.
+fn fold_heading(id: SharedString, label: SharedString, folded: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
         .flex_none()
         .h(px(24.))
         .px_2()
@@ -332,8 +543,7 @@ fn section_heading(root: RootKind, folded: bool, cx: &mut Context<AppState>) -> 
             })
             .with_size(Size::XSmall),
         )
-        .child(root.label())
-        .on_click(toggle)
+        .child(label)
 }
 
 /// The colour a row's name and dot take from its git state. Status is never shown by wording alone.
@@ -757,7 +967,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
                 if entry.is_separator() {
                     return ContextItem::separator();
                 }
-                let mut item = ContextItem::new(entry.label());
+                let mut item = ContextItem::new(menu.label_of(entry));
                 if entry.action == crate::state::ExplorerAction::OpenPublished
                     && let (Some(project), Some(rel)) = (app.project(cx), menu.path.as_deref())
                     && let Some(publish) = app.publishes.of_folder(project, rel)

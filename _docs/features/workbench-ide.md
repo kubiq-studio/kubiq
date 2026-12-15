@@ -116,7 +116,8 @@ reveal opens the way to one file, it does not tidy the rest of the tree away. It
 down, so a window opens with it off.
 
 **A right-click on a row raises a menu at the pointer.** A file offers Open (and, for a `.db` or
-`.sqlite*` file, Open as SQLite — [DB mode](./workbench-db.md)), Open diff vs HEAD, Copy
+`.sqlite*` file, Open as SQLite — [DB mode](./workbench-db.md)), Open diff vs HEAD, one Compare
+with ⎇ <branch> per other open workspace ([the workbench](./workbench.md)), Copy
 path, Copy full path, Copy link, Open in Finder, Open in Web, Share via wormhole…, New file, New folder, New Excalidraw,
 New draw.io, Copy, Cut, Paste, Duplicate, Set as hidden, Rename and Delete; a folder offers Expand or Collapse, New
 file, New folder, New Excalidraw, New draw.io, Copy path, Copy full path, Copy link, Open in Finder,
