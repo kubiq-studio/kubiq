@@ -410,6 +410,77 @@ impl AppState {
         }
     }
 
+    /// The lens a tab opens in when it is opened from outside the lens on screen (§8.2): the
+    /// enabled lens whose `home_for` names the tab's node kind, else the first enabled lens that
+    /// admits it, else All.
+    pub fn home_lens(&self, kind: &PanelKind, cx: &App) -> RailMode {
+        use crate::state::node::NodeKind;
+        let node = match kind {
+            PanelKind::Item(item) if item.is_doc() => Some(NodeKind::Document),
+            PanelKind::Item(item) if item.is_query_file() => Some(NodeKind::QueryFile),
+            PanelKind::Item(_) => Some(NodeKind::File),
+            other if other.db_key().is_some() => Some(NodeKind::Table),
+            _ => None,
+        };
+        let lenses: Vec<(RailMode, &crate::ext::rail::LensSpec)> = crate::ext::rail::modes()
+            .iter()
+            .filter_map(|spec| Some((RailMode(spec.id), spec.lens.as_ref()?)))
+            .filter(|(mode, _)| self.mode_enabled(*mode, cx))
+            .collect();
+        node.and_then(|node| {
+            lenses
+                .iter()
+                .find(|(_, lens)| lens.home_for.contains(&node))
+        })
+        .or_else(|| lenses.iter().find(|(_, lens)| (lens.admits)(kind)))
+        .map(|(mode, _)| *mode)
+        .unwrap_or(RailMode::ALL)
+    }
+
+    /// Open a tab in its home lens and bring it to the front — what a pick in the hidden-unsaved
+    /// list does.
+    pub fn open_in_home_lens(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
+        let mode = self.home_lens(&kind, cx);
+        if mode != self.workbench.rail_mode {
+            self.set_rail_mode(mode, cx);
+        }
+        self.pending_panels.push(PanelEdit::Reveal(kind));
+        cx.notify();
+    }
+
+    /// Open the list a strip's hidden-unsaved mark asks for.
+    pub fn open_hidden_tabs(
+        &mut self,
+        kinds: Vec<PanelKind>,
+        at: (f32, f32),
+        cx: &mut Context<Self>,
+    ) {
+        if self.workbench.open_menu.is_some() {
+            self.close_menu(cx);
+        }
+        self.workbench.hidden_tabs = Some((kinds, at));
+        cx.notify();
+    }
+
+    /// Open the tab at this row of the hidden-unsaved list, and put the list away.
+    pub fn pick_hidden_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        let picked = self
+            .workbench
+            .hidden_tabs
+            .take()
+            .and_then(|(kinds, _)| kinds.into_iter().nth(index));
+        if let Some(kind) = picked {
+            self.open_in_home_lens(kind, cx);
+        }
+        cx.notify();
+    }
+
+    /// Put the hidden-unsaved list away.
+    pub fn dismiss_hidden_tabs(&mut self, cx: &mut Context<Self>) {
+        self.workbench.hidden_tabs = None;
+        cx.notify();
+    }
+
     /// Move the tabs of the arrangements the KB and DB modes saved before the lenses shared one
     /// into the shared one, and forget those arrangements.
     ///

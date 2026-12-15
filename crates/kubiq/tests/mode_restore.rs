@@ -1128,3 +1128,34 @@ fn a_mode_switch_re_reveals_no_window_furniture(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// A tab opened from outside the lens on screen opens in its home lens (`inbox-unified-explorer`
+/// §8.2): a document in KB, a project file in IDE. DB is opt-in, so a query file falls back to the
+/// first enabled lens that admits it, which is All.
+#[gpui::test]
+fn a_hidden_tab_opens_in_its_home_lens(cx: &mut TestAppContext) {
+    use kubiq::state::dock::PanelKind;
+    let fixture = Fixture::open(cx);
+    let source = kubiq_proto::ids::KbSourceId::generate();
+    let doc = PanelKind::item(kubiq::state::kb::kb_tab_key(source, "notes.md"));
+    fixture.state.read_with(cx, |state, cx| {
+        assert_eq!(state.home_lens(&doc, cx), RailMode::KB);
+        assert_eq!(
+            state.home_lens(&PanelKind::item("src/main.rs"), cx),
+            RailMode::IDE
+        );
+        assert_eq!(
+            state.home_lens(&PanelKind::item("q/report.sql"), cx),
+            RailMode::ALL
+        );
+    });
+    fixture
+        .state
+        .update(cx, |state, cx| state.toggle_mode(RailMode::DB, cx));
+    fixture.state.read_with(cx, |state, cx| {
+        assert_eq!(
+            state.home_lens(&PanelKind::item("q/report.sql"), cx),
+            RailMode::DB
+        );
+    });
+}

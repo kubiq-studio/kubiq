@@ -1012,6 +1012,9 @@ pub struct WorkbenchState {
     /// time, so this is a single `Option` like `open_menu`; the panel names the tab, the point
     /// anchors the `context_menu` over the window.
     pub tab_menu: Option<(PanelKind, (f32, f32))>,
+    /// The list a strip's hidden-unsaved mark opened: the hidden tabs with unsaved changes, and
+    /// where the press went down (`inbox-unified-explorer` §5.2).
+    pub hidden_tabs: Option<(Vec<PanelKind>, (f32, f32))>,
     /// The file question that is up, if one is. One at a time, and drawn from the window's root so
     /// that both the explorer and the editor's save-as reach it.
     pub file_dialog: Option<FileDialog>,
@@ -1263,6 +1266,7 @@ impl Default for WorkbenchState {
             work_error: None,
             file_filter: String::new(),
             tab_menu: None,
+            hidden_tabs: None,
             file_dialog: None,
             move_unasked_until: None,
             url_choice: None,

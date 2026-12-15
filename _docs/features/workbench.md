@@ -2501,6 +2501,14 @@ others. A full mode draws no lens-governed panel. The arrangements KB and DB sav
 are read once, by `adopt_legacy_lens_tabs()`: their tabs are queued into the shared arrangement
 (`dock::kinds_in` lists a blob's panels), and the two entries are removed.
 
+**A hidden tab with unsaved changes stays visible as a mark** (§5.2). `TabInfo::dirty` says a file or
+a document tab holds unsaved changes. The skin counts a group's hidden dirty tabs and draws one
+`● N` mark at the right of its strip, in the warning colour. A press hands the tabs across the
+`HiddenTabsRun` seam to `AppState::open_hidden_tabs()`, and `ui::tab_menu::hidden_overlay` lists
+them by path. A pick calls `open_in_home_lens()`: `home_lens()` chooses the enabled lens whose
+`home_for` names the tab's node kind, else the first enabled lens that admits the tab, else All
+(§8.2). The window moves to that lens and reveals the tab.
+
 **The bar menus are one list each, and the list carries its own actions** (`T-267`).
 `crate::ui::menus` is that list: a `MenuEntry` holds a label, an icon, a tooltip, an `enabled` and
 a `visible` predicate, an optional nested `submenu`, and the closure the row runs. One walker —

@@ -348,6 +348,7 @@ impl WorkbenchPanel {
                             bookmarks: app.bookmark_count(key, cx),
                             pinned: file.pinned,
                             icon: None,
+                            dirty: file.dirty(),
                         }
                     }
                     // The tab of a file this window no longer holds. It is hidden rather than drawn,
@@ -388,6 +389,7 @@ impl WorkbenchPanel {
                     dot_colour: did_save_or_dirty(doc).then(|| editor::dirty_colour(doc)),
                     tooltip: Some(SharedString::from(doc.path.clone())),
                     pinned: doc.pinned,
+                    dirty: doc.dirty(),
                     ..TabInfo::default()
                 },
                 // The tab of a document this window no longer holds, keeping its slot.
@@ -543,6 +545,9 @@ pub struct TabInfo {
     pub pinned: bool,
     /// A glyph drawn before the label. `None` for every kind but the browser's.
     pub icon: Option<gpui_component::IconName>,
+    /// The tab holds changes not yet written. Read for a hidden tab, which draws no dot of its
+    /// own: its group's strip counts it in the hidden-unsaved mark.
+    pub dirty: bool,
 }
 
 impl Default for TabInfo {
@@ -558,6 +563,7 @@ impl Default for TabInfo {
             bookmarks: 0,
             pinned: false,
             icon: None,
+            dirty: false,
         }
     }
 }

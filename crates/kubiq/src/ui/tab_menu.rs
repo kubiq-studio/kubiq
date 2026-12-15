@@ -148,6 +148,46 @@ pub fn rows_for(
     }
 }
 
+/// What a hidden tab is called in the hidden-unsaved list: its path. Read from the kind alone,
+/// because the list is drawn while the window is rendering and a panel's own tab reads the window.
+pub fn hidden_tab_label(kind: &PanelKind) -> String {
+    match kind {
+        PanelKind::Item(item) => match item.doc() {
+            Some(doc) => doc.path,
+            None => crate::state::editor::from_tab_key(&item.tab).0,
+        },
+        other => other
+            .db_key()
+            .map(str::to_string)
+            .unwrap_or_else(|| other.name().to_string()),
+    }
+}
+
+/// Draw the hidden-unsaved list, or nothing when it is not open. Called from the window root.
+pub fn hidden_overlay(
+    app: &AppState,
+    _window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> impl IntoElement {
+    let Some((kinds, at)) = app.workbench.hidden_tabs.clone() else {
+        return div().into_any_element();
+    };
+    let items: Vec<_> = kinds
+        .iter()
+        .map(|kind| kit::ContextItem::new(SharedString::from(hidden_tab_label(kind))))
+        .collect();
+    kit::context_menu(
+        "hidden-tabs-menu",
+        point(px(at.0), px(at.1)),
+        items,
+        ui::indexed(&cx.entity(), |this, index, _window, cx| {
+            this.pick_hidden_tab(index, cx);
+        }),
+        ui::handler(&cx.entity(), |this, _, cx| this.dismiss_hidden_tabs(cx)),
+    )
+    .into_any_element()
+}
+
 /// Draw the open tab menu, or nothing when there is none. Called from the window root.
 pub fn overlay(
     app: &AppState,

@@ -516,6 +516,13 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             (app.workbench.open_menu == Some(crate::state::MenuId::Tab))
                 .then(|| crate::ui::tab_menu::overlay(app, window, cx)),
         )
+        // The hidden-unsaved list, opened from the mark on a tab strip.
+        .children(
+            app.workbench
+                .hidden_tabs
+                .is_some()
+                .then(|| crate::ui::tab_menu::hidden_overlay(app, window, cx)),
+        )
         // The new-pane control's chevron menu, named a point by a click on the bottom region's tab
         // bar. It is painted here for the same reason the file tab's menu is: the skin that drew
         // the chevron does not know what there is to offer.

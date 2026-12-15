@@ -628,6 +628,13 @@ impl AppState {
                         this.update(cx, |this, cx| this.open_tab_menu(kind, (x, y), cx));
                     }
                 });
+            let hidden_app = app.clone();
+            let hidden_tabs: crate::ui::dock::skin::HiddenTabsRun =
+                Rc::new(move |kinds, x, y, _window, cx| {
+                    if let Some(this) = hidden_app.upgrade() {
+                        this.update(cx, |this, cx| this.open_hidden_tabs(kinds, (x, y), cx));
+                    }
+                });
             let promote_app = app.clone();
             let file_tab_promote: crate::ui::dock::skin::FileTabPromoteRun =
                 Rc::new(move |key, _window, cx| {
@@ -664,6 +671,7 @@ impl AppState {
                     .with_new_pane(new_pane)
                     .with_new_chat(new_chat)
                     .with_tab_menu(tab_menu)
+                    .with_hidden_tabs(hidden_tabs)
                     .with_file_tab_promote(file_tab_promote),
             )
         });
