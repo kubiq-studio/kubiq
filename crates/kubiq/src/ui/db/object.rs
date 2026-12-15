@@ -1,11 +1,13 @@
-//! The object panel of an advanced PostgreSQL connection (`PanelKind::DbObject`): one database,
-//! schema, view, materialized view, sequence or function.
+//! The object panel of an advanced PostgreSQL connection: one database, schema, view,
+//! materialized view, sequence or function. It is the state of an object tab (`PanelKind::DbItem`,
+//! `ui/db/item.rs`) whose subtabs are Structure and DDL.
 //!
-//! A view strip — General, Definition (a view or a function), Privileges, SQL — over the view, and
-//! under it the Pending strip of the panel's batch. General edits the name, the owner, the comment
-//! and the options the kind has, and lists the read-only facts. Definition edits a view's query or
-//! a function's whole `CREATE OR REPLACE` statement. Privileges is a grid of boxes, one row per
-//! grantee. SQL is the reverse-engineered DDL.
+//! On Structure a view strip — General, Definition (a view or a function), Privileges — sits over
+//! the view. DDL is the SQL view. Under the view is the Pending strip of the panel's batch.
+//! General edits the name, the owner, the comment and the options the kind has, and lists the
+//! read-only facts. Definition edits a view's query or a function's whole `CREATE OR REPLACE`
+//! statement. Privileges is a grid of boxes, one row per grantee. SQL is the reverse-engineered
+//! DDL.
 //!
 //! Every edit is a pending change; this file draws, and every gesture is a method of [`AppState`]
 //! in `app/db/object.rs`.
@@ -134,27 +136,40 @@ pub fn render(
         .min_w(px(0.))
         .min_h(px(0.))
         .bg(theme::pane_bg())
-        .child(views(tab, key, cx))
+        .when(tab.view != ObjectView::Sql, |this| {
+            this.child(views(tab, key, cx))
+        })
         .child(body)
         .children(pending(tab, key, advanced, cx))
         .children(confirm(tab, key, window, cx))
         .into_any_element()
 }
 
-/// The view strip, with Refresh at its right.
+/// What the object tab's subtab row carries at its right for the object `key`: Refresh.
+pub fn facet_trailing(app: &AppState, key: &str, cx: &mut Context<AppState>) -> Option<AnyElement> {
+    let tab = app.db(cx)?.object_tab(key)?;
+    Some(
+        icon_button_if(
+            eid("db-obj-refresh", key),
+            IconName::RotateCw,
+            "Read the properties again",
+            !tab.loading(),
+            click(cx, key, |this, key, _, cx| this.db_object_reload(key, cx)),
+        )
+        .into_any_element(),
+    )
+}
+
+/// The view strip of the Structure subtab: every view but SQL, which is the DDL subtab.
 fn views(tab: &DbObjectTab, key: &str, cx: &mut Context<AppState>) -> AnyElement {
-    let views = tab.views();
+    let views: Vec<ObjectView> = tab
+        .views()
+        .into_iter()
+        .filter(|view| *view != ObjectView::Sql)
+        .collect();
     let tabs = views.iter().map(|view| Tab::new(view.label())).collect();
     let active = views.iter().position(|v| *v == tab.view).unwrap_or(0);
     let select_key = key.to_string();
-    let trailing = icon_button_if(
-        eid("db-obj-refresh", key),
-        IconName::RotateCw,
-        "Read the properties again",
-        !tab.loading(),
-        click(cx, key, |this, key, _, cx| this.db_object_reload(key, cx)),
-    )
-    .into_any_element();
     tab_strip(
         "db-obj-views",
         tabs,
@@ -165,7 +180,7 @@ fn views(tab: &DbObjectTab, key: &str, cx: &mut Context<AppState>) -> AnyElement
             }
         }),
         None,
-        Some(trailing),
+        None,
     )
     .into_any_element()
 }

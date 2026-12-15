@@ -28,6 +28,7 @@ mod admin;
 mod analyzer;
 mod copy;
 mod explorer;
+mod item;
 mod maintenance;
 mod ms_props;
 mod ms_roles;
@@ -383,7 +384,7 @@ impl AppState {
     /// with it, and the host is told to drop the session. Called from the panel's `on_removed`,
     /// like `closed_file_panel`.
     ///
-    /// A table tab or an admin tab that holds pending changes asks first, like a file tab: the
+    /// An object tab or an admin tab that holds pending changes asks first, like a file tab: the
     /// panel comes back and the Unsaved-changes question is raised. Discard answers it through
     /// [`Self::discard_db_tab`].
     pub fn closed_db_panel(&mut self, kind: &PanelKind, cx: &mut Context<Self>) {
@@ -394,14 +395,7 @@ impl AppState {
             return;
         };
         let blocked = self.projects.get(&project).is_some_and(|open| {
-            open.db
-                .table_tab(&key)
-                .is_some_and(|tab| tab.close_blocked())
-                || open.db.admin_close_blocked(&key)
-                || open
-                    .db
-                    .object_tab(&key)
-                    .is_some_and(|tab| tab.close_blocked())
+            open.db.item_close_blocked(&key) || open.db.admin_close_blocked(&key)
         });
         if blocked {
             self.workbench.file_dialog = Some(FileDialog::DiscardChanges { key });
@@ -421,10 +415,8 @@ impl AppState {
         self.drop_db_tab_state(project, key);
         let kind = if crate::state::db::db_admin_from_key(key).is_some() {
             PanelKind::DbAdmin(key.to_string())
-        } else if crate::state::db::object::db_object_from_key(key).is_some() {
-            PanelKind::DbObject(key.to_string())
-        } else if db_table_from_key(key).is_some() {
-            PanelKind::DbTable(key.to_string())
+        } else if crate::state::db::item::is_item_key(key) {
+            PanelKind::DbItem(key.to_string())
         } else {
             PanelKind::DbSql(key.to_string())
         };
@@ -486,19 +478,18 @@ impl AppState {
         }
     }
 
-    /// ⌘W over a database tab: close the displayed SQL or table tab. Returns whether one was the
+    /// ⌘W over a database tab: close the displayed SQL or object tab. Returns whether one was the
     /// displayed panel, so the caller knows the key was answered.
     ///
     /// A SQL tab holds nothing to lose (its text is kept as a draft as it is typed), so it closes
-    /// at once. A table tab with pending row edits or a pending property batch asks first, on the
-    /// file tabs' discard dialog.
+    /// at once. An object tab with pending row edits or a pending property batch asks first, on
+    /// the file tabs' discard dialog.
     pub fn close_active_db_tab(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(
-            kind @ (PanelKind::DbTable(_)
+            kind @ (PanelKind::DbItem(_)
             | PanelKind::DbSql(_)
             | PanelKind::DbAdmin(_)
-            | PanelKind::DbPlan(_)
-            | PanelKind::DbObject(_)),
+            | PanelKind::DbPlan(_)),
         ) = self.workbench.active_panel.clone()
         else {
             return false;
@@ -512,18 +503,7 @@ impl AppState {
         let Some(open) = self.projects.get(&project) else {
             return false;
         };
-        if open
-            .db
-            .tables
-            .iter()
-            .any(|tab| tab.key == key && tab.close_blocked())
-            || open.db.admin_close_blocked(&key)
-            || open
-                .db
-                .objects
-                .iter()
-                .any(|tab| tab.key == key && tab.close_blocked())
-        {
+        if open.db.item_close_blocked(&key) || open.db.admin_close_blocked(&key) {
             self.workbench.file_dialog = Some(FileDialog::DiscardChanges { key });
             cx.notify();
             return true;
@@ -561,7 +541,7 @@ impl AppState {
         self.settle_db_admin(project);
         for (key, session) in tables {
             self.pending_panels
-                .push(PanelEdit::Close(PanelKind::DbTable(key)));
+                .push(PanelEdit::Close(PanelKind::DbItem(key)));
             self.close_db_session(project, session);
         }
         for (key, session) in sqls {

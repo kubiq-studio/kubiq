@@ -28,6 +28,7 @@ pub mod analyzer;
 pub mod changes;
 pub mod copy;
 pub mod form;
+pub mod item;
 pub mod jobs;
 pub mod maintenance;
 pub mod ms_changes;
@@ -323,6 +324,13 @@ impl DbState {
         self.roles.retain(|tab| tab.conn != conn);
         self.tablespaces.retain(|tab| tab.conn != conn);
         self.settings.retain(|tab| tab.conn != conn);
+    }
+
+    /// Whether the object tab `key` holds changes a close would lose: pending rows or a pending
+    /// property batch of a table, or a pending batch of an object.
+    pub fn item_close_blocked(&self, key: &str) -> bool {
+        self.table_tab(key).is_some_and(|tab| tab.close_blocked())
+            || self.object_tab(key).is_some_and(|tab| tab.close_blocked())
     }
 
     /// Whether a page of the admin tab `key` holds changes a close would lose.

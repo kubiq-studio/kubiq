@@ -28,7 +28,7 @@ fn every_kind() -> Vec<PanelKind> {
         PanelKind::GitHistory,
         PanelKind::GitDiff,
         PanelKind::item("kb:01J0:notes.md".to_string()),
-        PanelKind::DbTable("db:01J0::main:person".to_string()),
+        PanelKind::DbItem("db:01J0::main:person".to_string()),
         PanelKind::DbSql("dbsql:01J0".to_string()),
         PanelKind::Task,
         PanelKind::AgentsExplorer,
@@ -90,7 +90,7 @@ fn a_centre_panel_takes_only_the_centre() {
         PanelKind::Centre,
         PanelKind::item("justfile".to_string()),
         PanelKind::item("kb:01J0:notes.md".to_string()),
-        PanelKind::DbTable("db:01J0::main:person".to_string()),
+        PanelKind::DbItem("db:01J0::main:person".to_string()),
         PanelKind::DbSql("dbsql:01J0".to_string()),
     ] {
         assert!(kind.class().allows(Region::Centre), "{kind:?}");
@@ -186,8 +186,8 @@ fn the_names_a_saved_layout_is_keyed_by_are_fixed() {
         PanelKind::item("kb:01J0:notes.md".to_string()).home(),
         Region::Centre
     );
-    assert_eq!(PanelKind::DbTable(String::new()).name(), "kubiq.db.table");
-    assert_eq!(PanelKind::DbTable(String::new()).home(), Region::Centre);
+    assert_eq!(PanelKind::DbItem(String::new()).name(), "kubiq.db.item");
+    assert_eq!(PanelKind::DbItem(String::new()).home(), Region::Centre);
     assert_eq!(PanelKind::DbSql(String::new()).name(), "kubiq.db.sql");
     assert_eq!(PanelKind::DbSql(String::new()).home(), Region::Centre);
     assert_eq!(PanelKind::Task.name(), "kubiq.task");
@@ -283,7 +283,7 @@ fn every_name_but_a_terminal_a_file_and_a_chat_rebuilds() {
         match kind {
             PanelKind::Terminal(_)
             | PanelKind::Item(_)
-            | PanelKind::DbTable(_)
+            | PanelKind::DbItem(_)
             | PanelKind::DbSql(_)
             | PanelKind::Chat(_) => {
                 assert_eq!(PanelKind::from_name(kind.name()), None, "{kind:?}")
@@ -509,7 +509,7 @@ fn what_is_drawn_follows_the_mode_and_the_project() {
         rail_mode: Some(RailMode::DB),
         ..nothing()
     };
-    let table = PanelKind::DbTable("db:01J0::main:person".to_string());
+    let table = PanelKind::DbItem("db:01J0::main:person".to_string());
     let sql = PanelKind::DbSql("dbsql:01J0".to_string());
     assert!(PanelKind::Explorer.is_drawn(db));
     assert!(!table.is_drawn(db) && !sql.is_drawn(db), "no tab open");
@@ -542,7 +542,7 @@ fn a_mode_s_own_panels_say_so() {
                 | PanelKind::GitChanges
                 | PanelKind::GitHistory
                 | PanelKind::GitDiff
-                | PanelKind::DbTable(_)
+                | PanelKind::DbItem(_)
                 | PanelKind::DbSql(_)
                 | PanelKind::Task
                 | PanelKind::AgentsExplorer
@@ -668,7 +668,7 @@ fn a_lens_draws_only_what_it_admits() {
     let doc = PanelKind::item(kubiq::state::kb::kb_tab_key(source, "notes.md"));
     let code = PanelKind::item("src/main.rs");
     let query = PanelKind::item("q/report.sql");
-    let table = PanelKind::DbTable("t1".into());
+    let table = PanelKind::DbItem("t1".into());
     let at = |mode: RailMode| Visibility {
         is_ide: mode == RailMode::IDE,
         has_project: true,

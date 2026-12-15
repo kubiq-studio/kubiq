@@ -17,8 +17,9 @@
 //! lock is on. Then the grid does not edit, the form is a row inspector, and `+ Row` / Delete /
 //! Apply are hidden. The host enforces it as well (`DbTablePage.read_only`).
 //!
-//! **Property views.** On an advanced PostgreSQL connection a view strip sits on top: `Data` is
-//! everything above, and the other views are drawn by [`table_props`], with their pending batch,
+//! **Property views.** The table tab is the state of an object tab (`ui/db/item.rs`). On an
+//! advanced connection the object tab's subtabs sit on top: Data is everything above, and
+//! Structure and DDL are the property views drawn by [`table_props`], with their pending batch,
 //! dialogs and apply confirm by [`table_edit`].
 //!
 //! This file draws; every gesture is a method of [`AppState`] in `app/db/table.rs`, and every
@@ -138,6 +139,13 @@ pub fn tab(app: &AppState, key: &str, cx: &App) -> TabInfo {
     }
 }
 
+/// What the object tab's subtab row carries at its right for the table tab `key`: Refresh on
+/// Structure and DDL, Import and Export on the Data of a table.
+pub fn facet_trailing(app: &AppState, key: &str, cx: &mut Context<AppState>) -> Option<AnyElement> {
+    let tab = app.db(cx)?.table_tab(key)?;
+    table_props::trailing(tab, key, cx)
+}
+
 // ── Shared pieces (the grid, the editors and the dialog use them too) ──
 
 /// A read-only tag in the lock colour on its tint: in a toolbar, and in a dialog opened on a cell
@@ -230,9 +238,10 @@ pub fn render(
         .min_w(px(0.))
         .min_h(px(0.))
         .bg(theme::pane_bg())
-        .when(props_shown, |this| {
-            this.child(table_props::strip(tab, key, cx))
-        });
+        .when(
+            props_shown && TableView::STRUCTURE.contains(&shown),
+            |this| this.child(table_props::strip(tab, key, cx)),
+        );
     if shown != TableView::Data {
         let can_edit = advanced && tab.can_edit(db.is_read_only(tab.conn));
         return root

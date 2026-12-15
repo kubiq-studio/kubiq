@@ -661,7 +661,7 @@ impl AppState {
             .unwrap_or_default();
         for (key, is_table) in db_keys {
             let kind = match is_table {
-                true => PanelKind::DbTable(key),
+                true => PanelKind::DbItem(key),
                 false => PanelKind::DbSql(key),
             };
             if !self.panels.contains_key(&kind) {
@@ -696,7 +696,7 @@ impl AppState {
             .map(|open| open.db.objects.iter().map(|tab| tab.key.clone()).collect())
             .unwrap_or_default();
         for key in objects {
-            let kind = PanelKind::DbObject(key);
+            let kind = PanelKind::DbItem(key);
             if !self.panels.contains_key(&kind) {
                 self.pending_panels.push(PanelEdit::Open(kind));
             }
@@ -1265,13 +1265,8 @@ impl AppState {
                 self.kb_doc(&item.tab, cx).is_some_and(|doc| doc.dirty())
             }
             PanelKind::Item(item) => self.file(&item.tab, cx).is_some_and(|file| file.dirty()),
-            PanelKind::DbTable(key) => db
-                .and_then(|db| db.table_tab(key))
-                .is_some_and(|tab| tab.close_blocked()),
+            PanelKind::DbItem(key) => db.is_some_and(|db| db.item_close_blocked(key)),
             PanelKind::DbAdmin(key) => db.is_some_and(|db| db.admin_close_blocked(key)),
-            PanelKind::DbObject(key) => db
-                .and_then(|db| db.object_tab(key))
-                .is_some_and(|tab| tab.close_blocked()),
             _ => false,
         }
     }

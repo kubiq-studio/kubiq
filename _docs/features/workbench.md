@@ -70,7 +70,7 @@ repository, Agents with the parallel columns, Teams with the graph, Tasks with t
 board, Sink with the kitchen sink, Control with the stats screen, and the centre panel's tab is
 named for the mode. IDE fills it with the open files, one panel each, and the centre panel steps
 aside for as long as any is open. KB fills it with the one document its explorer selected. DB fills
-it with the table tabs its explorer opened, and with a page pointing at the explorer while none is
+it with the object tabs its explorer opened, and with a page pointing at the explorer while none is
 open; its SQL tabs live in the bottom region ([DB mode](./workbench-db.md)).
 
 **KB is the documents counterpart of IDE, and its explorer has several sources.** A source is a
@@ -144,7 +144,7 @@ comes back with the chat tab it was left with, and the same tab rather than a fr
 it.** `PanelKind` (`state/dock.rs`) is the shared, draggable, per-window arrangement — `Terminal`,
 `Logs`, `Explorer` (the one explorer, a section per root the lens shows), `Chat`, `Item` (one open
 file or knowledge-base document — `wip/kb.md`), `Search`, `Outline`, the Git family,
-`AgentsExplorer`, the database tabs `DbTable(key)`, `DbSql(key)` and `DbAdmin(key)` (rebuilt from their
+`AgentsExplorer`, the database tabs `DbItem(key)` (the object tab), `DbSql(key)` and `DbAdmin(key)` (rebuilt from their
 payload, as an `Item` is), `Board(slug)` (one non-closable centre tab per named task board) and the
 board's own `Task` panel all live there, so any of them can be dragged
 wherever the window is arranged that day; the board's popup flag only swaps that panel's *shape*,

@@ -63,11 +63,11 @@ impl AppState {
         if db.object_tab(&key).is_none() {
             db.objects.push(DbObjectTab::new(conn, object));
             self.pending_panels
-                .push(PanelEdit::Open(PanelKind::DbObject(key.clone())));
+                .push(PanelEdit::Open(PanelKind::DbItem(key.clone())));
             self.db_object_reload(&key, cx);
         }
         self.pending_panels
-            .push(PanelEdit::Reveal(PanelKind::DbObject(key)));
+            .push(PanelEdit::Reveal(PanelKind::DbItem(key)));
         cx.notify();
     }
 
@@ -258,7 +258,7 @@ impl AppState {
                     open.db.objects.retain(|tab| !gone.contains(&tab.key));
                     for key in gone {
                         self.pending_panels
-                            .push(PanelEdit::Close(PanelKind::DbObject(key)));
+                            .push(PanelEdit::Close(PanelKind::DbItem(key)));
                     }
                 }
                 // the table tabs inside close too, their sessions with them
@@ -345,7 +345,7 @@ impl AppState {
         };
         for tab in open.db.objects.iter().filter(|tab| tab.conn == conn) {
             self.pending_panels
-                .push(PanelEdit::Close(PanelKind::DbObject(tab.key.clone())));
+                .push(PanelEdit::Close(PanelKind::DbItem(tab.key.clone())));
         }
         open.db.objects.retain(|tab| tab.conn != conn);
     }

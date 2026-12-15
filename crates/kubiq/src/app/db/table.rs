@@ -42,10 +42,10 @@ impl AppState {
         if open.db.table_tab(&key).is_none() {
             open.db.tables.push(DbTableTab::new(conn, table));
             self.pending_panels
-                .push(PanelEdit::Open(PanelKind::DbTable(key.clone())));
+                .push(PanelEdit::Open(PanelKind::DbItem(key.clone())));
         }
         self.pending_panels
-            .push(PanelEdit::Reveal(PanelKind::DbTable(key)));
+            .push(PanelEdit::Reveal(PanelKind::DbItem(key)));
         cx.notify();
     }
 
@@ -1005,7 +1005,7 @@ impl AppState {
             .panels
             .keys()
             .filter_map(|kind| match kind {
-                PanelKind::DbTable(key) if open.db.table_tab(key).is_none() => {
+                PanelKind::DbItem(key) if open.db.table_tab(key).is_none() => {
                     db_table_from_key(key)
                 }
                 _ => None,

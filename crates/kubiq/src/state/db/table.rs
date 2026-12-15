@@ -66,6 +66,16 @@ impl TableView {
         TableView::Sql,
     ];
 
+    /// The views of the object tab's Structure subtab, in strip order (`state/db/item.rs`).
+    pub const STRUCTURE: [TableView; 6] = [
+        TableView::General,
+        TableView::Columns,
+        TableView::Constraints,
+        TableView::Indexes,
+        TableView::Privileges,
+        TableView::Statistics,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
             TableView::Data => "Data",

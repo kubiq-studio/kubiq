@@ -406,11 +406,10 @@ impl WorkbenchPanel {
             },
             // The two database tabs report themselves, as a file's tab does: their label, their
             // dirty dot and their running pulse are the panel packages' to say.
-            PanelKind::DbTable(key) => db::table::tab(app, key, cx),
+            PanelKind::DbItem(key) => db::item::tab(app, key, cx),
             PanelKind::DbSql(key) => db::sql::tab(app, key),
             PanelKind::DbAdmin(key) => db::admin::tab(app, key, cx),
             PanelKind::DbPlan(key) => db::analyzer::tab(app, key),
-            PanelKind::DbObject(key) => db::object::tab(app, key, cx),
             PanelKind::DbJobs => db::jobs::tab(app, cx),
             PanelKind::Browser(key) => browser::tab(app, key, cx),
             // One slot, two things in it: the tab says which, the way a file's tab says what it is
@@ -717,11 +716,10 @@ impl BasePanel for WorkbenchPanel {
                         false => app.closed_file_panel(&item.tab, cx),
                     }
                 }
-                PanelKind::DbTable(_)
+                PanelKind::DbItem(_)
                 | PanelKind::DbSql(_)
                 | PanelKind::DbAdmin(_)
-                | PanelKind::DbPlan(_)
-                | PanelKind::DbObject(_) => app.closed_db_panel(&kind, cx),
+                | PanelKind::DbPlan(_) => app.closed_db_panel(&kind, cx),
                 PanelKind::Browser(_) => app.closed_browser_panel(&kind, cx),
                 PanelKind::Extension(_) => app.closed_ext_panel(&kind, cx),
                 PanelKind::Chat(id) => {
@@ -857,11 +855,10 @@ fn body(
         PanelKind::GitChanges => git::changes::render(app, window, cx).into_any_element(),
         PanelKind::GitHistory => git::history::render(app, window, cx).into_any_element(),
         PanelKind::GitDiff => git::diff::render(app, cx).into_any_element(),
-        PanelKind::DbTable(key) => db::table::render(app, key, window, cx),
+        PanelKind::DbItem(key) => db::item::render(app, key, window, cx),
         PanelKind::DbSql(key) => db::sql::render(app, key, cx),
         PanelKind::DbAdmin(key) => db::admin::render(app, key, window, cx),
         PanelKind::DbPlan(key) => db::analyzer::render(app, key, window, cx),
-        PanelKind::DbObject(key) => db::object::render(app, key, window, cx),
         PanelKind::DbJobs => db::jobs::render(app, window, cx),
         PanelKind::Browser(key) => browser::render(app, key, window, cx),
         PanelKind::Task => board::panel(app, window, cx),
@@ -1718,10 +1715,13 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
     // document tab under: the key alone says which store holds the buffer (`state::item`).
     let is_item =
         name == PanelKind::ITEM || name == PanelKind::LEGACY_FILE || name == PanelKind::LEGACY_DOC;
-    // The two database tabs write the same payload under names of their own, and rebuild from the
-    // key alone: a restored table re-queries its first page, a restored SQL tab gets its text back
-    // from `ViewPrefs::db_sql_drafts`.
-    let is_table = name == PanelKind::DB_TABLE;
+    // The object tab and the SQL tab write the same payload under names of their own, and rebuild
+    // from the key alone: a restored table re-queries its first page on Data, a restored SQL tab
+    // gets its text back from `ViewPrefs::db_sql_drafts`. The names a layout from before the object
+    // tab wrote a table tab and an object panel under restore as the object tab of their key.
+    let is_table = name == PanelKind::DB_ITEM
+        || name == PanelKind::LEGACY_DB_TABLE
+        || name == PanelKind::LEGACY_DB_OBJECT;
     let is_sql = name == PanelKind::DB_SQL;
     let is_board = name == PanelKind::BOARD;
     // The admin tab, and the four names a layout from before it wrote an admin page under. Each
@@ -1749,7 +1749,7 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
         return Some(PanelKind::DbPlan(key()?));
     }
     match (is_table, is_sql, is_board) {
-        (true, ..) => Some(PanelKind::DbTable(key()?)),
+        (true, ..) => Some(PanelKind::DbItem(key()?)),
         (_, true, _) => Some(PanelKind::DbSql(key()?)),
         (_, _, true) => Some(PanelKind::Board(key()?)),
         _ => Some(PanelKind::item(saved)),
@@ -2052,6 +2052,52 @@ mod tests {
         assert!(
             matches!(state.center.info, PanelInfo::Tabs { active_index: 1 }),
             "the selection stays on the same tab"
+        );
+    }
+
+    /// The table tab and the object panel a layout from before the object tab names restore as
+    /// the object tab of their key. The object tab restores as itself. Two leaves of one object
+    /// leave one leaf.
+    #[test]
+    fn the_pre_object_tabs_restore_as_the_object_tab() {
+        let payload = |key: &str| serde_json::json!({ "panel": { "key": key } });
+        let table = "db:01J0::main:person";
+        let object = "dbobject:01J0:function:shop:public.total(integer)";
+        for (name, key) in [
+            (PanelKind::LEGACY_DB_TABLE, table),
+            (PanelKind::LEGACY_DB_OBJECT, object),
+            (PanelKind::DB_ITEM, table),
+            (PanelKind::DB_ITEM, object),
+        ] {
+            assert_eq!(
+                leaf(&saved(name, payload(key))),
+                Some(PanelKind::DbItem(key.to_string())),
+                "{name}"
+            );
+        }
+
+        let leaf_json = |name: &str, key: &str| serde_json::json!({ "panel_name": name, "children": [], "info": payload(key) });
+        let blob = serde_json::json!({
+            "version": LAYOUT_VERSION,
+            "center": {
+                "panel_name": "TabPanel", "info": { "tabs": { "active_index": 0 } },
+                "children": [
+                    leaf_json(PanelKind::LEGACY_DB_TABLE, table),
+                    leaf_json(PanelKind::DB_ITEM, table),
+                    leaf_json(PanelKind::LEGACY_DB_OBJECT, object),
+                ]
+            },
+        });
+        let mut state: gpui_component::dock::DockAreaState =
+            serde_json::from_value(blob).expect("a dock state");
+        drop_repeats(&mut state.center, &mut HashSet::new());
+        let kinds: Vec<_> = state.center.children.iter().filter_map(leaf).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                PanelKind::DbItem(table.to_string()),
+                PanelKind::DbItem(object.to_string())
+            ]
         );
     }
 }

@@ -8,6 +8,7 @@
 use super::*;
 use crate::ext::SlotId;
 use crate::state::MenuId;
+use crate::state::db::item::ObjectFacet;
 use crate::state::db::open_file::{SQLITE_HEADER, has_sqlite_header};
 use crate::state::db::tree::{
     DbAction, DbKey, DbMenu, DbTreeState, NodeKind, Toggled, advanced_switch,
@@ -131,7 +132,7 @@ impl AppState {
         }
         if let Some(object) = leaf {
             if clicks >= 2 {
-                self.open_db_object(conn, object, cx);
+                self.open_db_object_structure(conn, object, cx);
             }
             cx.notify();
             return;
@@ -184,6 +185,20 @@ impl AppState {
         };
         self.open_db_table(conn, table.clone(), cx);
         self.set_db_table_facts(conn, &table, rows, editable, cx);
+        let key = crate::state::db::db_table_key(conn, &table);
+        self.db_item_set_facet(&key, ObjectFacet::Data, cx);
+    }
+
+    /// Open an object's tab on Structure, or bring the open one forward on Structure.
+    fn open_db_object_structure(
+        &mut self,
+        conn: DbConnId,
+        object: kubiq_db::pg::objects::PgObjectRef,
+        cx: &mut Context<Self>,
+    ) {
+        let key = crate::state::db::object::db_object_key(conn, &object);
+        self.open_db_object(conn, object, cx);
+        self.db_item_set_facet(&key, ObjectFacet::Structure, cx);
     }
 
     // ── The right-click menu ────────────────────────────────────────
@@ -322,15 +337,15 @@ impl AppState {
                     self.open_db_node_table(conn, &menu.node, cx);
                 }
             }
-            // Properties: the object panel of a database, a schema, a view, a sequence or a
-            // function; the table tab, on its General view, of a table.
+            // Properties: the object tab on Structure. A database, a schema, a view, a sequence or
+            // a function opens its object panel's tab, a table its table tab.
             DbAction::Properties => {
                 if let Some(object) = object {
-                    self.open_db_object(conn, object, cx);
+                    self.open_db_object_structure(conn, object, cx);
                 } else if let Some(table) = &table {
                     self.open_db_node_table(conn, &menu.node, cx);
                     let key = crate::state::db::db_table_key(conn, table);
-                    self.db_table_set_view(&key, crate::state::db::table::TableView::General, cx);
+                    self.db_item_set_facet(&key, ObjectFacet::Structure, cx);
                 }
             }
             // Copy DDL: ask for the properties. Their reply puts the DDL on the clipboard.

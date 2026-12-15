@@ -91,6 +91,15 @@ editor and Refresh counts; a table or view, Open data, Open in SQL editor (its `
 prefilled), Copy name and Refresh; a column, Copy name. Down and Tab step from the filter onto the
 tree, Escape clears the query, Enter opens what the query landed on.
 
+**A table opens in one object tab.** A double-click on a table or view row, or **Open data**,
+opens the object's tab on **Data** (`PanelKind::DbItem`, `state/db/item.rs`). An object that is
+open already brings its tab forward, on Data. The tab key is the table key, and the active subtab
+is the table tab's own view, never the key. On a plain connection the tab has Data only, and the
+subtab row is hidden. An advanced connection adds Structure and DDL ([DB advanced
+mode](./workbench-db-advanced.md)). A saved layout writes `kubiq.db.item` with the key. The names
+from before the object tab, `kubiq.db.table` and `kubiq.db.object`, restore as the object tab of
+their key. A restored table opens on Data.
+
 **A table tab pages, filters and edits.** The toolbar holds a WHERE and an ORDER BY field, each
 validated as it is typed, Refresh, the page-size choice (50 to 1000, 200 by default), paging and
 the count: "~N rows (estimate)" until the exact count arrives with the first page. The grid
@@ -107,7 +116,7 @@ copies that text, and **Open in SQL editor** opens it in a new SQL tab, to run t
 The edits stay pending in the table tab. A table with no primary key says so with a badge ("edits match on all columns"). Paging, refresh and filtering refuse while edits are pending.
 
 **A close never drops pending changes silently.** `⌘W`, ×, *Close others*, *Close all* and a dock
-removal bring back a table tab with pending edits or an admin tab with a batch, and ask on the
+removal bring back an object tab with pending edits or a pending batch, or an admin tab with a batch, and ask on the
 "Unsaved changes" confirm. Discard closes it. A SQL tab closes at once (its text is a draft).
 
 **Read-only is visible, and enforced elsewhere.** A table tab is read-only when its connection is,
@@ -173,8 +182,8 @@ The messages, ids and failure kinds are the database family of
 | Fact | Value |
 |---|---|
 | Rail slug, help context | `db`, `rail.db` |
-| Panel kinds | the Databases section of the one `Explorer` (`kubiq.explorer`, Edge / Left), `DbTable` (`kubiq.db.table`, Centre), `DbSql` (`kubiq.db.sql`, Free / Bottom) |
-| Table and SQL tab payloads | `db:<conn>:<database>:<schema>:<name>`, `dbsql:<session id>` |
+| Panel kinds | the Databases section of the one `Explorer` (`kubiq.explorer`, Edge / Left), `DbItem` (the object tab, `kubiq.db.item`, Centre), `DbSql` (`kubiq.db.sql`, Free / Bottom) |
+| Object and SQL tab payloads | `db:<conn>:<database>:<schema>:<name>` (a relation) or `dbobject:<conn>:<object>` (an object of an advanced connection), `dbsql:<session id>` |
 | Settings slot | `ext_ids::PROJECT_DB`, section *Databases*, drawn like the knowledge base's |
 | Connection list | `<data dir>/db.toml`, tracked, no secret — follows the project's storage mode (`D173`) |
 | Sealed passwords | `<config root>/projects/<ulid>/local/db-secrets.toml`, per machine, never tracked |
@@ -252,8 +261,8 @@ editor tab). `app/db/` holds the handlers: `mod.rs` is
 the only place a `Db*` message is built and `receive_db` the only place its replies arrive, called
 from `app/wire.rs`; `close_active_db_tab()` answers `⌘W` (`close_active_editor()` asks it first) and
 raises `FileDialog::DiscardChanges` for a tab with pending edits, as `closed_db_panel` does for a × or a dock close, and `discard_db_tab` is the answer Discard; `explorer.rs`, `table.rs`, `sql.rs` and `settings.rs` own their gestures, `table_props.rs` the property views' batch, and `roles.rs` the Roles page (`receive_db` routes a `DbAdminApplied` to the panel that sent it, by request).
-`ui/db/` draws: `explorer.rs`, `table.rs` with `grid.rs`, `cell_input.rs`, `json.rs` and
-`table_props.rs` (the view strip and the property views of an advanced connection) and
+`ui/db/` draws: `explorer.rs`, `item.rs` (the object tab and its subtab row), `table.rs` with `grid.rs`, `cell_input.rs`, `json.rs` and
+`table_props.rs` (the Structure view strip and the property views of an advanced connection) and
 `table_edit.rs` (the Pending strip, the property dialogs and the apply confirm), `roles.rs` (the Roles page), `sql.rs`
 with `results.rs` and `plan.rs`, `conn_form.rs`, `settings.rs`, and `keys.rs` for the actions and
 bindings in the `DbTable` and `DbSql` key contexts. Widgets that need a `Window` are queued and built
@@ -261,7 +270,7 @@ in `render`. A table or SQL tab mints a `DbSessionId` when it opens and every re
 a reply for a closed tab is discarded by id; a run mints a `DbQueryId`, which is also what
 Stop cancels by. The mode is registered in `ui/rail.rs`'s `modes()` straight after Git, with
 `RailMode::DB` (`state/workbench.rs`), `View::Db` (`state/nav.rs`) and the `PanelKind` arms in
-`state/dock.rs` (`DbTable`, `DbSql`, `DbAdmin`, keyed `dbadmin:<conn>`, one per connection, and `DbJobs`, one per window, not restored). The admin tab is `admin.rs` in `state/db/`, `app/db/` and `ui/db/`. Its pages are `activity.rs`, `roles.rs`, `tablespaces.rs` and `pg_settings.rs` there. Its colours are the `db_*` theme tokens, listed in
+`state/dock.rs` (`DbItem`, `DbSql`, `DbAdmin`, keyed `dbadmin:<conn>`, one per connection, and `DbJobs`, one per window, not restored). The object tab is `item.rs` in `state/db/`, `app/db/` and `ui/db/`. The admin tab is `admin.rs` there. Its pages are `activity.rs`, `roles.rs`, `tablespaces.rs` and `pg_settings.rs` there. Its colours are the `db_*` theme tokens, listed in
 [UI and design](../tech/ui-and-design.md).
 
 ## The SQL MCP servers

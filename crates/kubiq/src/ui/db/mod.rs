@@ -5,9 +5,10 @@
 //! panel, [`table`] a centre tab, [`sql`] a bottom tab, [`settings`] the section's body. Each
 //! package declares the modules under its own file (`table.rs` its grid and cell editors, `sql.rs`
 //! its plan view, `explorer.rs` the connection form), so this file does not grow with them.
-//! [`admin`] is the admin tab of an advanced connection, a centre tab whose subtabs are the pages
-//! [`roles`], [`tablespaces`], [`pg_settings`] and [`activity`]. [`keys`] holds the actions
-//! and bindings of both tab kinds.
+//! [`item`] is the object tab, a centre tab whose subtabs Data, Structure and DDL draw the
+//! [`table`] tab or the [`object`] panel. [`admin`] is the admin tab of an advanced connection, a
+//! centre tab whose subtabs are the pages [`roles`], [`tablespaces`], [`pg_settings`] and
+//! [`activity`]. [`keys`] holds the actions and bindings of both tab kinds.
 
 use gpui::{AnyElement, Context, IntoElement, Styled, Window, div, px};
 
@@ -21,6 +22,7 @@ pub mod admin;
 pub mod analyzer;
 pub mod copy;
 pub mod explorer;
+pub mod item;
 pub mod jobs;
 pub mod keys;
 pub mod maintenance;

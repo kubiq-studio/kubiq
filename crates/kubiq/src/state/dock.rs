@@ -197,9 +197,6 @@ pub enum PanelKind {
     /// The same [`TaskId`] may be open as both shapes at once; they read one
     /// `state::mission::MissionView`, so the two are the same view twice rather than two views.
     MissionView(TaskId),
-    /// One open table, named by its tab key — `state/db`'s `db_table_key`,
-    /// `db:<conn>:<database>:<schema>:<name>`. An editor-like centre tab, several at once.
-    DbTable(String),
     /// One SQL editor tab, named by its session — `dbsql:<session id>`. A bottom-dock tab, several
     /// at once.
     DbSql(String),
@@ -211,10 +208,14 @@ pub enum PanelKind {
     /// One plan analyzer tab (`state/db/analyzer.rs`), named by its key — `dbplan:<session>`.
     /// A centre tab, several at once. Never saved into a layout, like [`Self::Browser`].
     DbPlan(String),
-    /// One object panel (`state/db/object.rs`) of an advanced PostgreSQL connection: a database,
-    /// a schema, a view, a sequence or a function, named by its key — `dbobject:<conn>:<object>`.
-    /// A centre tab, several at once. Never saved into a layout, like [`Self::DbPlan`].
-    DbObject(String),
+    /// One object tab (`inbox-unified-explorer` §7.1, `state/db/item.rs`): a table, a view, a
+    /// database, a schema, a sequence or a function, with the subtabs Data, Structure and DDL that
+    /// the object serves. A centre tab, several at once, one per object. Its key is the key of the
+    /// state it draws: `db:<conn>:<database>:<schema>:<name>` for a relation (`db_table_key`),
+    /// `dbobject:<conn>:<object>` for any other object of an advanced PostgreSQL connection
+    /// (`db_object_key`). The active subtab is the state's own view, not part of the key. A
+    /// `dbobject:` tab gets no state back after a restart and stays hidden, like [`Self::DbPlan`].
+    DbItem(String),
     /// The window's database jobs (PostgreSQL advanced mode): a list and the log of the one
     /// selected. One per window. A bottom panel beside the SQL tabs, read while the work goes on.
     /// Never rebuilt from a saved layout: the jobs live in memory only.
@@ -255,14 +256,19 @@ impl PanelKind {
     /// anchor task travels in the same payload.
     pub const MISSION_VIEW: &'static str = "kubiq.mission.view";
 
-    /// The name every table tab answers. A constant for [`Self::CHAT`]'s reason: the tab key
+    /// The name every object tab answers. A constant for [`Self::CHAT`]'s reason: the tab key
     /// travels in the payload, so a saved leaf is recognised before there is a key to build with.
-    pub const DB_TABLE: &'static str = "kubiq.db.table";
+    pub const DB_ITEM: &'static str = "kubiq.db.item";
+    /// What a saved layout from before the object tab named a table tab and an object panel. Each
+    /// restores as the object tab of its key (`ui::dock::leaf`): a table on Data, an object on
+    /// Structure.
+    pub const LEGACY_DB_TABLE: &'static str = "kubiq.db.table";
+    pub const LEGACY_DB_OBJECT: &'static str = "kubiq.db.object";
 
-    /// The name every SQL tab answers, on [`Self::DB_TABLE`]'s terms.
+    /// The name every SQL tab answers, on [`Self::DB_ITEM`]'s terms.
     pub const DB_SQL: &'static str = "kubiq.db.sql";
 
-    /// The name every admin tab answers, on [`Self::DB_TABLE`]'s terms.
+    /// The name every admin tab answers, on [`Self::DB_ITEM`]'s terms.
     pub const DB_ADMIN: &'static str = "kubiq.db.admin";
     /// What a saved layout from before the admin tab named the Roles, Activity, Tablespaces and
     /// Settings panels. Each restores as its connection's admin tab, on that page
@@ -271,20 +277,18 @@ impl PanelKind {
     pub const LEGACY_DB_ACTIVITY: &'static str = "kubiq.db.activity";
     pub const LEGACY_DB_TABLESPACES: &'static str = "kubiq.db.tablespaces";
     pub const LEGACY_DB_SETTINGS: &'static str = "kubiq.db.settings";
-    /// The name every plan analyzer tab answers, on [`Self::DB_TABLE`]'s terms.
+    /// The name every plan analyzer tab answers, on [`Self::DB_ITEM`]'s terms.
     pub const DB_PLAN: &'static str = "kubiq.db.plan";
-    /// The name every object panel answers, on [`Self::DB_TABLE`]'s terms.
-    pub const DB_OBJECT: &'static str = "kubiq.db.object";
 
-    /// The name every named-board tab answers, on [`Self::DB_TABLE`]'s terms: the slug travels in
+    /// The name every named-board tab answers, on [`Self::DB_ITEM`]'s terms: the slug travels in
     /// the payload.
     pub const BOARD: &'static str = "kubiq.board";
 
-    /// The name every extension panel answers, on [`Self::DB_TABLE`]'s terms: the key travels in
+    /// The name every extension panel answers, on [`Self::DB_ITEM`]'s terms: the key travels in
     /// the payload.
     pub const EXTENSION: &'static str = "kubiq.ext";
 
-    /// The name every item tab answers, on [`Self::DB_TABLE`]'s terms: the tab key travels in the
+    /// The name every item tab answers, on [`Self::DB_ITEM`]'s terms: the tab key travels in the
     /// payload. The active facet does not.
     pub const ITEM: &'static str = "kubiq.item";
 
@@ -317,11 +321,10 @@ impl PanelKind {
             PanelKind::Explorer | PanelKind::Task | PanelKind::AgentsExplorer => PanelClass::Edge,
             PanelKind::Centre
             | PanelKind::Item(_)
-            | PanelKind::DbTable(_)
             | PanelKind::DbSql(_)
             | PanelKind::DbAdmin(_)
             | PanelKind::DbPlan(_)
-            | PanelKind::DbObject(_)
+            | PanelKind::DbItem(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
             | PanelKind::MissionView(_) => PanelClass::Centre,
@@ -348,11 +351,10 @@ impl PanelKind {
             }
             PanelKind::Centre
             | PanelKind::Item(_)
-            | PanelKind::DbTable(_)
             | PanelKind::DbSql(_)
             | PanelKind::DbAdmin(_)
             | PanelKind::DbPlan(_)
-            | PanelKind::DbObject(_)
+            | PanelKind::DbItem(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
             | PanelKind::MissionView(_) => Region::Centre,
@@ -411,11 +413,10 @@ impl PanelKind {
             PanelKind::GitChanges => "kubiq.git.changes",
             PanelKind::GitHistory => "kubiq.git.history",
             PanelKind::GitDiff => "kubiq.git.diff",
-            PanelKind::DbTable(_) => Self::DB_TABLE,
+            PanelKind::DbItem(_) => Self::DB_ITEM,
             PanelKind::DbSql(_) => Self::DB_SQL,
             PanelKind::DbAdmin(_) => Self::DB_ADMIN,
             PanelKind::DbPlan(_) => Self::DB_PLAN,
-            PanelKind::DbObject(_) => Self::DB_OBJECT,
             PanelKind::DbJobs => "kubiq.db.jobs",
             PanelKind::Browser(_) => "kubiq.browser",
             PanelKind::Board(_) => Self::BOARD,
@@ -501,11 +502,10 @@ impl PanelKind {
     /// list a database tab is not in.
     pub fn db_key(&self) -> Option<&str> {
         match self {
-            PanelKind::DbTable(key)
+            PanelKind::DbItem(key)
             | PanelKind::DbSql(key)
             | PanelKind::DbAdmin(key)
-            | PanelKind::DbPlan(key)
-            | PanelKind::DbObject(key) => Some(key.as_str()),
+            | PanelKind::DbPlan(key) => Some(key.as_str()),
             _ => None,
         }
     }
@@ -614,11 +614,10 @@ impl PanelKind {
             | PanelKind::GitDiff => at.has_project && matches!(at.rail_mode, Some(RailMode::GIT)),
             // The jobs are furniture rather than a tab: no `file_open` clause.
             PanelKind::DbJobs => at.has_project && self.lens_admits(at),
-            PanelKind::DbTable(_)
+            PanelKind::DbItem(_)
             | PanelKind::DbSql(_)
             | PanelKind::DbAdmin(_)
-            | PanelKind::DbPlan(_)
-            | PanelKind::DbObject(_) => at.has_project && at.file_open && self.lens_admits(at),
+            | PanelKind::DbPlan(_) => at.has_project && at.file_open && self.lens_admits(at),
             // A browser tab is drawn in every mode, while the project still holds it
             // (`file_open` carries that, as for a database tab).
             PanelKind::Browser(_) => at.has_project && at.file_open,
@@ -697,11 +696,10 @@ impl PanelKind {
             || matches!(
                 self,
                 PanelKind::Explorer
-                    | PanelKind::DbTable(_)
                     | PanelKind::DbSql(_)
                     | PanelKind::DbAdmin(_)
                     | PanelKind::DbPlan(_)
-                    | PanelKind::DbObject(_)
+                    | PanelKind::DbItem(_)
                     | PanelKind::Board(_)
                     | PanelKind::Task
                     | PanelKind::AgentsExplorer
@@ -717,11 +715,10 @@ impl PanelKind {
             self,
             PanelKind::Terminal(_)
                 | PanelKind::Item(_)
-                | PanelKind::DbTable(_)
                 | PanelKind::DbSql(_)
                 | PanelKind::DbAdmin(_)
                 | PanelKind::DbPlan(_)
-                | PanelKind::DbObject(_)
+                | PanelKind::DbItem(_)
                 | PanelKind::DbJobs
                 | PanelKind::Browser(_)
                 | PanelKind::Logs
