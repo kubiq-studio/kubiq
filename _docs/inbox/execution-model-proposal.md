@@ -3,7 +3,7 @@ id: inbox-execution-model
 title: Proposal — pluggable execution models for every channel that runs a process
 kind: proposal
 status: proposal
-summary: Only agent runs go through isol8 today, and every other process Kubiq starts for the user or an agent runs as the user; this proposes an execution model (a command wrapper plus a path mapping behind a host trait), a closed list of execution channels (agents, shells, tools, runbook, notebook, tests, drone), an open registry so an edition or a spike can plug a model in (sudo or administrator, a container, WSL, an environment wrapper), defaults that reproduce today's behaviour exactly, a fail-closed rule, an origin rule for runs an agent starts, the wire and settings surface, a phased build order, the decisions it would add and the open questions.
+summary: Only agent runs go through isol8 today, and every other process Kubiq starts for the user or an agent runs as the user; this proposes an execution model (a command wrapper plus a path mapping behind a host trait), a closed list of execution channels (agents, shells, tools, runbook, notebook, tests, drone), an open registry so an edition or a spike can plug a model in (sudo or administrator, a container, WSL, an environment wrapper), an environment source property (the app's environment or the login shell's, shown where a desktop launch differs from a terminal, as on macOS), an other-user kind reserved and disabled, defaults that reproduce today's behaviour exactly, a fail-closed rule, an origin rule for runs an agent starts, the wire and settings surface, a phased build order, the decisions it would add and the open questions.
 read_when: you are deciding how a shell, a tool, a runbook cell, a notebook kernel or a test run is confined, elevated or wrapped, or you are adding a way to run processes (a container, sudo, WSL, nix or direnv)
 updated: 2026-12-15
 depends_on: [inbox-isolation, inbox-policy-registry, inbox-test-runner, tech-agent-manager, tech-architecture, tech-transport, feat-panes, feat-workbench]
@@ -50,6 +50,8 @@ agent panes only. A shell pane and a tool pane are not confined.
 | Open an administrator shell | Nothing. The user types `sudo` in a pane |
 | A test run that an agent starts is no wider than the agent | The host worker would run it as the user |
 | An edition adds a way to run (WSL, a remote container) | No seam |
+| A tool started from a desktop launch sees the variables a terminal sees | Only `PATH` is repaired from the login shell |
+| Run a process as another account | Nothing |
 
 ## 2. The model
 
@@ -58,6 +60,7 @@ agent panes only. A shell pane and a tool pane are not confined.
 | Execution channel | A feature that starts processes from commands that a user, an agent or a project file wrote. A closed list in the base, with an open seam for an edition's channels |
 | Execution model kind | Code: how to wrap a launch. `user`, `isol8`, `sudo`, `container`, `wsl`, `env` |
 | Execution model | A named instance of a kind, with its parameters: "isol8, default policies", "container `api-dev`", "nix develop". A kind with no parameters has one implicit instance |
+| Environment source | A property of an execution model: the variables a process starts from. **App** is Kubiq's own environment. **Login shell** is the environment a new terminal window gets. Section 3 |
 | Launch spec | What a channel wants to run: program, arguments, environment, working folder, and pty or pipes |
 | Plan | What the model returns: the wrapped launch spec plus a path mapping. Or a refusal with a reason |
 
@@ -79,6 +82,7 @@ Almost every candidate is a command wrapper:
 | `container` | `docker exec -it <container> <command>`, or podman | Mapped through the container's mounts |
 | `wsl` | `wsl.exe -d <distro> --cd <dir> -- <command>` | Mapped, `C:\` to `/mnt/c` |
 | `env` | `nix develop -c <command>`, `direnv exec <dir> <command>`, `mise exec -- <command>` | Identity |
+| `other-user` | `sudo -u <user> -i -- <command>` on Linux and macOS, `CreateProcessWithLogonW` on Windows (verify). **Reserved and disabled** | Identity, but the other user may not reach the project folder |
 
 So the host trait stays small:
 
@@ -115,6 +119,67 @@ its ZMQ ports and the Jupyter runtime folder. A runbook cell needs its evidence 
 needs its report file. Each channel adds these to the plan, as `LINUX_DEVICE_RW` and
 `Agents::rw_folder_ready()` do for agents (`D237`).
 
+### The environment source
+
+**A desktop launch does not get the terminal's environment.** On macOS an application started from
+the Dock or the Finder inherits launchd's environment, and no login shell ever runs. A Linux desktop
+entry has the same gap. The variables that the user's `.zprofile`, `.zshrc` or `.bash_profile`
+export are missing: `JAVA_HOME`, `NVM_DIR`, `GOPATH`, a relocated `CARGO_HOME`, `PYENV_ROOT`, and
+any project variable.
+
+Kubiq closes part of this gap. At startup `repair_path()` in `crates/kubiq-host/src/shells.rs`
+merges the login shell's `PATH` into its own (`ask_user_path()`, a `-l -i` probe with a 2 second
+budget). Only `PATH` crosses. A shell pane is a login shell (`D49`), so it sources the profile
+itself. A tool, a runbook cell, a notebook kernel, a test run and an agent start from Kubiq's own
+environment with the repaired `PATH` and nothing else. `<config root>/environment.toml`
+(`crates/kubiq-host/src/environment.rs`) lets the user add the missing variables by hand, for
+confined agents.
+
+So each execution model carries one more property:
+
+| Value | The process starts from |
+|---|---|
+| App | Kubiq's own environment, with the repaired `PATH`. Today's behaviour, and the default |
+| Login shell | The environment a login, interactive shell of the user has, as a new terminal window gets it |
+
+How it works:
+
+- **The capture.** The startup probe captures the whole environment (`env -0` between the existing
+  markers), not only `PATH`. One subprocess, the same budget, cached per process. A "refresh" action
+  in Settings runs the probe again.
+- **What is dropped.** Variables that belong to the probe's shell and not to the user: `SHLVL`,
+  `PWD`, `OLDPWD`, `_`, the prompt variables, `TERM_SESSION_ID`, and anything else on a fixed deny
+  list.
+- **The merge.** The captured variables override Kubiq's own. Variables the channel sets (a pane's
+  `TERM`, a kernel's connection file) and the model sets override the captured ones.
+- **Where it is shown.** Only where it changes something. The host reports whether the captured
+  environment differs from its own: it differs on macOS and on Linux when Kubiq starts from the
+  desktop, and it does not differ when Kubiq starts from a terminal. Windows takes its environment
+  from the registry for a desktop launch and a console alike, so the property is never shown there.
+  Where the property is hidden, the value is App.
+- **Which kinds take it.** `user` and `isol8` take it. A confined run's grants for a relocated
+  toolchain can then come from the captured variables, not only from `environment.toml`. `sudo` and
+  `other-user` reset the environment by default, so they take App only. `container` and `wsl` start
+  from the container's or the distribution's environment, and the property does not apply. `env`
+  composes: `direnv` and `nix` load on top of either source.
+- **Which channels take it.** Every channel except shells. A shell pane is already a login shell.
+
+The property belongs to the model instance, so "user" and "user, login shell" are two instances, and
+a channel or an item picks one. On macOS a user who wants every tool to see the terminal's variables
+sets the tools channel to the second one.
+
+### Run as another user
+
+The `other-user` kind runs a process as a different account on the same machine: a service account, a
+database user, a restricted user for a demo. It needs that account's password or a sudoers rule,
+so it needs interactive authentication, like `sudo`, and fits pty channels only.
+
+**It is reserved and disabled.** The registry lists the kind so that the trait's shape, the
+instance editor and the wire account for it. `available()` answers "disabled" in every build, the
+Settings page shows it greyed out with that reason, and no channel offers it. Enabling it is a later
+decision, with its own answers to three questions: who owns the files it writes in the project,
+how it reaches the project folder, and how Windows starts it on a pty.
+
 ### Agents
 
 agent-manager keeps composing the harness launch, and isol8 stays its model, through
@@ -138,6 +203,8 @@ When nobody picks, the defaults reproduce today:
 |---|---|
 | Agents | `isol8` when `isolate_agents` is on, else `user` |
 | Shells, tools, runbook, notebook, tests, drone | `user` |
+
+Every default instance has the environment source App.
 
 ### Fail closed
 
@@ -171,7 +238,7 @@ by default (verify).
 | Direction | Messages |
 |---|---|
 | UI to host | List the kinds and the instances. Save an instance |
-| Host to UI | The kinds with their capabilities and availability. The instances |
+| Host to UI | The kinds with their capabilities and availability. The instances. Whether the environment source applies on this host |
 | On every channel's start message | `exec: Option<model name>`. Empty means the resolution in §4 |
 
 `StartConversation.policies` stays and keeps feeding the `isol8` kind for agents. A new row goes in
@@ -189,10 +256,12 @@ own failure path, with the model's reason.
 | Phase | Scope | Rough cost |
 |---|---|---|
 | 0 | The trait, the registry, the `user` and `isol8` kinds, the channel settings, the wire. Agents mirror `isolate_agents`. Every other channel defaults to `user`. No behaviour change | 1.5 to 2 weeks |
-| 1 | `isol8` offered on shells and tools (pty, the re-invocation exists), and the `env` kind (identity paths) as the first plugin that proves the seam | 1 to 2 weeks |
+| 1 | `isol8` offered on shells and tools (pty, the re-invocation exists), the `env` kind (identity paths) as the first plugin that proves the seam, and the environment source with the whole-environment capture | 1.5 to 2.5 weeks |
 | 2 | Pipe channels: runbook cells, notebook kernels, tests. The origin rule. The built-in grants per channel | 2 weeks |
 | 3 | The `container` kind with path mapping | 2 to 3 weeks |
 | 4 | The `sudo` kind, pty only, one platform at a time | 2 weeks |
+
+The `other-user` kind is registered and disabled from phase 0, and no phase enables it.
 
 ## 7. Decisions this would add
 
@@ -211,6 +280,12 @@ own failure path, with the model's reason.
   agent's test run can fail where the human's passes, for lack of a grant.
 - A model that needs interactive authentication fits pty channels only, and agents never run
   elevated. **Cost:** no elevated runbook step and no elevated notebook kernel.
+- An execution model carries an environment source, App or Login shell, and the property is shown
+  only on a host where the login shell's environment differs from Kubiq's own. **Cost:** a second
+  startup probe result to keep, and a user can see a process behave differently from the same
+  command in a pane until they pick Login shell.
+- The `other-user` kind is reserved and disabled. **Cost:** a kind that ships and does nothing, so
+  the Settings page has to explain it.
 - Each channel adds the grants a confined run of it needs. **Cost:** every channel carries a small
   platform-specific grant list to maintain.
 
@@ -232,6 +307,11 @@ own failure path, with the model's reason.
    does the drone channel offer `user` only?
 7. Whether environment kinds (`env`) and security kinds (`isol8`, `sudo`) share one picker, or an
    environment is a second axis.
+8. Secrets in the login environment. A profile often exports tokens (`GITHUB_TOKEN`, cloud keys).
+   Login shell hands them to every process of that instance, as a terminal does. For a confined agent
+   that may defeat the confinement. A deny list, an allow list, or a warning on the instance?
+9. Whether the captured environment replaces the variables half of `environment.toml`, or the file
+   stays as the override that wins over the capture.
 
 ## Related docs
 
@@ -241,4 +321,4 @@ own failure path, with the model's reason.
 - [isol8 upstream](./isol8-upstream.md) — the platform gaps a confined channel can hit
 - [Agent manager](../tech/agent-manager.md) — `isolate`, the policy store and the harness launch
 - [Architecture](../tech/architecture.md) — the rules the wire family follows
-- [Decisions](../tech/decisions.md) — `D230`, `D236`, `D237`, `D238`
+- [Decisions](../tech/decisions.md) — `D49`, `D230`, `D236`, `D237`, `D238`
