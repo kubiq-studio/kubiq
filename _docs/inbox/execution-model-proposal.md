@@ -3,7 +3,7 @@ id: inbox-execution-model
 title: Proposal — pluggable execution models for every channel that runs a process
 kind: proposal
 status: proposal
-summary: Only agent runs go through isol8 today, and every other process Kubiq starts for the user or an agent runs as the user; this proposes an execution model (a command wrapper plus a path mapping behind a host trait), a closed list of execution channels (agents, shells, tools, runbook, notebook, tests, drone), an open registry so an edition or a spike can plug a model in (sudo or administrator, a container, WSL, an environment wrapper), an environment source property (the app's environment or the login shell's, shown where a desktop launch differs from a terminal, as on macOS), an other-user kind reserved and disabled, defaults that reproduce today's behaviour exactly, a fail-closed rule, an origin rule for runs an agent starts, the wire and settings surface, a phased build order, the decisions it would add and the open questions.
+summary: Only agent runs go through isol8 today, and every other process Kubiq starts for the user or an agent runs as the user; this proposes an execution model (a command wrapper plus a path mapping behind a host trait), a closed list of execution channels (agents, shells, tools, runbook, notebook, tests, drone), an open registry so an edition or a spike can plug a model in (sudo or administrator, a container, WSL, an environment wrapper), an environment configuration on every instance (the source, App or the login shell's, shown where a desktop launch differs from a terminal as on macOS; variables to add; redaction patterns for isolated runs), default instances that reproduce today and named instances the user creates, an other-user kind reserved and disabled, defaults that reproduce today's behaviour exactly, a fail-closed rule, an origin rule for runs an agent starts, the wire and settings surface, a phased build order, the decisions it would add and the open questions.
 read_when: you are deciding how a shell, a tool, a runbook cell, a notebook kernel or a test run is confined, elevated or wrapped, or you are adding a way to run processes (a container, sudo, WSL, nix or direnv)
 updated: 2026-12-15
 depends_on: [inbox-isolation, inbox-policy-registry, inbox-test-runner, tech-agent-manager, tech-architecture, tech-transport, feat-panes, feat-workbench]
@@ -59,8 +59,11 @@ agent panes only. A shell pane and a tool pane are not confined.
 |---|---|
 | Execution channel | A feature that starts processes from commands that a user, an agent or a project file wrote. A closed list in the base, with an open seam for an edition's channels |
 | Execution model kind | Code: how to wrap a launch. `user`, `isol8`, `sudo`, `container`, `wsl`, `env` |
-| Execution model | A named instance of a kind, with its parameters: "isol8, default policies", "container `api-dev`", "nix develop". A kind with no parameters has one implicit instance |
-| Environment source | A property of an execution model: the variables a process starts from. **App** is Kubiq's own environment. **Login shell** is the environment a new terminal window gets. Section 3 |
+| Execution model | An instance of a kind: the kind's parameters plus its environment configuration. "isolated, default policies", "container `api-dev`", "nix develop" |
+| Default instance | The instance Kubiq ships for a kind: "user", "isolated". Editable, never deleted. The defaults reproduce today's behaviour |
+| Named instance | An instance the user creates, from any enabled kind |
+| Environment configuration | Part of every instance: the environment source, the variables to add, and for `isol8` the redaction patterns. Section 3 |
+| Environment source | **App** is Kubiq's own environment. **Login shell** is the environment a new terminal window gets |
 | Launch spec | What a channel wants to run: program, arguments, environment, working folder, and pty or pipes |
 | Plan | What the model returns: the wrapped launch spec plus a path mapping. Or a refusal with a reason |
 
@@ -106,7 +109,7 @@ authentication fits a pty channel only, because a person has to type the passwor
 | The trait, the `user` and `isol8` kinds, the resolution | A new `crates/kubiq-host/src/exec/` module | `crates/kubiq-host/src/runners/mod.rs`, `RunnerSource` and `Registry` |
 | The open registry of kinds | `execution_models` on `kubiq_app::Contributions` (`crates/kubiq-app/src/lib.rs`) | `runner_sources`, `runbook_providers` |
 | Labels, icons and the instance editor of a kind | A UI registry on `Contributions`, beside the host one | `runner_kinds` (`crates/kubiq/src/ext/runner.rs`) |
-| Named instances | A per-machine store under the config root | `policies.toml` beside the isol8 layers (`D236`) |
+| Default and named instances, with their environment configuration | A per-machine store under the config root | `policies.toml` beside the isol8 layers (`D236`) |
 | The isol8 parameters | The policy layers and extra grants, from the policy store | `PolicyStore` in agent-manager |
 
 **The host owns the registry and lists it over the wire.** A remote Windows host can offer `wsl`,
@@ -150,20 +153,6 @@ How it works:
 - **What is dropped.** Variables that belong to the probe's shell and not to the user: `SHLVL`,
   `PWD`, `OLDPWD`, `_`, the prompt variables, `TERM_SESSION_ID`, and anything else on a fixed deny
   list.
-- **Secrets stay out of a confined run.** A profile often exports tokens, and a confined agent
-  that reads them can use them outside its sandbox. So a run under the `isol8` kind drops every
-  captured variable that matches a shipped secrets deny list: names ending in `_TOKEN`, `_SECRET`,
-  `_PASSWORD`, `_API_KEY` or `_ACCESS_KEY`, plus named ones such as `AWS_SECRET_ACCESS_KEY`,
-  `AWS_SESSION_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN`, `NPM_TOKEN` and `ANTHROPIC_API_KEY`. This covers
-  confined agents and the runs they start under the origin rule. A harness loses nothing: its own
-  credential comes from its account through agent-manager, not from the environment. A `user` run
-  gets the captured variables unfiltered, as a terminal does.
-- **`environment.toml` is the override.** Its `[env]` table wins over the captured variables and
-  over the deny list. A variable the user wrote there by hand is a deliberate choice, so a confined
-  run that needs one token gets it from there.
-- **The merge order.** Each layer overrides the one before it: Kubiq's own environment, the captured
-  variables less the dropped ones, `environment.toml`, the variables the model sets, the variables
-  the channel sets (a pane's `TERM`, a kernel's connection file).
 - **Where it is shown.** Only where it changes something. The host reports whether the captured
   environment differs from its own: it differs on macOS and on Linux when Kubiq starts from the
   desktop, and it does not differ when Kubiq starts from a terminal. Windows takes its environment
@@ -176,9 +165,45 @@ How it works:
   composes: `direnv` and `nix` load on top of either source.
 - **Which channels take it.** Every channel except shells. A shell pane is already a login shell.
 
-The property belongs to the model instance, so "user" and "user, login shell" are two instances, and
-a channel or an item picks one. On macOS a user who wants every tool to see the terminal's variables
-sets the tools channel to the second one.
+### The environment configuration of an instance
+
+**The environment is configuration of the execution model instance.** Every instance carries three
+settings, beside the parameters of its kind:
+
+| Setting | Kinds | What it does |
+|---|---|---|
+| Environment source | `user`, `isol8`, where the host shows it | App or Login shell, as above |
+| Variables | Every kind | Variables the user adds or overrides for every process of this instance: `JAVA_HOME`, `RUST_LOG`, a project token |
+| Redaction patterns | `isol8` only | Name patterns that the inherited environment is stripped of before the run starts |
+
+**Redaction keeps secrets out of a confined run.** A profile often exports tokens, and a confined
+agent that reads them can use them outside its sandbox. The patterns match variable names
+(`*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `*_API_KEY`, `*_ACCESS_KEY`, `AWS_SESSION_TOKEN`,
+`GITHUB_TOKEN`, `GH_TOKEN`, `NPM_TOKEN`, `ANTHROPIC_API_KEY` in the shipped list). They apply to the
+inherited layers, Kubiq's own environment and the captured one, because a Kubiq started from a
+terminal inherits the same tokens. A harness loses nothing: its own credential comes from its
+account through agent-manager, not from the environment. A `user` instance has no redaction and
+passes the inherited environment through, as a terminal does.
+
+**What the user writes wins over what is inherited.** The instance's variables and the
+`environment.toml` override win over the redaction, so a confined run that needs one token gets
+it by name. The merge order, each layer overriding the one before it:
+
+1. Kubiq's own environment
+2. The captured login-shell environment, when the source is Login shell, less the probe's shell variables
+3. The redaction, for an `isol8` instance
+4. `<config root>/environment.toml`, `[env]`: the machine-wide override (`crates/kubiq-host/src/environment.rs`)
+5. The instance's variables
+6. The variables the kind sets (the confine payload)
+7. The variables the channel sets (a pane's `TERM`, a kernel's connection file)
+
+**Default instances and named instances.** Kubiq ships one default instance per enabled kind:
+"user" and "isolated" in the base. A default instance can be edited and cannot be deleted. The
+"isolated" default carries the shipped redaction list and the default isol8 policies, and the
+"user" default has the source App, no variables and no redaction. The defaults reproduce today's
+behaviour. The user creates named instances for the rest: "user, login shell", "isolated, Java 21"
+with `JAVA_HOME` set, "isolated, strict" with more patterns and a narrower policy. A channel, a
+project or an item picks an instance by name.
 
 ### Run as another user
 
@@ -216,7 +241,8 @@ When nobody picks, the defaults reproduce today:
 | Agents | `isol8` when `isolate_agents` is on, else `user` |
 | Shells, tools, runbook, notebook, tests, drone | `user` |
 
-Every default instance has the environment source App.
+These are the default instances, "user" and "isolated", with the source App and no added
+variables.
 
 ### Fail closed
 
@@ -259,7 +285,7 @@ own failure path, with the model's reason.
 
 | Surface | What it shows |
 |---|---|
-| Settings, an Execution section (`SettingsSectionSpec`, `crates/kubiq/src/ext/settings.rs`) | The instances (a list page with a drill-in editor, `D238`) and a table of channels with one model picker each |
+| Settings, an Execution section (`SettingsSectionSpec`, `crates/kubiq/src/ext/settings.rs`) | The instances (a list page with a drill-in editor, `D238`) and a table of channels with one model picker each. The editor holds the kind's parameters, the environment source, the variables, the redaction patterns for `isol8`, and the effective environment with the layer each variable came from (values of redacted and secret-looking variables masked) |
 | Each launch surface: new shell, run tool, runbook toolbar, notebook kernel picker, agent launch form | The effective model as a chip, with an override |
 | A pane tab | A badge when the model is not `user`, loud for an elevated one |
 
@@ -296,11 +322,17 @@ The `other-user` kind is registered and disabled from phase 0, and no phase enab
   only on a host where the login shell's environment differs from Kubiq's own. **Cost:** a second
   startup probe result to keep, and a user can see a process behave differently from the same
   command in a pane until they pick Login shell.
-- A run under `isol8` drops captured variables that match a shipped secrets deny list, and a `user`
-  run keeps them. **Cost:** a deny list matches names, so a secret with an unusual name passes, and
-  a confined tool that needs a listed variable fails until the user adds it to `environment.toml`.
-- `environment.toml` stays, as the override that wins over the capture and over the deny list.
-  **Cost:** two sources for one variable, and the user has to know which one wins.
+- The environment is configuration of the instance: the source, the variables to add for every
+  kind, and redaction patterns for `isol8`. Kubiq ships default instances ("user", "isolated") that
+  reproduce today, and the user creates named ones. **Cost:** one more editor, and two instances
+  that differ only in one variable are two entries in every picker.
+- An `isol8` instance redacts the inherited environment by name patterns, seeded from a shipped
+  list, and a `user` instance redacts nothing. **Cost:** patterns match names, so a secret with an
+  unusual name passes, and a confined tool that needs a redacted variable fails until the user
+  adds it by name.
+- `environment.toml` stays, as the machine-wide override below the instance's own variables, and
+  both win over the redaction. **Cost:** three places a variable can come from, so the instance
+  editor has to show the effective environment and where each variable came from.
 - The `other-user` kind is reserved and disabled. **Cost:** a kind that ships and does nothing, so
   the Settings page has to explain it.
 - Each channel adds the grants a confined run of it needs. **Cost:** every channel carries a small
