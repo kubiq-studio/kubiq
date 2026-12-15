@@ -2341,9 +2341,9 @@ is pure logic and is tested without a frame in `crates/kubiq/tests/windows.rs`, 
 way the host does.
 
 `state/when.rs` renders a row's relative time at draw time from `last_opened_at`, and
-`state/prefs.rs` is the schema inside the opaque blob the host stores — one `ModeLayout` per rail
-mode in the `ViewPrefs::modes` map, each carrying that mode's region flags and a dock blob of its
-own, beside the files and folders a project reopens with, its untitled buffers (`scratch:
+`state/prefs.rs` is the schema inside the opaque blob the host stores — one `ModeLayout` per
+arrangement in the `ViewPrefs::modes` map, each carrying its region flags and a dock blob,
+keyed by `RailMode::layout_slot()` — beside the files and folders a project reopens with, its untitled buffers (`scratch:
 Vec<Scratch>`, a display name and the buffer's text) and pinned files (`pinned_files`), the point
 size field kept for a downgrade's sake (`content_font_size`, parsed and ignored — it is where the
 `4 -> 5` migration takes `InterfacePrefs.content_trim` from, the value of the most recently opened
@@ -2482,6 +2482,22 @@ which mode the project was left in only when `Preferences` arrives, so `apply_pr
 that mode's blob to `pending_layout` and, for a mode never arranged, its `default_for` flags to
 `pending_regions` and Git's own panels to `queue_git_furniture()` — a project left in Git opens on
 Git's screen, side panels and all, rather than wearing the IDE's regions.
+
+**The IDE, KB and DB modes are lenses of one arrangement** (`inbox-unified-explorer` §5). A lens is
+a rail mode whose `RailModeSpec::lens` is `Some(LensSpec)` (`ext/rail.rs`): an `admits` filter over
+panel kinds and the node kinds it is home for. The base's three are in `ui/rail.rs`'s `lens`
+module. IDE admits the file explorer, the outline, search, references and every item and database
+tab. KB admits its explorer, the outline and documents. DB admits its explorer, the jobs, its tabs
+and query files (`ItemKey::is_query_file`). Every lens writes its arrangement under the IDE's entry
+(`RailMode::layout_slot`), so a switch between two lenses rebuilds nothing. `enter_rail_mode()`
+skips the restore and calls `arrive_in_lens()`, which queues the lens's left furniture when the
+window holds none and reveals the tab the lens last had in front (`WorkbenchState::lens_tabs`,
+written by `note_active_panel()`). `PanelKind::is_drawn()` asks the lens filter for every kind
+`is_lens_governed()` names, so a refused tab is hidden, not closed, and comes back in a lens that
+admits it. In a lens the centre page steps aside for the open tabs the lens admits, and for no
+others. A full mode draws no lens-governed panel. The arrangements KB and DB saved before the merge
+are read once, by `adopt_legacy_lens_tabs()`: their tabs are queued into the shared arrangement
+(`dock::kinds_in` lists a blob's panels), and the two entries are removed.
 
 **The bar menus are one list each, and the list carries its own actions** (`T-267`).
 `crate::ui::menus` is that list: a `MenuEntry` holds a label, an icon, a tooltip, an `enabled` and

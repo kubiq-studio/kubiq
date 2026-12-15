@@ -91,6 +91,18 @@ impl RailMode {
         self == RailMode::IDE
     }
 
+    /// Whether this mode is a lens of the Explore workbench rather than a full mode.
+    pub fn is_lens(self) -> bool {
+        self.spec().is_some_and(|spec| spec.lens.is_some())
+    }
+
+    /// The mode whose saved arrangement this one uses. **Every lens shares one**, written under
+    /// the IDE's entry: the IDE's arrangement was the one to become the shared layout. A full mode
+    /// keeps its own.
+    pub fn layout_slot(self) -> RailMode {
+        if self.is_lens() { RailMode::IDE } else { self }
+    }
+
     /// Whether a pane started here has an edge region to land in that the user is looking at.
     ///
     /// Every mode but two is a view onto a project's work — `TeamsAll` onto several projects' at
@@ -806,6 +818,10 @@ pub struct WorkbenchState {
     /// focus is decided, the way the focused pane is — it is what gives the help ladder its
     /// `panel.<name>` rung.
     pub active_panel: Option<crate::state::dock::PanelKind>,
+    /// The tab each lens last had in front, by lens. A switch to a lens brings its tab back
+    /// (`inbox-unified-explorer` §5.2). Memory only: a restored arrangement carries the displayed
+    /// tab of each group.
+    pub lens_tabs: std::collections::HashMap<RailMode, crate::state::dock::PanelKind>,
     /// The brand mark's spin, while one is running. See [`MarkState`].
     pub mark: MarkState,
 
@@ -1191,6 +1207,7 @@ impl Default for WorkbenchState {
             theme_prompt: None,
             open_menu: None,
             active_panel: None,
+            lens_tabs: std::collections::HashMap::new(),
             mark: MarkState::default(),
             project_filter: String::new(),
             project_cursor: 0,

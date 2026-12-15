@@ -388,6 +388,67 @@ impl AppState {
         }
     }
 
+    /// Arrive in a lens whose arrangement is already on screen, or was just restored.
+    ///
+    /// The lens's own explorer is put in its home region when the window holds none — the shared
+    /// tree may have been arranged in another lens. The tab the lens last had in front comes back,
+    /// while the window still holds it.
+    pub(super) fn arrive_in_lens(&mut self, mode: RailMode) {
+        let explorer = mode
+            .spec()
+            .and_then(|spec| spec.side_furniture)
+            .and_then(|furniture| furniture(Region::Left));
+        if let Some(kind) = explorer
+            && !self.panels.contains_key(&kind)
+        {
+            self.pending_panels.push(PanelEdit::Open(kind));
+        }
+        if let Some(kind) = self.workbench.lens_tabs.get(&mode).cloned()
+            && self.panels.contains_key(&kind)
+        {
+            self.pending_panels.push(PanelEdit::Reveal(kind));
+        }
+    }
+
+    /// Move the tabs of the arrangements the KB and DB modes saved before the lenses shared one
+    /// into the shared one, and forget those arrangements.
+    ///
+    /// Runs once per project: the entries it reads are removed. Only the tabs move — the explorers
+    /// come back as lens furniture ([`Self::arrive_in_lens`]).
+    pub(super) fn adopt_legacy_lens_tabs(&mut self, project: ProjectId) {
+        let Some(open) = self.projects.get_mut(&project) else {
+            return;
+        };
+        let legacy: Vec<RailMode> = open
+            .prefs
+            .modes
+            .keys()
+            .copied()
+            .filter(|mode| mode.layout_slot() != *mode)
+            .collect();
+        if legacy.is_empty() {
+            return;
+        }
+        let mut kinds = Vec::new();
+        for mode in legacy {
+            if let Some(blob) = open
+                .prefs
+                .modes
+                .remove(&mode)
+                .and_then(|saved| saved.layout)
+            {
+                kinds.extend(dock::kinds_in(&blob));
+            }
+        }
+        for kind in kinds {
+            let tab = kind.home() == Region::Centre && kind != PanelKind::Centre;
+            if tab && !self.panels.contains_key(&kind) {
+                self.pending_panels.push(PanelEdit::Open(kind));
+            }
+        }
+        self.store_prefs(project);
+    }
+
     /// Queue one panel into its home region — what a mode's `furniture` is written in terms of.
     pub(crate) fn queue_furniture(&mut self, kind: PanelKind) {
         self.pending_panels.push(PanelEdit::Open(kind));
@@ -1011,13 +1072,15 @@ impl AppState {
             .unwrap_or_default();
         files.extend(docs);
         // The database tabs are in a key space of their own and have no view layout; `file_open`
-        // answers for them from the project's `DbState`. In DB mode the open *tables* are what the
-        // centre page steps aside for, so `any_file_open` is answered from them alone there.
+        // answers for them from the project's `DbState`.
         let db = self.open_project(cx).map(|open| &open.db);
-        let any_table = db.is_some_and(|db| db.any_table_open());
+        let lens = rail_mode
+            .or(Some(RailMode::IDE))
+            .and_then(|mode| mode.spec())
+            .and_then(|spec| spec.lens.as_ref());
 
-        let mut changed = false;
-        for (kind, panel) in &self.panels {
+        let mut each = Vec::with_capacity(self.panels.len());
+        for kind in self.panels.keys() {
             let key = kind.tab_key().or_else(|| kind.kb_key());
             let db_tab = kind.db_key();
             let browser_open = kind.browser_key().is_some_and(|key| {
@@ -1046,12 +1109,27 @@ impl AppState {
                     None if kind.browser_key().is_some() => browser_open,
                     None => key.is_some_and(|key| files.contains_key(key)),
                 },
-                any_file_open: match rail_mode {
-                    Some(RailMode::DB) => any_table,
-                    _ => !files.is_empty(),
-                },
+                any_file_open: false,
             };
+            each.push((kind.clone(), at, key.map(str::to_string)));
+        }
+        // In a lens the centre steps aside for the open tabs the lens admits, and for no other.
+        // Outside one, any open file is enough.
+        let any_file_open = match lens {
+            Some(lens) => each.iter().any(|(kind, at, _)| {
+                at.file_open && kind.is_lens_governed() && (lens.admits)(kind)
+            }),
+            None => !files.is_empty(),
+        };
+
+        let mut changed = false;
+        for (kind, mut at, key) in each {
+            let Some(panel) = self.panels.get(&kind) else {
+                continue;
+            };
+            at.any_file_open = any_file_open;
             let drawn = kind.is_drawn(at);
+            let key = key.as_deref();
             let layout = key
                 .and_then(|key| files.get(key).copied())
                 .unwrap_or_default();

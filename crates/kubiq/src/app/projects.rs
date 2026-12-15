@@ -2020,7 +2020,7 @@ impl AppState {
             if let Some(open) = self.projects.get_mut(&project) {
                 open.prefs.rail_mode = rail_mode;
                 open.prefs.modes.insert(
-                    rail_mode,
+                    rail_mode.layout_slot(),
                     prefs::ModeLayout {
                         show_left: left,
                         show_bottom: bottom,

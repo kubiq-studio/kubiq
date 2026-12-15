@@ -364,9 +364,12 @@ impl AppState {
         // and the next thing the dock says writes them down as its own.
         let saved = view
             .modes
-            .get(&view.rail_mode)
+            .get(&view.rail_mode.layout_slot())
             .cloned()
             .unwrap_or_else(|| prefs::ModeLayout::default_for(view.rail_mode));
+        if view.rail_mode.is_lens() {
+            self.adopt_legacy_lens_tabs(project);
+        }
         self.pending_layout = saved.layout.clone();
         self.pending_regions = saved.layout.is_none().then_some((
             saved.show_left,
@@ -813,6 +816,9 @@ impl AppState {
         // The window is leaving one mode and entering another, so the outgoing mode's arrangement
         // is written down first — the rest of this function is about the incoming one.
         self.remember_view(cx);
+        // **Two lenses share one arrangement**, so a switch between them rebuilds nothing: the
+        // tree stays, and the next visibility pass draws what the incoming lens admits.
+        let same_layout = mode.layout_slot() == self.workbench.rail_mode.layout_slot();
         if self.workbench.rail_mode == RailMode::TEAMS_ALL {
             self.restore_teams_chats(cx);
         }
@@ -837,23 +843,35 @@ impl AppState {
             let saved = open
                 .prefs
                 .modes
-                .get(&mode)
+                .get(&mode.layout_slot())
                 .cloned()
                 .unwrap_or_else(|| prefs::ModeLayout::default_for(mode));
-            // A saved arrangement restores whole, regions included. A mode never arranged has no
-            // blob, so its defaults are forced directly: regions open or shut on the frame, the
-            // tree left as the other mode had it.
-            self.pending_layout = saved.layout.clone();
-            self.pending_regions = saved.layout.is_none().then_some((
-                saved.show_left,
-                saved.show_bottom,
-                saved.show_right,
-            ));
-            // The mode's own furniture — Git's refs and changes, the KB explorer, the IDE's file
-            // tree. None of it is in the tree the last mode left, and a first visit has no blob,
-            // so it has to be put in its home regions or the opened edges would be empty.
-            if saved.layout.is_none() {
-                self.queue_mode_furniture(mode);
+            if same_layout {
+                // The lens's own explorer, where the shared tree does not hold it yet, and the
+                // tab it last had in front.
+                self.arrive_in_lens(mode);
+            } else {
+                if mode.is_lens() {
+                    self.adopt_legacy_lens_tabs(project);
+                }
+                // A saved arrangement restores whole, regions included. A mode never arranged has
+                // no blob, so its defaults are forced directly: regions open or shut on the frame,
+                // the tree left as the other mode had it.
+                self.pending_layout = saved.layout.clone();
+                self.pending_regions = saved.layout.is_none().then_some((
+                    saved.show_left,
+                    saved.show_bottom,
+                    saved.show_right,
+                ));
+                // The mode's own furniture — Git's refs and changes, the KB explorer, the IDE's
+                // file tree. None of it is in the tree the last mode left, and a first visit has
+                // no blob, so it has to be put in its home regions or the opened edges would be
+                // empty.
+                if saved.layout.is_none() {
+                    self.queue_mode_furniture(mode);
+                } else if mode.is_lens() {
+                    self.arrive_in_lens(mode);
+                }
             }
             // Which mode the window is in is settled now, and is written down now rather than
             // waiting for the arrangement to change: two modes that arrange nothing between them

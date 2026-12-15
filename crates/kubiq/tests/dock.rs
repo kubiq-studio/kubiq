@@ -664,3 +664,56 @@ fn a_payload_this_build_cannot_read_whole_is_not_half_read() {
         None
     );
 }
+
+/// The lenses share one arrangement and filter it (`inbox-unified-explorer` §5). A tab the lens
+/// refuses is hidden, never closed, and a full mode draws no explorer and no item tab.
+#[test]
+fn a_lens_draws_only_what_it_admits() {
+    let source = kubiq_proto::ids::KbSourceId::generate();
+    let doc = PanelKind::item(kubiq::state::kb::kb_tab_key(source, "notes.md"));
+    let code = PanelKind::item("src/main.rs");
+    let query = PanelKind::item("q/report.sql");
+    let table = PanelKind::DbTable("t1".into());
+    let at = |mode: RailMode| Visibility {
+        is_ide: mode == RailMode::IDE,
+        has_project: true,
+        rail_mode: (mode != RailMode::IDE).then_some(mode),
+        file_open: true,
+        any_file_open: true,
+        ..nothing()
+    };
+    let (ide, kb, db, git) = (
+        at(RailMode::IDE),
+        at(RailMode::KB),
+        at(RailMode::DB),
+        at(RailMode::GIT),
+    );
+
+    // The IDE lens draws every item and database tab.
+    for kind in [&doc, &code, &query, &table] {
+        assert!(kind.is_drawn(ide), "{kind:?} in IDE");
+        assert!(!kind.is_drawn(git), "{kind:?} in Git");
+    }
+    // KB draws documents only, DB its own tabs and query files.
+    assert!(doc.is_drawn(kb));
+    assert!(!code.is_drawn(kb) && !query.is_drawn(kb) && !table.is_drawn(kb));
+    assert!(query.is_drawn(db) && table.is_drawn(db));
+    assert!(!doc.is_drawn(db) && !code.is_drawn(db));
+    // Each lens draws its own explorer and no other.
+    assert!(PanelKind::Explorer.is_drawn(ide) && !PanelKind::Explorer.is_drawn(kb));
+    assert!(PanelKind::KbExplorer.is_drawn(kb) && !PanelKind::KbExplorer.is_drawn(db));
+    assert!(PanelKind::DbExplorer.is_drawn(db) && !PanelKind::DbExplorer.is_drawn(ide));
+}
+
+/// Every lens writes its arrangement under the IDE's entry; a full mode keeps its own.
+#[test]
+fn the_lenses_share_one_saved_arrangement() {
+    for mode in [RailMode::IDE, RailMode::KB, RailMode::DB] {
+        assert!(mode.is_lens(), "{mode:?}");
+        assert_eq!(mode.layout_slot(), RailMode::IDE);
+    }
+    for mode in [RailMode::GIT, RailMode::TASKS, RailMode::AGENTS] {
+        assert!(!mode.is_lens(), "{mode:?}");
+        assert_eq!(mode.layout_slot(), mode);
+    }
+}

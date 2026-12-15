@@ -268,6 +268,7 @@ IDE's** — registration order is rail order:
 | `default_layout` | `ui::dock::default_db_layout`: explorer left, centre page, an empty right, an empty bottom the first SQL tab lands in |
 | `furniture`, `side_furniture` | `queue_db_furniture`; `Left → DbExplorer` |
 | `on_enter` | `ask_db_connections_on_arrival` — sends `DbConnections` once |
+| `lens` | `lens::db()` — DB is a lens of the shared arrangement: its explorer, the jobs, its tabs and query files. `default_layout` is read only when that arrangement cannot be restored |
 
 **Three panel kinds** (`state/dock.rs`, one adapter arm each in `ui/dock/mod.rs`):
 

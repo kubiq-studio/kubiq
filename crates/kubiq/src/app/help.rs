@@ -282,6 +282,11 @@ impl AppState {
     /// Pushed from the dock — where focus is decided — rather than read back from it, the same way
     /// the focused pane is. Also the "window changed" edge follow mode watches for.
     pub fn note_active_panel(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
+        let mode = self.workbench.rail_mode;
+        if mode.is_lens() && kind.is_lens_governed() && kind.home() == crate::state::Region::Centre
+        {
+            self.workbench.lens_tabs.insert(mode, kind.clone());
+        }
         self.workbench.active_panel = Some(kind);
         self.sync_help_follow(cx);
     }

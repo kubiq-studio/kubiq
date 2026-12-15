@@ -96,6 +96,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             side_furniture: None,
             // The one screen that has to ask for what it draws, and only while it is up.
             on_enter: Some(|app, cx| app.poll_stats(cx)),
+            lens: None,
         },
     );
     register(
@@ -123,6 +124,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             furniture: None,
             side_furniture: None,
             on_enter: None,
+            lens: None,
         },
     );
     register(
@@ -150,6 +152,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             furniture: None,
             side_furniture: None,
             on_enter: None,
+            lens: None,
         },
     );
 
@@ -181,6 +184,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             furniture: Some(|app| app.queue_furniture(PanelKind::Explorer)),
             side_furniture: Some(|region| (region == Region::Left).then_some(PanelKind::Explorer)),
             on_enter: None,
+            lens: Some(lens::ide()),
         },
     );
     register(
@@ -210,6 +214,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
                 _ => None,
             }),
             on_enter: None,
+            lens: None,
         },
     );
     // Directly after Git: registration order is rail order. Opt-in — a project draws it only
@@ -238,6 +243,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             }),
             // The saved connections are asked for on arrival rather than on every frame.
             on_enter: Some(AppState::ask_db_connections_on_arrival),
+            lens: Some(lens::db()),
         },
     );
     register(
@@ -271,6 +277,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
                 (region == Region::Left).then_some(PanelKind::AgentsExplorer)
             }),
             on_enter: None,
+            lens: None,
         },
     );
     register(
@@ -298,6 +305,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             furniture: None,
             side_furniture: None,
             on_enter: None,
+            lens: None,
         },
     );
     register(
@@ -325,6 +333,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             // The configuration behind a blank explorer is asked for on arrival rather than on
             // every frame.
             on_enter: Some(AppState::ask_kb_sources_on_arrival),
+            lens: Some(lens::kb()),
         },
     );
     register(
@@ -355,6 +364,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             furniture: Some(|app| app.queue_furniture(PanelKind::Task)),
             side_furniture: Some(|region| (region == Region::Right).then_some(PanelKind::Task)),
             on_enter: None,
+            lens: None,
         },
     );
 }
@@ -662,4 +672,61 @@ fn rail_item(mode: RailMode, active: bool, cx: &mut Context<AppState>) -> AnyEle
         .on_click(cx.listener(move |this, _, _, cx| this.set_rail_mode(mode, cx)))
         .ui_id(ui_id::rail_mode(mode))
         .into_any_element()
+}
+
+/// The base's three lenses of the Explore workbench (`inbox-unified-explorer` §5.1).
+mod lens {
+    use crate::ext::rail::LensSpec;
+    use crate::state::dock::PanelKind;
+    use crate::state::node::NodeKind;
+
+    /// Project files, with the IDE's side panels. Every item and database tab.
+    pub fn ide() -> LensSpec {
+        LensSpec {
+            admits: |kind| {
+                matches!(
+                    kind,
+                    PanelKind::Explorer
+                        | PanelKind::Outline
+                        | PanelKind::Search
+                        | PanelKind::References
+                        | PanelKind::Item(_)
+                ) || kind.db_key().is_some()
+            },
+            home_for: &[NodeKind::Folder, NodeKind::File],
+        }
+    }
+
+    /// The knowledge base: its explorer, the outline, and documents only.
+    pub fn kb() -> LensSpec {
+        LensSpec {
+            admits: |kind| match kind {
+                PanelKind::KbExplorer | PanelKind::Outline => true,
+                PanelKind::Item(item) => item.is_doc(),
+                _ => false,
+            },
+            home_for: &[NodeKind::Document],
+        }
+    }
+
+    /// The databases: their explorer, the jobs, the database tabs, and query files.
+    pub fn db() -> LensSpec {
+        LensSpec {
+            admits: |kind| match kind {
+                PanelKind::DbExplorer | PanelKind::DbJobs => true,
+                PanelKind::Item(item) => item.is_query_file(),
+                _ => kind.db_key().is_some(),
+            },
+            home_for: &[
+                NodeKind::Connection,
+                NodeKind::Database,
+                NodeKind::Schema,
+                NodeKind::Table,
+                NodeKind::View,
+                NodeKind::Function,
+                NodeKind::Collection,
+                NodeKind::QueryFile,
+            ],
+        }
+    }
 }

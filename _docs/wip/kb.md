@@ -146,7 +146,7 @@ Add and Locate, which have not moved.
 shared explorer row and body (`ui::kit::tree`) and the kind icon `ui/explorer.rs` uses, with a source's own
 row carrying its origin as a tooltip and a state word — `pending`, a syncing detail, or `failed` with
 a retry control — that `Ready` never draws. **A document is a dock tab, exactly as a file is**
-(`T-31`): a click opens (or reveals) a `PanelKind::Item(tab_key)` panel, the same item panel a file opens in, beside the explorer, so several
+(`T-31`): a click opens (or reveals) a `PanelKind::Item(tab_key)` panel, the same item panel a file opens in, in the one arrangement the IDE, KB and DB lenses share (the KB lens draws documents only), beside the explorer, so several
 documents are open at once, each with the dock's own tab strip, dirty dot, drag, pin and close — the
 module's own flush header naming the open document is gone with the single-document centre it existed
 for (`T-23`'s reasoning is now the dock's). `ui::kb::centre()` is only the "no document open" page,

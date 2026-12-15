@@ -126,6 +126,7 @@ pub fn rail_mode(reg: &mut Registry<RailModeSpec>) {
             furniture: None,
             side_furniture: None,
             on_enter: None,
+            lens: None,
         },
     );
 }

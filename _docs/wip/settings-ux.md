@@ -6,7 +6,7 @@ status: current
 summary: The plan that brings the application and project settings dialogs to one shell, two save models, one record pattern and one feedback model — the audit matrix, the defects to fix first, the kit primitives, the section-by-section migration, the message rewrites and the guardrails that keep it that way. Layout and controls change. What is stored and what is sent on the bus does not.
 read_when: you are restructuring a settings section, adding a kit primitive for settings, rewriting a settings message, or reviewing a settings screen with ux-shots
 updated: 2026-12-12
-verified: 2026-12-12
+verified: 2026-12-15
 code_anchors: [crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq/src/ui/catalog.rs, crates/kubiq/src/ui/tools.rs, crates/kubiq/src/ui/policy.rs, crates/kubiq/src/ui/tasksrc.rs, crates/kubiq/src/app/projects.rs]
 depends_on: [feat-workbench, tech-ui]
 review_cycle: monthly

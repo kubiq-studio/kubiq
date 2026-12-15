@@ -104,7 +104,24 @@ pub struct Visibility {
     /// This panel's file is one of the project's open tabs. Meaningless for anything but a file.
     pub file_open: bool,
     /// The project on screen has at least one file open, which is what the centre steps aside for.
+    /// In a lens, only the open tabs the lens admits count.
     pub any_file_open: bool,
+}
+
+impl Visibility {
+    /// The rail mode on screen: `rail_mode`, or IDE when `is_ide` says so.
+    pub fn mode(self) -> Option<RailMode> {
+        if self.is_ide {
+            Some(RailMode::IDE)
+        } else {
+            self.rail_mode
+        }
+    }
+
+    /// The lens on screen, or `None` in a full mode.
+    pub fn lens(self) -> Option<&'static crate::ext::rail::LensSpec> {
+        self.mode()?.spec()?.lens.as_ref()
+    }
 }
 
 /// What one panel is. `Logs`, `Explorer` and `Centre` are one panel per window; a terminal is one
@@ -584,7 +601,7 @@ impl PanelKind {
     /// last tab closes rather than being rebuilt somewhere else.
     pub fn is_drawn(&self, at: Visibility) -> bool {
         match self {
-            PanelKind::Explorer => at.is_ide,
+            PanelKind::Explorer => self.lens_admits(at),
             // **A conversation is furniture on every screen about a project**, not a list of
             // three: the agents are how work gets done in all of them, and the right region is
             // where they stay. Agents is the exception and the reason is the screen itself — the
@@ -606,25 +623,23 @@ impl PanelKind {
             PanelKind::Centre => {
                 if matches!(at.rail_mode, Some(RailMode::GIT)) && at.has_project {
                     false
-                } else if matches!(at.rail_mode, Some(RailMode::DB)) && at.has_project {
-                    // In DB the open tables are the centre; `any_file_open` is answered for that
-                    // mode from the tables alone (`AppState::settle_visibility`).
+                } else if at.lens().is_some() {
+                    // In a lens the open tabs it admits are the centre; `any_file_open` is
+                    // answered from those alone (`AppState::settle_visibility`).
                     !at.any_file_open
                 } else {
-                    !at.is_ide || !at.any_file_open
+                    true
                 }
             }
-            // A file is drawn while its tab is open, in IDE. The same rule one mode along: a
-            // document is drawn while its tab is open, and only on the screen the documents are
-            // the centre of.
-            PanelKind::Item(item) if item.is_doc() => {
-                at.has_project && matches!(at.rail_mode, Some(RailMode::KB)) && at.file_open
+            // An item is drawn while its tab is open, in a lens that admits it. A document also
+            // wants a project: its source is the project's.
+            PanelKind::Item(item) => {
+                (at.has_project || !item.is_doc()) && at.file_open && self.lens_admits(at)
             }
-            PanelKind::Item(_) => at.is_ide && at.file_open,
-            PanelKind::Search | PanelKind::References => at.is_ide && at.has_project,
+            PanelKind::Search | PanelKind::References => at.has_project && self.lens_admits(at),
             // No project clause: a file dropped in from outside every project still has an
             // outline, because the buffer is the whole input.
-            PanelKind::Outline => at.is_ide && at.any_file_open,
+            PanelKind::Outline => at.any_file_open && self.lens_admits(at),
             // Git panels are drawn in Git rail mode with a project
             PanelKind::GitRefs
             | PanelKind::GitChanges
@@ -632,12 +647,13 @@ impl PanelKind {
             | PanelKind::GitDiff => at.has_project && matches!(at.rail_mode, Some(RailMode::GIT)),
             // The same rule one mode along: the knowledge base's explorer is KB's own furniture,
             // and a project is what it lists.
-            PanelKind::KbExplorer => at.has_project && matches!(at.rail_mode, Some(RailMode::KB)),
-            // The database explorer is DB's furniture; the two tab kinds are drawn while their tab
-            // is open (`file_open` carries that, as it does for a document) and only in DB mode.
-            PanelKind::DbExplorer => at.has_project && matches!(at.rail_mode, Some(RailMode::DB)),
-            // The jobs are DB mode's too, but furniture rather than a tab: no `file_open` clause.
-            PanelKind::DbJobs => at.has_project && matches!(at.rail_mode, Some(RailMode::DB)),
+            PanelKind::KbExplorer => at.has_project && self.lens_admits(at),
+            // The database explorer is the DB lens's furniture; its tabs are drawn while their tab
+            // is open (`file_open` carries that, as it does for a document) in a lens that admits
+            // them.
+            PanelKind::DbExplorer => at.has_project && self.lens_admits(at),
+            // The jobs are furniture rather than a tab: no `file_open` clause.
+            PanelKind::DbJobs => at.has_project && self.lens_admits(at),
             PanelKind::DbTable(_)
             | PanelKind::DbSql(_)
             | PanelKind::DbRoles(_)
@@ -645,9 +661,7 @@ impl PanelKind {
             | PanelKind::DbTablespaces(_)
             | PanelKind::DbSettings(_)
             | PanelKind::DbPlan(_)
-            | PanelKind::DbObject(_) => {
-                at.has_project && matches!(at.rail_mode, Some(RailMode::DB)) && at.file_open
-            }
+            | PanelKind::DbObject(_) => at.has_project && at.file_open && self.lens_admits(at),
             // A browser tab is drawn in every mode, while the project still holds it
             // (`file_open` carries that, as for a database tab).
             PanelKind::Browser(_) => at.has_project && at.file_open,
@@ -679,6 +693,27 @@ impl PanelKind {
             // screen (`file_open` carries that, as for a browser tab).
             PanelKind::Extension(_) => at.has_project && at.file_open,
         }
+    }
+
+    /// Whether the lens on screen governs this kind: the explorers, the item and database tabs, and
+    /// the IDE's side panels. A full mode draws none of them.
+    pub fn is_lens_governed(&self) -> bool {
+        matches!(
+            self,
+            PanelKind::Explorer
+                | PanelKind::KbExplorer
+                | PanelKind::DbExplorer
+                | PanelKind::DbJobs
+                | PanelKind::Item(_)
+                | PanelKind::Search
+                | PanelKind::References
+                | PanelKind::Outline
+        ) || self.db_key().is_some()
+    }
+
+    /// Whether the lens on screen draws this panel. `false` in a full mode.
+    fn lens_admits(&self, at: Visibility) -> bool {
+        at.lens().is_some_and(|lens| (lens.admits)(self))
     }
 
     /// Whether this panel belongs to Git mode rather than to the window.

@@ -127,6 +127,24 @@ pub struct RailModeSpec {
     /// Run when the window arrives in this mode — the asks that are only worth making because the
     /// screen is now up. `D180`'s `on_show`, one container along.
     pub on_enter: Option<fn(&mut AppState, &mut Context<AppState>)>,
+    /// `Some` makes this mode a lens of the one Explore workbench (`inbox-unified-explorer` §5).
+    /// Every lens shares one arrangement, and a switch between two lenses rebuilds nothing: it
+    /// only changes which panels and tabs are drawn. `None` is a full mode with its own centre and
+    /// its own arrangement.
+    pub lens: Option<LensSpec>,
+}
+
+/// The lens part of a rail mode.
+///
+/// A lens hides what it does not admit. It never closes it: a refused tab keeps its state and
+/// comes back in a lens that admits it.
+pub struct LensSpec {
+    /// Whether this lens draws a panel of this kind. Asked only for the kinds a lens governs —
+    /// the explorers, the item and database tabs, and the IDE's side panels
+    /// ([`PanelKind::is_lens_governed`]). Every other panel keeps its own rule.
+    pub admits: fn(&PanelKind) -> bool,
+    /// The node kinds whose home lens this is: where a link to one of them opens (§8.2).
+    pub home_for: &'static [crate::state::node::NodeKind],
 }
 
 /// The screen a mode draws in the centre region.

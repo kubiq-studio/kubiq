@@ -41,6 +41,17 @@ impl ItemKey {
         self.doc().is_some()
     }
 
+    /// Whether this item is a query file: a project file whose name ends in `.sql`. The DB lens
+    /// draws these and no other project file.
+    pub fn is_query_file(&self) -> bool {
+        if self.is_doc() {
+            return false;
+        }
+        let (path, subject) = crate::state::editor::from_tab_key(&self.tab);
+        subject == crate::state::editor::Subject::File
+            && path.to_ascii_lowercase().ends_with(".sql")
+    }
+
     /// The item in the shared node vocabulary, for the facets to claim. A project file is a
     /// `File`, a knowledge-base document a `Document`. With no project (a guest file dropped in
     /// from outside every project) the node has no address.
@@ -87,5 +98,15 @@ mod tests {
         let node = doc.describe(Some(project));
         assert_eq!(node.kind, NodeKind::Document);
         assert_eq!(node.uri, Some(NodeUri::kb(project, source, "guide/a.md")));
+    }
+
+    #[test]
+    fn a_query_file_is_a_project_file_ending_in_sql() {
+        assert!(ItemKey::new("q/report.sql").is_query_file());
+        assert!(ItemKey::new("q/REPORT.SQL").is_query_file());
+        assert!(!ItemKey::new("src/main.rs").is_query_file());
+        let source = KbSourceId::generate();
+        let doc = ItemKey::new(crate::state::kb::kb_tab_key(source, "notes.sql"));
+        assert!(!doc.is_query_file());
     }
 }

@@ -1549,6 +1549,33 @@ pub fn restore(
     true
 }
 
+/// Every panel a saved arrangement names that this build can read, in the order it names them.
+pub fn kinds_in(saved: &serde_json::Value) -> Vec<PanelKind> {
+    fn walk(state: &PanelState, out: &mut Vec<PanelKind>) {
+        if let PanelInfo::Panel(_) = state.info
+            && let Some(kind) = leaf(state)
+        {
+            out.push(kind);
+        }
+        for child in &state.children {
+            walk(child, out);
+        }
+    }
+    let Ok(state) = serde_json::from_value::<gpui_component::dock::DockAreaState>(saved.clone())
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    walk(&state.center, &mut out);
+    for region in [&state.left_dock, &state.right_dock, &state.bottom_dock]
+        .into_iter()
+        .flatten()
+    {
+        walk(region.panel(), &mut out);
+    }
+    out
+}
+
 /// One saved node as a layout this build can install.
 ///
 /// Kubiq rebuilds the tree itself rather than through the library's global panel registry, because
@@ -1831,5 +1858,37 @@ mod tests {
             leaf(&saved(PanelKind::ITEM, file)),
             Some(PanelKind::item("a.rs"))
         );
+    }
+
+    /// The legacy KB and DB arrangements are read for their panels, centre and regions alike, so
+    /// their tabs can join the shared layout. A stack is walked, not read as a panel.
+    #[test]
+    fn kinds_in_lists_every_readable_panel_of_a_saved_arrangement() {
+        let leaf = |name: &str, info: serde_json::Value| serde_json::json!({ "panel_name": name, "children": [], "info": info });
+        let mut blob = serde_json::json!({
+            "version": LAYOUT_VERSION,
+            "center": {
+                "panel_name": "StackPanel", "info": { "stack": { "sizes": [], "axis": 0 } },
+                "children": [{
+                    "panel_name": "TabPanel", "info": { "tabs": { "active_index": 0 } },
+                    "children": [
+                        leaf("kubiq.kb.doc", serde_json::json!({ "panel": { "key": "kb:x:a.md" } })),
+                        leaf("kubiq.centre", serde_json::json!({ "panel": null })),
+                    ]
+                }]
+            },
+        });
+        let left: PanelState = serde_json::from_value(serde_json::json!({
+            "panel_name": "TabPanel", "info": { "tabs": { "active_index": 0 } },
+            "children": [leaf("kubiq.kb.explorer", serde_json::json!({ "panel": null }))]
+        }))
+        .expect("a panel state");
+        let left = gpui_component::dock::DockState::new(left, DockPlacement::Left, px(240.0), true);
+        blob["left_dock"] = serde_json::to_value(left).expect("a dock state");
+        let kinds = kinds_in(&blob);
+        assert!(kinds.contains(&PanelKind::item("kb:x:a.md")), "{kinds:?}");
+        assert!(kinds.contains(&PanelKind::Centre), "{kinds:?}");
+        assert!(kinds.contains(&PanelKind::KbExplorer), "{kinds:?}");
+        assert_eq!(kinds_in(&serde_json::json!({ "nonsense": 1 })), Vec::new());
     }
 }
