@@ -312,6 +312,7 @@ restyling the shell should be one file to visit.
 | `ICON_SM`, `ICON_MD`, `ICON_LG` | The three icon sizes, read through `theme::icon_sm/md/lg()` and fed to the component library's `Size::Size(px)`. Its own `Size` enum is discrete and does not scale, which is why these exist |
 | `DISPLAY_FONT_SIZE` | The one size off the scale, private and read through `theme::font_display()`: the device-login user code, a number to be read off a screen and typed into a phone rather than a heading |
 | `TITLEBAR_HEIGHT`, `STATUS_BAR_HEIGHT`, `RAIL_WIDTH` | The chrome the user cannot drag |
+| `BREADCRUMB_HEIGHT` | The breadcrumb row over an item tab (`ui::item`) |
 | `SPLIT_CHEVRON_WIDTH` | The thin half of a split button — every chevron in the titlebar. Half an icon button, flush against the action with no gap, because the pair has to read as one control with a second way in |
 | `EXPLORER_WIDTH`, `CHAT_WIDTH`, `DOCK_HEIGHT` | The size each of the dock's three edge regions opens at. What the user drags one to is remembered per project, inside the arrangement blob, and is what a restored window opens on |
 | `TASKS_HEIGHT`, `GRAPH_DOT_PITCH` | The Teams screen: the tasks drawer under its graph, and the pitch of the dotted ground at 100% zoom |

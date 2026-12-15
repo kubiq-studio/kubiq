@@ -80,7 +80,9 @@ for a root to contain.
 **The explorer is worked from the keyboard, and the filter and the tree are two focuses** — the
 convention [`tech/ui-and-design.md`](../tech/ui-and-design.md) states for every tree in Kubiq. `⌘P`
 (and `ctrl-p`) reveals the explorer and puts the caret in its filter from anywhere, including from
-inside another field. `down` and `tab` step from there onto the tree, `tab` and `shift-tab` step
+inside another field. In a lens that draws only the project files, the filter is the tree filter
+described here. A prefix (`f:`, `k:`, `t:`, `q:`, `*`), or a lens that draws more sources, makes
+it a cross-source search with a flat hit list instead. The workbench document owns that search. `down` and `tab` step from there onto the tree, `tab` and `shift-tab` step
 back off it onto the field, and the keys below are live only while the tree holds the keyboard.
 `up` and `down` move a cursor bar through the rows and stop at the ends; `right` opens
 the folder the cursor is on and then steps into it, `left` shuts it and then steps out to the
@@ -1044,6 +1046,9 @@ the editor for a file and the document for a knowledge base key, so a tab looks 
 facets. Query (`kubiq.query`) draws a query file: a project `.sql` file and a query store file
 (`queries://<path>`, a prefix no relative or absolute path makes) are `NodeKind::QueryFile`, so a `.sql` tab has the two subtabs and a store
 file, which Content does not claim, has Query alone ([DB mode](./workbench-db.md)). The active facet lives in `AppState::item_facets` and is not saved with the layout.
+Above the subtab row the item tab draws a breadcrumb (`ItemKey::crumbs`, `ui::item::breadcrumb`):
+"Files", the KB source's name or "Queries", then each segment of the path. A press on a crumb
+reveals that node in the explorer, as the workbench document says. A guest file has none.
 `markdown.rs` — the `TextView`
 renderer — still draws help pages, the docs fixture and the plan surface's blocks, which is all it
 is called for now.

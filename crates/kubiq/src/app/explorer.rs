@@ -56,6 +56,9 @@ impl AppState {
     /// instant. Anything else waits [`FILTER_DEBOUNCE`] so a burst of letters is one job, and the
     /// walk itself runs on the background executor so the window keeps taking keystrokes.
     pub(super) fn schedule_explorer_filter(&mut self, draft: String, cx: &mut Context<Self>) {
+        // The cross-source hit list (`app::quick_open`) reads the field on the frame. Each
+        // keystroke puts its cursor back on the first hit.
+        self.workbench.quick_cursor = 0;
         if short_query(&draft) {
             self.explorer_filter_gen = self.explorer_filter_gen.wrapping_add(1);
             self.workbench.file_filter.clear();

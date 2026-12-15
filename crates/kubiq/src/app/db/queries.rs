@@ -37,6 +37,19 @@ impl AppState {
         cx.notify();
     }
 
+    /// Reveal the query store in the explorer: a lens that shows the Queries section comes up,
+    /// and the section unfolds. The store is one flat list, so `path` only chooses the lens.
+    pub fn reveal_query_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        let kind = PanelKind::item(query_tab_key(path));
+        self.land_for(crate::state::node::RootKind::Queries, &kind, cx);
+        self.workbench
+            .folded_roots
+            .remove(&crate::state::node::RootKind::Queries);
+        self.pending_panels
+            .push(PanelEdit::Reveal(PanelKind::Explorer));
+        cx.notify();
+    }
+
     /// A new query, in the store (§7.2): the host creates a file named after its connection, and
     /// the tab opens on its answer. `conn` `None` leaves the tab unpicked. Returns the session the
     /// tab will have.

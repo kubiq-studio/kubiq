@@ -11,7 +11,7 @@
 //! key (`AppState::item_facets`). The saved layout does not write it, so a restored tab opens on
 //! its first facet.
 
-use kubiq_proto::ids::ProjectId;
+use kubiq_proto::ids::{KbSourceId, ProjectId};
 
 use crate::ext::SlotId;
 use crate::state::kb::KbDocKey;
@@ -37,6 +37,44 @@ pub fn query_tab_key(path: &str) -> String {
 
 /// One facet of a node: an id in the facet container (`ext::facet`).
 pub type FacetId = SlotId;
+
+/// The node one crumb of the breadcrumb names. A press reveals it in the explorer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CrumbTarget {
+    /// A project path. The empty path is the project row.
+    File(String),
+    /// A path in a KB source. The empty path is the source row.
+    Kb(KbDocKey),
+    /// A path in the query store. The empty path is the Queries section.
+    Query(String),
+}
+
+/// One crumb: what it says and the node it names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Crumb {
+    pub label: String,
+    pub target: CrumbTarget,
+}
+
+/// The crumbs of `path` under a root crumb: the root, then one crumb for each segment.
+fn crumbs_under(root: &str, path: &str, target: impl Fn(String) -> CrumbTarget) -> Vec<Crumb> {
+    let mut out = vec![Crumb {
+        label: root.to_string(),
+        target: target(String::new()),
+    }];
+    let mut walked = String::new();
+    for segment in path.split('/').filter(|segment| !segment.is_empty()) {
+        if !walked.is_empty() {
+            walked.push('/');
+        }
+        walked.push_str(segment);
+        out.push(Crumb {
+            label: segment.to_string(),
+            target: target(walked.clone()),
+        });
+    }
+    out
+}
 
 /// What names one item tab.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -93,6 +131,24 @@ impl ItemKey {
         subject == crate::state::editor::Subject::File && is_query_path(&path)
     }
 
+    /// The breadcrumb of the item (§6.2): the root's label, then each segment of the path. The
+    /// root of a project file is "Files", of a query store file "Queries", of a KB document the
+    /// source's name (`kb_name`), or "Knowledge base" when the window does not know the source.
+    pub fn crumbs(&self, kb_name: impl Fn(KbSourceId) -> Option<String>) -> Vec<Crumb> {
+        if let Some(path) = self.store_query() {
+            return crumbs_under("Queries", path, CrumbTarget::Query);
+        }
+        if let Some(doc) = self.doc() {
+            let source = doc.source;
+            let root = kb_name(source).unwrap_or_else(|| "Knowledge base".to_string());
+            return crumbs_under(&root, &doc.path, |path| {
+                CrumbTarget::Kb(KbDocKey::new(source, path))
+            });
+        }
+        let path = crate::state::editor::from_tab_key(&self.tab).0;
+        crumbs_under("Files", &path, CrumbTarget::File)
+    }
+
     /// The item in the shared node vocabulary, for the facets to claim. A project file is a
     /// `File`, a project `.sql` file and a query store file a `QueryFile`, a knowledge-base
     /// document a `Document`. With no project (a guest file dropped in from outside every project)
@@ -135,7 +191,45 @@ impl ItemKey {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kubiq_proto::ids::KbSourceId;
+
+    fn labels(crumbs: &[Crumb]) -> Vec<&str> {
+        crumbs.iter().map(|crumb| crumb.label.as_str()).collect()
+    }
+
+    #[test]
+    fn a_file_s_breadcrumb_starts_at_files() {
+        let crumbs = ItemKey::new("src/app/mod.rs").crumbs(|_| None);
+        assert_eq!(labels(&crumbs), ["Files", "src", "app", "mod.rs"]);
+        assert_eq!(crumbs[0].target, CrumbTarget::File(String::new()));
+        assert_eq!(crumbs[2].target, CrumbTarget::File("src/app".into()));
+        assert_eq!(crumbs[3].target, CrumbTarget::File("src/app/mod.rs".into()));
+    }
+
+    #[test]
+    fn a_document_s_breadcrumb_starts_at_its_source() {
+        let source = KbSourceId::generate();
+        let item = ItemKey::new(crate::state::kb::kb_tab_key(source, "guide/a.md"));
+        let crumbs = item.crumbs(|id| (id == source).then(|| "handbook".to_string()));
+        assert_eq!(labels(&crumbs), ["handbook", "guide", "a.md"]);
+        assert_eq!(crumbs[0].target, CrumbTarget::Kb(KbDocKey::new(source, "")));
+        assert_eq!(
+            crumbs[1].target,
+            CrumbTarget::Kb(KbDocKey::new(source, "guide"))
+        );
+        let unknown = item.crumbs(|_| None);
+        assert_eq!(unknown[0].label, "Knowledge base");
+    }
+
+    #[test]
+    fn a_store_query_s_breadcrumb_starts_at_queries() {
+        let crumbs = ItemKey::new(query_tab_key("reports/top.sql")).crumbs(|_| None);
+        assert_eq!(labels(&crumbs), ["Queries", "reports", "top.sql"]);
+        assert_eq!(crumbs[0].target, CrumbTarget::Query(String::new()));
+        assert_eq!(
+            crumbs[2].target,
+            CrumbTarget::Query("reports/top.sql".into())
+        );
+    }
 
     #[test]
     fn a_file_and_a_document_are_told_apart_by_their_key() {

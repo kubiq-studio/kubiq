@@ -489,6 +489,50 @@ impl AppState {
             .unwrap_or(RailMode::ALL)
     }
 
+    /// Make sure the lens on screen shows a node of `root` whose tab is `kind` (§8.2): the current
+    /// lens stays when it draws `root` and admits the tab, and the tab's home lens comes up
+    /// otherwise.
+    pub fn land_for(
+        &mut self,
+        root: crate::state::node::RootKind,
+        kind: &PanelKind,
+        cx: &mut Context<Self>,
+    ) {
+        let shows = self
+            .workbench
+            .rail_mode
+            .spec()
+            .and_then(|spec| spec.lens.as_ref())
+            .is_some_and(|lens| lens.roots.contains(&root) && (lens.admits)(kind));
+        if shows {
+            return;
+        }
+        let mode = self.home_lens(kind, cx);
+        if mode != self.workbench.rail_mode {
+            self.set_rail_mode(mode, cx);
+        }
+    }
+
+    /// Reveal the node a breadcrumb crumb names in the explorer, through the path Reveal in
+    /// Explorer takes for its source.
+    pub fn reveal_crumb(
+        &mut self,
+        target: crate::state::item::CrumbTarget,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::state::item::CrumbTarget;
+        match target {
+            CrumbTarget::File(path) => {
+                if let Some(project) = self.project(cx) {
+                    let view = crate::state::nav::View::Explorer { path };
+                    self.navigate(crate::state::nav::Destination::new(project, view), cx);
+                }
+            }
+            CrumbTarget::Kb(key) => self.reveal_kb_key(key, cx),
+            CrumbTarget::Query(path) => self.reveal_query_file(&path, cx),
+        }
+    }
+
     /// Open a tab in its home lens and bring it to the front — what a pick in the hidden-unsaved
     /// list does.
     pub fn open_in_home_lens(&mut self, kind: PanelKind, cx: &mut Context<Self>) {

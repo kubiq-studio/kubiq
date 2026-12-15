@@ -1627,6 +1627,7 @@ mod plan;
 mod policy;
 mod projects;
 pub mod publish;
+mod quick_open;
 mod remote_connect;
 mod remote_hosts;
 mod remote_tools;

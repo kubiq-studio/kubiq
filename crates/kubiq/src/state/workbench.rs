@@ -1008,6 +1008,9 @@ pub struct WorkbenchState {
     /// What was typed into the explorer's "Go to file…" field. It belongs to the window rather than
     /// to a tree, because one field filters whichever project is on screen.
     pub file_filter: String,
+    /// The row of the cross-source hit list (`state::quick_open`) that Enter opens. Back to the
+    /// first row on every keystroke in the field.
+    pub quick_cursor: usize,
     /// The tab whose right-click menu is open, and where the click went down. The menu is one at a
     /// time, so this is a single `Option` like `open_menu`; the panel names the tab, the point
     /// anchors the `context_menu` over the window.
@@ -1268,6 +1271,7 @@ impl Default for WorkbenchState {
             project_error: None,
             work_error: None,
             file_filter: String::new(),
+            quick_cursor: 0,
             tab_menu: None,
             hidden_tabs: None,
             folded_roots: std::collections::HashSet::new(),

@@ -132,9 +132,16 @@ impl AppState {
     /// every folder above the document opens (each one listed on demand), the row is selected and
     /// scrolled into view.
     pub fn reveal_kb_doc(&mut self, tab: &str, cx: &mut Context<Self>) {
-        let Some(key) = KbDocKey::from_tab_key(tab) else {
-            return;
-        };
+        if let Some(key) = KbDocKey::from_tab_key(tab) {
+            self.reveal_kb_key(key, cx);
+        }
+    }
+
+    /// Reveal a row of a KB source in the explorer: a document, a folder, or the source row for
+    /// the empty path. The folders above the row open. A breadcrumb press asks this too.
+    pub fn reveal_kb_key(&mut self, key: KbDocKey, cx: &mut Context<Self>) {
+        let tab = key.tab_key();
+        let tab = tab.as_str();
         let Some(project) = self.project(cx) else {
             return;
         };

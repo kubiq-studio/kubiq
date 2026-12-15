@@ -32,6 +32,7 @@ Re-exports live in `state/mod.rs`; the work's own records are **not** re-exporte
 | `nav.rs`, `nav/text.rs` | Where the user is, as a value (`Destination`, `Locus`, `View`); and that value as text |
 | `navigator.rs` | The ⌘K navigator: one field over everywhere the window can go |
 | `prefs.rs` | What the interface remembers between runs, and the schema it owns |
+| `quick_open.rs` | Cross-source ⌘P: the prefixes, the scope and the hits, free of any window |
 | `teams.rs` | The Teams graph's view: selection, session and state filters, zoom, what the pointer has hold of, and `live_work` |
 | `references.rs` | Code navigation across a project: `ProjectHits` (one name's streamed occurrences), `by_file`, the References panel's `ReferencesState`, `PendingDefinition`, `SymbolsState`, `OutlineMenu` |
 | `remote.rs` | The "Connect to a remote host" modal's state and its pure parsing |
@@ -71,6 +72,7 @@ this far: a pane is an ID, a title, and an emulator reading one end of the bus.
 | `remote_tools.rs` | Relaying the host's `RemoteToolCall` to the drone link it names, and the result back (`D226`) |
 | `host_browse.rs` | Filling the shared file picker from a remote host's filesystem, before a project exists on it |
 | `projects.rs`, `clone.rs` | Opening, switching and cloning projects |
+| `quick_open.rs` | Cross-source ⌘P: the hits the explorer's filter finds in every source, and the pick |
 | `about.rs` | The About modal: open, close, switch tab, ask `QueryReleases`, `take_update` |
 | `onboarding.rs` | The wizard's behaviour: `open_onboarding`, `onboarding_start_sub`, `onboarding_next`/`_back`, `skip_onboarding`, `check_onboarding`, the process-wide `AUTO_STARTED` |
 | `agent_setup.rs` | The onboarding's Default agent step: `default_agent_configured`, the harness/model picks, the catalogue ask, `SetDefaultAgent` on passing the step |

@@ -170,7 +170,7 @@ impl AppState {
     /// Open the table or view a tree node stands for, and tell its tab what the tree knows that
     /// the tab does not: the estimated row count, and whether it is a table at all (a view or a
     /// synonym is forced read-only).
-    fn open_db_node_table(&mut self, conn: DbConnId, id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn open_db_node_table(&mut self, conn: DbConnId, id: &str, cx: &mut Context<Self>) {
         let Some((table, rows, editable)) = self
             .db(cx)
             .and_then(|db| db.tree.node(conn, id))

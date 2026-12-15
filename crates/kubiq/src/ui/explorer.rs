@@ -117,15 +117,35 @@ pub fn title(app: &AppState, cx: &App) -> &'static str {
 ///
 /// One section draws alone, exactly as its own panel did. Several draw one above the other, each
 /// under a heading that folds it, and a folded section draws its heading only.
+///
+/// The filter field sits in the project files section. With no such section it sits at the top.
+/// While the filter searches more than the project files (`state::quick_open`), a flat hit list
+/// replaces the sections.
 pub fn render_sections(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    let has_project = app.project(cx).is_some();
+    if has_project && let Some(hits) = app.quick_hits(cx) {
+        return quick_list(app, hits, window, cx);
+    }
     let roots = roots(app, cx);
-    if let [root] = roots.as_slice() {
+    let own_field = has_project && !roots.contains(&RootKind::Files);
+    if let [root] = roots.as_slice()
+        && !own_field
+    {
         return section(*root, app, window, cx);
     }
     let mut column = panel();
+    if own_field {
+        column = column
+            .key_context(CONTEXT)
+            .child(filter_field(app, window, cx));
+    }
+    let single = roots.len() == 1;
     for root in roots {
-        let folded = app.workbench.folded_roots.contains(&root);
-        column = column.child(section_heading(root, folded, cx));
+        // One section under the field draws alone, with no heading to fold it.
+        let folded = !single && app.workbench.folded_roots.contains(&root);
+        if !single {
+            column = column.child(section_heading(root, folded, cx));
+        }
         if !folded {
             column = column.child(
                 div()
@@ -153,6 +173,132 @@ fn section(
         RootKind::Data => crate::ui::db::explorer::render(app, cx),
         RootKind::Queries => crate::ui::db::queries::render(app, cx),
     }
+}
+
+/// The explorer's filter field, which ⌘P puts the caret in. A prefix widens or narrows what it
+/// searches (`state::quick_open`).
+fn filter_field(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    // Whether what is typed is long enough to be searching for anything. Read off the field
+    // rather than off the applied filter, so the text stops being faint on the keystroke that
+    // clears the floor rather than when the walk behind it lands.
+    let searching = app.quick_scope(cx).needle.chars().count() >= MIN_QUERY;
+    filter_bar(
+        // Under the three-character floor nothing is being searched for yet, and the query
+        // says so by drawing faint rather than by a message the user has to read.
+        Input::new(&app.file_filter)
+            .appearance(false)
+            .text_color(match searching {
+                true => theme::text(),
+                false => theme::text_muted(),
+            }),
+        div().flex().flex_none().items_center().gap_1().child(
+            mono("\u{2318}P", theme::text_faint())
+                .text_size(theme::font(theme::Family::Content, theme::Role::Micro))
+                .px_1()
+                .bg(theme::surface_raised()),
+        ),
+        app.file_filter.read(cx).focus_handle(cx).is_focused(window),
+    )
+    .into_any_element()
+}
+
+/// The cross-source hit list (`inbox-unified-explorer` §8.3): the field, then the hits under a
+/// heading per source. A press opens the hit. Down and Tab in the field step the cursor, Enter
+/// opens the hit under it, and Escape clears the field.
+fn quick_list(
+    app: &AppState,
+    hits: Vec<crate::state::quick_open::Hit>,
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let font = f32::from(theme::font(theme::Family::Content, theme::Role::Dense));
+    let cursor = app.workbench.quick_cursor;
+    let mut rows: Vec<AnyElement> = Vec::new();
+    let mut last_root = None;
+    for (ix, hit) in hits.iter().enumerate() {
+        if last_root != Some(hit.root) {
+            last_root = Some(hit.root);
+            rows.push(
+                div()
+                    .flex_none()
+                    .h(px(theme::scaled(22.0)))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .text_size(theme::font(theme::Family::Chrome, theme::Role::Micro))
+                    .text_color(theme::text_faint())
+                    .child(hit.root.label())
+                    .into_any_element(),
+            );
+        }
+        let icon = match hit.root {
+            RootKind::Files | RootKind::Queries => Icon::new(IconName::File),
+            RootKind::Kb => Icon::new(KubiqIcon::ModeKb),
+            RootKind::Data => Icon::new(IconName::LayoutDashboard),
+        };
+        let name = div()
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(theme::text())
+                    .child(hit.label.clone()),
+            )
+            .child(elided(
+                ("quick-open-detail", ix),
+                hit.detail.clone(),
+                theme::text_faint(),
+                px(font),
+            ));
+        let line = crate::ui::kit::tree::tree_line(
+            ("quick-open-row", ix),
+            0,
+            ix == cursor,
+            font,
+            crate::ui::kit::tree::Disclosure::Leaf,
+            icon.with_size(Size::XSmall).text_color(theme::text_muted()),
+            name,
+        )
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.pick_quick_hit(ix, window, cx);
+        }));
+        rows.push(line.into_any_element());
+    }
+    // Under the floor nothing is searched yet, so an empty list is not "nothing matches".
+    let nothing = hits.is_empty() && app.quick_scope(cx).needle.chars().count() >= MIN_QUERY;
+    panel()
+        .key_context(CONTEXT)
+        .on_action(cx.listener(|this, _: &ExplorerFocusTree, _, cx| {
+            this.step_quick_cursor(cx);
+        }))
+        .on_action(cx.listener(|this, _: &ExplorerEnter, window, cx| {
+            let at = this.workbench.quick_cursor;
+            this.pick_quick_hit(at, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ExplorerDismiss, window, cx| {
+            this.file_filter
+                .clone()
+                .update(cx, |state, cx| state.set_value("", window, cx));
+        }))
+        .border_r_1()
+        .border_color(theme::border())
+        .child(filter_field(app, window, cx))
+        .child(
+            div()
+                .id("quick-open")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.))
+                .overflow_y_scroll()
+                .children(nothing.then(|| empty_panel("Nothing matches")))
+                .children(rows),
+        )
+        .into_any_element()
 }
 
 /// A section's heading: a twisty and the root's name. A press folds or unfolds the section.
@@ -415,10 +561,6 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
 
     // Whether the tree itself holds the keyboard, which is what deepens the cursor bar.
     let on_tree = app.explorer_focus.is_focused(window);
-    // Whether what is typed is long enough to be searching for anything. Read off the field
-    // rather than off the applied filter, so the text stops being faint on the keystroke that
-    // clears the floor rather than when the walk behind it lands.
-    let searching = app.file_filter.read(cx).value().trim().chars().count() >= MIN_QUERY;
     // The lens's leaf filter (`inbox-unified-explorer` §5.3) is in the rows already: the DB lens
     // draws query files, the KB lens the KB folders inside the project.
     let drawn = explorer.drawn_rows(&app.workbench.file_filter);
@@ -548,23 +690,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
                 )),
         ))
         .children(bookmarks_section(app, cx))
-        .child(filter_bar(
-            // Under the three-character floor nothing is being searched for yet, and the query
-            // says so by drawing faint rather than by a message the user has to read.
-            Input::new(&app.file_filter)
-                .appearance(false)
-                .text_color(match searching {
-                    true => theme::text(),
-                    false => theme::text_muted(),
-                }),
-            div().flex().flex_none().items_center().gap_1().child(
-                mono("\u{2318}P", theme::text_faint())
-                    .text_size(theme::font(theme::Family::Content, theme::Role::Micro))
-                    .px_1()
-                    .bg(theme::surface_raised()),
-            ),
-            app.file_filter.read(cx).focus_handle(cx).is_focused(window),
-        ))
+        .child(filter_field(app, window, cx))
         .child(
             div()
                 .id("explorer-tree")

@@ -1,18 +1,114 @@
-//! The item tab's body (`inbox-unified-explorer` §6.2): the subtab row of the facets that claim
-//! the item's node, and the active facet under it.
+//! The item tab's body (`inbox-unified-explorer` §6.2): the breadcrumb, the subtab row of the
+//! facets that claim the item's node, and the active facet under it.
 //!
-//! The row is hidden when one facet claims the node, which is every file and every document while
-//! `Content` is the only facet registered: a file tab draws exactly what it drew before.
+//! The breadcrumb names the node's path from its root: "Files", the KB source or "Queries", then
+//! each segment. A press on a crumb reveals that node in the explorer. A guest file (outside every
+//! project) has no breadcrumb.
+//!
+//! The subtab row is hidden when one facet claims the node, which is every file and every document
+//! while `Content` is the only facet registered.
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
+use gpui::{
+    AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window, div, px,
+};
 
 use crate::app::AppState;
 use crate::ext::facet;
 use crate::state::item::ItemKey;
+use crate::theme::{self, Family, Role};
 use crate::ui::kit::{Tab, tab_strip};
 
 /// The whole body of one item tab.
 pub fn render(
+    app: &AppState,
+    item: &ItemKey,
+    window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let crumbs = breadcrumb(app, item, cx);
+    let body = render_facets(app, item, window, cx);
+    match crumbs {
+        None => body,
+        Some(crumbs) => div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .child(crumbs)
+            .child(body)
+            .into_any_element(),
+    }
+}
+
+/// The breadcrumb row, or `None` for a tab with no address: a guest file, or no project.
+fn breadcrumb(app: &AppState, item: &ItemKey, cx: &mut Context<AppState>) -> Option<AnyElement> {
+    app.project(cx)?;
+    let project_file = !item.is_doc() && !item.is_store_query();
+    if project_file && app.file(&item.tab, cx).is_some_and(|file| file.guest) {
+        return None;
+    }
+    let crumbs = item.crumbs(|source| {
+        app.kb(cx)?
+            .sources
+            .iter()
+            .find(|view| view.id() == source)
+            .map(|view| view.name().to_string())
+    });
+    let last = crumbs.len().saturating_sub(1);
+    let mut row = div()
+        .id("item-breadcrumb")
+        .flex_none()
+        .h(px(theme::scaled(theme::BREADCRUMB_HEIGHT)))
+        .px_2()
+        .flex()
+        .items_center()
+        .overflow_hidden()
+        .bg(theme::pane_bg())
+        .border_b_1()
+        .border_color(theme::border())
+        .text_size(theme::font(Family::Chrome, Role::Micro))
+        .text_color(theme::text_muted());
+    for (ix, crumb) in crumbs.into_iter().enumerate() {
+        if ix > 0 {
+            row = row.child(
+                div()
+                    .flex_none()
+                    .px_1()
+                    .text_color(theme::text_faint())
+                    .child("/"),
+            );
+        }
+        let target = crumb.target;
+        let colour = match ix == last {
+            true => theme::text(),
+            false => theme::text_muted(),
+        };
+        row = row.child(
+            div()
+                .id(("item-crumb", ix))
+                .flex_none()
+                .px_1()
+                .h_full()
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .text_color(colour)
+                .hover(|this| this.bg(theme::hover()))
+                .tooltip(|window, cx| {
+                    gpui_component::tooltip::Tooltip::new("Reveal in Explorer").build(window, cx)
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.reveal_crumb(target.clone(), cx);
+                }))
+                .child(crumb.label),
+        );
+    }
+    Some(row.into_any_element())
+}
+
+/// The facets' subtab row and the active facet, or the active facet alone.
+fn render_facets(
     app: &AppState,
     item: &ItemKey,
     window: &mut Window,
