@@ -32,19 +32,59 @@ use crate::ui::kit::{
 /// The roots the explorer draws a section for: the lens on screen's, in `RootKind::ALL`'s order.
 /// The databases' section only while the project draws the DB mode, which is opt-in. A full mode
 /// draws no explorer, so this answers the files alone there.
+///
+/// The KB lens draws the project files only when the project holds a KB folder, because the leaf
+/// filter leaves nothing else under the project row.
 pub fn roots(app: &AppState, cx: &App) -> Vec<RootKind> {
-    let Some(lens) = app
-        .workbench
-        .rail_mode
-        .spec()
-        .and_then(|spec| spec.lens.as_ref())
-    else {
+    let Some(lens) = lens_on_screen(app) else {
         return vec![RootKind::Files];
     };
     lens.roots
         .iter()
         .copied()
         .filter(|root| *root != RootKind::Data || app.mode_enabled(RailMode::DB, cx))
+        .filter(|root| {
+            *root != RootKind::Files
+                || lens.roots != [RootKind::Files, RootKind::Kb]
+                || !kb_folders(app, cx).is_empty()
+        })
+        .collect()
+}
+
+fn lens_on_screen(app: &AppState) -> Option<&'static crate::ext::rail::LensSpec> {
+    app.workbench
+        .rail_mode
+        .spec()
+        .and_then(|spec| spec.lens.as_ref())
+}
+
+/// The project's KB folder sources that sit inside the project, as project-relative paths. The
+/// empty path is a source on the project folder itself.
+pub fn kb_folders(app: &AppState, cx: &App) -> Vec<String> {
+    let Some(root) = app.project(cx).and_then(|project| {
+        crate::state::WindowRegistry::read(cx)
+            .project(project)
+            .map(|entry| entry.record.path.clone())
+    }) else {
+        return Vec::new();
+    };
+    let root = root.trim_end_matches('/');
+    let Some(kb) = app.kb(cx) else {
+        return Vec::new();
+    };
+    kb.sources
+        .iter()
+        .filter_map(|source| match &source.status.source.origin {
+            kubiq_proto::kb::KbOrigin::Folder { path } => {
+                let path = path.trim_end_matches('/');
+                if path == root {
+                    Some(String::new())
+                } else {
+                    path.strip_prefix(&format!("{root}/")).map(str::to_string)
+                }
+            }
+            _ => None,
+        })
         .collect()
 }
 
@@ -363,6 +403,15 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
     // clears the floor rather than when the walk behind it lands.
     let searching = app.file_filter.read(cx).value().trim().chars().count() >= MIN_QUERY;
     let drawn = explorer.drawn_rows(&app.workbench.file_filter);
+    // The lens's leaf filter (`inbox-unified-explorer` §5.3): the DB lens draws query files, the KB
+    // lens the KB folders inside the project.
+    let leaves = lens_on_screen(app).map(|lens| lens.leaves);
+    let kb_folders = kb_folders(app, cx);
+    let drawn: Vec<Row> = drawn
+        .iter()
+        .filter(|row| leaves.is_none_or(|leaf| leaf(&row.path, row.is_dir, &kb_folders)))
+        .cloned()
+        .collect();
     // The project's own row is drawn whatever the filter says, so "nothing matches" is what a
     // filter leaving nothing *under* it looks like.
     let filtered_out =

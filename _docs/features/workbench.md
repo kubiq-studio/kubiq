@@ -2519,6 +2519,13 @@ alone, as its panel did before: `ui::explorer::render`, `ui::kb::render` or
 connections on arrival, as their own lenses do. `KbExplorer` and `DbExplorer` are gone. A layout
 that names `kubiq.kb.explorer` or `kubiq.db.explorer` restores the one explorer.
 
+**A lens filters the project files with its leaf rule** (§5.3). `LensSpec::leaves` takes a row's
+project-relative path, whether it is a folder, and the KB folder sources inside the project
+(`ui::explorer::kb_folders`). The DB lens draws folders and `.sql` files. The KB lens draws its
+in-project KB folders, the folders above them and the documents in them. It draws the project
+files section only when the project holds such a folder. The IDE and All lenses draw every file.
+The filter applies when the rows draw, so the keyboard still walks the rows it hides.
+
 **The bar menus are one list each, and the list carries its own actions** (`T-267`).
 `crate::ui::menus` is that list: a `MenuEntry` holds a label, an icon, a tooltip, an `enabled` and
 a `visible` predicate, an optional nested `submenu`, and the closure the row runs. One walker —

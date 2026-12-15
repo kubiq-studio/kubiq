@@ -149,6 +149,14 @@ pub struct LensSpec {
     pub roots: &'static [crate::state::node::RootKind],
     /// The node kinds whose home lens this is: where a link to one of them opens (§8.2).
     pub home_for: &'static [crate::state::node::NodeKind],
+    /// The leaf filter on the project files section (§5.3): whether a row draws, given its
+    /// project-relative path, whether it is a folder, and the project's in-project KB folders.
+    pub leaves: fn(&str, bool, &[String]) -> bool,
+}
+
+/// The leaf filter of a lens that draws every project file.
+pub fn every_leaf(_: &str, _: bool, _: &[String]) -> bool {
+    true
 }
 
 /// The screen a mode draws in the centre region.

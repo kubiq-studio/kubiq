@@ -708,7 +708,7 @@ fn rail_item(mode: RailMode, active: bool, cx: &mut Context<AppState>) -> AnyEle
 
 /// The base's three lenses of the Explore workbench (`inbox-unified-explorer` §5.1).
 mod lens {
-    use crate::ext::rail::LensSpec;
+    use crate::ext::rail::{LensSpec, every_leaf};
     use crate::state::dock::PanelKind;
     use crate::state::node::{NodeKind, RootKind};
 
@@ -718,6 +718,7 @@ mod lens {
             admits: |_| true,
             roots: &RootKind::ALL,
             home_for: &[],
+            leaves: every_leaf,
         }
     }
 
@@ -736,6 +737,7 @@ mod lens {
             },
             roots: &[RootKind::Files],
             home_for: &[NodeKind::Folder, NodeKind::File],
+            leaves: every_leaf,
         }
     }
 
@@ -747,8 +749,9 @@ mod lens {
                 PanelKind::Item(item) => item.is_doc(),
                 _ => false,
             },
-            roots: &[RootKind::Kb],
+            roots: &[RootKind::Files, RootKind::Kb],
             home_for: &[NodeKind::Document],
+            leaves: kb_leaf,
         }
     }
 
@@ -760,7 +763,7 @@ mod lens {
                 PanelKind::Item(item) => item.is_query_file(),
                 _ => kind.db_key().is_some(),
             },
-            roots: &[RootKind::Data],
+            roots: &[RootKind::Files, RootKind::Data],
             home_for: &[
                 NodeKind::Connection,
                 NodeKind::Database,
@@ -771,6 +774,38 @@ mod lens {
                 NodeKind::Collection,
                 NodeKind::QueryFile,
             ],
+            leaves: |path, is_dir, _| is_dir || path.ends_with(".sql"),
+        }
+    }
+
+    /// The KB lens's project files: the in-project KB folders, the folders above them, and the
+    /// documents inside them.
+    fn kb_leaf(path: &str, is_dir: bool, kb_folders: &[String]) -> bool {
+        path.is_empty()
+            || kb_folders.iter().any(|folder| {
+                let above = folder.is_empty() || folder.starts_with(&format!("{path}/"));
+                let inside = folder.is_empty() || path.starts_with(&format!("{folder}/"));
+                path == folder
+                    || (is_dir && above)
+                    || (inside && (is_dir || path.ends_with(".md") || path.ends_with(".markdown")))
+            })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::kb_leaf;
+
+        #[test]
+        fn the_kb_lens_draws_its_folders_and_their_documents() {
+            let folders = vec!["docs/kb".to_string()];
+            assert!(kb_leaf("", true, &folders));
+            assert!(kb_leaf("docs", true, &folders));
+            assert!(kb_leaf("docs/kb", true, &folders));
+            assert!(kb_leaf("docs/kb/a.md", false, &folders));
+            assert!(kb_leaf("docs/kb/sub", true, &folders));
+            assert!(!kb_leaf("docs/kb/a.rs", false, &folders));
+            assert!(!kb_leaf("docs/other.md", false, &folders));
+            assert!(!kb_leaf("src", true, &folders));
         }
     }
 }
