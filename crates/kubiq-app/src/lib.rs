@@ -364,6 +364,42 @@ fn mcp_relay() -> Option<i32> {
     Some(kubiq_host::mcp::relay::run(&url))
 }
 
+/// What the soft limit on open files is raised to when it is lower. macOS starts a process at 256,
+/// which several projects, their watches, indexes and panes pass.
+#[cfg(unix)]
+const OPEN_FILE_TARGET: libc::rlim_t = 10240;
+
+/// Raise the soft open-file limit to [`OPEN_FILE_TARGET`], or to the hard limit when that is lower.
+/// A higher soft limit stays, and the hard limit never changes. The value is always finite:
+/// macOS refuses `RLIM_INFINITY` as a soft limit. A failure is a warning and the boot goes on.
+///
+/// The harnesses Kubiq starts inherit the raised limit. That is harmless: it is only a ceiling,
+/// and a child that cannot use `select` with more than 1024 descriptors is the one rare loss.
+#[cfg(unix)]
+fn raise_open_file_limit() {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `limit` is a valid, writable `rlimit`.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        tracing::warn!("could not read the open-file limit: {}", std::io::Error::last_os_error());
+        return;
+    }
+    if limit.rlim_cur >= OPEN_FILE_TARGET {
+        return;
+    }
+    let wanted = OPEN_FILE_TARGET.min(limit.rlim_max);
+    if wanted <= limit.rlim_cur {
+        return;
+    }
+    limit.rlim_cur = wanted;
+    // SAFETY: `limit` is a valid `rlimit`, and its hard half is the one just read.
+    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } != 0 {
+        tracing::warn!("could not raise the open-file limit: {}", std::io::Error::last_os_error());
+    }
+}
+
 /// The boot, entire: the console, the config root, the stores, the one host, the path intake,
 /// the component library and the palette, and the first window.
 pub fn run(boot: Boot) {
@@ -420,6 +456,12 @@ pub fn run(boot: Boot) {
     // thread. See `kubiq_host::shells::repair_path` for what this actually fixes (a desktop
     // launcher's thin `PATH` breaking every bare-name harness spawn) and why it is safe here.
     kubiq_host::shells::repair_path();
+
+    // Also before any thread: both settings below are process-wide. The first gives the process
+    // room for many projects, the second keeps libgit2 from using it all on pack files.
+    #[cfg(unix)]
+    raise_open_file_limit();
+    kubiq_host::limit_git_pack_files();
 
     let root = match resolve_root() {
         Ok(root) => root,

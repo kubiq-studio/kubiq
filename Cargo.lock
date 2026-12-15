@@ -5487,6 +5487,7 @@ dependencies = [
  "kubiq",
  "kubiq-host",
  "kubiq-proto",
+ "libc",
  "percent-encoding",
  "tempfile",
  "tracing",

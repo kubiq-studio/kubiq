@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Prerequisites, the complete command reference, what a first build costs, the checks a change has to pass before it lands, and the runbook for a tool an agent cannot run.
 read_when: you are setting the project up, running or testing it, adding a command, or an agent reports that it cannot run a tool
-updated: 2026-12-12
+updated: 2026-12-15
 verified: 2026-12-15
 code_anchors: [Justfile, _tools/ux-shots.py, crates/kubiq/src/app/tour.rs, crates/kubiq-host/Cargo.toml, crates/kubiq-host/src/environment.rs, crates/agent-manager/src/isolate.rs, crates/agent-manager/src/io/structured.rs, _tools/docs.py, _tools/dump.py, _tools/icns.py, _tools/webassets.py, _tools/drone.py, _tools/helpbundle.py, _tools/licenses.py, _tools/Info.plist, _devops/scripts/bundle-version.sh, crates/kubiq-app/src/lib.rs, crates/kubiq-app/src/handoff.rs, crates/kubiq-host/src/remote.rs, crates/kubiq-app/build.rs, crates/kubiq-app/res/kubiq-app.rc, .github/workflows/create-release.yml, .github/workflows/release-macos.yml, .github/workflows/release-windows.yml, .github/workflows/release-linux.yml, .github/workflows/postgres-live.yml, _devops/scripts/channel-manifest.py, _devops/windows/kubiq.iss]
 depends_on: [tech-structure]
@@ -426,6 +426,8 @@ project catalogue, per-project view state, and the caches. The order is `--confi
 `~/.config/kubiq`. A `kubiq.toml` is a bootstrap file and says one thing, `config_root`; this
 repository commits one pointing at `_data/config`, which is ignored by git, so running from a
 checkout never touches the catalogue a user works with all day. A malformed one is an error, not a fallback. The status bar says when the root is not the default.
+
+At the start of a run, before any thread starts, Kubiq raises the soft limit on open files to 10240 on Unix. It never lowers a higher limit and never changes the hard limit. It also caps libgit2 at 64 open pack files. A harness inherits the raised soft limit.
 
 These variables affect a run:
 

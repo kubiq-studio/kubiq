@@ -184,3 +184,23 @@ pub mod watch;
 pub mod web_assets;
 #[cfg(feature = "harness")]
 pub mod work;
+
+/// The most pack files libgit2 keeps mapped at once, across every repository this process holds.
+///
+/// libgit2 keeps a pack open for as long as its repository is, and its own limit is zero: none.
+/// Several projects, each with a few packs, ran the process out of file descriptors.
+#[cfg(feature = "git")]
+const GIT_PACK_FILE_LIMIT: usize = 64;
+
+/// Cap libgit2's open pack files ([`GIT_PACK_FILE_LIMIT`]). Call it once, before any thread
+/// starts and before any repository opens: libgit2 reads and writes this global without a lock.
+/// Without the `git` feature there is no libgit2 and nothing to do.
+pub fn limit_git_pack_files() {
+    #[cfg(feature = "git")]
+    {
+        // SAFETY: the caller contract above. The binary calls this at the start of `run`.
+        if let Err(error) = unsafe { git2::opts::set_mwindow_file_limit(GIT_PACK_FILE_LIMIT) } {
+            tracing::warn!(%error, "could not cap the git pack files");
+        }
+    }
+}

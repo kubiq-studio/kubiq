@@ -334,8 +334,7 @@ fn handle(job: Job, open: &mut HashMap<ProjectId, Open>, published: &Published) 
             }
             published.table(project_id, None);
             open.remove(&project_id);
-            // The directory goes with it. It is derived data, and a project nobody has open
-            // should not be paying disk for an index nobody is asking.
+            // Only the handle goes. The directory stays, and the next `Build` empties and refills it.
         }
     }
 }

@@ -106,6 +106,10 @@ gpui-kit-assets = { git = "https://github.com/longbridge/gpui-component", rev = 
 # `handoff`'s tests claim a lock in a throwaway root rather than the real config dir.
 tempfile = "3"
 
+[target.'cfg(unix)'.dependencies]
+# `getrlimit` and `setrlimit`, for `raise_open_file_limit`. Already in the lockfile.
+libc = "0.2"
+
 [target.'cfg(windows)'.build-dependencies]
 # Embeds res/AppIcon.ico into the Windows executable. macOS builds it never enables,
 # so the reference platform carries no icon-compilation dependency.

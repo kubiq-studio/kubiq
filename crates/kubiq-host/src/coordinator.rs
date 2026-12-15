@@ -411,6 +411,8 @@ struct Coordinator {
     /// `CloseProject` message, so replacing a client's entry when it opens another project is how
     /// the old watch stops.
     watchers: HashMap<(ClientId, ProjectId), watch::Watcher>,
+    /// Git handle releases waiting for a project no window watches (`git::release`).
+    git_releases: git::release::Releases,
     /// Anything the catalogue wanted said before a window existed to hear it — a corrupt store,
     /// most usefully. Delivered to the first window that attaches.
     pending: Vec<Reply>,
@@ -1554,6 +1556,7 @@ impl Coordinator {
             active_suggests: HashMap::new(),
             notifications: notifications::Centre::new(),
             watchers: HashMap::new(),
+            git_releases: git::release::Releases::default(),
             pending,
             pane_projects: HashMap::new(),
             pane_handles: HashMap::new(),
@@ -1659,6 +1662,11 @@ impl Coordinator {
             } else {
                 Some(due.map_or(CONVERSATION_POLL, |due| due.min(CONVERSATION_POLL)))
             };
+            let wait = match (wait, self.git_releases.next_due(Instant::now())) {
+                (Some(wait), Some(release)) => Some(wait.min(release)),
+                (None, Some(release)) => Some(release),
+                (wait, None) => wait,
+            };
             let wait = match wait {
                 Some(wait) => Some(wait.min(TASK_SYNC_EVERY)),
                 None => Some(TASK_SYNC_EVERY),
@@ -1696,6 +1704,7 @@ impl Coordinator {
             self.flush_held_answers();
             self.flush_mission_feedback();
             self.register_clones();
+            self.release_idle_git();
             self.projects.flush_due(Instant::now());
         }
         // Nothing is left to say it to, but what the user last did still belongs on disk.
@@ -1889,6 +1898,7 @@ impl Coordinator {
                 .any(|(_, watched)| *watched == project_id);
             if !still_open {
                 self.index.submit(crate::index::Job::Drop(project_id));
+                self.git_releases.arm(project_id, Instant::now());
             }
         }
         let owned: Vec<PaneId> = self
@@ -9072,7 +9082,7 @@ impl Coordinator {
     /// The only thing this decides is which folder the request is against; a project the catalogue
     /// does not hold is refused here rather than reaching a thread that could not answer it.
     fn git_job(
-        &self,
+        &mut self,
         client: ClientId,
         project_id: ProjectId,
         repo: String,
@@ -9086,6 +9096,11 @@ impl Coordinator {
             return;
         };
 
+        // A job for a project no window shows (an agent, a tool, a mission) may reopen what a
+        // release closed. The release is armed again, so the handles do not stay open for good.
+        if !self.is_watched(project_id) {
+            self.git_releases.arm(project_id, Instant::now());
+        }
         self.git.submit(git::Job {
             project_id,
             root: PathBuf::from(&record.path),
@@ -9588,7 +9603,34 @@ impl Coordinator {
         }
     }
 
-    fn git_forget(&self, client: ClientId, project_id: ProjectId) {
+    /// Whether any window watches this project.
+    fn is_watched(&self, project_id: ProjectId) -> bool {
+        self.watchers
+            .keys()
+            .any(|(_, watched)| *watched == project_id)
+    }
+
+    /// Release the git handles of every project whose grace period has ended and that is still
+    /// unwatched. Runs every turn of the run loop and only queues a job, so it never blocks.
+    fn release_idle_git(&mut self) {
+        for project_id in self.git_releases.take_due(Instant::now()) {
+            if self.is_watched(project_id) {
+                continue;
+            }
+            self.git.submit(git::Job {
+                project_id,
+                root: PathBuf::new(),
+                managed_repos: Vec::new(),
+                repo: String::new(),
+                request: git::Request::Release,
+                reply_to: self.host.mailbox(To::Client(kubiq_proto::bus::HOST_VOICE)),
+            });
+        }
+    }
+
+    fn git_forget(&mut self, client: ClientId, project_id: ProjectId) {
+        // Forgetting is the immediate release, so no later one is wanted.
+        self.git_releases.cancel(project_id);
         self.git.submit(git::Job {
             project_id,
             root: PathBuf::new(),
@@ -9609,8 +9651,22 @@ impl Coordinator {
         self.scan_runners(project_id);
         // A window shows one project at a time and there is no `CloseProject`, so opening the next
         // one is the only signal that the previous watch is unwanted.
+        let left: Vec<ProjectId> = self
+            .watchers
+            .keys()
+            .filter(|(owner, watched)| *owner == client && *watched != project_id)
+            .map(|(_, watched)| *watched)
+            .collect();
         self.watchers
             .retain(|(owner, watched), _| *owner != client || *watched == project_id);
+        // What this window left may now be watched by nobody. Its git handles go after a grace
+        // period, so switching back and forth does not close and reopen them.
+        for gone in left {
+            if !self.is_watched(gone) {
+                self.git_releases.arm(gone, Instant::now());
+            }
+        }
+        self.git_releases.cancel(project_id);
         if self.watchers.contains_key(&(client, project_id)) {
             return;
         }
@@ -13520,6 +13576,73 @@ mod tests {
                 .any(|m| matches!(m, Message::Ping { nonce: 7 })),
             "a launch no longer pending is dropped"
         );
+    }
+
+    fn plain_project(coordinator: &mut Coordinator) -> ProjectId {
+        let dir = tempfile::TempDir::new().unwrap().keep();
+        let replies = coordinator.projects.add(
+            &dir.to_string_lossy(),
+            None,
+            None,
+            None,
+            false,
+            Default::default(),
+        );
+        replies
+            .iter()
+            .find_map(|reply| match reply.message() {
+                Message::ProjectAdded { project } => Some(project.record.id),
+                _ => None,
+            })
+            .expect("the project was added")
+    }
+
+    #[test]
+    fn switching_away_schedules_a_git_release_and_returning_cancels_it() {
+        let (mut coordinator, client) = test_coordinator();
+        let (a, b) = (plain_project(&mut coordinator), plain_project(&mut coordinator));
+        coordinator.watch_project(client.id(), a);
+        assert!(!coordinator.git_releases.pending(a));
+        coordinator.watch_project(client.id(), b);
+        assert!(coordinator.git_releases.pending(a), "a is unwatched now");
+        assert!(!coordinator.git_releases.pending(b));
+        coordinator.watch_project(client.id(), a);
+        assert!(!coordinator.git_releases.pending(a), "returning cancels");
+        assert!(coordinator.git_releases.pending(b));
+    }
+
+    #[test]
+    fn a_project_another_window_watches_is_not_released() {
+        let (mut coordinator, client) = test_coordinator();
+        let other = kubiq_proto::bus::HOST_VOICE;
+        let (a, b) = (plain_project(&mut coordinator), plain_project(&mut coordinator));
+        coordinator.watch_project(client.id(), a);
+        coordinator.watch_project(other, a);
+        coordinator.watch_project(client.id(), b);
+        assert!(!coordinator.git_releases.pending(a));
+        coordinator.client_gone(other);
+        assert!(coordinator.git_releases.pending(a), "the last window left");
+    }
+
+    #[test]
+    fn a_git_job_for_an_unwatched_project_arms_the_release_again() {
+        let (mut coordinator, client) = test_coordinator();
+        let a = plain_project(&mut coordinator);
+        coordinator.git_job(client.id(), a, String::new(), git::Request::Overview);
+        assert!(coordinator.git_releases.pending(a));
+        coordinator.git_releases.cancel(a);
+        coordinator.watch_project(client.id(), a);
+        coordinator.git_job(client.id(), a, String::new(), git::Request::Overview);
+        assert!(!coordinator.git_releases.pending(a), "a watched project is left alone");
+    }
+
+    #[test]
+    fn forgetting_a_projects_git_handles_clears_the_pending_release() {
+        let (mut coordinator, client) = test_coordinator();
+        let a = plain_project(&mut coordinator);
+        coordinator.git_releases.arm(a, Instant::now());
+        coordinator.git_forget(client.id(), a);
+        assert!(!coordinator.git_releases.pending(a));
     }
 
     #[test]

@@ -18,6 +18,7 @@ pub mod graph;
 pub mod history;
 pub mod nested;
 pub mod observe;
+pub mod release;
 pub mod worktree;
 pub mod write;
 
@@ -43,6 +44,11 @@ pub enum Request {
     Full,
     /// Drop the cached repository. The project's folder moved, or the record is gone.
     Forget,
+    /// Close the project's cached repositories, its own and its managed nested ones, and nothing
+    /// else. No window watches the project. The next request reopens them. The refresh counter
+    /// stays, because a window that returns holds a tree with the old number and would discard a
+    /// restarted one as stale.
+    Release,
     /// Branches, tags and stashes. Cheap: refs only, no tree walk.
     Refs { with_tracking: bool },
     /// One page of history.
@@ -198,6 +204,7 @@ fn enqueue(
     match job.request {
         Request::Overview
         | Request::Forget
+        | Request::Release
         | Request::Refs { .. }
         | Request::Log { .. }
         | Request::Write { .. }
@@ -226,6 +233,9 @@ fn answer(state: &mut State, mut job: Job) {
             state.repos.retain(|(held, _), _| *held != project_id);
             state.generation.remove(&project_id);
             state.lane_cache.retain(|(held, _), _| *held != project_id);
+        }
+        Request::Release => {
+            state.repos.retain(|(held, _), _| *held != project_id);
         }
         Request::Overview => {
             let generation = state.generation.get(&project_id).copied().unwrap_or(0);
