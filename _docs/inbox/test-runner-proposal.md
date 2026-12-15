@@ -3,20 +3,25 @@ id: inbox-test-runner
 title: Proposal — a multi-stack test runner with a test explorer, debug-a-test and agent tools
 kind: proposal
 status: proposal
-summary: An agent writes a per-project test recipe (commands, placeholders, output format) and Kubiq owns a closed set of parsers and a host test worker, so tests for Python, Node and TypeScript, Java, .NET, Go and Rust become one structured event stream; a Test message family, an explorer, results and dashboard UI in IDE mode, debug-a-test through the debugger proposal, a built-in MCP server for running and for recipe setup, watch mode and coverage, with a phased build order, the decisions it would add and the open questions.
+summary: An agent writes a per-project test recipe (commands, placeholders, output format), a human trusts it per machine, and Kubiq owns a closed set of parsers and a host test worker, so tests for Python, Node and TypeScript, Java, .NET, Go and Rust become one structured result stream; agent-first, with end-of-run formats and a built-in MCP server in phase 0, the execution model of the starting agent, a results list, debug-a-test through the debugger proposal, then watch, coverage, shims and a dashboard, with a phased build order, the decisions it would add and the open questions.
 read_when: you are deciding how Kubiq discovers and runs tests, how an agent gets structured test results, how a test is debugged, or what the IDE mode needs for a test explorer
-updated: 2026-10-26
-depends_on: [inbox-debugger, feat-panes, feat-workbench-ide, feat-workbench, tech-architecture, tech-transport, tech-decisions]
+updated: 2026-12-15
+depends_on: [inbox-debugger, inbox-execution-model, feat-panes, feat-workbench-ide, feat-workbench, tech-architecture, tech-transport, tech-decisions]
 ---
 
 **Kubiq would run tests as structured events instead of terminal text: one test worker in the host,
-a per-project recipe that an agent writes and Kubiq validates, a closed set of parsers that Kubiq owns,
-and one model that the explorer, the results view, the dashboard and an MCP server all read.** An agent that today
+a per-project recipe that an agent writes and a human trusts, a closed set of parsers that Kubiq owns,
+and one model that the results view and an MCP server read, with the explorer and the dashboard later.** An agent that today
 runs `pytest` or `go test` in a pane gets a screenful of text and a process exit code, and spends
 tokens guessing which test failed and why; a tree of tests with a status each, a failure with its
 message and location, and a rerun-failed button is cheaper for the agent and clearer for the human.
 
-"Task" means a kanban card in this repository, so a test execution is a **run** here.
+"Task" means a kanban card in this repository, so a test execution is a **run** here. A runbook run
+also has that name, so wire types say `TestRun`, for example `TestRunId`.
+
+**The scope is agent-first.** An agent waits for the end of a run, so live status is a nicety for a
+human. Phase 0 reads end-of-run formats and builds no explorer tree from discovery. The IDE mode
+lives in the base. The runbook QA slice in Studio consumes these results.
 
 ## 1. What exists, what is missing
 
@@ -53,7 +58,7 @@ a subset of it, and a stream of events.
 A failed event carries the duration, the message, expected and actual when the framework gives them,
 the location of the failing frame, the stack and the captured output. A finished event carries the
 counts. Results are persisted per project: the last run in full, plus the last N runs as one row per
-test, which is what the dashboard and flaky detection read. Where that lives is open question 4.
+test, which is what the dashboard and flaky detection read. Where that lives is open question 1.
 
 ## 3. Architecture
 
@@ -63,9 +68,9 @@ and the UI never assumes the tests run locally.
 | Piece | Where | What it is |
 |---|---|---|
 | Test crate | a new leaf crate, called `kubiq-test` here (no existing crate has that name), precedent `crates/kubiq-db` | Small and closed: the model, the recipe schema and placeholder expansion, the parsers. No process code in the default feature; spawning behind a host-only feature, as the debugger proposal does for `kubiq-dap` |
-| Test worker | `crates/kubiq-host/src/watch/mod.rs` is the pattern | Job plus mailbox, a thread per run. Spawns the test command with pipes, not a pty; owns the process tree and cancellation |
+| Test worker | `crates/kubiq-host/src/watch/mod.rs` is the pattern | Job plus mailbox, a thread per run. Builds on the captured-process executor of the shared cell layer (`crates/kubiq-cells/src/process.rs`, `CellExecutor` in `crates/kubiq-host/src/cells.rs`), not a new pipe spawner. Runs with pipes, not a pty. Owns the process tree and cancellation |
 | Test family | a new module in kubiq-proto, precedent `crates/kubiq-proto/src/db.rs` | Messages plus `TestRunId` |
-| Presets and parsers registry | `runner_sources` on `kubiq_app::Contributions` (`crates/kubiq-app/src/lib.rs`) is the pattern | An open seam for presets, so Studio or a spike can add one without touching the base |
+| Presets and parsers registry | `runner_sources` on `kubiq_app::Contributions` (`crates/kubiq-app/src/lib.rs`) is the pattern | An open seam for presets, so Studio or a spike can add one without touching the base. Later than phase 0 |
 | MCP server | `crates/kubiq-host/src/mcp/catalogue.rs` | A new built-in row, section 6 |
 
 ### The split: the agent writes the recipe, Kubiq parses
@@ -78,49 +83,67 @@ a small closed set of parsers and does the running, streaming and display.
 
 ### The recipe
 
-A per-project file, a `tests` manifest in the project's Kubiq config (where it lives is open
-question 1). It declares one or more **test targets** (a monorepo has several):
+A per-project `tests` manifest in the project's data directory (`ProjectData` in
+`crates/kubiq-host/src/store/project_dir.rs`). A project-managed project keeps that directory in
+`.kubiq/` (`D173`), so a team can commit the recipe. It declares one or more **test targets** (a
+monorepo has several):
 
 | Field | Meaning |
 |---|---|
-| Label, working directory, environment | Framework label for the icon and grouping; where and with what |
-| Commands | Argv templates for discover, run all, run selection, rerun failed, coverage |
+| Label, working directory, environment | Framework label for the icon and grouping; where and with what. The pytest interpreter comes from the environment resolver (`crates/kubiq-host/src/env_resolver.rs`) |
+| Commands | Argv templates for run all, run selection, rerun failed, and optionally discover and coverage |
 | Placeholders | `{ids}`, `{files}`, `{pattern}`, expanded by Kubiq from the selector (the crate does only this) |
 | Output format | One parser per command, from the closed set below |
 | Debug template | A DAP launch or attach template per the [debugger proposal](./debugger-proposal.md), naming its adapters |
 | Shim | Optionally a Kubiq-shipped reporter shim by name, for stacks with no native stream |
 
-The closed parser set: go `test2json`, libtest and nextest `libtest-json`, JUnit XML, TRX, TAP, and
-the Kubiq NDJSON event schema that the reporter shims emit. The recipe picks one per command. Shims
-are Kubiq-shipped assets under `<config root>/tests/<stack>/`, referenced by name and loaded by flag
-or environment variable, **never written into the user's project**.
+The first parsers, in phase 0:
 
-A few **presets** give a zero-agent default for the common cases (`go test -json`, nextest, pytest
-with the shim); everything else comes from an agent. Section 4 is the reference the setup agent is
-given, not a set of hard-coded adapters.
+- **JUnit XML**, the universal end-of-run format: pytest `--junitxml`, jest-junit, the vitest junit
+  reporter, Gradle and Maven natively, a dotnet JUnit logger or TRX, nextest JUnit and gotestsum.
+- **Go `test2json`** and **nextest `libtest-json`**, native, live and free.
+
+TAP, TRX and the Kubiq NDJSON event schema that the reporter shims emit come later. The recipe picks
+one parser per command. Shims are Kubiq-shipped assets under `<config root>/tests/<stack>/`,
+referenced by name and loaded by flag or environment variable, **never written into the user's
+project**. No shim exists until a human asks for live status in the explorer.
+
+A few **presets** give a zero-agent default for the common cases (`go test -json`, nextest); they
+come after phase 0. Everything else comes from an agent. Section 4 is the reference the setup agent
+is given, not a set of hard-coded adapters.
 
 ### The setup flow
 
-A skill or agent definition plus MCP tools (section 6). The agent inspects the project, drafts the
-recipe, then **validates it through Kubiq**: runs discover and a sample run and checks the parser
-received events. The user reviews and approves the recipe through a registered dialog
-([HITL dialogs](./hitl-registered-dialogs.md)) before it is saved, because its commands run
-arbitrary code. When a recipe later breaks, Kubiq says so: a parse failure or zero discovered tests
-is a **recipe stale** signal, and the UI offers "ask an agent to fix it", which reopens the flow
-with the failing output attached.
+A skill or agent definition plus MCP tools (section 6). The agent inspects the project and drafts
+the recipe. **Nothing runs on the host before approval.** This is the approve-before-execute rule
+of the runbook proposal. `tests_recipe_validate` only parses. The agent runs the commands in its
+own shell, which may be confined, and passes the captured output plus the chosen format. Kubiq
+answers whether the parser got events and gives the first parse errors.
+
+`tests_recipe_propose` returns at once. It arms a dialog the way `ask_user_question` does
+(`crates/kubiq-host/src/armed.rs`, `D210`). The dialog is raised when the agent's turn ends, and the
+recipe is saved after the human answers, because its commands run arbitrary code. A changed recipe
+is shown as a diff.
+
+The recipe is also fingerprinted per machine, like agent definitions and catalog MCPs
+(`crates/kubiq-host/src/trust.rs`, `D230`). A cloned or agent-edited recipe does not run until a
+human trusts it on this machine. When a recipe later breaks, Kubiq says so: a parse failure or zero
+tests in the results is a **recipe stale** signal, and the UI offers "ask an agent to fix it", which
+reopens the flow with the failing output attached.
 
 ### The worker and the messages
 
-A run spawns the command with `Stdio::piped`, reads lines on a thread and sends events in batches,
-the shape of the search fallback in `crates/kubiq-host/src/search/fallback.rs`. The pty is kept out
-of it because a pty merges stdout and stderr and adds colour and line wrapping that a parser must
-undo. The raw output is still wanted by a human, so the worker mirrors it into a console view
-(optionally a pty-less log pane, open question 5).
+A run spawns the command with piped output through the shared cell layer, reads lines on a thread
+and sends events in batches. The pty is kept out of it because a pty merges stdout and stderr and
+adds colour and line wrapping that a parser must undo. The raw output is still wanted by a human,
+so the worker mirrors it into a console view (optionally a pty-less log pane, open question 2).
+Trimmed output and paging for the agent can follow the runbook's retained-log tools in
+`crates/kubiq-host/src/mcp/catalogue.rs`.
 
 | Direction | Messages |
 |---|---|
-| UI to host | list tests, run tests (selector, profile), cancel run, query results (a run, a test, history) |
-| Host to UI | tests discovered, run event batches, run finished, results |
+| UI to host | run tests (selector, profile), cancel run, query results (a run, a test, history), and optionally list tests |
+| Host to UI | run event batches, run finished, results, and optionally tests discovered |
 
 A new row goes in the [transport contract](../tech/transport-contract.md), with a dispatch arm in
 the coordinator, a receiver in `crates/kubiq/src/app/wire.rs` and an arm in the id mapping in
@@ -130,15 +153,17 @@ and the files are all on the host's side, so a remote host works unchanged.
 
 ### Reporter shims
 
-Most stacks have no stable live stream in their default output. The shims Kubiq would ship: a pytest
+Most stacks have no stable live stream in their default output. The recipe uses the framework's
+native file report (JUnit XML or TRX) read at the end. That loses live status, which an agent does
+not need. The shims Kubiq would ship, once a human asks for live status in the explorer: a pytest
 plugin through `-p` and `PYTHONPATH`, a vitest or jest reporter file, a Gradle init script with a
 test listener, a JUnit Platform listener jar for Maven, a VSTest logger assembly. Each writes one
-JSON object per line. Without a shim the recipe uses the framework's file report (JUnit XML or
-TRX) read at the end, which loses live status but keeps the tree. Open question 3.
+JSON object per line.
 
 ### Discovery
 
-A recipe's discover command, or, for a stack with no listing command, a static parse. The outline in
+Discovery is an optional recipe command. Phase 0 builds the tree from results, not from discovery.
+The command is a listing command, or, for a stack with no listing command, a static parse. The outline in
 `crates/kubiq/src/ui/outline.rs` extracts names and lines through tree-sitter but not attributes or
 decorators, so it cannot tell a test from a function; a static parse needs its own queries (Java
 `@Test`, `describe` and `it` calls, `t.Run` literals).
@@ -259,15 +284,18 @@ recommendation is to add it to `WORKER_MCPS`, the set every worker agent gets.
 | Tool | What it does |
 |---|---|
 | tests_recipe_get | The current recipe, and whether it is flagged stale |
-| tests_recipe_propose | Submit a drafted recipe; the user approves it through a dialog before it is saved |
-| tests_recipe_validate | Run discover and a sample run of a draft and answer whether the parser got events, with the first parse errors |
-| tests_list | A compact tree, filtered by path or pattern, with the last status of each test |
+| tests_recipe_propose | Submit a drafted recipe. It answers at once. A dialog is armed, and the recipe is saved after the human answers |
+| tests_recipe_validate | Parse output that the agent captured in its own shell, with the chosen format. Answers whether the parser got events, with the first parse errors. Runs nothing |
+| tests_list | A compact tree, filtered by path or pattern, with the last status of each test. Built from results, or from discovery when the recipe has it |
 | tests_run | A selector and a profile (run or coverage), waiting or async; answers a run id and a summary |
 | tests_results | A run's failures first: message, location, trimmed output and diff; `only_failed` and `max_items` caps |
 | tests_rerun_failed | Rerun the failures of a run |
-| tests_debug | Start a debug session on one test; answers a `DebugSessionId` usable with the debugger proposal's tools |
-| tests_coverage | Uncovered ranges for a file |
+| tests_debug | Start a debug session on one test; answers a `DebugSessionId` usable with the debugger proposal's tools. Phase 2 |
+| tests_coverage | Uncovered ranges for a file. Later phase |
 | tests_cancel | Stop a run |
+
+Phase 0 ships `tests_run`, `tests_results`, `tests_rerun_failed`, `tests_cancel` and the recipe
+tools.
 
 Design rules:
 
@@ -275,21 +303,29 @@ Design rules:
   answers the failures, each capped, with how much was cut.
 - **Shared runs.** A run an agent starts appears in the explorer, attributed to it, and the agent
   sees the human's runs, as with the debug session.
-- **Concurrency.** One run per project and selector at a time; a second request queues or attaches to
-  the running one. Open question 7.
+- **Concurrency.** One run per project and test target at a time. A request with the same selector
+  attaches to the running one. Any other request queues.
+- **Execution model.** A run a human starts uses the tests channel's execution model, `user` by
+  default. A run an agent starts through the MCP server (`tests_run`, `tests_rerun_failed`,
+  `tests_debug`) uses **the starting agent's execution model**, isol8 when that agent is confined.
+  The [execution model proposal](./execution-model-proposal.md) owns the seam. A model that cannot
+  be applied refuses the run. It never falls back to `user`.
 - **Trust.** The recipe is the gate: its commands run arbitrary code, so saving or changing one needs
-  approval, and a changed recipe is shown as a diff. Running an approved recipe is what the agent's
-  own shell can already do, so no gate per run by default; a setting adds one for `tests_run` and
-  `tests_debug`. Open question 6.
+  approval, a changed recipe is shown as a diff, and a cloned or agent-edited recipe waits for
+  trust on this machine. Running a trusted recipe is not a free action for a confined agent. The
+  host worker runs as the user, so a run that skipped the agent's execution model would let a
+  confined agent do what its own shell cannot. That is the reason for the rule above. No gate per
+  run by default. Open question 3 asks whether a setting adds one for `tests_run` and `tests_debug`.
 - **Two guides.** The server's instructions teach the run loop: list, run a narrow selector, read
   failures, fix, rerun failed, then the file, then everything. A setup skill teaches the recipe
   loop: inspect, draft, validate, propose, and reuse a preset where one fits.
 
 ## 7. UI changes in IDE mode
 
-See [the IDE workbench](../features/workbench-ide.md). The editor gap is the same as the debugger
-proposal's: no gutter marker or click API and no open-file-at-line helper, and those are
-prerequisites here too.
+See [the IDE workbench](../features/workbench-ide.md). The IDE mode is in the base. Studio's
+runbook QA slice consumes these results. Phase 0 needs only a minimal results list. The rest of this
+section is later phases. The editor gap is the same as the debugger proposal's: no gutter marker or
+click API and no open-file-at-line helper, and those are prerequisites for the gutter items.
 
 ### Panels
 
@@ -300,7 +336,7 @@ prerequisites here too.
 |---|---|---|
 | Test explorer | edge, like Outline | A tree with a status icon per node, a filter, run and debug buttons on each node, group by file or suite, show only failed. The tree widget in `crates/kubiq/src/ui/explorer.rs` is the default for every tree; `crates/kubiq/src/ui/db/plan.rs` is the precedent for a collapsible tree with a hot node |
 | Test results | bottom tab, like Logs | The selected test: message, expected against actual diff, stack with clickable frames (needs open-at-line), captured output. A filtered console as in `crates/kubiq/src/ui/logs.rs` |
-| Test dashboard | centre panel, or a section of the Control screen | Pass, fail and skip counts, duration, slowest tests, flaky tests from history, a per-run timeline, coverage percentage. The precedent is `crates/kubiq/src/ui/stats.rs`; a table can reuse `crates/kubiq/src/ui/db/grid.rs` |
+| Test dashboard | centre panel, or a section of the Control screen | Pass, fail and skip counts, duration, slowest tests, flaky tests from history, a per-run timeline, coverage percentage. The precedent is `crates/kubiq/src/ui/stats/mod.rs`; a table can reuse `crates/kubiq/src/ui/db/grid.rs` |
 
 ### Editor, chrome and input
 
@@ -311,14 +347,14 @@ prerequisites here too.
 | Navigator commands: run test at cursor, run file, rerun failed, debug test at cursor | The command palette |
 | Key bindings | Chosen next to the debugger's F-keys; `crates/kubiq/src/app/mod.rs` binds under the "Workbench" context and no clash has been checked (verify) |
 | Status bar counts | `crates/kubiq/src/ui/status_bar.rs`, a closed function today |
-| Run picker | Whether discovered suites appear beside just and make targets in `crates/kubiq/src/ui/run_tool_menu.rs` and `crates/kubiq/src/state/run_picker.rs` (`D197`); open question 10 |
+| Run picker | Tests stay separate from `ToolDef`. An npm runner source exists (`crates/kubiq-host/src/runners/npm.rs`), but a recipe target only contributes a "Run tests" entry to the picker in `crates/kubiq/src/ui/run_tool_menu.rs` and `crates/kubiq/src/state/run_picker.rs` (`D197`) |
 | Settings section per test target: enable, recipe status and "edit with an agent", watch on save | `SettingsSectionSpec` in `crates/kubiq/src/ext/settings.rs` |
 | Theme tokens: pass, fail, skip, covered, uncovered | `crates/kubiq/src/theme.rs`, a value in both palettes |
 
-Dock panels, MCP servers, commands and status items are closed in `kubiq_app::Contributions`; only
-rail modes, settings sections, bar menus, runner kinds, viewers, task providers and runner sources
-are open. The presets registry would be a new open seam, with an icon and label per framework
-following `crates/kubiq/src/ext/runner.rs`.
+`kubiq_app::Contributions` (`crates/kubiq-app/src/lib.rs`) opens `mcp_servers`, `ext_panels` and
+`ext_receivers` beside rail modes, settings sections, bar menus, runner kinds, viewers, task
+providers and runner sources. The presets registry would be
+a new open seam, with an icon and label per framework following `crates/kubiq/src/ext/runner.rs`.
 
 ### Watch mode and coverage
 
@@ -335,15 +371,16 @@ and the gutter read. It is a profile, never the default: it slows runs and distu
 
 | Phase | Scope | Rough cost |
 |---|---|---|
-| 0 | The crate (model, recipe schema, placeholder expansion, parsers), the worker, the Test family, the recipe tools and the setup-agent flow, presets for Go, Rust (nextest) and pytest, explorer and results view; no debug | 3 to 4 weeks |
-| 1 | The remaining parsers (TAP, TRX) and the reporter shims for vitest, jest and node:test | 2 weeks |
-| 2 | Debug a test, after phases 1 and 2 of the debugger proposal | 1 to 2 weeks |
-| 3 | .NET and Java shims and reference recipes | 2 weeks |
-| 4 | Dashboard history and flaky detection, coverage gutter, watch mode | 2 to 3 weeks |
-| 5 | Static discovery polish, test at cursor, "recipe stale" repair flow polish | 1 to 2 weeks |
+| 0 | The recipe, the parsers (JUnit XML, Go `test2json`, nextest `libtest-json`), the worker, the MCP tools (`tests_run`, `tests_results`, `tests_rerun_failed`, `tests_cancel` and the recipe tools), a minimal results list. No explorer tree, no presets, no debug | 1.5 to 2 weeks |
+| 1 | Presets, the explorer tree, optional discovery commands, TAP and TRX parsers | 2 weeks |
+| 2 | Debug a test. Blocked on the debugger proposal: no DAP crate is in the tree | 1 to 2 weeks |
+| 3 | Reporter shims for live status, only when a human asks for it, and .NET and Java reference recipes | 2 to 3 weeks |
+| 4 | Watch mode, coverage and its gutter | 2 weeks |
+| 5 | Dashboard, history and flaky detection, static discovery polish, test at cursor | 2 to 3 weeks |
 
-Phase 0 needs no gutter: an agent sets up the recipe and reads failures, the human reads the
-explorer; only the presets are zero-agent.
+Phase 0 needs no gutter and no tree: an agent sets up the recipe, runs tests and reads failures,
+and the human reads the results list. The explorer and the dashboard of section 7 land in the later
+phases.
 
 ## 9. Decisions this would add
 
@@ -352,12 +389,33 @@ explorer; only the presets are zero-agent.
 - How to run a project's tests is a per-project recipe that an agent writes and the user approves;
   Kubiq hard-codes no stack's command line, and owns only a closed set of parsers. **Cost:** a
   project has no tests until a recipe exists, except where a preset applies.
-- Recipe approval is a registered dialog, and a changed recipe is re-approved. **Cost:** an agent
-  cannot reconfigure tests unattended.
+- Recipe approval is an armed dialog (`D210`), and a changed recipe is re-approved. **Cost:** an
+  agent cannot reconfigure tests unattended, and the save waits for the end of the agent's turn.
+- The recipe lives in the project's data directory, so a team can commit it, and it is fingerprinted
+  per machine (`D230`). **Cost:** a cloned or agent-edited recipe does not run until a human trusts
+  it on this machine.
+- Validation only parses. The agent runs the commands in its own shell and passes the output.
+  **Cost:** the agent needs a shell that can run the tests, and Kubiq cannot check that the
+  commands work on the host.
 - A broken recipe is reported as stale (a parse failure or zero tests) and offered to an agent to
   repair. **Cost:** the worker has to tell "no tests" from "parser saw nothing".
-- Live results come from reporter shims in a managed directory, never written into the project, with
-  the framework's own file report as the fallback. **Cost:** a shim to maintain per stack.
+- The first phase is agent-first. It reads end-of-run formats (JUnit XML, `test2json`,
+  `libtest-json`) and builds no tree from discovery. Reporter shims come only when a human asks for
+  live status. Watch mode, coverage and the dashboard come later. **Cost:** no live status in the
+  explorer at first, and a shim to maintain per stack later.
+- The worker builds on the captured-process executor of the shared cell layer. **Cost:** the test
+  worker follows the cell layer's changes.
+- A run an agent starts uses the starting agent's execution model, `user` by default for a human.
+  A model that cannot be applied refuses the run and never falls back to `user`. **Cost:** a
+  confined agent cannot run tests where its model is unavailable, and the tests channel depends on
+  the execution model proposal.
+- The IDE mode is in the base, and Studio's runbook QA slice consumes the results. **Cost:** the
+  base carries a feature that Studio needs.
+- One run per project and test target. A request with the same selector attaches to the running
+  one, and any other request queues. **Cost:** a human can wait behind an agent's run.
+- Tests stay separate from `ToolDef`. A recipe target only adds a "Run tests" entry to the run
+  picker. **Cost:** two ways to start a command stay in the picker.
+- Wire types say `TestRun`, because "run" also names a runbook run. **Cost:** a longer name.
 - The agent and the human share runs, and the MCP server is a client of the worker, not a second
   runner. **Cost:** attribution is required.
 - A debugged test is a debug session through the debugger proposal's worker. **Cost:** the test
@@ -366,26 +424,15 @@ explorer; only the presets are zero-agent.
 
 ## 10. Open questions
 
-1. Where the recipe lives: committed in the repository, so a team shares it and a clone just works,
-   or in Kubiq's project store, so the repository is untouched. Committed is shareable but puts
-   commands that run arbitrary code in front of every clone, which makes approval matter more.
-2. Whether this lands in the base or in Studio. The same seam argument as the debugger proposal: the
-   dock, MCP and command seams are closed.
-3. Reporter shims versus only the native formats (JUnit XML, TRX, `test2json`). Shims give live
-   status; native formats are simpler and never break on a framework upgrade.
-4. Where run history lives and how much: the project store, or a file under the project's data folder.
-5. Whether the raw output of a run is a pty-less log pane or only a view in the results panel.
-6. Trust: approval on every recipe change is assumed; whether `tests_run` also asks by default, and
-   whether a recipe from a cloned repository is trusted until a human has seen it.
-7. Concurrency and queueing when an agent and a human both run, or two agents do.
-8. How presets and agent recipes coexist: a preset as a fallback when no recipe exists, a template
+1. Where run history lives and how much: the project store, or a file under the project's data folder.
+2. Whether the raw output of a run is a pty-less log pane or only a view in the results panel.
+3. Whether `tests_run` also asks the human by default, beyond the recipe approval and the per-machine
+   trust.
+4. How presets and agent recipes coexist: a preset as a fallback when no recipe exists, a template
    the agent starts from, or both; and whether a preset upgrade can silently change behaviour.
-9. Recipe versioning: a schema version, and what happens to a recipe when the schema or a parser
+5. Recipe versioning: a schema version, and what happens to a recipe when the schema or a parser
    changes.
-10. Whether this unifies with the run picker and `ToolDef`, or stays separate, with the picker only
-    offering "run tests" as a target.
-11. Coverage in the first phase or later.
-12. Existing MCP test servers (privsim/mcp-test-runner, `@paretools/test`, jwilger/mcp-pytest-runner,
+6. Existing MCP test servers (privsim/mcp-test-runner, `@paretools/test`, jwilger/mcp-pytest-runner,
     djankies/vitest-mcp) are small and of unverified maturity. Each spawns its own run, invisible to
     the UI; in-host wins for shared runs, but the tool names could be borrowed.
 
@@ -396,5 +443,6 @@ explorer; only the presets are zero-agent.
 - [The IDE workbench](../features/workbench-ide.md) — the mode the panels live in
 - [Architecture](../tech/architecture.md) — the rules the Test family follows
 - [Decisions](../tech/decisions.md) — `D101` and `D197`
-- [HITL registered dialogs](./hitl-registered-dialogs.md) — the optional gate on running tests
+- [Execution model proposal](./execution-model-proposal.md) — the seam that picks how a run executes
+- [HITL registered dialogs](./hitl-registered-dialogs.md) — the dialog design behind a possible gate on each run
 - [QA checks proposal](./qa-checks-proposal.md) — custom HTTP, SQL and script checks in the same run model
