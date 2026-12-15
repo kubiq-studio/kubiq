@@ -606,6 +606,7 @@ impl AppState {
                     project,
                     view: crate::state::nav::View::Ide { key: rel },
                     lens: None,
+                    workspace: None,
                     locus,
                 },
                 cx,
@@ -1031,7 +1032,7 @@ impl AppState {
     /// at. `savable()` already required a version before either save path called this, so `guest`
     /// with no `expected` is unreached; skipping rather than sending a message the host would
     /// refuse anyway costs nothing and needs no `unwrap`.
-    fn send_file_write(
+    pub(super) fn send_file_write(
         &self,
         project: ProjectId,
         guest: bool,
@@ -1153,15 +1154,28 @@ impl AppState {
         let restartable = self.tab_restartable(&kind, cx);
         let formattable = self.tab_formattable(&kind, cx);
         let held = self.tab_held_document(&kind, cx);
-        let Some(&row) =
-            ui::tab_menu::rows_for(&kind, pinned, restartable, formattable, held).get(index)
-        else {
+        let rows = ui::tab_menu::rows_for(&kind, pinned, restartable, formattable, held);
+        // The workspace rows sit after the menu's own rows and one separator.
+        if index > rows.len() {
+            let workspace = self.tab_workspace_rows(&kind, cx);
+            if let Some((_, row)) = workspace.get(index - rows.len() - 1) {
+                self.pick_tab_workspace_row(&kind, *row, cx);
+            }
+            cx.notify();
+            return;
+        }
+        let Some(&row) = rows.get(index) else {
             return;
         };
         match &kind {
             PanelKind::Item(item) if item.is_store_query() => match row {
                 "Hide" => self.hide_query_item(item, cx),
                 "Close" => self.close_query_item(item, cx),
+                _ => {}
+            },
+            PanelKind::Item(item) if item.is_foreign() => match row {
+                "Close" => self.close_foreign_item(item, cx),
+                "Save" => self.save_foreign_item(item, cx),
                 _ => {}
             },
             PanelKind::Item(item) if !item.is_doc() => {
@@ -1997,6 +2011,13 @@ impl AppState {
     /// bytes that never arrived, a read the host cut short, a guest file — says so in a modal
     /// instead, because a ⌘S that quietly does nothing is indistinguishable from a save.
     pub fn save_active_file(&mut self, _: &SaveFile, window: &mut Window, cx: &mut Context<Self>) {
+        // A tab that reads from another workspace writes to that workspace (§11).
+        if let Some(PanelKind::Item(item)) = self.workbench.active_panel.clone()
+            && item.is_foreign()
+        {
+            self.save_foreign_item(&item, cx);
+            return;
+        }
         // A tab holding a plan or a mission document saves through the document's own path
         // (`SavePlan`, with its revision guard), not as a file.
         if let Some(key) = self

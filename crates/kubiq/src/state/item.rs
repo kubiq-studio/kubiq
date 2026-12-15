@@ -81,11 +81,31 @@ fn crumbs_under(root: &str, path: &str, target: impl Fn(String) -> CrumbTarget) 
 pub struct ItemKey {
     /// The tab key of the store that holds the item's buffer.
     pub tab: String,
+    /// The workspace root the item reads from, when it is not the root on screen (§11). `None` is
+    /// the root whose arrangement holds the tab. Only a project file has one: the tab reads the
+    /// buffer of that root's editor, and wears the branch mark.
+    pub workspace: Option<ProjectId>,
 }
 
 impl ItemKey {
     pub fn new(tab: impl Into<String>) -> Self {
-        Self { tab: tab.into() }
+        Self {
+            tab: tab.into(),
+            workspace: None,
+        }
+    }
+
+    /// A project file's tab that reads from another workspace root.
+    pub fn in_workspace(tab: impl Into<String>, root: ProjectId) -> Self {
+        Self {
+            tab: tab.into(),
+            workspace: Some(root),
+        }
+    }
+
+    /// Whether the item reads from a workspace that is not on screen.
+    pub fn is_foreign(&self) -> bool {
+        self.workspace.is_some()
     }
 
     /// The knowledge-base document this item is, for an item that is one.
@@ -173,10 +193,10 @@ impl ItemKey {
                 NodeKind::Document,
             ),
             None if self.is_query_file() => (
-                project.map(|p| NodeUri::file(p, &path)),
+                project.map(|p| self.file_uri(p, &path)),
                 NodeKind::QueryFile,
             ),
-            None => (project.map(|p| NodeUri::file(p, &path)), NodeKind::File),
+            None => (project.map(|p| self.file_uri(p, &path)), NodeKind::File),
         };
         Node {
             label: path.rsplit('/').next().unwrap_or(&path).to_string(),
@@ -184,6 +204,15 @@ impl ItemKey {
             kind,
             badges: Vec::new(),
             caps: NodeCaps::LEAF,
+        }
+    }
+
+    /// A project file's address, with the workspace it reads from when that is not on screen.
+    fn file_uri(&self, project: ProjectId, path: &str) -> NodeUri {
+        let uri = NodeUri::file(project, path);
+        match self.workspace {
+            Some(root) => uri.in_workspace(root.to_string()),
+            None => uri,
         }
     }
 }
@@ -247,6 +276,21 @@ mod tests {
         let node = doc.describe(Some(project));
         assert_eq!(node.kind, NodeKind::Document);
         assert_eq!(node.uri, Some(NodeUri::kb(project, source, "guide/a.md")));
+    }
+
+    #[test]
+    fn a_tab_of_another_workspace_writes_it_into_its_address() {
+        let project = ProjectId::generate();
+        let root = ProjectId::generate();
+        let item = ItemKey::in_workspace("src/main.rs", root);
+        assert!(item.is_foreign());
+        assert_ne!(item, ItemKey::new("src/main.rs"));
+        let uri = item.describe(Some(project)).uri.expect("an address");
+        assert_eq!(uri.workspace, Some(root.to_string()));
+        assert_eq!(
+            uri,
+            NodeUri::file(project, "src/main.rs").in_workspace(root.to_string())
+        );
     }
 
     #[test]

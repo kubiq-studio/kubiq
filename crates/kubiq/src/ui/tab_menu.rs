@@ -80,6 +80,9 @@ pub fn rows_for(
         // A query store file has no path on this machine and no file buffer. Hide closes the tab
         // and keeps its SQL tab and results. Close ends its session too.
         PanelKind::Item(item) if item.is_store_query() => vec!["Hide", "Close"],
+        // A tab that reads from another workspace (§11) closes and saves alone. Its workspace
+        // rows (Follow, Open in) come after these, from `AppState::tab_workspace_rows`.
+        PanelKind::Item(item) if item.is_foreign() => vec!["Close", "Save"],
         PanelKind::Item(item) if !item.is_doc() && held.is_some() => {
             let mut rows = Vec::new();
             if !pinned {
@@ -204,7 +207,7 @@ pub fn overlay(
     let restartable = app.tab_restartable(&kind, cx);
     let formattable = app.tab_formattable(&kind, cx);
     let held = app.tab_held_document(&kind, cx);
-    let items: Vec<_> = rows_for(&kind, pinned, restartable, formattable, held)
+    let mut items: Vec<_> = rows_for(&kind, pinned, restartable, formattable, held)
         .iter()
         .map(|label| {
             if *label == SEPARATOR {
@@ -213,6 +216,17 @@ pub fn overlay(
             kit::ContextItem::new(SharedString::from(*label))
         })
         .collect();
+    // The workspace rows (§11) come last, after a separator, so the index of every row above
+    // stays what `rows_for` says. `AppState::pick_tab_menu` reads them the same way.
+    let workspace = app.tab_workspace_rows(&kind, cx);
+    if !workspace.is_empty() {
+        items.push(kit::ContextItem::separator());
+        items.extend(
+            workspace
+                .into_iter()
+                .map(|(label, _)| kit::ContextItem::new(SharedString::from(label))),
+        );
+    }
     kit::context_menu(
         "tab-menu",
         point(px(at.0), px(at.1)),

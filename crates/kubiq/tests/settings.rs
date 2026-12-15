@@ -539,6 +539,7 @@ fn a_line_locus_turns_a_preview_markdown_tab_to_source(cx: &mut TestAppContext) 
                     key: "README.md".to_string(),
                 },
                 lens: None,
+                workspace: None,
                 locus: Some(Locus::Line { line: 3 }),
             },
             cx,
@@ -564,6 +565,7 @@ fn a_line_locus_turns_a_preview_markdown_tab_to_source(cx: &mut TestAppContext) 
                     key: "README.md".to_string(),
                 },
                 lens: None,
+                workspace: None,
                 locus: Some(Locus::Anchor {
                     slug: "intro".to_string(),
                 }),

@@ -97,6 +97,7 @@ fn every_arm_and_every_locus_round_trips() {
                 project,
                 view: view.clone(),
                 lens: None,
+                workspace: None,
                 locus,
             };
             let text = dest.to_string();
@@ -121,6 +122,7 @@ fn the_written_examples_parse_as_what_they_say() {
                     key: "crates/kubiq/src/app/wire.rs".into(),
                 },
                 lens: Some("ide".into()),
+                workspace: None,
                 locus: Some(Locus::Line { line: 1712 }),
             },
         ),
@@ -132,6 +134,7 @@ fn the_written_examples_parse_as_what_they_say() {
                     key: "README.md".into(),
                 },
                 lens: Some("ide".into()),
+                workspace: None,
                 locus: Some(Locus::Span { from: 10, to: 24 }),
             },
         ),
@@ -143,6 +146,7 @@ fn the_written_examples_parse_as_what_they_say() {
                     key: "_docs/INDEX.md".into(),
                 },
                 lens: Some("ide".into()),
+                workspace: None,
                 locus: Some(Locus::Anchor {
                     slug: "catalogue".into(),
                 }),
@@ -200,6 +204,7 @@ fn a_file_is_a_node_address_with_a_preferred_lens() {
             key: "src/main.rs".into(),
         },
         lens: lens.map(str::to_string),
+        workspace: None,
         locus: Some(Locus::Line { line: 3 }),
     };
     let cases = [
@@ -363,6 +368,7 @@ fn a_path_carrying_the_grammars_own_characters_survives() {
         project: id,
         view: View::Ide { key: key.clone() },
         lens: None,
+        workspace: None,
         locus: Some(Locus::Line { line: 3 }),
     };
     let text = dest.to_string();
@@ -394,6 +400,7 @@ fn an_anchor_that_looks_like_another_locus_says_it_is_an_anchor() {
             project: id,
             view: View::Ide { key: "a.md".into() },
             lens: None,
+            workspace: None,
             locus: Some(Locus::Anchor { slug: slug.into() }),
         };
         let text = dest.to_string();
@@ -577,4 +584,51 @@ fn an_absolute_path_is_a_file_link() {
     assert_eq!(file_link("file://server/abs/a.rs"), None);
     assert_eq!(file_link("src/app.rs:4"), None);
     assert_eq!(file_link("https://example.com/a"), None);
+}
+
+/// A workspace-scoped node address (`inbox-unified-explorer` §11): `<project>@<workspace>`, with a
+/// root id or a branch whose `/` is written `%2F`. Only a project file or folder takes one.
+#[test]
+fn a_workspace_rides_after_the_project_on_a_file_link() {
+    let id = project();
+    let root = project();
+    let file = |workspace: &str| Destination {
+        project: id,
+        view: View::Ide {
+            key: "src/main.rs".into(),
+        },
+        lens: None,
+        workspace: Some(workspace.to_string()),
+        locus: None,
+    };
+    let by_id = file(&root.to_string());
+    let text = by_id.to_string();
+    assert_eq!(text, format!("kubiq://{id}@{root}/files/src/main.rs"));
+    assert_eq!(Destination::from_str(&text), Ok(by_id));
+
+    let by_branch = file("feat/storage");
+    let text = by_branch.to_string();
+    assert_eq!(
+        text,
+        format!("kubiq://{id}@feat%2Fstorage/files/src/main.rs")
+    );
+    assert_eq!(Destination::from_str(&text), Ok(by_branch));
+
+    let folder = Destination {
+        view: View::Explorer { path: "src".into() },
+        ..file("main")
+    };
+    assert_eq!(Destination::from_str(&folder.to_string()), Ok(folder));
+
+    // No workspace means the workspace on screen.
+    let plain = Destination::from_str(&format!("kubiq://{id}/files/a.rs")).expect("a link");
+    assert_eq!(plain.workspace, None);
+    // A project-scoped view takes no workspace, and an empty one is no link.
+    for text in [
+        format!("kubiq://{id}@main/queries/a.sql"),
+        format!("kubiq://{id}@main/git"),
+        format!("kubiq://{id}@/files/a.rs"),
+    ] {
+        assert!(Destination::from_str(&text).is_err(), "{text}");
+    }
 }

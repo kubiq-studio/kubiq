@@ -733,6 +733,39 @@ pub fn is_listed_dir(nodes: &[FileNode], path: &str) -> bool {
     false
 }
 
+/// Whether the tree knows that `path` is not a file: its folder is listed and holds no file of
+/// that name. `false` while the folder is not listed, because the tree cannot tell yet.
+pub fn is_listed_absent(nodes: &[FileNode], path: &str) -> bool {
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+    if nodes.is_empty() {
+        // The root is not listed yet.
+        return false;
+    }
+    let mut nodes = nodes;
+    if !folder.is_empty() {
+        for part in folder.split('/') {
+            let Some(node) = nodes.iter().find(|node| node.name == part) else {
+                // A folder that holds no such child is listed: the path cannot be there.
+                return true;
+            };
+            match &node.kind {
+                NodeKind::Dir {
+                    children, listed, ..
+                } => {
+                    if !listed {
+                        return false;
+                    }
+                    nodes = children.as_slice();
+                }
+                NodeKind::File => return true,
+            }
+        }
+    }
+    !nodes
+        .iter()
+        .any(|node| node.name == name && matches!(node.kind, NodeKind::File))
+}
+
 pub struct ExplorerState {
     pub root: Arc<Vec<FileNode>>,
     /// The project's name, which is the tree's own first row. Empty until the window has the
@@ -867,3 +900,58 @@ mod tree;
 
 pub use menu::menu_entries;
 pub(crate) use tree::node_of;
+
+#[cfg(test)]
+mod absent_tests {
+    use super::*;
+
+    fn file(path: &str) -> FileNode {
+        FileNode {
+            name: path.rsplit('/').next().unwrap_or(path).to_string(),
+            path: path.to_string(),
+            kind: NodeKind::File,
+            size: None,
+            git: None,
+            repo: None,
+            readable: true,
+        }
+    }
+
+    fn dir(path: &str, listed: bool, children: Vec<FileNode>) -> FileNode {
+        FileNode {
+            kind: NodeKind::Dir {
+                children: Arc::new(children),
+                expanded: false,
+                listed,
+                loading: false,
+                truncated: false,
+            },
+            ..file(path)
+        }
+    }
+
+    #[test]
+    fn a_path_is_absent_only_where_its_folder_is_listed() {
+        let tree = vec![
+            dir("src", true, vec![file("src/a.rs")]),
+            dir("docs", false, Vec::new()),
+            file("README.md"),
+        ];
+        assert!(!is_listed_absent(&tree, "src/a.rs"));
+        assert!(is_listed_absent(&tree, "src/b.rs"));
+        assert!(
+            !is_listed_absent(&tree, "docs/x.md"),
+            "an unlisted folder cannot tell"
+        );
+        assert!(
+            is_listed_absent(&tree, "gone/x.md"),
+            "the root holds no such folder"
+        );
+        assert!(!is_listed_absent(&tree, "README.md"));
+        assert!(is_listed_absent(&tree, "src"), "a folder is not a file");
+        assert!(
+            !is_listed_absent(&[], "a.rs"),
+            "an unlisted root cannot tell"
+        );
+    }
+}

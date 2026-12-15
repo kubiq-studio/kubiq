@@ -302,6 +302,7 @@ impl AppState {
                         key: key.to_string(),
                     },
                     lens: None,
+                    workspace: None,
                     locus: Some(Locus::Line { line }),
                 },
                 cx,

@@ -24,6 +24,7 @@ fn mark(project: ProjectId, key: &str, line: u32) -> Bookmark {
             project,
             view: View::Ide { key: key.into() },
             lens: None,
+            workspace: None,
             locus: Some(Locus::Line { line }),
         },
         note: String::new(),

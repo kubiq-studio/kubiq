@@ -64,9 +64,12 @@ fn lens_on_screen(app: &AppState) -> Option<&'static crate::ext::rail::LensSpec>
 /// The project's KB folder sources that sit inside the project, as project-relative paths. The
 /// empty path is a source on the project folder itself.
 pub fn kb_folders(app: &AppState, cx: &App) -> Vec<String> {
+    // A KB source records its folder under the main workspace's folder. Read against that, the
+    // relative folders are the same in every workspace, so the leaf filter follows the workspace
+    // pill (§11).
     let Some(root) = app.project(cx).and_then(|project| {
         crate::state::WindowRegistry::read(cx)
-            .project(project)
+            .project(app.project_of(project, cx))
             .map(|entry| entry.record.path.clone())
     }) else {
         return Vec::new();

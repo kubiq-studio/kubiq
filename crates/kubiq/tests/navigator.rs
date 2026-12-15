@@ -124,6 +124,7 @@ fn a_valid_uri_collapses_to_one_row() {
             key: "src/app.rs".into(),
         },
         lens: None,
+        workspace: None,
         locus: Some(Locus::Line { line: 12 }),
     }
     .to_string();

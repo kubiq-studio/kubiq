@@ -45,16 +45,25 @@ pub fn render(
 fn breadcrumb(app: &AppState, item: &ItemKey, cx: &mut Context<AppState>) -> Option<AnyElement> {
     app.project(cx)?;
     let project_file = !item.is_doc() && !item.is_store_query();
-    if project_file && app.file(&item.tab, cx).is_some_and(|file| file.guest) {
+    if project_file && app.item_file(item, cx).is_some_and(|file| file.guest) {
         return None;
     }
-    let crumbs = item.crumbs(|source| {
+    let mut crumbs = item.crumbs(|source| {
         app.kb(cx)?
             .sources
             .iter()
             .find(|view| view.id() == source)
             .map(|view| view.name().to_string())
     });
+    // A project file's root names the workspace it reads from, where that is a linked workspace
+    // or not the one on screen (§11).
+    if project_file
+        && let Some(root) = app.item_root(item, cx)
+        && (item.is_foreign() || app.is_workspace(root, cx))
+        && let Some(first) = crumbs.first_mut()
+    {
+        first.label = format!("{} \u{2387} {}", first.label, app.root_label(root, cx));
+    }
     let last = crumbs.len().saturating_sub(1);
     let mut row = div()
         .id("item-breadcrumb")
@@ -160,8 +169,13 @@ pub fn render_content(
     window: &mut Window,
     cx: &mut Context<AppState>,
 ) -> AnyElement {
-    match item.is_doc() {
-        true => super::kb::render_doc(app, &item.tab, window, cx),
-        false => super::editor::render_file(app, &item.tab, window, cx),
+    match (item.is_doc(), item.is_foreign()) {
+        (true, _) => super::kb::render_doc(app, &item.tab, window, cx),
+        // A tab of another workspace draws the buffer that workspace's editor holds (§11).
+        (false, true) => match app.item_file(item, cx) {
+            Some(file) => super::viewer::render(app, file, window, cx),
+            None => super::kit::loading("item-foreign", Some("Loading …")).into_any_element(),
+        },
+        (false, false) => super::editor::render_file(app, &item.tab, window, cx),
     }
 }

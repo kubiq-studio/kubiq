@@ -340,8 +340,39 @@ impl WorkbenchPanel {
             // A file's tab is the file's own report — its name, what it is looking at and whether
             // it is dirty — which is `ui/editor.rs`'s to say.
             // A query store file's tab is its SQL tab's report, under the file's name.
-            PanelKind::Item(item) if item.is_store_query() => db::sql::query_tab_info(app, item, cx),
-            PanelKind::Item(item @ ItemKey { tab: key }) if !item.is_doc() => {
+            PanelKind::Item(item) if item.is_store_query() => {
+                db::sql::query_tab_info(app, item, cx)
+            }
+            // A tab that reads from another workspace wears the branch mark before its name
+            // (§11), and takes its git colour from that workspace's tree.
+            PanelKind::Item(item) if item.is_foreign() => {
+                let name = crate::state::editor::from_tab_key(&item.tab).0;
+                let mark = app.item_branch_mark(item, cx);
+                let file = app.item_file(item, cx);
+                let label = file.map_or_else(|| SharedString::from(name.clone()), editor::label);
+                let label = match &mark {
+                    Some(branch) => {
+                        SharedString::from(format!("\u{2387} {branch} \u{00b7} {label}"))
+                    }
+                    None => label,
+                };
+                let explorer = app.item_explorer(item, cx);
+                TabInfo {
+                    label,
+                    title_colour: match (file, explorer) {
+                        (Some(file), Some(explorer)) => editor::git_colour(file, explorer),
+                        _ => theme::text_muted(),
+                    },
+                    dot_colour: file
+                        .filter(|file| did_save_or_dirty(file))
+                        .map(editor::dirty_colour),
+                    tooltip: mark
+                        .map(|branch| SharedString::from(format!("{name} in \u{2387} {branch}"))),
+                    pinned: file.is_some_and(|file| file.pinned),
+                    ..TabInfo::default()
+                }
+            }
+            PanelKind::Item(item @ ItemKey { tab: key, .. }) if !item.is_doc() => {
                 match app.file(key, cx) {
                     Some(file) => {
                         let explorer = app.explorer(cx);
@@ -387,7 +418,7 @@ impl WorkbenchPanel {
             // A document's tab is the document's own report, from the same two functions a file's
             // tab uses — it is the same `OpenFile`. There is no git colour: a source is not the
             // project, and the explorer has nothing to say about a path inside one.
-            PanelKind::Item(ItemKey { tab: key }) => match app.kb_doc(key, cx) {
+            PanelKind::Item(ItemKey { tab: key, .. }) => match app.kb_doc(key, cx) {
                 Some(doc) => TabInfo {
                     label: editor::label(doc),
                     title_colour: theme::text_muted(),
@@ -770,6 +801,10 @@ impl BasePanel for WorkbenchPanel {
             .or_else(|| self.kind.ext_key())
         {
             state.info = PanelInfo::panel(file_payload(key));
+        }
+        // A tab that reads from another workspace keeps that workspace (§11).
+        if let Some(item) = self.kind.item_key().filter(|item| item.is_foreign()) {
+            state.info = PanelInfo::panel(item_payload(item));
         }
         if let Some(pane_id) = self.kind.pane() {
             state.info = PanelInfo::panel(pane_payload(pane_id));
@@ -1765,7 +1800,10 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
         (true, ..) => Some(PanelKind::DbItem(key()?)),
         (_, true, _) => Some(PanelKind::DbSql(key()?)),
         (_, _, true) => Some(PanelKind::Board(key()?)),
-        _ => Some(PanelKind::item(saved)),
+        _ => Some(match workspace_from_payload(payload) {
+            Some(root) => PanelKind::Item(crate::state::item::ItemKey::in_workspace(saved, root)),
+            None => PanelKind::item(saved),
+        }),
     }
 }
 
@@ -1879,6 +1917,21 @@ pub fn file_payload(key: &str) -> serde_json::Value {
     serde_json::json!({ "key": key })
 }
 
+/// What an item tab writes: its key, and the workspace root it reads from when that is not the
+/// root whose arrangement holds it (§11). A payload with no `workspace`, as every layout from
+/// before wrote, is a tab of the root on screen.
+pub fn item_payload(item: &crate::state::item::ItemKey) -> serde_json::Value {
+    match item.workspace {
+        Some(root) => serde_json::json!({ "key": item.tab, "workspace": root.to_string() }),
+        None => file_payload(&item.tab),
+    }
+}
+
+/// The workspace root an item payload names, when it names one.
+fn workspace_from_payload(payload: &serde_json::Value) -> Option<kubiq_proto::ids::ProjectId> {
+    payload.get("workspace")?.as_str()?.parse().ok()
+}
+
 /// What a terminal panel writes into the dock's saved layout: the pane it draws.
 ///
 /// **Layout persists and harnesses do not**, so this is not a promise that the pane comes back — a
@@ -1954,6 +2007,29 @@ mod tests {
             serde_json::json!({ "panel": { "key": "a.rs" } }),
         );
         assert_eq!(leaf(&file), Some(PanelKind::item("a.rs".to_string())));
+    }
+
+    /// An item tab of another workspace keeps that workspace in the saved layout (§11). A payload
+    /// with no workspace, as every older layout wrote, restores as a tab of the root on screen.
+    #[test]
+    fn an_item_restores_with_its_workspace_and_an_old_one_without() {
+        use crate::state::item::ItemKey;
+        let root = kubiq_proto::ids::ProjectId::generate();
+        let foreign = ItemKey::in_workspace("src/a.rs", root);
+        let payload = item_payload(&foreign);
+        assert_eq!(payload["workspace"], root.to_string());
+        let state = saved(PanelKind::ITEM, serde_json::json!({ "panel": payload }));
+        assert_eq!(leaf(&state), Some(PanelKind::Item(foreign)));
+
+        let old = saved(
+            PanelKind::ITEM,
+            serde_json::json!({ "panel": { "key": "src/a.rs" } }),
+        );
+        assert_eq!(leaf(&old), Some(PanelKind::item("src/a.rs")));
+        assert_eq!(
+            item_payload(&ItemKey::new("src/a.rs")),
+            file_payload("src/a.rs")
+        );
     }
 
     /// A file tab and a document tab saved before the item tab both restore as an item, and an

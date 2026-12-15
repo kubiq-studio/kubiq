@@ -33,12 +33,17 @@ impl AppState {
         self.tab_names.get(kind).cloned()
     }
 
+    /// Whether the window has built a panel of this kind: one in the dock or queued for it.
+    pub fn holds_panel(&self, kind: &PanelKind) -> bool {
+        self.panels.contains_key(kind)
+    }
+
     /// Whether a tab is pinned — protected from close. A file's lives on the file itself, since
     /// it is the one pin that is written down; a terminal or a chat tab's is `pinned_tabs`.
     pub fn tab_pinned(&self, kind: &PanelKind, cx: &App) -> bool {
         match kind {
             PanelKind::Item(item) if !item.is_doc() => {
-                self.file(&item.tab, cx).is_some_and(|file| file.pinned)
+                self.item_file(item, cx).is_some_and(|file| file.pinned)
             }
             PanelKind::Item(item) => self.kb_doc(&item.tab, cx).is_some_and(|doc| doc.pinned),
             _ => self.pinned_tabs.contains(kind),
@@ -84,7 +89,7 @@ impl AppState {
     pub fn toggle_tab_pin(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
         match &kind {
             PanelKind::Item(item) if !item.is_doc() => {
-                let Some(project) = self.project(cx) else {
+                let Some(project) = self.item_root(item, cx) else {
                     return;
                 };
                 let Some(open) = self.projects.get_mut(&project) else {
@@ -834,6 +839,7 @@ impl AppState {
         // The outline follows the tab on screen, and a tab switch does not pass through here on a
         // message — it is noticed in the frame that draws the new one.
         self.settle_outline(cx);
+        self.settle_foreign_items(cx);
         if self.pending_panels.is_empty() {
             return;
         }
@@ -1259,13 +1265,12 @@ impl AppState {
                     None if kind.board_key().is_some() => board_enabled,
                     None if kind.browser_key().is_some() => browser_open,
                     // A query store file is open while its SQL tab is.
-                    None if kind.item_key().is_some_and(|item| item.is_store_query()) => {
-                        kind.item_key()
-                            .and_then(|item| item.query_address())
-                            .is_some_and(|address| {
-                                db.is_some_and(|db| db.query_tab(&address).is_some())
-                            })
-                    }
+                    None if kind.item_key().is_some_and(|item| item.is_store_query()) => kind
+                        .item_key()
+                        .and_then(|item| item.query_address())
+                        .is_some_and(|address| {
+                            db.is_some_and(|db| db.query_tab(&address).is_some())
+                        }),
                     None => key.is_some_and(|key| files.contains_key(key)),
                 },
                 any_file_open: false,
@@ -1316,7 +1321,7 @@ impl AppState {
             PanelKind::Item(item) if item.is_doc() => {
                 self.kb_doc(&item.tab, cx).is_some_and(|doc| doc.dirty())
             }
-            PanelKind::Item(item) => self.file(&item.tab, cx).is_some_and(|file| file.dirty()),
+            PanelKind::Item(item) => self.item_file(item, cx).is_some_and(|file| file.dirty()),
             PanelKind::DbItem(key) => db.is_some_and(|db| db.item_close_blocked(key)),
             PanelKind::DbAdmin(key) => db.is_some_and(|db| db.admin_close_blocked(key)),
             _ => false,

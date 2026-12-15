@@ -52,8 +52,43 @@ impl AppState {
         }
 
         for id in held {
+            self.open_root(id, cx);
+        }
+
+        // The tree's first row is the project's name, and the registry is where the window has it
+        // in hand. Set on every reconcile rather than in `ExplorerState::empty`, which has no name
+        // to give it — and so a rename reaches the row as well.
+        for (id, open) in self.projects.iter_mut() {
+            if let Some(snapshot) = WindowRegistry::read(cx).project(*id) {
+                open.explorer.root_name = snapshot.record.name.clone();
+            }
+        }
+
+        // The popover, a pending lookup and the References panel's query belong to one project,
+        // and go when the window shows another or the project closes.
+        self.drop_nav_off_project(active);
+        if self.active_seen != active {
+            // The project on screen is leaving it, so its arrangement is written down here rather
+            // than trusted to whatever the dock last happened to emit — what comes back when the
+            // user returns is what they were looking at.
+            if let Some(previous) = self.active_seen.filter(|id| self.projects.contains_key(id)) {
+                self.remember(previous, cx);
+            }
+            self.active_seen = active;
+            if let Some(id) = active {
+                self.enter_project(id, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Open one root in this window's state: its `OpenProject`, and the first asks for its tree,
+    /// its furniture, its work and its git. Nothing for a root that is open already. A held
+    /// project goes through here, and so does a workspace a tab reads from in the background.
+    pub(super) fn open_root(&mut self, id: ProjectId, cx: &mut Context<Self>) {
+        {
             if self.projects.contains_key(&id) {
-                continue;
+                return;
             }
             // A project closed here earlier in the session left its furniture behind, which is
             // better than the host's copy: it cannot be older, and it costs no round trip.
@@ -133,32 +168,6 @@ impl AppState {
                 self.restore_files(id, &view, cx);
             }
         }
-
-        // The tree's first row is the project's name, and the registry is where the window has it
-        // in hand. Set on every reconcile rather than in `ExplorerState::empty`, which has no name
-        // to give it — and so a rename reaches the row as well.
-        for (id, open) in self.projects.iter_mut() {
-            if let Some(snapshot) = WindowRegistry::read(cx).project(*id) {
-                open.explorer.root_name = snapshot.record.name.clone();
-            }
-        }
-
-        // The popover, a pending lookup and the References panel's query belong to one project,
-        // and go when the window shows another or the project closes.
-        self.drop_nav_off_project(active);
-        if self.active_seen != active {
-            // The project on screen is leaving it, so its arrangement is written down here rather
-            // than trusted to whatever the dock last happened to emit — what comes back when the
-            // user returns is what they were looking at.
-            if let Some(previous) = self.active_seen.filter(|id| self.projects.contains_key(id)) {
-                self.remember(previous, cx);
-            }
-            self.active_seen = active;
-            if let Some(id) = active {
-                self.enter_project(id, cx);
-            }
-        }
-        cx.notify();
     }
 
     /// Everything a project takes with it when it leaves this window: its panes are killed, its

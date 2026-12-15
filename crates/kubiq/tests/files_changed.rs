@@ -488,6 +488,7 @@ fn a_goto_mid_reload_beats_the_reloads_own_restore(cx: &mut TestAppContext) {
                     key: "src/lib.rs".to_string(),
                 },
                 lens: None,
+                workspace: None,
                 locus: Some(Locus::Line { line: 2 }),
             },
             cx,

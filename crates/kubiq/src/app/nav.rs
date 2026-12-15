@@ -19,6 +19,7 @@ impl AppState {
             project,
             view,
             lens: None,
+            workspace: None,
             locus,
         })
     }
@@ -27,7 +28,7 @@ impl AppState {
     ///
     /// A project another window holds is not taken from it: that window arrives instead and comes
     /// to the front, so nothing moves between windows and this one's place is untouched.
-    pub fn navigate(&mut self, dest: Destination, cx: &mut Context<Self>) {
+    pub fn navigate(&mut self, mut dest: Destination, cx: &mut Context<Self>) {
         // A go to definition still waiting would jump after this one.
         self.cancel_nav_pending();
         if self.project(cx) != Some(dest.project) {
@@ -42,7 +43,18 @@ impl AppState {
                 }
                 return;
             }
-            self.activate_project(dest.project, cx);
+        }
+        // The workspace the link names, else the one on screen (§11). From here the destination
+        // names the root it lands in, as the window's own destinations do.
+        let root = self.link_root(&dest, cx);
+        dest.project = root;
+        dest.workspace = None;
+        if self.project(cx) != Some(root) {
+            let shown = WindowRegistry::read(cx).shown_root(self.window_id, root);
+            match shown {
+                Some(shown) if shown != root => self.switch_workspace(root, cx),
+                _ => self.activate_project(root, cx),
+            }
         }
 
         // A project file opens in the lens the §8.2 rule chooses, every other view in its mode.
@@ -110,7 +122,39 @@ impl AppState {
     /// Put a place on the clipboard as its `kubiq://` text — the one form that survives a
     /// document, a chat message and tomorrow.
     pub fn copy_link(&self, dest: &Destination, cx: &mut App) {
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(dest.to_string()));
+        let text = self.link_text(dest, cx);
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+    }
+
+    /// A destination as the link the window hands out. A project file or folder in a linked
+    /// workspace is written `<project>@<root id>`, so the link names its workspace (§11).
+    pub fn link_text(&self, dest: &Destination, cx: &App) -> String {
+        let mut dest = dest.clone();
+        if dest.workspace.is_none()
+            && matches!(dest.view, View::Ide { .. } | View::Explorer { .. })
+            && self.is_workspace(dest.project, cx)
+        {
+            dest.workspace = Some(dest.project.to_string());
+            dest.project = self.project_of(dest.project, cx);
+        }
+        dest.to_string()
+    }
+
+    /// The root a destination lands in (§11). A workspace the link names wins. A linked
+    /// workspace's own id names that workspace. A project's id names the workspace this window
+    /// shows for it. A workspace name no root answers to is the workspace on screen.
+    fn link_root(&self, dest: &Destination, cx: &App) -> ProjectId {
+        if let Some(root) = dest
+            .workspace
+            .as_deref()
+            .and_then(|name| self.resolve_workspace(dest.project, name, cx))
+        {
+            return root;
+        }
+        if self.is_workspace(dest.project, cx) {
+            return dest.project;
+        }
+        self.shown_root_of(dest.project, cx)
     }
 
     /// Remember where the window is drawing, once a frame.

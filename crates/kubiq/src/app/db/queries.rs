@@ -520,6 +520,13 @@ impl AppState {
     /// A project file's item tab closed. The file's own close runs first: a file with unsaved
     /// changes asks, and the file's SQL tab goes only when the close goes on.
     pub(crate) fn closed_project_item(&mut self, item: &ItemKey, cx: &mut Context<Self>) {
+        // A tab that reads from another workspace goes alone. The file stays open in that
+        // workspace's editor, unsaved typing included (§11).
+        if item.is_foreign() {
+            self.panels.remove(&PanelKind::Item(item.clone()));
+            cx.notify();
+            return;
+        }
         self.closed_file_panel(&item.tab, cx);
         if !self.panels.contains_key(&PanelKind::Item(item.clone())) {
             self.closed_query_item(item, cx);

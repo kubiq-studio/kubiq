@@ -403,7 +403,8 @@ changes the button reads "Discard changes and remove". Live agents are a refusal
 **A linked workspace wears a branch mark.** The rail badge of a project showing a linked workspace
 carries a branch mark centred under the project's initials, in the badge's own foreground — the
 project's tint on the rail, the on-accent ink on a filled badge. Its tooltip reads `project · branch`.
-The status bar branch item carries the same mark.
+The status bar branch item carries the same mark. A link may name a workspace, and an item tab may
+read from a workspace that is not on screen: "The workspace is a third axis" below says how.
 
 **A task or a mission finds its workspace through the catalogue.** The binding is on the
 `WorkspaceRecord` (`WorkspaceBinding::Task` or `Mission`), never on the task.
@@ -2588,6 +2589,46 @@ document through `click_kb_row()`, a table through `open_db_node_table()`, and a
 `open_query_file()`. Each of the last three first keeps a lens that draws the source and admits
 the tab, else moves to the tab's home lens (`land_for()`). There is no `o:` prefix and no bucket
 search, because the window has no object store source yet.
+
+**The workspace is a third axis beside the lens and the node** (§11, Phase 2 batch A). A link to a
+project file or folder may name a workspace after the project: `kubiq://<project>@<workspace>/files/<path>`.
+`Destination::workspace` holds it, and `state/nav/text.rs` prints and reads it. The stable spelling
+is the workspace's root id, and the main workspace's root id is the project's own. A branch name is
+read too, with its `/` written `%2F` (`feat%2Fstorage`). A store query, the KB and the databases
+are project-scoped, so a workspace on their links is not a link. `AppState::navigate()` resolves the
+name (`resolve_workspace()`: a root id of the project, else a branch in the host's rows, an open
+root's head or the catalogue's records), switches to that workspace through `switch_workspace()`,
+then arrives as before. A link with no workspace lands in the workspace on screen. A linked
+workspace's own id still names that workspace, as links written before Phase 2 did.
+`AppState::link_text()`, which **Copy link** uses, writes a file link of a linked workspace as
+`<project>@<root id>`. `NodeUri` carries the same slot. Project files and query files in the
+project follow the workspace pill, because each root has its own tree. The in-project KB folders
+follow it too: `ui::explorer::kb_folders()` reads the KB sources against the main workspace's
+folder, so the KB lens's leaf filter names the same relative folders in every workspace. KB sources
+outside the project, the connections and the query store are the project's. The item breadcrumb's
+root reads `Files ⎇ <branch>` while the item reads from a linked workspace or from one not on screen.
+
+**An item tab keeps the workspace it reads from** (§11). Each root keeps its own arrangement, so a
+tab normally reads from the root on screen. **Open in ⎇ <name>** on a project file's tab opens the
+same path as a tab of this arrangement that reads from another open root: `ItemKey::workspace`
+names that root, and the tab is `PanelKind::Item` of that key. The buffer lives in that root's
+editor (`AppState::read_in_root()`), so the bytes arrive and the save goes through the root's own
+`ReadProjectFile` and write. No message changed. `PanelKind::tab_key()` answers `None` for such a
+tab, so the panel sync and the file activation of the root on screen leave it alone. The tab wears
+the branch mark: its title reads `⎇ <branch> · <name>`, with a tooltip, and its git colour comes
+from that root's tree (`AppState::item_branch_mark()`, `root_label()`). Its right-click menu is
+**Close** and **Save**, then the workspace rows (`AppState::tab_workspace_rows()`, after a
+separator): **Follow** re-points it to the same path in the workspace on screen
+(`follow_item()`), and one **Open in ⎇ <name>** row stands for each other open root. Follow refuses
+with a toast when the shown tree lists the folder and the file is not in it
+(`explorer::is_listed_absent`). A tab of the root on screen offers the Open in rows only. Close
+takes the tab alone, and the file stays open in its root. ⌘S writes it to its root
+(`save_foreign_item()`). The saved layout writes `workspace` beside the tab's `key`
+(`ui::dock::item_payload`). A payload with no `workspace`, as every older layout wrote, is a tab of
+the root on screen. A restored tab whose root is not open opens that root in the background
+(`AppState::open_root()`, `ensure_item_root()`) and reads its file there
+(`settle_foreign_items()`). "Open workspaces" are the roots the window holds: the one on screen and
+those kept in the background after a switch.
 
 **The bar menus are one list each, and the list carries its own actions** (`T-267`).
 `crate::ui::menus` is that list: a `MenuEntry` holds a label, an icon, a tooltip, an `enabled` and

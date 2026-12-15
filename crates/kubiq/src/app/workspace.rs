@@ -17,10 +17,20 @@ use kubiq_proto::workspace::{
     BranchSpec, NewWorkspace, WorkspaceBinding, WorkspaceRecord, WorkspaceRefusal, WorkspaceRow,
 };
 
+use crate::state::item::ItemKey;
 use crate::state::workspace::{
     BranchMode, NewWorkspaceForm, RemoveWorkspaceForm, WorkspaceMenu, next_branch_name,
     record_branch, task_branch,
 };
+
+/// A workspace row of a tab's right-click menu (§11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabWorkspaceRow {
+    /// Re-point the tab to the same path in the workspace on screen.
+    Follow,
+    /// Open the same path as a tab that reads from this workspace root.
+    OpenIn(ProjectId),
+}
 
 impl AppState {
     // ── reading ─────────────────────────────────────────────────────
@@ -111,6 +121,85 @@ impl AppState {
             .iter()
             .find(|row| row.id == Some(record.id))
             .cloned()
+    }
+
+    /// The root a workspace name names in a project (§11): a root id of the project (the main
+    /// workspace's is the project's own), or the branch checked out in one of its workspaces.
+    /// `None` when no workspace of the project answers to it.
+    pub fn resolve_workspace(&self, project: ProjectId, name: &str, cx: &App) -> Option<ProjectId> {
+        let registry = WindowRegistry::read(cx);
+        let owner = registry.project_of(project);
+        if let Ok(id) = name.parse::<ProjectId>()
+            && registry.project_of(id) == owner
+            && registry.project(id).is_some()
+        {
+            return Some(id);
+        }
+        let rows = self.workspace_rows(owner, cx).unwrap_or_default();
+        if let Some(id) = rows
+            .iter()
+            .find(|row| row.branch.as_deref() == Some(name))
+            .and_then(|row| row.id)
+        {
+            return Some(id);
+        }
+        // Before the host has listed the workspaces: the branch git last named for an open root,
+        // then the catalogue's records.
+        let open = self.projects.iter().find(|(id, open)| {
+            registry.project_of(**id) == owner
+                && open
+                    .git
+                    .as_ref()
+                    .is_some_and(|git| crate::state::git::head_label(&git.head) == name)
+        });
+        if let Some((id, _)) = open {
+            return Some(*id);
+        }
+        registry
+            .project(owner)?
+            .record
+            .workspaces
+            .iter()
+            .find(|ws| ws.name == name || record_branch(ws, rows) == name)
+            .map(|ws| ws.id)
+    }
+
+    /// What the window calls one root of a project: the branch checked out there, as git last
+    /// said, else the host's row, else the record's name. The main workspace falls back to `main`.
+    pub fn root_label(&self, root: ProjectId, cx: &App) -> String {
+        if let Some(git) = self.projects.get(&root).and_then(|open| open.git.as_ref()) {
+            return crate::state::git::head_label(&git.head);
+        }
+        let rows = self.workspace_rows(root, cx).unwrap_or_default();
+        if let Some(row) = rows.iter().find(|row| row.id == Some(root)) {
+            return crate::state::workspace::branch_label(row);
+        }
+        let registry = WindowRegistry::read(cx);
+        registry
+            .project(registry.project_of(root))
+            .and_then(|snapshot| {
+                snapshot
+                    .record
+                    .workspaces
+                    .iter()
+                    .find(|ws| ws.id == root)
+                    .map(|ws| record_branch(ws, rows))
+            })
+            .unwrap_or_else(|| "main".to_string())
+    }
+
+    /// The roots of a project this window has open: the one on screen and those kept in the
+    /// background, the main workspace first.
+    pub fn open_roots(&self, project: ProjectId, cx: &App) -> Vec<ProjectId> {
+        let owner = self.project_of(project, cx);
+        let mut roots: Vec<ProjectId> = self
+            .projects
+            .keys()
+            .copied()
+            .filter(|id| self.project_of(*id, cx) == owner)
+            .collect();
+        roots.sort_by_key(|id| (*id != owner, *id));
+        roots
     }
 
     /// The root this window shows for the project that owns `id`. Falls back to `id` itself when
@@ -383,6 +472,243 @@ impl AppState {
                 .unwrap_or(base)
         });
         kubiq_proto::git::pr_url(&remote.url, branch, base)
+    }
+
+    // ── tabs keep their workspace (§11) ─────────────────────────────
+
+    /// The root an item tab reads from: the workspace it records, else the root on screen.
+    pub fn item_root(&self, item: &ItemKey, cx: &App) -> Option<ProjectId> {
+        item.workspace.or_else(|| self.project(cx))
+    }
+
+    /// The open file behind a project file's item tab, from the editor of the root it reads from.
+    pub fn item_file(&self, item: &ItemKey, cx: &App) -> Option<&crate::state::editor::OpenFile> {
+        let root = self.item_root(item, cx)?;
+        self.projects
+            .get(&root)?
+            .editor
+            .open
+            .iter()
+            .find(|file| file.key() == item.tab)
+    }
+
+    /// The file tree of the root an item tab reads from, for its git colour.
+    pub fn item_explorer(&self, item: &ItemKey, cx: &App) -> Option<&ExplorerState> {
+        let root = self.item_root(item, cx)?;
+        self.projects.get(&root).map(|open| &open.explorer)
+    }
+
+    /// The branch mark an item tab wears: the name of the workspace it reads from, while that is
+    /// not the workspace on screen. `None` for every other tab.
+    pub fn item_branch_mark(&self, item: &ItemKey, cx: &App) -> Option<String> {
+        let root = item.workspace?;
+        (self.project(cx) != Some(root)).then(|| self.root_label(root, cx))
+    }
+
+    /// The workspaces a project file's tab offers **Open in ⎇ …** for: every open root of the
+    /// project but the one the tab reads from and the one on screen (Follow is that one).
+    pub fn item_open_in_targets(&self, item: &ItemKey, cx: &App) -> Vec<(ProjectId, String)> {
+        let (Some(shown), Some(from)) = (self.project(cx), self.item_root(item, cx)) else {
+            return Vec::new();
+        };
+        let (_, subject) = crate::state::editor::from_tab_key(&item.tab);
+        if item.is_doc() || item.is_store_query() || subject != Subject::File {
+            return Vec::new();
+        }
+        self.open_roots(shown, cx)
+            .into_iter()
+            .filter(|root| *root != shown && *root != from)
+            .map(|root| (root, self.root_label(root, cx)))
+            .collect()
+    }
+
+    /// The workspace rows a tab's right-click menu adds after its own rows: **Follow** for a tab
+    /// of another workspace, then one **Open in ⎇ <name>** per other open workspace.
+    pub fn tab_workspace_rows(&self, kind: &PanelKind, cx: &App) -> Vec<(String, TabWorkspaceRow)> {
+        let Some(item) = kind.item_key() else {
+            return Vec::new();
+        };
+        let mut rows = Vec::new();
+        if self.item_branch_mark(item, cx).is_some() {
+            rows.push(("Follow".to_string(), TabWorkspaceRow::Follow));
+        }
+        for (root, name) in self.item_open_in_targets(item, cx) {
+            rows.push((
+                format!("Open in \u{2387} {name}"),
+                TabWorkspaceRow::OpenIn(root),
+            ));
+        }
+        rows
+    }
+
+    /// Act on one of [`Self::tab_workspace_rows`].
+    pub fn pick_tab_workspace_row(
+        &mut self,
+        kind: &PanelKind,
+        row: TabWorkspaceRow,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(item) = kind.item_key().cloned() else {
+            return;
+        };
+        match row {
+            TabWorkspaceRow::Follow => self.follow_item(&item, cx),
+            TabWorkspaceRow::OpenIn(root) => self.open_item_in_workspace(&item, root, cx),
+        }
+    }
+
+    /// **Open in ⎇ …**: open the same path as a tab of this arrangement that reads from another
+    /// open workspace. The root's editor holds the buffer, so it reads and saves there.
+    pub fn open_item_in_workspace(
+        &mut self,
+        item: &ItemKey,
+        root: ProjectId,
+        cx: &mut Context<Self>,
+    ) {
+        let path = crate::state::editor::from_tab_key(&item.tab).0;
+        if self.project(cx) == Some(root) {
+            self.select_file(path, cx);
+            return;
+        }
+        if !self.ensure_item_root(root, cx) {
+            return;
+        }
+        self.read_in_root(root, &path, cx);
+        let kind = PanelKind::Item(ItemKey::in_workspace(tab_key(&path, Subject::File), root));
+        match self.panels.contains_key(&kind) {
+            true => self.pending_panels.push(PanelEdit::Reveal(kind)),
+            false => self.pending_panels.push(PanelEdit::Open(kind)),
+        }
+        cx.notify();
+    }
+
+    /// **Follow**: re-point a tab that reads from another workspace to the same path in the
+    /// workspace on screen. A path the shown tree lists as absent is refused with a toast.
+    pub fn follow_item(&mut self, item: &ItemKey, cx: &mut Context<Self>) {
+        let path = crate::state::editor::from_tab_key(&item.tab).0;
+        let absent = self.open_project(cx).is_some_and(|open| {
+            crate::state::explorer::is_listed_absent(&open.explorer.root, &path)
+        });
+        if absent {
+            let shown = self
+                .project(cx)
+                .map(|root| self.root_label(root, cx))
+                .unwrap_or_default();
+            self.toast(
+                crate::state::settings::Status::Error,
+                &format!("Follow failed: {path} is not in \u{2387} {shown}"),
+                cx,
+            );
+            return;
+        }
+        self.item_facets.remove(item);
+        self.pending_panels
+            .push(PanelEdit::Close(PanelKind::Item(item.clone())));
+        self.select_file(path, cx);
+    }
+
+    /// Close a tab that reads from another workspace. The file stays open in that workspace.
+    pub fn close_foreign_item(&mut self, item: &ItemKey, cx: &mut Context<Self>) {
+        self.item_facets.remove(item);
+        self.pending_panels
+            .push(PanelEdit::Close(PanelKind::Item(item.clone())));
+        cx.notify();
+    }
+
+    /// Write a tab that reads from another workspace back to that workspace's folder. A buffer
+    /// that cannot be written says why, as the shown workspace's save does.
+    pub fn save_foreign_item(&mut self, item: &ItemKey, cx: &mut Context<Self>) {
+        let Some(root) = item.workspace else {
+            return;
+        };
+        let Some(file) = self.item_file(item, cx) else {
+            return;
+        };
+        if let Some(refusal) = file.save_refusal() {
+            let refusal = refusal.to_string();
+            self.toast(
+                crate::state::settings::Status::Error,
+                &format!("Save failed: {refusal}"),
+                cx,
+            );
+            return;
+        }
+        let Some(buffer) = file.buffer() else {
+            return;
+        };
+        let text = buffer.read(cx).value().to_string();
+        let (path, expected, guest) = (file.path.clone(), file.version(), file.guest);
+        let bytes = file.file_bytes(text.clone());
+        if let Some(file) = self
+            .projects
+            .get_mut(&root)
+            .and_then(|open| open.editor.find_mut(&path))
+        {
+            file.mark_saving(text);
+        }
+        self.send_file_write(root, guest, path, bytes, expected);
+        cx.notify();
+    }
+
+    /// Open a root in the background so a tab can read from it: a workspace of a project this
+    /// window holds. `false` when the window cannot open it.
+    pub(super) fn ensure_item_root(&mut self, root: ProjectId, cx: &mut Context<Self>) -> bool {
+        if self.projects.contains_key(&root) {
+            return true;
+        }
+        let registry = WindowRegistry::read(cx);
+        let held =
+            registry.project(root).is_some() && registry.shown_root(self.window_id, root).is_some();
+        if !held {
+            return false;
+        }
+        self.open_root(root, cx);
+        self.background_roots.insert(root);
+        true
+    }
+
+    /// Open `path` in a root's editor without a panel, and ask the host for its bytes. A path the
+    /// editor holds already is left as it is.
+    fn read_in_root(&mut self, root: ProjectId, path: &str, cx: &mut Context<Self>) {
+        let markdown_open = self.markdown_open(path, cx);
+        let Some(open) = self.projects.get_mut(&root) else {
+            return;
+        };
+        if open.editor.index_of(path).is_some() {
+            return;
+        }
+        open.editor.open_pending(path, markdown_open);
+        self.bus.send(Message::ReadProjectFile {
+            project_id: root,
+            rel_path: path.to_string(),
+            max_bytes: Some(MAX_FILE_BYTES),
+        });
+    }
+
+    /// Give every tab that reads from another workspace its root and its buffer: a restored
+    /// arrangement names them before either is open. Runs each frame before the panel edits.
+    pub(super) fn settle_foreign_items(&mut self, cx: &mut Context<Self>) {
+        let foreign: Vec<ItemKey> = self
+            .panels
+            .keys()
+            .filter_map(|kind| kind.item_key())
+            .filter(|item| item.is_foreign())
+            .cloned()
+            .collect();
+        for item in foreign {
+            let Some(root) = item.workspace else {
+                continue;
+            };
+            let ready = self
+                .projects
+                .get(&root)
+                .is_some_and(|open| open.editor.index_of_key(&item.tab).is_some());
+            if ready || !self.ensure_item_root(root, cx) {
+                continue;
+            }
+            let path = crate::state::editor::from_tab_key(&item.tab).0;
+            self.read_in_root(root, &path, cx);
+        }
     }
 
     // ── tasks and missions (D252) ─────────────────────────────────────

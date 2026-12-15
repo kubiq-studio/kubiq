@@ -470,9 +470,15 @@ impl PanelKind {
 
     /// The tab this panel is the file of, if it is one. What `state/editor.rs` calls a tab key: a
     /// path for the file itself, and a prefixed path for something the host made from it.
+    ///
+    /// A tab that reads from another workspace (`ItemKey::workspace`) is not one of the shown
+    /// root's open files, so it answers `None` here: the panel sync and the file activation leave
+    /// it alone.
     pub fn tab_key(&self) -> Option<&str> {
         match self {
-            PanelKind::Item(item) if !item.is_doc() && !item.is_store_query() => {
+            PanelKind::Item(item)
+                if !item.is_doc() && !item.is_store_query() && !item.is_foreign() =>
+            {
                 Some(item.tab.as_str())
             }
             _ => None,

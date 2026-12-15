@@ -1,8 +1,13 @@
 //! A destination as text, and text as a destination.
 //!
 //! ```text
-//! kubiq://<project-id>/<view>[/<item>][?lens=<lens>][#<locus>]
+//! kubiq://<project-id>[@<workspace>]/<view>[/<item>][?lens=<lens>][#<locus>]
 //! ```
+//!
+//! **A workspace is written after the project** (`inbox-unified-explorer` §11), and only on a
+//! project file or folder. The stable spelling is the workspace's root id. The main workspace's root
+//! id is the project's own. A branch name is read too, with its `/` written `%2F`. A link with no
+//! workspace means the workspace on screen.
 //!
 //! **A project file is a node address** (`inbox-unified-explorer` §8.1): `files/<path>` names it
 //! whatever screen shows it, and `?lens=<slug>` names the lens to prefer. `ide/<path>` is the
@@ -91,7 +96,15 @@ impl fmt::Display for Destination {
             (View::Ide { .. }, _) => FILES,
             (view, _) => view.slug(),
         };
-        write!(f, "{SCHEME}{}/{slug}", self.project)?;
+        write!(f, "{SCHEME}{}", self.project)?;
+        if let Some(workspace) = self
+            .workspace
+            .as_deref()
+            .filter(|_| takes_workspace(&self.view))
+        {
+            write!(f, "@{}", encode_workspace(workspace))?;
+        }
+        write!(f, "/{slug}")?;
         match &self.view {
             View::Control | View::Kb | View::Git | View::Db | View::Logs => {}
             View::Ide { key } => write!(f, "/{}", encode(key))?,
@@ -166,6 +179,12 @@ pub fn parse_link(text: &str, current: Option<ProjectId>) -> Result<Destination,
     };
     let mut parts = head.splitn(3, '/');
     let named = parts.next().ok_or(NotALink)?;
+    // `<project>@<workspace>` names a workspace of the project (§11). An empty name is no link.
+    let (named, workspace) = match named.split_once('@') {
+        Some((_, "")) => return Err(NotALink),
+        Some((named, workspace)) => (named, Some(decode(workspace)?)),
+        None => (named, None),
+    };
     let project = match named {
         HERE => current.ok_or(NotALink)?,
         id => id.parse().map_err(|_| NotALink)?,
@@ -180,6 +199,11 @@ pub fn parse_link(text: &str, current: Option<ProjectId>) -> Result<Destination,
         FILES => parse_view("ide", item)?,
         slug => parse_view(slug, item)?,
     };
+    // Only a project file or folder follows the workspace. A store query, the KB and the
+    // databases are the project's, and a workspace on them is a different string.
+    if workspace.is_some() && !takes_workspace(&view) {
+        return Err(NotALink);
+    }
     let locus = match frag {
         Some(frag) => parse_locus(&decode(frag)?)?,
         None => None,
@@ -188,8 +212,20 @@ pub fn parse_link(text: &str, current: Option<ProjectId>) -> Result<Destination,
         project,
         view,
         lens,
+        workspace,
         locus,
     })
+}
+
+/// Whether a view names a node that follows the workspace: a project file or folder (§11).
+fn takes_workspace(view: &View) -> bool {
+    matches!(view, View::Ide { .. } | View::Explorer { .. })
+}
+
+/// A workspace name in the project segment: [`encode`], and `/` and `@` escaped too, so a branch
+/// such as `feat/storage` stays one segment (`feat%2Fstorage`).
+fn encode_workspace(name: &str) -> String {
+    encode(name).replace('/', "%2F").replace('@', "%40")
 }
 
 /// The query of a link: `lens=<slug>`, and nothing else. A slug is lowercase letters, digits,
@@ -535,6 +571,7 @@ pub fn resolve_relative(project: ProjectId, doc_path: &str, target: &str) -> Opt
                 key: doc_path.to_string(),
             },
             lens: None,
+            workspace: None,
             locus: parse_locus(&decode(frag).ok()?).ok()?,
         });
     }
@@ -583,6 +620,7 @@ pub fn resolve_relative(project: ProjectId, doc_path: &str, target: &str) -> Opt
             key: stack.join("/"),
         },
         lens: None,
+        workspace: None,
         locus: match frag {
             Some(frag) => parse_locus(&decode(frag).ok()?).ok()?,
             None => suffix,
