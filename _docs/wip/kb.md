@@ -5,8 +5,8 @@ kind: wip
 status: current
 summary: A project's knowledge base as it stands — a per-project list of sources persisted as one TOML file, a folder read where it lies, a git repository cloned and refreshed, an internal wiki, a host-side write half (`kb/ops.rs`) behind six new messages, the `kubiq-kb` MCP server that reaches it, the explorer's right-click menu that reaches it from the interface, and a document as a dock tab — the same `OpenFile` the IDE's editor uses, with its own Save gated on the source's write access.
 read_when: you are touching the knowledge base's sources, its git sync worker, its write half, its `kubiq-kb` MCP server, or its explorer panel or document tabs
-updated: 2026-10-25
-verified: 2026-09-22
+updated: 2026-12-15
+verified: 2026-12-15
 code_anchors: [crates/kubiq-proto/src/kb.rs, crates/kubiq-host/src/kb/mod.rs, crates/kubiq-host/src/kb/ops.rs, crates/kubiq-host/src/kb/vault.rs, crates/kubiq-host/src/kb/store.rs, crates/kubiq-host/src/kb/sync.rs, crates/kubiq-host/src/mcp/kb.rs, crates/kubiq/src/state/kb.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/state/editor.rs, crates/kubiq/src/app/kb.rs, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/ui/kb/mod.rs, crates/kubiq/src/ui/kb/source_form.rs, crates/kubiq/src/ui/kb/password.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq/tests/kb.rs]
 depends_on: [tech-architecture, tech-transport, feat-workbench, tech-decisions]
 ---
@@ -102,7 +102,9 @@ is in this family to answer with.
 **The interface.** `crates/kubiq/src/state/kb.rs`'s `KbState` holds one `KbSourceView` per source —
 the host's status plus a tree that is deliberately smaller than `ExplorerState`'s: no git marks, no
 filter walk and no drag, just what is inside a folder, whether it is open and whether its listing is
-in flight, plus the one thing a documents explorer cannot do without, a right-click menu. Its
+in flight, plus the one thing a documents explorer cannot do without, a right-click menu. The rows
+under a source are flattened by the generic tree (`state/tree.rs`), and `KbState` describes its
+sources and entries as shared nodes (`state/node.rs`, `NodeSource`). Its
 `selected` field is only the explorer's own highlight now, a `KbDocKey` (source id plus path); the
 documents actually open are `KbState::docs: Vec<OpenFile>` — **a knowledge-base document is the
 IDE's `OpenFile`**, the very type the editor's tabs are, distinguished only by `OpenFile::kb_source`

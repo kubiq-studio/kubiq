@@ -5,8 +5,8 @@ kind: feature
 status: draft
 summary: The rail's opt-in DB mode — the project's saved database connections (PostgreSQL, MySQL/MariaDB, SQLite, SQL Server) and the Databases section that edits them, the explorer tree, table tabs that page, filter and edit rows, SQL tabs with a timer, Stop, Explain and a read-only guard enforced in three layers by the host, the DBML export, where `db.toml` and the sealed passwords live, and the `kubiq-db` engine and host sessions behind it.
 read_when: you are changing the DB mode — the explorer, a table or SQL tab, the connection form, the Databases settings section, the host's database sessions, how a password is kept, or the `kubiq-db` engine
-updated: 2026-12-14
-verified: 2026-11-10
+updated: 2026-12-15
+verified: 2026-12-15
 code_anchors: [crates/kubiq/src/state/db/open_file.rs, crates/kubiq/tests/db_open_file.rs, crates/kubiq-db/src/lib.rs, crates/kubiq-db/src/sql/readonly.rs, crates/kubiq-db/src/edit.rs, crates/kubiq-db/src/driver/mod.rs, crates/kubiq-db/src/dbml.rs, crates/kubiq-host/src/mcp/sql/confirm.rs, crates/kubiq-db/src/driver/structure.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-host/src/db/mod.rs, crates/kubiq-host/src/db/session.rs, crates/kubiq-host/src/db/jobs.rs, crates/kubiq-host/src/db/store.rs, crates/kubiq-host/src/db/secrets.rs, crates/kubiq-host/src/db/agent.rs, crates/kubiq-host/src/db/editors.rs, crates/kubiq-host/src/db/tunnel.rs, crates/kubiq/src/state/db/mod.rs, crates/kubiq/src/state/db/tree.rs, crates/kubiq/src/state/db/table.rs, crates/kubiq/src/state/db/sql.rs, crates/kubiq/src/state/db/pending.rs, crates/kubiq/src/app/db/mod.rs, crates/kubiq/src/app/db/table.rs, crates/kubiq/src/app/db/sql.rs, crates/kubiq/src/ui/db/mod.rs, crates/kubiq/src/ui/db/explorer.rs, crates/kubiq/src/ui/db/table.rs, crates/kubiq/src/ui/db/sql.rs, crates/kubiq/src/ui/db/conn_form.rs, crates/kubiq/src/ui/db/settings.rs]
 depends_on: [feat-workbench, tech-transport, tech-ui, tech-architecture]
 review_cycle: monthly
@@ -240,7 +240,9 @@ the asker alone is told the editor as it stands; an accepted one is broadcast.
 
 **The interface.** `state/db/` holds the state on the open project: `mod.rs` (`DbState`, the list,
 keystore, connection states, the open tabs and the password prompt), `tree.rs` (nodes, `visible`,
-the filter and `db_menu_entries`, all pure), `table.rs`, `sql.rs` (including `pick`, the pure Run
+the filter and `db_menu_entries`, all pure; `Node` implements the generic tree's `TreeNode`, so
+`visible` and the cursor moves are `state/tree.rs`'s, and `Node::uri` and `Node::describe` give a
+node's `data/<conn>/…` address and its shared `state/node.rs` form), `table.rs`, `sql.rs` (including `pick`, the pure Run
 rule), `pending.rs` (the edit buffer), `changes.rs` (the pending batch of the property views and the Roles panel), `roles.rs` (the Roles panel: `DbRolesTab`, the role edits and `role_ddl`), `form.rs` and `open_file.rs` (a project file opened as
 SQLite: `is_sqlite_name`, the header, and `DbState::sqlite_step`, which answers wait, reveal,
 create or missing as the header and the list arrive; `app/db/explorer.rs` drives it from the

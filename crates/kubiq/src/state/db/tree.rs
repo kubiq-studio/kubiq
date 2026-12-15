@@ -15,9 +15,11 @@ use kubiq_proto::db::{
     AdminFeature, DbConnState, DbConnection, DbKind, DbListing, DbNode, DbObject, ObjectKind,
     StructureScope, TableRef, engine_has_advanced,
 };
-use kubiq_proto::ids::{DbConnId, DbProbeId};
+use kubiq_proto::ids::{DbConnId, DbProbeId, ProjectId};
 
 use crate::ext::{SlotId, ids};
+use crate::state::node::{self, Badge, NodeCaps, NodeUri};
+use crate::state::tree::{self as gtree, TreeNode};
 
 /// What a node is.
 #[derive(Clone, Debug)]
@@ -243,9 +245,82 @@ impl Node {
         self.children.clear();
     }
 
-    /// Whether this node or anything loaded under it matches the lowercase `needle`.
-    fn matches_deep(&self, needle: &str) -> bool {
-        self.matches(needle) || self.children.iter().any(|child| child.matches_deep(needle))
+    /// The node's address (`state::node`): `data/<conn>/<database>/<schema>/<object>/<column>`.
+    /// `None` for a row that is not a thing — a group, a note, the Admin group and its rows.
+    pub fn uri(&self, project: ProjectId) -> Option<NodeUri> {
+        let segments = match &self.kind {
+            NodeKind::Connection => Vec::new(),
+            NodeKind::Database(database) => vec![database.clone()],
+            NodeKind::Schema { database, schema } => vec![database.clone(), schema.clone()],
+            NodeKind::Object(obj) => obj
+                .database
+                .iter()
+                .chain(obj.schema.iter())
+                .cloned()
+                .chain(std::iter::once(obj.name.clone()))
+                .collect(),
+            NodeKind::Column { .. }
+            | NodeKind::Group(_)
+            | NodeKind::Note
+            | NodeKind::Admin
+            | NodeKind::AdminPanel(_) => return None,
+        };
+        Some(NodeUri::data(project, self.conn, segments))
+    }
+
+    /// The node in the shared vocabulary (`state::node`).
+    pub fn describe(&self, project: ProjectId) -> node::Node {
+        let kind = match &self.kind {
+            NodeKind::Connection => node::NodeKind::Connection,
+            NodeKind::Database(_) => node::NodeKind::Database,
+            NodeKind::Schema { .. } => node::NodeKind::Schema,
+            NodeKind::Group(_) | NodeKind::Admin => node::NodeKind::Group,
+            NodeKind::Object(obj) => match obj.kind {
+                ObjectKind::Table => node::NodeKind::Table,
+                ObjectKind::Function => node::NodeKind::Function,
+                kind if kind.is_relation() => node::NodeKind::View,
+                ObjectKind::Database => node::NodeKind::Database,
+                ObjectKind::Schema => node::NodeKind::Schema,
+                _ => node::NodeKind::Object,
+            },
+            NodeKind::Column { .. } => node::NodeKind::Column,
+            NodeKind::Note => node::NodeKind::Note,
+            NodeKind::AdminPanel(slot) => node::NodeKind::Contributed(*slot),
+        };
+        let mut badges = Vec::new();
+        if !self.detail.is_empty() {
+            badges.push(Badge::Detail(self.detail.clone()));
+        }
+        if let Load::Failed(message) = &self.load {
+            badges.push(Badge::Failed(message.clone()));
+        }
+        node::Node {
+            uri: self.uri(project),
+            kind,
+            label: self.label.clone(),
+            badges,
+            caps: if self.expandable() {
+                NodeCaps::CONTAINER
+            } else {
+                NodeCaps::LEAF
+            },
+        }
+    }
+}
+
+impl TreeNode for Node {
+    type Key = String;
+
+    fn key(&self) -> &String {
+        &self.id
+    }
+
+    fn children(&self) -> &[Node] {
+        &self.children
+    }
+
+    fn expanded(&self) -> bool {
+        self.expanded
     }
 
     fn matches(&self, needle: &str) -> bool {
@@ -397,53 +472,15 @@ pub fn approx_label(obj: &DbObject) -> Option<String> {
         .map(humanise_rows)
 }
 
-/// One visible line of the flattened tree.
-#[derive(Clone, Copy)]
-pub struct Row<'a> {
-    pub depth: usize,
-    pub node: &'a Node,
-    /// Whether the twisty reads open: the node's own flag, or forced by a filter that kept it for
-    /// the match under it.
-    pub open: bool,
-}
+/// One visible line of the flattened tree: the generic tree's row over this tree's nodes.
+pub type Row<'a> = gtree::Row<'a, Node>;
 
 /// Flatten what is visible, depth first. With no filter that is every expanded node's children;
 /// with one it is every **loaded** node whose name contains it, case-insensitively, plus the
 /// ancestors that lead to one — the filter fetches nothing, so it answers over what is in memory.
+/// The generic tree (`state::tree`) does the walk.
 pub fn visible<'a>(roots: &'a [Node], filter: &str) -> Vec<Row<'a>> {
-    fn walk<'a>(node: &'a Node, depth: usize, needle: &str, out: &mut Vec<Row<'a>>) {
-        if needle.is_empty() {
-            out.push(Row {
-                depth,
-                node,
-                open: node.expanded,
-            });
-            if node.expanded {
-                for child in &node.children {
-                    walk(child, depth + 1, needle, out);
-                }
-            }
-            return;
-        }
-        if !node.matches_deep(needle) {
-            return;
-        }
-        let below = node.children.iter().any(|child| child.matches_deep(needle));
-        out.push(Row {
-            depth,
-            node,
-            open: below,
-        });
-        for child in &node.children {
-            walk(child, depth + 1, needle, out);
-        }
-    }
-    let needle = filter.trim().to_lowercase();
-    let mut out = Vec::new();
-    for root in roots {
-        walk(root, 0, &needle, &mut out);
-    }
-    out
+    gtree::flatten(roots, filter)
 }
 
 /// The keys the tree answers to once it holds the keyboard.
@@ -808,6 +845,22 @@ pub struct DbTreeState {
     pub prompt_input: Option<gpui::Entity<gpui_component::input::InputState>>,
 }
 
+impl node::NodeSource for DbTreeState {
+    /// A connection and a node id inside its tree.
+    type Key = (DbConnId, String);
+
+    fn roots(&self, project: ProjectId) -> Vec<node::Node> {
+        self.roots
+            .iter()
+            .map(|root| root.describe(project))
+            .collect()
+    }
+
+    fn node(&self, project: ProjectId, (conn, id): &(DbConnId, String)) -> Option<node::Node> {
+        Some(self.node(*conn, id)?.describe(project))
+    }
+}
+
 impl DbTreeState {
     /// Follow the connection list: a root stays with its tree, a new connection gets a fresh
     /// root, a removed one takes its tree with it, and a rename relabels.
@@ -1022,42 +1075,19 @@ impl DbTreeState {
     /// Move the cursor `delta` rows through what is visible.
     pub fn step(&mut self, delta: isize) {
         let rows = visible(&self.roots, &self.filter);
-        if rows.is_empty() {
-            return;
+        if let Some(next) = gtree::step(&rows, self.selected.as_ref(), delta) {
+            self.selected = Some(next);
         }
-        let at = self
-            .selected
-            .as_ref()
-            .and_then(|id| rows.iter().position(|row| &row.node.id == id));
-        let next = match at {
-            Some(at) => (at as isize + delta).clamp(0, rows.len() as isize - 1) as usize,
-            None if delta < 0 => rows.len() - 1,
-            None => 0,
-        };
-        self.selected = Some(rows[next].node.id.clone());
     }
 
     /// The index of the cursor in the visible rows.
     pub fn cursor_index(&self) -> Option<usize> {
-        let id = self.selected.as_ref()?;
-        visible(&self.roots, &self.filter)
-            .iter()
-            .position(|row| &row.node.id == id)
+        gtree::position(&visible(&self.roots, &self.filter), self.selected.as_ref())
     }
 
     /// The id of the visible row above the cursor's with a smaller depth.
     pub fn parent_of_cursor(&self) -> Option<String> {
-        let rows = visible(&self.roots, &self.filter);
-        let at = self
-            .selected
-            .as_ref()
-            .and_then(|id| rows.iter().position(|row| &row.node.id == id))?;
-        let depth = rows[at].depth;
-        rows[..at]
-            .iter()
-            .rev()
-            .find(|row| row.depth < depth)
-            .map(|row| row.node.id.clone())
+        gtree::parent(&visible(&self.roots, &self.filter), self.selected.as_ref())
     }
 
     /// Whether `conn` is in advanced mode and its engine serves `feature`.

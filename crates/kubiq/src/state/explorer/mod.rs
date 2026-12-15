@@ -138,6 +138,31 @@ pub struct FileNode {
     pub readable: bool,
 }
 
+/// A file node as the generic tree reads it (`state::tree`). The KB explorer flattens its sources
+/// through this; the project's own explorer keeps its filter walk and its list view.
+impl crate::state::tree::TreeNode for FileNode {
+    type Key = String;
+
+    fn key(&self) -> &String {
+        &self.path
+    }
+
+    fn children(&self) -> &[FileNode] {
+        match &self.kind {
+            NodeKind::Dir { children, .. } => children,
+            NodeKind::File => &[],
+        }
+    }
+
+    fn expanded(&self) -> bool {
+        matches!(self.kind, NodeKind::Dir { expanded: true, .. })
+    }
+
+    fn matches(&self, needle: &str) -> bool {
+        self.name.to_lowercase().contains(needle)
+    }
+}
+
 impl FileNode {
     /// The node one listed entry becomes: shut, and unlisted until the host says what is inside it.
     fn from_entry(entry: DirEntry) -> Self {
@@ -802,3 +827,4 @@ pub mod templates;
 mod tree;
 
 pub use menu::menu_entries;
+pub(crate) use tree::node_of;
