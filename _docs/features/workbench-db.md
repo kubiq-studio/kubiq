@@ -73,16 +73,10 @@ keep-alive options (`StrictHostKeyChecking=accept-new`, `ServerAliveInterval=15`
 the SSH machine sees them. The driver dials the local end; the `ssh` lives as long as the session's
 connection, or the Test's thread, and is killed when it goes. A SQLite connection ignores it.
 
-**A connection parameter may bind the workspace** (`inbox-unified-explorer` §11, `D271`). The host,
-the SQL Server instance, the database, the user and a SQLite file may hold `{workspace}` or
-`{branch}`. The opt-in is writing the placeholder in the form. A dial and a Test put in the
-workspace the window shows: `{workspace}` is the linked workspace's name, `main` for the main
-workspace, and `{branch}` is the branch git reads in the workspace's folder, else the branch the
-catalogue recorded, else the workspace's name. Both are made safe first: every character that is
-not an ASCII letter, a digit or `_` becomes `_` (`feat/storage` → `feat_storage`). So one record
-serves a database per branch. A session whose dial bound a placeholder serves that workspace only:
-a job from another workspace closes it and dials again. An agent's session and an edition's reach
-bind the main workspace.
+**A connection parameter may bind the workspace** (§11, `D271`): a dial and a Test put the shown
+workspace into `{workspace}` (its name, `main` for the main one) and `{branch}` (git's branch in its
+folder), made safe (`feat/storage` → `feat_storage`). A bound session serves one workspace, and a
+job from another one dials again. Agents and an edition's reach bind the main workspace.
 
 **A password is typed and never read back.** The form's password field is empty on open even when
 one is saved; beside it a word says `saved` or `not saved`. Saving with nothing typed keeps the
