@@ -1,9 +1,9 @@
 //! The property views of a table tab, for a connection in advanced mode.
 //!
-//! The view strip (`Data`, General, Columns, Constraints, Indexes, Privileges, Statistics, SQL)
-//! sits above the tab when the connection serves table properties
-//! (`AdminFeature::TableProps`); `Data` is the grid view of [`super::render`], unchanged. The
-//! other views draw the PostgreSQL variant of the engine `TableProps` the host read for the tab
+//! The object tab's subtabs (Data, Structure, DDL, `ui/db/item.rs`) sit above the tab when the
+//! connection serves table properties (`AdminFeature::TableProps`). Data is the grid view of
+//! [`super::render`], unchanged. Structure has a view strip of its own (General, Columns,
+//! Constraints, Indexes, Privileges, Statistics), and DDL is the SQL view. The views draw the PostgreSQL variant of the engine `TableProps` the host read for the tab
 //! (`DbTableProps`): General as labelled fields, the lists as compact grids, Statistics as label
 //! and value rows, SQL as the reverse-engineered DDL with Copy and *Open in SQL editor*. A SQL
 //! Server table draws its own views ([`super::ms_props`]) with the same kit: the helpers below
@@ -55,24 +55,48 @@ const ACTIONS_WIDTH: f32 = 130.0;
 /// A privilege box's column, at `ui_scale = 1.0`.
 pub(super) const PRIV_WIDTH: f32 = 86.0;
 
-/// The view strip. Refresh, at its right, asks for the properties again; it shows on a property
-/// view only, since the Data view has its own.
+/// The view strip of the Structure subtab: the structure views of the table.
 pub(super) fn strip(tab: &DbTableTab, key: &str, cx: &mut Context<AppState>) -> AnyElement {
     // SQL Server calls its grants permissions
     let ms = tab.ms_props().is_some();
-    let tabs = TableView::ALL
+    let tabs = TableView::STRUCTURE
         .iter()
         .map(|view| match view {
             TableView::Privileges if ms => Tab::new("Permissions"),
             view => Tab::new(view.label()),
         })
         .collect();
-    let active = TableView::ALL
+    let active = TableView::STRUCTURE
         .iter()
         .position(|view| *view == tab.view)
         .unwrap_or(0);
     let select_key = key.to_string();
-    let trailing = if tab.view != TableView::Data {
+    tab_strip(
+        "db-tbl-views",
+        tabs,
+        active,
+        indexed(&cx.entity(), move |this, index, _, cx| {
+            let view = TableView::STRUCTURE
+                .get(index)
+                .copied()
+                .unwrap_or(TableView::General);
+            this.db_table_set_view(&select_key, view, cx);
+        }),
+        None,
+        None,
+    )
+    .into_any_element()
+}
+
+/// What the object tab's subtab row carries at its right for a table. On Structure and DDL,
+/// Refresh asks for the properties again. On the Data of a table, Import and Export open the
+/// `COPY` dialog.
+pub(super) fn trailing(
+    tab: &DbTableTab,
+    key: &str,
+    cx: &mut Context<AppState>,
+) -> Option<AnyElement> {
+    if tab.view != TableView::Data {
         Some(
             icon_button_if(
                 eid("db-tbl-props-refresh", key),
@@ -110,19 +134,7 @@ pub(super) fn strip(tab: &DbTableTab, key: &str, cx: &mut Context<AppState>) -> 
                 ))
                 .into_any_element()
         })
-    };
-    tab_strip(
-        "db-tbl-views",
-        tabs,
-        active,
-        indexed(&cx.entity(), move |this, index, _, cx| {
-            let view = TableView::ALL.get(index).copied().unwrap_or_default();
-            this.db_table_set_view(&select_key, view, cx);
-        }),
-        None,
-        trailing,
-    )
-    .into_any_element()
+    }
 }
 
 /// The body of a property view. With `can_edit` the General fields, the lists' rows and the

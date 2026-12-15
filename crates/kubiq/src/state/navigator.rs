@@ -350,6 +350,8 @@ fn symbol_row(project: ProjectId, symbol: &NavTarget) -> NavRow {
             view: View::Ide {
                 key: symbol.path.clone(),
             },
+            lens: None,
+            workspace: None,
             locus: Some(Locus::Line { line: symbol.line }),
         }),
         adrift: false,
@@ -392,6 +394,7 @@ fn kind_of(view: &View) -> &'static str {
         View::Logs => "Logs",
         View::Ide { .. } => "File",
         View::Explorer { .. } => "Folder",
+        View::Query { .. } => "Query",
         View::Terminal { .. } => "Terminal",
         View::Teams { .. } => "Teams",
         View::Agents { .. } => "Agents",
@@ -432,11 +435,21 @@ mod tests {
     use super::*;
 
     fn commands(query: &str) -> Vec<NavAction> {
-        rows(query, ProjectId::generate(), &[], &[], &[], &[], &[], &[], &|_| None)
-            .into_iter()
-            .filter(|r| r.group == Group::Command)
-            .filter_map(|r| r.action)
-            .collect()
+        rows(
+            query,
+            ProjectId::generate(),
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &|_| None,
+        )
+        .into_iter()
+        .filter(|r| r.group == Group::Command)
+        .filter_map(|r| r.action)
+        .collect()
     }
 
     #[test]

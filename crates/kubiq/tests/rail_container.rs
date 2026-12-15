@@ -36,10 +36,11 @@ fn the_rail_draws_the_same_ten_modes_in_the_same_order() {
             "All Teams",
             "Sink",
             "Extensions demo",
-            // PROJECT
+            // PROJECT — the Explorer lens leads it (`inbox-unified-explorer` §5)
+            "Explorer",
             "IDE",
-            "DB",
             "Git",
+            "DB",
             "Agents",
             "Teams",
             "KB",
@@ -61,10 +62,12 @@ fn the_two_groups_hold_what_they_always_held() {
     let project: Vec<&str> = groups[1].1.iter().map(|m| m.label()).collect();
     assert_eq!(
         project,
-        ["IDE", "DB", "Git", "Agents", "Teams", "KB", "Tasks"]
+        [
+            "Explorer", "IDE", "Git", "DB", "Agents", "Teams", "KB", "Tasks"
+        ]
     );
     let slots: Vec<&str> = RailMode::project_modes().map(|m| m.label()).collect();
-    assert_eq!(slots, project, "`ctrl-1` is still IDE");
+    assert_eq!(slots, project, "`ctrl-1` is the Explorer lens");
 }
 
 /// The help keys. A slug is what `rail.<slug>` binds a page to, so a conversion that changed one
@@ -75,8 +78,8 @@ fn every_slug_is_the_one_a_help_page_already_claims() {
     assert_eq!(
         slugs,
         [
-            "control", "teamsall", "sink", "ext-demo", "ide", "db", "git", "agents", "teams", "kb",
-            "tasks",
+            "control", "teamsall", "sink", "ext-demo", "explorer", "ide", "git", "db", "agents",
+            "teams", "kb", "tasks",
         ]
     );
 }
@@ -271,6 +274,22 @@ fn a_retired_modes_layout_never_overwrites_its_successors() {
     }
 }
 
+/// The Explorer lens was the All lens (`kubiq.rail.all`) for one release. A saved blob that names
+/// the old id restores as Explorer, with its arrangement.
+#[test]
+fn a_blob_naming_the_old_all_lens_restores_as_the_explorer_lens() {
+    let blob = r#"{
+        "schema": 6,
+        "rail_mode": "kubiq.rail.all",
+        "modes": {"kubiq.rail.all": {"show_left": false, "show_bottom": true, "show_right": false}},
+        "hidden_modes": ["kubiq.rail.all"]
+    }"#;
+    let view: ViewPrefs = serde_json::from_str(blob).expect("a blob");
+    assert_eq!(view.rail_mode, RailMode::EXPLORER);
+    assert!(!view.modes[&RailMode::EXPLORER].show_left);
+    assert_eq!(view.hidden_modes, [RailMode::EXPLORER]);
+}
+
 /// The decoder aliases. A blob written at schema 5 names the ten old variants, and every one of
 /// them still lands on the mode it always meant.
 #[test]
@@ -297,7 +316,9 @@ fn a_schema_five_blob_reads_its_modes_under_the_old_names() {
     // sink's own demo mode (M4) is excluded on purpose: it never had a schema-5 variant name,
     // being a contribution rather than a conversion — and so is DB, which post-dates the schema.
     for spec in rail::modes() {
-        if spec.id == ids::EXT_DEMO_RAIL || spec.id == ids::RAIL_DB {
+        // DB, the demo and the Explorer lens came after the rename, so none has a legacy name.
+        if spec.id == ids::EXT_DEMO_RAIL || spec.id == ids::RAIL_DB || spec.id == ids::RAIL_EXPLORER
+        {
             continue;
         }
         let legacy = format!("{{\"schema\":5,\"rail_mode\":{:?}}}", legacy_name(spec.id));

@@ -678,7 +678,7 @@ pub(super) fn is_ancestor(ancestor: &str, path: &str) -> bool {
         && path.as_bytes()[ancestor.len()] == b'/'
 }
 
-pub(super) fn node_of<'a>(nodes: &'a [FileNode], path: &str) -> Option<&'a FileNode> {
+pub(crate) fn node_of<'a>(nodes: &'a [FileNode], path: &str) -> Option<&'a FileNode> {
     for node in nodes {
         if node.path == path {
             return Some(node);

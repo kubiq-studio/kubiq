@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-12-14
+updated: 2026-12-15
 verified: 2026-10-08
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -6642,6 +6642,48 @@ engine lacks is refused in one place, with a message that names both.
 **Cost:** each consumer matches an engine enum, and an engine with no views yet shows a
 placeholder (`G559`).
 The host keeps the `Connection::as_mssql()` downcast for the methods only SQL Server has. The reuse document prefers trait methods, so a read may move to the trait later.
+
+### D270 — A query is a file, in the project or in a private store, and a cache keeps its connection
+
+A new query is a file of the project's query store, `local/queries/` in the data directory, and it
+opens as an item tab on the Query facet. A project `.sql` file is a query file too. No file names
+its connection. The cache `local/query-connections.toml` maps a query file's address to the last
+connection it ran on. The host owns both, through the `QueryFiles` messages on the `Db` service's
+admin thread. The host chooses the name of a new store file and answers with it, and a save never
+creates a file. A rename or a delete applies in a window only on the host's answer, and every window
+of the project hears it. The old `DbSql` drafts in the view blob move into the store once, and a
+draft leaves the blob only when its file exists.
+
+**Why:** a file can be saved, diffed, committed and given to an agent as a path. A draft in the
+view blob could be none of these. The store is on the `local/` side because it is one person's
+scratch work, not the project's. A connection named in the file would put one machine's id in
+text that travels. Only the host sees the whole store, so a name a window chose from its copy could
+land on a file that exists, and a later save would overwrite it.
+
+**Cost:** a rename outside Kubiq loses the cache entry, and the next Run asks again. A migrated
+draft's tab loses its place in the saved layout. The agent's shared editor stays a `DbSql` tab.
+
+### D271 — A connection binds the workspace through a placeholder, at dial time on the host
+
+A connection parameter (host, instance, database, user, SQLite file) may hold `{workspace}` or
+`{branch}`. The record keeps the placeholder. The host substitutes it when a session dials and when
+Test runs, with the workspace the window shows, made safe: every character outside `[A-Za-z0-9_]`
+becomes `_`. A name that changed also gets `_` and six hex digits of an FNV-1a hash of the
+original, so `feat/x`, `feat-x` and `feat.x` keep three databases. `{branch}` on a detached `HEAD`
+is the short commit id, never a recorded branch that may be stale. The window sends the root it
+shows on every database message. The coordinator reads it before it turns the id into the owner's,
+so no message changed. A session is bound when it is made, if its stored record holds a
+placeholder. A bound session serves the workspace it was made for only, and a job from another
+workspace dials again, also before the first dial.
+
+**Why:** one record then serves a database per branch, so a new workspace needs no new connection.
+Writing the placeholder is the opt-in, so no flag and no form control is added, and a parameter
+without one behaves as before. The host owns the dial and git, so it reads the live branch there.
+Rekeying the session map by workspace would split every unbound connection's session too. Closing
+only a bound session keeps one session per window for every other connection.
+
+**Cost:** the port cannot bind, because it is a number. A window that switches workspaces redials a
+bound connection on each switch. An agent's session and an edition's reach bind the main workspace.
 
 ## Related docs
 

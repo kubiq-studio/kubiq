@@ -13,11 +13,9 @@ use super::*;
 use crate::state::db::changes::ChangeBatch;
 use crate::state::db::roles::RolesReply;
 use crate::state::db::tablespaces::{
-    self as spaces, DbTablespacesTab, TablespaceDialog, TablespaceEntry, db_tablespaces_from_key,
-    db_tablespaces_key,
+    self as spaces, DbTablespacesTab, TablespaceDialog, TablespaceEntry, db_tablespaces_key,
 };
 use crate::state::db::tree::AdminPanel;
-use crate::state::db::{DbSettingsTab, db_settings_from_key};
 use crate::state::settings::Status;
 use crate::ui::db::tablespaces::{SpaceInputs, TablespacesWidgets};
 use gpui::{App, Entity, Window};
@@ -52,20 +50,9 @@ impl AppState {
             .is_some_and(|conn| conn.serves(kubiq_proto::db::AdminFeature::Tablespaces))
     }
 
-    /// Open a connection's Tablespaces panel, or bring forward the one already open.
+    /// Open a connection's admin tab on its Tablespaces page, or bring the open one forward on it.
     pub fn open_db_tablespaces(&mut self, conn: DbConnId, cx: &mut Context<Self>) {
-        let Some(db) = self.db_mut(cx) else {
-            return;
-        };
-        let key = db_tablespaces_key(conn);
-        if db.tablespaces_tab(&key).is_none() {
-            db.tablespaces.push(DbTablespacesTab::new(conn));
-            self.pending_panels
-                .push(PanelEdit::Open(PanelKind::DbTablespaces(key.clone())));
-        }
-        self.pending_panels
-            .push(PanelEdit::Reveal(PanelKind::DbTablespaces(key)));
-        cx.notify();
+        self.open_db_admin(conn, crate::state::db::AdminPage::Tablespaces, cx);
     }
 
     /// Read the tablespaces again: on open and on Refresh.
@@ -166,8 +153,9 @@ impl AppState {
 
     // ── Shared upkeep of the Tablespaces and Settings panels ────────
 
-    /// The connections the list holds changed: a panel whose connection is gone closes, and so
-    /// does one whose connection left the advanced mode, unless it holds pending changes.
+    /// The connections the list holds changed: a page whose connection is gone goes, and so does
+    /// one whose connection left the advanced mode, unless it holds pending changes. An admin tab
+    /// with no page left closes.
     pub(super) fn prune_db_admin_panels(&mut self, project: ProjectId) {
         let Some(open) = self.projects.get_mut(&project) else {
             return;
@@ -196,70 +184,17 @@ impl AppState {
             .collect();
         open.db.tablespaces.retain(|tab| !spaces.contains(&tab.key));
         open.db.settings.retain(|tab| !settings.contains(&tab.key));
-        for key in spaces {
-            self.pending_panels
-                .push(PanelEdit::Close(PanelKind::DbTablespaces(key)));
-        }
-        for key in settings {
-            self.pending_panels
-                .push(PanelEdit::Close(PanelKind::DbSettings(key)));
-        }
+        self.settle_db_admin(project);
     }
 
-    /// Close the Tablespaces and Settings panels of one connection.
+    /// Drop the Tablespaces and Settings pages of one connection.
     pub(super) fn close_db_admin_panels_of(&mut self, project: ProjectId, conn: DbConnId) {
         let Some(open) = self.projects.get_mut(&project) else {
             return;
         };
-        for tab in open.db.tablespaces.iter().filter(|tab| tab.conn == conn) {
-            self.pending_panels
-                .push(PanelEdit::Close(PanelKind::DbTablespaces(tab.key.clone())));
-        }
-        for tab in open.db.settings.iter().filter(|tab| tab.conn == conn) {
-            self.pending_panels
-                .push(PanelEdit::Close(PanelKind::DbSettings(tab.key.clone())));
-        }
         open.db.tablespaces.retain(|tab| tab.conn != conn);
         open.db.settings.retain(|tab| tab.conn != conn);
-    }
-
-    /// A saved layout names Tablespaces or Settings panels this process has no state for: give
-    /// each its state once the connection list is known.
-    pub(super) fn restore_db_admin_panels(&mut self, project: ProjectId) {
-        let Some(open) = self.projects.get(&project) else {
-            return;
-        };
-        if !open.db.loaded {
-            return;
-        }
-        let advanced = |feature: kubiq_proto::db::AdminFeature| {
-            move |conn: &DbConnId| open.db.connection(*conn).is_some_and(|c| c.serves(feature))
-        };
-        let mut spaces = Vec::new();
-        let mut settings = Vec::new();
-        for kind in self.panels.keys() {
-            match kind {
-                PanelKind::DbTablespaces(key) if open.db.tablespaces_tab(key).is_none() => spaces
-                    .extend(
-                        db_tablespaces_from_key(key)
-                            .filter(advanced(kubiq_proto::db::AdminFeature::Tablespaces)),
-                    ),
-                PanelKind::DbSettings(key) if open.db.settings_tab(key).is_none() => settings
-                    .extend(
-                        db_settings_from_key(key)
-                            .filter(advanced(kubiq_proto::db::AdminFeature::Settings)),
-                    ),
-                _ => {}
-            }
-        }
-        if let Some(open) = self.projects.get_mut(&project) {
-            open.db
-                .tablespaces
-                .extend(spaces.into_iter().map(DbTablespacesTab::new));
-            open.db
-                .settings
-                .extend(settings.into_iter().map(DbSettingsTab::new));
-        }
+        self.settle_db_admin(project);
     }
 
     // ── Widgets ─────────────────────────────────────────────────────
@@ -270,7 +205,6 @@ impl AppState {
         let Some(project) = self.project(cx) else {
             return;
         };
-        self.restore_db_admin_panels(project);
         let Some(db) = self.projects.get(&project).map(|open| &open.db) else {
             return;
         };

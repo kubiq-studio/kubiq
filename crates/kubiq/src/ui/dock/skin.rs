@@ -10,6 +10,7 @@
 //! the skin a skin.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -77,6 +78,13 @@ pub type TabMenuRun = Rc<dyn Fn(PanelKind, f32, f32, &mut Window, &mut App)>;
 /// A preview tab becomes permanent when it is double-clicked, the same gesture as on the explorer
 /// row that opened it. The name of the file is the tab key; `AppState` knows how to promote it.
 pub type FileTabPromoteRun = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+
+/// The press on a strip's hidden-unsaved mark, handed across the renderer seam.
+///
+/// A lens hides the tabs it does not admit, and a hidden tab with unsaved changes must not be
+/// forgotten (`inbox-unified-explorer` §5.2). The skin counts them and says which they are and where
+/// the press went down; `AppState` lists them and opens the one picked.
+pub type HiddenTabsRun = Rc<dyn Fn(Vec<PanelKind>, f32, f32, &mut Window, &mut App)>;
 
 /// The chevron beside the new-pane control, handed across the renderer seam.
 ///
@@ -181,7 +189,15 @@ pub struct Skin {
     /// The file-tab double-click, so a preview tab can be promoted to permanent. `None` where the
     /// skin has no project-facing window to hand the click to.
     file_tab_promote: Option<FileTabPromoteRun>,
+    /// The hidden-unsaved mark's press. `None` draws no mark.
+    hidden_tabs: Option<HiddenTabsRun>,
+    /// The tabs each strip's hidden-unsaved mark lists, by group. The window writes it.
+    hidden_marks: HiddenMarks,
 }
+
+/// The hidden tabs with unsaved changes each strip's mark lists, by tab group. A group with no tab
+/// on screen is not drawn, so the window puts its tabs on a group that is.
+pub type HiddenMarks = Rc<RefCell<HashMap<NodeId, Vec<PanelKind>>>>;
 
 impl Default for Skin {
     fn default() -> Self {
@@ -193,6 +209,8 @@ impl Default for Skin {
             new_chat: None,
             tab_menu: None,
             file_tab_promote: None,
+            hidden_tabs: None,
+            hidden_marks: HiddenMarks::default(),
         }
     }
 }
@@ -231,6 +249,16 @@ impl Skin {
     pub fn with_file_tab_promote(self: &Rc<Self>, run: FileTabPromoteRun) -> Rc<Self> {
         Rc::new(Self {
             file_tab_promote: Some(run),
+            ..(**self).clone()
+        })
+    }
+
+    /// Attach the hidden-unsaved mark: what each strip's mark lists, and its press, which opens
+    /// that list.
+    pub fn with_hidden_tabs(self: &Rc<Self>, run: HiddenTabsRun, marks: HiddenMarks) -> Rc<Self> {
+        Rc::new(Self {
+            hidden_tabs: Some(run),
+            hidden_marks: marks,
             ..(**self).clone()
         })
     }
@@ -639,6 +667,20 @@ impl TabGroupRenderer for Skin {
             .new_chat
             .clone()
             .filter(|chat| hosts_chats || (chat.region)(group.node(), cx));
+        // The hidden tabs with unsaved changes this strip carries. A lens hid them; the mark is
+        // what keeps them from being forgotten. The window decides which strip carries which
+        // (`AppState::settle_hidden_marks`).
+        let hidden_dirty: Vec<PanelKind> = self
+            .hidden_marks
+            .borrow()
+            .get(&group.node())
+            .cloned()
+            .unwrap_or_default();
+        let hidden_mark = self
+            .hidden_tabs
+            .clone()
+            .filter(|_| !hidden_dirty.is_empty())
+            .map(|run| (hidden_dirty, run));
 
         // Each tab bar scrolls on its own handle: the skin draws every group, and one shared
         // handle would give them one offset and one set of measured tab bounds — the last strip to
@@ -752,6 +794,36 @@ impl TabGroupRenderer for Skin {
                             .build(window, cx)
                     }),
             )
+            .when_some(hidden_mark, |this, (kinds, run)| {
+                let count = kinds.len();
+                let tip = SharedString::from(match count {
+                    1 => "1 hidden tab has unsaved changes".to_string(),
+                    n => format!("{n} hidden tabs have unsaved changes"),
+                });
+                this.child(
+                    div()
+                        .id("kubiq-tab-hidden-unsaved")
+                        .ml_1()
+                        .h(px(20.))
+                        .px_1()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap_1()
+                        .cursor_pointer()
+                        .hover(|this| this.bg(theme::hover()))
+                        .text_size(theme::font(theme::Family::Chrome, theme::Role::Micro))
+                        .text_color(theme::warning())
+                        .child(format!("\u{25CF} {count}"))
+                        .on_click(move |event: &gpui::ClickEvent, window, cx| {
+                            let at = event.position();
+                            run(kinds.clone(), at.x.into(), at.y.into(), window, cx);
+                        })
+                        .tooltip(move |window, cx| {
+                            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                        }),
+                )
+            })
             .when_some(new_chat, |this, chat| {
                 let run = chat.run.clone();
                 this.child(
@@ -941,10 +1013,9 @@ fn tab_kind_of(panel: &Arc<dyn BasePanelView>, cx: &App) -> Option<PanelKind> {
         .downcast::<WorkbenchPanel>()
         .ok()
         .and_then(|panel| match panel.read(cx).kind() {
-            kind @ (PanelKind::File(_)
-            | PanelKind::Kb(_)
-            | PanelKind::Terminal(_)
-            | PanelKind::Chat(_)) => Some(kind.clone()),
+            kind @ (PanelKind::Item(_) | PanelKind::Terminal(_) | PanelKind::Chat(_)) => {
+                Some(kind.clone())
+            }
             _ => None,
         })
 }

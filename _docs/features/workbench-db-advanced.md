@@ -3,11 +3,11 @@ id: feat-workbench-db-advanced
 title: DB advanced mode — PostgreSQL administration
 kind: feature
 status: draft
-summary: DB mode's advanced mode, PostgreSQL in full and SQL Server's table properties, principals and apply — the engine-neutral wire and the `AdminFeature` gate, the table tab's property views and their pending batch, the Admin group and its Activity, Roles, Tablespaces and Settings panels, the object panels, maintenance and the Jobs panel, backup and restore, import and export, and the host's property read, `PgChange` rendering and job runners behind them.
-read_when: you are changing an advanced PostgreSQL connection — a property view, the Pending strip, an Admin panel, an object panel, a maintenance, backup, restore, import or export job, a `PgChange`, or an advanced SQL MCP tool
-updated: 2026-12-14
-verified: 2026-11-10
-code_anchors: [crates/kubiq/src/ext/db_admin.rs, crates/kubiq-host/src/db/reach.rs, crates/kubiq-db/src/admin.rs, crates/kubiq-db/src/mssql/mod.rs, crates/kubiq-db/src/mssql/version.rs, crates/kubiq-db/src/mssql/change.rs, crates/kubiq-db/src/mssql/ddl.rs, crates/kubiq-db/src/driver/mssql.rs, crates/kubiq-db/src/driver/mssql/props.rs, crates/kubiq-db/src/driver/mssql/principals.rs, crates/kubiq-db/src/pg/mod.rs, crates/kubiq-db/src/pg/ddl.rs, crates/kubiq-db/src/pg/acl.rs, crates/kubiq-db/src/pg/change.rs, crates/kubiq-db/src/pg/scram.rs, crates/kubiq-db/src/driver/postgres/props.rs, crates/kubiq/src/state/db/changes.rs, crates/kubiq/src/state/db/ms_changes.rs, crates/kubiq/src/state/db/ms_principals.rs, crates/kubiq/src/app/db/ms_props.rs, crates/kubiq/src/app/db/ms_roles.rs, crates/kubiq/src/ui/db/ms_props.rs, crates/kubiq/src/ui/db/ms_roles.rs, crates/kubiq/src/state/db/roles.rs, crates/kubiq/src/app/db/roles.rs, crates/kubiq/src/ui/db/roles.rs, crates/kubiq/src/app/db/table_props.rs, crates/kubiq/src/ui/db/table_edit.rs, crates/kubiq/src/ui/db/table_props.rs, crates/kubiq-db/src/pg/maintenance.rs, crates/kubiq-db/src/pg/version.rs, crates/kubiq-db/src/driver/postgres/notice.rs, crates/kubiq-host/src/db/maintenance.rs, crates/kubiq/src/state/db/maintenance.rs, crates/kubiq/src/state/db/jobs.rs, crates/kubiq/src/app/db/maintenance.rs, crates/kubiq/src/ui/db/maintenance.rs, crates/kubiq/src/ui/db/jobs.rs, crates/kubiq-db/src/pg/dump.rs, crates/kubiq-host/src/db/utility.rs, crates/kubiq-cells/src/process.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-db/src/driver/postgres.rs, crates/kubiq-host/src/mcp/sql/utility.rs, crates/kubiq/src/state/db/utility.rs, crates/kubiq/src/app/db/utility.rs, crates/kubiq/src/ui/db/utility.rs, crates/kubiq-db/src/pg/copy.rs, crates/kubiq-db/src/driver/postgres/copy.rs, crates/kubiq-host/src/db/copy.rs, crates/kubiq-host/src/mcp/sql/copy.rs, crates/kubiq/src/state/db/copy.rs, crates/kubiq/src/app/db/copy.rs, crates/kubiq/src/ui/db/copy.rs, crates/kubiq-db/src/pg/objects.rs, crates/kubiq-db/src/driver/postgres/objects.rs, crates/kubiq/src/state/db/object.rs, crates/kubiq/src/app/db/object.rs, crates/kubiq/src/ui/db/object.rs]
+summary: DB mode's advanced mode, PostgreSQL in full and SQL Server's table properties, principals and apply — the engine-neutral wire and the `AdminFeature` gate, the object tab with its Data, Structure and DDL subtabs and the pending batch of its property views, the Admin group and the admin tab with its Activity, Roles, Tablespaces and Settings pages, the object panels, maintenance and the Jobs panel, backup and restore, import and export, and the host's property read, `PgChange` rendering and job runners behind them.
+read_when: you are changing an advanced PostgreSQL connection — the object tab, a property view, the Pending strip, the admin tab or one of its pages, an object panel, a maintenance, backup, restore, import or export job, a `PgChange`, or an advanced SQL MCP tool
+updated: 2026-12-15
+verified: 2026-12-15
+code_anchors: [crates/kubiq/src/state/db/item.rs, crates/kubiq/src/app/db/item.rs, crates/kubiq/src/ui/db/item.rs, crates/kubiq/tests/db_object_tab.rs, crates/kubiq/src/ext/db_admin.rs, crates/kubiq/src/state/db/admin.rs, crates/kubiq/src/app/db/admin.rs, crates/kubiq/src/ui/db/admin.rs, crates/kubiq/tests/db_admin.rs, crates/kubiq-host/src/db/reach.rs, crates/kubiq-db/src/admin.rs, crates/kubiq-db/src/mssql/mod.rs, crates/kubiq-db/src/mssql/version.rs, crates/kubiq-db/src/mssql/change.rs, crates/kubiq-db/src/mssql/ddl.rs, crates/kubiq-db/src/driver/mssql.rs, crates/kubiq-db/src/driver/mssql/props.rs, crates/kubiq-db/src/driver/mssql/principals.rs, crates/kubiq-db/src/pg/mod.rs, crates/kubiq-db/src/pg/ddl.rs, crates/kubiq-db/src/pg/acl.rs, crates/kubiq-db/src/pg/change.rs, crates/kubiq-db/src/pg/scram.rs, crates/kubiq-db/src/driver/postgres/props.rs, crates/kubiq/src/state/db/changes.rs, crates/kubiq/src/state/db/ms_changes.rs, crates/kubiq/src/state/db/ms_principals.rs, crates/kubiq/src/app/db/ms_props.rs, crates/kubiq/src/app/db/ms_roles.rs, crates/kubiq/src/ui/db/ms_props.rs, crates/kubiq/src/ui/db/ms_roles.rs, crates/kubiq/src/state/db/roles.rs, crates/kubiq/src/app/db/roles.rs, crates/kubiq/src/ui/db/roles.rs, crates/kubiq/src/app/db/table_props.rs, crates/kubiq/src/ui/db/table_edit.rs, crates/kubiq/src/ui/db/table_props.rs, crates/kubiq-db/src/pg/maintenance.rs, crates/kubiq-db/src/pg/version.rs, crates/kubiq-db/src/driver/postgres/notice.rs, crates/kubiq-host/src/db/maintenance.rs, crates/kubiq/src/state/db/maintenance.rs, crates/kubiq/src/state/db/jobs.rs, crates/kubiq/src/app/db/maintenance.rs, crates/kubiq/src/ui/db/maintenance.rs, crates/kubiq/src/ui/db/jobs.rs, crates/kubiq-db/src/pg/dump.rs, crates/kubiq-host/src/db/utility.rs, crates/kubiq-cells/src/process.rs, crates/kubiq-proto/src/settings.rs, crates/kubiq-db/src/driver/postgres.rs, crates/kubiq-host/src/mcp/sql/utility.rs, crates/kubiq/src/state/db/utility.rs, crates/kubiq/src/app/db/utility.rs, crates/kubiq/src/ui/db/utility.rs, crates/kubiq-db/src/pg/copy.rs, crates/kubiq-db/src/driver/postgres/copy.rs, crates/kubiq-host/src/db/copy.rs, crates/kubiq-host/src/mcp/sql/copy.rs, crates/kubiq/src/state/db/copy.rs, crates/kubiq/src/app/db/copy.rs, crates/kubiq/src/ui/db/copy.rs, crates/kubiq-db/src/pg/objects.rs, crates/kubiq-db/src/driver/postgres/objects.rs, crates/kubiq/src/state/db/object.rs, crates/kubiq/src/app/db/object.rs, crates/kubiq/src/ui/db/object.rs]
 depends_on: [feat-workbench-db, tech-transport, tech-ui, tech-decisions]
 review_cycle: monthly
 ---
@@ -25,16 +25,18 @@ database family of [the transport contract](../tech/transport-contract.md).
 
 ## Behaviour
 
-**An advanced connection adds property views to its table tabs.** A connection is advanced when
+**An advanced connection adds Structure and DDL to its object tabs.** A connection is advanced when
 its Advanced mode is on, it is PostgreSQL or SQL Server and it is not read-only. Its explorer row
 has no badge. The connection's right-click menu switches the mode: it saves the connection with
 the switch flipped (`SaveDbConnection`, `SecretEdit::Keep`, agent and SSH settings kept) and resets
 that connection's tree (`advanced_switch` in `state/db/tree.rs`, `DbAction::EnableAdvanced` and
 `DisableAdvanced`). The views below are PostgreSQL's. A SQL Server table has its own views, described
-under SQL Server below. A PostgreSQL table tab gets a view strip: **Data** (the
-grid above), General, Columns, Constraints, Indexes, Privileges, Statistics and SQL (the
-reverse-engineered DDL, with Copy and **Open in SQL editor**). The first other view reads
-`DbTableProps` once, and Refresh reads it again. General shows the owner, tablespace, comment, kind,
+under SQL Server below. A PostgreSQL table's object tab gets
+the subtab row **Data** (the grid above), **Structure** and **DDL**. Structure has a view strip of
+its own: General, Columns, Constraints, Indexes, Privileges and Statistics. DDL is the
+reverse-engineered DDL, with Copy and **Open in SQL editor**. The first Structure or DDL view reads
+`DbTableProps` once, and Refresh, at the right of the subtab row, reads it again. On Data, the
+right of the row holds Import and Export. General shows the owner, tablespace, comment, kind,
 persistence and partition facts.
 
 **The property views edit, as a pending batch.** On a tab that can edit, General's Name, Comment,
@@ -66,11 +68,11 @@ A drop, a revoke, a column type change or a role that loses SUPERUSER or LOGIN a
 danger confirm. Apply sends one `DbAdminApply`. Success clears the batch and reads the properties
 again. A renamed table's tab opens again under the new name, unless it holds row edits. A failure
 keeps the batch, and the strip says "Change n failed" with that change's preview. A dialog Save
-during Apply keeps the dialog open. A tab or Roles panel whose connection leaves the advanced mode
+during Apply keeps the dialog open. A tab or Roles page whose connection leaves the advanced mode
 keeps its batch on screen, with Apply off.
 
 **An advanced connection has an Admin group in the explorer** with the row **Roles**, which opens
-the **Roles panel** (`Roles · <connection>`, one per connection). It reads `DbRoles` on open and on
+the connection's admin tab on its **Roles page**. It reads `DbRoles` on open and on
 Refresh. The list has a filter, **Add role** (`+`) and **Show built-in roles**. A row says `login ·
 N sessions` or `group · N members`, with `superuser` and `expired` badges. The detail's sections are
 General (name, the seven attributes, a masked **New password**, valid until, connection limit,
@@ -85,6 +87,24 @@ grantor (`GRANTED BY`). When the read after Apply still shows a revoked membersh
 option, a warning toast names the grant that remains. The password lives only in the batch: every
 rendering shows `'xxxxxx'`, and Apply, Discard and closing the panel drop it.
 
+**One admin tab per connection** (`PanelKind::DbAdmin`, keyed `dbadmin:<conn>`, `Admin ·
+<connection>`, `inbox-unified-explorer` §7.1). Its subtabs are the container's group entries that
+draw a page (`state/db/admin.rs`, `pages`): Activity, Roles (Logins and users on SQL Server),
+Tablespaces and Settings, in registration order and for the engines each serves. The subtab row
+has the facet row look of the item tab, and it is hidden when one page applies. Each page keeps
+its own state under its own key (`dbroles:<conn>`, `dbactivity:<conn>`, `dbtablespaces:<conn>`,
+`dbsettings:<conn>`), and its renderer is unchanged. `DbAdminTab::page` holds the active page, not
+the tab key. A press on an Admin row, or on a subtab, runs `AppState::open_db_admin`: it gives the
+page its state, opens the tab or reuses the open one, moves it to the page and reveals it. A page
+that goes (its connection gone, or out of the advanced mode with nothing pending) drops its state,
+and `settle_db_admin` closes the tab when no page is left. A close asks first while the Roles or
+Tablespaces page holds a batch. An edition's Admin rows open their own panels, not a subtab. A
+saved layout writes `kubiq.db.admin` with the tab key. The names from before the admin tab
+(`kubiq.db.roles`, `kubiq.db.activity`, `kubiq.db.tablespaces`, `kubiq.db.settings`) restore as
+the admin tab, on their page (`ui::dock::admin_pages_in`, `AppState::db_admin_pages`). Two pages
+of one connection leave one tab. The active page is not saved: after a restart the tab opens on
+the first page the connection serves.
+
 **The Admin group is a container** (`ext::db_admin`, `Contributions::db_admin_providers`, `D265`).
 Its rows are the container's group entries in registration order: the base seeds Activity, Roles,
 Tablespaces and Settings, and an edition's rows follow them. A row is drawn for the engines that
@@ -92,7 +112,7 @@ serve its feature (`DbAdminPlace::GroupWhen`, a test on `DbKind`). The plain `Gr
 places mean PostgreSQL. On SQL Server the group shows one row, **Logins and users**
 (`DB_ADMIN_LOGINS`, `AdminPanel::Logins`). A press runs the entry's `open` with a
 `DbAdminTarget` (project, connection, label, database, table). The project is `None` when the
-window shows none: the base's rows still open their panels. The container's menu group is empty
+window shows none: the base's rows still open the admin tab. The container's menu group is empty
 in the base. An edition's menu entries follow the base's own on every advanced row below the
 connection, after a separator, as `DbAction::Ext(index)`. An edition's host code reaches a saved
 connection through `kubiq_host::db::DbReach`: `connections` lists them without secrets, and `open`
@@ -110,30 +130,32 @@ not call `signal_backend` or `copy_in` on it, which the driver does not guard. A
 or a disconnect of the saved connection closes every `Opened` of it: each later call answers
 `Disconnected`.
 
-The Admin rows **Tablespaces** and **Settings** open two more panels per connection. The
-**Tablespaces panel** (`dbtablespaces:<conn>`, `state/db/tablespaces.rs`) reads `DbTablespaces`:
+The Admin rows **Tablespaces** and **Settings** open two more pages of the admin tab. The
+**Tablespaces page** (`dbtablespaces:<conn>`, `state/db/tablespaces.rs`) reads `DbTablespaces`:
 name, owner, location, size, options and comment. Name, owner and comment edit as pending changes,
 **New tablespace** (`+`) makes a pending `CreateTablespace` (not a `pg_` name, nor a name taken now
 or by a pending rename), and a drop asks first. `CREATE
 TABLESPACE` and `DROP TABLESPACE` must each be alone in a batch (`runs_alone`): the strip says so and
-Apply waits. `pg_default` and `pg_global` are read-only. The **Settings panel** (`dbsettings:<conn>`,
+Apply waits. `pg_default` and `pg_global` are read-only. The **Settings page** (`dbsettings:<conn>`,
 `state/db/pg_settings.rs`) reads `DbSettings` and shows `pg_settings` read-only, grouped by category
 (folding), with a filter on name, description and category. A value with a unit also shows the
 size or time it makes (`16384 × 8kB = 128 MB`, `value_text`). A table row of an advanced connection
-adds **Properties** (the table tab on its General view) and **Copy DDL** (a `DbTableProps` whose
+adds **Properties** (the object tab on Structure) and **Copy DDL** (a `DbTableProps` whose
 `ddl` goes to the clipboard, `DbState::ddl_copies`) to its menu. The DDL follows the relkind: a
 view is `CREATE OR REPLACE VIEW … AS`, a materialized view `… AS … WITH NO DATA`, a foreign table
 `CREATE FOREIGN TABLE … SERVER … OPTIONS`. On those three, only the Privileges view edits.
 
 A database, a schema, a view, a materialized view, a sequence or a function of an advanced
 connection opens an **object panel** (`dbobject:<conn>:<kind>:<database>:<label>`,
-`state/db/object.rs`, a `PanelKind::DbObject` never saved in a layout): from **Properties** on its
-row, or a double-click on a sequence or a function. The explorer lists sequences and functions
+`state/db/object.rs`) in an object tab: from **Properties** on its row, or a double-click on a
+sequence or a function. Both open the tab on Structure. A view has two object tabs: its relation
+(`db:` key) with Data, and its object panel (`dbobject:` key) with the Definition editor. The explorer lists sequences and functions
 (`ObjectKind::Sequence`, `ObjectKind::Function`) under a PostgreSQL schema. They have no
 children. A function row shows its identity arguments, so each overload is its own row. The list
 leaves out aggregates and the functions of an extension. **Copy DDL** on these rows puts
-`PgObjectProps::ddl` on the clipboard. The panel reads `DbObjectProps` and has the views General,
-Definition (a view or a function), Privileges and SQL. General edits the name, the owner, the
+`PgObjectProps::ddl` on the clipboard. The panel reads `DbObjectProps`. Its object tab has the subtabs
+Structure, with the views General, Definition (a view or a function) and Privileges, and DDL, the
+SQL view. Refresh sits at the right of the subtab row. General edits the name, the owner, the
 comment, a database's *Tablespace* (`ALTER DATABASE … SET TABLESPACE`, alone in its batch),
 connection limit, *Allow connections* and *Template database*, a sequence's increment, minimum,
 maximum, cache, cycle, current value (`setval`), *Type* (`smallint`, `integer`, `bigint`),
@@ -181,8 +203,8 @@ and *New schema…*. Each asks for a name and shows the statement. *Create* send
 `CREATE DATABASE` from the maintenance database, or `CREATE SCHEMA` in the database of the row.
 Success opens the new object's panel. A failure stays in the question.
 
-**Activity** is the first Admin row. It opens the **Activity panel** (`Activity · <connection>`, keyed
-`dbactivity:<conn>`, `state/db/activity.rs`). The panel polls `DbActivity` every 1, 2, 5, 10 or 30 s,
+**Activity** is the first Admin row. It opens the admin tab on its **Activity page** (keyed
+`dbactivity:<conn>`, `state/db/activity.rs`). The page polls `DbActivity` every 1, 2, 5, 10 or 30 s,
 only while it is drawn, with one request in flight. Pause stops the poll. It has a database picker,
 **Hide idle**, a filter, four stat tiles with sparklines (sessions, TPS, blocks hit, temp, the
 `db_chart_1..4` tokens, `kit::spark`) and the views Sessions, Locks and Prepared. TPS comes from two

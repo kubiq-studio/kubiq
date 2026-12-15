@@ -1,8 +1,18 @@
 //! A destination as text, and text as a destination.
 //!
 //! ```text
-//! kubiq://<project-id>/<view>[/<item>][#<locus>]
+//! kubiq://<project-id>[@<workspace>]/<view>[/<item>][?lens=<lens>][#<locus>]
 //! ```
+//!
+//! **A workspace is written after the project** (`inbox-unified-explorer` §11), and only on a
+//! project file or folder. The stable spelling is the workspace's root id. The main workspace's root
+//! id is the project's own. A branch name is read too, with its `/` written `%2F`. A link with no
+//! workspace means the workspace on screen.
+//!
+//! **A project file is a node address** (`inbox-unified-explorer` §8.1): `files/<path>` names it
+//! whatever screen shows it, and `?lens=<slug>` names the lens to prefer. `ide/<path>` is the
+//! older form. It reads as `files/<path>?lens=ide`, and the printer writes that pair as `ide/`, so
+//! an old link and a new one name the same destination.
 //!
 //! **The view slug decides the arity, not the number of segments.** That is the whole trick: a
 //! file path is many segments and a pane id is one, and only the slug in front of them says which
@@ -34,6 +44,20 @@ const SCHEME: &str = "kubiq://";
 /// there is none. See [`parse_link`].
 const HERE: &str = ".";
 
+/// The source slug of the project files in a node address.
+const FILES: &str = "files";
+
+/// The query key that names a preferred lens.
+const LENS_KEY: &str = "lens=";
+
+/// The IDE lens's slug, which the older `ide/` form implies.
+const IDE_LENS: &str = "ide";
+
+/// The Explorer lens was called "All" before it was renamed. A link with the old slug reads as the
+/// new one, so a saved or shared link keeps working.
+const LEGACY_ALL_LENS: &str = "all";
+const EXPLORER_LENS: &str = "explorer";
+
 impl View {
     /// The word this view is written as in a link.
     ///
@@ -49,6 +73,7 @@ impl View {
             View::Logs => "logs",
             View::Ide { .. } => "ide",
             View::Explorer { .. } => "explorer",
+            View::Query { .. } => "queries",
             View::Terminal { .. } => "terminal",
             View::Teams { .. } => "teams",
             View::Agents { .. } => "agents",
@@ -66,11 +91,29 @@ pub struct NotALink;
 
 impl fmt::Display for Destination {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{SCHEME}{}/{}", self.project, self.view.slug())?;
+        // A file with the IDE lens is the older `ide/` form. Any other file is a node address.
+        let lens = match (&self.view, self.lens.as_deref()) {
+            (View::Ide { .. }, Some(IDE_LENS)) => None,
+            (_, lens) => lens,
+        };
+        let slug = match (&self.view, self.lens.as_deref()) {
+            (View::Ide { .. }, Some(IDE_LENS)) => "ide",
+            (View::Ide { .. }, _) => FILES,
+            (view, _) => view.slug(),
+        };
+        write!(f, "{SCHEME}{}", self.project)?;
+        if let Some(workspace) = self
+            .workspace
+            .as_deref()
+            .filter(|_| takes_workspace(&self.view))
+        {
+            write!(f, "@{}", encode_workspace(workspace))?;
+        }
+        write!(f, "/{slug}")?;
         match &self.view {
             View::Control | View::Kb | View::Git | View::Db | View::Logs => {}
             View::Ide { key } => write!(f, "/{}", encode(key))?,
-            View::Explorer { path } => write!(f, "/{}", encode(path))?,
+            View::Explorer { path } | View::Query { path } => write!(f, "/{}", encode(path))?,
             View::Terminal { pane } => write!(f, "/{pane}")?,
             View::Help { page } => write!(f, "/{}", encode(page))?,
             View::Teams { selection, tab } => {
@@ -93,6 +136,9 @@ impl fmt::Display for Destination {
             View::Agents { agent } => write!(f, "/{agent}")?,
             View::Tasks { task } => write!(f, "/{task}")?,
             View::Chat { chat } => write!(f, "/{chat}")?,
+        }
+        if let Some(lens) = lens {
+            write!(f, "?{LENS_KEY}{lens}")?;
         }
         if let Some(locus) = &self.locus {
             write!(f, "#{}", print_locus(locus))?;
@@ -123,15 +169,46 @@ pub fn parse_link(text: &str, current: Option<ProjectId>) -> Result<Destination,
         Some(cut) => (&rest[..cut], Some(&rest[cut + 1..])),
         None => (rest, None),
     };
+    // The last `?` followed by `lens=` is the query mark. Any other `?` stays part of the path, as
+    // it did before links had a query. The printer writes a `?` inside a path as `%3F`.
+    let (head, query) = match head
+        .rfind('?')
+        .filter(|cut| head[cut + 1..].starts_with(LENS_KEY))
+    {
+        Some(cut) => (&head[..cut], Some(&head[cut + 1..])),
+        None => (head, None),
+    };
+    let mut lens = match query {
+        Some(query) => Some(parse_lens(query)?),
+        None => None,
+    };
     let mut parts = head.splitn(3, '/');
     let named = parts.next().ok_or(NotALink)?;
+    // `<project>@<workspace>` names a workspace of the project (§11). An empty name is no link.
+    let (named, workspace) = match named.split_once('@') {
+        Some((_, "")) => return Err(NotALink),
+        Some((named, workspace)) => (named, Some(decode(workspace)?)),
+        None => (named, None),
+    };
     let project = match named {
         HERE => current.ok_or(NotALink)?,
         id => id.parse().map_err(|_| NotALink)?,
     };
     let slug = parts.next().ok_or(NotALink)?;
     let item = parts.next();
-    let view = parse_view(slug, item)?;
+    // `ide/<path>` is `files/<path>?lens=ide`. A query that names a lens of its own wins.
+    if slug == "ide" && lens.is_none() {
+        lens = Some(IDE_LENS.to_string());
+    }
+    let view = match slug {
+        FILES => parse_view("ide", item)?,
+        slug => parse_view(slug, item)?,
+    };
+    // Only a project file or folder follows the workspace. A store query, the KB and the
+    // databases are the project's, and a workspace on them is a different string.
+    if workspace.is_some() && !takes_workspace(&view) {
+        return Err(NotALink);
+    }
     let locus = match frag {
         Some(frag) => parse_locus(&decode(frag)?)?,
         None => None,
@@ -139,8 +216,40 @@ pub fn parse_link(text: &str, current: Option<ProjectId>) -> Result<Destination,
     Ok(Destination {
         project,
         view,
+        lens,
+        workspace,
         locus,
     })
+}
+
+/// Whether a view names a node that follows the workspace: a project file or folder (§11).
+fn takes_workspace(view: &View) -> bool {
+    matches!(view, View::Ide { .. } | View::Explorer { .. })
+}
+
+/// A workspace name in the project segment: [`encode`], and `/` and `@` escaped too, so a branch
+/// such as `feat/storage` stays one segment (`feat%2Fstorage`).
+fn encode_workspace(name: &str) -> String {
+    encode(name).replace('/', "%2F").replace('@', "%40")
+}
+
+/// The query of a link: `lens=<slug>`, and nothing else. A slug is lowercase letters, digits,
+/// `-` and `_`, as a rail mode's is.
+fn parse_lens(query: &str) -> Result<String, NotALink> {
+    let slug = query.strip_prefix(LENS_KEY).ok_or(NotALink)?;
+    let valid = !slug.is_empty()
+        && slug
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');
+    if valid {
+        Ok(if slug == LEGACY_ALL_LENS {
+            EXPLORER_LENS.to_string()
+        } else {
+            slug.to_string()
+        })
+    } else {
+        Err(NotALink)
+    }
 }
 
 /// The view a slug names, with whatever followed it — which the slug alone says how to read.
@@ -172,6 +281,11 @@ fn parse_view(slug: &str, item: Option<&str>) -> Result<View, NotALink> {
             let path = decode(item.ok_or(NotALink)?)?;
             path_ok(&path)?;
             Ok(View::Explorer { path })
+        }
+        "queries" => {
+            let path = decode(item.ok_or(NotALink)?)?;
+            path_ok(&path)?;
+            Ok(View::Query { path })
         }
         "terminal" => Ok(View::Terminal {
             pane: one()?.parse::<PaneId>().map_err(|_| NotALink)?,
@@ -324,13 +438,13 @@ fn path_ok(path: &str) -> Result<(), NotALink> {
 }
 
 /// Escape exactly what the grammar would otherwise read: the escape mark, the fragment mark, the
-/// space that ends a link in running prose, and the control bytes. **UTF-8 passes through raw**,
-/// because a link to `_docs/café.md` is meant to be read by a person.
+/// query mark, the space that ends a link in running prose, and the control bytes. **UTF-8 passes
+/// through raw**, because a link to `_docs/café.md` is meant to be read by a person.
 fn encode(text: &str) -> String {
     let mut out: Vec<u8> = Vec::with_capacity(text.len());
     for byte in text.bytes() {
         match byte {
-            b'%' | b'#' | b' ' | 0x00..=0x1f | 0x7f => {
+            b'%' | b'#' | b'?' | b' ' | 0x00..=0x1f | 0x7f => {
                 out.extend_from_slice(format!("%{byte:02X}").as_bytes())
             }
             _ => out.push(byte),
@@ -465,6 +579,8 @@ pub fn resolve_relative(project: ProjectId, doc_path: &str, target: &str) -> Opt
             view: View::Ide {
                 key: doc_path.to_string(),
             },
+            lens: None,
+            workspace: None,
             locus: parse_locus(&decode(frag).ok()?).ok()?,
         });
     }
@@ -512,6 +628,8 @@ pub fn resolve_relative(project: ProjectId, doc_path: &str, target: &str) -> Opt
         view: View::Ide {
             key: stack.join("/"),
         },
+        lens: None,
+        workspace: None,
         locus: match frag {
             Some(frag) => parse_locus(&decode(frag).ok()?).ok()?,
             None => suffix,

@@ -30,6 +30,15 @@ use crate::state::teams::{TeamsInspectorTab, TeamsSelection};
 pub struct Destination {
     pub project: ProjectId,
     pub view: View,
+    /// The lens the link asks for, by its rail slug (`?lens=<slug>`, `inbox-unified-explorer`
+    /// §8.1). A preference, not a part of the place: arrival uses it only when that lens shows the
+    /// node (`AppState::lens_for_file`). A slug that names no lens is kept and ignored.
+    pub lens: Option<String>,
+    /// The workspace the link names (`kubiq://<project>@<workspace>/…`, `inbox-unified-explorer`
+    /// §11): a workspace's root id, or the branch checked out there. `None` is the workspace on
+    /// screen. Only a project file or folder takes one. Arrival switches to that workspace
+    /// (`AppState::navigate`).
+    pub workspace: Option<String>,
     pub locus: Option<Locus>,
 }
 
@@ -38,14 +47,18 @@ impl Destination {
         Self {
             project,
             view,
+            lens: None,
+            workspace: None,
             locus: None,
         }
     }
 
-    /// Whether two destinations are the same *place*, the locus ignored. What "already there"
-    /// means, and what recents dedupe on.
+    /// Whether two destinations are the same *place*, the locus and the lens ignored. What
+    /// "already there" means, and what recents dedupe on.
     pub fn same_place(&self, other: &Destination) -> bool {
-        self.project == other.project && self.view == other.view
+        self.project == other.project
+            && self.workspace == other.workspace
+            && self.view == other.view
     }
 
     /// Whether this place will still exist tomorrow, and so may be written down.
@@ -74,7 +87,7 @@ impl Destination {
             View::Db => "Databases".into(),
             View::Logs => "Logs".into(),
             View::Ide { key } => crate::state::editor::from_tab_key(key).0,
-            View::Explorer { path } => path.clone(),
+            View::Explorer { path } | View::Query { path } => path.clone(),
             View::Terminal { .. } => "Terminal".into(),
             View::Teams { .. } => "Teams".into(),
             View::Agents { .. } => "Agents".into(),
@@ -101,6 +114,11 @@ pub enum View {
         key: String,
     },
     Explorer {
+        path: String,
+    },
+    /// A file of the project's query store, by its path in the store (`queries/<path>`,
+    /// `inbox-unified-explorer` §8.1). It opens as an item tab in the DB lens.
+    Query {
         path: String,
     },
     Terminal {

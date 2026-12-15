@@ -81,7 +81,7 @@ impl Fixture {
         cx.run_until_parked();
     }
 
-    /// The saved arrangement as it stands: every `kubiq.file` leaf in the dock's dump, by tab key.
+    /// The saved arrangement as it stands: every `kubiq.item` leaf in the dock's dump, by tab key.
     ///
     /// This is the round trip the panic was on the far side of — `DockArea::dump` is what reads
     /// every panel in the tree — so a dump that comes back with the file in it is the whole of the
@@ -106,11 +106,11 @@ impl Fixture {
     }
 }
 
-/// Every `kubiq.file` leaf's tab key, wherever it sits in the tree.
+/// Every `kubiq.item` leaf's tab key, wherever it sits in the tree.
 fn collect_file_leaves(value: &serde_json::Value, into: &mut Vec<String>) {
     match value {
         serde_json::Value::Object(map) => {
-            if map.get("panel_name").and_then(|name| name.as_str()) == Some("kubiq.file")
+            if map.get("panel_name").and_then(|name| name.as_str()) == Some("kubiq.item")
                 && let Some(key) = map
                     .get("info")
                     .and_then(|info| info.get("panel"))

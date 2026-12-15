@@ -138,16 +138,20 @@ impl PlanJob {
         let two = |a: &str, b: &str| [a.to_string(), b.to_string()];
         let (compare, keep) = match self.before {
             Before::Keep => (None, true),
-            Before::Plan(old) => (Some((compare(&old, &all[index]), two("Before", "After"))), false),
+            Before::Plan(old) => (
+                Some((compare(&old, &all[index]), two("Before", "After"))),
+                false,
+            ),
             Before::Raw(text, labels) => (
                 kubiq_db::pg::plan::analyze(&text)
                     .ok()
                     .map(|after| (compare(&all[index], &after), labels)),
                 false,
             ),
-            Before::None if count >= 2 => {
-                (Some((compare(&all[0], &all[1]), two("Plan 1", "Plan 2"))), false)
-            }
+            Before::None if count >= 2 => (
+                Some((compare(&all[0], &all[1]), two("Plan 1", "Plan 2"))),
+                false,
+            ),
             Before::None => (None, false),
         };
         let analysis = all.swap_remove(index);
@@ -1049,7 +1053,10 @@ mod tests {
             Some(DbConnId::generate()),
             None,
             "SELECT * FROM orders WHERE note = 'secret'".into(),
-            PLAN.replace("\"Relation Name\": \"orders\"", "\"Relation Name\": \"orders\",\n \"Filter\": \"(note = 'secret'::text)\"\n"),
+            PLAN.replace(
+                "\"Relation Name\": \"orders\"",
+                "\"Relation Name\": \"orders\",\n \"Filter\": \"(note = 'secret'::text)\"\n",
+            ),
         );
         t.redact = true;
         let (project, id) = (ProjectId::generate(), DbPlanId::generate());
@@ -1062,16 +1069,31 @@ mod tests {
         let prompt = t.ask_prompt(project, id, AskAbout::Plan);
         assert!(prompt.contains(&format!("kubiq://{project}/db/plan/{id}#node=1")));
         assert!(prompt.contains("redacted"));
-        assert!(!prompt.contains("orders"), "the prompt never pastes the plan");
+        assert!(
+            !prompt.contains("orders"),
+            "the prompt never pastes the plan"
+        );
         let node = t.ask_prompt(project, id, AskAbout::Node(3));
-        assert!(node.contains("node 3") && node.contains("#node=3"), "{node}");
+        assert!(
+            node.contains("node 3") && node.contains("#node=3"),
+            "{node}"
+        );
         assert!(!node.contains("try_index"), "no HypoPG, no try_index");
         t.hypopg = Some(true);
-        assert!(t.ask_prompt(project, id, AskAbout::Plan).contains("try_index"));
+        assert!(
+            t.ask_prompt(project, id, AskAbout::Plan)
+                .contains("try_index")
+        );
         if let Some(first) = t.analysis.as_ref().unwrap().findings.first().cloned() {
             let fix = t.ask_prompt(project, id, AskAbout::Finding(0));
-            assert!(fix.contains(&format!("Fix finding 0 (\"{}\")", first.title)), "{fix}");
-            assert!(fix.contains(&format!("#node={}", first.node.unwrap_or(1))), "{fix}");
+            assert!(
+                fix.contains(&format!("Fix finding 0 (\"{}\")", first.title)),
+                "{fix}"
+            );
+            assert!(
+                fix.contains(&format!("#node={}", first.node.unwrap_or(1))),
+                "{fix}"
+            );
         }
     }
 
@@ -1083,7 +1105,10 @@ mod tests {
         assert!(t.can_try());
         t.trying = Some((DbQueryId::generate(), "CREATE INDEX ON t (v)".into()));
         assert!(!t.can_try(), "one at a time");
-        assert!(t.is_running(), "a Try blocks Re-explain and Stop cancels it");
+        assert!(
+            t.is_running(),
+            "a Try blocks Re-explain and Stop cancels it"
+        );
         t.trying = None;
         t.conn = None;
         assert!(!t.can_try(), "a pasted plan has nowhere to try");
@@ -1273,7 +1298,10 @@ mod tests {
         assert_eq!(back.file.as_deref(), Some("plans/x.pgplan.md"));
         let kept = doc_now("plans/x.pgplan.md", &saved, Some(t));
         assert_eq!(kept.index, 1);
-        assert_eq!(t_export(&kept), ("pasted.txt".to_string(), kept.raw.clone()));
+        assert_eq!(
+            t_export(&kept),
+            ("pasted.txt".to_string(), kept.raw.clone())
+        );
     }
 
     /// A document's tab, its job run on this thread.
@@ -1310,7 +1338,10 @@ mod tests {
     fn an_older_job_is_dropped_and_reading_shows() {
         let mut t = DbPlanTab::pasted();
         let (old, old_job) = t.job(PLAN.into(), Before::None);
-        let (new, new_job) = t.job("Seq Scan on a  (cost=0.00..1.00 rows=1 width=4)".into(), Before::None);
+        let (new, new_job) = t.job(
+            "Seq Scan on a  (cost=0.00..1.00 rows=1 width=4)".into(),
+            Before::None,
+        );
         assert_eq!(t.reading, Some(new));
         t.apply(old, old_job.run());
         assert!(t.analysis.is_none() && t.reading == Some(new));

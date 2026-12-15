@@ -33,12 +33,19 @@ impl AppState {
         self.tab_names.get(kind).cloned()
     }
 
+    /// Whether the window has built a panel of this kind: one in the dock or queued for it.
+    pub fn holds_panel(&self, kind: &PanelKind) -> bool {
+        self.panels.contains_key(kind)
+    }
+
     /// Whether a tab is pinned — protected from close. A file's lives on the file itself, since
     /// it is the one pin that is written down; a terminal or a chat tab's is `pinned_tabs`.
     pub fn tab_pinned(&self, kind: &PanelKind, cx: &App) -> bool {
         match kind {
-            PanelKind::File(key) => self.file(key, cx).is_some_and(|file| file.pinned),
-            PanelKind::Kb(key) => self.kb_doc(key, cx).is_some_and(|doc| doc.pinned),
+            PanelKind::Item(item) if !item.is_doc() => {
+                self.item_file(item, cx).is_some_and(|file| file.pinned)
+            }
+            PanelKind::Item(item) => self.kb_doc(&item.tab, cx).is_some_and(|doc| doc.pinned),
             _ => self.pinned_tabs.contains(kind),
         }
     }
@@ -58,30 +65,50 @@ impl AppState {
         }
     }
 
+    /// Put an item tab on one of its facets, a press on its subtab row (`ui::item`). The node's
+    /// default facet is not written down: the map holds only a choice away from it.
+    pub fn set_item_facet(
+        &mut self,
+        item: crate::state::item::ItemKey,
+        facet: crate::state::item::FacetId,
+        cx: &mut Context<Self>,
+    ) {
+        let node = item.describe(self.project(cx));
+        match crate::ext::facet::for_node(&node).first() {
+            Some(first) if first.id == facet => {
+                self.item_facets.remove(&item);
+            }
+            _ => {
+                self.item_facets.insert(item, facet);
+            }
+        }
+        cx.notify();
+    }
+
     /// Flip whether a tab is pinned, the rename menu's Pin/Unpin row.
     pub fn toggle_tab_pin(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
         match &kind {
-            PanelKind::File(key) => {
-                let Some(project) = self.project(cx) else {
+            PanelKind::Item(item) if !item.is_doc() => {
+                let Some(project) = self.item_root(item, cx) else {
                     return;
                 };
                 let Some(open) = self.projects.get_mut(&project) else {
                     return;
                 };
-                let Some(file) = open.editor.find_key_mut(key) else {
+                let Some(file) = open.editor.find_key_mut(&item.tab) else {
                     return;
                 };
                 file.pinned = !file.pinned;
                 self.remember(project, cx);
             }
-            PanelKind::Kb(key) => {
+            PanelKind::Item(item) => {
                 let Some(project) = self.project(cx) else {
                     return;
                 };
                 let Some(open) = self.projects.get_mut(&project) else {
                     return;
                 };
-                let Some(doc) = open.kb.doc_mut(key) else {
+                let Some(doc) = open.kb.doc_mut(&item.tab) else {
                     return;
                 };
                 doc.pinned = !doc.pinned;
@@ -338,7 +365,7 @@ impl AppState {
     /// mode had, and the explorer is not named by a blob until one exists.
     pub(crate) fn queue_kb_furniture(&mut self) {
         self.pending_panels
-            .push(PanelEdit::Open(PanelKind::KbExplorer));
+            .push(PanelEdit::Open(PanelKind::Explorer));
     }
 
     /// Queue the DB screen's own panel into its home region — the left-edge explorer, for
@@ -346,7 +373,7 @@ impl AppState {
     /// opened from the explorer.
     pub(crate) fn queue_db_furniture(&mut self) {
         self.pending_panels
-            .push(PanelEdit::Open(PanelKind::DbExplorer));
+            .push(PanelEdit::Open(PanelKind::Explorer));
     }
 
     /// The same for the three other screens with a side panel of their own: the IDE's file
@@ -364,6 +391,248 @@ impl AppState {
         if let Some(furniture) = mode.spec().and_then(|spec| spec.furniture) {
             furniture(self);
         }
+    }
+
+    /// Arrive in a lens whose arrangement is already on screen, or was just restored.
+    ///
+    /// The lens's own explorer is put in its home region when the window holds none — the shared
+    /// tree may have been arranged in another lens. The tab the lens last had in front comes back,
+    /// while the window still holds it.
+    pub(super) fn arrive_in_lens(&mut self, mode: RailMode) {
+        let explorer = mode
+            .spec()
+            .and_then(|spec| spec.side_furniture)
+            .and_then(|furniture| furniture(Region::Left));
+        if let Some(kind) = explorer
+            && !self.panels.contains_key(&kind)
+        {
+            self.pending_panels.push(PanelEdit::Open(kind));
+        }
+        if let Some(kind) = self.workbench.lens_tabs.get(&mode).cloned()
+            && self.panels.contains_key(&kind)
+        {
+            self.pending_panels.push(PanelEdit::Reveal(kind));
+        }
+    }
+
+    /// The lens a tab opens in when it is opened from outside the lens on screen (§8.2): the
+    /// enabled lens whose `home_for` names the tab's node kind, else the first enabled lens that
+    /// admits it, else All.
+    pub fn home_lens(&self, kind: &PanelKind, cx: &App) -> RailMode {
+        use crate::state::node::NodeKind;
+        let node = match kind {
+            PanelKind::Item(item) if item.is_doc() => Some(NodeKind::Document),
+            PanelKind::Item(item) if item.is_query_file() => Some(NodeKind::QueryFile),
+            PanelKind::Item(_) => Some(NodeKind::File),
+            other if other.db_key().is_some() => Some(NodeKind::Table),
+            _ => None,
+        };
+        let lenses: Vec<(RailMode, &crate::ext::rail::LensSpec)> = crate::ext::rail::modes()
+            .iter()
+            .filter_map(|spec| Some((RailMode(spec.id), spec.lens.as_ref()?)))
+            .filter(|(mode, _)| self.mode_enabled(*mode, cx))
+            .collect();
+        node.and_then(|node| {
+            lenses
+                .iter()
+                .find(|(_, lens)| lens.home_for.contains(&node))
+        })
+        .or_else(|| lenses.iter().find(|(_, lens)| (lens.admits)(kind)))
+        .map(|(mode, _)| *mode)
+        .unwrap_or(RailMode::EXPLORER)
+    }
+
+    /// The lens a project file or folder opens in (§8.2). The first lens that shows the node wins:
+    /// the lens `named` (a link's `?lens=`), the current lens, the node kind's home lens, then All.
+    /// From a full mode the current lens is skipped. Link arrival and Reveal in Explorer both ask
+    /// this.
+    pub fn lens_for_file(
+        &self,
+        path: &str,
+        is_dir: bool,
+        named: Option<&str>,
+        cx: &App,
+    ) -> RailMode {
+        use crate::state::node::NodeKind;
+        let kb_folders = ui::explorer::kb_folders(self, cx);
+        let tab = PanelKind::item(path);
+        let shows = |mode: RailMode| {
+            self.mode_enabled(mode, cx)
+                && mode
+                    .spec()
+                    .and_then(|spec| spec.lens.as_ref())
+                    .is_some_and(|lens| lens_shows_file(lens, &tab, path, is_dir, &kb_folders))
+        };
+        // A query file is a file too: when its home lens does not show it, the file's home may.
+        let kinds: &[NodeKind] = match &tab {
+            _ if is_dir => &[NodeKind::Folder],
+            PanelKind::Item(item) if item.is_query_file() => &[NodeKind::QueryFile, NodeKind::File],
+            _ => &[NodeKind::File],
+        };
+        let named = named.and_then(|slug| {
+            crate::ext::rail::modes()
+                .iter()
+                .find(|spec| spec.slug == slug && spec.lens.is_some())
+                .map(|spec| RailMode(spec.id))
+        });
+        let current = Some(self.workbench.rail_mode).filter(|mode| mode.is_lens());
+        let home = kinds.iter().find_map(|kind| {
+            crate::ext::rail::modes()
+                .iter()
+                .filter(|spec| {
+                    spec.lens
+                        .as_ref()
+                        .is_some_and(|l| l.home_for.contains(kind))
+                })
+                .map(|spec| RailMode(spec.id))
+                .find(|mode| shows(*mode))
+        });
+        named
+            .filter(|mode| shows(*mode))
+            .or(current.filter(|mode| shows(*mode)))
+            .or(home)
+            .unwrap_or(RailMode::EXPLORER)
+    }
+
+    /// Make sure the lens on screen shows a node of `root` whose tab is `kind` (§8.2): the current
+    /// lens stays when it draws `root` and admits the tab, and the tab's home lens comes up
+    /// otherwise.
+    pub fn land_for(
+        &mut self,
+        root: crate::state::node::RootKind,
+        kind: &PanelKind,
+        cx: &mut Context<Self>,
+    ) {
+        let shows = self
+            .workbench
+            .rail_mode
+            .spec()
+            .and_then(|spec| spec.lens.as_ref())
+            .is_some_and(|lens| lens.roots.contains(&root) && (lens.admits)(kind));
+        if shows {
+            return;
+        }
+        let mode = self.home_lens(kind, cx);
+        if mode != self.workbench.rail_mode {
+            self.set_rail_mode(mode, cx);
+        }
+    }
+
+    /// Reveal the node a breadcrumb crumb names in the explorer, through the path Reveal in
+    /// Explorer takes for its source.
+    ///
+    /// `workspace` is the root the item tab reads from (`ItemKey::workspace`). A file crumb of a
+    /// tab of another workspace reveals the path in that workspace.
+    pub fn reveal_crumb(
+        &mut self,
+        target: crate::state::item::CrumbTarget,
+        workspace: Option<ProjectId>,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::state::item::CrumbTarget;
+        match target {
+            CrumbTarget::File(path) => {
+                if let Some(root) = workspace.or_else(|| self.project(cx)) {
+                    let view = crate::state::nav::View::Explorer { path };
+                    let mut dest =
+                        crate::state::nav::Destination::new(self.project_of(root, cx), view);
+                    dest.workspace = workspace.map(|root| root.to_string());
+                    self.navigate(dest, cx);
+                }
+            }
+            CrumbTarget::Kb(key) => self.reveal_kb_key(key, cx),
+            CrumbTarget::Query(path) => self.reveal_query_file(&path, cx),
+        }
+    }
+
+    /// Open a tab in its home lens and bring it to the front — what a pick in the hidden-unsaved
+    /// list does.
+    pub fn open_in_home_lens(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
+        let mode = self.home_lens(&kind, cx);
+        if mode != self.workbench.rail_mode {
+            self.set_rail_mode(mode, cx);
+        }
+        self.pending_panels.push(PanelEdit::Reveal(kind));
+        cx.notify();
+    }
+
+    /// Open the list a strip's hidden-unsaved mark asks for.
+    pub fn open_hidden_tabs(
+        &mut self,
+        kinds: Vec<PanelKind>,
+        at: (f32, f32),
+        cx: &mut Context<Self>,
+    ) {
+        if self.workbench.open_menu.is_some() {
+            self.close_menu(cx);
+        }
+        self.workbench.hidden_tabs = Some((kinds, at));
+        cx.notify();
+    }
+
+    /// Open the tab at this row of the hidden-unsaved list, and put the list away.
+    pub fn pick_hidden_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        let picked = self
+            .workbench
+            .hidden_tabs
+            .take()
+            .and_then(|(kinds, _)| kinds.into_iter().nth(index));
+        if let Some(kind) = picked {
+            self.open_in_home_lens(kind, cx);
+        }
+        cx.notify();
+    }
+
+    /// Put the hidden-unsaved list away.
+    pub fn dismiss_hidden_tabs(&mut self, cx: &mut Context<Self>) {
+        self.workbench.hidden_tabs = None;
+        cx.notify();
+    }
+
+    /// Move the tabs of the arrangements the KB and DB modes saved before the lenses shared one
+    /// into the shared one, and forget those arrangements.
+    ///
+    /// Runs once per project: the entries it reads are removed. Only the tabs move — the explorers
+    /// come back as lens furniture ([`Self::arrive_in_lens`]).
+    pub(super) fn adopt_legacy_lens_tabs(&mut self, project: ProjectId) {
+        let Some(open) = self.projects.get_mut(&project) else {
+            return;
+        };
+        let legacy: Vec<RailMode> = open
+            .prefs
+            .modes
+            .keys()
+            .copied()
+            .filter(|mode| mode.layout_slot() != *mode)
+            .collect();
+        if legacy.is_empty() {
+            return;
+        }
+        let mut kinds = Vec::new();
+        let mut pages = Vec::new();
+        for mode in legacy {
+            if let Some(blob) = open
+                .prefs
+                .modes
+                .remove(&mode)
+                .and_then(|saved| saved.layout)
+            {
+                kinds.extend(dock::kinds_in(&blob));
+                pages.extend(dock::admin_pages_in(&blob));
+            }
+        }
+        // An admin page saved under its old name opens its admin tab on that page, as it does in
+        // `settle_layout`. The first page a tab gets is the one it keeps.
+        for (key, page) in pages {
+            self.db_admin_pages.entry(key).or_insert(page);
+        }
+        for kind in kinds {
+            let tab = kind.home() == Region::Centre && kind != PanelKind::Centre;
+            if tab && !self.panels.contains_key(&kind) {
+                self.pending_panels.push(PanelEdit::Open(kind));
+            }
+        }
+        self.store_prefs(project);
     }
 
     /// Queue one panel into its home region — what a mode's `furniture` is written in terms of.
@@ -391,7 +660,15 @@ impl AppState {
         let wanted: Vec<String> = self
             .projects
             .get(&project)
-            .map(|open| open.editor.open.iter().map(|file| file.key()).collect())
+            .map(|open| {
+                // A backing buffer serves another root's tab and is not a tab of this root.
+                open.editor
+                    .open
+                    .iter()
+                    .filter(|file| !file.backing)
+                    .map(|file| file.key())
+                    .collect()
+            })
             .unwrap_or_default();
 
         for kind in self.panels.keys() {
@@ -402,7 +679,7 @@ impl AppState {
             }
         }
         for key in wanted {
-            let kind = PanelKind::File(key);
+            let kind = PanelKind::item(key);
             if !self.panels.contains_key(&kind) {
                 self.pending_panels.push(PanelEdit::Open(kind));
             }
@@ -424,7 +701,7 @@ impl AppState {
             }
         }
         for key in docs {
-            let kind = PanelKind::Kb(key);
+            let kind = PanelKind::item(key);
             if !self.panels.contains_key(&kind) {
                 self.pending_panels.push(PanelEdit::Open(kind));
             }
@@ -448,48 +725,20 @@ impl AppState {
             .unwrap_or_default();
         for (key, is_table) in db_keys {
             let kind = match is_table {
-                true => PanelKind::DbTable(key),
+                true => PanelKind::DbItem(key),
                 false => PanelKind::DbSql(key),
             };
             if !self.panels.contains_key(&kind) {
                 self.pending_panels.push(PanelEdit::Open(kind));
             }
         }
-        let roles: Vec<String> = self
+        let admins: Vec<String> = self
             .projects
             .get(&project)
-            .map(|open| open.db.roles.iter().map(|tab| tab.key.clone()).collect())
+            .map(|open| open.db.admins.iter().map(|tab| tab.key.clone()).collect())
             .unwrap_or_default();
-        for key in roles {
-            let kind = PanelKind::DbRoles(key);
-            if !self.panels.contains_key(&kind) {
-                self.pending_panels.push(PanelEdit::Open(kind));
-            }
-        }
-        let admin: Vec<PanelKind> = self
-            .projects
-            .get(&project)
-            .map(|open| {
-                let spaces = open.db.tablespaces.iter();
-                let settings = open.db.settings.iter();
-                spaces
-                    .map(|tab| PanelKind::DbTablespaces(tab.key.clone()))
-                    .chain(settings.map(|tab| PanelKind::DbSettings(tab.key.clone())))
-                    .collect()
-            })
-            .unwrap_or_default();
-        for kind in admin {
-            if !self.panels.contains_key(&kind) {
-                self.pending_panels.push(PanelEdit::Open(kind));
-            }
-        }
-        let activity: Vec<String> = self
-            .projects
-            .get(&project)
-            .map(|open| open.db.activity.iter().map(|tab| tab.key.clone()).collect())
-            .unwrap_or_default();
-        for key in activity {
-            let kind = PanelKind::DbActivity(key);
+        for key in admins {
+            let kind = PanelKind::DbAdmin(key);
             if !self.panels.contains_key(&kind) {
                 self.pending_panels.push(PanelEdit::Open(kind));
             }
@@ -511,7 +760,7 @@ impl AppState {
             .map(|open| open.db.objects.iter().map(|tab| tab.key.clone()).collect())
             .unwrap_or_default();
         for key in objects {
-            let kind = PanelKind::DbObject(key);
+            let kind = PanelKind::DbItem(key);
             if !self.panels.contains_key(&kind) {
                 self.pending_panels.push(PanelEdit::Open(kind));
             }
@@ -605,6 +854,8 @@ impl AppState {
         // The outline follows the tab on screen, and a tab switch does not pass through here on a
         // message — it is noticed in the frame that draws the new one.
         self.settle_outline(cx);
+        self.settle_foreign_items(cx);
+        self.settle_compares(cx);
         if self.pending_panels.is_empty() {
             return;
         }
@@ -791,6 +1042,11 @@ impl AppState {
                         .clone(),
                 )
             };
+            // A layout from before the admin tab names each page's own panel. The tab it restores
+            // into opens on that page.
+            for (key, page) in dock::admin_pages_in(&saved) {
+                self.db_admin_pages.insert(key, page);
+            }
             if !dock::restore(&dock, &saved, &mut build, window, cx) {
                 dock::default_layout(&dock, &mut build, window, cx, self.workbench.rail_mode);
             }
@@ -863,8 +1119,12 @@ impl AppState {
             }
             // A mode's own panels belong to that mode's blob. Putting one back here would leave a
             // panel this mode hides in this mode's tree.
+            // A tab from another workspace has no tab key, but it is a file tab all the same.
             let restorable = !kind.is_mode_owned()
-                && (kind.pane().is_some() || kind.tab_key().is_some() || on_screen.contains(&kind));
+                && (kind.pane().is_some()
+                    || kind.tab_key().is_some()
+                    || kind.item_key().is_some_and(|item| item.is_foreign())
+                    || on_screen.contains(&kind));
             if restorable {
                 let home = kind.home_in(self.workbench.rail_mode);
                 dock::add(&dock, &panel, home, window, cx);
@@ -989,13 +1249,15 @@ impl AppState {
             .unwrap_or_default();
         files.extend(docs);
         // The database tabs are in a key space of their own and have no view layout; `file_open`
-        // answers for them from the project's `DbState`. In DB mode the open *tables* are what the
-        // centre page steps aside for, so `any_file_open` is answered from them alone there.
+        // answers for them from the project's `DbState`.
         let db = self.open_project(cx).map(|open| &open.db);
-        let any_table = db.is_some_and(|db| db.any_table_open());
+        let lens = rail_mode
+            .or(Some(RailMode::IDE))
+            .and_then(|mode| mode.spec())
+            .and_then(|spec| spec.lens.as_ref());
 
-        let mut changed = false;
-        for (kind, panel) in &self.panels {
+        let mut each = Vec::with_capacity(self.panels.len());
+        for kind in self.panels.keys() {
             let key = kind.tab_key().or_else(|| kind.kb_key());
             let db_tab = kind.db_key();
             let browser_open = kind.browser_key().is_some_and(|key| {
@@ -1022,14 +1284,36 @@ impl AppState {
                     }),
                     None if kind.board_key().is_some() => board_enabled,
                     None if kind.browser_key().is_some() => browser_open,
+                    // A query store file is open while its SQL tab is.
+                    None if kind.item_key().is_some_and(|item| item.is_store_query()) => kind
+                        .item_key()
+                        .and_then(|item| item.query_address())
+                        .is_some_and(|address| {
+                            db.is_some_and(|db| db.query_tab(&address).is_some())
+                        }),
                     None => key.is_some_and(|key| files.contains_key(key)),
                 },
-                any_file_open: match rail_mode {
-                    Some(RailMode::DB) => any_table,
-                    _ => !files.is_empty(),
-                },
+                any_file_open: false,
             };
+            each.push((kind.clone(), at, key.map(str::to_string)));
+        }
+        // In a lens the centre steps aside for the open tabs the lens admits, and for no other.
+        // Outside one, any open file is enough.
+        let any_file_open = match lens {
+            Some(lens) => each.iter().any(|(kind, at, _)| {
+                at.file_open && kind.is_lens_governed() && (lens.admits)(kind)
+            }),
+            None => !files.is_empty(),
+        };
+
+        let mut changed = false;
+        for (kind, mut at, key) in each {
+            let Some(panel) = self.panels.get(&kind) else {
+                continue;
+            };
+            at.any_file_open = any_file_open;
             let drawn = kind.is_drawn(at);
+            let key = key.as_deref();
             let layout = key
                 .and_then(|key| files.get(key).copied())
                 .unwrap_or_default();
@@ -1046,6 +1330,73 @@ impl AppState {
         if changed {
             cx.notify();
         }
+        self.settle_hidden_marks(cx);
+    }
+
+    /// Whether a tab holds changes a close would lose: a file or a document with unsaved edits, or
+    /// a database tab with a pending batch. The hidden-unsaved mark counts these.
+    pub(crate) fn tab_dirty(&self, kind: &PanelKind, cx: &App) -> bool {
+        let db = self.open_project(cx).map(|open| &open.db);
+        match kind {
+            PanelKind::Item(item) if item.is_doc() => {
+                self.kb_doc(&item.tab, cx).is_some_and(|doc| doc.dirty())
+            }
+            PanelKind::Item(item) => self.item_file(item, cx).is_some_and(|file| file.dirty()),
+            PanelKind::DbItem(key) => db.is_some_and(|db| db.item_close_blocked(key)),
+            PanelKind::DbAdmin(key) => db.is_some_and(|db| db.admin_close_blocked(key)),
+            _ => false,
+        }
+    }
+
+    /// Decide which strip's hidden-unsaved mark lists which tabs. A drawn group lists its own
+    /// hidden dirty tabs. A group with no tab on screen is not drawn, so its hidden dirty tabs go
+    /// on the first drawn group: the centre's first, else the first in any region. With no drawn
+    /// group, they go to `hidden_unplaced`, and the status bar shows them.
+    fn settle_hidden_marks(&mut self, cx: &App) {
+        let by_id: HashMap<PanelId, (&PanelKind, bool)> = self
+            .panels
+            .iter()
+            .map(|(kind, panel)| {
+                (
+                    PanelId::from(panel.entity_id()),
+                    (kind, panel.read(cx).is_visible()),
+                )
+            })
+            .collect();
+        let mut marks: HashMap<gpui_component::dock::NodeId, Vec<PanelKind>> = HashMap::new();
+        let mut carried = Vec::new();
+        let mut carrier = None;
+        for (_, node, panels) in dock::groups(&self.dock, cx) {
+            let held: Vec<(&PanelKind, bool)> = panels
+                .iter()
+                .filter_map(|id| by_id.get(id).copied())
+                .collect();
+            let drawn = held.iter().any(|(_, visible)| *visible);
+            let dirty: Vec<PanelKind> = held
+                .iter()
+                .filter(|(kind, visible)| !visible && self.tab_dirty(kind, cx))
+                .map(|(kind, _)| (*kind).clone())
+                .collect();
+            if !drawn {
+                carried.extend(dirty);
+                continue;
+            }
+            carrier.get_or_insert(node);
+            if !dirty.is_empty() {
+                marks.insert(node, dirty);
+            }
+        }
+        // With no group drawn at all, the status bar shows the mark.
+        if let Some(node) = carrier
+            && !carried.is_empty()
+        {
+            marks
+                .entry(node)
+                .or_default()
+                .extend(std::mem::take(&mut carried));
+        }
+        self.hidden_unplaced = carried;
+        *self.hidden_marks.borrow_mut() = marks;
     }
 
     /// Put back any panel the user dropped somewhere its kind forbids.
@@ -1080,4 +1431,19 @@ fn mode_side_furniture(mode: RailMode, region: Region) -> Option<PanelKind> {
     mode.spec()
         .and_then(|spec| spec.side_furniture)
         .and_then(|table| table(region))
+}
+
+/// Whether a lens shows a project file or folder (§8.2): it draws the project files root, its leaf
+/// filter passes the path, and it admits the file's tab. A folder has no tab, so only the first two
+/// apply to one.
+fn lens_shows_file(
+    lens: &crate::ext::rail::LensSpec,
+    tab: &PanelKind,
+    path: &str,
+    is_dir: bool,
+    kb_folders: &[String],
+) -> bool {
+    lens.roots.contains(&crate::state::node::RootKind::Files)
+        && (lens.leaves)(path, is_dir, kb_folders)
+        && (is_dir || (lens.admits)(tab))
 }

@@ -5,8 +5,8 @@ kind: wip
 status: draft
 summary: The design for bringing the database-explorer proof into the base as an opt-in rail mode after IDE — a fifth crate `kubiq-db` (the engine, drivers behind a feature), a database message family scoped by project, host-side sessions on worker threads with three read-only layers, connections in a tracked `db.toml` with passwords AES-256-GCM encrypted under a per-install key kept in the OS keychain, three new panel kinds (explorer left, table tabs centre, SQL tabs bottom), a Databases section in project settings, and the ordered work packages that build it.
 read_when: you are building any part of the DB rail mode — the `kubiq-db` crate, the database message family, the host's sessions or secrets, the explorer, table or SQL panels, or the Databases settings section
-updated: 2026-12-14
-verified: 2026-10-01
+updated: 2026-12-15
+verified: 2026-12-15
 code_anchors: [crates/kubiq/src/ui/rail.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/ui/kb/mod.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq-host/src/store/project_dir.rs, crates/kubiq-host/src/connectors/store.rs]
 depends_on: [tech-architecture, tech-transport, feat-workbench, tech-decisions, wip-kb]
 ---
@@ -266,19 +266,20 @@ IDE's** — registration order is rail order:
 | `opens_left`, `opens_right` | `true`, `false` |
 | `centre` | `ui::db::centre` — the "no table open" page over `ui::mark::backdrop`, `ui::kb::centre`'s twin |
 | `default_layout` | `ui::dock::default_db_layout`: explorer left, centre page, an empty right, an empty bottom the first SQL tab lands in |
-| `furniture`, `side_furniture` | `queue_db_furniture`; `Left → DbExplorer` |
+| `furniture`, `side_furniture` | `queue_db_furniture`; `Left → Explorer`, which draws the Databases section in this lens |
 | `on_enter` | `ask_db_connections_on_arrival` — sends `DbConnections` once |
+| `lens` | `lens::db()` — DB is a lens of the shared arrangement: its explorer, the jobs, its tabs and query files. `default_layout` is read only when that arrangement cannot be restored |
 
 **Three panel kinds** (`state/dock.rs`, one adapter arm each in `ui/dock/mod.rs`):
 
 | Kind | `name()` | Class / home | Drawn when | Payload |
 |---|---|---|---|---|
-| `DbExplorer` | `kubiq.db.explorer` | `Edge` / Left | project, DB mode | — |
+| `Explorer` (Databases section) | `kubiq.explorer` (`kubiq.db.explorer` restores as it) | `Edge` / Left | a lens whose roots include `Data` | — |
 | `DbTable(String)` | `kubiq.db.table` | `Centre` / Centre | project, DB mode, tab open | `db:<conn>:<database>:<schema>:<name>` |
 | `DbSql(String)` | `kubiq.db.sql` | `Free` / Bottom | project, DB mode, tab open | `dbsql:<session id>` |
 
-All three are mode-owned. `from_name` answers `DbExplorer` only; the two tabs are rebuilt from their
-payload, as `Kb(String)` is. A restored `DbTable` re-queries its first page; a restored `DbSql` gets
+All three are mode-owned. `from_name` answers the explorer only; the two tabs are rebuilt from their
+payload, as `Item(ItemKey)` is. A restored `DbTable` re-queries its first page; a restored `DbSql` gets
 its connection, database and text back from `ViewPrefs::db_sql_drafts` (the view blob, per machine,
 64 KiB a draft), with no result. Closing either sends `DbCloseSession`; a table with pending edits
 and a SQL tab mid-run ask first (`kit::confirm_modal`).
@@ -297,7 +298,7 @@ settings dialog open on the Databases section — `open_kb_settings`'s twin). Un
 the IDE explorer's, over a window-owned `db_filter` input: it filters the **loaded** nodes by name,
 case-insensitive, keeping each match's ancestors, and never fetches. The tree is `connection →
 database → [schema] → object group → object → columns`, one `DbTree` per first expansion, rows drawn
-with `kit::file_row`/`kit::twisty` and per-kind icons; a connection row carries a state word
+with the shared explorer row and body (`kit::tree_line`, `kit::tree_body`) and per-kind icons; a connection row carries a state word
 (`connecting`, `failed` with retry, a lock and `read-only`), a table row its approximate count
 right-aligned (`~12.3k`). Double-click on a table or view opens its `DbTable`. Every row has a
 right-click menu through `kit::context_menu`, `KbMenu`'s discipline (a pure `db_menu_entries`, a pick

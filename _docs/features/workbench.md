@@ -3,11 +3,11 @@ id: feat-workbench
 title: The workbench
 kind: feature
 status: draft
-summary: The window's shell — the activity rail and the ten modes it selects between, the dock of movable panels the user arranges around the centre, the titlebar and its navigator, the projects a window holds and the empty state one with none shows, the picker that adds, clones and opens them, project and application settings, the Tools dialog, the file picker any screen raises, and the status bar that reports on all of it. Each mode's own screen has a document of its own.
+summary: The window's shell — the activity rail and the eleven modes it selects between, the dock of movable panels the user arranges around the centre, the titlebar and its navigator, the projects a window holds and the empty state one with none shows, the picker that adds, clones and opens them, project and application settings, the Tools dialog, the file picker any screen raises, and the status bar that reports on all of it. Each mode's own screen has a document of its own.
 read_when: you are changing the window layout, the rail, the dock, where a panel may sit or when it is drawn, the titlebar, the navigator, the project picker, cloning a project, project or application settings, the Tools dialog, remote hosts, the file picker, vim mode, or the status bar
-updated: 2026-12-14
-verified: 2026-12-14
-code_anchors: [crates/kubiq/src/ext/panel.rs, crates/kubiq/src/app/extension.rs, crates/kubiq/src/state/workspace.rs, crates/kubiq/src/app/workspace.rs, crates/kubiq/src/ui/workspace.rs, crates/kubiq/tests/workspaces.rs, crates/kubiq/src/ui/trust.rs, crates/kubiq/src/app/browser.rs, crates/kubiq/src/state/browser.rs, crates/kubiq/src/ui/browser.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/onboarding.rs, crates/kubiq/src/state/onboarding.rs, crates/kubiq/src/ui/search.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/state/mod.rs, crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/windows.rs, crates/kubiq/src/state/when.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/tests/prefs.rs, crates/kubiq-host/src/projects.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/tab_menu.rs, crates/kubiq/src/ui/menus.rs, crates/kubiq/src/ext/menu.rs, crates/kubiq/src/ui/overflow_menu.rs, crates/kubiq/src/ui/new_project_menu.rs, crates/kubiq/src/ui/run_tool_menu.rs, crates/kubiq/src/ui/hidden_agents_menu.rs, crates/kubiq/tests/new_project.rs, crates/kubiq/tests/dock.rs, crates/kubiq/tests/mode_restore.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/ui/logs.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq/src/ui/rail.rs, crates/kubiq/src/ext/rail.rs, crates/kubiq/tests/rail_container.rs, crates/kubiq/src/ui/project_face.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/src/ui/project_menu.rs, crates/kubiq/src/ui/all_projects.rs, crates/kubiq/src/ui/empty.rs, crates/kubiq/src/ui/status_bar.rs, crates/kubiq/src/state/updates.rs, crates/kubiq/src/app/updates.rs, crates/kubiq/src/ui/size.rs, crates/kubiq/src/app/size.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ext/settings.rs, crates/kubiq/src/ui/sink/ext_demo.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/app/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/tests/settings.rs, crates/kubiq/tests/settings_container.rs, crates/kubiq/src/state/catalog.rs, crates/kubiq/src/app/catalog.rs, crates/kubiq/src/ui/catalog.rs, crates/kubiq/tests/catalog.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq-host/src/cli_shortcut.rs, crates/kubiq-host/src/shell_integration.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/tests/file_picker.rs, crates/kubiq/src/state/vim/mod.rs, crates/kubiq/src/state/vim/step.rs, crates/kubiq/src/state/vim/motion.rs, crates/kubiq/src/state/vim/object.rs, crates/kubiq/src/state/vim/search.rs, crates/kubiq/src/app/vim.rs, crates/kubiq/tests/vim.rs, crates/kubiq/src/state/nav.rs, crates/kubiq/src/state/nav/text.rs, crates/kubiq/src/state/navigator.rs, crates/kubiq/src/app/nav.rs, crates/kubiq/src/ui/navigator.rs, crates/kubiq/tests/nav.rs, crates/kubiq/tests/nav_text.rs, crates/kubiq/tests/bookmarks.rs, crates/kubiq/tests/navigator.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/clone.rs, crates/kubiq/src/app/clone.rs, crates/kubiq/src/ui/clone.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-host/src/repos/mod.rs, crates/kubiq-host/src/repos/list.rs, crates/kubiq-host/src/repos/clone.rs, crates/kubiq/src/state/remote.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq/src/app/ssh_connect.rs, crates/kubiq/src/app/unix_connect.rs, crates/kubiq/src/ui/remote_connect.rs, crates/kubiq/src/app/host_browse.rs, crates/kubiq/src/app/hosts.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/state/run_picker.rs, crates/kubiq/src/state/about.rs, crates/kubiq/src/app/about.rs, crates/kubiq/src/ui/about.rs, crates/kubiq/src/state/devtools.rs, crates/kubiq/src/app/devtools.rs, crates/kubiq/src/ui/devtools.rs, crates/kubiq/src/devtools/mod.rs, crates/kubiq/src/devtools/codec.rs, crates/kubiq/src/devtools/detect.rs, crates/kubiq/src/devtools/diff.rs, crates/kubiq/src/devtools/hash.rs, crates/kubiq/src/devtools/jwt.rs, crates/kubiq/src/devtools/lorem.rs, crates/kubiq/src/devtools/time.rs, crates/kubiq/src/devtools/uuids.rs, crates/kubiq/src/app/policy.rs, crates/kubiq/src/state/policy.rs, crates/kubiq/src/ui/policy.rs]
+updated: 2026-12-15
+verified: 2026-12-15
+code_anchors: [crates/kubiq/src/ext/panel.rs, crates/kubiq/src/app/extension.rs, crates/kubiq/src/state/workspace.rs, crates/kubiq/src/app/workspace.rs, crates/kubiq/src/ui/workspace.rs, crates/kubiq/tests/workspaces.rs, crates/kubiq/src/ui/trust.rs, crates/kubiq/src/app/browser.rs, crates/kubiq/src/state/browser.rs, crates/kubiq/src/ui/browser.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/mod.rs, crates/kubiq/src/app/onboarding.rs, crates/kubiq/src/state/onboarding.rs, crates/kubiq/src/ui/search.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/panels.rs, crates/kubiq/src/state/mod.rs, crates/kubiq/src/state/workbench.rs, crates/kubiq/src/state/windows.rs, crates/kubiq/src/state/when.rs, crates/kubiq/src/state/prefs.rs, crates/kubiq/tests/prefs.rs, crates/kubiq-host/src/projects.rs, crates/kubiq/src/ui/shell.rs, crates/kubiq/src/ui/ribbon.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/src/ui/dock/skin.rs, crates/kubiq/src/ui/tab_menu.rs, crates/kubiq/src/ui/menus.rs, crates/kubiq/src/ext/menu.rs, crates/kubiq/src/ui/overflow_menu.rs, crates/kubiq/src/ui/new_project_menu.rs, crates/kubiq/src/ui/run_tool_menu.rs, crates/kubiq/src/ui/hidden_agents_menu.rs, crates/kubiq/tests/new_project.rs, crates/kubiq/tests/dock.rs, crates/kubiq/tests/mode_restore.rs, crates/kubiq/src/ui/terminal.rs, crates/kubiq/src/ui/logs.rs, crates/kubiq/src/ui/outline.rs, crates/kubiq/src/ui/rail.rs, crates/kubiq/src/ext/rail.rs, crates/kubiq/tests/rail_container.rs, crates/kubiq/src/ui/project_face.rs, crates/kubiq/src/ui/titlebar.rs, crates/kubiq/src/ui/project_menu.rs, crates/kubiq/src/ui/all_projects.rs, crates/kubiq/src/ui/empty.rs, crates/kubiq/src/ui/status_bar.rs, crates/kubiq/src/state/updates.rs, crates/kubiq/src/app/updates.rs, crates/kubiq/src/ui/size.rs, crates/kubiq/src/app/size.rs, crates/kubiq/src/ui/kit/controls.rs, crates/kubiq/src/state/work.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/ext/settings.rs, crates/kubiq/src/ui/sink/ext_demo.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/app/settings.rs, crates/kubiq/src/state/settings.rs, crates/kubiq/src/ui/kit/settings.rs, crates/kubiq/tests/settings.rs, crates/kubiq/tests/settings_container.rs, crates/kubiq/src/state/catalog.rs, crates/kubiq/src/app/catalog.rs, crates/kubiq/src/ui/catalog.rs, crates/kubiq/tests/catalog.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq-host/src/cli_shortcut.rs, crates/kubiq-host/src/shell_integration.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/tests/file_picker.rs, crates/kubiq/src/state/vim/mod.rs, crates/kubiq/src/state/vim/step.rs, crates/kubiq/src/state/vim/motion.rs, crates/kubiq/src/state/vim/object.rs, crates/kubiq/src/state/vim/search.rs, crates/kubiq/src/app/vim.rs, crates/kubiq/tests/vim.rs, crates/kubiq/src/state/nav.rs, crates/kubiq/src/state/nav/text.rs, crates/kubiq/src/state/navigator.rs, crates/kubiq/src/app/nav.rs, crates/kubiq/src/ui/navigator.rs, crates/kubiq/tests/nav.rs, crates/kubiq/tests/nav_text.rs, crates/kubiq/tests/bookmarks.rs, crates/kubiq/tests/navigator.rs, crates/kubiq/src/app/projects.rs, crates/kubiq/src/state/clone.rs, crates/kubiq/src/app/clone.rs, crates/kubiq/src/ui/clone.rs, crates/kubiq-proto/src/repos.rs, crates/kubiq-host/src/repos/mod.rs, crates/kubiq-host/src/repos/list.rs, crates/kubiq-host/src/repos/clone.rs, crates/kubiq/src/state/remote.rs, crates/kubiq/src/app/remote_connect.rs, crates/kubiq/src/app/ssh_connect.rs, crates/kubiq/src/app/unix_connect.rs, crates/kubiq/src/ui/remote_connect.rs, crates/kubiq/src/app/host_browse.rs, crates/kubiq/src/app/hosts.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/state/run_picker.rs, crates/kubiq/src/state/about.rs, crates/kubiq/src/app/about.rs, crates/kubiq/src/ui/about.rs, crates/kubiq/src/state/devtools.rs, crates/kubiq/src/app/devtools.rs, crates/kubiq/src/ui/devtools.rs, crates/kubiq/src/devtools/mod.rs, crates/kubiq/src/devtools/codec.rs, crates/kubiq/src/devtools/detect.rs, crates/kubiq/src/devtools/diff.rs, crates/kubiq/src/devtools/hash.rs, crates/kubiq/src/devtools/jwt.rs, crates/kubiq/src/devtools/lorem.rs, crates/kubiq/src/devtools/time.rs, crates/kubiq/src/devtools/uuids.rs, crates/kubiq/src/app/policy.rs, crates/kubiq/src/state/policy.rs, crates/kubiq/src/ui/policy.rs, crates/kubiq/src/state/quick_open.rs, crates/kubiq/src/app/quick_open.rs, crates/kubiq/tests/quick_open.rs]
 depends_on: [tech-ui]
 review_cycle: monthly
 ---
@@ -70,7 +70,7 @@ repository, Agents with the parallel columns, Teams with the graph, Tasks with t
 board, Sink with the kitchen sink, Control with the stats screen, and the centre panel's tab is
 named for the mode. IDE fills it with the open files, one panel each, and the centre panel steps
 aside for as long as any is open. KB fills it with the one document its explorer selected. DB fills
-it with the table tabs its explorer opened, and with a page pointing at the explorer while none is
+it with the object tabs its explorer opened, and with a page pointing at the explorer while none is
 open; its SQL tabs live in the bottom region ([DB mode](./workbench-db.md)).
 
 **KB is the documents counterpart of IDE, and its explorer has several sources.** A source is a
@@ -142,10 +142,10 @@ comes back with the chat tab it was left with, and the same tab rather than a fr
 
 **A side panel defaults to the dock, and only a panel meaningful in exactly one mode stays out of
 it.** `PanelKind` (`state/dock.rs`) is the shared, draggable, per-window arrangement — `Terminal`,
-`Logs`, `Explorer`, `Chat`, `File`, `Search`, `Outline`, the Git family, `KbExplorer`, `Kb` (one open
-knowledge-base document, the same `OpenFile` a `File` panel draws — `wip/kb.md`), `AgentsExplorer`,
-the database trio `DbExplorer`, `DbTable(key)` and `DbSql(key)` (the last two rebuilt from their
-payload, as `Kb` is), `Board(slug)` (one non-closable centre tab per named task board) and the
+`Logs`, `Explorer` (the one explorer, a section per root the lens shows), `Chat`, `Item` (one open
+file or knowledge-base document — `wip/kb.md`), `Search`, `Outline`, the Git family,
+`AgentsExplorer`, the database tabs `DbItem(key)` (the object tab), `DbSql(key)` and `DbAdmin(key)` (rebuilt from their
+payload, as an `Item` is), `Board(slug)` (one non-closable centre tab per named task board) and the
 board's own `Task` panel all live there, so any of them can be dragged
 wherever the window is arranged that day; the board's popup flag only swaps that panel's *shape*,
 docked or modal, never whether the dock owns it. A screen that wants a panel with no meaning outside
@@ -403,7 +403,8 @@ changes the button reads "Discard changes and remove". Live agents are a refusal
 **A linked workspace wears a branch mark.** The rail badge of a project showing a linked workspace
 carries a branch mark centred under the project's initials, in the badge's own foreground — the
 project's tint on the rail, the on-accent ink on a filled badge. Its tooltip reads `project · branch`.
-The status bar branch item carries the same mark.
+The status bar branch item carries the same mark. A link may name a workspace, and an item tab may
+read from a workspace that is not on screen: "The workspace is a third axis" below says how.
 
 **A task or a mission finds its workspace through the catalogue.** The binding is on the
 `WorkspaceRecord` (`WorkspaceBinding::Task` or `Mission`), never on the task.
@@ -812,8 +813,14 @@ chip they wear.
 The span is not in the address, because the span is not part of the place: the same agent read on a
 canvas showing one project and on one showing six is the same agent, so a link built under the
 window span is one a window in the project span can follow. The fragment is `L42`,
-`L42-58`, `v=x,y,scale`, `n=key` or a heading slug. `%`, `#`, space and the control bytes are
-escaped and UTF-8 passes through raw, so a link stays readable. **The project is written as its id
+`L42-58`, `v=x,y,scale`, `n=key` or a heading slug. `%`, `#`, `?`, space and the control bytes are
+escaped and UTF-8 passes through raw, so a link stays readable. **A project file is a node
+address**, `files/<path>` (`inbox-unified-explorer` §8.1). An optional `?lens=<slug>` before the
+fragment names the lens to prefer, by its rail slug (`Destination::lens`). Only the last `?` that
+starts `lens=` is the query mark. Any other raw `?` stays part of the path, as it did before links
+had a query. A `lens=` with a bad slug is no link. `ide/<path>` is an alias of
+`files/<path>?lens=ide`, and the printer writes that pair as `ide/`, so old links and bookmarks still work. A query store file is
+`queries/<path>` (`View::Query`), and it opens in the DB lens. **The project is written as its id
 and drawn as its name**: a name is not stable and a bookmark from three weeks ago needs one that
 is. **Parsing is total** — a string that does not parse is not a link, and nothing at all happens.
 `Copy link` is on the explorer's row menu and on a file tab's menu.
@@ -2198,8 +2205,8 @@ mode.
 
 To add a panel: a `PanelKind` variant with its class, its home, its permanent name and its rule in
 `is_drawn()`, an arm in `ui::dock::body`, and the area module under `ui/`. One that a saved
-arrangement cannot rebuild from its name alone — as a file cannot, every file panel answering
-`kubiq.file` — also writes a payload in `dump()` and is read back out of it in `rebuild()`. To add a
+arrangement cannot rebuild from its name alone — as an item cannot, every file and document panel
+answering `kubiq.item` — also writes a payload in `dump()` and is read back out of it in `rebuild()`. To add a
 rail mode: **one registration**, not a variant (`D184`). `RailMode` is a `SlotId` newtype over the
 rail container, and a mode is a `RailModeSpec` handed to `ext::rail::register` — its group, label,
 note, slug, icon and `UiId`, its `Availability`, whether it needs a project, which side regions a
@@ -2341,9 +2348,9 @@ is pure logic and is tested without a frame in `crates/kubiq/tests/windows.rs`, 
 way the host does.
 
 `state/when.rs` renders a row's relative time at draw time from `last_opened_at`, and
-`state/prefs.rs` is the schema inside the opaque blob the host stores — one `ModeLayout` per rail
-mode in the `ViewPrefs::modes` map, each carrying that mode's region flags and a dock blob of its
-own, beside the files and folders a project reopens with, its untitled buffers (`scratch:
+`state/prefs.rs` is the schema inside the opaque blob the host stores — one `ModeLayout` per
+arrangement in the `ViewPrefs::modes` map, each carrying its region flags and a dock blob,
+keyed by `RailMode::layout_slot()` — beside the files and folders a project reopens with, its untitled buffers (`scratch:
 Vec<Scratch>`, a display name and the buffer's text) and pinned files (`pinned_files`), the point
 size field kept for a downgrade's sake (`content_font_size`, parsed and ignored — it is where the
 `4 -> 5` migration takes `InterfacePrefs.content_trim` from, the value of the most recently opened
@@ -2396,10 +2403,12 @@ changes / diff when that mode is what is being rebuilt — `add()` and `remove()
 how a terminal's and a file's panel join and leave, `holds()` is what stops a panel a restored
 arrangement already carries being added a second time, `enforce_placement()` puts back a panel
 dropped where its class forbids, and `restore()` rebuilds a saved arrangement or answers that it
-could not. `dump()` writes a file panel's payload through `file_payload()` and `rebuild()` reads it
-back through `file_from_payload()`, which is the one pair that keeps the shape on disk in one place;
-a `Kb` document writes and reads the same payload under its own panel name, so `rebuild()` tells the
-two apart by name before handing the key back as a `PanelKind::Kb` rather than a `PanelKind::File`.
+could not. `dump()` writes an item panel's payload through `file_payload()` and `rebuild()` reads it
+back through `key_from_payload()`. That pair keeps the shape on disk in one place. A file and a
+knowledge base document are both `PanelKind::Item(ItemKey)` (`state/item.rs`), saved under the one
+name `kubiq.item`. The key tells the two apart: `ItemKey::is_doc()` answers for a document's tab key.
+`rebuild()` also reads the two names used before the merge, `kubiq.file` and `kubiq.kb.doc`, as an
+item, so an arrangement saved by an older build restores.
 `ui/dock/skin.rs` implements the component library's
 three renderer traits and draws every pixel the library would otherwise style: the tab strip at the
 same height as `ui::kit::tab_strip`, the active tab marked on its bottom edge, the dot beside a tab,
@@ -2480,6 +2489,181 @@ which mode the project was left in only when `Preferences` arrives, so `apply_pr
 that mode's blob to `pending_layout` and, for a mode never arranged, its `default_for` flags to
 `pending_regions` and Git's own panels to `queue_git_furniture()` — a project left in Git opens on
 Git's screen, side panels and all, rather than wearing the IDE's regions.
+
+**The Explorer, IDE, KB and DB modes are lenses of one arrangement** (`inbox-unified-explorer` §5). A lens is
+a rail mode whose `RailModeSpec::lens` is `Some(LensSpec)` (`ext/rail.rs`): an `admits` filter over
+panel kinds and the node kinds it is home for. The base's four are in `ui/rail.rs`'s `lens`
+module. Explorer admits every kind a lens governs. It is first in the rail's PROJECT group (`ctrl-1`)
+and the mode a new project opens in (`ViewPrefs::default`). It was called All once. The saved id `kubiq.rail.all` (`RENAMED_IDS` in `ext/rail.rs`) and the link slug `?lens=all` (`parse_lens`) still read as Explorer. Its centre is the editor's, like IDE's
+(`RailMode::is_editor`). IDE admits the file explorer, the outline, search, references and every item and database
+tab. KB admits its explorer, the outline and documents. DB admits its explorer, the jobs, its tabs
+and query files (`ItemKey::is_query_file`). Every lens writes its arrangement under the IDE's entry
+(`RailMode::layout_slot`), so a switch between two lenses rebuilds nothing. `enter_rail_mode()`
+skips the restore and calls `arrive_in_lens()`, which queues the lens's left furniture when the
+window holds none and reveals the tab the lens last had in front (`WorkbenchState::lens_tabs`,
+written by `note_active_panel()`). `PanelKind::is_drawn()` asks the lens filter for every kind
+`is_lens_governed()` names, so a refused tab is hidden, not closed, and comes back in a lens that
+admits it. In a lens the centre page steps aside for the open tabs the lens admits, and for no
+others. A full mode draws no lens-governed panel. The arrangements KB and DB saved before the merge
+are read once, by `adopt_legacy_lens_tabs()`: their tabs are queued into the shared arrangement
+(`dock::kinds_in` lists a blob's panels), and the two entries are removed. An admin page saved there
+under its old name opens its admin tab on that page (`dock::admin_pages_in`), as in a restored
+layout. With two pages of one connection, the page its group displayed wins, and otherwise the
+first.
+
+**A hidden tab with unsaved changes stays visible as a mark** (§5.2). `AppState::tab_dirty()` says a
+tab holds changes a close would lose: a file or a document with unsaved edits, or a table, object
+or admin tab with a pending batch. `AppState::settle_hidden_marks()` runs after the visibility pass
+and writes, per tab group, the hidden dirty tabs its strip lists (`skin::HiddenMarks`, shared with
+the skin). A group with no tab on screen is not drawn, so its hidden dirty tabs go on the first
+drawn group: the centre's first, else the first in any region (`dock::groups`). With no drawn group
+at all, they go to `AppState::hidden_unplaced`, and the status bar draws the same mark. The skin
+draws one `● N` mark at the right of the strip, in the warning colour. A press hands the tabs across the
+`HiddenTabsRun` seam to `AppState::open_hidden_tabs()`, and `ui::tab_menu::hidden_overlay` lists
+them by path. A pick calls `open_in_home_lens()`: `home_lens()` chooses the enabled lens whose
+`home_for` names the tab's node kind, else the first enabled lens that admits the tab, else Explorer
+(§8.2). The window moves to that lens and reveals the tab.
+
+**One explorer draws every root a lens shows** (§6.1). `LensSpec::roots` names the root kinds
+(`state/node.rs`'s `RootKind`: `Files`, `Kb`, `Data`). `ui::explorer::render_sections` draws one
+section per kind, the databases' only while the project draws the DB mode. One section draws
+alone, as its panel did before: `ui::explorer::render`, `ui::kb::render` or
+`ui::db::explorer::render`. Several draw one above the other, each under a heading that folds it
+(`WorkbenchState::folded_roots`, `AppState::toggle_root_fold`). The tab is titled for what it shows
+(`ui::explorer::title`). The Explorer lens asks for the knowledge base's sources and the databases'
+connections on arrival, as their own lenses do. The IDE asks for the connections too, because it
+admits the database tabs and a restored one waits for them. Entering a project runs its mode's
+`on_enter` as a mode switch does, so a project that opens in a lens asks for what that lens lists.
+Each ask is sent only while the host has not answered (`loaded`). `KbExplorer` and `DbExplorer`
+are gone. A layout that names `kubiq.kb.explorer` or `kubiq.db.explorer` restores the one explorer.
+
+**A lens filters the project files with its leaf rule** (§5.3). `LensSpec::leaves` takes a row's
+project-relative path, whether it is a folder, and the KB folder sources inside the project
+(`ui::explorer::kb_folders`, which reads `\` as `/` on both sides). The DB lens draws folders and
+`.sql` files in any letter case (`state::item::is_query_path`, which `ItemKey::is_query_file` also
+asks). The KB lens draws its in-project KB folders, the folders above them and the documents in
+them. It draws the project files section only when the project holds such a folder. The IDE and
+All lenses draw every file. `AppState::settle_explorer_leaves()` gives the tree the filter of the
+lens on screen each frame (`ExplorerState::leaves`), and `drawn_rows()` and the keyboard's
+`visible_rows()` both apply it. So the rows drawn, the rows the arrows walk and the index a scroll
+is told are one list.
+
+**A link and Reveal in Explorer choose a file's lens by one rule** (§8.2).
+`AppState::lens_for_file()` takes the path, whether it is a folder, and the link's `?lens=`. The
+first enabled lens that shows the node wins: the named lens, the current lens, the home lens of the
+node kind (`Folder`, `File`, or `QueryFile` and then `File`), then Explorer. From a full mode the current
+lens is skipped. A lens shows a file when it draws the project files root, its leaf rule passes the
+path, and it admits the file's tab. `navigate()` asks it for `View::Ide` and `View::Explorer`.
+`select_file()` and `select_file_temporary()` ask it too while a lens is on screen, so a file never
+opens as a hidden tab. The KB lens draws project documents it does not admit, so a click on one
+moves to the lens the rule chooses, normally the IDE.
+Reveal in Explorer on a file tab is an explorer link, so it lands the same way, and
+`reveal_explorer()` unfolds the project files section. Reveal on a knowledge-base tab keeps the
+current lens when that lens draws the KB root and admits the tab, and moves to KB otherwise.
+
+**An item tab draws a breadcrumb over its body** (§6.2). `ItemKey::crumbs()` gives the root's
+label, then one crumb for each segment of the path. The root of a project file is "Files", of a
+query store file "Queries", and of a KB document the source's name. `ui::item::breadcrumb` draws
+the row (`theme::BREADCRUMB_HEIGHT`), with the last crumb in the text colour. A guest file has no
+breadcrumb. A press calls `AppState::reveal_crumb()`, which takes the path Reveal in Explorer takes
+for the source: a project path is an explorer link, a KB path goes to `reveal_kb_key()`, and a
+query path goes to `reveal_query_file()`. That one keeps a lens that draws the Queries section,
+else moves to the tab's home lens (`AppState::land_for()`), and unfolds the section. A crumb is not
+a menu of its siblings. The database object tab has no breadcrumb.
+
+**⌘P searches every source the lens on screen draws** (§8.3). The explorer's filter field is the
+one field. `state::quick_open::scope()` reads its text: `f:` searches project files, `k:` KB
+documents, `t:` tables and views, `q:` query store files, and `*` every source. With no prefix the
+field searches the roots the explorer draws (`ui::explorer::roots`). The Explorer lens is the exception:
+with no prefix it searches the project files alone (`AppState::quick_scope`), so the field stays the
+tree filter there, as in the IDE lens. When the scope is the project files alone, the field stays
+the tree filter. Any other scope, and any prefix, puts a flat hit list in
+place of the sections (`ui::explorer::quick_list`), under a heading per source. Only what the window
+holds is searched: the file tree and the KB trees as far as they are listed, the database tree's
+loaded tables and views, and the query store listing. A needle under three characters finds
+nothing. With no project files section (the KB lens with no in-project folder) the field sits at
+the top of the explorer. Down and Tab step the hit cursor (`WorkbenchState::quick_cursor`), Enter
+opens the hit under it, and Escape clears the field. `AppState::pick_quick_hit()` clears the field
+and opens the hit (`open_quick_target()`): a file through `navigate()` and so `lens_for_file()`, a
+document through `click_kb_row()`, a table through `open_db_node_table()`, and a query file through
+`open_query_file()`. Each of the last three first keeps a lens that draws the source and admits
+the tab, else moves to the tab's home lens (`land_for()`). There is no `o:` prefix and no bucket
+search, because the window has no object store source yet.
+
+**The workspace is a third axis beside the lens and the node** (§11, Phase 2 batch A). A link to a
+project file or folder may name a workspace after the project: `kubiq://<project>@<workspace>/files/<path>`.
+`Destination::workspace` holds it, and `state/nav/text.rs` prints and reads it. The stable spelling
+is the workspace's root id, and the main workspace's root id is the project's own. A branch name is
+read too, with its `/` written `%2F` (`feat%2Fstorage`). A store query, the KB and the databases
+are project-scoped, so a workspace on their links is not a link. `AppState::navigate()` resolves the
+name (`resolve_workspace()`: a root id of the project, else a branch in the host's rows, an open
+root's head or the catalogue's records), switches to that workspace through `switch_workspace()`,
+then arrives as before. A link with no workspace lands in the workspace on screen. A linked
+workspace's own id still names that workspace, as links written before Phase 2 did.
+`AppState::link_text()`, which **Copy link** uses, writes a file link of a linked workspace as
+`<project>@<root id>`. `NodeUri` carries the same slot. Project files and query files in the
+project follow the workspace pill, because each root has its own tree. The in-project KB folders
+follow it too: `ui::explorer::kb_folders()` reads the KB sources against the main workspace's
+folder, so the KB lens's leaf filter names the same relative folders in every workspace. KB sources
+outside the project, the connections and the query store are the project's. The item breadcrumb's
+root reads `Files ⎇ <branch>` while the item reads from a linked workspace or from one not on screen.
+
+**An item tab keeps the workspace it reads from** (§11). Each root keeps its own arrangement, so a
+tab normally reads from the root on screen. **Open in ⎇ <name>** on a project file's tab opens the
+same path as a tab of this arrangement that reads from another open root: `ItemKey::workspace`
+names that root, and the tab is `PanelKind::Item` of that key. The buffer lives in that root's
+editor (`AppState::read_in_root()`), so the bytes arrive and the save goes through the root's own
+`ReadProjectFile` and write. No message changed. That buffer is a backing buffer
+(`OpenFile::backing`): it is not a tab of that root, so a switch to the root opens no panel for it
+(`sync_file_panels()`) and the root's `open_files` does not write it down. Opening the same file
+from that root makes it a tab of the root. `PanelKind::tab_key()` answers `None` for such a
+tab, so the panel sync and the file activation of the root on screen leave it alone. A mode switch
+and an arrangement restore keep it all the same (`settle_layout()`). The tab wears
+the branch mark: its title reads `⎇ <branch> · <name>`, with a tooltip, and its git colour comes
+from that root's tree (`AppState::item_branch_mark()`, `root_label()`). Its right-click menu is
+**Hide**, **Close** and **Save**, then the workspace rows (`AppState::tab_workspace_rows()`, after a
+separator): **Follow** re-points it to the same path in the workspace on screen
+(`follow_item()`), and one **Open in ⎇ <name>** row stands for each other open root. Follow refuses
+with a toast when the shown tree lists the folder and the file is not in it
+(`explorer::is_listed_absent`). A tab of the root on screen offers the Open in rows only. Hide
+takes the tab alone and keeps the backing buffer with its edits (`hide_foreign_item()`). Close
+also drops the backing buffer, and refuses with a toast while it has unsaved edits
+(`close_foreign_item()`). ⌘S writes it to its root (`save_foreign_item()`). A save that cannot go
+out says why in a toast. A breadcrumb crumb reveals the path in the tab's root
+(`reveal_crumb()`). The saved layout writes `workspace` beside the tab's `key`
+(`ui::dock::item_payload`). A payload with no `workspace`, as every older layout wrote, is a tab of
+the root on screen. A restored tab whose root is not open opens that root in the background
+(`AppState::open_root()`, `ensure_item_root()`) and reads its file there
+(`settle_foreign_items()`). A tab whose root the window cannot open, for example a removed
+workspace, says so in place of its buffer (`item_root_unavailable()`). A link that names a
+workspace no root answers to lands in the workspace on screen and says so in a toast
+(`navigate()`). "Open workspaces" are the roots the window holds: the one on screen and those kept
+in the background after a switch.
+
+**In the Explorer lens each open workspace is a root** (§11, batch B). With two or more open
+workspaces, `ui::explorer::render_sections()` draws a files section per workspace
+(`AppState::explorer_workspace_roots()`, the one on screen first), each under a `⎇ <branch>`
+heading that folds it (`WorkbenchState::folded_workspaces`, memory only). The shown workspace's
+section is the explorer as before, with its header, filter and menus. The section of another
+workspace draws that root's tree read only (`workspace_section()`): a press on a folder opens it in
+that root (`toggle_folder_in()`), a press on a file opens a tab that keeps that workspace
+(`open_in_workspace_section()`, the batch A tab), and the right-click menu offers **Open** and
+**Compare with ⎇ <shown>** on a file (`workspace_row_menu_rows()`). The filter reaches the shown
+workspace's section only. The shared sources follow under one `SHARED` label, each under its own
+heading as before. With one open workspace, and in every other lens, the explorer is unchanged.
+
+**Compare with ⎇ <name>** opens a diff of a project file against the same path in another open
+workspace. A file row of the shown tree offers one row per other open workspace after **Open diff
+vs HEAD** (`ExplorerMenu::compare_with`, `ExplorerAction::CompareWith`). A file tab of the shown
+workspace offers the same rows in its right-click menu. A tab of another workspace offers
+**Compare with ⎇ <shown>** only (`item_compare_targets()`). `AppState::open_compare()` opens the
+file in the shown workspace if it is not open, reads it in the other root (`read_in_root()`), and
+opens a tab of `Subject::Compare(<other root>)`, key `compare:<root id>:<path>`, title
+`<name> · compare`, in the shown workspace's editor. `settle_compares()` waits for both buffers,
+then computes the diff in the window (`devtools::diff::line_diff`, the other workspace's text as
+the old side) and draws it with the diff viewer. A side that fails fails the tab with its reason. A
+side whose workspace the window cannot open, for example a removed one, fails the tab too.
+No message changed.
 
 **The bar menus are one list each, and the list carries its own actions** (`T-267`).
 `crate::ui::menus` is that list: a `MenuEntry` holds a label, an icon, a tooltip, an `enabled` and

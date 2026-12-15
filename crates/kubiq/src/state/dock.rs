@@ -104,7 +104,24 @@ pub struct Visibility {
     /// This panel's file is one of the project's open tabs. Meaningless for anything but a file.
     pub file_open: bool,
     /// The project on screen has at least one file open, which is what the centre steps aside for.
+    /// In a lens, only the open tabs the lens admits count.
     pub any_file_open: bool,
+}
+
+impl Visibility {
+    /// The rail mode on screen: `rail_mode`, or IDE when `is_ide` says so.
+    pub fn mode(self) -> Option<RailMode> {
+        if self.is_ide {
+            Some(RailMode::IDE)
+        } else {
+            self.rail_mode
+        }
+    }
+
+    /// The lens on screen, or `None` in a full mode.
+    pub fn lens(self) -> Option<&'static crate::ext::rail::LensSpec> {
+        self.mode()?.spec()?.lens.as_ref()
+    }
 }
 
 /// What one panel is. `Logs`, `Explorer` and `Centre` are one panel per window; a terminal is one
@@ -134,8 +151,14 @@ pub enum PanelKind {
     /// The id is what tells two tabs apart; the name below is the same for all of them.
     Chat(ChatId),
     Centre,
-    /// One open file, named by its tab key.
-    File(String),
+    /// One open item: a project file or a knowledge-base document, named by its tab key
+    /// (`state::item`). One tab kind for both, drawn on the facet the window has it on
+    /// (`ext::facet`).
+    ///
+    /// The tab key says which store holds the buffer: a `kb:` key is one of `KbState::docs`, any
+    /// other is one of `EditorPaneState::open`. The two keep their own rail mode's rule in
+    /// [`Self::is_drawn`] until the lens filters replace both.
+    Item(crate::state::item::ItemKey),
     /// Project content search.
     Search,
     /// The occurrences of one name across the project, from the nav family (`FindReferences`).
@@ -151,18 +174,6 @@ pub enum PanelKind {
     GitHistory,
     /// Git diff viewer panel: shows diff for selected file/commit.
     GitDiff,
-    /// The knowledge base's explorer: one row per configured root, and the documents under each.
-    /// KB mode's side panel — the centre is the documents it opens.
-    KbExplorer,
-    /// One open knowledge-base document, named by its tab key — `state/kb.rs`'s `kb_tab_key`,
-    /// which is the source and the path together because a path alone names nothing there.
-    ///
-    /// **A document is a tab exactly as a file is**, so the centre of KB mode is a strip of them
-    /// with the dock's own chrome — drag, split, pin, dirty dot, close. It is a kind of its own
-    /// rather than a `File` carrying a KB key because the two are drawn in different rail modes
-    /// and are populated from different halves of the project: a `File` is one of
-    /// `EditorPaneState::open`, and a document is one of `KbState::docs`.
-    Kb(String),
     /// The board's one task: the report for whatever is selected, or the form for one being
     /// written. Tasks mode's side panel — the columns are the centre, and this is what they select.
     ///
@@ -186,34 +197,25 @@ pub enum PanelKind {
     /// The same [`TaskId`] may be open as both shapes at once; they read one
     /// `state::mission::MissionView`, so the two are the same view twice rather than two views.
     MissionView(TaskId),
-    /// The database explorer: connections and their structure tree. DB mode's side panel — the
-    /// centre is the table tabs it opens.
-    DbExplorer,
-    /// One open table, named by its tab key — `state/db`'s `db_table_key`,
-    /// `db:<conn>:<database>:<schema>:<name>`. An editor-like centre tab, several at once.
-    DbTable(String),
     /// One SQL editor tab, named by its session — `dbsql:<session id>`. A bottom-dock tab, several
     /// at once.
     DbSql(String),
-    /// One connection's Roles panel (PostgreSQL advanced mode), named by its key —
-    /// `state/db`'s `db_roles_key`, `dbroles:<conn>`. A centre tab, one per connection.
-    DbRoles(String),
-    /// One connection's Activity panel (PostgreSQL advanced mode), named by its key —
-    /// `state/db`'s `db_activity_key`, `dbactivity:<conn>`. A centre tab, one per connection.
-    DbActivity(String),
-    /// One connection's Tablespaces panel (PostgreSQL advanced mode), named by its key —
-    /// `dbtablespaces:<conn>`. A centre tab, one per connection.
-    DbTablespaces(String),
-    /// One connection's read-only Settings panel (PostgreSQL advanced mode), named by its key —
-    /// `dbsettings:<conn>`. A centre tab, one per connection.
-    DbSettings(String),
+    /// One connection's admin tab (advanced mode, `inbox-unified-explorer` §7.1), named by its key
+    /// — `state/db/admin.rs`'s `db_admin_key`, `dbadmin:<conn>`. A centre tab, one per connection.
+    /// Its subtabs are the admin pages the engine serves: Activity, Roles (Logins and users),
+    /// Tablespaces, Settings. The active page is `DbAdminTab::page`, not part of the key.
+    DbAdmin(String),
     /// One plan analyzer tab (`state/db/analyzer.rs`), named by its key — `dbplan:<session>`.
     /// A centre tab, several at once. Never saved into a layout, like [`Self::Browser`].
     DbPlan(String),
-    /// One object panel (`state/db/object.rs`) of an advanced PostgreSQL connection: a database,
-    /// a schema, a view, a sequence or a function, named by its key — `dbobject:<conn>:<object>`.
-    /// A centre tab, several at once. Never saved into a layout, like [`Self::DbPlan`].
-    DbObject(String),
+    /// One object tab (`inbox-unified-explorer` §7.1, `state/db/item.rs`): a table, a view, a
+    /// database, a schema, a sequence or a function, with the subtabs Data, Structure and DDL that
+    /// the object serves. A centre tab, several at once, one per object. Its key is the key of the
+    /// state it draws: `db:<conn>:<database>:<schema>:<name>` for a relation (`db_table_key`),
+    /// `dbobject:<conn>:<object>` for any other object of an advanced PostgreSQL connection
+    /// (`db_object_key`). The active subtab is the state's own view, not part of the key. A
+    /// `dbobject:` tab gets no state back after a restart and stays hidden, like [`Self::DbPlan`].
+    DbItem(String),
     /// The window's database jobs (PostgreSQL advanced mode): a list and the log of the one
     /// selected. One per window. A bottom panel beside the SQL tabs, read while the work goes on.
     /// Never rebuilt from a saved layout: the jobs live in memory only.
@@ -254,33 +256,51 @@ impl PanelKind {
     /// anchor task travels in the same payload.
     pub const MISSION_VIEW: &'static str = "kubiq.mission.view";
 
-    /// The name every table tab answers. A constant for [`Self::CHAT`]'s reason: the tab key
+    /// The name every object tab answers. A constant for [`Self::CHAT`]'s reason: the tab key
     /// travels in the payload, so a saved leaf is recognised before there is a key to build with.
-    pub const DB_TABLE: &'static str = "kubiq.db.table";
+    pub const DB_ITEM: &'static str = "kubiq.db.item";
+    /// What a saved layout from before the object tab named a table tab and an object panel. Each
+    /// restores as the object tab of its key (`ui::dock::leaf`): a table on Data, an object on
+    /// Structure.
+    pub const LEGACY_DB_TABLE: &'static str = "kubiq.db.table";
+    pub const LEGACY_DB_OBJECT: &'static str = "kubiq.db.object";
 
-    /// The name every SQL tab answers, on [`Self::DB_TABLE`]'s terms.
+    /// The name every SQL tab answers, on [`Self::DB_ITEM`]'s terms.
     pub const DB_SQL: &'static str = "kubiq.db.sql";
 
-    /// The name every Roles panel answers, on [`Self::DB_TABLE`]'s terms.
-    pub const DB_ROLES: &'static str = "kubiq.db.roles";
-    /// The name every Activity panel answers, on [`Self::DB_TABLE`]'s terms.
-    pub const DB_ACTIVITY: &'static str = "kubiq.db.activity";
-    /// The name every Tablespaces panel answers, on [`Self::DB_TABLE`]'s terms.
-    pub const DB_TABLESPACES: &'static str = "kubiq.db.tablespaces";
-    /// The name every Settings panel answers, on [`Self::DB_TABLE`]'s terms.
-    pub const DB_SETTINGS: &'static str = "kubiq.db.settings";
-    /// The name every plan analyzer tab answers, on [`Self::DB_TABLE`]'s terms.
+    /// The name every admin tab answers, on [`Self::DB_ITEM`]'s terms.
+    pub const DB_ADMIN: &'static str = "kubiq.db.admin";
+    /// What a saved layout from before the admin tab named the Roles, Activity, Tablespaces and
+    /// Settings panels. Each restores as its connection's admin tab, on that page
+    /// (`ui::dock::leaf`).
+    pub const LEGACY_DB_ROLES: &'static str = "kubiq.db.roles";
+    pub const LEGACY_DB_ACTIVITY: &'static str = "kubiq.db.activity";
+    pub const LEGACY_DB_TABLESPACES: &'static str = "kubiq.db.tablespaces";
+    pub const LEGACY_DB_SETTINGS: &'static str = "kubiq.db.settings";
+    /// The name every plan analyzer tab answers, on [`Self::DB_ITEM`]'s terms.
     pub const DB_PLAN: &'static str = "kubiq.db.plan";
-    /// The name every object panel answers, on [`Self::DB_TABLE`]'s terms.
-    pub const DB_OBJECT: &'static str = "kubiq.db.object";
 
-    /// The name every named-board tab answers, on [`Self::DB_TABLE`]'s terms: the slug travels in
+    /// The name every named-board tab answers, on [`Self::DB_ITEM`]'s terms: the slug travels in
     /// the payload.
     pub const BOARD: &'static str = "kubiq.board";
 
-    /// The name every extension panel answers, on [`Self::DB_TABLE`]'s terms: the key travels in
+    /// The name every extension panel answers, on [`Self::DB_ITEM`]'s terms: the key travels in
     /// the payload.
     pub const EXTENSION: &'static str = "kubiq.ext";
+
+    /// The name every item tab answers, on [`Self::DB_ITEM`]'s terms: the tab key travels in the
+    /// payload. The active facet does not.
+    pub const ITEM: &'static str = "kubiq.item";
+
+    /// What a saved layout from before the item tab named a file tab and a document tab. Both
+    /// restore as an item (`ui::dock::leaf`).
+    pub const LEGACY_FILE: &'static str = "kubiq.file";
+    pub const LEGACY_DOC: &'static str = "kubiq.kb.doc";
+
+    /// An item tab on its tab key.
+    pub fn item(tab: impl Into<String>) -> Self {
+        PanelKind::Item(crate::state::item::ItemKey::new(tab))
+    }
 
     /// Where this kind may sit. One function, consulted in one place.
     pub fn class(&self) -> PanelClass {
@@ -298,22 +318,13 @@ impl PanelKind {
             | PanelKind::GitDiff
             | PanelKind::DbJobs
             | PanelKind::Help => PanelClass::Free,
-            PanelKind::Explorer
-            | PanelKind::KbExplorer
-            | PanelKind::DbExplorer
-            | PanelKind::Task
-            | PanelKind::AgentsExplorer => PanelClass::Edge,
+            PanelKind::Explorer | PanelKind::Task | PanelKind::AgentsExplorer => PanelClass::Edge,
             PanelKind::Centre
-            | PanelKind::File(_)
-            | PanelKind::Kb(_)
-            | PanelKind::DbTable(_)
+            | PanelKind::Item(_)
             | PanelKind::DbSql(_)
-            | PanelKind::DbRoles(_)
-            | PanelKind::DbActivity(_)
-            | PanelKind::DbTablespaces(_)
-            | PanelKind::DbSettings(_)
+            | PanelKind::DbAdmin(_)
             | PanelKind::DbPlan(_)
-            | PanelKind::DbObject(_)
+            | PanelKind::DbItem(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
             | PanelKind::MissionView(_) => PanelClass::Centre,
@@ -334,25 +345,16 @@ impl PanelKind {
             | PanelKind::Search
             | PanelKind::References
             | PanelKind::DbJobs => Region::Bottom,
-            PanelKind::Explorer
-            | PanelKind::Outline
-            | PanelKind::KbExplorer
-            | PanelKind::DbExplorer
-            | PanelKind::AgentsExplorer => Region::Left,
+            PanelKind::Explorer | PanelKind::Outline | PanelKind::AgentsExplorer => Region::Left,
             PanelKind::Chat(_) | PanelKind::Task | PanelKind::Mission(_) | PanelKind::Help => {
                 Region::Right
             }
             PanelKind::Centre
-            | PanelKind::File(_)
-            | PanelKind::Kb(_)
-            | PanelKind::DbTable(_)
+            | PanelKind::Item(_)
             | PanelKind::DbSql(_)
-            | PanelKind::DbRoles(_)
-            | PanelKind::DbActivity(_)
-            | PanelKind::DbTablespaces(_)
-            | PanelKind::DbSettings(_)
+            | PanelKind::DbAdmin(_)
             | PanelKind::DbPlan(_)
-            | PanelKind::DbObject(_)
+            | PanelKind::DbItem(_)
             | PanelKind::Browser(_)
             | PanelKind::Board(_)
             | PanelKind::MissionView(_) => Region::Centre,
@@ -403,7 +405,7 @@ impl PanelKind {
             PanelKind::Mission(_) => Self::MISSION,
             PanelKind::MissionView(_) => Self::MISSION_VIEW,
             PanelKind::Centre => "kubiq.centre",
-            PanelKind::File(_) => "kubiq.file",
+            PanelKind::Item(_) => Self::ITEM,
             PanelKind::Search => "kubiq.search",
             PanelKind::References => "kubiq.references",
             PanelKind::Outline => "kubiq.outline",
@@ -411,17 +413,10 @@ impl PanelKind {
             PanelKind::GitChanges => "kubiq.git.changes",
             PanelKind::GitHistory => "kubiq.git.history",
             PanelKind::GitDiff => "kubiq.git.diff",
-            PanelKind::KbExplorer => "kubiq.kb.explorer",
-            PanelKind::Kb(_) => "kubiq.kb.doc",
-            PanelKind::DbExplorer => "kubiq.db.explorer",
-            PanelKind::DbTable(_) => Self::DB_TABLE,
+            PanelKind::DbItem(_) => Self::DB_ITEM,
             PanelKind::DbSql(_) => Self::DB_SQL,
-            PanelKind::DbRoles(_) => Self::DB_ROLES,
-            PanelKind::DbActivity(_) => Self::DB_ACTIVITY,
-            PanelKind::DbTablespaces(_) => Self::DB_TABLESPACES,
-            PanelKind::DbSettings(_) => Self::DB_SETTINGS,
+            PanelKind::DbAdmin(_) => Self::DB_ADMIN,
             PanelKind::DbPlan(_) => Self::DB_PLAN,
-            PanelKind::DbObject(_) => Self::DB_OBJECT,
             PanelKind::DbJobs => "kubiq.db.jobs",
             PanelKind::Browser(_) => "kubiq.browser",
             PanelKind::Board(_) => Self::BOARD,
@@ -454,8 +449,9 @@ impl PanelKind {
             "kubiq.git.changes" => Some(PanelKind::GitChanges),
             "kubiq.git.history" => Some(PanelKind::GitHistory),
             "kubiq.git.diff" => Some(PanelKind::GitDiff),
-            "kubiq.kb.explorer" => Some(PanelKind::KbExplorer),
-            "kubiq.db.explorer" => Some(PanelKind::DbExplorer),
+            // The knowledge base's and the databases' own explorers before they became sections
+            // of the one explorer (`inbox-unified-explorer` §6.1).
+            "kubiq.kb.explorer" | "kubiq.db.explorer" => Some(PanelKind::Explorer),
             "kubiq.task" => Some(PanelKind::Task),
             "kubiq.agents.explorer" => Some(PanelKind::AgentsExplorer),
             "kubiq.help" => Some(PanelKind::Help),
@@ -474,9 +470,17 @@ impl PanelKind {
 
     /// The tab this panel is the file of, if it is one. What `state/editor.rs` calls a tab key: a
     /// path for the file itself, and a prefixed path for something the host made from it.
+    ///
+    /// A tab that reads from another workspace (`ItemKey::workspace`) is not one of the shown
+    /// root's open files, so it answers `None` here: the panel sync and the file activation leave
+    /// it alone.
     pub fn tab_key(&self) -> Option<&str> {
         match self {
-            PanelKind::File(key) => Some(key.as_str()),
+            PanelKind::Item(item)
+                if !item.is_doc() && !item.is_store_query() && !item.is_foreign() =>
+            {
+                Some(item.tab.as_str())
+            }
             _ => None,
         }
     }
@@ -488,7 +492,15 @@ impl PanelKind {
     /// bookmark count — would go looking for a document among them and find nothing.
     pub fn kb_key(&self) -> Option<&str> {
         match self {
-            PanelKind::Kb(key) => Some(key.as_str()),
+            PanelKind::Item(item) if item.is_doc() => Some(item.tab.as_str()),
+            _ => None,
+        }
+    }
+
+    /// The item tab this panel is, if it is one — a file's or a document's.
+    pub fn item_key(&self) -> Option<&crate::state::item::ItemKey> {
+        match self {
+            PanelKind::Item(item) => Some(item),
             _ => None,
         }
     }
@@ -498,14 +510,10 @@ impl PanelKind {
     /// list a database tab is not in.
     pub fn db_key(&self) -> Option<&str> {
         match self {
-            PanelKind::DbTable(key)
+            PanelKind::DbItem(key)
             | PanelKind::DbSql(key)
-            | PanelKind::DbRoles(key)
-            | PanelKind::DbActivity(key)
-            | PanelKind::DbTablespaces(key)
-            | PanelKind::DbSettings(key)
-            | PanelKind::DbPlan(key)
-            | PanelKind::DbObject(key) => Some(key.as_str()),
+            | PanelKind::DbAdmin(key)
+            | PanelKind::DbPlan(key) => Some(key.as_str()),
             _ => None,
         }
     }
@@ -568,7 +576,7 @@ impl PanelKind {
     /// last tab closes rather than being rebuilt somewhere else.
     pub fn is_drawn(&self, at: Visibility) -> bool {
         match self {
-            PanelKind::Explorer => at.is_ide,
+            PanelKind::Explorer => self.lens_admits(at),
             // **A conversation is furniture on every screen about a project**, not a list of
             // three: the agents are how work gets done in all of them, and the right region is
             // where they stay. Agents is the exception and the reason is the screen itself — the
@@ -590,47 +598,34 @@ impl PanelKind {
             PanelKind::Centre => {
                 if matches!(at.rail_mode, Some(RailMode::GIT)) && at.has_project {
                     false
-                } else if matches!(at.rail_mode, Some(RailMode::DB)) && at.has_project {
-                    // In DB the open tables are the centre; `any_file_open` is answered for that
-                    // mode from the tables alone (`AppState::settle_visibility`).
+                } else if at.lens().is_some() {
+                    // In a lens the open tabs it admits are the centre; `any_file_open` is
+                    // answered from those alone (`AppState::settle_visibility`).
                     !at.any_file_open
                 } else {
-                    !at.is_ide || !at.any_file_open
+                    true
                 }
             }
-            PanelKind::File(_) => at.is_ide && at.file_open,
-            // The same rule one mode along: a document is drawn while its tab is open, and only on
-            // the screen the documents are the centre of.
-            PanelKind::Kb(_) => {
-                at.has_project && matches!(at.rail_mode, Some(RailMode::KB)) && at.file_open
+            // An item is drawn while its tab is open, in a lens that admits it. A document also
+            // wants a project: its source is the project's.
+            PanelKind::Item(item) => {
+                (at.has_project || !item.is_doc()) && at.file_open && self.lens_admits(at)
             }
-            PanelKind::Search | PanelKind::References => at.is_ide && at.has_project,
+            PanelKind::Search | PanelKind::References => at.has_project && self.lens_admits(at),
             // No project clause: a file dropped in from outside every project still has an
             // outline, because the buffer is the whole input.
-            PanelKind::Outline => at.is_ide && at.any_file_open,
+            PanelKind::Outline => at.any_file_open && self.lens_admits(at),
             // Git panels are drawn in Git rail mode with a project
             PanelKind::GitRefs
             | PanelKind::GitChanges
             | PanelKind::GitHistory
             | PanelKind::GitDiff => at.has_project && matches!(at.rail_mode, Some(RailMode::GIT)),
-            // The same rule one mode along: the knowledge base's explorer is KB's own furniture,
-            // and a project is what it lists.
-            PanelKind::KbExplorer => at.has_project && matches!(at.rail_mode, Some(RailMode::KB)),
-            // The database explorer is DB's furniture; the two tab kinds are drawn while their tab
-            // is open (`file_open` carries that, as it does for a document) and only in DB mode.
-            PanelKind::DbExplorer => at.has_project && matches!(at.rail_mode, Some(RailMode::DB)),
-            // The jobs are DB mode's too, but furniture rather than a tab: no `file_open` clause.
-            PanelKind::DbJobs => at.has_project && matches!(at.rail_mode, Some(RailMode::DB)),
-            PanelKind::DbTable(_)
+            // The jobs are furniture rather than a tab: no `file_open` clause.
+            PanelKind::DbJobs => at.has_project && self.lens_admits(at),
+            PanelKind::DbItem(_)
             | PanelKind::DbSql(_)
-            | PanelKind::DbRoles(_)
-            | PanelKind::DbActivity(_)
-            | PanelKind::DbTablespaces(_)
-            | PanelKind::DbSettings(_)
-            | PanelKind::DbPlan(_)
-            | PanelKind::DbObject(_) => {
-                at.has_project && matches!(at.rail_mode, Some(RailMode::DB)) && at.file_open
-            }
+            | PanelKind::DbAdmin(_)
+            | PanelKind::DbPlan(_) => at.has_project && at.file_open && self.lens_admits(at),
             // A browser tab is drawn in every mode, while the project still holds it
             // (`file_open` carries that, as for a database tab).
             PanelKind::Browser(_) => at.has_project && at.file_open,
@@ -664,6 +659,25 @@ impl PanelKind {
         }
     }
 
+    /// Whether the lens on screen governs this kind: the explorers, the item and database tabs, and
+    /// the IDE's side panels. A full mode draws none of them.
+    pub fn is_lens_governed(&self) -> bool {
+        matches!(
+            self,
+            PanelKind::Explorer
+                | PanelKind::DbJobs
+                | PanelKind::Item(_)
+                | PanelKind::Search
+                | PanelKind::References
+                | PanelKind::Outline
+        ) || self.db_key().is_some()
+    }
+
+    /// Whether the lens on screen draws this panel. `false` in a full mode.
+    fn lens_admits(&self, at: Visibility) -> bool {
+        at.lens().is_some_and(|lens| (lens.admits)(self))
+    }
+
     /// Whether this panel belongs to Git mode rather than to the window.
     pub fn is_git(&self) -> bool {
         matches!(
@@ -690,16 +704,10 @@ impl PanelKind {
             || matches!(
                 self,
                 PanelKind::Explorer
-                    | PanelKind::KbExplorer
-                    | PanelKind::DbExplorer
-                    | PanelKind::DbTable(_)
                     | PanelKind::DbSql(_)
-                    | PanelKind::DbRoles(_)
-            | PanelKind::DbActivity(_)
-                    | PanelKind::DbTablespaces(_)
-                    | PanelKind::DbSettings(_)
+                    | PanelKind::DbAdmin(_)
                     | PanelKind::DbPlan(_)
-                    | PanelKind::DbObject(_)
+                    | PanelKind::DbItem(_)
                     | PanelKind::Board(_)
                     | PanelKind::Task
                     | PanelKind::AgentsExplorer
@@ -714,16 +722,11 @@ impl PanelKind {
         matches!(
             self,
             PanelKind::Terminal(_)
-                | PanelKind::File(_)
-                | PanelKind::Kb(_)
-                | PanelKind::DbTable(_)
+                | PanelKind::Item(_)
                 | PanelKind::DbSql(_)
-                | PanelKind::DbRoles(_)
-            | PanelKind::DbActivity(_)
-                | PanelKind::DbTablespaces(_)
-                | PanelKind::DbSettings(_)
+                | PanelKind::DbAdmin(_)
                 | PanelKind::DbPlan(_)
-                | PanelKind::DbObject(_)
+                | PanelKind::DbItem(_)
                 | PanelKind::DbJobs
                 | PanelKind::Browser(_)
                 | PanelKind::Logs

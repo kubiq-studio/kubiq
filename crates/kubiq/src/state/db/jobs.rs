@@ -184,10 +184,7 @@ impl DbJobs {
 
     /// The jobs queued or running.
     pub fn running(&self) -> usize {
-        self.list
-            .iter()
-            .filter(|job| !job.state.finished())
-            .count()
+        self.list.iter().filter(|job| !job.state.finished()).count()
     }
 }
 
@@ -212,7 +209,11 @@ mod tests {
         assert_eq!(jobs.shown().map(|job| job.id), Some(b));
         assert_eq!(jobs.running(), 2);
         assert_eq!(jobs.get(a).unwrap().state, JobState::Queued);
-        assert_eq!(jobs.get(a).unwrap().seconds(), 0.0, "a queued job has no clock");
+        assert_eq!(
+            jobs.get(a).unwrap().seconds(),
+            0.0,
+            "a queued job has no clock"
+        );
         assert!(jobs.started(a, "VACUUM public.t".into()));
         assert_eq!(jobs.get(a).unwrap().state, JobState::Running);
         assert!(jobs.output(a, vec![notice("vacuuming")]));
@@ -221,7 +222,10 @@ mod tests {
         assert!(!jobs.output(DbJobId::generate(), vec![notice("stray")]));
         let done = jobs.finished(a, Ok(()), 4200).unwrap();
         assert_eq!((done.state.word(), done.seconds()), ("done", 4.2));
-        assert!(!jobs.output(a, vec![notice("late")]), "an ended job takes no output");
+        assert!(
+            !jobs.output(a, vec![notice("late")]),
+            "an ended job takes no output"
+        );
         assert_eq!(jobs.get(a).unwrap().lines.len(), 1);
         let cancelled = DbFailure::new(DbFailureKind::Cancelled, "stopped");
         assert_eq!(jobs.stopping(b), Some(conn), "a queued job can be stopped");

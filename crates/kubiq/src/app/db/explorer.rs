@@ -8,6 +8,7 @@
 use super::*;
 use crate::ext::SlotId;
 use crate::state::MenuId;
+use crate::state::db::item::ObjectFacet;
 use crate::state::db::open_file::{SQLITE_HEADER, has_sqlite_header};
 use crate::state::db::tree::{
     DbAction, DbKey, DbMenu, DbTreeState, NodeKind, Toggled, advanced_switch,
@@ -109,7 +110,7 @@ impl AppState {
         let Some(db) = self.db_mut(cx) else {
             return;
         };
-        db.tree.selected = Some(id.clone());
+        db.tree.view.cursor = Some(id.clone());
         let Some(node) = db.tree.node(conn, &id) else {
             return;
         };
@@ -131,7 +132,7 @@ impl AppState {
         }
         if let Some(object) = leaf {
             if clicks >= 2 {
-                self.open_db_object(conn, object, cx);
+                self.open_db_object_structure(conn, object, cx);
             }
             cx.notify();
             return;
@@ -169,7 +170,7 @@ impl AppState {
     /// Open the table or view a tree node stands for, and tell its tab what the tree knows that
     /// the tab does not: the estimated row count, and whether it is a table at all (a view or a
     /// synonym is forced read-only).
-    fn open_db_node_table(&mut self, conn: DbConnId, id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn open_db_node_table(&mut self, conn: DbConnId, id: &str, cx: &mut Context<Self>) {
         let Some((table, rows, editable)) = self
             .db(cx)
             .and_then(|db| db.tree.node(conn, id))
@@ -184,6 +185,20 @@ impl AppState {
         };
         self.open_db_table(conn, table.clone(), cx);
         self.set_db_table_facts(conn, &table, rows, editable, cx);
+        let key = crate::state::db::db_table_key(conn, &table);
+        self.db_item_set_facet(&key, ObjectFacet::Data, cx);
+    }
+
+    /// Open an object's tab on Structure, or bring the open one forward on Structure.
+    fn open_db_object_structure(
+        &mut self,
+        conn: DbConnId,
+        object: kubiq_db::pg::objects::PgObjectRef,
+        cx: &mut Context<Self>,
+    ) {
+        let key = crate::state::db::object::db_object_key(conn, &object);
+        self.open_db_object(conn, object, cx);
+        self.db_item_set_facet(&key, ObjectFacet::Structure, cx);
     }
 
     // ── The right-click menu ────────────────────────────────────────
@@ -204,7 +219,7 @@ impl AppState {
         let Some(row) = db.tree.menu_row(conn, &id, &state, advanced) else {
             return;
         };
-        db.tree.selected = Some(id.clone());
+        db.tree.view.cursor = Some(id.clone());
         db.menu_epoch = db.menu_epoch.wrapping_add(1);
         db.menu = Some(DbMenu {
             epoch: db.menu_epoch,
@@ -322,15 +337,15 @@ impl AppState {
                     self.open_db_node_table(conn, &menu.node, cx);
                 }
             }
-            // Properties: the object panel of a database, a schema, a view, a sequence or a
-            // function; the table tab, on its General view, of a table.
+            // Properties: the object tab on Structure. A database, a schema, a view, a sequence or
+            // a function opens its object panel's tab, a table its table tab.
             DbAction::Properties => {
                 if let Some(object) = object {
-                    self.open_db_object(conn, object, cx);
+                    self.open_db_object_structure(conn, object, cx);
                 } else if let Some(table) = &table {
                     self.open_db_node_table(conn, &menu.node, cx);
                     let key = crate::state::db::db_table_key(conn, table);
-                    self.db_table_set_view(&key, crate::state::db::table::TableView::General, cx);
+                    self.db_item_set_facet(&key, ObjectFacet::Structure, cx);
                 }
             }
             // Copy DDL: ask for the properties. Their reply puts the DDL on the clipboard.
@@ -606,7 +621,7 @@ impl AppState {
             SqliteStep::Reveal(conn) => {
                 if self.project(cx) == Some(project) {
                     if let Some(db) = self.db_mut(cx) {
-                        db.tree.selected = Some(conn.to_string());
+                        db.tree.view.cursor = Some(conn.to_string());
                     }
                     self.connect_db(conn, cx);
                     self.reveal_db_cursor(cx);
@@ -626,7 +641,7 @@ impl AppState {
 
     /// Put the keyboard on the tree.
     pub fn focus_db_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(focus) = self.db(cx).and_then(|db| db.tree.focus.clone()) {
+        if let Some(focus) = self.db(cx).and_then(|db| db.tree.view.focus.clone()) {
             window.focus(&focus, cx);
         }
     }
@@ -648,7 +663,7 @@ impl AppState {
         let Some(db) = self.db_mut(cx) else {
             return false;
         };
-        let filtering = !db.tree.filter.trim().is_empty();
+        let filtering = db.tree.view.is_filtering();
         match key {
             DbKey::Up | DbKey::Down => {
                 db.tree.step(if key == DbKey::Up { -1 } else { 1 });
@@ -679,7 +694,7 @@ impl AppState {
                     self.toggle_db_node(conn, id, cx);
                 } else if let Some(db) = self.db_mut(cx) {
                     match db.tree.parent_of_cursor() {
-                        Some(parent) => db.tree.selected = Some(parent),
+                        Some(parent) => db.tree.view.cursor = Some(parent),
                         None => return false,
                     }
                     self.reveal_db_cursor(cx);
@@ -717,7 +732,7 @@ impl AppState {
                 if !filtering {
                     return false;
                 }
-                db.tree.filter.clear();
+                db.tree.view.filter.clear();
                 self.db_filter
                     .update(cx, |state, cx| state.set_value("", window, cx));
                 cx.notify();
@@ -729,17 +744,15 @@ impl AppState {
     /// The connection, node and openness of the row the keyboard is on.
     fn db_cursor(&self, cx: &App) -> Option<(DbConnId, String, bool)> {
         let tree = &self.db(cx)?.tree;
-        let id = tree.selected.clone()?;
-        let rows = crate::state::db::tree::visible(&tree.roots, &tree.filter);
+        let id = tree.view.cursor.clone()?;
+        let rows = tree.rows();
         let row = rows.iter().find(|row| row.node.id == id)?;
         Some((row.node.conn, id, row.open))
     }
 
     fn reveal_db_cursor(&mut self, cx: &mut Context<Self>) {
-        if let Some(at) = self.db(cx).and_then(|db| db.tree.cursor_index())
-            && let Some(db) = self.db(cx)
-        {
-            db.tree.scroll.scroll_to_item(at);
+        if let Some(db) = self.db(cx) {
+            db.tree.view.reveal_index(db.tree.cursor_index());
         }
         cx.notify();
     }

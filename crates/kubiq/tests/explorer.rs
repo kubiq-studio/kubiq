@@ -625,15 +625,25 @@ fn the_flat_list_has_no_project_row() {
 #[test]
 fn the_project_row_offers_a_folder_s_menu() {
     let mut tree = listed();
+    // What a folder row offers, read off a real folder's menu: the menu adds rows of its own (the
+    // share row) beyond `menu_entries`.
+    tree.open_menu(Some("src"), false, 0.0, 0.0);
+    let folder: Vec<_> = tree
+        .menu
+        .clone()
+        .expect("a menu is up")
+        .entries()
+        .iter()
+        .map(|e| e.action)
+        // The project's own row cannot be hidden from itself.
+        .filter(|action| *action != ExplorerAction::SetHidden)
+        .collect();
     tree.open_menu(Some(""), false, 0.0, 0.0);
     let menu = tree.menu.clone().expect("a menu is up");
     assert!(menu.is_dir && menu.readable && menu.expanded);
     assert_eq!(
         menu.entries().iter().map(|e| e.action).collect::<Vec<_>>(),
-        menu_entries(Some("src"), true, true, false, false)
-            .iter()
-            .map(|e| e.action)
-            .collect::<Vec<_>>()
+        folder
     );
 }
 
@@ -702,6 +712,28 @@ fn the_arrows_walk_the_rows_and_stop_at_the_ends() {
     assert_eq!(tree.cursor(), Some(rows[0].path.as_str()));
     tree.press(ExplorerKey::Up, "");
     assert_eq!(tree.cursor_index(""), Some(0));
+}
+
+/// The lens's leaf filter is in the one row list: the rows drawn, the rows the arrows walk and the
+/// index a scroll is told all skip a row it hides.
+#[test]
+fn the_keyboard_walks_only_the_rows_the_leaf_filter_draws() {
+    let mut tree = listed();
+    tree.toggle("src");
+    tree.leaves = Some(kubiq::state::explorer::Leaves {
+        keep: |path, is_dir, _| is_dir || path.ends_with(".rs"),
+        kb_folders: Vec::new(),
+    });
+    let drawn: Vec<String> = tree.drawn_rows("").iter().map(|r| r.path.clone()).collect();
+    assert_eq!(drawn, vec!["", "src", "src/main.rs"]);
+
+    let mut walked = Vec::new();
+    for _ in 0..4 {
+        tree.press(ExplorerKey::Down, "");
+        walked.push(tree.cursor().unwrap_or_default().to_string());
+    }
+    assert_eq!(walked, vec!["", "src", "src/main.rs", "src/main.rs"]);
+    assert_eq!(tree.cursor_index(""), Some(2));
 }
 
 /// Right opens the folder the cursor is on, then steps into it; left shuts it, then steps out.

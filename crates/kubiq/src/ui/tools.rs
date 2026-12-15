@@ -20,17 +20,17 @@ use kubiq_proto::tools::{TOOL_PLATFORMS, ToolDef, parse_env};
 use crate::app::AppState;
 use crate::state::settings::{ToolEditScope, ToolEditor};
 use crate::state::{MenuId, WindowRegistry};
-use crate::ui::kit::menu::{Picker, PickerStyle};
-use crate::ui::kit::setting_row;
-use crate::ui::{handler, indexed};
 use crate::theme;
 use crate::theme::{Family, Role};
+use crate::ui::kit::menu::{Picker, PickerStyle};
+use crate::ui::kit::setting_row;
 use crate::ui::kit::{
     ListHeader, RowAction, Status, TEXT_FIELD_MAX, Width, check_box, choice_group, delete_control,
     detail_footer, detail_page, elided, field, form_group, icon_button, inline_confirm,
     label_block, list_row, primary_button, record_list, row_action, section_bar, section_page,
     status_line, text_field, toggle_pill,
 };
+use crate::ui::{handler, indexed};
 
 /// The platform multiple choice: the value a row stores, and what its pill says.
 const PLATFORM_LABELS: [(&str, &str); 3] = [

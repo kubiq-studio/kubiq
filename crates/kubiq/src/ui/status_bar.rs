@@ -214,7 +214,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
     };
 
     // The file name and kind belong to the IDE alone; Git, KB and the rest report no file.
-    let is_ide = app.workbench.rail_mode == RailMode::IDE;
+    let is_ide = app.workbench.rail_mode.is_editor();
     // The branch item opens the workspace menu (D254).
     let branch = git_readout(app, cx).map(IntoElement::into_any_element);
     let branch = branch.map(|readout| crate::ui::workspace::status_trigger(app, readout, cx));
@@ -222,6 +222,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
         .children(is_ide.then(|| mono(where_it_is, theme::text_muted())))
         .children(is_ide.then(|| viewer_picker(app, window, cx)).flatten())
         .child(div().flex_1().min_w(px(0.)))
+        .children(hidden_unsaved_item(app, cx))
         .children(caret_item(app, cx))
         .children(branch)
         .child(vim_chip(app, cx))
@@ -229,6 +230,35 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> im
         .child(size_control(app, cx))
         .child(version_label())
         .child(made_with_love())
+}
+
+/// The hidden-unsaved mark of a window that draws no tab group: a lens hid every group, so no
+/// strip can carry it (`AppState::settle_hidden_marks`). A press opens the list of those tabs.
+fn hidden_unsaved_item(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyElement> {
+    let count = app.hidden_unplaced.len();
+    if count == 0 {
+        return None;
+    }
+    let tip = SharedString::from(match count {
+        1 => "1 hidden tab has unsaved changes".to_string(),
+        n => format!("{n} hidden tabs have unsaved changes"),
+    });
+    Some(
+        div()
+            .id("status-hidden-unsaved")
+            .flex_none()
+            .cursor_pointer()
+            .child(mono(format!("\u{25CF} {count}"), theme::warning()))
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+            })
+            .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                let at = event.position();
+                let kinds = this.hidden_unplaced.clone();
+                this.open_hidden_tabs(kinds, (at.x.into(), at.y.into()), cx);
+            }))
+            .into_any_element(),
+    )
 }
 
 /// The file-kind chip, just after the file name: what the open tab is, and the way to draw it as
@@ -427,13 +457,18 @@ fn counts_label(counts: GitCounts) -> String {
 /// tab, whichever the rail mode and the active panel make the one being typed in. Absent when the
 /// active panel is not a text editor, the way every other value in this strip is.
 fn caret_item(app: &AppState, cx: &App) -> Option<impl IntoElement> {
-    let (line, column) = if app.workbench.rail_mode == RailMode::IDE {
+    let (line, column) = if app.workbench.rail_mode.is_editor() {
         app.cursor_line_column(cx)?
     } else {
         let open = app.open_project(cx)?;
         let buffer = match app.workbench.active_panel.as_ref()? {
-            PanelKind::Kb(key) => open.kb.doc(key)?.buffer()?.clone(),
+            PanelKind::Item(item) if item.is_doc() => open.kb.doc(&item.tab)?.buffer()?.clone(),
             PanelKind::DbSql(key) => open.db.sql_tab(key)?.editor.clone()?,
+            PanelKind::Item(item) if item.is_store_query() => open
+                .db
+                .query_tab(&item.query_address()?)?
+                .editor
+                .clone()?,
             _ => return None,
         };
         let position = buffer.read(cx).cursor_position();

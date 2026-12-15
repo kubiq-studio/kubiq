@@ -82,13 +82,13 @@ impl AppState {
                 // second read.
                 let markdown_open = self.workbench.settings.ui.markdown_open.layout();
                 let tab = key.tab_key();
-                open.kb.selected = Some(key.clone());
+                open.kb.view.cursor = Some(key.clone());
                 let fresh = open.kb.open_doc(&key, markdown_open);
                 if fresh {
                     // The tab and its panel open together: each document is its own panel, so a
                     // tab with none is a document with nowhere to be drawn.
                     self.pending_panels
-                        .push(PanelEdit::Open(PanelKind::Kb(tab)));
+                        .push(PanelEdit::Open(PanelKind::item(tab)));
                     self.bus.send(Message::ReadKbFile {
                         project_id: project,
                         source: key.source,
@@ -116,7 +116,7 @@ impl AppState {
                     // Already a panel the dock holds, so it is brought forward rather than added
                     // twice — which tab a group displays is the dock's to say.
                     self.pending_panels
-                        .push(PanelEdit::Reveal(PanelKind::Kb(tab)));
+                        .push(PanelEdit::Reveal(PanelKind::item(tab)));
                 }
             }
             KbPressed::Sync(source) => {
@@ -127,21 +127,44 @@ impl AppState {
         cx.notify();
     }
 
-    /// "Reveal in Explorer" on a knowledge-base tab: the KB rail mode and its explorer come up,
+    /// "Reveal in Explorer" on a knowledge-base tab: the KB lens (or the current lens, when it
+    /// shows the document) and its explorer come up,
     /// every folder above the document opens (each one listed on demand), the row is selected and
     /// scrolled into view.
     pub fn reveal_kb_doc(&mut self, tab: &str, cx: &mut Context<Self>) {
-        let Some(key) = KbDocKey::from_tab_key(tab) else {
-            return;
-        };
+        if let Some(key) = KbDocKey::from_tab_key(tab) {
+            self.reveal_kb_key(key, cx);
+        }
+    }
+
+    /// Reveal a row of a KB source in the explorer: a document, a folder, or the source row for
+    /// the empty path. The folders above the row open. A breadcrumb press asks this too.
+    pub fn reveal_kb_key(&mut self, key: KbDocKey, cx: &mut Context<Self>) {
+        let tab = key.tab_key();
+        let tab = tab.as_str();
         let Some(project) = self.project(cx) else {
             return;
         };
-        self.set_rail_mode(RailMode::KB, cx);
+        // The current lens keeps the document when it shows it (§8.2), the KB lens otherwise.
+        let shown = self
+            .workbench
+            .rail_mode
+            .spec()
+            .and_then(|spec| spec.lens.as_ref())
+            .is_some_and(|lens| {
+                lens.roots.contains(&crate::state::node::RootKind::Kb)
+                    && (lens.admits)(&PanelKind::item(tab))
+            });
+        if !shown {
+            self.set_rail_mode(RailMode::KB, cx);
+        }
+        self.workbench
+            .folded_roots
+            .remove(&crate::state::node::RootKind::Kb);
         self.pending_panels
-            .push(PanelEdit::Reveal(PanelKind::KbExplorer));
+            .push(PanelEdit::Reveal(PanelKind::Explorer));
         if let Some(open) = self.projects.get_mut(&project) {
-            open.kb.selected = Some(key.clone());
+            open.kb.view.cursor = Some(key.clone());
             open.kb.reveal = Some(key);
         }
         self.continue_kb_reveal(project, cx);
@@ -164,13 +187,9 @@ impl AppState {
                 depth: 1,
             });
         }
-        // The scroll handle is the window's, drawn for the project on screen only.
-        let at = open.kb.selected_row_index();
-        if let Some(at) = at
-            && self.project(cx) == Some(project)
-        {
-            self.kb_scroll.scroll_to_item(at);
-        }
+        // The scroll handle is the project's own tree's, so a reveal in a project not on screen
+        // is where it left it when it comes back.
+        open.kb.view.reveal_index(open.kb.selected_row_index());
         cx.notify();
     }
 
@@ -357,7 +376,7 @@ impl AppState {
         let Some(doc_key) = open.kb.doc(key).and_then(KbDocKey::of) else {
             return;
         };
-        open.kb.selected = Some(doc_key);
+        open.kb.view.cursor = Some(doc_key);
         cx.notify();
     }
 
@@ -376,7 +395,7 @@ impl AppState {
             // the tab exactly as a file's does in `force_close_tab`.
             self.close_web_session(key);
             self.pending_panels
-                .push(PanelEdit::Close(PanelKind::Kb(key.to_string())));
+                .push(PanelEdit::Close(PanelKind::item(key.to_string())));
         }
         cx.notify();
     }
@@ -392,7 +411,7 @@ impl AppState {
             open.kb.close_doc(key);
         }
         self.close_web_session(key);
-        self.panels.remove(&PanelKind::Kb(key.to_string()));
+        self.panels.remove(&PanelKind::item(key.to_string()));
         cx.notify();
     }
 

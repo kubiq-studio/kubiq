@@ -620,12 +620,22 @@ impl AppState {
                 })
             },
         };
+        // What each strip's hidden-unsaved mark lists: the window writes it, the skin reads it.
+        let hidden_marks = crate::ui::dock::skin::HiddenMarks::default();
+        let skin_marks = hidden_marks.clone();
         let dock = cx.new(|cx| {
             let menu_app = app.clone();
             let tab_menu: crate::ui::dock::skin::TabMenuRun =
                 Rc::new(move |kind, x, y, _window, cx| {
                     if let Some(this) = menu_app.upgrade() {
                         this.update(cx, |this, cx| this.open_tab_menu(kind, (x, y), cx));
+                    }
+                });
+            let hidden_app = app.clone();
+            let hidden_tabs: crate::ui::dock::skin::HiddenTabsRun =
+                Rc::new(move |kinds, x, y, _window, cx| {
+                    if let Some(this) = hidden_app.upgrade() {
+                        this.update(cx, |this, cx| this.open_hidden_tabs(kinds, (x, y), cx));
                     }
                 });
             let promote_app = app.clone();
@@ -664,6 +674,7 @@ impl AppState {
                     .with_new_pane(new_pane)
                     .with_new_chat(new_chat)
                     .with_tab_menu(tab_menu)
+                    .with_hidden_tabs(hidden_tabs, skin_marks)
                     .with_file_tab_promote(file_tab_promote),
             )
         });
@@ -2006,6 +2017,8 @@ impl AppState {
             outline_menu: None,
             nav_pane: PaneId::generate(),
             dock,
+            hidden_marks,
+            hidden_unplaced: Vec::new(),
             panels,
             tab_names: HashMap::new(),
             pinned_tabs: HashSet::new(),
@@ -2205,9 +2218,10 @@ impl AppState {
             sink_project_hex,
             picker_scroll: ScrollHandle::new(),
             explorer_scroll: ScrollHandle::new(),
-            kb_scroll: ScrollHandle::new(),
             teamsim_scroll: ScrollHandle::new(),
             mission_scroll: ScrollHandle::new(),
+            item_facets: HashMap::new(),
+            db_admin_pages: HashMap::new(),
             nav: History::default(),
             nav_settling: false,
             bookmark_marks: HashMap::new(),

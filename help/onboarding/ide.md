@@ -1,16 +1,18 @@
 ---
 id: onboarding-ide
 title: Project modes
-summary: The IDE walk's first page — what a project mode is, before the walk visits each one.
+summary: The project walk's first page — what a project mode is, before the walk visits each one.
 hidden: true
 ---
 
 # Project modes
 
 A project is seen through **modes**, listed on the rail. Each is a different screen over the same
-folder, and the window remembers its arrangement per mode:
+folder:
 
-- the **IDE** for files, editors and terminals,
+- **Explorer** for every source at once,
+- the **IDE** for files, editors and terminals — it shares one arrangement of panels and tabs with
+  **Explorer**, the **knowledge base** and **DB**,
 - **Git** for the repository,
 - the **agents** and **teams** screens for the harnesses at work,
 - **tasks**, the **knowledge base** and the rest, as the project turns them on.

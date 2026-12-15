@@ -5,9 +5,9 @@ kind: feature
 status: draft
 summary: The rail's IDE mode — the project's file explorer and its right-click menu, the editor tabs each open file is a panel of, the viewer that draws one by kind, Markdown reading width and its minimap, diagrams and Excalidraw scenes, the image editor over any picture, and how a file is saved.
 read_when: you are changing the explorer tree, the editor tabs, what a file panel draws, which viewer draws it, how a diagram is rendered or cached, capturing the window, editing a picture, or saving a file
-updated: 2026-12-12
-verified: 2026-12-12
-code_anchors: [crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/app/explorer.rs, crates/kubiq/src/state/explorer/mod.rs, crates/kubiq/src/state/explorer/tree.rs, crates/kubiq/src/state/explorer/rows.rs, crates/kubiq/src/state/explorer/menu.rs, crates/kubiq/tests/explorer.rs, crates/kubiq/tests/files_changed.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/editor.rs, crates/kubiq/src/state/editor.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/app/mark.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/markdown.rs, crates/kubiq/src/ui/mdview/view.rs, crates/kubiq/src/ui/mdview/search.rs, crates/kubiq/src/ui/mdview/minimap.rs, crates/kubiq/src/ui/mdview/outline.rs, crates/kubiq/src/ui/mdview/blockedit.rs, crates/kubiq/src/ui/mdview/blocks.rs, crates/kubiq/src/ui/mdview/prose.rs, crates/kubiq/src/ui/mdview/selection.rs, crates/kubiq/src/ui/mdview/zoom.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/viewer/diagram.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/src/ui/viewer/viewport.rs, crates/kubiq/src/ui/viewer/image.rs, crates/kubiq/src/ui/viewer/image_edit.rs, crates/kubiq/src/ui/viewer/web.rs, crates/kubiq/src/app/capture.rs, crates/kubiq/src/app/tour.rs, crates/kubiq/src/app/feedback.rs, crates/kubiq/src/state/feedback.rs, crates/kubiq/src/ui/feedback.rs, crates/kubiq/src/app/image_edit.rs, crates/kubiq/src/state/image_edit.rs, crates/kubiq/tests/image_gestures.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/state/diagrams.rs, crates/kubiq/src/state/viewport.rs, crates/kubiq/src/state/scene.rs, crates/kubiq-draw/src/model.rs, crates/kubiq-draw/src/excalidraw.rs, crates/kubiq-draw/src/drawio.rs, crates/kubiq/tests/diagrams.rs, crates/kubiq/tests/viewport.rs, crates/kubiq/tests/scene.rs, crates/kubiq/tests/viewer_kind.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/state/web_panel.rs, crates/kubiq/src/ext/viewer.rs, crates/kubiq/tests/viewer_container.rs]
+updated: 2026-12-15
+verified: 2026-12-15
+code_anchors: [crates/kubiq/src/ui/explorer.rs, crates/kubiq/src/app/explorer.rs, crates/kubiq/src/state/node.rs, crates/kubiq/src/state/tree.rs, crates/kubiq/src/state/item.rs, crates/kubiq/src/ext/facet.rs, crates/kubiq/src/ui/item.rs, crates/kubiq/src/state/explorer/mod.rs, crates/kubiq/src/state/explorer/tree.rs, crates/kubiq/src/state/explorer/rows.rs, crates/kubiq/src/state/explorer/menu.rs, crates/kubiq/tests/explorer.rs, crates/kubiq/tests/files_changed.rs, crates/kubiq/src/ui/kit/files.rs, crates/kubiq/src/ui/editor.rs, crates/kubiq/src/state/editor.rs, crates/kubiq/src/ui/mark.rs, crates/kubiq/src/app/mark.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/viewer/markdown.rs, crates/kubiq/src/ui/mdview/view.rs, crates/kubiq/src/ui/mdview/search.rs, crates/kubiq/src/ui/mdview/minimap.rs, crates/kubiq/src/ui/mdview/outline.rs, crates/kubiq/src/ui/mdview/blockedit.rs, crates/kubiq/src/ui/mdview/blocks.rs, crates/kubiq/src/ui/mdview/prose.rs, crates/kubiq/src/ui/mdview/selection.rs, crates/kubiq/src/ui/mdview/zoom.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/viewer/diagram.rs, crates/kubiq/src/ui/viewer/scene.rs, crates/kubiq/src/ui/viewer/viewport.rs, crates/kubiq/src/ui/viewer/image.rs, crates/kubiq/src/ui/viewer/image_edit.rs, crates/kubiq/src/ui/viewer/web.rs, crates/kubiq/src/app/capture.rs, crates/kubiq/src/app/tour.rs, crates/kubiq/src/app/feedback.rs, crates/kubiq/src/state/feedback.rs, crates/kubiq/src/ui/feedback.rs, crates/kubiq/src/app/image_edit.rs, crates/kubiq/src/state/image_edit.rs, crates/kubiq/tests/image_gestures.rs, crates/kubiq/src/app/clipboard.rs, crates/kubiq/src/state/diagrams.rs, crates/kubiq/src/state/viewport.rs, crates/kubiq/src/state/scene.rs, crates/kubiq-draw/src/model.rs, crates/kubiq-draw/src/excalidraw.rs, crates/kubiq-draw/src/drawio.rs, crates/kubiq/tests/diagrams.rs, crates/kubiq/tests/viewport.rs, crates/kubiq/tests/scene.rs, crates/kubiq/tests/viewer_kind.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/web_view.rs, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/state/web_panel.rs, crates/kubiq/src/ext/viewer.rs, crates/kubiq/tests/viewer_container.rs]
 depends_on: [feat-workbench, tech-ui]
 review_cycle: monthly
 ---
@@ -80,7 +80,9 @@ for a root to contain.
 **The explorer is worked from the keyboard, and the filter and the tree are two focuses** — the
 convention [`tech/ui-and-design.md`](../tech/ui-and-design.md) states for every tree in Kubiq. `⌘P`
 (and `ctrl-p`) reveals the explorer and puts the caret in its filter from anywhere, including from
-inside another field. `down` and `tab` step from there onto the tree, `tab` and `shift-tab` step
+inside another field. In a lens that draws only the project files, and in the Explorer lens, the filter
+with no prefix is the tree filter described here. A prefix (`f:`, `k:`, `t:`, `q:`, `*`), or the
+KB or DB lens, makes it a cross-source search with a flat hit list instead. The workbench document owns that search. `down` and `tab` step from there onto the tree, `tab` and `shift-tab` step
 back off it onto the field, and the keys below are live only while the tree holds the keyboard.
 `up` and `down` move a cursor bar through the rows and stop at the ends; `right` opens
 the folder the cursor is on and then steps into it, `left` shuts it and then steps out to the
@@ -114,7 +116,8 @@ reveal opens the way to one file, it does not tidy the rest of the tree away. It
 down, so a window opens with it off.
 
 **A right-click on a row raises a menu at the pointer.** A file offers Open (and, for a `.db` or
-`.sqlite*` file, Open as SQLite — [DB mode](./workbench-db.md)), Open diff vs HEAD, Copy
+`.sqlite*` file, Open as SQLite — [DB mode](./workbench-db.md)), Open diff vs HEAD, one Compare
+with ⎇ <branch> per other open workspace ([the workbench](./workbench.md)), Copy
 path, Copy full path, Copy link, Open in Finder, Open in Web, Share via wormhole…, New file, New folder, New Excalidraw,
 New draw.io, Copy, Cut, Paste, Duplicate, Set as hidden, Rename and Delete; a folder offers Expand or Collapse, New
 file, New folder, New Excalidraw, New draw.io, Copy path, Copy full path, Copy link, Open in Finder,
@@ -852,8 +855,8 @@ full path, Copy link, Open in Finder, Open in Web, Rename, Reveal in Explorer an
 Save, Word Wrap and Pin (or Unpin). The first five of that group and Rename are the explorer's own
 rows (`ExplorerAction::SHARED_FILE`, run by `AppState::run_file_action`), so the two menus cannot
 drift; Rename goes through the explorer's rename dialog and the open tab follows the new name.
-Reveal in Explorer switches the rail to the explorer, opens the folders above the file and
-scrolls its row into view; Refresh re-reads the file from disk, asking first (the discard
+Reveal in Explorer moves to the lens the §8.2 rule chooses (`AppState::lens_for_file`), unfolds
+the project files section, opens the folders above the file and scrolls its row into view; Refresh re-reads the file from disk, asking first (the discard
 dialog's wording, "Reload") when the buffer holds unsaved edits. A guest tab skips Open in Web,
 Rename, Reveal and Refresh. The *closes* and the surround closes anchor
 on the tab that was clicked, Copy full path copying the file's absolute path to the clipboard, Open
@@ -909,6 +912,21 @@ The blob behind what a project remembers grows the arrangement, the open files, 
 expanded folders and the selected row, and the host neither parses nor validates any of it.
 
 ## Implementation
+
+**The shared node model and the generic tree** (`inbox-unified-explorer` §4, §6.1, step 1.1).
+`state/node.rs` holds the vocabulary every explorer source speaks: `NodeUri`, the address
+`kubiq://<project>[@<workspace>]/<source>/<path…>` with each segment escaped, `SourceRef` (`files`,
+`kb/<id>`, `data/<id>`, `queries`), `NodeKind`, `NodeCaps`, `Badge` and `Node`. `NodeSource` is the
+trait an explorer state implements to describe its rows as nodes. `KbState` and `DbTreeState`
+implement it, and the bus gets no message for it. `state/tree.rs` is the generic tree: a source
+implements `TreeNode` over the tree it loads, and `flatten` gives the visible rows, the filter
+(matches plus their ancestors, over loaded nodes only) and the cursor moves (`step`, `parent`,
+`position`). `TreeState<K>` is what one explorer keeps beside its nodes: the filter, the cursor, the
+scroll and the tree's focus. The KB tree (`FileNode` implements `TreeNode`) and the DB tree flatten
+through it, each with a `TreeState` of its own (`KbState::view`, `DbTreeState::view`), and both
+panels draw with the shared explorer row and body, `kit::tree_line` and `kit::tree_body`
+([`tech-components`](../tech/components.md)). The project's own explorer keeps its own `rows()` and
+its own line, because of its filter walk, its list view, drag, drop and git colours.
 
 `state/explorer/` holds every piece of tree logic and no frame, which is what makes it testable in
 `crates/kubiq/tests/explorer.rs`. `merge()` puts one directory's listing into the tree, matching
@@ -1020,6 +1038,18 @@ chip call `MdView::open_navigator` and `MdView::set_editable`. A contributed vie
 is the "Open with" list, and `mod.rs`'s `contributed` and `more` draw the body and the `⋯`, whose
 rows are `AppState::viewer_menu_rows` (`app/editor.rs`, beside `open_file_with` and
 `reload_file_if_clean`). The watcher's on-screen exception reads `ViewerKind::reloads_on_screen`.
+An item tab — `PanelKind::Item(ItemKey)` (`state/item.rs`), one panel kind for a file and a
+knowledge base document — draws through `ui/item.rs`. It asks `crates/kubiq/src/ext/facet.rs` which
+facets claim the item's node (`ItemKey::describe` builds it), and draws a subtab row above the body
+only when two or more claim it. A facet is a `FacetSpec` — `id`, `label`, `claims` and `render` —
+installed from `Contributions::facets`. The base registers two. Content (`kubiq.content`) draws
+the editor for a file and the document for a knowledge base key, so a tab looks as it did before
+facets. Query (`kubiq.query`) draws a query file: a project `.sql` file and a query store file
+(`queries://<path>`, a prefix no relative or absolute path makes) are `NodeKind::QueryFile`, so a `.sql` tab has the two subtabs and a store
+file, which Content does not claim, has Query alone ([DB mode](./workbench-db.md)). The active facet lives in `AppState::item_facets` and is not saved with the layout.
+Above the subtab row the item tab draws a breadcrumb (`ItemKey::crumbs`, `ui::item::breadcrumb`):
+"Files", the KB source's name or "Queries", then each segment of the path. A press on a crumb
+reveals that node in the explorer, as the workbench document says. A guest file has none.
 `markdown.rs` — the `TextView`
 renderer — still draws help pages, the docs fixture and the plan surface's blocks, which is all it
 is called for now.
@@ -1127,7 +1157,7 @@ answering contents build is put back where the old one was read rather than open
 included. `activate_file()` and `closed_file_panel()`
 are the other direction — the dock deciding which tab is in front and which has gone, which the
 editor learns from it rather than the other way round. `activate_kb_doc()` and `closed_kb_panel()`
-in `app/kb.rs` are the same pair for a `PanelKind::Kb`, moving the explorer's highlight and closing
+in `app/kb.rs` are the same pair for a document's `PanelKind::Item`, moving the explorer's highlight and closing
 the document's own tab respectively rather than anything in `state/editor.rs` — `wip/kb.md` has the
 knowledge base's own half of the tab machinery. Contents cannot become a buffer where they
 arrive, because a buffer needs a window and a message does not come with one, so they queue and

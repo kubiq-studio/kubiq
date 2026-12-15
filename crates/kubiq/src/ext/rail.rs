@@ -127,6 +127,36 @@ pub struct RailModeSpec {
     /// Run when the window arrives in this mode — the asks that are only worth making because the
     /// screen is now up. `D180`'s `on_show`, one container along.
     pub on_enter: Option<fn(&mut AppState, &mut Context<AppState>)>,
+    /// `Some` makes this mode a lens of the one Explore workbench (`inbox-unified-explorer` §5).
+    /// Every lens shares one arrangement, and a switch between two lenses rebuilds nothing: it
+    /// only changes which panels and tabs are drawn. `None` is a full mode with its own centre and
+    /// its own arrangement.
+    pub lens: Option<LensSpec>,
+}
+
+/// The lens part of a rail mode.
+///
+/// A lens hides what it does not admit. It never closes it: a refused tab keeps its state and
+/// comes back in a lens that admits it.
+pub struct LensSpec {
+    /// Whether this lens draws a panel of this kind. Asked only for the kinds a lens governs —
+    /// the explorers, the item and database tabs, and the IDE's side panels
+    /// ([`PanelKind::is_lens_governed`]). Every other panel keeps its own rule.
+    pub admits: fn(&PanelKind) -> bool,
+    /// The roots the explorer draws a section for in this lens, in [`RootKind::ALL`]'s order.
+    ///
+    /// [`RootKind::ALL`]: crate::state::node::RootKind::ALL
+    pub roots: &'static [crate::state::node::RootKind],
+    /// The node kinds whose home lens this is: where a link to one of them opens (§8.2).
+    pub home_for: &'static [crate::state::node::NodeKind],
+    /// The leaf filter on the project files section (§5.3): whether a row draws, given its
+    /// project-relative path, whether it is a folder, and the project's in-project KB folders.
+    pub leaves: fn(&str, bool, &[String]) -> bool,
+}
+
+/// The leaf filter of a lens that draws every project file.
+pub fn every_leaf(_: &str, _: bool, _: &[String]) -> bool {
+    true
 }
 
 /// The screen a mode draws in the centre region.
@@ -274,6 +304,10 @@ const LEGACY_NAMES: &[(&str, SlotId)] = &[
 /// mode nothing draws.
 const RETIRED_IDS: &[(&str, SlotId)] = &[("kubiq.rail.teams-old", ids::RAIL_TEAMS)];
 
+/// Ids this build renamed, read back as the mode that carries the new name. Unlike a retired id, a
+/// renamed one describes the same screen, so a per-mode arrangement saved under it still applies.
+const RENAMED_IDS: &[(&str, SlotId)] = &[("kubiq.rail.all", ids::RAIL_EXPLORER)];
+
 /// Whether a saved key names a mode this build retired. [`decode_id`] still reads such a key as its
 /// successor so `rail_mode` lands somewhere, but a per-mode arrangement keyed by it described a
 /// different screen and must never stand in for the successor's own.
@@ -292,6 +326,7 @@ pub fn decode_id(text: &str) -> SlotId {
     LEGACY_NAMES
         .iter()
         .chain(RETIRED_IDS)
+        .chain(RENAMED_IDS)
         .find(|(name, _)| *name == text)
         .map(|(_, id)| *id)
         .unwrap_or_else(|| SlotId::intern(text))
@@ -314,6 +349,13 @@ mod tests {
                 "legacy name `{name}` maps to `{id}`, which nothing is registered under"
             );
         }
+    }
+
+    #[test]
+    fn the_renamed_all_lens_reads_back_as_the_explorer_lens() {
+        assert_eq!(decode_id("kubiq.rail.all"), ids::RAIL_EXPLORER);
+        assert_eq!(decode_id("kubiq.rail.explorer"), ids::RAIL_EXPLORER);
+        assert!(!is_retired("kubiq.rail.all"));
     }
 
     #[test]

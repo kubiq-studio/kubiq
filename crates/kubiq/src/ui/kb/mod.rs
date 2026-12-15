@@ -30,8 +30,8 @@ use crate::state::MenuId;
 use crate::state::kb::{KbRow, KbRowKind};
 use crate::theme;
 use crate::ui::kit::{
-    ContextItem, KubiqIcon, context_menu, elided, elided_with, file_row, icon_button, kind_icon,
-    panel, panel_header, primary_button, row_font, twisty,
+    ContextItem, Disclosure, KubiqIcon, context_menu, elided, elided_with, icon_button, kind_icon,
+    panel, panel_header, primary_button, row_font, tree_body, tree_line,
 };
 use crate::ui::mark;
 use crate::ui::{eid2, empty};
@@ -74,17 +74,9 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
         .map(|row| line(row, font_size, cx))
         .collect();
 
-    let mut body = body.child(header).child(
-        div()
-            .id("kb-tree")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h(px(0.))
-            .overflow_y_scroll()
-            .track_scroll(&app.kb_scroll)
-            .children(rows),
-    );
+    let mut body =
+        body.child(header)
+            .child(tree_body("kb-tree", &kb.view.scroll, None, false, rows));
 
     // The menu the project explorer draws, drawn here: same kit panel, same index-into-`entries`
     // pick, same epoch-carrying dismissal.
@@ -142,13 +134,42 @@ fn add_page(cx: &mut Context<AppState>) -> AnyElement {
 fn line(row: &KbRow, font_size: f32, cx: &mut Context<AppState>) -> AnyElement {
     let source = row.source;
     let path = row.path.clone();
-    let mut line = file_row(
+    // A source's own row has an empty path; its ids name it "source", as they always have.
+    let slot = match row.path.is_empty() {
+        true => "source",
+        false => row.path.as_str(),
+    };
+    let toggled = row.path.clone();
+    let toggle = move |open: bool, cx: &mut Context<AppState>| {
+        Disclosure::twisty(
+            eid2("kb-twisty", source, slot),
+            open,
+            cx.listener(move |this, _, _, cx| this.click_kb_row(source, toggled.clone(), cx)),
+        )
+    };
+    let (disclosure, is_dir, tooltip) = match &row.kind {
+        // The origin is what the hover answers on a source, because "which docs folder is this" is
+        // a question the name alone often cannot settle.
+        KbRowKind::Root {
+            expanded, origin, ..
+        } => (toggle(*expanded, cx), true, origin.clone()),
+        KbRowKind::Dir { expanded, .. } => (toggle(*expanded, cx), true, row.path.clone()),
+        KbRowKind::File => (Disclosure::Leaf, false, row.path.clone()),
+    };
+    let mut line = tree_line(
         eid2("kb-row", source, &row.path),
         row.depth,
         row.selected,
-        false,
-        false,
         font_size,
+        disclosure,
+        kind_icon(is_dir, theme::text_muted()),
+        elided_with(
+            eid2("kb-name", source, slot),
+            row.name.clone(),
+            tooltip,
+            theme::text(),
+            px(font_size),
+        ),
     )
     .on_click(cx.listener(move |this, _, window, cx| {
         // A locked wiki's own row asks for its password; everything else is a tree press.
@@ -179,32 +200,8 @@ fn line(row: &KbRow, font_size: f32, cx: &mut Context<AppState>) -> AnyElement {
     );
 
     match &row.kind {
-        KbRowKind::Root {
-            expanded,
-            state,
-            origin,
-            error,
-        } => {
-            let toggled = row.source;
+        KbRowKind::Root { state, error, .. } => {
             line = line
-                .child(twisty(
-                    eid2("kb-twisty", source, "source"),
-                    *expanded,
-                    cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.click_kb_row(toggled, String::new(), cx);
-                    }),
-                ))
-                .child(kind_icon(true, theme::text_muted()))
-                // The name is elided; the origin is what the hover answers, because "which docs
-                // folder is this" is a question the name alone often cannot settle.
-                .child(elided_with(
-                    eid2("kb-name", source, "source"),
-                    row.name.clone(),
-                    origin.clone(),
-                    theme::text(),
-                    px(font_size),
-                ))
                 .children(state_word(source, state, font_size))
                 // What the last gesture was refused for. On the source's row because a create,
                 // a rename or a delete that failed has no document on screen to fail in.
@@ -221,45 +218,17 @@ fn line(row: &KbRow, font_size: f32, cx: &mut Context<AppState>) -> AnyElement {
                 }))
                 .children(retry(source, state, cx));
         }
-        KbRowKind::Dir { expanded, loading } => {
-            let toggled = row.path.clone();
-            line = line
-                .child(twisty(
-                    eid2("kb-twisty", source, &row.path),
-                    *expanded,
-                    cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.click_kb_row(source, toggled.clone(), cx);
-                    }),
-                ))
-                .child(kind_icon(true, theme::text_muted()))
-                .child(elided_with(
-                    eid2("kb-name", source, &row.path),
-                    row.name.clone(),
-                    row.path.clone(),
-                    theme::text(),
+        KbRowKind::Dir { loading, .. } => {
+            line = line.children(loading.then(|| {
+                elided(
+                    eid2("kb-loading", source, &row.path),
+                    "\u{2026}",
+                    theme::text_faint(),
                     px(font_size),
-                ))
-                .children(loading.then(|| {
-                    elided(
-                        eid2("kb-loading", source, &row.path),
-                        "\u{2026}",
-                        theme::text_faint(),
-                        px(font_size),
-                    )
-                }));
+                )
+            }));
         }
-        KbRowKind::File => {
-            line = line
-                .child(kind_icon(false, theme::text_muted()))
-                .child(elided_with(
-                    eid2("kb-name", source, &row.path),
-                    row.name.clone(),
-                    row.path.clone(),
-                    theme::text(),
-                    px(font_size),
-                ));
-        }
+        KbRowKind::File => {}
     }
 
     line.into_any_element()

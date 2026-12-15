@@ -96,6 +96,8 @@ pub enum KubiqIcon {
     ModeControl,
     /// the project's databases — a stack of disks, the mark for a data store
     ModeDb,
+    /// every source of the project at once — the Explorer lens
+    ModeExplorer,
     /// the project's git state — a commit graph that branches and merges back
     ModeGit,
     /// the editor and its panels — the mode, not the terminal inside it
@@ -242,6 +244,7 @@ impl IconNamed for KubiqIcon {
             Self::ModeAgents => "icons/mode-agents.svg",
             Self::ModeControl => "icons/mode-control.svg",
             Self::ModeDb => "icons/mode-db.svg",
+            Self::ModeExplorer => "icons/mode-explorer.svg",
             Self::ModeGit => "icons/mode-git.svg",
             Self::ModeIde => "icons/mode-ide.svg",
             Self::ModeKb => "icons/mode-kb.svg",
@@ -339,6 +342,7 @@ pub const ALL: &[KubiqIcon] = &[
     KubiqIcon::ModeAgents,
     KubiqIcon::ModeControl,
     KubiqIcon::ModeDb,
+    KubiqIcon::ModeExplorer,
     KubiqIcon::ModeGit,
     KubiqIcon::ModeIde,
     KubiqIcon::ModeKb,
@@ -446,6 +450,7 @@ pub fn bytes(path: &str) -> Option<&'static [u8]> {
         "icons/mode-agents.svg" => ours!("mode-agents"),
         "icons/mode-control.svg" => ours!("mode-control"),
         "icons/mode-db.svg" => ours!("mode-db"),
+        "icons/mode-explorer.svg" => ours!("mode-explorer"),
         "icons/mode-git.svg" => ours!("mode-git"),
         "icons/mode-ide.svg" => ours!("mode-ide"),
         "icons/mode-kb.svg" => ours!("mode-kb"),

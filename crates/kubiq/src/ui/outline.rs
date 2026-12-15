@@ -301,6 +301,8 @@ impl AppState {
                     view: View::Ide {
                         key: key.to_string(),
                     },
+                    lens: None,
+                    workspace: None,
                     locus: Some(Locus::Line { line }),
                 },
                 cx,

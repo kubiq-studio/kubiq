@@ -5,9 +5,9 @@ kind: feature
 status: draft
 summary: The rail's opt-in DB mode — the project's saved database connections (PostgreSQL, MySQL/MariaDB, SQLite, SQL Server) and the Databases section that edits them, the explorer tree, table tabs that page, filter and edit rows, SQL tabs with a timer, Stop, Explain and a read-only guard enforced in three layers by the host, the DBML export, where `db.toml` and the sealed passwords live, and the `kubiq-db` engine and host sessions behind it.
 read_when: you are changing the DB mode — the explorer, a table or SQL tab, the connection form, the Databases settings section, the host's database sessions, how a password is kept, or the `kubiq-db` engine
-updated: 2026-12-14
-verified: 2026-11-10
-code_anchors: [crates/kubiq/src/state/db/open_file.rs, crates/kubiq/tests/db_open_file.rs, crates/kubiq-db/src/lib.rs, crates/kubiq-db/src/sql/readonly.rs, crates/kubiq-db/src/edit.rs, crates/kubiq-db/src/driver/mod.rs, crates/kubiq-db/src/dbml.rs, crates/kubiq-host/src/mcp/sql/confirm.rs, crates/kubiq-db/src/driver/structure.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-host/src/db/mod.rs, crates/kubiq-host/src/db/session.rs, crates/kubiq-host/src/db/jobs.rs, crates/kubiq-host/src/db/store.rs, crates/kubiq-host/src/db/secrets.rs, crates/kubiq-host/src/db/agent.rs, crates/kubiq-host/src/db/editors.rs, crates/kubiq-host/src/db/tunnel.rs, crates/kubiq/src/state/db/mod.rs, crates/kubiq/src/state/db/tree.rs, crates/kubiq/src/state/db/table.rs, crates/kubiq/src/state/db/sql.rs, crates/kubiq/src/state/db/pending.rs, crates/kubiq/src/app/db/mod.rs, crates/kubiq/src/app/db/table.rs, crates/kubiq/src/app/db/sql.rs, crates/kubiq/src/ui/db/mod.rs, crates/kubiq/src/ui/db/explorer.rs, crates/kubiq/src/ui/db/table.rs, crates/kubiq/src/ui/db/sql.rs, crates/kubiq/src/ui/db/conn_form.rs, crates/kubiq/src/ui/db/settings.rs]
+updated: 2026-12-15
+verified: 2026-12-15
+code_anchors: [crates/kubiq/src/state/db/open_file.rs, crates/kubiq/tests/db_open_file.rs, crates/kubiq-db/src/lib.rs, crates/kubiq-db/src/sql/readonly.rs, crates/kubiq-db/src/edit.rs, crates/kubiq-db/src/driver/mod.rs, crates/kubiq-db/src/dbml.rs, crates/kubiq-host/src/mcp/sql/confirm.rs, crates/kubiq-db/src/driver/structure.rs, crates/kubiq-proto/src/db.rs, crates/kubiq-host/src/db/mod.rs, crates/kubiq-host/src/db/session.rs, crates/kubiq-host/src/db/jobs.rs, crates/kubiq-host/src/db/store.rs, crates/kubiq-host/src/db/secrets.rs, crates/kubiq-host/src/db/agent.rs, crates/kubiq-host/src/db/editors.rs, crates/kubiq-host/src/db/tunnel.rs, crates/kubiq/src/state/db/mod.rs, crates/kubiq/src/state/db/tree.rs, crates/kubiq/src/state/db/table.rs, crates/kubiq/src/state/db/sql.rs, crates/kubiq/src/state/db/pending.rs, crates/kubiq/src/app/db/mod.rs, crates/kubiq/src/app/db/table.rs, crates/kubiq/src/app/db/sql.rs, crates/kubiq/src/ui/db/mod.rs, crates/kubiq/src/ui/db/explorer.rs, crates/kubiq/src/ui/db/table.rs, crates/kubiq/src/ui/db/sql.rs, crates/kubiq/src/ui/db/conn_form.rs, crates/kubiq/src/ui/db/settings.rs, crates/kubiq-host/src/db/queries.rs, crates/kubiq/src/state/db/queries.rs, crates/kubiq/src/app/db/queries.rs, crates/kubiq/src/ui/db/queries.rs, crates/kubiq/tests/db_queries.rs]
 depends_on: [feat-workbench, tech-transport, tech-ui, tech-architecture]
 review_cycle: monthly
 ---
@@ -73,6 +73,12 @@ keep-alive options (`StrictHostKeyChecking=accept-new`, `ServerAliveInterval=15`
 the SSH machine sees them. The driver dials the local end; the `ssh` lives as long as the session's
 connection, or the Test's thread, and is killed when it goes. A SQLite connection ignores it.
 
+**A connection parameter may bind the workspace** (§11, `D271`): a dial and a Test put the shown
+workspace into `{workspace}` (its name, `main` for the main one) and `{branch}` (git's branch in its
+folder, or the short commit id on a detached `HEAD`), made safe and kept distinct (`feat_storage`
+stays, `feat/storage` → `feat_storage_943e49`). A session is bound when it is made, and serves one
+workspace. A job from another one dials again. Agents and an edition's reach bind the main workspace.
+
 **A password is typed and never read back.** The form's password field is empty on open even when
 one is saved; beside it a word says `saved` or `not saved`. Saving with nothing typed keeps the
 saved password, typing replaces it, and *Forget password* clears it. *Remember* decides whether a
@@ -91,6 +97,15 @@ editor and Refresh counts; a table or view, Open data, Open in SQL editor (its `
 prefilled), Copy name and Refresh; a column, Copy name. Down and Tab step from the filter onto the
 tree, Escape clears the query, Enter opens what the query landed on.
 
+**A table opens in one object tab.** A double-click on a table or view row, or **Open data**,
+opens the object's tab on **Data** (`PanelKind::DbItem`, `state/db/item.rs`). An object that is
+open already brings its tab forward, on Data. The tab key is the table key, and the active subtab
+is the table tab's own view, never the key. On a plain connection the tab has Data only, and the
+subtab row is hidden. An advanced connection adds Structure and DDL ([DB advanced
+mode](./workbench-db-advanced.md)). A saved layout writes `kubiq.db.item` with the key. The names
+from before the object tab, `kubiq.db.table` and `kubiq.db.object`, restore as the object tab of
+their key. A restored table opens on Data.
+
 **A table tab pages, filters and edits.** The toolbar holds a WHERE and an ORDER BY field, each
 validated as it is typed, Refresh, the page-size choice (50 to 1000, 200 by default), paging and
 the count: "~N rows (estimate)" until the exact count arrives with the first page. The grid
@@ -107,8 +122,9 @@ copies that text, and **Open in SQL editor** opens it in a new SQL tab, to run t
 The edits stay pending in the table tab. A table with no primary key says so with a badge ("edits match on all columns"). Paging, refresh and filtering refuse while edits are pending.
 
 **A close never drops pending changes silently.** `⌘W`, ×, *Close others*, *Close all* and a dock
-removal bring back a table tab with pending edits or a Roles panel with a batch, and ask on the
-"Unsaved changes" confirm. Discard closes it. A SQL tab closes at once (its text is a draft).
+removal bring back an object tab with pending edits or a pending batch, or an admin tab with a batch, and ask on the
+"Unsaved changes" confirm. Discard closes it. A query tab closes at once: a store file's text is
+written as it is typed, and its last text is written on the close.
 
 **Read-only is visible, and enforced elsewhere.** A table tab is read-only when its connection is,
 when it shows a view or synonym, or when its lock is on; the lock toggles on a read-write
@@ -116,7 +132,7 @@ connection's table. A read-only tab hides `+ Row`, Delete and Apply, and its sid
 row without editing it.
 
 **An advanced connection adds administration.** Its property views, the pending batch,
-the Admin group and its panels, the object panels, and the maintenance, backup, restore, import and
+the Admin group and the admin tab, the object panels, and the maintenance, backup, restore, import and
 export jobs belong to [DB advanced mode](./workbench-db-advanced.md).
 
 **A SQL tab runs what the cursor is on.** Several tabs can be open at once in the centre, each
@@ -136,9 +152,37 @@ row height, the `Dense` text role, 6px cell padding. A read-only toggle sits in 
 icon-only button, yellow (`warning`) while on, locked on for a read-only connection; its tab takes
 a distinct ground and a READ-ONLY chip. A write statement asks before it runs. Syntax errors, and each statement the read-only check
 refuses, are editor diagnostics. Run is cmd/ctrl-Enter, Run all cmd/ctrl-shift-Enter, Stop
-cmd/ctrl-`.`, and F2 edits the selected table cell. A SQL tab survives a restart as its connection,
-database and text, with no result. The panel is a centre kind (`T-285`): a layout saved while it
-sat in the bottom dock has it moved to the centre on load.
+cmd/ctrl-`.`, and F2 edits the selected table cell.
+
+**A query is a file** (`inbox-unified-explorer` §7.2, §7.3). A query file opens as an item tab
+(`kubiq.item`). Its **Query** facet is the SQL tab above: the editor, Run, Run all, Stop, Explain
+and the results. A query file lives in one of two places. A project file whose name ends in `.sql`
+shows in the DB lens through the leaf filter, and its tab has the Content facet and the Query
+facet. The Query facet edits the file's own buffer, so the file saves the way every file saves.
+The **query store** is a private folder in the project's data directory. It is the explorer's
+**Queries** section in the DB lens and in All, one row per file, with a `+` that makes a new query.
+A store file has the Query facet only, and its text is written to the store 1.5 s after typing
+stops. Its editor is read-only until its text arrives, and it stays read-only with an error when
+the read fails, so no typing is lost. A save never creates a file: a file that is gone refuses it.
+Every new query is a store file named after its connection (`main.sql`, then `main 2.sql`):
+*New SQL*, *Open in SQL editor* and every other gesture that opened a SQL tab make a store file.
+**The host chooses the name** from the store it holds, and the tab opens on its answer. A create
+that fails opens no tab. The `+` waits for the store's listing. The file names no connection. The toolbar's connection name is the **connection picker**: a press opens
+the project's connections, and a choice applies at once and updates the **connection cache**. A
+file with no cache entry shows "Choose a connection" and its first Run or Explain asks for one
+instead of running. A connection that leaves the list leaves its query tabs open and asks again. A
+move of a project file or folder inside Kubiq carries its cache entries. A rename outside Kubiq
+loses them, and that costs one choice in the picker. A rename or a delete of a store file applies in
+the window only when the host confirms it. Every window of the project gets the store's listings,
+its renames and deletes, and the text of each save. A window whose tab of the file holds no unsaved
+typing takes the new text. A tab with unsaved typing keeps it, and its next save wins (G564). A
+store file's tab menu offers **Hide**, which closes the tab and keeps its SQL tab and results for
+the next open, and **Close**, which ends its session. The old SQL tabs' drafts move into the store
+once per window, when the view blob, the connection list and the store listing have all arrived:
+one file each, named by the host, with the draft's connection and database cached, its tab opened as
+the file's item tab. A draft leaves the view blob only when the host confirms its file, so a failed
+create keeps it for the next start. The tab's place in the saved layout is not kept. The agent's
+shared editor stays a `DbSql` tab of its own.
 
 **An agent can drive a SQL tab.** `DbEditorChanged` opens the tab for the editor's session if the
 window has none (`DbEditorsListed`, answering the `DbEditors` asked once the connections load, opens
@@ -173,20 +217,24 @@ The messages, ids and failure kinds are the database family of
 | Fact | Value |
 |---|---|
 | Rail slug, help context | `db`, `rail.db` |
-| Panel kinds | `DbExplorer` (`kubiq.db.explorer`, Edge / Left), `DbTable` (`kubiq.db.table`, Centre), `DbSql` (`kubiq.db.sql`, Free / Bottom) |
-| Table and SQL tab payloads | `db:<conn>:<database>:<schema>:<name>`, `dbsql:<session id>` |
+| Panel kinds | the Databases section of the one `Explorer` (`kubiq.explorer`, Edge / Left), `DbItem` (the object tab, `kubiq.db.item`, Centre), `DbSql` (an agent's shared editor, `kubiq.db.sql`, Free / Bottom), a query file's item tab (`kubiq.item`, Centre), the Queries section of the one `Explorer` |
+| Object and SQL tab payloads | `db:<conn>:<database>:<schema>:<name>` (a relation) or `dbobject:<conn>:<object>` (an object of an advanced connection), `dbsql:<session id>`, `queries://<path>` (a query store file's item tab) |
 | Settings slot | `ext_ids::PROJECT_DB`, section *Databases*, drawn like the knowledge base's |
 | Connection list | `<data dir>/db.toml`, tracked, no secret — follows the project's storage mode (`D173`) |
 | Sealed passwords | `<config root>/projects/<ulid>/local/db-secrets.toml`, per machine, never tracked |
 | Agent settings | `description` in `db.toml` (omitted when empty); `access` (`none`, `ro`, `rw`) and `default` in `<config root>/projects/<ulid>/local/db-agents.toml`, `[[agent]] id, access, default`, per machine, never tracked — a connection it does not name has no agent access |
 | Advanced mode | `advanced = true` in `db.toml`, omitted when off. `SaveDbConnection` carries it as `advanced`. It is in effect only when `DbConnection::is_advanced` (PostgreSQL or SQL Server, never read-only). The store's `normalise` and the connection form use the same test, `kubiq_proto::db::engine_has_advanced` |
 | SSH tunnel | `ssh = "<SSH profile id>"` on the same `[[agent]]` row of `db-agents.toml` — a profile is this machine's app setting — absent is a direct connection; the record and `SaveDbConnection` / `TestDbConnection` carry it as `ssh` |
+| Workspace binding | `{workspace}` and `{branch}` in `host`, `instance`, `database`, `user` or a SQLite `path`, kept literally in `db.toml`. The host substitutes at dial time (`db::session::bind_workspace`), with the root id the window sent, before the coordinator turns it into the owner's (`Ctx::workspace`). No message carries it |
 | Agent invariants | on every save and load: a read-only connection's `rw` reads `ro`; `none` is never the default; saving a default clears every other; several defaults on disk — the first in `db.toml`'s order wins |
 | Shared editors | host memory only, keyed `(agent, name)` per project; `rev` bumped per change of text, identical text no change |
 | Password key | one per install, 32 bytes, in the OS keychain as `db` / `secrets-key` |
 | Sealing | AES-256-GCM through `ring`, a fresh 96-bit nonce per write, associated data `kubiq-db:v1:<project id>:<connection id>` |
 | Log | target `kubiq_db::sql` and `kubiq_host::db`, subsystem Database; SQL cut at 2 000 characters; no connection string or password |
-| Draft limit | a SQL tab's text is kept to 64 KiB (`DB_SQL_DRAFT_MAX`) |
+| Query store | `<data dir>/local/queries/`, one file per query, store paths relative to it with `/`; private, never tracked |
+| Connection cache | `<data dir>/local/query-connections.toml`, `version = 1`, a `[connections]` table from a query file's address (`queries/<path>` or `files/<path>`) to a connection id, and a `[databases]` table from an address to the database it selects first; missing or broken reads as empty |
+| Query address | `kubiq://<project>/queries/<path>` (`View::Query`), opened in the DB lens |
+| Old drafts | `db_sql_drafts` in the view blob is read once per window and moved into the store. Each draft leaves the blob when the host confirms its file (`DB_SQL_DRAFT_MAX`, 64 KiB, was its limit) |
 
 A `db.toml` drops every parameter that names a secret (`password`, `pwd`, `sslpassword`, `sslkey`)
 and stores a SQLite path inside the project relative to its root. A file written by a newer version
@@ -240,25 +288,36 @@ the asker alone is told the editor as it stands; an accepted one is broadcast.
 
 **The interface.** `state/db/` holds the state on the open project: `mod.rs` (`DbState`, the list,
 keystore, connection states, the open tabs and the password prompt), `tree.rs` (nodes, `visible`,
-the filter and `db_menu_entries`, all pure), `table.rs`, `sql.rs` (including `pick`, the pure Run
-rule), `pending.rs` (the edit buffer), `changes.rs` (the pending batch of the property views and the Roles panel), `roles.rs` (the Roles panel: `DbRolesTab`, the role edits and `role_ddl`), `form.rs` and `open_file.rs` (a project file opened as
+the filter and `db_menu_entries`, all pure; `Node` implements the generic tree's `TreeNode`, so
+`visible` and the cursor moves are `state/tree.rs`'s, `DbTreeState::view` is its `TreeState` (the
+filter, the cursor by node id, the scroll and the focus), and `Node::uri` and `Node::describe` give a
+node's `data/<conn>/…` address and its shared `state/node.rs` form), `table.rs`, `sql.rs` (including `pick`, the pure Run
+rule), `pending.rs` (the edit buffer), `changes.rs` (the pending batch of the property views and the Roles page), `roles.rs` (the Roles page: `DbRolesTab`, the role edits and `role_ddl`), `form.rs` and `open_file.rs` (a project file opened as
 SQLite: `is_sqlite_name`, the header, and `DbState::sqlite_step`, which answers wait, reveal,
 create or missing as the header and the list arrive; `app/db/explorer.rs` drives it from the
 `ProjectFileContents` and `DbConnectionsListed` arms, and a header read is not queued for an
 editor tab). `app/db/` holds the handlers: `mod.rs` is
 the only place a `Db*` message is built and `receive_db` the only place its replies arrive, called
 from `app/wire.rs`; `close_active_db_tab()` answers `⌘W` (`close_active_editor()` asks it first) and
-raises `FileDialog::DiscardChanges` for a tab with pending edits, as `closed_db_panel` does for a × or a dock close, and `discard_db_tab` is the answer Discard; `explorer.rs`, `table.rs`, `sql.rs` and `settings.rs` own their gestures, `table_props.rs` the property views' batch, and `roles.rs` the Roles panel (`receive_db` routes a `DbAdminApplied` to the panel that sent it, by request).
-`ui/db/` draws: `explorer.rs`, `table.rs` with `grid.rs`, `cell_input.rs`, `json.rs` and
-`table_props.rs` (the view strip and the property views of an advanced connection) and
-`table_edit.rs` (the Pending strip, the property dialogs and the apply confirm), `roles.rs` (the Roles panel), `sql.rs`
-with `results.rs` and `plan.rs`, `conn_form.rs`, `settings.rs`, and `keys.rs` for the actions and
+raises `FileDialog::DiscardChanges` for a tab with pending edits, as `closed_db_panel` does for a × or a dock close, and `discard_db_tab` is the answer Discard; `explorer.rs`, `table.rs`, `sql.rs` and `settings.rs` own their gestures, `table_props.rs` the property views' batch, and `roles.rs` the Roles page (`receive_db` routes a `DbAdminApplied` to the panel that sent it, by request).
+`ui/db/` draws: `explorer.rs`, `item.rs` (the object tab and its subtab row), `table.rs` with `grid.rs`, `cell_input.rs`, `json.rs` and
+`table_props.rs` (the Structure view strip and the property views of an advanced connection) and
+`table_edit.rs` (the Pending strip, the property dialogs and the apply confirm), `roles.rs` (the Roles page), `sql.rs`
+with `results.rs` and `plan.rs` (and `render_query`, the Query facet, with its connection picker), `queries.rs` (the explorer's
+Queries section), `conn_form.rs`, `settings.rs`, and `keys.rs` for the actions and
 bindings in the `DbTable` and `DbSql` key contexts. Widgets that need a `Window` are queued and built
-in `render`. A table or SQL tab mints a `DbSessionId` when it opens and every request carries it, so
+in `render`. A query file's SQL tab is a `DbSqlTab` whose `file` is its address. `app/db/queries.rs`
+makes one for each query item tab (`ensure_query_tabs`), writes a store file (`save_query_file`),
+opens a new file's tab on the host's answer (`created_query_file`), follows a confirmed rename or
+delete (`edited_query_file`), takes another window's save (`query_file_text`),
+answers the picker (`pick_query_connection`), carries a project move (`moved_project_query_path`)
+and migrates the old drafts (`migrate_db_sql_drafts`). `state/db/queries.rs` holds the window's copy
+of the store and the cache (`QueryStore`). On the host, `db/queries.rs` is the store and the cache,
+run on the `Db` service's ordered admin thread. A table or SQL tab mints a `DbSessionId` when it opens and every request carries it, so
 a reply for a closed tab is discarded by id; a run mints a `DbQueryId`, which is also what
 Stop cancels by. The mode is registered in `ui/rail.rs`'s `modes()` straight after Git, with
 `RailMode::DB` (`state/workbench.rs`), `View::Db` (`state/nav.rs`) and the `PanelKind` arms in
-`state/dock.rs` (`DbExplorer`, `DbTable`, `DbSql`, `DbRoles`, `DbTablespaces`, `DbSettings` and `DbActivity`, keyed `dbroles:<conn>`, `dbtablespaces:<conn>`, `dbsettings:<conn>` and `dbactivity:<conn>`, and `DbJobs`, one per window, not restored). The Tablespaces and Settings panels are `tablespaces.rs` and `pg_settings.rs` in `app/db/` and `ui/db/`. Its colours are the `db_*` theme tokens, listed in
+`state/dock.rs` (`DbItem`, `DbSql`, `DbAdmin`, keyed `dbadmin:<conn>`, one per connection, and `DbJobs`, one per window, not restored). The object tab is `item.rs` in `state/db/`, `app/db/` and `ui/db/`. The admin tab is `admin.rs` there. Its pages are `activity.rs`, `roles.rs`, `tablespaces.rs` and `pg_settings.rs` there. Its colours are the `db_*` theme tokens, listed in
 [UI and design](../tech/ui-and-design.md).
 
 ## The SQL MCP servers
@@ -408,7 +467,7 @@ Views, sequences, triggers and check constraints are never written. The DBML's r
 | A write reaches a read-only session | The AST check refuses it with `ReadOnly` naming the rule; failing that, the engine refuses it |
 | A statement runs past its timeout | The reply is `Timeout` |
 | Stop is pressed | The running statement ends `Cancelled` |
-| A batch of edits fails at one statement | The whole batch rolls back. The failing edit's or change's index is reported: a table tab and the Roles panel show that change's preview, a password masked |
+| A batch of edits fails at one statement | The whole batch rolls back. The failing edit's or change's index is reported: a table tab and the Roles page show that change's preview, a password masked |
 | A result is past the row or size cap | The rows are cut and the result is marked truncated |
 | A connection is removed or edited | Its sessions close and its open tabs are closed |
 | A window closes | Its sessions are dropped |

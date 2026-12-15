@@ -6,7 +6,7 @@ status: draft
 summary: The Control screen — the window's dashboard across its open projects. Overview shows the live agents, what needs the user, the projects and an activity feed. Token usage charts what the agents spent.
 read_when: you are changing the Control dashboard, the usage meter's schema or its buckets, or the one thing the interface polls the host for
 updated: 2026-12-12
-verified: 2026-12-12
+verified: 2026-12-15
 code_anchors: [crates/kubiq-proto/src/stats.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq-host/src/store/usage.rs, crates/kubiq-host/src/coordinator.rs, crates/kubiq-host/src/projects.rs, crates/kubiq/src/state/stats.rs, crates/kubiq/src/state/token_usage.rs, crates/kubiq/src/ui/stats/mod.rs, crates/kubiq/src/ui/stats/overview.rs, crates/kubiq/src/ui/stats/overview_side.rs, crates/kubiq/src/ui/stats/tokens.rs, crates/kubiq/src/app/stats.rs, crates/kubiq/src/app/wire.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/ui/dock/mod.rs, crates/kubiq/tests/stats.rs, crates/kubiq/tests/control_overview.rs, crates/kubiq/tests/token_usage.rs, crates/kubiq-host/tests/usage.rs]
 depends_on: [tech-transport, feat-workbench, tech-structure]
 review_cycle: monthly

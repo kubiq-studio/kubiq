@@ -1,5 +1,5 @@
-//! The principals panel of an advanced connection — a centre tab, one per connection, opened
-//! from the explorer's Admin group: "Roles" on PostgreSQL, "Logins and users" on SQL Server. What
+//! The principals page of an advanced connection — a page of its admin tab (`super::admin`),
+//! opened from the explorer's Admin group: "Roles" on PostgreSQL, "Logins and users" on SQL Server. What
 //! follows is the PostgreSQL view, and the frame, the Pending strip, the dialogs and the confirm
 //! that both engines share. SQL Server's list and detail are [`super::ms_roles`].
 //!
@@ -15,9 +15,9 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, px,
+    AnyElement, Context, Div, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Window, div, px,
 };
 use gpui_component::IconName;
 use gpui_component::input::{Input, InputState};
@@ -30,7 +30,6 @@ use crate::state::db::roles::{
     self as roles, DbRolesTab, RoleAttr, RoleDialogKind, RoleEntry, RoleForm, RoleSection,
 };
 use crate::theme::{self, Family, Role};
-use crate::ui::dock::TabInfo;
 use crate::ui::indexed;
 use crate::ui::kit::panel::{Tab, tab_strip};
 use crate::ui::kit::{
@@ -94,34 +93,6 @@ impl RolesWidgets {
 
     pub fn of_mut(tab: &mut DbRolesTab) -> Option<&mut Self> {
         tab.widgets.as_mut()?.downcast_mut()
-    }
-}
-
-/// The tab: `Roles · <connection>` (SQL Server: `Logins and users · <connection>`), with a dot
-/// while changes are pending.
-pub fn tab(app: &AppState, key: &str, cx: &App) -> TabInfo {
-    let Some(db) = app.db(cx) else {
-        return TabInfo {
-            label: db_tab_label(key).into(),
-            ..TabInfo::default()
-        };
-    };
-    match db.roles_tab(key) {
-        Some(tab) => {
-            let (title, conn) = db
-                .connection(tab.conn)
-                .map(|c| (principals_title(c.config.kind), c.config.name.clone()))
-                .unwrap_or(("Roles", String::new()));
-            TabInfo {
-                label: format!("{title} \u{b7} {conn}").into(),
-                dot_colour: tab.close_blocked().then(theme::warning),
-                ..TabInfo::default()
-            }
-        }
-        None => TabInfo {
-            label: db_tab_label(key).into(),
-            ..TabInfo::default()
-        },
     }
 }
 
@@ -192,16 +163,6 @@ pub fn render(
         .children(dialog(tab, widgets, &databases, key, window, cx))
         .children(confirm(tab, key, window, cx))
         .into_any_element()
-}
-
-/// The principals panel's name on an engine.
-fn principals_title(kind: kubiq_proto::db::DbKind) -> &'static str {
-    match kind {
-        kubiq_proto::db::DbKind::MsSql => "Logins and users",
-        kubiq_proto::db::DbKind::Postgres
-        | kubiq_proto::db::DbKind::MySql
-        | kubiq_proto::db::DbKind::Sqlite => "Roles",
-    }
 }
 
 // ── The list ────────────────────────────────────────────────────────

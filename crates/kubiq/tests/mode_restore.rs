@@ -316,7 +316,11 @@ fn collect_names(value: &serde_json::Value, into: &mut Vec<String>) {
 #[gpui::test]
 fn returning_from_any_non_ide_mode_restores_the_side_panels(cx: &mut TestAppContext) {
     let fixture = Fixture::open(cx);
-    assert_eq!(fixture.mode(cx), RailMode::IDE);
+    assert_eq!(
+        fixture.mode(cx),
+        RailMode::EXPLORER,
+        "a new project opens on the Explorer lens"
+    );
     assert_eq!(
         fixture.regions_open(cx),
         (true, false, false),
@@ -770,7 +774,11 @@ fn git_opens_with_its_side_panels(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_project_stored_in_git_starts_with_its_side_panels(cx: &mut TestAppContext) {
     let fixture = Fixture::open(cx);
-    assert_eq!(fixture.mode(cx), RailMode::IDE);
+    assert_eq!(
+        fixture.mode(cx),
+        RailMode::EXPLORER,
+        "a new project opens on the Explorer lens"
+    );
 
     let view = prefs::ViewPrefs {
         rail_mode: RailMode::GIT,
@@ -978,7 +986,11 @@ fn the_db_mode_is_off_until_a_project_opts_in(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_document_and_its_view_mode_survive_a_trip_away_from_ide(cx: &mut TestAppContext) {
     let fixture = Fixture::open(cx);
-    assert_eq!(fixture.mode(cx), RailMode::IDE);
+    assert_eq!(
+        fixture.mode(cx),
+        RailMode::EXPLORER,
+        "a new project opens on the Explorer lens"
+    );
 
     fixture.open_file("README.md", cx);
     fixture.open_file("notes.md", cx);
@@ -1115,4 +1127,126 @@ fn a_mode_switch_re_reveals_no_window_furniture(cx: &mut TestAppContext) {
             );
         }
     }
+}
+
+/// A tab opened from outside the lens on screen opens in its home lens (`inbox-unified-explorer`
+/// §8.2): a document in KB, a project file in IDE. DB is opt-in, so a query file falls back to the
+/// first enabled lens that admits it, which is All.
+#[gpui::test]
+fn a_hidden_tab_opens_in_its_home_lens(cx: &mut TestAppContext) {
+    use kubiq::state::dock::PanelKind;
+    let fixture = Fixture::open(cx);
+    let source = kubiq_proto::ids::KbSourceId::generate();
+    let doc = PanelKind::item(kubiq::state::kb::kb_tab_key(source, "notes.md"));
+    fixture.state.read_with(cx, |state, cx| {
+        assert_eq!(state.home_lens(&doc, cx), RailMode::KB);
+        assert_eq!(
+            state.home_lens(&PanelKind::item("src/main.rs"), cx),
+            RailMode::IDE
+        );
+        assert_eq!(
+            state.home_lens(&PanelKind::item("q/report.sql"), cx),
+            RailMode::EXPLORER
+        );
+    });
+    fixture
+        .state
+        .update(cx, |state, cx| state.toggle_mode(RailMode::DB, cx));
+    fixture.state.read_with(cx, |state, cx| {
+        assert_eq!(
+            state.home_lens(&PanelKind::item("q/report.sql"), cx),
+            RailMode::DB
+        );
+    });
+}
+
+/// A link and Reveal in Explorer pick a file's lens by one rule (`inbox-unified-explorer` §8.2):
+/// the named lens if it shows the file, else the current lens if it shows it, else the home lens,
+/// else All. From a full mode the current lens is skipped.
+#[gpui::test]
+fn a_file_opens_in_the_first_lens_that_shows_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let lens = |fixture: &Fixture,
+                path: &str,
+                is_dir: bool,
+                named: Option<&str>,
+                cx: &mut TestAppContext| {
+        fixture
+            .state
+            .read_with(cx, |state, cx| state.lens_for_file(path, is_dir, named, cx))
+    };
+    fixture.switch_to(RailMode::EXPLORER, cx);
+    // All shows every file. DB is opt-in and off, so naming it changes nothing.
+    assert_eq!(
+        lens(&fixture, "src/main.rs", false, None, cx),
+        RailMode::EXPLORER
+    );
+    assert_eq!(
+        lens(&fixture, "src/main.rs", false, Some("db"), cx),
+        RailMode::EXPLORER
+    );
+    assert_eq!(
+        lens(&fixture, "src/main.rs", false, Some("ide"), cx),
+        RailMode::IDE
+    );
+    assert_eq!(
+        lens(&fixture, "src/main.rs", false, Some("nope"), cx),
+        RailMode::EXPLORER
+    );
+    // The KB lens holds no KB folder here, so it shows no project file: the home lens wins.
+    fixture.switch_to(RailMode::KB, cx);
+    assert_eq!(lens(&fixture, "notes/a.md", false, None, cx), RailMode::IDE);
+    // From a full mode the home lens wins.
+    fixture.switch_to(RailMode::GIT, cx);
+    assert_eq!(
+        lens(&fixture, "src/main.rs", false, None, cx),
+        RailMode::IDE
+    );
+    assert_eq!(
+        lens(&fixture, "q/report.sql", false, None, cx),
+        RailMode::IDE
+    );
+    fixture
+        .state
+        .update(cx, |state, cx| state.toggle_mode(RailMode::DB, cx));
+    assert_eq!(
+        lens(&fixture, "q/report.sql", false, None, cx),
+        RailMode::DB
+    );
+    assert_eq!(
+        lens(&fixture, "q/report.sql", false, Some("explorer"), cx),
+        RailMode::EXPLORER
+    );
+    // The DB lens shows folders and query files, and no other file.
+    fixture.switch_to(RailMode::DB, cx);
+    assert_eq!(lens(&fixture, "src", true, None, cx), RailMode::DB);
+    assert_eq!(
+        lens(&fixture, "src/main.rs", false, Some("db"), cx),
+        RailMode::IDE
+    );
+
+    // Reveal in Explorer moves to that lens and unfolds the project files section.
+    fixture.state.update(cx, |state, cx| {
+        state
+            .workbench
+            .folded_roots
+            .insert(kubiq::state::node::RootKind::Files);
+        let dest = kubiq::state::nav::Destination::new(
+            fixture.project,
+            kubiq::state::nav::View::Explorer {
+                path: "src/main.rs".into(),
+            },
+        );
+        state.navigate(dest, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(fixture.mode(cx), RailMode::IDE);
+    fixture.state.read_with(cx, |state, _| {
+        assert!(
+            !state
+                .workbench
+                .folded_roots
+                .contains(&kubiq::state::node::RootKind::Files)
+        );
+    });
 }

@@ -22,8 +22,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, ClipboardItem, Context, ExternalPaths, Focusable as _, FontWeight,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Rgba,
-    SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, point, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, point, px,
 };
 use gpui_component::IconName;
 use gpui_component::input::{Textarea, TextareaState};
@@ -324,17 +323,24 @@ fn toolbar(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> AnyElement
             }),
         ))
         .when(tab.is_running(), |this| {
-            let word = if tab.query.is_some() { "Explaining…" } else { "Trying…" };
-            this.child(loading(crate::ui::eid("db-plan-loading", tab.session), Some(word)))
-                .child(
-                    ghost_button(
-                        crate::ui::eid("db-plan-stop", tab.session),
-                        Some(IconName::CircleX),
-                        "Stop",
-                        click(cx, key, |this, k, _, cx| this.db_plan_stop(k, cx)),
-                    )
-                    .text_color(theme::danger()),
+            let word = if tab.query.is_some() {
+                "Explaining…"
+            } else {
+                "Trying…"
+            };
+            this.child(loading(
+                crate::ui::eid("db-plan-loading", tab.session),
+                Some(word),
+            ))
+            .child(
+                ghost_button(
+                    crate::ui::eid("db-plan-stop", tab.session),
+                    Some(IconName::CircleX),
+                    "Stop",
+                    click(cx, key, |this, k, _, cx| this.db_plan_stop(k, cx)),
                 )
+                .text_color(theme::danger()),
+            )
         })
         .when(tab.reading.is_some(), |this| {
             this.child(loading(
@@ -408,9 +414,13 @@ fn gated_toggles(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> Vec<
         (gates.memory, "db-plan-memory", "Memory", tab.memory, |t| {
             t.memory = !t.memory
         }),
-        (gates.serialize, "db-plan-serialize", "Serialize", tab.serialize, |t| {
-            t.serialize = !t.serialize
-        }),
+        (
+            gates.serialize,
+            "db-plan-serialize",
+            "Serialize",
+            tab.serialize,
+            |t| t.serialize = !t.serialize,
+        ),
         (gates.timing, "db-plan-timing", "Timing", tab.timing, |t| {
             t.timing = !t.timing
         }),
@@ -422,7 +432,9 @@ fn gated_toggles(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> Vec<
                 label,
                 theme::accent(),
                 on,
-                click(cx, key, move |this, k, _, cx| this.db_plan_toggle(k, flip, cx)),
+                click(cx, key, move |this, k, _, cx| {
+                    this.db_plan_toggle(k, flip, cx)
+                }),
             )
             .into_any_element()
         },
@@ -453,7 +465,9 @@ pub fn dialog(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         let view = view.clone();
         move |ix: usize, _: &mut Window, cx: &mut gpui::App| {
             let format = ix.checked_sub(1).and_then(|i| Format::ALL.get(i).copied());
-            view.update(cx, |this, cx| this.edit_db_plan_dialog(cx, |d| d.format = format));
+            view.update(cx, |this, cx| {
+                this.edit_db_plan_dialog(cx, |d| d.format = format)
+            });
         }
     };
 
@@ -474,22 +488,28 @@ pub fn dialog(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         let view = view.clone();
         move |ix: usize, _: &mut Window, cx: &mut gpui::App| {
             let conn = ix.checked_sub(1).and_then(|i| ids.get(i).copied());
-            view.update(cx, |this, cx| this.edit_db_plan_dialog(cx, |d| d.conn = conn));
+            view.update(cx, |this, cx| {
+                this.edit_db_plan_dialog(cx, |d| d.conn = conn)
+            });
         }
     };
 
-    let area = |input: &gpui::Entity<TextareaState>,
-                window: &mut Window,
-                cx: &mut Context<AppState>| {
-        let focused = input.read(cx).focus_handle(cx).is_focused(window);
-        field(theme::border(), focused)
-            .w_full()
-            .px_2()
-            .py_1()
-            .font_family(theme::MONO_FONT)
-            .child(Textarea::new(input).appearance(false).bordered(false).w_full())
-            .into_any_element()
-    };
+    let area =
+        |input: &gpui::Entity<TextareaState>, window: &mut Window, cx: &mut Context<AppState>| {
+            let focused = input.read(cx).focus_handle(cx).is_focused(window);
+            field(theme::border(), focused)
+                .w_full()
+                .px_2()
+                .py_1()
+                .font_family(theme::MONO_FONT)
+                .child(
+                    Textarea::new(input)
+                        .appearance(false)
+                        .bordered(false)
+                        .w_full(),
+                )
+                .into_any_element()
+        };
     let body = div()
         .flex()
         .flex_col()
@@ -511,8 +531,7 @@ pub fn dialog(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         .child(setting_row(
             "Connect",
             "Optional. Re-explain runs on it, and asks before an analyze.",
-            choice_group("db-plan-conn", &conn_labels, conn_at, true, pick_conn)
-                .into_any_element(),
+            choice_group("db-plan-conn", &conn_labels, conn_at, true, pick_conn).into_any_element(),
         ))
         .into_any_element();
     // A query and a connection without a plan: Analyze explains the query.
@@ -618,9 +637,14 @@ fn ask_panel(
         "A plan can hold literal values from filters. Turn on Redact literals to send $n \
          placeholders instead."
     };
-    body = body.child(div().text_size(meta()).text_color(theme::text_muted()).child(format!(
-        "The plan goes to the agent's model provider. {redact}"
-    )));
+    body = body.child(
+        div()
+            .text_size(meta())
+            .text_color(theme::text_muted())
+            .child(format!(
+                "The plan goes to the agent's model provider. {redact}"
+            )),
+    );
     let mut picks = div().flex().flex_row().flex_wrap().gap_1();
     for (id, title) in &ask.targets {
         let id = *id;
@@ -628,7 +652,9 @@ fn ask_panel(
             crate::ui::eid2("db-plan-ask-pick", tab.session, id.to_string()),
             title.clone(),
             ask.pick == Some(id),
-            click(cx, key, move |this, k, _, cx| this.db_plan_ask_pick(k, Some(id), cx)),
+            click(cx, key, move |this, k, _, cx| {
+                this.db_plan_ask_pick(k, Some(id), cx)
+            }),
         ));
     }
     picks = picks.child(choice_pill(
@@ -673,7 +699,9 @@ fn node_menu(
         (0..a.findings.len())
             .find(|i| a.findings[*i].node == Some(node) && tab.finding_index(*i).is_some())
     });
-    let mut items = vec![crate::ui::kit::ContextItem::new("Ask agent about this node")];
+    let mut items = vec![crate::ui::kit::ContextItem::new(
+        "Ask agent about this node",
+    )];
     let try_finding = index.filter(|_| tab.can_try());
     if try_finding.is_some() {
         items.push(crate::ui::kit::ContextItem::new("Try the suggested index"));
@@ -689,9 +717,8 @@ fn node_menu(
             match pick {
                 0 => this.db_plan_ask(&k1, plan::AskAbout::Node(node), window, cx),
                 _ => {
-                    let index = try_finding.and_then(|i| {
-                        this.db_plan_lookup(&k1).and_then(|t| t.finding_index(i))
-                    });
+                    let index = try_finding
+                        .and_then(|i| this.db_plan_lookup(&k1).and_then(|t| t.finding_index(i)));
                     if let Some(index) = index {
                         this.db_plan_try(&k1, index, cx);
                     }
@@ -885,9 +912,7 @@ fn badges(tab: &DbPlanTab, node: usize, marks: &NodeMarks) -> AnyElement {
             this.child(
                 div()
                     .id(crate::ui::eid2("db-plan-notes", tab.session, node))
-                    .child(
-                        mono(format!("✎ {notes}"), theme::agent_controlled()).text_size(meta()),
-                    )
+                    .child(mono(format!("✎ {notes}"), theme::agent_controlled()).text_size(meta()))
                     .tooltip(move |window, cx| {
                         gpui_component::tooltip::Tooltip::new(full.clone()).build(window, cx)
                     }),
@@ -1236,7 +1261,10 @@ fn raw(tab: &DbPlanTab) -> AnyElement {
 
 /// A figure of the Compare view, or a dash.
 fn figure(v: Option<f64>) -> String {
-    v.map_or_else(|| "—".to_string(), |v| kubiq_db::pg::plan::model::number(round2(v)))
+    v.map_or_else(
+        || "—".to_string(),
+        |v| kubiq_db::pg::plan::model::number(round2(v)),
+    )
 }
 
 fn round2(v: f64) -> f64 {
@@ -1462,7 +1490,11 @@ fn proposals(tab: &DbPlanTab, key: &str, cx: &mut Context<AppState>) -> Vec<AnyE
                 )))
                 .child(mono(p.sql.clone(), theme::text()).text_size(meta()))
                 .when(!p.reason.is_empty(), |d| {
-                    d.child(div().text_color(theme::text_muted()).child(p.reason.clone()))
+                    d.child(
+                        div()
+                            .text_color(theme::text_muted())
+                            .child(p.reason.clone()),
+                    )
                 })
                 .child(
                     div()

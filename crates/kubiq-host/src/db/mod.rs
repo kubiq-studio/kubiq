@@ -23,6 +23,7 @@
 //! - `reach` — [`DbReach`], the read-only handle an edition's extension handler dials a saved
 //!   connection through, its sealed password and its tunnel included
 //! - `editors` — the shared query editors, in memory
+//! - `queries` — the query store and its connection cache, in the project's data directory
 //!
 //! See `_docs/features/workbench-db.md`.
 
@@ -31,6 +32,7 @@ pub mod copy;
 pub mod editors;
 pub mod jobs;
 pub mod maintenance;
+pub mod queries;
 pub mod reach;
 pub mod secrets;
 pub mod session;
@@ -64,6 +66,7 @@ use jobs::Job;
 pub use kubiq_db::driver::Connection;
 pub use reach::{DbReach, Opened, ReachConn};
 use secrets::{KeySource, Secrets};
+pub use session::Workspace;
 use session::{Origin, Runs, Session};
 use store::StoredConnection;
 pub use tunnel::SshLookup;
@@ -78,6 +81,9 @@ pub struct Ctx {
     pub everyone: Mailbox,
     /// The project's folder, or empty when the catalogue does not know it.
     pub project_path: PathBuf,
+    /// The linked workspace the window shows, for the bindings `{workspace}` and `{branch}`.
+    /// `None` for the main workspace.
+    pub workspace: Option<Workspace>,
 }
 
 /// A session is a tab's (`Tab`) or a connection's tree (`Meta`), per window; or an agent's, per
@@ -643,6 +649,117 @@ impl Db {
                 });
             }
             Message::CreateDbFile { project_id, path } => create_file(ctx, project_id, path),
+            // The query store: file work, on the ordered admin thread.
+            Message::QueryFiles { project_id } => self.on_admin(move |db| {
+                ctx.asker.send(queries_listed(db, project_id));
+            }),
+            Message::ReadQueryFile { project_id, path } => self.on_admin(move |db| {
+                let data = db.dirs.data(project_id);
+                ctx.asker.send(match queries::read(&data, &path) {
+                    Ok(text) => Message::QueryFileText {
+                        project_id,
+                        path,
+                        text,
+                    },
+                    Err(message) => Message::QueryFileFailed {
+                        project_id,
+                        path,
+                        message,
+                    },
+                });
+            }),
+            // The host chooses the name, so a create never lands on a file that exists. The
+            // listing goes to every window of the project, not only to the asker.
+            Message::CreateQueryFile {
+                project_id,
+                request,
+                stem,
+                text,
+                conn,
+                database,
+            } => self.on_admin(move |db| {
+                let data = db.dirs.data(project_id);
+                let result = queries::create(&data, &stem, &text, conn, database);
+                let made = result.is_ok();
+                ctx.asker.send(Message::QueryFileCreated {
+                    project_id,
+                    request,
+                    result,
+                });
+                if made {
+                    ctx.everyone.send(queries_listed(db, project_id));
+                }
+            }),
+            // Every window that shows the file takes the new text (`QueryFileText`).
+            Message::WriteQueryFile {
+                project_id,
+                path,
+                text,
+            } => self.on_admin(move |db| {
+                let data = db.dirs.data(project_id);
+                let answer = match queries::write(&data, &path, &text) {
+                    Ok(()) => (
+                        &ctx.everyone,
+                        Message::QueryFileText {
+                            project_id,
+                            path,
+                            text,
+                        },
+                    ),
+                    Err(message) => (
+                        &ctx.asker,
+                        Message::QueryFileFailed {
+                            project_id,
+                            path,
+                            message,
+                        },
+                    ),
+                };
+                answer.0.send(answer.1);
+            }),
+            Message::EditQueryFile {
+                project_id,
+                path,
+                to,
+            } => self.on_admin(move |db| {
+                let data = db.dirs.data(project_id);
+                let done = match &to {
+                    Some(to) => queries::rename(&data, &path, to),
+                    None => queries::delete(&data, &path),
+                };
+                match done {
+                    Ok(()) => {
+                        ctx.everyone.send(Message::QueryFileEdited {
+                            project_id,
+                            path,
+                            to,
+                        });
+                        ctx.everyone.send(queries_listed(db, project_id));
+                    }
+                    Err(message) => {
+                        ctx.asker.send(Message::QueryFileFailed {
+                            project_id,
+                            path,
+                            message,
+                        });
+                    }
+                }
+            }),
+            Message::SetQueryConnection {
+                project_id,
+                address,
+                conn,
+                database,
+            } => self.on_admin(move |db| {
+                queries::set_connection(&db.dirs.data(project_id), &address, conn, database);
+            }),
+            Message::RekeyQueryConnections {
+                project_id,
+                from,
+                to,
+            } => self.on_admin(move |db| {
+                queries::rekey(&db.dirs.data(project_id), &from, &to);
+            }),
             // The shared editors are in memory: answered here, without a thread.
             Message::DbEditors { project_id } => {
                 ctx.asker.send(Message::DbEditorsListed {
@@ -735,6 +852,7 @@ impl Db {
                 };
                 let root = Some(ctx.project_path.as_path()).filter(|p| !p.as_os_str().is_empty());
                 store::absolutise(&mut config, root);
+                session::bind_workspace(&mut config, ctx.workspace.as_ref(), &ctx.project_path);
                 let result =
                     tunnel::route(&mut config, ssh, &lookup, &config_root).and_then(|_tunnel| {
                         driver::connect(&config)
@@ -798,6 +916,18 @@ fn one_off_for(client: ClientId, name: &'static str, work: impl FnOnce() + Send 
     true
 }
 
+/// The query store's listing and the connection cache, as one answer.
+fn queries_listed(db: &Inner, project_id: ProjectId) -> Message {
+    let data = db.dirs.data(project_id);
+    let cache = queries::cache(&data);
+    Message::QueryFilesListed {
+        project_id,
+        files: queries::list(&data),
+        connections: cache.connections,
+        databases: cache.databases,
+    }
+}
+
 /// Create an empty SQLite file at a host path, on a thread of its own: it touches disk.
 fn create_file(ctx: Ctx, project_id: ProjectId, path: String) {
     let spawned = std::thread::Builder::new()
@@ -854,9 +984,11 @@ impl Inner {
         session: Option<DbSessionId>,
         job: Job,
     ) {
-        self.submit_to(
+        // A window's session binds the workspace the window shows.
+        self.submit_in(
             &ctx.asker,
             &ctx.project_path,
+            ctx.workspace.clone(),
             key,
             project,
             conn,
@@ -875,8 +1007,26 @@ impl Inner {
         project: ProjectId,
         conn: DbConnId,
         session: Option<DbSessionId>,
+        job: Job,
+    ) {
+        self.submit_in(reply, project_path, None, key, project, conn, session, job);
+    }
+
+    /// [`Self::submit_to`] in one workspace. A session whose dial bound a workspace serves that
+    /// workspace only: a job from another one closes it, and the next dial binds again (§11).
+    #[allow(clippy::too_many_arguments)]
+    fn submit_in(
+        &self,
+        reply: &Mailbox,
+        project_path: &Path,
+        workspace: Option<Workspace>,
+        key: Key,
+        project: ProjectId,
+        conn: DbConnId,
+        session: Option<DbSessionId>,
         mut job: Job,
     ) {
+        let folder = workspace.as_ref().map(|ws| ws.folder.clone());
         let announce = !matches!(key, Key::Admin(..) | Key::Utility(..) | Key::Signal(..));
         let origin = |this: &Self| Origin {
             project,
@@ -894,11 +1044,16 @@ impl Inner {
             dialled: None,
             activity_pid: Default::default(),
             ms_server: Default::default(),
+            workspace: workspace.clone(),
+            bound: Default::default(),
         };
         for _ in 0..2 {
             let sent = {
                 let mut sessions = self.sessions();
-                if sessions.get(&key).is_some_and(|held| held.conn != conn) {
+                if sessions
+                    .get(&key)
+                    .is_some_and(|held| held.conn != conn || !held.serves(folder.as_deref()))
+                {
                     sessions.remove(&key);
                 }
                 let held = sessions

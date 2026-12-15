@@ -200,6 +200,17 @@ pub fn head_branch(path: &Path) -> Option<String> {
     head.shorthand().ok().map(str::to_string)
 }
 
+/// What is checked out in the folder at `path`: the branch, or the short commit id on a detached
+/// `HEAD`. `None` when the folder is not a repository or `HEAD` names no commit yet.
+pub fn head_name(path: &Path) -> Option<String> {
+    let repo = Repository::open(path).ok()?;
+    let head = repo.head().ok()?;
+    match head.is_branch() {
+        true => head.shorthand().ok().map(str::to_string),
+        false => head.target().map(short),
+    }
+}
+
 /// Git's names for the repository's linked worktrees.
 fn worktree_names(repo: &Repository) -> Vec<String> {
     repo.worktrees()

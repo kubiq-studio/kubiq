@@ -29,6 +29,7 @@
 
 pub mod skin;
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use gpui::{
@@ -48,10 +49,11 @@ use crate::state::RailMode;
 use crate::state::dock::{ChatId, PanelKind, Region};
 use crate::state::editor::ViewLayout;
 use crate::state::git::{CHANGES_WIDTH, SIDEBAR_WIDTH};
+use crate::state::item::ItemKey;
 use crate::state::settings::TabClose;
 use crate::theme;
 use crate::ui::{
-    agents, board, browser, chat, db, editor, empty, explorer, git, help, kb, logs, mission,
+    agents, board, browser, chat, db, editor, empty, explorer, git, help, item, logs, mission,
     outline, rail, references, search, terminal,
 };
 
@@ -149,6 +151,11 @@ impl WorkbenchPanel {
         let changed = self.visible != visible;
         self.visible = visible;
         changed
+    }
+
+    /// Whether the panel is drawn, as [`Self::set_visible`] last said.
+    pub fn is_visible(&self) -> bool {
+        self.visible
     }
 
     /// Tell a terminal panel which emulator handle is its keyboard — see [`Self::terminal_focus`].
@@ -282,8 +289,10 @@ impl WorkbenchPanel {
                     ..TabInfo::default()
                 }
             }
+            // The explorer is named for what the lens on screen shows: the one section's own name,
+            // or "Explorer" over several.
             PanelKind::Explorer => TabInfo {
-                label: "Explorer".into(),
+                label: explorer::title(app, cx).into(),
                 ..TabInfo::default()
             },
             // A chat tab's label names what it is attached to, the way a file's names what it
@@ -330,31 +339,66 @@ impl WorkbenchPanel {
             },
             // A file's tab is the file's own report — its name, what it is looking at and whether
             // it is dirty — which is `ui/editor.rs`'s to say.
-            PanelKind::File(key) => match app.file(key, cx) {
-                Some(file) => {
-                    let explorer = app.explorer(cx);
-                    TabInfo {
-                        label: editor::label(file),
-                        title_colour: explorer
-                            .map(|explorer| editor::git_colour(file, explorer))
-                            .unwrap_or_else(theme::text_muted),
-                        dot_colour: did_save_or_dirty(file).then(|| editor::dirty_colour(file)),
-                        dot_pulse: false,
-                        dot_status: None,
-                        temporary: file.temporary,
-                        tooltip: None,
-                        bookmarks: app.bookmark_count(key, cx),
-                        pinned: file.pinned,
-                        icon: None,
+            // A query store file's tab is its SQL tab's report, under the file's name.
+            PanelKind::Item(item) if item.is_store_query() => {
+                db::sql::query_tab_info(app, item, cx)
+            }
+            // A tab that reads from another workspace wears the branch mark before its name
+            // (§11), and takes its git colour from that workspace's tree.
+            PanelKind::Item(item) if item.is_foreign() => {
+                let name = crate::state::editor::from_tab_key(&item.tab).0;
+                let mark = app.item_branch_mark(item, cx);
+                let file = app.item_file(item, cx);
+                let label = file.map_or_else(|| SharedString::from(name.clone()), editor::label);
+                let label = match &mark {
+                    Some(branch) => {
+                        SharedString::from(format!("\u{2387} {branch} \u{00b7} {label}"))
                     }
-                }
-                // The tab of a file this window no longer holds. It is hidden rather than drawn,
-                // so this is the name it keeps its slot under.
-                None => TabInfo {
-                    label: SharedString::from(crate::state::editor::from_tab_key(key).0),
+                    None => label,
+                };
+                let explorer = app.item_explorer(item, cx);
+                TabInfo {
+                    label,
+                    title_colour: match (file, explorer) {
+                        (Some(file), Some(explorer)) => editor::git_colour(file, explorer),
+                        _ => theme::text_muted(),
+                    },
+                    dot_colour: file
+                        .filter(|file| did_save_or_dirty(file))
+                        .map(editor::dirty_colour),
+                    tooltip: mark
+                        .map(|branch| SharedString::from(format!("{name} in \u{2387} {branch}"))),
+                    pinned: file.is_some_and(|file| file.pinned),
                     ..TabInfo::default()
-                },
-            },
+                }
+            }
+            PanelKind::Item(item @ ItemKey { tab: key, .. }) if !item.is_doc() => {
+                match app.file(key, cx) {
+                    Some(file) => {
+                        let explorer = app.explorer(cx);
+                        TabInfo {
+                            label: editor::label(file),
+                            title_colour: explorer
+                                .map(|explorer| editor::git_colour(file, explorer))
+                                .unwrap_or_else(theme::text_muted),
+                            dot_colour: did_save_or_dirty(file).then(|| editor::dirty_colour(file)),
+                            dot_pulse: false,
+                            dot_status: None,
+                            temporary: file.temporary,
+                            tooltip: None,
+                            bookmarks: app.bookmark_count(key, cx),
+                            pinned: file.pinned,
+                            icon: None,
+                        }
+                    }
+                    // The tab of a file this window no longer holds. It is hidden rather than drawn,
+                    // so this is the name it keeps its slot under.
+                    None => TabInfo {
+                        label: SharedString::from(crate::state::editor::from_tab_key(key).0),
+                        ..TabInfo::default()
+                    },
+                }
+            }
             PanelKind::GitRefs => TabInfo {
                 label: "Branches".into(),
                 ..TabInfo::default()
@@ -371,14 +415,10 @@ impl WorkbenchPanel {
                 label: "Diff".into(),
                 ..TabInfo::default()
             },
-            PanelKind::KbExplorer => TabInfo {
-                label: "Documents".into(),
-                ..TabInfo::default()
-            },
             // A document's tab is the document's own report, from the same two functions a file's
             // tab uses — it is the same `OpenFile`. There is no git colour: a source is not the
             // project, and the explorer has nothing to say about a path inside one.
-            PanelKind::Kb(key) => match app.kb_doc(key, cx) {
+            PanelKind::Item(ItemKey { tab: key, .. }) => match app.kb_doc(key, cx) {
                 Some(doc) => TabInfo {
                     label: editor::label(doc),
                     title_colour: theme::text_muted(),
@@ -397,20 +437,12 @@ impl WorkbenchPanel {
                     ..TabInfo::default()
                 },
             },
-            PanelKind::DbExplorer => TabInfo {
-                label: "Databases".into(),
-                ..TabInfo::default()
-            },
             // The two database tabs report themselves, as a file's tab does: their label, their
             // dirty dot and their running pulse are the panel packages' to say.
-            PanelKind::DbTable(key) => db::table::tab(app, key, cx),
+            PanelKind::DbItem(key) => db::item::tab(app, key, cx),
             PanelKind::DbSql(key) => db::sql::tab(app, key),
-            PanelKind::DbRoles(key) => db::roles::tab(app, key, cx),
-            PanelKind::DbActivity(key) => db::activity::tab(app, key, cx),
-            PanelKind::DbTablespaces(key) => db::tablespaces::tab(app, key, cx),
-            PanelKind::DbSettings(key) => db::pg_settings::tab(app, key, cx),
+            PanelKind::DbAdmin(key) => db::admin::tab(app, key, cx),
             PanelKind::DbPlan(key) => db::analyzer::tab(app, key),
-            PanelKind::DbObject(key) => db::object::tab(app, key, cx),
             PanelKind::DbJobs => db::jobs::tab(app, cx),
             PanelKind::Browser(key) => browser::tab(app, key, cx),
             // One slot, two things in it: the tab says which, the way a file's tab says what it is
@@ -503,7 +535,7 @@ fn did_save_or_dirty(file: &crate::state::OpenFile) -> bool {
 /// selects between.
 fn centre_title(mode: RailMode) -> &'static str {
     match mode {
-        RailMode::IDE => "Editor",
+        RailMode::IDE | RailMode::EXPLORER => "Editor",
         // The centre is one document, not the mode, so the tab says what it holds.
         RailMode::KB => "Document",
         RailMode::DB => "Table",
@@ -709,18 +741,22 @@ impl BasePanel for WorkbenchPanel {
                         TabClose::Hide => app.detach_pane(*pane_id, cx),
                     }
                 }
-                PanelKind::File(key) => app.closed_file_panel(key, cx),
-                PanelKind::Kb(key) => app.closed_kb_panel(key, cx),
-                PanelKind::DbTable(_)
-                | PanelKind::DbSql(_)
-                | PanelKind::DbRoles(_)
-                | PanelKind::DbActivity(_)
-                | PanelKind::DbTablespaces(_)
-                | PanelKind::DbSettings(_)
-                | PanelKind::DbPlan(_)
-                | PanelKind::DbObject(_) => {
-                    app.closed_db_panel(&kind, cx)
+                PanelKind::Item(item) => {
+                    // A closed tab forgets the facet it was on: reopened, it starts on its default.
+                    app.item_facets.remove(item);
+                    // A query file's SQL tab goes with it: what a store file holds is written
+                    // first, and a store file's panel goes there too. A project file with unsaved
+                    // changes asks first, and its SQL tab goes only if the close goes on.
+                    match (item.is_doc(), item.is_store_query()) {
+                        (true, _) => app.closed_kb_panel(&item.tab, cx),
+                        (false, true) => app.closed_query_item(item, cx),
+                        (false, false) => app.closed_project_item(item, cx),
+                    }
                 }
+                PanelKind::DbItem(_)
+                | PanelKind::DbSql(_)
+                | PanelKind::DbAdmin(_)
+                | PanelKind::DbPlan(_) => app.closed_db_panel(&kind, cx),
                 PanelKind::Browser(_) => app.closed_browser_panel(&kind, cx),
                 PanelKind::Extension(_) => app.closed_ext_panel(&kind, cx),
                 PanelKind::Chat(id) => {
@@ -754,11 +790,21 @@ impl BasePanel for WorkbenchPanel {
             .kind
             .tab_key()
             .or_else(|| self.kind.kb_key())
+            .or_else(|| {
+                self.kind
+                    .item_key()
+                    .filter(|item| item.is_store_query())
+                    .map(|item| item.tab.as_str())
+            })
             .or_else(|| self.kind.db_key())
             .or_else(|| self.kind.board_key())
             .or_else(|| self.kind.ext_key())
         {
             state.info = PanelInfo::panel(file_payload(key));
+        }
+        // A tab that reads from another workspace keeps that workspace (§11).
+        if let Some(item) = self.kind.item_key().filter(|item| item.is_foreign()) {
+            state.info = PanelInfo::panel(item_payload(item));
         }
         if let Some(pane_id) = self.kind.pane() {
             state.info = PanelInfo::panel(pane_payload(pane_id));
@@ -845,27 +891,21 @@ fn body(
         PanelKind::Search => search::render(app, window, cx),
         PanelKind::References => references::render(app, window, cx),
         PanelKind::Outline => outline::render(app, window, cx),
-        PanelKind::Explorer => explorer::render(app, window, cx),
+        PanelKind::Explorer => explorer::render_sections(app, window, cx),
         PanelKind::Chat(id) => {
             chat::render(app, crate::state::ChatHost::Tab(*id), window, cx).into_any_element()
         }
         PanelKind::Centre => drop_target(centre(app, window, cx), cx),
-        PanelKind::File(key) => drop_target(editor::render_file(app, key, window, cx), cx),
+        // Every item tab — a file or a document — draws its facets (`ui::item`).
+        PanelKind::Item(item) => drop_target(item::render(app, item, window, cx), cx),
         PanelKind::GitRefs => git::refs::render(app, window, cx).into_any_element(),
         PanelKind::GitChanges => git::changes::render(app, window, cx).into_any_element(),
         PanelKind::GitHistory => git::history::render(app, window, cx).into_any_element(),
         PanelKind::GitDiff => git::diff::render(app, cx).into_any_element(),
-        PanelKind::KbExplorer => kb::render(app, cx),
-        PanelKind::Kb(key) => drop_target(kb::render_doc(app, key, window, cx), cx),
-        PanelKind::DbExplorer => db::explorer::render(app, cx),
-        PanelKind::DbTable(key) => db::table::render(app, key, window, cx),
+        PanelKind::DbItem(key) => db::item::render(app, key, window, cx),
         PanelKind::DbSql(key) => db::sql::render(app, key, cx),
-        PanelKind::DbRoles(key) => db::roles::render(app, key, window, cx),
-        PanelKind::DbActivity(key) => db::activity::render(app, key, window, cx),
-        PanelKind::DbTablespaces(key) => db::tablespaces::render(app, key, window, cx),
-        PanelKind::DbSettings(key) => db::pg_settings::render(app, key, cx),
+        PanelKind::DbAdmin(key) => db::admin::render(app, key, window, cx),
         PanelKind::DbPlan(key) => db::analyzer::render(app, key, window, cx),
-        PanelKind::DbObject(key) => db::object::render(app, key, window, cx),
         PanelKind::DbJobs => db::jobs::render(app, window, cx),
         PanelKind::Browser(key) => browser::render(app, key, window, cx),
         PanelKind::Task => board::panel(app, window, cx),
@@ -1085,10 +1125,9 @@ pub(crate) fn default_kb_layout(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (Some(explorer), Some(centre)) = (
-        panel(PanelKind::KbExplorer, cx),
-        panel(PanelKind::Centre, cx),
-    ) else {
+    let (Some(explorer), Some(centre)) =
+        (panel(PanelKind::Explorer, cx), panel(PanelKind::Centre, cx))
+    else {
         return;
     };
     let explorer = WorkbenchPanel::handle(&explorer);
@@ -1137,10 +1176,9 @@ pub(crate) fn default_db_layout(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (Some(explorer), Some(centre)) = (
-        panel(PanelKind::DbExplorer, cx),
-        panel(PanelKind::Centre, cx),
-    ) else {
+    let (Some(explorer), Some(centre)) =
+        (panel(PanelKind::Explorer, cx), panel(PanelKind::Centre, cx))
+    else {
         return;
     };
     let explorer = WorkbenchPanel::handle(&explorer);
@@ -1347,6 +1385,27 @@ pub fn displayed(dock: &Entity<DockArea>, cx: &App) -> Vec<PanelId> {
     shown
 }
 
+/// Every tab group in the arrangement, with its region and its panels in tab order. The centre's
+/// groups come first, then the left, right and bottom regions'.
+pub fn groups(
+    dock: &Entity<DockArea>,
+    cx: &App,
+) -> Vec<(Region, gpui_component::dock::NodeId, Vec<PanelId>)> {
+    let dock = dock.read(cx);
+    let mut out = Vec::new();
+    for region in [Region::Centre, Region::Left, Region::Right, Region::Bottom] {
+        let Some(tree) = dock.layout(placement_of(region)) else {
+            continue;
+        };
+        tree.root().walk(&mut |node| {
+            if let PaneRef::Tabs { panels, .. } = node.kind() {
+                out.push((region, node.id(), panels.to_vec()));
+            }
+        });
+    }
+    out
+}
+
 /// Make each panel in `shown` the one its group displays again, leaving the strip's order alone.
 /// The same reinsert-at-the-same-index move [`reveal`] uses.
 pub fn reselect(dock: &Entity<DockArea>, shown: &[PanelId], window: &mut Window, cx: &mut App) {
@@ -1493,11 +1552,30 @@ pub fn restore(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let Ok(state) = serde_json::from_value::<gpui_component::dock::DockAreaState>(saved.clone())
+    let Ok(mut state) =
+        serde_json::from_value::<gpui_component::dock::DockAreaState>(saved.clone())
     else {
         tracing::debug!("discarding an unreadable dock layout");
         return false;
     };
+    let mut seen = HashSet::new();
+    drop_repeats(&mut state.center, &mut seen);
+    for region in [
+        &mut state.left_dock,
+        &mut state.right_dock,
+        &mut state.bottom_dock,
+    ] {
+        if let Some(dock) = region.as_mut() {
+            let mut panel = dock.panel().clone();
+            drop_repeats(&mut panel, &mut seen);
+            *dock = gpui_component::dock::DockState::new(
+                panel,
+                dock.placement(),
+                dock.size(),
+                dock.open(),
+            );
+        }
+    }
     if state.version != Some(LAYOUT_VERSION) {
         tracing::debug!(
             "discarding a dock layout written for version {:?}",
@@ -1540,6 +1618,33 @@ pub fn restore(
         }
     });
     true
+}
+
+/// Every panel a saved arrangement names that this build can read, in the order it names them.
+pub fn kinds_in(saved: &serde_json::Value) -> Vec<PanelKind> {
+    fn walk(state: &PanelState, out: &mut Vec<PanelKind>) {
+        if let PanelInfo::Panel(_) = state.info
+            && let Some(kind) = leaf(state)
+        {
+            out.push(kind);
+        }
+        for child in &state.children {
+            walk(child, out);
+        }
+    }
+    let Ok(state) = serde_json::from_value::<gpui_component::dock::DockAreaState>(saved.clone())
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    walk(&state.center, &mut out);
+    for region in [&state.left_dock, &state.right_dock, &state.bottom_dock]
+        .into_iter()
+        .flatten()
+    {
+        walk(region.panel(), &mut out);
+    }
+    out
 }
 
 /// One saved node as a layout this build can install.
@@ -1609,8 +1714,8 @@ fn rebuild(
 
 /// One saved leaf as the kind it names.
 ///
-/// Every panel but a file is its name and nothing else. A file's name is the same for all of them,
-/// so it is the payload beside it that says which tab it is — and *only* which tab: the view mode
+/// Every panel but a keyed one is its name and nothing else. An item tab's name is the same for
+/// all of them, so it is the payload beside it that says which tab it is — and *only* which tab: the view mode
 /// the tab was left in is not in the payload and never rides a saved arrangement, because a
 /// per-document view mode is memory-only (T-202). See [`file_payload`].
 fn leaf(state: &PanelState) -> Option<PanelKind> {
@@ -1650,29 +1755,30 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
         let PanelInfo::Panel(payload) = &state.info else {
             return None;
         };
-        let key = file_from_payload(payload)?.tab_key()?.to_string();
+        let key = key_from_payload(payload)?;
         return crate::ext::panel::spec(&key).map(|_| PanelKind::Extension(key));
     }
-    let is_file = name == PanelKind::File(String::new()).name();
-    let is_doc = name == PanelKind::Kb(String::new()).name();
-    // The two database tabs write the same payload under names of their own, and rebuild from the
-    // key alone: a restored table re-queries its first page, a restored SQL tab gets its text back
-    // from `ViewPrefs::db_sql_drafts`.
-    let is_table = name == PanelKind::DB_TABLE;
+    // An item tab, and the two names a layout from before the item tab wrote a file tab and a
+    // document tab under: the key alone says which store holds the buffer (`state::item`).
+    let is_item =
+        name == PanelKind::ITEM || name == PanelKind::LEGACY_FILE || name == PanelKind::LEGACY_DOC;
+    // The object tab and the SQL tab write the same payload under names of their own. A restored
+    // object tab rebuilds from the key alone and re-queries its first page on Data. A restored SQL
+    // tab has no state after a restart and stays hidden. When an old draft moves into the query
+    // store, its query file's item tab replaces it. The names a layout from before the object tab
+    // wrote a table tab and an object panel under restore as the object tab of their key.
+    let is_table = name == PanelKind::DB_ITEM
+        || name == PanelKind::LEGACY_DB_TABLE
+        || name == PanelKind::LEGACY_DB_OBJECT;
     let is_sql = name == PanelKind::DB_SQL;
     let is_board = name == PanelKind::BOARD;
-    let is_roles = name == PanelKind::DB_ROLES;
-    let is_spaces = name == PanelKind::DB_TABLESPACES;
-    let is_settings = name == PanelKind::DB_SETTINGS;
-    let is_activity = name == PanelKind::DB_ACTIVITY;
+    // The admin tab, and the four names a layout from before it wrote an admin page under. Each
+    // restores as the connection's admin tab. The page is read apart, by `admin_pages_in`.
+    let is_admin = name == PanelKind::DB_ADMIN || legacy_admin(&name);
     // A plan tab keeps its place through a mode or project switch. After a restart its plan is
     // gone, and the panel stays hidden like any database tab without its state.
     let is_plan = name == PanelKind::DB_PLAN;
-    if !is_file && !is_doc && !is_table && !is_sql && !is_board && !is_roles && !is_spaces
-        && !is_settings
-        && !is_activity
-        && !is_plan
-    {
+    if !is_item && !is_table && !is_sql && !is_board && !is_admin && !is_plan {
         return PanelKind::from_name(&name);
     }
     let PanelInfo::Panel(payload) = &state.info else {
@@ -1680,31 +1786,119 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
         // it as.
         return None;
     };
-    let kind = file_from_payload(payload)?;
-    // A knowledge-base document writes the same payload under its own panel name, so what the
-    // key rebuilds into is the name's answer rather than the payload's.
-    let key = || kind.tab_key().map(str::to_string);
-    if is_roles {
-        return Some(PanelKind::DbRoles(key()?));
-    }
-    if is_activity {
-        return Some(PanelKind::DbActivity(key()?));
+    // Every keyed tab writes the same payload under a name of its own, so what the key rebuilds
+    // into is the name's answer rather than the payload's.
+    let saved = key_from_payload(payload)?;
+    let key = || Some(saved.clone());
+    if is_admin {
+        return admin_kind(&saved);
     }
     if is_plan {
         return Some(PanelKind::DbPlan(key()?));
     }
-    if is_spaces {
-        return Some(PanelKind::DbTablespaces(key()?));
+    match (is_table, is_sql, is_board) {
+        (true, ..) => Some(PanelKind::DbItem(key()?)),
+        (_, true, _) => Some(PanelKind::DbSql(key()?)),
+        (_, _, true) => Some(PanelKind::Board(key()?)),
+        _ => Some(match workspace_from_payload(payload) {
+            Some(root) => PanelKind::Item(crate::state::item::ItemKey::in_workspace(saved, root)),
+            None => PanelKind::item(saved),
+        }),
     }
-    if is_settings {
-        return Some(PanelKind::DbSettings(key()?));
+}
+
+/// Whether a saved panel name is one a layout from before the admin tab wrote an admin page under.
+fn legacy_admin(name: &str) -> bool {
+    [
+        PanelKind::LEGACY_DB_ROLES,
+        PanelKind::LEGACY_DB_ACTIVITY,
+        PanelKind::LEGACY_DB_TABLESPACES,
+        PanelKind::LEGACY_DB_SETTINGS,
+    ]
+    .contains(&name)
+}
+
+/// The admin tab a saved key names: an admin tab's own key, or the key of one of its pages.
+fn admin_kind(saved: &str) -> Option<PanelKind> {
+    use crate::state::db::{AdminPage, db_admin_from_key, db_admin_key};
+    let conn = db_admin_from_key(saved).or_else(|| AdminPage::from_key(saved).map(|(c, _)| c))?;
+    Some(PanelKind::DbAdmin(db_admin_key(conn)))
+}
+
+/// The admin pages a saved arrangement names under the names from before the admin tab, each with
+/// its admin tab's key. The window opens a restored admin tab on its page.
+///
+/// One page per admin tab. Where the arrangement names several pages of one connection, the page
+/// its group displayed wins, and otherwise the first in tree order.
+pub fn admin_pages_in(saved: &serde_json::Value) -> Vec<(String, crate::state::db::AdminPage)> {
+    type Found = Vec<(String, crate::state::db::AdminPage, bool)>;
+    fn walk(state: &PanelState, displayed: bool, out: &mut Found) {
+        let name = crate::ext::current_prefix(&state.panel_name);
+        if let PanelInfo::Panel(payload) = &state.info
+            && legacy_admin(&name)
+            && let Some((conn, page)) = key_from_payload(payload)
+                .and_then(|key| crate::state::db::AdminPage::from_key(&key))
+        {
+            out.push((crate::state::db::db_admin_key(conn), page, displayed));
+        }
+        let shown = match state.info {
+            PanelInfo::Tabs { active_index } => Some(active_index),
+            _ => None,
+        };
+        for (ix, child) in state.children.iter().enumerate() {
+            walk(child, shown == Some(ix), out);
+        }
     }
-    match (is_doc, is_table, is_sql, is_board) {
-        (true, ..) => Some(PanelKind::Kb(key()?)),
-        (_, true, ..) => Some(PanelKind::DbTable(key()?)),
-        (_, _, true, _) => Some(PanelKind::DbSql(key()?)),
-        (_, _, _, true) => Some(PanelKind::Board(key()?)),
-        _ => Some(kind),
+    let Ok(state) = serde_json::from_value::<gpui_component::dock::DockAreaState>(saved.clone())
+    else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    walk(&state.center, false, &mut found);
+    for region in [&state.left_dock, &state.right_dock, &state.bottom_dock]
+        .into_iter()
+        .flatten()
+    {
+        walk(region.panel(), false, &mut found);
+    }
+    // The displayed pages first, then the rest: the first page a key gets is the one it keeps.
+    // The sort is stable, so each half keeps tree order.
+    found.sort_by_key(|(_, _, displayed)| !displayed);
+    let mut out: Vec<(String, crate::state::db::AdminPage)> = Vec::new();
+    for (key, page, _) in found {
+        if !out.iter().any(|(held, _)| *held == key) {
+            out.push((key, page));
+        }
+    }
+    out
+}
+
+/// Take out every leaf after the first that rebuilds into the same panel. Two pages of one
+/// connection, saved before the admin tab, are one admin tab now, and one panel can sit in one
+/// place only.
+fn drop_repeats(state: &mut PanelState, seen: &mut HashSet<PanelKind>) {
+    let mut ix = 0;
+    let mut removed_before_active = 0;
+    let active = match state.info {
+        PanelInfo::Tabs { active_index } => Some(active_index),
+        _ => None,
+    };
+    state.children.retain(|child| {
+        let keep = match (&child.info, leaf(child)) {
+            (PanelInfo::Panel(_), Some(kind)) => seen.insert(kind),
+            _ => true,
+        };
+        if !keep && active.is_some_and(|active| ix < active) {
+            removed_before_active += 1;
+        }
+        ix += 1;
+        keep
+    });
+    if let PanelInfo::Tabs { active_index } = &mut state.info {
+        *active_index = active_index.saturating_sub(removed_before_active);
+    }
+    for child in &mut state.children {
+        drop_repeats(child, seen);
     }
 }
 
@@ -1721,6 +1915,21 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
 /// its mode back onto the panel.
 pub fn file_payload(key: &str) -> serde_json::Value {
     serde_json::json!({ "key": key })
+}
+
+/// What an item tab writes: its key, and the workspace root it reads from when that is not the
+/// root whose arrangement holds it (§11). A payload with no `workspace`, as every layout from
+/// before wrote, is a tab of the root on screen.
+pub fn item_payload(item: &crate::state::item::ItemKey) -> serde_json::Value {
+    match item.workspace {
+        Some(root) => serde_json::json!({ "key": item.tab, "workspace": root.to_string() }),
+        None => file_payload(&item.tab),
+    }
+}
+
+/// The workspace root an item payload names, when it names one.
+fn workspace_from_payload(payload: &serde_json::Value) -> Option<kubiq_proto::ids::ProjectId> {
+    payload.get("workspace")?.as_str()?.parse().ok()
 }
 
 /// What a terminal panel writes into the dock's saved layout: the pane it draws.
@@ -1764,13 +1973,13 @@ pub fn mission_from_payload(payload: &serde_json::Value) -> Option<PanelKind> {
     Some(PanelKind::Mission(task_id))
 }
 
-/// The same payload read back. A payload with no key names no tab and rebuilds to nothing.
+/// The tab key a keyed panel's payload names. A payload with no key names no tab and rebuilds to
+/// nothing.
 ///
 /// A `layout` field from a build before T-202 is ignored rather than honoured: the tab opens in
 /// whatever the default says, which is the whole point of the ruling.
-pub fn file_from_payload(payload: &serde_json::Value) -> Option<PanelKind> {
-    let key = payload.get("key")?.as_str()?.to_string();
-    Some(PanelKind::File(key))
+pub fn key_from_payload(payload: &serde_json::Value) -> Option<String> {
+    Some(payload.get("key")?.as_str()?.to_string())
 }
 
 #[cfg(test)]
@@ -1797,6 +2006,187 @@ mod tests {
             "ubiq.file",
             serde_json::json!({ "panel": { "key": "a.rs" } }),
         );
-        assert_eq!(leaf(&file), Some(PanelKind::File("a.rs".to_string())));
+        assert_eq!(leaf(&file), Some(PanelKind::item("a.rs".to_string())));
+    }
+
+    /// An item tab of another workspace keeps that workspace in the saved layout (§11). A payload
+    /// with no workspace, as every older layout wrote, restores as a tab of the root on screen.
+    #[test]
+    fn an_item_restores_with_its_workspace_and_an_old_one_without() {
+        use crate::state::item::ItemKey;
+        let root = kubiq_proto::ids::ProjectId::generate();
+        let foreign = ItemKey::in_workspace("src/a.rs", root);
+        let payload = item_payload(&foreign);
+        assert_eq!(payload["workspace"], root.to_string());
+        let state = saved(PanelKind::ITEM, serde_json::json!({ "panel": payload }));
+        assert_eq!(leaf(&state), Some(PanelKind::Item(foreign)));
+
+        let old = saved(
+            PanelKind::ITEM,
+            serde_json::json!({ "panel": { "key": "src/a.rs" } }),
+        );
+        assert_eq!(leaf(&old), Some(PanelKind::item("src/a.rs")));
+        assert_eq!(
+            item_payload(&ItemKey::new("src/a.rs")),
+            file_payload("src/a.rs")
+        );
+    }
+
+    /// A file tab and a document tab saved before the item tab both restore as an item, and an
+    /// item restores as itself.
+    #[test]
+    fn a_pre_item_file_and_document_restore_as_items() {
+        let file = serde_json::json!({ "panel": { "key": "a.rs" } });
+        let doc = serde_json::json!({ "panel": { "key": "kb:01J0:notes.md" } });
+        assert_eq!(
+            leaf(&saved("kubiq.file", file.clone())),
+            Some(PanelKind::item("a.rs"))
+        );
+        assert_eq!(
+            leaf(&saved("kubiq.kb.doc", doc)),
+            Some(PanelKind::item("kb:01J0:notes.md"))
+        );
+        assert_eq!(
+            leaf(&saved(PanelKind::ITEM, file)),
+            Some(PanelKind::item("a.rs"))
+        );
+    }
+
+    /// The legacy KB and DB arrangements are read for their panels, centre and regions alike, so
+    /// their tabs can join the shared layout. A stack is walked, not read as a panel.
+    #[test]
+    fn kinds_in_lists_every_readable_panel_of_a_saved_arrangement() {
+        let leaf = |name: &str, info: serde_json::Value| serde_json::json!({ "panel_name": name, "children": [], "info": info });
+        let mut blob = serde_json::json!({
+            "version": LAYOUT_VERSION,
+            "center": {
+                "panel_name": "StackPanel", "info": { "stack": { "sizes": [], "axis": 0 } },
+                "children": [{
+                    "panel_name": "TabPanel", "info": { "tabs": { "active_index": 0 } },
+                    "children": [
+                        leaf("kubiq.kb.doc", serde_json::json!({ "panel": { "key": "kb:x:a.md" } })),
+                        leaf("kubiq.centre", serde_json::json!({ "panel": null })),
+                    ]
+                }]
+            },
+        });
+        let left: PanelState = serde_json::from_value(serde_json::json!({
+            "panel_name": "TabPanel", "info": { "tabs": { "active_index": 0 } },
+            "children": [leaf("kubiq.kb.explorer", serde_json::json!({ "panel": null }))]
+        }))
+        .expect("a panel state");
+        let left = gpui_component::dock::DockState::new(left, DockPlacement::Left, px(240.0), true);
+        blob["left_dock"] = serde_json::to_value(left).expect("a dock state");
+        let kinds = kinds_in(&blob);
+        assert!(kinds.contains(&PanelKind::item("kb:x:a.md")), "{kinds:?}");
+        assert!(kinds.contains(&PanelKind::Centre), "{kinds:?}");
+        assert!(kinds.contains(&PanelKind::Explorer), "{kinds:?}");
+        assert_eq!(kinds_in(&serde_json::json!({ "nonsense": 1 })), Vec::new());
+    }
+
+    /// The four admin panels a layout from before the admin tab names restore as the connection's
+    /// one admin tab, each page read apart for the tab to open on. The admin tab restores as
+    /// itself. Two pages of one connection leave one leaf.
+    #[test]
+    fn the_pre_admin_panels_restore_as_the_admin_tab_on_their_page() {
+        use crate::state::db::{AdminPage, db_admin_key};
+        let conn = kubiq_proto::ids::DbConnId::generate();
+        let admin = PanelKind::DbAdmin(db_admin_key(conn));
+        let payload = |key: String| serde_json::json!({ "panel": { "key": key } });
+        for (name, page) in [
+            (PanelKind::LEGACY_DB_ROLES, AdminPage::Roles),
+            (PanelKind::LEGACY_DB_ACTIVITY, AdminPage::Activity),
+            (PanelKind::LEGACY_DB_TABLESPACES, AdminPage::Tablespaces),
+            (PanelKind::LEGACY_DB_SETTINGS, AdminPage::Settings),
+        ] {
+            assert_eq!(
+                leaf(&saved(name, payload(page.key(conn)))),
+                Some(admin.clone())
+            );
+        }
+        assert_eq!(
+            leaf(&saved(PanelKind::DB_ADMIN, payload(db_admin_key(conn)))),
+            Some(admin.clone())
+        );
+
+        let leaf_json = |name: &str, key: String| serde_json::json!({ "panel_name": name, "children": [], "info": payload(key) });
+        let blob = serde_json::json!({
+            "version": LAYOUT_VERSION,
+            "center": {
+                "panel_name": "TabPanel", "info": { "tabs": { "active_index": 2 } },
+                "children": [
+                    leaf_json(PanelKind::LEGACY_DB_ROLES, AdminPage::Roles.key(conn)),
+                    leaf_json(PanelKind::LEGACY_DB_SETTINGS, AdminPage::Settings.key(conn)),
+                    leaf_json("kubiq.item", "a.sql".to_string()),
+                ]
+            },
+        });
+        // Two pages of one connection, neither displayed: the first in tree order wins.
+        assert_eq!(
+            admin_pages_in(&blob),
+            vec![(db_admin_key(conn), AdminPage::Roles)]
+        );
+        // The displayed page wins over the first.
+        let mut shown = blob.clone();
+        shown["center"]["info"]["tabs"]["active_index"] = serde_json::json!(1);
+        assert_eq!(
+            admin_pages_in(&shown),
+            vec![(db_admin_key(conn), AdminPage::Settings)]
+        );
+        let mut state: gpui_component::dock::DockAreaState =
+            serde_json::from_value(blob).expect("a dock state");
+        drop_repeats(&mut state.center, &mut HashSet::new());
+        let kinds: Vec<_> = state.center.children.iter().filter_map(leaf).collect();
+        assert_eq!(kinds, vec![admin, PanelKind::item("a.sql")]);
+        assert!(
+            matches!(state.center.info, PanelInfo::Tabs { active_index: 1 }),
+            "the selection stays on the same tab"
+        );
+    }
+
+    /// The table tab and the object panel a layout from before the object tab names restore as
+    /// the object tab of their key. The object tab restores as itself. Two leaves of one object
+    /// leave one leaf.
+    #[test]
+    fn the_pre_object_tabs_restore_as_the_object_tab() {
+        let payload = |key: &str| serde_json::json!({ "panel": { "key": key } });
+        let table = "db:01J0::main:person";
+        let object = "dbobject:01J0:function:shop:public.total(integer)";
+        for (name, key) in [
+            (PanelKind::LEGACY_DB_TABLE, table),
+            (PanelKind::LEGACY_DB_OBJECT, object),
+            (PanelKind::DB_ITEM, table),
+            (PanelKind::DB_ITEM, object),
+        ] {
+            assert_eq!(
+                leaf(&saved(name, payload(key))),
+                Some(PanelKind::DbItem(key.to_string())),
+                "{name}"
+            );
+        }
+
+        let leaf_json = |name: &str, key: &str| serde_json::json!({ "panel_name": name, "children": [], "info": payload(key) });
+        let blob = serde_json::json!({
+            "version": LAYOUT_VERSION,
+            "center": {
+                "panel_name": "TabPanel", "info": { "tabs": { "active_index": 0 } },
+                "children": [
+                    leaf_json(PanelKind::LEGACY_DB_TABLE, table),
+                    leaf_json(PanelKind::DB_ITEM, table),
+                    leaf_json(PanelKind::LEGACY_DB_OBJECT, object),
+                ]
+            },
+        });
+        let mut state: gpui_component::dock::DockAreaState =
+            serde_json::from_value(blob).expect("a dock state");
+        drop_repeats(&mut state.center, &mut HashSet::new());
+        let kinds: Vec<_> = state.center.children.iter().filter_map(leaf).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                PanelKind::DbItem(table.to_string()),
+                PanelKind::DbItem(object.to_string())
+            ]
+        );
     }
 }

@@ -784,6 +784,12 @@ pub struct AppState {
     /// Every area of the workbench is a panel in it, and nothing outside it decides where anything
     /// sits.
     dock: Entity<DockArea>,
+    /// What each strip's hidden-unsaved mark lists, shared with the dock's skin
+    /// ([`Self::settle_hidden_marks`] writes it).
+    hidden_marks: crate::ui::dock::skin::HiddenMarks,
+    /// The hidden tabs with unsaved changes that no strip carries, because no tab group is drawn.
+    /// The status bar shows their mark instead ([`Self::settle_hidden_marks`] writes it).
+    pub(crate) hidden_unplaced: Vec<PanelKind>,
     /// One panel per kind, so a panel is looked up rather than rebuilt. A terminal's key carries
     /// its pane id, which is what makes "the panel for this pane" a map read.
     panels: HashMap<PanelKind, Entity<WorkbenchPanel>>,
@@ -1436,14 +1442,19 @@ pub struct AppState {
     pub picker_scroll: ScrollHandle,
     /// The explorer's rows, for the same reason.
     pub explorer_scroll: ScrollHandle,
-    /// The knowledge base explorer's rows, so a reveal can bring one into view.
-    pub kb_scroll: ScrollHandle,
     /// The kitchen sink's teamsim canvas. Its own, because it is a bench and not the Teams screen:
     /// scrolling one must not move the other.
     pub teamsim_scroll: ScrollHandle,
     /// The mission full view's WBS canvas, which is a board like the other two and scrolls like
     /// one.
     pub mission_scroll: ScrollHandle,
+    /// The facet each item tab is on, when it is not its node's default (`ext::facet`). Kept
+    /// beside the tab rather than in its key, so a subtab press does not re-key the panel; the
+    /// saved layout writes it with the key.
+    pub item_facets: HashMap<crate::state::item::ItemKey, crate::state::item::FacetId>,
+    /// The page a restored admin tab opens on, read from a saved layout that named the page's own
+    /// panel (`ui::dock::admin_pages_in`). Taken when the tab gets its state.
+    pub db_admin_pages: HashMap<String, crate::state::db::AdminPage>,
     /// Where the keyboard rests when it is on the tree rather than in the filter above it. The two
     /// are separate focuses on purpose: the field owns every key a field owns — Backspace first of
     /// all — and the tree's own keys, removal included, are only live once the tree holds focus.
@@ -1616,6 +1627,7 @@ mod plan;
 mod policy;
 mod projects;
 pub mod publish;
+mod quick_open;
 mod remote_connect;
 mod remote_hosts;
 mod remote_tools;
@@ -1663,6 +1675,7 @@ mod vim;
 mod web_panel;
 mod wire;
 mod workspace;
+pub use workspace::{TabWorkspaceRow, WorkspaceRowAction};
 
 /// A comma-separated line as a list: trimmed, and without the empties a trailing comma leaves.
 pub fn comma_list(text: &str) -> Vec<String> {

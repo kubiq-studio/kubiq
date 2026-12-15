@@ -138,6 +138,31 @@ pub struct FileNode {
     pub readable: bool,
 }
 
+/// A file node as the generic tree reads it (`state::tree`). The KB explorer flattens its sources
+/// through this; the project's own explorer keeps its filter walk and its list view.
+impl crate::state::tree::TreeNode for FileNode {
+    type Key = String;
+
+    fn key(&self) -> &String {
+        &self.path
+    }
+
+    fn children(&self) -> &[FileNode] {
+        match &self.kind {
+            NodeKind::Dir { children, .. } => children,
+            NodeKind::File => &[],
+        }
+    }
+
+    fn expanded(&self) -> bool {
+        matches!(self.kind, NodeKind::Dir { expanded: true, .. })
+    }
+
+    fn matches(&self, needle: &str) -> bool {
+        self.name.to_lowercase().contains(needle)
+    }
+}
+
 impl FileNode {
     /// The node one listed entry becomes: shut, and unlisted until the host says what is inside it.
     fn from_entry(entry: DirEntry) -> Self {
@@ -288,6 +313,9 @@ pub enum ExplorerPressed {
 pub enum ExplorerAction {
     Open,
     OpenDiff,
+    /// "Compare with ⎇ …": the file against the same path in another open workspace, by its
+    /// index in [`ExplorerMenu::compare_with`] (§11).
+    CompareWith(usize),
     /// "Open with ▸": swaps the menu for the viewers that can draw the file. Offered only when
     /// there is more than one (`ViewerKind::open_with`).
     OpenWith,
@@ -370,6 +398,8 @@ impl ExplorerAction {
         match self {
             ExplorerAction::Open => "Open",
             ExplorerAction::OpenDiff => "Open diff vs HEAD",
+            // The menu draws the workspace's name: `ExplorerMenu::label_of`.
+            ExplorerAction::CompareWith(_) => "Compare with \u{2387} \u{2026}",
             ExplorerAction::OpenWith => "Open with \u{25b8}",
             ExplorerAction::OpenWithViewer(kind) => kind.label(),
             ExplorerAction::Annotate => "Open in annotation mode",
@@ -480,11 +510,25 @@ pub struct ExplorerMenu {
     /// Whether "New ▸" was picked: the menu then lists every *New* entry, the same second-stage
     /// shape as [`Self::open_with`].
     pub new_menu: bool,
+    /// The other open workspaces a file row can be compared with, as of when the menu opened:
+    /// each root and its branch (§11). The window fills it, as it fills `published`.
+    pub compare_with: Vec<(kubiq_proto::ids::ProjectId, String)>,
     pub x: f32,
     pub y: f32,
 }
 
 impl ExplorerMenu {
+    /// What one entry says: its action's label, with the workspace's name on a compare row.
+    pub fn label_of(&self, entry: ExplorerEntry) -> String {
+        match entry.action {
+            ExplorerAction::CompareWith(ix) => match self.compare_with.get(ix) {
+                Some((_, name)) => format!("Compare with \u{2387} {name}"),
+                None => entry.label().to_string(),
+            },
+            _ => entry.label().to_string(),
+        }
+    }
+
     /// What this click offers, in the order the menu draws it.
     pub fn entries(&self) -> Vec<ExplorerEntry> {
         if self.new_menu {
@@ -508,6 +552,19 @@ impl ExplorerMenu {
             self.can_paste,
             self.is_excluded,
         );
+        // One compare row per other open workspace follows the diff row, on a file only.
+        if let Some(at) = items
+            .iter()
+            .position(|item| item.action == ExplorerAction::OpenDiff)
+        {
+            items.splice(
+                at + 1..at + 1,
+                (0..self.compare_with.len()).map(|ix| ExplorerEntry {
+                    action: ExplorerAction::CompareWith(ix),
+                    enabled: true,
+                }),
+            );
+        }
         // The share row ends the path group, on a file as well as a folder.
         if !self.remote
             && self.path.is_some()
@@ -687,6 +744,60 @@ pub fn locate(nodes: &[FileNode], root_listed: bool, path: &str) -> Presence {
     Presence::Dead
 }
 
+/// Whether `nodes` hold `path` as a folder. The empty path is the project folder. A path the tree
+/// has not listed reads as a file.
+pub fn is_listed_dir(nodes: &[FileNode], path: &str) -> bool {
+    if path.is_empty() {
+        return true;
+    }
+    let mut nodes = nodes;
+    let mut parts = path.split('/').peekable();
+    while let Some(name) = parts.next() {
+        let Some(node) = nodes.iter().find(|node| node.name == name) else {
+            return false;
+        };
+        match &node.kind {
+            NodeKind::Dir { .. } if parts.peek().is_none() => return true,
+            NodeKind::Dir { children, .. } => nodes = children.as_slice(),
+            NodeKind::File => return false,
+        }
+    }
+    false
+}
+
+/// Whether the tree knows that `path` is not a file: its folder is listed and holds no file of
+/// that name. `false` while the folder is not listed, because the tree cannot tell yet.
+pub fn is_listed_absent(nodes: &[FileNode], path: &str) -> bool {
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+    if nodes.is_empty() {
+        // The root is not listed yet.
+        return false;
+    }
+    let mut nodes = nodes;
+    if !folder.is_empty() {
+        for part in folder.split('/') {
+            let Some(node) = nodes.iter().find(|node| node.name == part) else {
+                // A folder that holds no such child is listed: the path cannot be there.
+                return true;
+            };
+            match &node.kind {
+                NodeKind::Dir {
+                    children, listed, ..
+                } => {
+                    if !listed {
+                        return false;
+                    }
+                    nodes = children.as_slice();
+                }
+                NodeKind::File => return true,
+            }
+        }
+    }
+    !nodes
+        .iter()
+        .any(|node| node.name == name && matches!(node.kind, NodeKind::File))
+}
+
 pub struct ExplorerState {
     pub root: Arc<Vec<FileNode>>,
     /// The project's name, which is the tree's own first row. Empty until the window has the
@@ -769,6 +880,24 @@ pub struct ExplorerState {
     /// are accounted for by its own repository, so an outer untracked or ignored status must not
     /// bleed across the boundary the merged map no longer shows.
     git_repos: HashMap<String, NestedRepo>,
+    /// The lens's leaf filter (`inbox-unified-explorer` §5.3), which the window keeps current.
+    /// Drawing, the keyboard and the scroll all walk the rows it passes, so a row it hides is
+    /// never one the cursor lands on.
+    pub leaves: Option<Leaves>,
+}
+
+/// A lens's leaf filter with what it reads: the in-project KB folders, as project-relative paths.
+#[derive(Clone, Debug)]
+pub struct Leaves {
+    pub keep: fn(&str, bool, &[String]) -> bool,
+    pub kb_folders: Vec<String>,
+}
+
+impl Leaves {
+    /// Whether the row is drawn.
+    pub fn keep(&self, row: &Row) -> bool {
+        (self.keep)(&row.path, row.is_dir, &self.kb_folders)
+    }
 }
 
 /// What a background filter walk returns. `needle` is trimmed and lowercased, matching `rows`.
@@ -802,3 +931,100 @@ pub mod templates;
 mod tree;
 
 pub use menu::menu_entries;
+pub(crate) use tree::node_of;
+
+#[cfg(test)]
+mod absent_tests {
+    use super::*;
+
+    fn file(path: &str) -> FileNode {
+        FileNode {
+            name: path.rsplit('/').next().unwrap_or(path).to_string(),
+            path: path.to_string(),
+            kind: NodeKind::File,
+            size: None,
+            git: None,
+            repo: None,
+            readable: true,
+        }
+    }
+
+    fn dir(path: &str, listed: bool, children: Vec<FileNode>) -> FileNode {
+        FileNode {
+            kind: NodeKind::Dir {
+                children: Arc::new(children),
+                expanded: false,
+                listed,
+                loading: false,
+                truncated: false,
+            },
+            ..file(path)
+        }
+    }
+
+    #[test]
+    fn a_path_is_absent_only_where_its_folder_is_listed() {
+        let tree = vec![
+            dir("src", true, vec![file("src/a.rs")]),
+            dir("docs", false, Vec::new()),
+            file("README.md"),
+        ];
+        assert!(!is_listed_absent(&tree, "src/a.rs"));
+        assert!(is_listed_absent(&tree, "src/b.rs"));
+        assert!(
+            !is_listed_absent(&tree, "docs/x.md"),
+            "an unlisted folder cannot tell"
+        );
+        assert!(
+            is_listed_absent(&tree, "gone/x.md"),
+            "the root holds no such folder"
+        );
+        assert!(!is_listed_absent(&tree, "README.md"));
+        assert!(is_listed_absent(&tree, "src"), "a folder is not a file");
+        assert!(
+            !is_listed_absent(&[], "a.rs"),
+            "an unlisted root cannot tell"
+        );
+    }
+
+    #[test]
+    fn a_file_row_offers_one_compare_per_other_workspace() {
+        let root = kubiq_proto::ids::ProjectId::generate();
+        let menu = |path: &str, is_dir: bool| ExplorerMenu {
+            epoch: 0,
+            path: Some(path.to_string()),
+            is_dir,
+            readable: true,
+            expanded: false,
+            can_paste: false,
+            is_excluded: false,
+            published: false,
+            shared: false,
+            remote: true,
+            open_with: false,
+            new_menu: false,
+            compare_with: vec![(root, "feat/x".to_string())],
+            x: 0.,
+            y: 0.,
+        };
+        let file = menu("a.rs", false);
+        let entries = file.entries();
+        let at = entries
+            .iter()
+            .position(|entry| entry.action == ExplorerAction::OpenDiff)
+            .expect("the diff row");
+        assert_eq!(entries[at + 1].action, ExplorerAction::CompareWith(0));
+        assert_eq!(
+            file.label_of(entries[at + 1]),
+            "Compare with \u{2387} feat/x"
+        );
+        let folder = menu("src", true);
+        assert!(
+            !folder
+                .entries()
+                .iter()
+                .any(|entry| matches!(entry.action, ExplorerAction::CompareWith(_))),
+            "a folder offers no compare"
+        );
+    }
+}

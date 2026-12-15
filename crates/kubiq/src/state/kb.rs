@@ -22,12 +22,13 @@
 use std::sync::Arc;
 
 use kubiq_proto::files::{DirListing, EntryKind};
-use kubiq_proto::ids::{KbSourceId, RepoQueryId};
+use kubiq_proto::ids::{KbSourceId, ProjectId, RepoQueryId};
 use kubiq_proto::kb::{KbAccess, KbOrigin, KbSource, KbSourceState, KbSourceStatus, KbStore};
 use kubiq_proto::repos::CloneError;
 
 use super::editor::OpenFile;
 use super::explorer::{FileNode, NodeKind};
+use super::node::{Badge, Node, NodeCaps, NodeUri, SourceRef};
 
 /// One source as the screen holds it: what the host says it is, plus the tree under it.
 pub struct KbSourceView {
@@ -102,8 +103,9 @@ pub struct KbState {
     pub sources: Vec<KbSourceView>,
     /// Whether the host has answered the configuration at all.
     pub loaded: bool,
-    /// The document the explorer's highlight is on, as the pair that identifies one.
-    pub selected: Option<KbDocKey>,
+    /// The generic tree's own state (`state::tree`). Its cursor is the document the explorer's
+    /// highlight is on, as the pair that identifies one, and its scroll is this project's tree.
+    pub view: crate::state::tree::TreeState<KbDocKey>,
     /// The documents open as tabs, in the order they were opened.
     ///
     /// **The same [`OpenFile`] the IDE's tabs are**, so a document gets the IDE's viewer, its
@@ -580,10 +582,10 @@ impl KbState {
         self.loaded = true;
         // A selection into a source that has gone is not a selection, and nor is a tab open on
         // one: a document whose source was removed names nothing to read or write.
-        if let Some(key) = &self.selected
+        if let Some(key) = &self.view.cursor
             && !self.sources.iter().any(|view| view.id() == key.source)
         {
-            self.selected = None;
+            self.view.cursor = None;
         }
         let sources: Vec<KbSourceId> = self.sources.iter().map(|view| view.id()).collect();
         self.docs
@@ -897,56 +899,96 @@ impl KbState {
                 selected: false,
             });
             if view.expanded {
-                self.push_rows(id, &view.children, 1, &mut rows);
+                let mut shown = Vec::new();
+                crate::state::tree::flatten_into(&view.children, 1, "", &mut shown);
+                rows.extend(shown.into_iter().map(|row| self.row(id, row)));
             }
         }
         rows
     }
 
-    fn push_rows(
-        &self,
-        source: KbSourceId,
-        nodes: &[FileNode],
-        depth: usize,
-        rows: &mut Vec<KbRow>,
-    ) {
-        for node in nodes {
-            let selected = self
-                .selected
-                .as_ref()
-                .is_some_and(|key| key.source == source && key.path == node.path);
-            match &node.kind {
-                NodeKind::Dir {
-                    children,
-                    expanded,
-                    loading,
-                    ..
-                } => {
-                    rows.push(KbRow {
-                        source,
-                        path: node.path.clone(),
-                        name: node.name.clone(),
-                        depth,
-                        kind: KbRowKind::Dir {
-                            expanded: *expanded,
-                            loading: *loading,
-                        },
-                        selected,
-                    });
-                    if *expanded {
-                        self.push_rows(source, children, depth + 1, rows);
-                    }
-                }
-                NodeKind::File => rows.push(KbRow {
-                    source,
-                    path: node.path.clone(),
-                    name: node.name.clone(),
-                    depth,
-                    kind: KbRowKind::File,
-                    selected,
-                }),
-            }
+    /// One visible line of a source's tree as the panel draws it.
+    fn row(&self, source: KbSourceId, row: crate::state::tree::Row<'_, FileNode>) -> KbRow {
+        let node = row.node;
+        let selected = self
+            .view
+            .cursor
+            .as_ref()
+            .is_some_and(|key| key.source == source && key.path == node.path);
+        let kind = match &node.kind {
+            NodeKind::Dir { loading, .. } => KbRowKind::Dir {
+                expanded: row.open,
+                loading: *loading,
+            },
+            NodeKind::File => KbRowKind::File,
+        };
+        KbRow {
+            source,
+            path: node.path.clone(),
+            name: node.name.clone(),
+            depth: row.depth,
+            kind,
+            selected,
         }
+    }
+}
+
+/// The knowledge base in the shared node vocabulary (`state::node`).
+impl crate::state::node::NodeSource for KbState {
+    /// A source and a path inside it, empty for the source's own row.
+    type Key = (KbSourceId, String);
+
+    fn roots(&self, project: ProjectId) -> Vec<Node> {
+        self.sources
+            .iter()
+            .map(|view| {
+                let mut badges = Vec::new();
+                if !view.status.source.is_writable() {
+                    badges.push(Badge::ReadOnly);
+                }
+                if let Some(error) = &view.error {
+                    badges.push(Badge::Failed(error.clone()));
+                }
+                Node {
+                    uri: Some(NodeUri::kb(project, view.id(), "")),
+                    kind: crate::state::node::NodeKind::Source,
+                    label: view.name().to_string(),
+                    badges,
+                    caps: NodeCaps::CONTAINER,
+                }
+            })
+            .collect()
+    }
+
+    fn node(&self, project: ProjectId, (source, path): &(KbSourceId, String)) -> Option<Node> {
+        if path.is_empty() {
+            return self.roots(project).into_iter().find(|node| {
+                node.uri
+                    .as_ref()
+                    .is_some_and(|uri| uri.source == SourceRef::Kb(*source))
+            });
+        }
+        let view = self.source(*source)?;
+        let file = super::explorer::node_of(&view.children, path)?;
+        let writable = view.status.source.is_writable();
+        let (kind, children) = match file.kind {
+            NodeKind::Dir { .. } => (crate::state::node::NodeKind::Folder, true),
+            NodeKind::File => (crate::state::node::NodeKind::Document, false),
+        };
+        Some(Node {
+            uri: Some(NodeUri::kb(project, *source, path)),
+            kind,
+            label: file.name.clone(),
+            badges: Vec::new(),
+            caps: NodeCaps {
+                children,
+                rename: writable,
+                delete: writable,
+                write: writable && !children,
+                drag: false,
+                drop: false,
+            },
+        })
     }
 }
 

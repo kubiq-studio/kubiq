@@ -1802,6 +1802,8 @@ impl AppState {
                 if let Some(view) = restore {
                     self.restore_chats(id, &view);
                     self.restore_files(id, &view, cx);
+                    // The old SQL drafts wait for the blob as well as for the store.
+                    self.migrate_db_sql_drafts(id);
                 }
             }
         }
@@ -1922,8 +1924,9 @@ impl AppState {
                     }
                     continue;
                 }
-                // A plan or mission document's tab names nothing a reread could find.
-                if file.doc.is_some() {
+                // A plan or mission document's tab names nothing a reread could find. A backing
+                // buffer serves another root's tab, which that tab's own arrangement brings back.
+                if file.doc.is_some() || file.backing {
                     continue;
                 }
                 if file.pinned {
@@ -2020,7 +2023,7 @@ impl AppState {
             if let Some(open) = self.projects.get_mut(&project) {
                 open.prefs.rail_mode = rail_mode;
                 open.prefs.modes.insert(
-                    rail_mode,
+                    rail_mode.layout_slot(),
                     prefs::ModeLayout {
                         show_left: left,
                         show_bottom: bottom,

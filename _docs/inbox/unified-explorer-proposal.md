@@ -64,7 +64,7 @@ The overlaps the user meets:
 
 | Paradigm | Idea | Verdict |
 |---|---|---|
-| A — sections | one explorer, a section per source | kept, as the All lens |
+| A — sections | one explorer, a section per source | kept, as the Explorer lens |
 | B — lenses | rail modes become filters over one workbench | **kept, the base of the design** |
 | C — mounts | every source mounts as a folder of the project tree | rejected: a table is not a file, and git sees the mounts |
 | D — facets | one tab per node, facet subtabs in its header | **kept** |
@@ -315,7 +315,7 @@ relational and the object trait.
 |---|---|---|
 | 1.1 | `Node`, `NodeUri`, `NodeSource`. The generic `TreeState` and row renderer. The KB explorer moves onto it first (the closest shape), then the DB explorer. `NodeUri` carries the shown workspace from the start. | none |
 | 1.2 | `PanelKind::Item` and `FacetSpec`. `File` and `Kb` tabs become items on the `Content` facet. Duplicate. | one tab kind for a Markdown file; Duplicate |
-| 1.3 | Lenses. One shared layout and its migration. Lens filters for roots, leaves, panels and tabs. The last active tab per lens. One explorer with sections. The All lens. KB folders inside the project become a leaf filter. | tabs survive a lens switch |
+| 1.3 | Lenses. One shared layout and its migration. Lens filters for roots, leaves, panels and tabs. The last active tab per lens. One explorer with sections. The Explorer lens. KB folders inside the project become a leaf filter. | tabs survive a lens switch |
 | 1.4 | DB: the object tab, the admin tab on the `D265` registry, query files, the query store, the connection cache. `DbSql` buffers migrate. | SQL is a file; one admin tab per connection |
 | 1.5 | Addresses, `?lens=`, the resolution rule, Reveal in explorer, the breadcrumb, cross-source ⌘P. | links and reveal land in the right lens |
 | 1.6 | The sources of `inbox-data-connectors` as sections. The Storage lens. Mixed-model drivers. | storage and lakehouse browse in place |
@@ -336,7 +336,7 @@ kubiq://<project>/<source>/<path…>                 project-scoped node
   the workspace. KB sources outside the project, data connections and the query store do not.
 - **Scope switch.** The explorer header pill `⎇ main ▾` stays the workspace menu, and every
   workspace-scoped section follows it.
-- **Workspaces as roots.** In the All lens each open workspace is a root, with its
+- **Workspaces as roots.** In the Explorer lens each open workspace is a root, with its
   workspace-scoped sources under it. Shared sources sit in one `SHARED` section.
 - **Tabs keep their workspace.** A tab from a workspace that is not shown wears the branch mark.
   **Follow** re-points it to the same path in the shown workspace, and **Open in ⎇ …** does the

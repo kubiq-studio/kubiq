@@ -18,6 +18,8 @@ use gpui_component::{Icon, IconName, Sizable as _, Size};
 use kubiq_proto::files::Unwatched;
 
 use crate::app::{AppState, MIN_QUERY};
+use crate::state::RailMode;
+use crate::state::node::RootKind;
 use crate::state::{ExplorerKey, ExplorerView, Follow, GitStatus, MenuId, Row};
 use crate::theme;
 use crate::ui::eid;
@@ -26,6 +28,523 @@ use crate::ui::kit::{
     ContextItem, KubiqIcon, badge, context_menu, disclosure, elided, elided_with, file_row,
     filter_bar, icon_button, kind_icon, mono, panel, panel_header, twisty, view_switch,
 };
+
+/// The roots the explorer draws a section for: the lens on screen's, in `RootKind::ALL`'s order.
+/// The databases' section only while the project draws the DB mode, which is opt-in. A full mode
+/// draws no explorer, so this answers the files alone there.
+///
+/// The KB lens draws the project files only when the project holds a KB folder, because the leaf
+/// filter leaves nothing else under the project row.
+pub fn roots(app: &AppState, cx: &App) -> Vec<RootKind> {
+    let Some(lens) = lens_on_screen(app) else {
+        return vec![RootKind::Files];
+    };
+    lens.roots
+        .iter()
+        .copied()
+        .filter(|root| {
+            !matches!(root, RootKind::Data | RootKind::Queries)
+                || app.mode_enabled(RailMode::DB, cx)
+        })
+        .filter(|root| {
+            *root != RootKind::Files
+                || lens.roots != [RootKind::Files, RootKind::Kb]
+                || !kb_folders(app, cx).is_empty()
+        })
+        .collect()
+}
+
+fn lens_on_screen(app: &AppState) -> Option<&'static crate::ext::rail::LensSpec> {
+    app.workbench
+        .rail_mode
+        .spec()
+        .and_then(|spec| spec.lens.as_ref())
+}
+
+/// The project's KB folder sources that sit inside the project, as project-relative paths. The
+/// empty path is a source on the project folder itself.
+pub fn kb_folders(app: &AppState, cx: &App) -> Vec<String> {
+    // A KB source records its folder under the main workspace's folder. Read against that, the
+    // relative folders are the same in every workspace, so the leaf filter follows the workspace
+    // pill (§11).
+    let Some(root) = app.project(cx).and_then(|project| {
+        crate::state::WindowRegistry::read(cx)
+            .project(app.project_of(project, cx))
+            .map(|entry| entry.record.path.clone())
+    }) else {
+        return Vec::new();
+    };
+    let Some(kb) = app.kb(cx) else {
+        return Vec::new();
+    };
+    let folders: Vec<&str> = kb
+        .sources
+        .iter()
+        .filter_map(|source| match &source.status.source.origin {
+            kubiq_proto::kb::KbOrigin::Folder { path } => Some(path.as_str()),
+            _ => None,
+        })
+        .collect();
+    folders_inside(&root, &folders)
+}
+
+/// The folders that sit inside `root`, relative to it. Both sides are read with `/` as the
+/// separator, so a Windows path with `\` compares too.
+fn folders_inside(root: &str, folders: &[&str]) -> Vec<String> {
+    let root = root.replace('\\', "/");
+    let root = root.trim_end_matches('/');
+    folders
+        .iter()
+        .filter_map(|path| {
+            let path = path.replace('\\', "/");
+            let path = path.trim_end_matches('/');
+            if path == root {
+                Some(String::new())
+            } else {
+                path.strip_prefix(&format!("{root}/")).map(str::to_string)
+            }
+        })
+        .collect()
+}
+
+/// The explorer's tab title: the one section's own name, or "Explorer" over several.
+pub fn title(app: &AppState, cx: &App) -> &'static str {
+    match roots(app, cx).as_slice() {
+        [RootKind::Kb] => "Documents",
+        [RootKind::Data] => "Databases",
+        _ => "Explorer",
+    }
+}
+
+/// The one explorer (`inbox-unified-explorer` §6.1): a section per root the lens on screen shows.
+///
+/// One section draws alone, exactly as its own panel did. Several draw one above the other, each
+/// under a heading that folds it, and a folded section draws its heading only.
+///
+/// The filter field sits in the project files section. With no such section it sits at the top.
+/// While the filter searches more than the project files (`state::quick_open`), a flat hit list
+/// replaces the sections.
+pub fn render_sections(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    let has_project = app.project(cx).is_some();
+    if has_project && let Some(hits) = app.quick_hits(cx) {
+        return quick_list(app, hits, window, cx);
+    }
+    let roots = roots(app, cx);
+    let workspaces = app.explorer_workspace_roots(cx);
+    if !workspaces.is_empty() && roots.contains(&RootKind::Files) {
+        return workspace_sections(app, &workspaces, &roots, window, cx);
+    }
+    let own_field = has_project && !roots.contains(&RootKind::Files);
+    if let [root] = roots.as_slice()
+        && !own_field
+    {
+        return section(*root, app, window, cx);
+    }
+    let mut column = panel();
+    if own_field {
+        column = column
+            .key_context(CONTEXT)
+            .child(filter_field(app, window, cx));
+    }
+    let single = roots.len() == 1;
+    for root in roots {
+        // One section under the field draws alone, with no heading to fold it.
+        let folded = !single && app.workbench.folded_roots.contains(&root);
+        if !single {
+            column = column.child(section_heading(root, folded, cx));
+        }
+        if !folded {
+            column = column.child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .flex()
+                    .flex_col()
+                    .child(section(root, app, window, cx)),
+            );
+        }
+    }
+    column.into_any_element()
+}
+
+/// One root's section body: the panel each root used to have.
+fn section(
+    root: RootKind,
+    app: &AppState,
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    match root {
+        RootKind::Files => render(app, window, cx),
+        RootKind::Kb => crate::ui::kb::render(app, cx),
+        RootKind::Data => crate::ui::db::explorer::render(app, cx),
+        RootKind::Queries => crate::ui::db::queries::render(app, cx),
+    }
+}
+
+/// The explorer's filter field, which ⌘P puts the caret in. A prefix widens or narrows what it
+/// searches (`state::quick_open`).
+fn filter_field(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> AnyElement {
+    // Whether what is typed is long enough to be searching for anything. Read off the field
+    // rather than off the applied filter, so the text stops being faint on the keystroke that
+    // clears the floor rather than when the walk behind it lands.
+    let searching = app.quick_scope(cx).needle.chars().count() >= MIN_QUERY;
+    filter_bar(
+        // Under the three-character floor nothing is being searched for yet, and the query
+        // says so by drawing faint rather than by a message the user has to read.
+        Input::new(&app.file_filter)
+            .appearance(false)
+            .text_color(match searching {
+                true => theme::text(),
+                false => theme::text_muted(),
+            }),
+        div().flex().flex_none().items_center().gap_1().child(
+            mono("\u{2318}P", theme::text_faint())
+                .text_size(theme::font(theme::Family::Content, theme::Role::Micro))
+                .px_1()
+                .bg(theme::surface_raised()),
+        ),
+        app.file_filter.read(cx).focus_handle(cx).is_focused(window),
+    )
+    .into_any_element()
+}
+
+/// The cross-source hit list (`inbox-unified-explorer` §8.3): the field, then the hits under a
+/// heading per source. A press opens the hit. Down and Tab in the field step the cursor, Enter
+/// opens the hit under it, and Escape clears the field.
+fn quick_list(
+    app: &AppState,
+    hits: Vec<crate::state::quick_open::Hit>,
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let font = f32::from(theme::font(theme::Family::Content, theme::Role::Dense));
+    let cursor = app.workbench.quick_cursor;
+    let mut rows: Vec<AnyElement> = Vec::new();
+    let mut last_root = None;
+    for (ix, hit) in hits.iter().enumerate() {
+        if last_root != Some(hit.root) {
+            last_root = Some(hit.root);
+            rows.push(
+                div()
+                    .flex_none()
+                    .h(px(theme::scaled(22.0)))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .text_size(theme::font(theme::Family::Chrome, theme::Role::Micro))
+                    .text_color(theme::text_faint())
+                    .child(hit.root.label())
+                    .into_any_element(),
+            );
+        }
+        let icon = match hit.root {
+            RootKind::Files | RootKind::Queries => Icon::new(IconName::File),
+            RootKind::Kb => Icon::new(KubiqIcon::ModeKb),
+            RootKind::Data => Icon::new(IconName::LayoutDashboard),
+        };
+        let name = div()
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(theme::text())
+                    .child(hit.label.clone()),
+            )
+            .child(elided(
+                ("quick-open-detail", ix),
+                hit.detail.clone(),
+                theme::text_faint(),
+                px(font),
+            ));
+        let line = crate::ui::kit::tree::tree_line(
+            ("quick-open-row", ix),
+            0,
+            ix == cursor,
+            font,
+            crate::ui::kit::tree::Disclosure::Leaf,
+            icon.with_size(Size::XSmall).text_color(theme::text_muted()),
+            name,
+        )
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.pick_quick_hit(ix, window, cx);
+        }));
+        rows.push(line.into_any_element());
+    }
+    // Under the floor nothing is searched yet, so an empty list is not "nothing matches".
+    let nothing = hits.is_empty() && app.quick_scope(cx).needle.chars().count() >= MIN_QUERY;
+    panel()
+        .key_context(CONTEXT)
+        .on_action(cx.listener(|this, _: &ExplorerFocusTree, _, cx| {
+            this.step_quick_cursor(cx);
+        }))
+        .on_action(cx.listener(|this, _: &ExplorerEnter, window, cx| {
+            let at = this.workbench.quick_cursor;
+            this.pick_quick_hit(at, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ExplorerDismiss, window, cx| {
+            this.file_filter
+                .clone()
+                .update(cx, |state, cx| state.set_value("", window, cx));
+        }))
+        .border_r_1()
+        .border_color(theme::border())
+        .child(filter_field(app, window, cx))
+        .child(
+            div()
+                .id("quick-open")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.))
+                .overflow_y_scroll()
+                .children(nothing.then(|| empty_panel("Nothing matches")))
+                .children(rows),
+        )
+        .into_any_element()
+}
+
+/// A section's heading: a twisty and the root's name. A press folds or unfolds the section.
+fn section_heading(root: RootKind, folded: bool, cx: &mut Context<AppState>) -> impl IntoElement {
+    let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_root_fold(root, cx));
+    fold_heading(
+        SharedString::from(format!("explorer-section-{}", root.label())),
+        root.label().into(),
+        folded,
+    )
+    .on_click(toggle)
+}
+
+/// The Explorer lens with two or more open workspaces (§11): a files section per workspace, the
+/// one on screen first, each under a `⎇ <branch>` heading that folds it. The shared sources
+/// follow under one `SHARED` label, each under its own heading as before.
+fn workspace_sections(
+    app: &AppState,
+    workspaces: &[kubiq_proto::ids::ProjectId],
+    roots: &[RootKind],
+    window: &Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let mut column = panel();
+    for (ix, root) in workspaces.iter().copied().enumerate() {
+        let folded = app.workbench.folded_workspaces.contains(&root);
+        let label = format!("\u{2387} {}", app.root_label(root, cx));
+        column =
+            column.child(
+                fold_heading(
+                    SharedString::from(format!("explorer-workspace-{root}")),
+                    label.into(),
+                    folded,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.toggle_workspace_fold(root, cx)
+                })),
+            );
+        if folded {
+            continue;
+        }
+        let body = match ix {
+            // The shown workspace's section is the explorer as it always was.
+            0 => render(app, window, cx),
+            _ => workspace_section(app, root, cx),
+        };
+        column = column.child(div().flex_1().min_h(px(0.)).flex().flex_col().child(body));
+    }
+    let shared: Vec<RootKind> = roots
+        .iter()
+        .copied()
+        .filter(|root| *root != RootKind::Files)
+        .collect();
+    if !shared.is_empty() {
+        column = column.child(
+            div()
+                .flex_none()
+                .h(px(theme::scaled(22.0)))
+                .px_2()
+                .flex()
+                .items_center()
+                .text_size(theme::font(theme::Family::Chrome, theme::Role::Micro))
+                .text_color(theme::text_faint())
+                .child("SHARED"),
+        );
+    }
+    for root in shared {
+        let folded = app.workbench.folded_roots.contains(&root);
+        column = column.child(section_heading(root, folded, cx));
+        if !folded {
+            column = column.child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .flex()
+                    .flex_col()
+                    .child(section(root, app, window, cx)),
+            );
+        }
+    }
+    column.into_any_element()
+}
+
+/// The files section of a workspace that is not on screen: its tree, read only. A press on a file
+/// opens a tab that reads from that workspace. A press on a folder opens or shuts it. The
+/// right-click menu offers Open and **Compare with ⎇ <shown>**. The filter does not reach it.
+fn workspace_section(
+    app: &AppState,
+    root: kubiq_proto::ids::ProjectId,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let Some(explorer) = app.root_explorer(root) else {
+        return div().into_any_element();
+    };
+    let font = f32::from(theme::font(theme::Family::Content, theme::Role::Dense));
+    let tree = explorer.view == ExplorerView::Tree;
+    let rows: Vec<AnyElement> = explorer
+        .drawn_rows("")
+        .iter()
+        .map(|row| workspace_line(root, row, tree, font, cx))
+        .collect();
+    let mut body = div()
+        .id(SharedString::from(format!(
+            "explorer-workspace-tree-{root}"
+        )))
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.))
+        .overflow_y_scroll()
+        .border_r_1()
+        .border_color(theme::border())
+        .children(rows);
+    if let Some((menu_root, _, at)) = &app.workbench.workspace_row_menu
+        && *menu_root == root
+    {
+        let items: Vec<ContextItem> = app
+            .workspace_row_menu_rows(cx)
+            .into_iter()
+            .map(|(label, _)| ContextItem::new(label))
+            .collect();
+        body = body.child(context_menu(
+            "explorer-workspace-menu",
+            point(px(at.0), px(at.1)),
+            items,
+            crate::ui::indexed(&cx.entity(), |this, index, _, cx| {
+                this.pick_workspace_row_menu(index, cx);
+            }),
+            crate::ui::handler(&cx.entity(), |this, _, cx| {
+                this.dismiss_workspace_row_menu(cx)
+            }),
+        ));
+    }
+    body.into_any_element()
+}
+
+/// One row of another workspace's section: the twisty, the icon, the name and the git badge.
+fn workspace_line(
+    root: kubiq_proto::ids::ProjectId,
+    row: &Row,
+    tree: bool,
+    font_size: f32,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let id = format!("{root}/{}", row.path);
+    let mut line = file_row(
+        eid("explorer-workspace-row", &id),
+        row.depth,
+        false,
+        false,
+        false,
+        font_size,
+    );
+    if tree && row.is_dir {
+        let folder = row.path.clone();
+        line = line.child(twisty(
+            eid("explorer-workspace-twisty", &id),
+            row.expanded,
+            cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.toggle_folder_in(root, folder.clone(), cx);
+            }),
+        ));
+    }
+    line = line
+        .child(kind_icon(row.is_dir, icon_colour(row.git, row.readable)))
+        .child(elided_with(
+            eid("explorer-workspace-name", &id),
+            row.name.clone(),
+            match row.path.is_empty() {
+                true => row.name.clone(),
+                false => row.path.clone(),
+            },
+            name_colour(row.git, row.readable),
+            px(font_size),
+        ));
+    if let Some(text) = row.git.and_then(GitStatus::badge) {
+        line = line.child(badge(text, git_colour(row.git)));
+    }
+    if row.loading && row.expanded {
+        line = line.child(
+            mono("\u{2026}", theme::text_faint())
+                .text_size(theme::font(theme::Family::Content, theme::Role::Meta))
+                .flex_none(),
+        );
+    }
+    let menu_path = row.path.clone();
+    line = line.on_mouse_down(
+        MouseButton::Right,
+        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            this.open_workspace_row_menu(
+                root,
+                menu_path.clone(),
+                (f32::from(event.position.x), f32::from(event.position.y)),
+                cx,
+            );
+        }),
+    );
+    if !row.readable {
+        return line.into_any_element();
+    }
+    let path = row.path.clone();
+    let is_dir = row.is_dir;
+    line.on_click(
+        cx.listener(move |this, _: &ClickEvent, _, cx| match is_dir {
+            true => this.toggle_folder_in(root, path.clone(), cx),
+            false => this.open_in_workspace_section(root, path.clone(), cx),
+        }),
+    )
+    .into_any_element()
+}
+
+/// A heading that folds what is under it: a twisty and a label.
+fn fold_heading(id: SharedString, label: SharedString, folded: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .h(px(24.))
+        .px_2()
+        .flex()
+        .items_center()
+        .gap_1()
+        .border_b_1()
+        .border_color(theme::border())
+        .cursor_pointer()
+        .hover(|this| this.bg(theme::hover()))
+        .text_size(theme::font(theme::Family::Chrome, theme::Role::Micro))
+        .text_color(theme::text_muted())
+        .child(
+            Icon::new(if folded {
+                IconName::ChevronRight
+            } else {
+                IconName::ChevronDown
+            })
+            .with_size(Size::XSmall),
+        )
+        .child(label)
+}
 
 /// The colour a row's name and dot take from its git state. Status is never shown by wording alone.
 ///
@@ -255,10 +774,8 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
 
     // Whether the tree itself holds the keyboard, which is what deepens the cursor bar.
     let on_tree = app.explorer_focus.is_focused(window);
-    // Whether what is typed is long enough to be searching for anything. Read off the field
-    // rather than off the applied filter, so the text stops being faint on the keystroke that
-    // clears the floor rather than when the walk behind it lands.
-    let searching = app.file_filter.read(cx).value().trim().chars().count() >= MIN_QUERY;
+    // The lens's leaf filter (`inbox-unified-explorer` §5.3) is in the rows already: the DB lens
+    // draws query files, the KB lens the KB folders inside the project.
     let drawn = explorer.drawn_rows(&app.workbench.file_filter);
     // The project's own row is drawn whatever the filter says, so "nothing matches" is what a
     // filter leaving nothing *under* it looks like.
@@ -386,23 +903,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
                 )),
         ))
         .children(bookmarks_section(app, cx))
-        .child(filter_bar(
-            // Under the three-character floor nothing is being searched for yet, and the query
-            // says so by drawing faint rather than by a message the user has to read.
-            Input::new(&app.file_filter)
-                .appearance(false)
-                .text_color(match searching {
-                    true => theme::text(),
-                    false => theme::text_muted(),
-                }),
-            div().flex().flex_none().items_center().gap_1().child(
-                mono("\u{2318}P", theme::text_faint())
-                    .text_size(theme::font(theme::Family::Content, theme::Role::Micro))
-                    .px_1()
-                    .bg(theme::surface_raised()),
-            ),
-            app.file_filter.read(cx).focus_handle(cx).is_focused(window),
-        ))
+        .child(filter_field(app, window, cx))
         .child(
             div()
                 .id("explorer-tree")
@@ -466,7 +967,7 @@ pub fn render(app: &AppState, window: &Window, cx: &mut Context<AppState>) -> An
                 if entry.is_separator() {
                     return ContextItem::separator();
                 }
-                let mut item = ContextItem::new(entry.label());
+                let mut item = ContextItem::new(menu.label_of(entry));
                 if entry.action == crate::state::ExplorerAction::OpenPublished
                     && let (Some(project), Some(rel)) = (app.project(cx), menu.path.as_deref())
                     && let Some(publish) = app.publishes.of_folder(project, rel)
@@ -904,4 +1405,19 @@ fn bookmarks_section(app: &AppState, cx: &mut Context<AppState>) -> Option<AnyEl
             })
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::folders_inside;
+
+    #[test]
+    fn kb_folders_inside_the_project_compare_with_either_separator() {
+        let folders = ["/p/docs/kb", "/p", "/elsewhere/kb", "C:\\p\\notes\\"];
+        assert_eq!(
+            folders_inside("/p/", &folders),
+            vec!["docs/kb".to_string(), String::new()]
+        );
+        assert_eq!(folders_inside("C:/p", &folders), vec!["notes".to_string()]);
+    }
 }

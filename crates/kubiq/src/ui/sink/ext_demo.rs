@@ -23,18 +23,20 @@
 //! receiver ([`receiver`], `ext::message`) takes it and shows it. These two do call the host: the
 //! refusal is the round trip the receiver container exists for.
 
-use gpui::{AnyElement, App, Context, IntoElement, ParentElement, SharedString, Styled, Window, div};
+use gpui::{
+    AnyElement, App, Context, IntoElement, ParentElement, SharedString, Styled, Window, div,
+};
 use kubiq_proto::ext::ExtMessage;
 
 use crate::app::AppState;
 use crate::ext::message::{ExtReceiverSpec, register as register_receiver};
 use crate::ext::panel::{ExtPanelSpec, register as register_panel};
 use crate::ext::rail::{Availability, RailModeSpec, register as register_rail};
-use crate::state::Region;
 use crate::ext::settings::{
     SectionCtx, SectionGate, SettingsContainer, SettingsSectionSpec, register as register_settings,
 };
 use crate::ext::{Registry, ids};
+use crate::state::Region;
 use crate::state::ui_id;
 use crate::theme::{Family, Role};
 use crate::ui::empty;
@@ -124,6 +126,7 @@ pub fn rail_mode(reg: &mut Registry<RailModeSpec>) {
             furniture: None,
             side_furniture: None,
             on_enter: None,
+            lens: None,
         },
     );
 }
@@ -184,7 +187,10 @@ fn reply_line(app: &AppState) -> String {
 /// Send the demo's `Message::Ext`. The base host has no handler under the demo id, so it answers
 /// with a refusal envelope, which [`receive`] takes.
 fn send_demo(app: &mut AppState, cx: &mut Context<AppState>) {
-    match ExtMessage::new(ids::EXT_DEMO_RECEIVER.0, &serde_json::json!({ "demo": true })) {
+    match ExtMessage::new(
+        ids::EXT_DEMO_RECEIVER.0,
+        &serde_json::json!({ "demo": true }),
+    ) {
         Ok(message) => {
             app.sink.ext_demo_reply = Some("nothing yet: the message is out.".into());
             app.send_ext(message);

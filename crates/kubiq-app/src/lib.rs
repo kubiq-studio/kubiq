@@ -134,10 +134,7 @@ impl gpui::AssetSource for Assets {
             .map(|icon| gpui_component::IconNamed::path(*icon))
             .filter(|p| p.starts_with(path))
             .collect();
-        paths.extend(gpui::AssetSource::list(
-            &gpui_kit_assets::Assets,
-            path,
-        )?);
+        paths.extend(gpui::AssetSource::list(&gpui_kit_assets::Assets, path)?);
         Ok(paths)
     }
 }
@@ -263,6 +260,10 @@ pub struct Contributions {
     /// the file stays the IDE's to read, watch and save. See `kubiq::ext::viewer`.
     #[cfg(feature = "ui")]
     pub viewers: kubiq::ext::Registry<kubiq::ext::viewer::ViewerSpec>,
+    /// The facets an item tab draws a node on, as its subtabs — seeded with the base's `Content`;
+    /// an edition adds its own after it. See `kubiq::ext::facet`.
+    #[cfg(feature = "ui")]
+    pub facets: kubiq::ext::Registry<kubiq::ext::facet::FacetSpec>,
     /// The application settings' Remote section, per tab — Remotes, Host mode, Settings. Seeded
     /// with the base's own blocks (saved hosts, SSH profiles, drones, drone modes, drone list); an
     /// edition adds its own connection types. See `kubiq::ext::remote`.
@@ -310,6 +311,8 @@ impl Default for Contributions {
             origin_carriers: kubiq::ext::origin::base_registry(),
             #[cfg(feature = "ui")]
             viewers: kubiq::ext::viewer::base_registry(),
+            #[cfg(feature = "ui")]
+            facets: kubiq::ext::facet::base_registry(),
             #[cfg(feature = "ui")]
             remote_blocks: kubiq::ext::remote::base_registry(),
             #[cfg(feature = "ui")]
@@ -586,6 +589,7 @@ pub fn run(boot: Boot) {
         kubiq::ext::drone::install(boot.contributions.drone_kinds);
         kubiq::ext::origin::install(boot.contributions.origin_carriers);
         kubiq::ext::viewer::install(boot.contributions.viewers);
+        kubiq::ext::facet::install(boot.contributions.facets);
         kubiq::ext::remote::install(boot.contributions.remote_blocks);
         kubiq::ext::titlebar::install(boot.contributions.titlebar_items);
         kubiq::ext::panel::install(boot.contributions.ext_panels);

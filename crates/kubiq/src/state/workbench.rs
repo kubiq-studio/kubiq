@@ -67,6 +67,8 @@ impl RailMode {
     }
 
     pub const CONTROL: RailMode = RailMode(ids::RAIL_CONTROL);
+    /// The Explorer lens: every source at once, the one the lenses filter (`inbox-unified-explorer` §5).
+    pub const EXPLORER: RailMode = RailMode(ids::RAIL_EXPLORER);
     pub const IDE: RailMode = RailMode(ids::RAIL_IDE);
     pub const GIT: RailMode = RailMode(ids::RAIL_GIT);
     pub const AGENTS: RailMode = RailMode(ids::RAIL_AGENTS);
@@ -89,6 +91,24 @@ impl RailMode {
     /// Whether this mode is the IDE. The explorer, the open files and the chat belong to it.
     pub fn is_ide(self) -> bool {
         self == RailMode::IDE
+    }
+
+    /// Whether the centre of this mode is the editor's strip of open files: IDE, and the Explorer lens
+    /// that draws everything IDE does.
+    pub fn is_editor(self) -> bool {
+        self == RailMode::IDE || self == RailMode::EXPLORER
+    }
+
+    /// Whether this mode is a lens of the Explore workbench rather than a full mode.
+    pub fn is_lens(self) -> bool {
+        self.spec().is_some_and(|spec| spec.lens.is_some())
+    }
+
+    /// The mode whose saved arrangement this one uses. **Every lens shares one**, written under
+    /// the IDE's entry: the IDE's arrangement was the one to become the shared layout. A full mode
+    /// keeps its own.
+    pub fn layout_slot(self) -> RailMode {
+        if self.is_lens() { RailMode::IDE } else { self }
     }
 
     /// Whether a pane started here has an edge region to land in that the user is looking at.
@@ -806,6 +826,10 @@ pub struct WorkbenchState {
     /// focus is decided, the way the focused pane is — it is what gives the help ladder its
     /// `panel.<name>` rung.
     pub active_panel: Option<crate::state::dock::PanelKind>,
+    /// The tab each lens last had in front, by lens. A switch to a lens brings its tab back
+    /// (`inbox-unified-explorer` §5.2). Memory only: a restored arrangement carries the displayed
+    /// tab of each group.
+    pub lens_tabs: std::collections::HashMap<RailMode, crate::state::dock::PanelKind>,
     /// The brand mark's spin, while one is running. See [`MarkState`].
     pub mark: MarkState,
 
@@ -984,10 +1008,24 @@ pub struct WorkbenchState {
     /// What was typed into the explorer's "Go to file…" field. It belongs to the window rather than
     /// to a tree, because one field filters whichever project is on screen.
     pub file_filter: String,
+    /// The row of the cross-source hit list (`state::quick_open`) that Enter opens. Back to the
+    /// first row on every keystroke in the field.
+    pub quick_cursor: usize,
     /// The tab whose right-click menu is open, and where the click went down. The menu is one at a
     /// time, so this is a single `Option` like `open_menu`; the panel names the tab, the point
     /// anchors the `context_menu` over the window.
     pub tab_menu: Option<(PanelKind, (f32, f32))>,
+    /// The list a strip's hidden-unsaved mark opened: the hidden tabs with unsaved changes, and
+    /// where the press went down (`inbox-unified-explorer` §5.2).
+    pub hidden_tabs: Option<(Vec<PanelKind>, (f32, f32))>,
+    /// The explorer's sections the user folded. A folded section draws its heading only. Memory
+    /// only, like the rest of the window's explorer state.
+    pub folded_roots: std::collections::HashSet<crate::state::node::RootKind>,
+    /// The workspace sections of the Explorer lens the user folded, by root id (§11). Memory only.
+    pub folded_workspaces: std::collections::HashSet<kubiq_proto::ids::ProjectId>,
+    /// The right-click menu of a row in the section of a workspace that is not on screen: the
+    /// root, the path and where the press went down.
+    pub workspace_row_menu: Option<(kubiq_proto::ids::ProjectId, String, (f32, f32))>,
     /// The file question that is up, if one is. One at a time, and drawn from the window's root so
     /// that both the explorer and the editor's save-as reach it.
     pub file_dialog: Option<FileDialog>,
@@ -1191,6 +1229,7 @@ impl Default for WorkbenchState {
             theme_prompt: None,
             open_menu: None,
             active_panel: None,
+            lens_tabs: std::collections::HashMap::new(),
             mark: MarkState::default(),
             project_filter: String::new(),
             project_cursor: 0,
@@ -1237,7 +1276,12 @@ impl Default for WorkbenchState {
             project_error: None,
             work_error: None,
             file_filter: String::new(),
+            quick_cursor: 0,
             tab_menu: None,
+            hidden_tabs: None,
+            folded_roots: std::collections::HashSet::new(),
+            folded_workspaces: std::collections::HashSet::new(),
+            workspace_row_menu: None,
             file_dialog: None,
             move_unasked_until: None,
             url_choice: None,

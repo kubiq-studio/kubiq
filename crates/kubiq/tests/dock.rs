@@ -8,7 +8,7 @@
 use kubiq::state::RailMode;
 use kubiq::state::dock::{ChatId, PanelKind, Region, Visibility};
 use kubiq::ui::dock::{
-    chat_from_payload, chat_payload, file_from_payload, file_payload, pane_from_payload,
+    chat_from_payload, chat_payload, file_payload, key_from_payload, pane_from_payload,
     pane_payload,
 };
 use kubiq_proto::ids::PaneId;
@@ -22,15 +22,13 @@ fn every_kind() -> Vec<PanelKind> {
         PanelKind::Explorer,
         PanelKind::Chat(ChatId::generate()),
         PanelKind::Centre,
-        PanelKind::File("crates/kubiq/src/app.rs".to_string()),
+        PanelKind::item("crates/kubiq/src/app.rs".to_string()),
         PanelKind::GitRefs,
         PanelKind::GitChanges,
         PanelKind::GitHistory,
         PanelKind::GitDiff,
-        PanelKind::KbExplorer,
-        PanelKind::Kb("kb:01J0:notes.md".to_string()),
-        PanelKind::DbExplorer,
-        PanelKind::DbTable("db:01J0::main:person".to_string()),
+        PanelKind::item("kb:01J0:notes.md".to_string()),
+        PanelKind::DbItem("db:01J0::main:person".to_string()),
         PanelKind::DbSql("dbsql:01J0".to_string()),
         PanelKind::Task,
         PanelKind::AgentsExplorer,
@@ -50,8 +48,6 @@ fn nothing() -> Visibility {
 fn an_edge_panel_lives_on_a_border_and_nowhere_else() {
     for kind in [
         PanelKind::Explorer,
-        PanelKind::KbExplorer,
-        PanelKind::DbExplorer,
         PanelKind::Task,
         PanelKind::AgentsExplorer,
     ] {
@@ -92,9 +88,9 @@ fn a_free_panel_takes_any_region() {
 fn a_centre_panel_takes_only_the_centre() {
     for kind in [
         PanelKind::Centre,
-        PanelKind::File("justfile".to_string()),
-        PanelKind::Kb("kb:01J0:notes.md".to_string()),
-        PanelKind::DbTable("db:01J0::main:person".to_string()),
+        PanelKind::item("justfile".to_string()),
+        PanelKind::item("kb:01J0:notes.md".to_string()),
+        PanelKind::DbItem("db:01J0::main:person".to_string()),
         PanelKind::DbSql("dbsql:01J0".to_string()),
     ] {
         assert!(kind.class().allows(Region::Centre), "{kind:?}");
@@ -108,8 +104,8 @@ fn a_centre_panel_takes_only_the_centre() {
 /// tabs on one path, so a bare path could not tell them apart. Nothing else answers a key.
 #[test]
 fn a_file_panel_names_the_tab_it_draws() {
-    let file = PanelKind::File("crates/kubiq/src/app.rs".to_string());
-    let diff = PanelKind::File("diff:head:crates/kubiq/src/app.rs".to_string());
+    let file = PanelKind::item("crates/kubiq/src/app.rs".to_string());
+    let diff = PanelKind::item("diff:head:crates/kubiq/src/app.rs".to_string());
 
     assert_eq!(file.tab_key(), Some("crates/kubiq/src/app.rs"));
     assert_eq!(diff.tab_key(), Some("diff:head:crates/kubiq/src/app.rs"));
@@ -119,7 +115,7 @@ fn a_file_panel_names_the_tab_it_draws() {
     for kind in every_kind() {
         assert_eq!(
             kind.tab_key().is_some(),
-            matches!(kind, PanelKind::File(_)),
+            matches!(kind, PanelKind::Item(_)),
             "{kind:?}"
         );
     }
@@ -163,7 +159,7 @@ fn the_names_a_saved_layout_is_keyed_by_are_fixed() {
     assert_eq!(PanelKind::Explorer.name(), "kubiq.explorer");
     assert_eq!(PanelKind::Chat(ChatId::generate()).name(), "kubiq.chat");
     assert_eq!(PanelKind::Centre.name(), "kubiq.centre");
-    assert_eq!(PanelKind::File("justfile".to_string()).name(), "kubiq.file");
+    assert_eq!(PanelKind::item("justfile".to_string()).name(), "kubiq.item");
     assert_eq!(PanelKind::GitRefs.name(), "kubiq.git.refs");
     assert_eq!(PanelKind::GitChanges.name(), "kubiq.git.changes");
     assert_eq!(PanelKind::GitHistory.name(), "kubiq.git.history");
@@ -172,20 +168,26 @@ fn the_names_a_saved_layout_is_keyed_by_are_fixed() {
     assert_eq!(PanelKind::GitChanges.home(), Region::Right);
     assert_eq!(PanelKind::GitHistory.home(), Region::Centre);
     assert_eq!(PanelKind::GitDiff.home(), Region::Centre);
-    assert_eq!(PanelKind::KbExplorer.name(), "kubiq.kb.explorer");
-    assert_eq!(PanelKind::KbExplorer.home(), Region::Left);
+    // The knowledge base's and the databases' explorers are sections of the one explorer now, so
+    // a layout that names either restores as it.
     assert_eq!(
-        PanelKind::Kb("kb:01J0:notes.md".to_string()).name(),
-        "kubiq.kb.doc"
+        PanelKind::from_name("kubiq.kb.explorer"),
+        Some(PanelKind::Explorer)
     );
     assert_eq!(
-        PanelKind::Kb("kb:01J0:notes.md".to_string()).home(),
+        PanelKind::from_name("kubiq.db.explorer"),
+        Some(PanelKind::Explorer)
+    );
+    assert_eq!(
+        PanelKind::item("kb:01J0:notes.md".to_string()).name(),
+        "kubiq.item"
+    );
+    assert_eq!(
+        PanelKind::item("kb:01J0:notes.md".to_string()).home(),
         Region::Centre
     );
-    assert_eq!(PanelKind::DbExplorer.name(), "kubiq.db.explorer");
-    assert_eq!(PanelKind::DbExplorer.home(), Region::Left);
-    assert_eq!(PanelKind::DbTable(String::new()).name(), "kubiq.db.table");
-    assert_eq!(PanelKind::DbTable(String::new()).home(), Region::Centre);
+    assert_eq!(PanelKind::DbItem(String::new()).name(), "kubiq.db.item");
+    assert_eq!(PanelKind::DbItem(String::new()).home(), Region::Centre);
     assert_eq!(PanelKind::DbSql(String::new()).name(), "kubiq.db.sql");
     assert_eq!(PanelKind::DbSql(String::new()).home(), Region::Centre);
     assert_eq!(PanelKind::Task.name(), "kubiq.task");
@@ -265,8 +267,8 @@ fn the_board_s_task_and_the_agents_list_belong_to_their_modes() {
 /// also why a saved layout cannot rebuild one from its name.
 #[test]
 fn a_file_panel_s_name_is_the_same_for_every_file() {
-    let one = PanelKind::File("justfile".to_string());
-    let two = PanelKind::File("diff:index:crates/kubiq/src/app.rs".to_string());
+    let one = PanelKind::item("justfile".to_string());
+    let two = PanelKind::item("diff:index:crates/kubiq/src/app.rs".to_string());
     assert_eq!(one.name(), two.name());
     assert_eq!(PanelKind::from_name("kubiq.file"), None);
 }
@@ -280,9 +282,8 @@ fn every_name_but_a_terminal_a_file_and_a_chat_rebuilds() {
     for kind in every_kind() {
         match kind {
             PanelKind::Terminal(_)
-            | PanelKind::File(_)
-            | PanelKind::Kb(_)
-            | PanelKind::DbTable(_)
+            | PanelKind::Item(_)
+            | PanelKind::DbItem(_)
             | PanelKind::DbSql(_)
             | PanelKind::Chat(_) => {
                 assert_eq!(PanelKind::from_name(kind.name()), None, "{kind:?}")
@@ -491,18 +492,14 @@ fn what_is_drawn_follows_the_mode_and_the_project() {
         ..nothing()
     }));
 
-    // The knowledge base's explorer wants its own mode and a project, and nothing else draws it.
+    // The one explorer is every lens's, and no full mode's.
     let kb = Visibility {
         has_project: true,
         rail_mode: Some(RailMode::KB),
         ..nothing()
     };
-    assert!(PanelKind::KbExplorer.is_drawn(kb));
-    assert!(!PanelKind::KbExplorer.is_drawn(Visibility {
-        rail_mode: Some(RailMode::KB),
-        ..nothing()
-    }));
-    assert!(!PanelKind::KbExplorer.is_drawn(git));
+    assert!(PanelKind::Explorer.is_drawn(kb));
+    assert!(!PanelKind::Explorer.is_drawn(git));
     // The centre stays in KB mode: it is the document the explorer selects.
     assert!(PanelKind::Centre.is_drawn(kb));
 
@@ -512,10 +509,9 @@ fn what_is_drawn_follows_the_mode_and_the_project() {
         rail_mode: Some(RailMode::DB),
         ..nothing()
     };
-    let table = PanelKind::DbTable("db:01J0::main:person".to_string());
+    let table = PanelKind::DbItem("db:01J0::main:person".to_string());
     let sql = PanelKind::DbSql("dbsql:01J0".to_string());
-    assert!(PanelKind::DbExplorer.is_drawn(db));
-    assert!(!PanelKind::DbExplorer.is_drawn(kb));
+    assert!(PanelKind::Explorer.is_drawn(db));
     assert!(!table.is_drawn(db) && !sql.is_drawn(db), "no tab open");
     let open = Visibility {
         file_open: true,
@@ -546,9 +542,7 @@ fn a_mode_s_own_panels_say_so() {
                 | PanelKind::GitChanges
                 | PanelKind::GitHistory
                 | PanelKind::GitDiff
-                | PanelKind::KbExplorer
-                | PanelKind::DbExplorer
-                | PanelKind::DbTable(_)
+                | PanelKind::DbItem(_)
                 | PanelKind::DbSql(_)
                 | PanelKind::Task
                 | PanelKind::AgentsExplorer
@@ -581,7 +575,7 @@ fn the_centre_steps_aside_for_the_open_files_and_comes_back() {
         ..ide
     };
     assert!(!PanelKind::Centre.is_drawn(with_file));
-    assert!(PanelKind::File("justfile".to_string()).is_drawn(with_file));
+    assert!(PanelKind::item("justfile".to_string()).is_drawn(with_file));
 
     // The last tab closes and the centre is back, without having been rebuilt.
     assert!(PanelKind::Centre.is_drawn(ide));
@@ -595,7 +589,7 @@ fn the_centre_steps_aside_for_the_open_files_and_comes_back() {
         ..nothing()
     };
     assert!(PanelKind::Centre.is_drawn(agents));
-    assert!(!PanelKind::File("justfile".to_string()).is_drawn(agents));
+    assert!(!PanelKind::item("justfile".to_string()).is_drawn(agents));
 }
 
 /// A file panel whose tab has been closed is hidden rather than drawn — and one belonging to a
@@ -610,7 +604,7 @@ fn a_file_panel_is_drawn_only_while_its_tab_is_open() {
         any_file_open: true,
         ..nothing()
     };
-    assert!(!PanelKind::File("justfile".to_string()).is_drawn(other_tabs_open));
+    assert!(!PanelKind::item("justfile".to_string()).is_drawn(other_tabs_open));
     // And the centre stays aside, because the project on screen still has files open.
     assert!(!PanelKind::Centre.is_drawn(other_tabs_open));
 }
@@ -635,11 +629,8 @@ fn a_file_panel_s_payload_is_the_tab_and_nothing_else() {
         serde_json::json!({ "key": "diff:head:crates/kubiq/src/app.rs" })
     );
 
-    let kind = file_from_payload(&payload).expect("rebuilds");
-    assert_eq!(
-        kind,
-        PanelKind::File("diff:head:crates/kubiq/src/app.rs".to_string())
-    );
+    let key = key_from_payload(&payload).expect("rebuilds");
+    assert_eq!(key, "diff:head:crates/kubiq/src/app.rs");
 }
 
 /// A payload from a build that wrote something else. A key is the whole payload, so a payload
@@ -651,20 +642,74 @@ fn a_file_panel_s_payload_is_the_tab_and_nothing_else() {
 #[test]
 fn a_payload_this_build_cannot_read_whole_is_not_half_read() {
     assert_eq!(
-        file_from_payload(&serde_json::json!({ "key": "justfile" })).expect("rebuilds"),
-        PanelKind::File("justfile".to_string())
+        key_from_payload(&serde_json::json!({ "key": "justfile" })).expect("rebuilds"),
+        "justfile"
     );
 
     assert_eq!(
-        file_from_payload(&serde_json::json!({ "key": "justfile", "layout": "source" }))
+        key_from_payload(&serde_json::json!({ "key": "justfile", "layout": "source" }))
             .expect("rebuilds"),
-        PanelKind::File("justfile".to_string()),
+        "justfile",
         "a pre-T-202 layout field is ignored, not a reason to drop the tab"
     );
 
-    assert_eq!(file_from_payload(&serde_json::json!({})), None);
+    assert_eq!(key_from_payload(&serde_json::json!({})), None);
     assert_eq!(
-        file_from_payload(&serde_json::json!({ "layout": "source" })),
+        key_from_payload(&serde_json::json!({ "layout": "source" })),
         None
     );
+}
+
+/// The lenses share one arrangement and filter it (`inbox-unified-explorer` §5). A tab the lens
+/// refuses is hidden, never closed, and a full mode draws no explorer and no item tab.
+#[test]
+fn a_lens_draws_only_what_it_admits() {
+    let source = kubiq_proto::ids::KbSourceId::generate();
+    let doc = PanelKind::item(kubiq::state::kb::kb_tab_key(source, "notes.md"));
+    let code = PanelKind::item("src/main.rs");
+    let query = PanelKind::item("q/report.sql");
+    let table = PanelKind::DbItem("t1".into());
+    let at = |mode: RailMode| Visibility {
+        is_ide: mode == RailMode::IDE,
+        has_project: true,
+        rail_mode: (mode != RailMode::IDE).then_some(mode),
+        file_open: true,
+        any_file_open: true,
+        ..nothing()
+    };
+    let (ide, kb, db, git) = (
+        at(RailMode::IDE),
+        at(RailMode::KB),
+        at(RailMode::DB),
+        at(RailMode::GIT),
+    );
+
+    // The IDE lens draws every item and database tab.
+    for kind in [&doc, &code, &query, &table] {
+        assert!(kind.is_drawn(ide), "{kind:?} in IDE");
+        assert!(!kind.is_drawn(git), "{kind:?} in Git");
+    }
+    // KB draws documents only, DB its own tabs and query files.
+    assert!(doc.is_drawn(kb));
+    assert!(!code.is_drawn(kb) && !query.is_drawn(kb) && !table.is_drawn(kb));
+    assert!(query.is_drawn(db) && table.is_drawn(db));
+    assert!(!doc.is_drawn(db) && !code.is_drawn(db));
+    // Every lens draws the one explorer; the sections it draws are the lens's roots.
+    for at in [ide, kb, db] {
+        assert!(PanelKind::Explorer.is_drawn(at));
+    }
+    assert!(!PanelKind::Explorer.is_drawn(git));
+}
+
+/// Every lens writes its arrangement under the IDE's entry; a full mode keeps its own.
+#[test]
+fn the_lenses_share_one_saved_arrangement() {
+    for mode in [RailMode::IDE, RailMode::KB, RailMode::DB] {
+        assert!(mode.is_lens(), "{mode:?}");
+        assert_eq!(mode.layout_slot(), RailMode::IDE);
+    }
+    for mode in [RailMode::GIT, RailMode::TASKS, RailMode::AGENTS] {
+        assert!(!mode.is_lens(), "{mode:?}");
+        assert_eq!(mode.layout_slot(), mode);
+    }
 }

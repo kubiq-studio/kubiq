@@ -222,7 +222,11 @@ pub fn result_of(
                 );
                 {
                     let mut state = PlanState::new(plan);
-                    state.sql = run.jobs.get(index).map(|job| job.sql.clone()).unwrap_or_default();
+                    state.sql = run
+                        .jobs
+                        .get(index)
+                        .map(|job| job.sql.clone())
+                        .unwrap_or_default();
                     (false, note, ResultBody::Plan(state))
                 }
             }
@@ -330,6 +334,20 @@ pub struct DbSqlTab {
     pub edit_in_flight: Option<Instant>,
     /// Text the host wrote that the editor widget has not taken yet (it needs a `Window`).
     pub pending_text: Option<String>,
+
+    /// The query file this tab draws, by address (`queries/<path>` or `files/<path>`), for the
+    /// query facet of an item tab. `None` for a tab of its own panel, an agent's shared editor.
+    pub file: Option<String>,
+    /// No connection is chosen yet: the cache had no entry for the file. `conn` is then only a
+    /// placeholder, and Run asks for a connection first.
+    pub unpicked: bool,
+    /// The store file's text has arrived. Until then nothing is saved, so an empty editor never
+    /// writes over the file, and the editor is read-only, so no typing is lost. It stays false
+    /// after a read that failed. Always true for a tab with no store file.
+    pub loaded: bool,
+    /// The text the store file last held, as the window wrote or read it. A save goes out only
+    /// when the editor differs from it.
+    pub saved_text: String,
 }
 
 impl DbSqlTab {
@@ -376,7 +394,36 @@ impl DbSqlTab {
             edit_gen: 0,
             edit_in_flight: None,
             pending_text: None,
+            file: None,
+            unpicked: false,
+            loaded: true,
+            saved_text: String::new(),
         }
+    }
+
+    /// A tab for the query file at `address`. `conn` is `None` when the cache has no entry: the
+    /// tab is then unpicked, on `placeholder`.
+    pub fn for_file(
+        address: String,
+        conn: Option<DbConnId>,
+        placeholder: DbConnId,
+        text: String,
+    ) -> Self {
+        let mut tab = Self::with_session(
+            DbSessionId::generate(),
+            conn.unwrap_or(placeholder),
+            None,
+            text.clone(),
+        );
+        tab.unpicked = conn.is_none();
+        tab.file = Some(address);
+        tab.saved_text = text;
+        tab
+    }
+
+    /// The store path of this tab's file, for a query store file.
+    pub fn store_path(&self) -> Option<&str> {
+        self.file.as_deref()?.strip_prefix("queries/")
     }
 
     /// A tab for a shared editor the host reported, under the editor's own session.

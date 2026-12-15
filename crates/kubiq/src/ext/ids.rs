@@ -114,6 +114,7 @@ pub const RAIL_PROJECT: SlotId = SlotId::new("rail/project");
 // the key and needs an alias beside it in `state::prefs` — the same trade `D178` already takes.
 
 pub const RAIL_CONTROL: SlotId = SlotId::new("kubiq.rail.control");
+pub const RAIL_EXPLORER: SlotId = SlotId::new("kubiq.rail.explorer");
 pub const RAIL_IDE: SlotId = SlotId::new("kubiq.rail.ide");
 pub const RAIL_GIT: SlotId = SlotId::new("kubiq.rail.git");
 pub const RAIL_AGENTS: SlotId = SlotId::new("kubiq.rail.agents");
@@ -181,6 +182,16 @@ pub const NOTEBOOK_VIEWER: SlotId = SlotId::new("viewer.notebook");
 pub const RUNBOOK_VIEWER: SlotId = SlotId::new("viewer.runbook");
 /// The plan document viewer (`ui::db::plan_doc`): `*.pgplan.md`, claimed over the Markdown view.
 pub const PGPLAN_VIEWER: SlotId = SlotId::new("viewer.pgplan");
+
+// ── The facet container (`inbox-unified-explorer` §4) ───────────────
+
+/// The facets of an item tab — one group, ordered by registration: the first facet that claims a
+/// node is its default subtab.
+pub const FACET: SlotId = SlotId::new("facet");
+/// The `Content` facet: a file or a document drawn by its viewer (`ext::viewer`).
+pub const FACET_CONTENT: SlotId = SlotId::new("kubiq.content");
+/// The `Query` facet: a query file's editor, connection picker, Run and results (`ui::db::sql`).
+pub const FACET_QUERY: SlotId = SlotId::new("kubiq.query");
 /// The Archify "Diagrams" section of the app settings (`ui::archify::settings`).
 pub const ARCHIFY_SETTINGS: SlotId = SlotId::new("kubiq.app.archify");
 /// The "Cells" section of the app settings: notebooks and runbooks (`ui::cells::settings`).

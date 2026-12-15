@@ -113,6 +113,7 @@ reads the accessor** — `theme::titlebar_height()`, `theme::explorer_width()`,
 | `SIZE_STEP` / `UI_SCALE_STOPS` / `TEXT_RATIO_STOPS` | 0.05 / 13 / 8 | The step both axis sliders snap to, and the stops that follow. `0.05` divides 0.80, 1.40, 0.85, 1.20 *and* 1.0, which is what makes both ends reachable by the ladder rather than the clamp |
 | `ICON_SM` / `ICON_MD` / `ICON_LG` | 11 / 14 / 18 | The icon sizes, read through `theme::icon_sm/md/lg()` and fed to `Size::Size(px)` |
 | `TITLEBAR_HEIGHT` / `STATUS_BAR_HEIGHT` / `RAIL_WIDTH` | 34 / 30 / 56 | The chrome the user cannot drag |
+| `BREADCRUMB_HEIGHT` | 22 | The breadcrumb row over an item tab (`ui::item`) |
 | `EXPLORER_WIDTH` / `CHAT_WIDTH` / `DOCK_HEIGHT` | 300 / 420 / 300 | What each dock edge region *opens at*. The **default** scales; the **stored** size, in the arrangement blob, does not (`D151`) |
 | `TASKS_HEIGHT` / `GRAPH_DOT_PITCH` | 220 / 28 | The Teams screen |
 | `AGENT_SIDEBAR_WIDTH` / `NEW_COLUMN_STRIP` | 300 / 28 | The agents screen |

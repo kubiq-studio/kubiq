@@ -678,3 +678,420 @@ fn the_handoff_pushes_the_workspace_and_links_its_pull_request(cx: &mut TestAppC
         "the push goes to the workspace's root"
     );
 }
+
+/// A project snapshot with one linked workspace on branch `feat/x`.
+fn with_feature(p: ProjectId, ws: ProjectId) -> Message {
+    Message::ProjectChanged {
+        project: project(
+            vec![WorkspaceRecord {
+                id: ws,
+                name: "x".into(),
+                path: "/tmp/kubiq.worktrees/x".into(),
+                branch: Some("feat/x".into()),
+                base: None,
+                origin: WorkspaceOrigin::Adopted,
+                binding: None,
+            }],
+            p,
+        ),
+    }
+}
+
+/// A link that names a workspace (§11) switches the window to it, by branch or by root id, and
+/// then opens the file there. A link with no workspace stays in the one on screen.
+#[gpui::test]
+fn a_link_to_another_workspace_switches_to_it(cx: &mut TestAppContext) {
+    use kubiq::state::nav::parse_link;
+    let fx = Fixture::open(cx);
+    let p = fx.project;
+    let ws = ProjectId::generate();
+    fx.deliver(with_feature(p, ws), cx);
+    fx.said();
+
+    let link = parse_link(&format!("kubiq://{p}@feat%2Fx/files/src/a.rs"), None).expect("a link");
+    fx.act(cx, |s, _, cx| s.navigate(link, cx));
+    assert_eq!(fx.shown(cx), Some(ws), "the branch names the workspace");
+    let read = fx.said().into_iter().any(|m| {
+        matches!(m, Message::ReadProjectFile { project_id, rel_path, .. }
+            if project_id == ws && rel_path == "src/a.rs")
+    });
+    assert!(read, "the file is read in the workspace");
+
+    let plain = parse_link(&format!("kubiq://{p}/files/src/b.rs"), None).expect("a link");
+    fx.act(cx, |s, _, cx| s.navigate(plain, cx));
+    assert_eq!(
+        fx.shown(cx),
+        Some(ws),
+        "no workspace means the one on screen"
+    );
+
+    let main = parse_link(&format!("kubiq://{p}@{p}/files/src/a.rs"), None).expect("a link");
+    fx.act(cx, |s, _, cx| s.navigate(main, cx));
+    assert_eq!(
+        fx.shown(cx),
+        Some(p),
+        "the project's own id names the main workspace"
+    );
+
+    // The window's own link names the linked workspace it was copied in.
+    fx.act(cx, |s, _, cx| s.switch_workspace(ws, cx));
+    let state = fx.state.clone();
+    let text = cx.update(|cx| {
+        let s = state.read(cx);
+        let dest = kubiq::state::nav::Destination::new(
+            ws,
+            kubiq::state::nav::View::Ide {
+                key: "src/a.rs".into(),
+            },
+        );
+        s.link_text(&dest, cx)
+    });
+    assert_eq!(text, format!("kubiq://{p}@{ws}/files/src/a.rs"));
+}
+
+/// A tab keeps its workspace (§11): **Open in ⎇ …** opens the same path as a tab that reads from
+/// another open workspace and wears its branch mark. **Follow** re-points it to the workspace on
+/// screen.
+#[gpui::test]
+fn a_tab_opened_in_another_workspace_wears_its_mark_and_follows(cx: &mut TestAppContext) {
+    use kubiq::app::TabWorkspaceRow;
+    use kubiq::state::PanelKind;
+    use kubiq::state::item::ItemKey;
+    use kubiq_proto::files::FileContents;
+    let fx = Fixture::open(cx);
+    let p = fx.project;
+    let ws = ProjectId::generate();
+    fx.deliver(with_feature(p, ws), cx);
+    // Visit the workspace once, so it stays open in the background.
+    fx.act(cx, |s, _, cx| s.switch_workspace(ws, cx));
+    fx.act(cx, |s, _, cx| s.switch_workspace(p, cx));
+    fx.act(cx, |s, _, cx| s.select_file("src/a.rs".into(), cx));
+    fx.said();
+
+    let local = PanelKind::item("src/a.rs");
+    let state = fx.state.clone();
+    let rows = cx.update(|cx| state.read(cx).tab_workspace_rows(&local, cx));
+    assert_eq!(
+        rows,
+        vec![
+            (
+                "Open in \u{2387} feat/x".to_string(),
+                TabWorkspaceRow::OpenIn(ws)
+            ),
+            (
+                "Compare with \u{2387} feat/x".to_string(),
+                TabWorkspaceRow::Compare(ws)
+            ),
+        ]
+    );
+    fx.act(cx, |s, _, cx| {
+        s.pick_tab_workspace_row(&local, TabWorkspaceRow::OpenIn(ws), cx)
+    });
+    let read = fx.said().into_iter().any(|m| {
+        matches!(m, Message::ReadProjectFile { project_id, rel_path, .. }
+            if project_id == ws && rel_path == "src/a.rs")
+    });
+    assert!(read, "the workspace's editor reads the file");
+    let foreign = ItemKey::in_workspace("src/a.rs", ws);
+    let foreign_kind = PanelKind::Item(foreign.clone());
+    cx.update(|cx| {
+        let s = state.read(cx);
+        assert!(s.holds_panel(&foreign_kind));
+        assert!(s.holds_panel(&local), "the shown workspace's tab stays");
+        assert_eq!(s.item_branch_mark(&foreign, cx).as_deref(), Some("feat/x"));
+        assert_eq!(s.item_branch_mark(&ItemKey::new("src/a.rs"), cx), None);
+        assert_eq!(s.item_root(&foreign, cx), Some(ws));
+    });
+
+    fx.deliver(
+        Message::ProjectFileContents {
+            project_id: ws,
+            rel_path: "src/a.rs".into(),
+            contents: FileContents {
+                bytes: b"fn feature() {}\n".to_vec(),
+                len: 16,
+                truncated: false,
+                is_binary: false,
+                version: None,
+            },
+        },
+        cx,
+    );
+    cx.update(|cx| {
+        assert!(
+            state.read(cx).item_file(&foreign, cx).is_some(),
+            "the tab has its buffer"
+        );
+    });
+
+    let rows = cx.update(|cx| state.read(cx).tab_workspace_rows(&foreign_kind, cx));
+    assert_eq!(
+        rows,
+        vec![
+            ("Follow".to_string(), TabWorkspaceRow::Follow),
+            (
+                "Compare with \u{2387} main".to_string(),
+                TabWorkspaceRow::Compare(p)
+            ),
+        ]
+    );
+    fx.act(cx, |s, _, cx| {
+        s.pick_tab_workspace_row(&foreign_kind, TabWorkspaceRow::Follow, cx)
+    });
+    cx.update(|cx| {
+        let s = state.read(cx);
+        assert!(
+            !s.holds_panel(&foreign_kind),
+            "the tab of the other workspace goes"
+        );
+        assert!(
+            s.holds_panel(&local),
+            "the tab reads the workspace on screen"
+        );
+    });
+}
+
+/// A tab of another workspace (§11): its menu offers Hide, Close and Save. A save that cannot go
+/// out says why. The tab survives a lens switch. Its buffer is not a tab of the other workspace,
+/// so a switch there opens no tab for it. Hide keeps the buffer and Close drops it. A tab whose
+/// workspace is not open says so instead of loading for ever.
+#[gpui::test]
+fn a_foreign_tab_hides_closes_and_survives_a_lens_switch(cx: &mut TestAppContext) {
+    use kubiq::app::TabWorkspaceRow;
+    use kubiq::state::item::ItemKey;
+    use kubiq::state::{PanelKind, RailMode};
+    let fx = Fixture::open(cx);
+    let p = fx.project;
+    let ws = ProjectId::generate();
+    fx.deliver(with_feature(p, ws), cx);
+    fx.act(cx, |s, _, cx| s.switch_workspace(ws, cx));
+    fx.act(cx, |s, _, cx| s.switch_workspace(p, cx));
+    fx.act(cx, |s, _, cx| s.select_file("src/a.rs".into(), cx));
+    let local = PanelKind::item("src/a.rs");
+    fx.act(cx, |s, _, cx| {
+        s.pick_tab_workspace_row(&local, TabWorkspaceRow::OpenIn(ws), cx)
+    });
+    let foreign = ItemKey::in_workspace("src/a.rs", ws);
+    let foreign_kind = PanelKind::Item(foreign.clone());
+    let state = fx.state.clone();
+    assert_eq!(
+        kubiq::ui::tab_menu::rows(&foreign_kind, false, false, false),
+        vec!["Hide", "Close", "Save"]
+    );
+
+    // The bytes have not arrived: the save says why.
+    fx.act(cx, |s, _, cx| s.save_foreign_item(&foreign, cx));
+    cx.update(|cx| {
+        let toasts = &state.read(cx).workbench.toasts.queue;
+        assert!(
+            toasts.iter().any(|t| t.text.starts_with("Save failed")),
+            "a quiet save is refused"
+        );
+    });
+
+    fx.act(cx, |s, _, cx| s.set_rail_mode(RailMode::EXPLORER, cx));
+    fx.act(cx, |s, _, cx| s.set_rail_mode(RailMode::IDE, cx));
+    cx.update(|cx| {
+        assert!(
+            state.read(cx).holds_panel(&foreign_kind),
+            "a lens switch keeps the tab"
+        );
+    });
+
+    fx.act(cx, |s, _, cx| s.switch_workspace(ws, cx));
+    cx.update(|cx| {
+        assert!(
+            !state.read(cx).holds_panel(&local),
+            "the buffer read for the tab is not a tab of the workspace"
+        );
+    });
+    fx.act(cx, |s, _, cx| s.switch_workspace(p, cx));
+
+    fx.act(cx, |s, _, cx| s.hide_foreign_item(&foreign, cx));
+    cx.update(|cx| {
+        let s = state.read(cx);
+        assert!(!s.holds_panel(&foreign_kind));
+        assert!(s.item_file(&foreign, cx).is_some(), "Hide keeps the buffer");
+    });
+    fx.act(cx, |s, _, cx| {
+        s.pick_tab_workspace_row(&local, TabWorkspaceRow::OpenIn(ws), cx)
+    });
+    fx.act(cx, |s, _, cx| s.close_foreign_item(&foreign, cx));
+    cx.update(|cx| {
+        let s = state.read(cx);
+        assert!(!s.holds_panel(&foreign_kind));
+        assert!(
+            s.item_file(&foreign, cx).is_none(),
+            "Close drops the buffer"
+        );
+    });
+
+    let gone = ItemKey::in_workspace("src/a.rs", ProjectId::generate());
+    cx.update(|cx| {
+        let s = state.read(cx);
+        assert!(s.item_root_unavailable(&gone));
+        assert!(!s.item_root_unavailable(&foreign));
+        assert!(
+            s.item_unavailable_text(&gone, cx)
+                .starts_with("Open failed")
+        );
+    });
+
+    // A file crumb of the tab reveals the path in the tab's workspace.
+    fx.act(cx, |s, _, cx| {
+        s.reveal_crumb(
+            kubiq::state::item::CrumbTarget::File("src".into()),
+            Some(ws),
+            cx,
+        )
+    });
+    assert_eq!(fx.shown(cx), Some(ws));
+}
+
+/// A link to a workspace no root answers to stays in the workspace on screen, and says so.
+#[gpui::test]
+fn a_link_to_an_unknown_workspace_says_so(cx: &mut TestAppContext) {
+    use kubiq::state::nav::parse_link;
+    let fx = Fixture::open(cx);
+    let p = fx.project;
+    let link = parse_link(&format!("kubiq://{p}@gone/files/src/a.rs"), None).expect("a link");
+    fx.act(cx, |s, _, cx| s.navigate(link, cx));
+    assert_eq!(fx.shown(cx), Some(p));
+    let state = fx.state.clone();
+    cx.update(|cx| {
+        let toasts = &state.read(cx).workbench.toasts.queue;
+        assert!(
+            toasts
+                .iter()
+                .any(|t| t.text.starts_with("\u{2387} gone is not open")),
+            "{:?}",
+            toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
+        );
+    });
+}
+
+/// The bytes of one file, as the host answers a read.
+fn contents(project_id: ProjectId, rel_path: &str, text: &str) -> Message {
+    Message::ProjectFileContents {
+        project_id,
+        rel_path: rel_path.into(),
+        contents: kubiq_proto::files::FileContents {
+            bytes: text.as_bytes().to_vec(),
+            len: text.len() as u64,
+            truncated: false,
+            is_binary: false,
+            version: None,
+        },
+    }
+}
+
+/// Workspaces as roots (§11): with two open workspaces the Explorer lens draws a files section
+/// for each, the shown one first. Another lens, or one open workspace, changes nothing. A file of
+/// another workspace's section opens a tab that keeps that workspace.
+#[gpui::test]
+fn the_explorer_lens_draws_a_section_per_open_workspace(cx: &mut TestAppContext) {
+    use kubiq::state::PanelKind;
+    use kubiq::state::RailMode;
+    use kubiq::state::item::ItemKey;
+    let fx = Fixture::open(cx);
+    let p = fx.project;
+    let ws = ProjectId::generate();
+    fx.deliver(with_feature(p, ws), cx);
+    fx.act(cx, |s, _, cx| s.set_rail_mode(RailMode::EXPLORER, cx));
+    let state = fx.state.clone();
+    let roots = cx.update(|cx| state.read(cx).explorer_workspace_roots(cx));
+    assert!(roots.is_empty(), "one open workspace draws as before");
+
+    fx.act(cx, |s, _, cx| s.switch_workspace(ws, cx));
+    let roots = cx.update(|cx| state.read(cx).explorer_workspace_roots(cx));
+    assert_eq!(roots, vec![ws, p], "the shown workspace comes first");
+    fx.act(cx, |s, _, cx| s.switch_workspace(p, cx));
+    let roots = cx.update(|cx| state.read(cx).explorer_workspace_roots(cx));
+    assert_eq!(roots, vec![p, ws]);
+
+    fx.act(cx, |s, _, cx| s.toggle_workspace_fold(ws, cx));
+    cx.update(|cx| assert!(state.read(cx).workbench.folded_workspaces.contains(&ws)));
+
+    fx.act(cx, |s, _, cx| s.set_rail_mode(RailMode::IDE, cx));
+    let roots = cx.update(|cx| state.read(cx).explorer_workspace_roots(cx));
+    assert!(roots.is_empty(), "the other lenses stay as they were");
+    fx.act(cx, |s, _, cx| s.set_rail_mode(RailMode::EXPLORER, cx));
+
+    fx.said();
+    fx.act(cx, |s, _, cx| {
+        s.open_in_workspace_section(ws, "src/a.rs".into(), cx)
+    });
+    let read = fx.said().into_iter().any(|m| {
+        matches!(m, Message::ReadProjectFile { project_id, rel_path, .. }
+            if project_id == ws && rel_path == "src/a.rs")
+    });
+    assert!(read, "the workspace's editor reads the file");
+    let foreign = PanelKind::Item(ItemKey::in_workspace("src/a.rs", ws));
+    cx.update(|cx| assert!(state.read(cx).holds_panel(&foreign)));
+
+    // A folder row offers nothing, and a row the tree does not hold is not a file.
+    fx.act(cx, |s, _, cx| {
+        s.open_workspace_row_menu(ws, "src".into(), (0., 0.), cx)
+    });
+    let rows = cx.update(|cx| state.read(cx).workspace_row_menu_rows(cx));
+    assert!(rows.is_empty());
+    fx.act(cx, |s, _, cx| s.dismiss_workspace_row_menu(cx));
+}
+
+/// The compare facet (§11): a file tab of the shown workspace offers **Compare with ⎇ …** for
+/// each other open workspace. The compare tab holds the diff of the two buffers.
+#[gpui::test]
+fn compare_with_another_workspace_diffs_the_two_buffers(cx: &mut TestAppContext) {
+    use kubiq::app::TabWorkspaceRow;
+    use kubiq::state::PanelKind;
+    use kubiq::state::editor::{FileBody, Subject, tab_key};
+    use kubiq::state::item::ItemKey;
+    let fx = Fixture::open(cx);
+    let p = fx.project;
+    let ws = ProjectId::generate();
+    fx.deliver(with_feature(p, ws), cx);
+    fx.act(cx, |s, _, cx| s.switch_workspace(ws, cx));
+    fx.act(cx, |s, _, cx| s.switch_workspace(p, cx));
+    fx.act(cx, |s, _, cx| s.select_file("src/a.rs".into(), cx));
+    fx.deliver(contents(p, "src/a.rs", "one\ntwo\n"), cx);
+    fx.said();
+
+    let local = PanelKind::item("src/a.rs");
+    let state = fx.state.clone();
+    let rows = cx.update(|cx| state.read(cx).tab_workspace_rows(&local, cx));
+    assert!(rows.contains(&(
+        "Compare with \u{2387} feat/x".to_string(),
+        TabWorkspaceRow::Compare(ws)
+    )));
+    fx.act(cx, |s, _, cx| {
+        s.pick_tab_workspace_row(&local, TabWorkspaceRow::Compare(ws), cx)
+    });
+    let read = fx.said().into_iter().any(|m| {
+        matches!(m, Message::ReadProjectFile { project_id, rel_path, .. }
+            if project_id == ws && rel_path == "src/a.rs")
+    });
+    assert!(read, "the other workspace's file is read");
+    let key = tab_key("src/a.rs", Subject::Compare(ws));
+    cx.update(|cx| {
+        let s = state.read(cx);
+        assert!(s.holds_panel(&PanelKind::item(key.clone())));
+        assert!(s.file(&key, cx).is_some_and(|file| file.is_loading()));
+    });
+
+    fx.deliver(contents(ws, "src/a.rs", "one\nthree\n"), cx);
+    // The settle runs on the next frame.
+    fx.act(cx, |_, window, _| window.refresh());
+    cx.update(|cx| {
+        let s = state.read(cx);
+        let file = s.file(&key, cx).expect("the compare tab");
+        let FileBody::Diff(diff) = &file.body else {
+            panic!("the compare tab holds a diff");
+        };
+        assert_eq!(diff.hunks.len(), 1);
+    });
+
+    // A tab of the other workspace compares with the workspace on screen only.
+    let foreign = ItemKey::in_workspace("src/a.rs", ws);
+    let rows = cx.update(|cx| state.read(cx).item_compare_targets(&foreign, cx));
+    assert_eq!(rows, vec![(p, "main".to_string())]);
+}

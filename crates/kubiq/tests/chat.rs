@@ -701,7 +701,8 @@ fn a_fresh_start_in_ide_mode_lands_on_a_revealed_attached_chat_panel(cx: &mut Te
         fixture
             .state
             .read_with(cx, |state, _cx| state.workbench.rail_mode),
-        RailMode::IDE
+        RailMode::EXPLORER,
+        "a fresh window lands on the Explorer lens, whose centre is the editor's, as IDE's is"
     );
     assert!(
         !fixture.regions_open(cx).2,

@@ -238,7 +238,7 @@ impl AppState {
             .workbench
             .active_panel
             .as_ref()
-            .and_then(|kind| claimed(format!("panel.{}", kind.name())));
+            .and_then(|kind| claimed(format!("panel.{}", panel_slug(kind))));
         panel
             .or_else(|| {
                 self.current_destination(cx)
@@ -246,7 +246,19 @@ impl AppState {
             })
             .or_else(|| claimed(format!("rail.{}", self.workbench.rail_mode.slug())))
     }
+}
 
+/// The panel part of a context key. A document and a file share the one item panel name, so an
+/// item tab adds what it shows: `kubiq.item.doc` or `kubiq.item.file`.
+fn panel_slug(kind: &PanelKind) -> String {
+    match kind {
+        PanelKind::Item(item) if item.is_doc() => format!("{}.doc", kind.name()),
+        PanelKind::Item(_) => format!("{}.file", kind.name()),
+        _ => kind.name().to_string(),
+    }
+}
+
+impl AppState {
     /// Rung 1: a screen that named a page for itself, where one of those screens is up.
     ///
     /// **The only place in the interface that writes a help id**, and deliberately short: a modal
@@ -270,6 +282,11 @@ impl AppState {
     /// Pushed from the dock — where focus is decided — rather than read back from it, the same way
     /// the focused pane is. Also the "window changed" edge follow mode watches for.
     pub fn note_active_panel(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
+        let mode = self.workbench.rail_mode;
+        if mode.is_lens() && kind.is_lens_governed() && kind.home() == crate::state::Region::Centre
+        {
+            self.workbench.lens_tabs.insert(mode, kind.clone());
+        }
         self.workbench.active_panel = Some(kind);
         self.sync_help_follow(cx);
     }

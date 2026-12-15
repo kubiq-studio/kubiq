@@ -438,6 +438,8 @@ fn a_blob_carries_the_places_written_down() {
         view: View::Ide {
             key: "crates/kubiq/src/app/nav.rs".to_string(),
         },
+        lens: None,
+        workspace: None,
         locus: Some(Locus::Line { line: 42 }),
     };
     let view = ViewPrefs {

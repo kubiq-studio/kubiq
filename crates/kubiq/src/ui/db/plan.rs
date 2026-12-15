@@ -366,7 +366,9 @@ pub fn view(
                 Some(gpui_component::IconName::Bot),
                 "Ask agent",
                 move |_, window, cx| {
-                    ask.update(cx, |this, cx| this.db_sql_ask_agent(session, result, window, cx))
+                    ask.update(cx, |this, cx| {
+                        this.db_sql_ask_agent(session, result, window, cx)
+                    })
                 },
             ))
         });

@@ -5,9 +5,10 @@
 //! panel, [`table`] a centre tab, [`sql`] a bottom tab, [`settings`] the section's body. Each
 //! package declares the modules under its own file (`table.rs` its grid and cell editors, `sql.rs`
 //! its plan view, `explorer.rs` the connection form), so this file does not grow with them.
-//! [`roles`] is the Roles panel of an advanced connection, a centre tab, and [`tablespaces`] and
-//! [`pg_settings`] its Tablespaces and Settings panels, and [`activity`] its Activity panel. [`keys`] holds the actions
-//! and bindings of both tab kinds.
+//! [`item`] is the object tab, a centre tab whose subtabs Data, Structure and DDL draw the
+//! [`table`] tab or the [`object`] panel. [`admin`] is the admin tab of an advanced connection, a
+//! centre tab whose subtabs are the pages [`roles`], [`tablespaces`], [`pg_settings`] and
+//! [`activity`]. [`keys`] holds the actions and bindings of both tab kinds.
 
 use gpui::{AnyElement, Context, IntoElement, Styled, Window, div, px};
 
@@ -17,9 +18,11 @@ use crate::ui::kit::KubiqIcon;
 use crate::ui::{empty, mark};
 
 pub mod activity;
+pub mod admin;
 pub mod analyzer;
 pub mod copy;
 pub mod explorer;
+pub mod item;
 pub mod jobs;
 pub mod keys;
 pub mod maintenance;
@@ -27,6 +30,7 @@ pub mod ms_roles;
 pub mod object;
 pub mod pg_settings;
 pub mod plan_doc;
+pub mod queries;
 pub mod roles;
 pub mod settings;
 pub mod sql;

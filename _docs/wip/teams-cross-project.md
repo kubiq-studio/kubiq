@@ -6,7 +6,7 @@ status: current
 summary: How the Teams screen draws every open project's agents at once — a second rail entry in the APP group that the span is read off, one merged projection built from each project's `live_work`, an owner map that answers "whose agent is this" for every write the screen makes, and what the rail, the titlebar and a `kubiq://` link keep meaning when the canvas is about more than one project.
 read_when: you are changing what the Teams screen is scoped to, or adding a reader that must work when the canvas spans several projects
 updated: 2026-09-25
-verified: 2026-09-26
+verified: 2026-12-15
 code_anchors: [crates/kubiq/src/state/teams.rs, crates/kubiq/src/app/teams.rs, crates/kubiq/src/app/shell.rs, crates/kubiq/src/app/mod.rs, crates/kubiq/src/ui/teams/mod.rs, crates/kubiq/src/ui/teams/graph.rs, crates/kubiq/src/ui/kit/menu.rs, crates/kubiq/src/state/nav/text.rs, crates/kubiq/tests/teams.rs]
 depends_on: [feat-workbench, tech-ui, wip-teams-layout-spike]
 ---

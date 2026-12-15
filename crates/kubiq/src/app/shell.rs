@@ -52,8 +52,43 @@ impl AppState {
         }
 
         for id in held {
+            self.open_root(id, cx);
+        }
+
+        // The tree's first row is the project's name, and the registry is where the window has it
+        // in hand. Set on every reconcile rather than in `ExplorerState::empty`, which has no name
+        // to give it — and so a rename reaches the row as well.
+        for (id, open) in self.projects.iter_mut() {
+            if let Some(snapshot) = WindowRegistry::read(cx).project(*id) {
+                open.explorer.root_name = snapshot.record.name.clone();
+            }
+        }
+
+        // The popover, a pending lookup and the References panel's query belong to one project,
+        // and go when the window shows another or the project closes.
+        self.drop_nav_off_project(active);
+        if self.active_seen != active {
+            // The project on screen is leaving it, so its arrangement is written down here rather
+            // than trusted to whatever the dock last happened to emit — what comes back when the
+            // user returns is what they were looking at.
+            if let Some(previous) = self.active_seen.filter(|id| self.projects.contains_key(id)) {
+                self.remember(previous, cx);
+            }
+            self.active_seen = active;
+            if let Some(id) = active {
+                self.enter_project(id, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Open one root in this window's state: its `OpenProject`, and the first asks for its tree,
+    /// its furniture, its work and its git. Nothing for a root that is open already. A held
+    /// project goes through here, and so does a workspace a tab reads from in the background.
+    pub(super) fn open_root(&mut self, id: ProjectId, cx: &mut Context<Self>) {
+        {
             if self.projects.contains_key(&id) {
-                continue;
+                return;
             }
             // A project closed here earlier in the session left its furniture behind, which is
             // better than the host's copy: it cannot be older, and it costs no round trip.
@@ -133,32 +168,6 @@ impl AppState {
                 self.restore_files(id, &view, cx);
             }
         }
-
-        // The tree's first row is the project's name, and the registry is where the window has it
-        // in hand. Set on every reconcile rather than in `ExplorerState::empty`, which has no name
-        // to give it — and so a rename reaches the row as well.
-        for (id, open) in self.projects.iter_mut() {
-            if let Some(snapshot) = WindowRegistry::read(cx).project(*id) {
-                open.explorer.root_name = snapshot.record.name.clone();
-            }
-        }
-
-        // The popover, a pending lookup and the References panel's query belong to one project,
-        // and go when the window shows another or the project closes.
-        self.drop_nav_off_project(active);
-        if self.active_seen != active {
-            // The project on screen is leaving it, so its arrangement is written down here rather
-            // than trusted to whatever the dock last happened to emit — what comes back when the
-            // user returns is what they were looking at.
-            if let Some(previous) = self.active_seen.filter(|id| self.projects.contains_key(id)) {
-                self.remember(previous, cx);
-            }
-            self.active_seen = active;
-            if let Some(id) = active {
-                self.enter_project(id, cx);
-            }
-        }
-        cx.notify();
     }
 
     /// Everything a project takes with it when it leaves this window: its panes are killed, its
@@ -342,20 +351,13 @@ impl AppState {
         // project's text has to be written into them.
         self.refill_columns = true;
         self.workbench.rail_mode = view.rail_mode;
-        // Entering a project restores its mode without going through `set_rail_mode`, so a project
-        // left in Control would come back to a screen of em dashes until the user touched a tab.
-        // Asking here is what makes the restored screen say something.
-        self.poll_stats(cx);
-        // The same holds for the knowledge base's `on_enter`: a project reopened in KB mode never
-        // goes through the switch, so its explorer would stay blank until the user left and came
-        // back. `project` is not yet the one `self.project(cx)` answers, hence the direct ask.
-        if view.rail_mode == RailMode::KB
-            && self
-                .projects
-                .get(&project)
-                .is_some_and(|open| !open.kb.loaded)
-        {
-            self.ask_kb_sources(project);
+        // Entering a project restores its mode without going through `set_rail_mode`, so the
+        // mode's own arrival hook (`D184`) runs here. Without it a project left in Control would
+        // come back to a screen of em dashes, and a lens would draw its knowledge-base and
+        // database sections, and restore its database tabs, with nothing asked for them. The
+        // registry already points the window at `project`, so the hook asks for this project.
+        if let Some(on_enter) = view.rail_mode.spec().and_then(|spec| spec.on_enter) {
+            on_enter(self, cx);
         }
         // The arrangement is the mode's own: whichever mode this project was left in is the one
         // whose window comes back. A mode this project never arranged opens on that mode's
@@ -364,9 +366,12 @@ impl AppState {
         // and the next thing the dock says writes them down as its own.
         let saved = view
             .modes
-            .get(&view.rail_mode)
+            .get(&view.rail_mode.layout_slot())
             .cloned()
             .unwrap_or_else(|| prefs::ModeLayout::default_for(view.rail_mode));
+        if view.rail_mode.is_lens() {
+            self.adopt_legacy_lens_tabs(project);
+        }
         self.pending_layout = saved.layout.clone();
         self.pending_regions = saved.layout.is_none().then_some((
             saved.show_left,
@@ -813,6 +818,9 @@ impl AppState {
         // The window is leaving one mode and entering another, so the outgoing mode's arrangement
         // is written down first — the rest of this function is about the incoming one.
         self.remember_view(cx);
+        // **Two lenses share one arrangement**, so a switch between them rebuilds nothing: the
+        // tree stays, and the next visibility pass draws what the incoming lens admits.
+        let same_layout = mode.layout_slot() == self.workbench.rail_mode.layout_slot();
         if self.workbench.rail_mode == RailMode::TEAMS_ALL {
             self.restore_teams_chats(cx);
         }
@@ -837,23 +845,35 @@ impl AppState {
             let saved = open
                 .prefs
                 .modes
-                .get(&mode)
+                .get(&mode.layout_slot())
                 .cloned()
                 .unwrap_or_else(|| prefs::ModeLayout::default_for(mode));
-            // A saved arrangement restores whole, regions included. A mode never arranged has no
-            // blob, so its defaults are forced directly: regions open or shut on the frame, the
-            // tree left as the other mode had it.
-            self.pending_layout = saved.layout.clone();
-            self.pending_regions = saved.layout.is_none().then_some((
-                saved.show_left,
-                saved.show_bottom,
-                saved.show_right,
-            ));
-            // The mode's own furniture — Git's refs and changes, the KB explorer, the IDE's file
-            // tree. None of it is in the tree the last mode left, and a first visit has no blob,
-            // so it has to be put in its home regions or the opened edges would be empty.
-            if saved.layout.is_none() {
-                self.queue_mode_furniture(mode);
+            if same_layout {
+                // The lens's own explorer, where the shared tree does not hold it yet, and the
+                // tab it last had in front.
+                self.arrive_in_lens(mode);
+            } else {
+                if mode.is_lens() {
+                    self.adopt_legacy_lens_tabs(project);
+                }
+                // A saved arrangement restores whole, regions included. A mode never arranged has
+                // no blob, so its defaults are forced directly: regions open or shut on the frame,
+                // the tree left as the other mode had it.
+                self.pending_layout = saved.layout.clone();
+                self.pending_regions = saved.layout.is_none().then_some((
+                    saved.show_left,
+                    saved.show_bottom,
+                    saved.show_right,
+                ));
+                // The mode's own furniture — Git's refs and changes, the KB explorer, the IDE's
+                // file tree. None of it is in the tree the last mode left, and a first visit has
+                // no blob, so it has to be put in its home regions or the opened edges would be
+                // empty.
+                if saved.layout.is_none() {
+                    self.queue_mode_furniture(mode);
+                } else if mode.is_lens() {
+                    self.arrive_in_lens(mode);
+                }
             }
             // Which mode the window is in is settled now, and is written down now rather than
             // waiting for the arrangement to change: two modes that arrange nothing between them
@@ -1990,6 +2010,7 @@ impl Render for AppState {
         // before the frame that focuses it, and a restored arrangement before either. Visibility
         // leads, because installing a layout asks every panel for it.
         self.settle_visibility(cx);
+        self.settle_explorer_leaves(cx);
         self.settle_mode(window, cx);
         self.settle_layout(window, cx);
         self.settle_panels(window, cx);

@@ -36,6 +36,7 @@ impl ExplorerState {
             remote: false,
             open_with: false,
             new_menu: false,
+            compare_with: Vec::new(),
             x,
             y,
         });

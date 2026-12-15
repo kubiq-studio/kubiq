@@ -210,6 +210,8 @@ impl DbReach {
             dialled: None,
             activity_pid: Default::default(),
             ms_server: Default::default(),
+            workspace: None,
+            bound: Default::default(),
         };
         let (connection, tunnel, server, config) = session::dial(&origin)?;
         let opened = Opened {

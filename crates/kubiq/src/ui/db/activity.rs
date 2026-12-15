@@ -1,5 +1,5 @@
-//! The Activity panel of an advanced PostgreSQL connection — a centre tab, one per connection,
-//! opened from the explorer's Admin group.
+//! The Activity page of an advanced PostgreSQL connection — a page of its admin tab
+//! (`super::admin`), opened from the explorer's Admin group.
 //!
 //! Top to bottom: the toolbar (database, *Hide idle*, the filter, the poll interval, Pause and
 //! Refresh), four stat tiles with sparklines (sessions, transactions per second, blocks hit, temp
@@ -13,7 +13,7 @@ use gpui::prelude::FluentBuilder as _;
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, InteractiveElement as _, IntoElement,
+    AnyElement, Context, Div, ElementId, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Rgba, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, Window, div, px, uniform_list,
 };
@@ -26,7 +26,6 @@ use crate::state::db::activity::{
 };
 use crate::state::db::db_tab_label;
 use crate::theme::{self, Family, Role};
-use crate::ui::dock::TabInfo;
 use crate::ui::indexed;
 use crate::ui::kit::panel::{Tab, tab_strip};
 use crate::ui::kit::{
@@ -54,22 +53,6 @@ pub struct ActivityWidgets {
 impl ActivityWidgets {
     pub fn of(tab: &DbActivityTab) -> Option<&Self> {
         tab.widgets.as_ref()?.downcast_ref()
-    }
-}
-
-/// The tab: `Activity · <connection>`.
-pub fn tab(app: &AppState, key: &str, cx: &App) -> TabInfo {
-    let label = app
-        .db(cx)
-        .and_then(|db| {
-            let tab = db.activity_tab(key)?;
-            let conn = db.connection(tab.conn)?;
-            Some(format!("Activity \u{b7} {}", conn.config.name))
-        })
-        .unwrap_or_else(|| db_tab_label(key));
-    TabInfo {
-        label: label.into(),
-        ..TabInfo::default()
     }
 }
 
@@ -416,7 +399,8 @@ fn row_frame(id: ElementId, edge: Rgba, selected: bool) -> gpui::Stateful<Div> {
 }
 
 /// Draws the rows `range` of one list, from the tab as it stands when the list is laid out.
-type Rows = fn(&DbActivityTab, &str, Range<usize>, &Entity<AppState>, &mut Window) -> Vec<AnyElement>;
+type Rows =
+    fn(&DbActivityTab, &str, Range<usize>, &Entity<AppState>, &mut Window) -> Vec<AnyElement>;
 
 /// A list body: `count` rows in a virtualised list (`uniform_list`), so only the rows on screen
 /// are built, and a line counting the `more` rows the host did not send.
@@ -513,10 +497,12 @@ fn pid_link(
             gpui_component::tooltip::Tooltip::new(format!("Blocked by {pid}. Select it."))
                 .build(window, cx)
         })
-        .on_click(window.listener_for(view, move |this, _: &gpui::ClickEvent, window, cx| {
-            cx.stop_propagation();
-            this.db_activity_select(&key, pid, window, cx)
-        }))
+        .on_click(
+            window.listener_for(view, move |this, _: &gpui::ClickEvent, window, cx| {
+                cx.stop_propagation();
+                this.db_activity_select(&key, pid, window, cx)
+            }),
+        )
         .child(format!("\u{2190} {pid}"))
         .into_any_element()
 }
@@ -622,9 +608,12 @@ fn session_rows(
             let select = key.to_string();
             row_frame(id("row"), edge, selected)
                 .cursor_pointer()
-                .on_click(window.listener_for(view, move |this, _: &gpui::ClickEvent, window, cx| {
-                    this.db_activity_select(&select, pid, window, cx)
-                }))
+                .on_click(window.listener_for(
+                    view,
+                    move |this, _: &gpui::ClickEvent, window, cx| {
+                        this.db_activity_select(&select, pid, window, cx)
+                    },
+                ))
                 .child(cell(Some(110.), pid_cell))
                 .child(text_cell(
                     id("user"),
@@ -723,9 +712,11 @@ fn lock_rows(
                 false,
             )
             .cursor_pointer()
-            .on_click(window.listener_for(view, move |this, _: &gpui::ClickEvent, window, cx| {
-                this.db_activity_select(&select, pid, window, cx)
-            }))
+            .on_click(
+                window.listener_for(view, move |this, _: &gpui::ClickEvent, window, cx| {
+                    this.db_activity_select(&select, pid, window, cx)
+                }),
+            )
             .child(
                 text_cell(id("pid"), Some(80.), holder, theme::text())
                     .font_family(theme::MONO_FONT),

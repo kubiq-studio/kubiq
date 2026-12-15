@@ -3,7 +3,9 @@
 //!
 //! The one place a diff library reaches the interface: these are two texts the user pasted or
 //! dropped into the Tools dialog, which the host never held and so has nothing to compare. Same
-//! library, same context width and the same row rules as the host's `files::diff`.
+//! library, same context width and the same row rules as the host's `files::diff`. The compare
+//! tab of two workspaces uses it too (`AppState::settle_compares`): its two sides are buffers of
+//! two roots, and no one host request reads both.
 
 use kubiq_proto::files::{DiffBase, DiffHunk, DiffRow, DiffRowKind, FileDiff};
 use similar::{ChangeTag, TextDiff};

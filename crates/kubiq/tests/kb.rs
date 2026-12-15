@@ -1350,3 +1350,123 @@ fn a_locked_wiki_is_unlocked_through_its_dialog(cx: &mut TestAppContext) {
     );
     assert_eq!(trees_asked(&fixture.said()), vec![(id, String::new())]);
 }
+
+/// A project with a KB folder source inside it: `docs/kb`, ready.
+fn an_in_project_source(fixture: &Fixture, cx: &mut TestAppContext) -> KbSourceId {
+    let id = KbSourceId::generate();
+    fixture.deliver(
+        Message::KbSourcesListed {
+            project_id: fixture.project,
+            sources: vec![KbSourceStatus {
+                source: KbSource {
+                    id,
+                    name: "docs".to_string(),
+                    origin: KbOrigin::Folder {
+                        path: "/tmp/kubiq/docs/kb".to_string(),
+                    },
+                    filter: String::new(),
+                    access: KbAccess::ReadWrite,
+                    protected: false,
+                },
+                state: KbSourceState::Ready,
+            }],
+        },
+        cx,
+    );
+    id
+}
+
+/// A new project opens in the Explorer lens, which draws the knowledge base's section. Entering the
+/// project asks for its sources once, without a mode switch.
+#[gpui::test]
+fn entering_a_project_in_the_all_lens_asks_for_its_kb_sources_once(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let mode = fixture
+        .state
+        .read_with(cx, |state, _| state.workbench.rail_mode);
+    assert_eq!(mode, kubiq::state::RailMode::EXPLORER);
+    let asked = fixture
+        .said()
+        .iter()
+        .filter(
+            |m| matches!(m, Message::KbSources { project_id } if *project_id == fixture.project),
+        )
+        .count();
+    assert_eq!(asked, 1, "the sources are asked for once");
+}
+
+/// The KB lens draws the project's documents inside an in-project KB folder, and gives the tree
+/// its leaf filter. Its tabs admit only the knowledge base's own documents, so opening a project
+/// document moves to a lens that shows the tab.
+#[gpui::test]
+fn a_project_document_opened_from_the_kb_lens_opens_where_its_tab_shows(cx: &mut TestAppContext) {
+    use kubiq::state::RailMode;
+    let fixture = Fixture::open(cx);
+    an_in_project_source(&fixture, cx);
+    fixture.with(cx, |state, _, cx| state.set_rail_mode(RailMode::KB, cx));
+    fixture.with(cx, |state, _, cx| {
+        let leaves = state
+            .explorer(cx)
+            .and_then(|explorer| explorer.leaves.clone())
+            .expect("the KB lens filters the tree");
+        assert_eq!(leaves.kb_folders, vec!["docs/kb".to_string()]);
+    });
+
+    fixture.with(cx, |state, _, cx| {
+        state.select_file("docs/kb/a.md".to_string(), cx)
+    });
+    let mode = fixture
+        .state
+        .read_with(cx, |state, _| state.workbench.rail_mode);
+    assert_eq!(
+        mode,
+        RailMode::IDE,
+        "the file opens in the lens that admits it"
+    );
+}
+
+/// ⌘S on a knowledge-base document writes it in any lens, not only in KB: the document's tab in
+/// front is what decides.
+#[gpui::test]
+fn save_writes_a_kb_document_in_front_in_the_all_lens(cx: &mut TestAppContext) {
+    let fixture = Fixture::open(cx);
+    let source = an_in_project_source(&fixture, cx);
+    fixture.deliver(
+        Message::KbTreeListing {
+            project_id: fixture.project,
+            source,
+            rel_path: String::new(),
+            listings: vec![listing("", vec![file("", "notes.md")])],
+        },
+        cx,
+    );
+    fixture.with(cx, |state, _, cx| {
+        state.click_kb_row(source, "notes.md".to_string(), cx)
+    });
+    fixture.deliver(
+        a_text_reply(fixture.project, source, "notes.md", "hello"),
+        cx,
+    );
+    let key = kb_tab_key(source, "notes.md");
+    fixture.with(cx, |state, _, cx| {
+        state
+            .kb_mut(cx)
+            .unwrap()
+            .doc_mut(&key)
+            .expect("open")
+            .refresh_dirty("changed");
+        state.note_active_panel(kubiq::state::PanelKind::item(key.clone()), cx);
+    });
+    let _ = fixture.said();
+    fixture.with(cx, |state, window, cx| {
+        state.save_active_file(&kubiq::app::SaveFile, window, cx)
+    });
+    let said = fixture.said();
+    assert!(
+        said.iter().any(|m| matches!(
+            m,
+            Message::WriteKbFile { source: s, rel_path, .. } if *s == source && rel_path == "notes.md"
+        )),
+        "the document is written: {said:?}"
+    );
+}

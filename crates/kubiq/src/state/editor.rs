@@ -500,17 +500,25 @@ impl ViewLayout {
 pub enum Subject {
     File,
     Diff(DiffBase),
+    /// The file against the same path in another open workspace (§11). The tab sits in the
+    /// editor of the workspace on screen, and the root here is the other side. The interface
+    /// computes the diff from the two buffers.
+    Compare(ProjectId),
 }
+
+/// The prefix of a compare tab's key. The other workspace's root id and a colon follow it.
+const COMPARE_TAG: &str = "compare:";
 
 impl Subject {
     /// The prefix that keeps a file and its diff two tabs rather than one.
-    fn tag(self) -> &'static str {
+    fn tag(self) -> std::borrow::Cow<'static, str> {
         match self {
-            Subject::File => "",
-            Subject::Diff(DiffBase::Head) => "diff:head:",
-            Subject::Diff(DiffBase::Index) => "diff:index:",
-            Subject::Diff(DiffBase::Staged) => "diff:staged:",
-            Subject::Diff(DiffBase::Commits) => "diff:commits:",
+            Subject::File => "".into(),
+            Subject::Diff(DiffBase::Head) => "diff:head:".into(),
+            Subject::Diff(DiffBase::Index) => "diff:index:".into(),
+            Subject::Diff(DiffBase::Staged) => "diff:staged:".into(),
+            Subject::Diff(DiffBase::Commits) => "diff:commits:".into(),
+            Subject::Compare(root) => format!("{COMPARE_TAG}{root}:").into(),
         }
     }
 
@@ -522,6 +530,7 @@ impl Subject {
             Subject::Diff(DiffBase::Index) => " · staged",
             Subject::Diff(DiffBase::Staged) => " · index",
             Subject::Diff(DiffBase::Commits) => " · commits",
+            Subject::Compare(_) => " · compare",
         }
     }
 }
@@ -540,9 +549,16 @@ pub fn from_tab_key(key: &str) -> (String, Subject) {
         Subject::Diff(DiffBase::Head),
         Subject::Diff(DiffBase::Index),
     ] {
-        if let Some(path) = key.strip_prefix(subject.tag()) {
+        if let Some(path) = key.strip_prefix(subject.tag().as_ref()) {
             return (path.to_string(), subject);
         }
+    }
+    if let Some((root, path)) = key
+        .strip_prefix(COMPARE_TAG)
+        .and_then(|rest| rest.split_once(':'))
+        && let Ok(root) = root.parse::<ProjectId>()
+    {
+        return (path.to_string(), Subject::Compare(root));
     }
     (key.to_string(), Subject::File)
 }
@@ -751,6 +767,11 @@ pub struct OpenFile {
     /// `guest` and for the same reason — the tab draws differently — and a save on one asks where
     /// to put it rather than sending anything, because the path it carries names nothing on disk.
     pub untitled: bool,
+    /// A buffer this root holds for a tab of another root (§11): **Open in ⎇ …** or **Compare
+    /// with ⎇ …** read it here. It is not a tab of this root, so a switch to the root does not
+    /// open a panel for it and the root's open-file list does not write it down. Opening the
+    /// same file from this root clears it.
+    pub backing: bool,
     /// The markdown preview over this tab's buffer — the block-list view (`ui/mdview`) that draws
     /// the `Preview` and `Split` layouts and owns their scroll, minimap, navigator and block
     /// editor. `Some` exactly while a markdown file holds a text buffer: built by
@@ -846,6 +867,7 @@ impl OpenFile {
             temporary: false,
             pinned: false,
             guest: false,
+            backing: false,
             doc: None,
             doc_revision: 0,
             untitled: false,
@@ -1551,6 +1573,10 @@ impl EditorPaneState {
         self.find_key_mut(&tab_key(path, Subject::File))
     }
 
+    pub fn find_key(&self, key: &str) -> Option<&OpenFile> {
+        self.open.iter().find(|file| file.key() == key)
+    }
+
     pub fn find_key_mut(&mut self, key: &str) -> Option<&mut OpenFile> {
         self.open.iter_mut().find(|file| file.key() == key)
     }
@@ -1794,6 +1820,22 @@ impl NavList {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_compare_key_names_the_other_workspace_and_reads_back() {
+        let root = ProjectId::generate();
+        let key = tab_key("src/a.rs", Subject::Compare(root));
+        assert_eq!(key, format!("compare:{root}:src/a.rs"));
+        assert_eq!(
+            from_tab_key(&key),
+            ("src/a.rs".to_string(), Subject::Compare(root))
+        );
+        assert_eq!(
+            from_tab_key("compare:x:a.rs"),
+            ("compare:x:a.rs".to_string(), Subject::File),
+            "a key that names no root is a file"
+        );
+    }
 
     #[test]
     fn control_characters_become_pictures() {

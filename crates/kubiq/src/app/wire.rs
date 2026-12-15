@@ -1126,7 +1126,14 @@ impl AppState {
                 to,
                 op,
                 carry_related: _,
-            } => self.path_edited(project_id, rel_path, to, op, cx),
+            } => {
+                // A move inside Kubiq carries the connection cache of the query files it moved
+                // (`inbox-unified-explorer` §7.3).
+                if let (kubiq_proto::files::PathOp::Move, Some(to)) = (op, to.as_deref()) {
+                    self.moved_project_query_path(project_id, &rel_path, to);
+                }
+                self.path_edited(project_id, rel_path, to, op, cx)
+            }
 
             // The answer to a rename or delete question's own round trip, asked before the
             // question was confirmed — see `AppState::ask_rename` / `ask_remove`. Matched by path

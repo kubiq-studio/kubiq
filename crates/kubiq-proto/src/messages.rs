@@ -2708,6 +2708,59 @@ pub enum Message {
         project_id: ProjectId,
         path: String,
     },
+
+    // The query store (`inbox-unified-explorer` §7.2, §7.3): a private folder of query files in
+    // the project's data directory, and the cache of the connection each query file last ran on.
+    // A `path` is relative to the store, with `/` between folders. A cache key is a query file's
+    // address: `queries/<path>` for a store file, `files/<path>` for a project file.
+    /// What the store holds. Answered with [`Message::QueryFilesListed`].
+    QueryFiles { project_id: ProjectId },
+    /// Read one store file. Answered with [`Message::QueryFileText`].
+    ReadQueryFile { project_id: ProjectId, path: String },
+    /// Create a store file under a free name that the host chooses: `<stem>.sql`, else
+    /// `<stem> 2.sql`, and on. `conn` and `database` become the file's cache entry. `request` is
+    /// the asker's own token. The asker gets [`Message::QueryFileCreated`], then every window gets
+    /// [`Message::QueryFilesListed`].
+    CreateQueryFile {
+        project_id: ProjectId,
+        request: String,
+        stem: String,
+        text: String,
+        conn: Option<DbConnId>,
+        database: Option<String>,
+    },
+    /// Save one store file that exists, whole. A file that is gone is refused, so a save never
+    /// creates a file. Every window gets [`Message::QueryFileText`] with the new text. A failure is
+    /// [`Message::QueryFileFailed`], to the asker.
+    WriteQueryFile {
+        project_id: ProjectId,
+        path: String,
+        text: String,
+    },
+    /// Rename a store file to `to`, or delete it when `to` is `None`. A rename carries the file's
+    /// cache entry, a delete drops it. Every window gets [`Message::QueryFileEdited`] and
+    /// [`Message::QueryFilesListed`]. A failure is [`Message::QueryFileFailed`], to the asker.
+    EditQueryFile {
+        project_id: ProjectId,
+        path: String,
+        to: Option<String>,
+    },
+    /// Remember `conn` and `database` as the connection of the query file at `address`, or forget
+    /// the entry when `conn` is `None`. Answers nothing.
+    SetQueryConnection {
+        project_id: ProjectId,
+        address: String,
+        conn: Option<DbConnId>,
+        database: Option<String>,
+    },
+    /// A project path moved inside Kubiq: every cache entry at `from`, or under it, moves to
+    /// `to`. Both are addresses. Answers nothing.
+    RekeyQueryConnections {
+        project_id: ProjectId,
+        from: String,
+        to: String,
+    },
+
     /// A connection's structure as DBML, on the window's tree session. `database` `None` is the
     /// session's current one; `scope` narrows it to one schema or to some tables. Read-only.
     /// Answered with [`Message::DbDbmlReady`].
@@ -3064,6 +3117,41 @@ pub enum Message {
         path: String,
     },
     DbFileError {
+        project_id: ProjectId,
+        path: String,
+        message: String,
+    },
+    /// The query store's whole listing, and the connection cache. `files` are store paths in
+    /// sorted order. `connections` maps a query file's address to the connection it last ran on,
+    /// `databases` to the database it selects first.
+    QueryFilesListed {
+        project_id: ProjectId,
+        files: Vec<String>,
+        connections: std::collections::BTreeMap<String, DbConnId>,
+        databases: std::collections::BTreeMap<String, String>,
+    },
+    /// Answer to [`Message::CreateQueryFile`]: the store path the host chose, or why the file was
+    /// not created. `request` is the asker's token.
+    QueryFileCreated {
+        project_id: ProjectId,
+        request: String,
+        result: Result<String, String>,
+    },
+    /// Answer to [`Message::ReadQueryFile`]. Also sent to every window after a save, so a window
+    /// that shows the file can take the new text.
+    QueryFileText {
+        project_id: ProjectId,
+        path: String,
+        text: String,
+    },
+    /// A store file was renamed to `to`, or deleted when `to` is `None`. Sent to every window.
+    QueryFileEdited {
+        project_id: ProjectId,
+        path: String,
+        to: Option<String>,
+    },
+    /// A query store request failed for `path`: `<what failed>: <cause>`.
+    QueryFileFailed {
         project_id: ProjectId,
         path: String,
         message: String,
@@ -4812,6 +4900,18 @@ impl Message {
             | Message::DbCloseSession { project_id, .. }
             | Message::DbDisconnect { project_id, .. }
             | Message::CreateDbFile { project_id, .. }
+            | Message::QueryFiles { project_id }
+            | Message::ReadQueryFile { project_id, .. }
+            | Message::WriteQueryFile { project_id, .. }
+            | Message::EditQueryFile { project_id, .. }
+            | Message::SetQueryConnection { project_id, .. }
+            | Message::RekeyQueryConnections { project_id, .. }
+            | Message::QueryFilesListed { project_id, .. }
+            | Message::QueryFileText { project_id, .. }
+            | Message::CreateQueryFile { project_id, .. }
+            | Message::QueryFileCreated { project_id, .. }
+            | Message::QueryFileEdited { project_id, .. }
+            | Message::QueryFileFailed { project_id, .. }
             | Message::DbExportDbml { project_id, .. }
             | Message::DbTableProps { project_id, .. }
             | Message::DbObjectProps { project_id, .. }
@@ -5050,6 +5150,18 @@ impl Message {
             | Message::DbCloseSession { project_id, .. }
             | Message::DbDisconnect { project_id, .. }
             | Message::CreateDbFile { project_id, .. }
+            | Message::QueryFiles { project_id }
+            | Message::ReadQueryFile { project_id, .. }
+            | Message::WriteQueryFile { project_id, .. }
+            | Message::EditQueryFile { project_id, .. }
+            | Message::SetQueryConnection { project_id, .. }
+            | Message::RekeyQueryConnections { project_id, .. }
+            | Message::QueryFilesListed { project_id, .. }
+            | Message::QueryFileText { project_id, .. }
+            | Message::CreateQueryFile { project_id, .. }
+            | Message::QueryFileCreated { project_id, .. }
+            | Message::QueryFileEdited { project_id, .. }
+            | Message::QueryFileFailed { project_id, .. }
             | Message::DbExportDbml { project_id, .. }
             | Message::DbTableProps { project_id, .. }
             | Message::DbObjectProps { project_id, .. }

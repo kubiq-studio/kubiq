@@ -223,7 +223,9 @@ impl UtilityDialog {
     /// The file a new backup proposes: `backups/<database><extension>`, in the project.
     pub fn default_file(&self) -> String {
         match self.kind {
-            UtilityKind::Backup => format!("backups/{}{}", self.database, self.dump.format.extension()),
+            UtilityKind::Backup => {
+                format!("backups/{}{}", self.database, self.dump.format.extension())
+            }
             UtilityKind::Restore => String::new(),
         }
     }
@@ -259,7 +261,8 @@ impl UtilityDialog {
     /// The database the job names: with Create database on a restore of an archive, the name
     /// typed in its field (the database the archive makes), else the dialog's.
     pub fn target(&self, f: &Fields) -> String {
-        let create = self.kind == UtilityKind::Restore && self.restore.create && !Self::plain(&f.file);
+        let create =
+            self.kind == UtilityKind::Restore && self.restore.create && !Self::plain(&f.file);
         match f.create_name.trim() {
             name if create && !name.is_empty() => name.to_string(),
             _ => self.database.clone(),
@@ -277,7 +280,13 @@ impl UtilityDialog {
         let (tool, args) = match self.kind {
             UtilityKind::Backup => (
                 Tool::PgDump,
-                dump::dump_args(&self.dump_options(f), &endpoint, file, self.client(Tool::PgDump), server)?,
+                dump::dump_args(
+                    &self.dump_options(f),
+                    &endpoint,
+                    file,
+                    self.client(Tool::PgDump),
+                    server,
+                )?,
             ),
             UtilityKind::Restore if Self::plain(file) => (
                 Tool::Psql,
@@ -287,7 +296,8 @@ impl UtilityDialog {
                     file,
                     "KEY",
                     // Until the host says, the psql is taken to have `\restrict`.
-                    self.found(Tool::Psql).map_or(PgVersion::major(99), |t| t.version),
+                    self.found(Tool::Psql)
+                        .map_or(PgVersion::major(99), |t| t.version),
                 )?,
             ),
             UtilityKind::Restore => {
@@ -309,7 +319,11 @@ impl UtilityDialog {
                 )
             }
         };
-        Ok(dump::command_line(&self.program(tool), &args, self.password))
+        Ok(dump::command_line(
+            &self.program(tool),
+            &args,
+            self.password,
+        ))
     }
 
     /// One more or one fewer parallel job; below 1 is the tool's default.
@@ -355,7 +369,12 @@ mod tests {
 
     #[test]
     fn a_backup_previews_its_command_with_the_password_masked() {
-        let mut d = UtilityDialog::new(&connection(), "shop".into(), UtilityKind::Backup, Some(PgVersion(160_002)));
+        let mut d = UtilityDialog::new(
+            &connection(),
+            "shop".into(),
+            UtilityKind::Backup,
+            Some(PgVersion(160_002)),
+        );
         assert_eq!(d.default_file(), "backups/shop.dump");
         d.dump.format = DumpFormat::Plain;
         assert_eq!(d.default_file(), "backups/shop.sql");
@@ -365,7 +384,10 @@ mod tests {
             ..Fields::default()
         };
         let line = d.command(&f).unwrap();
-        assert!(line.starts_with("PGPASSWORD=•••• pg_dump --file backups/shop.sql --format=p"), "{line}");
+        assert!(
+            line.starts_with("PGPASSWORD=•••• pg_dump --file backups/shop.sql --format=p"),
+            "{line}"
+        );
         assert!(line.contains("--schema sales --schema ops"), "{line}");
         assert!(line.ends_with("--dbname 'dbname='\\''shop'\\'''"), "{line}");
         d.dump.jobs = Some(2);
@@ -388,13 +410,24 @@ mod tests {
                 ..Fields::default()
             })
             .unwrap();
-        assert!(plain.contains("psql -X --command '\\restrict KEY'"), "{plain}");
-        assert!(d.command(&Fields::default()).is_err(), "a restore needs a file");
+        assert!(
+            plain.contains("psql -X --command '\\restrict KEY'"),
+            "{plain}"
+        );
+        assert!(
+            d.command(&Fields::default()).is_err(),
+            "a restore needs a file"
+        );
     }
 
     #[test]
     fn the_found_tools_name_the_program_and_gate_the_options() {
-        let mut d = UtilityDialog::new(&connection(), "shop".into(), UtilityKind::Backup, Some(PgVersion(160_002)));
+        let mut d = UtilityDialog::new(
+            &connection(),
+            "shop".into(),
+            UtilityKind::Backup,
+            Some(PgVersion(160_002)),
+        );
         let f = Fields {
             file: "b/shop.dump".into(),
             ..Fields::default()
@@ -410,7 +443,11 @@ mod tests {
         assert!(!d.has(kubiq_db::pg::dump::NO_COMMENTS));
         d.tools[0].version = PgVersion(170_002);
         d.tools[0].path = "/opt/pg/17/bin/pg_dump".into();
-        assert!(d.command(&f).unwrap().contains("/opt/pg/17/bin/pg_dump --file"));
+        assert!(
+            d.command(&f)
+                .unwrap()
+                .contains("/opt/pg/17/bin/pg_dump --file")
+        );
         let r = UtilityDialog {
             tools: vec![FoundTool {
                 tool: Tool::Psql,
@@ -429,10 +466,21 @@ mod tests {
 
     #[test]
     fn a_restore_selects_entries_and_names_the_database_it_creates() {
-        let mut d = UtilityDialog::new(&connection(), "postgres".into(), UtilityKind::Restore, Some(PgVersion(160_002)));
+        let mut d = UtilityDialog::new(
+            &connection(),
+            "postgres".into(),
+            UtilityKind::Restore,
+            Some(PgVersion(160_002)),
+        );
         d.toc = vec![
-            TocEntry { id: 7, text: "TABLE public a app".into() },
-            TocEntry { id: 9, text: "TABLE public b app".into() },
+            TocEntry {
+                id: 7,
+                text: "TABLE public a app".into(),
+            },
+            TocEntry {
+                id: 9,
+                text: "TABLE public b app".into(),
+            },
         ];
         d.listed = Some("b/shop.dump".into());
         let f = Fields {
@@ -444,10 +492,17 @@ mod tests {
         assert_eq!(d.selection(&f.file), None, "every entry ticked: no list");
         d.toggle_entry(9);
         assert_eq!(d.selection(&f.file), Some(vec![7]));
-        assert_eq!(d.selection("b/other.dump"), None, "a selection is for its own file");
+        assert_eq!(
+            d.selection("b/other.dump"),
+            None,
+            "a selection is for its own file"
+        );
         let line = d.command(&f).unwrap();
         assert!(line.contains("--use-list=entries.list"), "{line}");
-        assert!(line.contains("--function 'add(integer, integer)' --function 'sub(int)'"), "{line}");
+        assert!(
+            line.contains("--function 'add(integer, integer)' --function 'sub(int)'"),
+            "{line}"
+        );
         d.toggle_entry(7);
         assert!(d.command(&f).is_err(), "no entry ticked");
         assert_eq!(d.target(&f), "postgres", "Create database is off");

@@ -56,6 +56,7 @@ impl Rig {
             asker: self.host.mailbox(To::Client(self.client.id())),
             everyone: self.host.mailbox(To::Everyone),
             project_path: self.project_path(),
+            workspace: None,
         }
     }
 
@@ -255,6 +256,125 @@ fn agent(access: DbAgentAccess, default: bool, description: &str) -> DbAgentSett
         default,
         description: description.into(),
     }
+}
+
+#[test]
+fn a_binding_makes_the_branch_safe_and_is_opt_in() {
+    use session::{bind, bind_workspace, safe_name};
+    assert_eq!(safe_name("feat_storage"), "feat_storage");
+    assert_eq!(safe_name("feat/storage"), "feat_storage_943e49");
+    // Names that differ only in a replaced character keep distinct databases.
+    let names = ["feat/x", "feat-x", "feat.x", "feat_x"].map(safe_name);
+    for (i, a) in names.iter().enumerate() {
+        assert!(
+            a.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
+            "{a}"
+        );
+        assert!(names[i + 1..].iter().all(|b| a != b), "{names:?}");
+    }
+
+    let mut config = ConnectionConfig::new(DbKind::Postgres);
+    config.host = Some("db-{workspace}.local".into());
+    config.database = Some("app_{branch}".into());
+    config.user = Some("dev".into());
+    assert!(bind(&mut config, "x", "feat/storage"));
+    assert_eq!(config.host.as_deref(), Some("db-x.local"));
+    assert_eq!(
+        config.database.as_deref(),
+        Some(format!("app_{}", safe_name("feat/storage")).as_str())
+    );
+    assert_eq!(config.user.as_deref(), Some("dev"));
+
+    let mut plain = ConnectionConfig::new(DbKind::Postgres);
+    plain.database = Some("app".into());
+    let before = plain.clone();
+    assert!(!bind_workspace(&mut plain, None, Path::new("")));
+    assert_eq!(plain, before, "no placeholder, no change");
+
+    // The main workspace outside a repository is `main`. A linked one with no repository takes
+    // its recorded branch.
+    let mut main = ConnectionConfig::new(DbKind::Postgres);
+    main.database = Some("app_{branch}".into());
+    assert!(bind_workspace(&mut main, None, Path::new("/nowhere")));
+    assert_eq!(main.database.as_deref(), Some("app_main"));
+    let ws = Workspace {
+        name: "x".into(),
+        folder: "/nowhere/x".into(),
+        branch: Some("feat/x".into()),
+    };
+    let mut linked = ConnectionConfig::new(DbKind::Postgres);
+    linked.database = Some("app_{branch}_{workspace}".into());
+    assert!(bind_workspace(
+        &mut linked,
+        Some(&ws),
+        Path::new("/nowhere")
+    ));
+    assert_eq!(
+        linked.database.as_deref(),
+        Some(format!("app_{}_x", safe_name("feat/x")).as_str())
+    );
+}
+
+/// A bound connection's session serves one workspace: a job from another workspace dials again,
+/// onto that workspace's database.
+#[test]
+fn a_bound_session_does_not_cross_workspaces() {
+    let rig = Rig::new();
+    let main = rig.dir.path().join("main.sqlite");
+    let feat = rig
+        .dir
+        .path()
+        .join(format!("{}.sqlite", session::safe_name("feat/x")));
+    driver::create_sqlite_database(&main).unwrap();
+    driver::create_sqlite_database(&feat).unwrap();
+    let mut config = ConnectionConfig::new(DbKind::Sqlite);
+    config.name = "per-branch".into();
+    config.path = Some(rig.dir.path().join("{branch}.sqlite"));
+    let conn = rig.save(None, config, SecretEdit::Keep)[0].id;
+    let session = DbSessionId::generate();
+    let ws = Workspace {
+        name: "x".into(),
+        folder: rig.dir.path().join("nowhere"),
+        branch: Some("feat/x".into()),
+    };
+    let send = |session: DbSessionId, workspace: Option<Workspace>, sql: &str| {
+        let query = DbQueryId::generate();
+        rig.db.handle(
+            Ctx {
+                workspace,
+                ..rig.ctx()
+            },
+            Message::DbQuery {
+                project_id: rig.project,
+                conn,
+                session,
+                query,
+                database: None,
+                statements: vec![sql.to_string()],
+                run: DbRun::Query,
+                opts: DbRunOptions::default(),
+            },
+        );
+        query
+    };
+    let run = |workspace: Option<Workspace>, sql: &str| {
+        rig.collect(send(session, workspace, sql)).remove(0)
+    };
+    assert!(run(None, "CREATE TABLE only_main (id INTEGER)").is_ok());
+    let tables = "SELECT count(*) FROM sqlite_master WHERE name = 'only_main'";
+    let count = |result: Result<DbOutcome, DbFailure>| match result {
+        Ok(DbOutcome::Rows(rows)) => rows.rows[0][0].clone(),
+        other => panic!("expected rows, got {other:?}"),
+    };
+    assert_eq!(count(run(Some(ws.clone()), tables)), Value::Int(0));
+    assert_eq!(count(run(None, tables)), Value::Int(1));
+
+    // A fresh session: the second job is queued before the first one dials, and must still not
+    // reach the session made for the main workspace.
+    let fresh = DbSessionId::generate();
+    let _ = send(fresh, None, tables);
+    let early = send(fresh, Some(ws.clone()), tables);
+    assert_eq!(count(rig.collect(early).remove(0)), Value::Int(0));
 }
 
 #[test]

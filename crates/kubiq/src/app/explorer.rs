@@ -6,6 +6,14 @@ impl AppState {
     /// Which folders are open is persisted state, so a toggle is written down as well as drawn —
     /// except while a filter is typed, where what a twisty flips is the per-filter override and
     /// the answer on screen is a background walk that has to run again.
+    /// Fold or unfold one of the explorer's sections.
+    pub fn toggle_root_fold(&mut self, root: crate::state::node::RootKind, cx: &mut Context<Self>) {
+        if !self.workbench.folded_roots.remove(&root) {
+            self.workbench.folded_roots.insert(root);
+        }
+        cx.notify();
+    }
+
     pub fn toggle_folder(&mut self, path: String, cx: &mut Context<Self>) {
         let filter = self.workbench.file_filter.clone();
         let Some(project) = self.project(cx) else {
@@ -48,6 +56,9 @@ impl AppState {
     /// instant. Anything else waits [`FILTER_DEBOUNCE`] so a burst of letters is one job, and the
     /// walk itself runs on the background executor so the window keeps taking keystrokes.
     pub(super) fn schedule_explorer_filter(&mut self, draft: String, cx: &mut Context<Self>) {
+        // The cross-source hit list (`app::quick_open`) reads the field on the frame. Each
+        // keystroke puts its cursor back on the first hit.
+        self.workbench.quick_cursor = 0;
         if short_query(&draft) {
             self.explorer_filter_gen = self.explorer_filter_gen.wrapping_add(1);
             self.workbench.file_filter.clear();
@@ -434,6 +445,25 @@ impl AppState {
         cx.notify();
     }
 
+    /// Give the project on screen's tree the leaf filter of the lens on screen
+    /// (`inbox-unified-explorer` §5.3), with the KB folders it reads. Run from the window's render,
+    /// before anything draws the rows, so drawing, the keyboard and the scroll read one filtered
+    /// list. No `cx.notify()`.
+    pub(super) fn settle_explorer_leaves(&mut self, cx: &App) {
+        let leaves = self
+            .workbench
+            .rail_mode
+            .spec()
+            .and_then(|spec| spec.lens.as_ref())
+            .map(|lens| crate::state::explorer::Leaves {
+                keep: lens.leaves,
+                kb_folders: ui::explorer::kb_folders(self, cx),
+            });
+        if let Some(open) = self.open_project_mut(cx) {
+            open.explorer.leaves = leaves;
+        }
+    }
+
     /// Decorate the filter field with the filter the project on screen was left filtering by.
     ///
     /// The field is one per window; the filter it should show is the active project's, which
@@ -489,6 +519,7 @@ impl AppState {
             (Some(project), Some(rel)) => self.shares.of_path(project, rel).is_some(),
             _ => false,
         };
+        let compare_with = self.compare_targets(cx);
         if let Some(open) = self.open_project_mut(cx) {
             open.explorer
                 .open_menu(path.as_deref(), is_excluded, at.0, at.1);
@@ -496,6 +527,7 @@ impl AppState {
                 menu.published = published;
                 menu.shared = shared;
                 menu.remote = remote;
+                menu.compare_with = compare_with;
             }
             if foreign && let Some(menu) = open.explorer.menu.as_mut() {
                 menu.can_paste = true;
@@ -602,10 +634,10 @@ impl AppState {
             }
             open.explorer.menu = None;
             self.workbench.open_menu = None;
-            (entry, menu.path)
+            (entry, menu.path, menu.compare_with)
         };
 
-        let (entry, path) = picked;
+        let (entry, path, compare_with) = picked;
         if !entry.enabled {
             cx.notify();
             return;
@@ -620,6 +652,11 @@ impl AppState {
             ExplorerAction::OpenDiff => {
                 if let Some(path) = path {
                     self.open_diff(path, DiffBase::Head, cx);
+                }
+            }
+            ExplorerAction::CompareWith(ix) => {
+                if let (Some(path), Some((root, _))) = (path, compare_with.get(ix)) {
+                    self.open_compare(path, *root, cx);
                 }
             }
             // Handled above, before the menu was taken down.
@@ -1181,12 +1218,11 @@ impl AppState {
         match dialog {
             FileDialog::DiscardChanges { key } => {
                 self.close_file_dialog(cx);
-                // A table tab's pending edits ask the same question (`close_active_db_tab`).
-                // So does a Roles panel's pending batch. Their state goes before the close, so
-                // the close does not ask again.
-                if crate::state::db::db_table_from_key(&key).is_some()
-                    || crate::state::db::db_roles_from_key(&key).is_some()
-                    || crate::state::db::db_tablespaces_from_key(&key).is_some()
+                // An object tab's pending edits or batch ask the same question
+                // (`close_active_db_tab`). So does an admin tab's pending batch. Their state goes
+                // before the close, so the close does not ask again.
+                if crate::state::db::item::is_item_key(&key)
+                    || crate::state::db::db_admin_from_key(&key).is_some()
                 {
                     if let Some(project) = self.project(cx) {
                         self.discard_db_tab(project, &key, cx);
@@ -1456,6 +1492,7 @@ impl AppState {
         let Some(project) = self.project(cx) else {
             return;
         };
+        self.enter_lens_for_file(&path, cx);
         let markdown_open = self.markdown_open(&path, cx);
         let Some(open) = self.projects.get_mut(&project) else {
             return;
@@ -1469,12 +1506,20 @@ impl AppState {
         open.editor.promote(&path);
         let index = open.editor.open_pending(&path, markdown_open);
         open.editor.active = index;
+        // A buffer held for another root's tab becomes a tab of this root: it has no panel yet.
+        let backing = std::mem::take(&mut open.editor.open[index].backing);
 
-        if fresh {
+        if backing {
+            self.pending_panels
+                .push(PanelEdit::Open(PanelKind::item(tab_key(
+                    &path,
+                    Subject::File,
+                ))));
+        } else if fresh {
             // The tab and its panel open together: each open file is its own panel, so a tab with
             // none is a file with nowhere to be drawn.
             self.pending_panels
-                .push(PanelEdit::Open(PanelKind::File(tab_key(
+                .push(PanelEdit::Open(PanelKind::item(tab_key(
                     &path,
                     Subject::File,
                 ))));
@@ -1489,7 +1534,7 @@ impl AppState {
             // is the dock's to say, and the highlight, the body, the keyboard and the strip
             // scrolling the tab into view all follow from it.
             self.pending_panels
-                .push(PanelEdit::Reveal(PanelKind::File(tab_key(
+                .push(PanelEdit::Reveal(PanelKind::item(tab_key(
                     &path,
                     Subject::File,
                 ))));
@@ -1497,6 +1542,18 @@ impl AppState {
         self.follow_active_file(cx);
         self.remember(project, cx);
         cx.notify();
+    }
+
+    /// Move to a lens that admits the tab a project file opens in (§8.2), so the tab is never
+    /// opened hidden. The KB lens draws the project's documents but admits only the knowledge
+    /// base's own, so a file opened there goes to the lens `lens_for_file` chooses. A mode that is
+    /// not a lens is left alone.
+    fn enter_lens_for_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        if !self.workbench.rail_mode.is_lens() {
+            return;
+        }
+        let lens = self.lens_for_file(path, false, None, cx);
+        self.enter_rail_mode(lens, false, cx);
     }
 
     /// Open a file permanently (as opposed to temp preview). Double-click, Shift+click, or
@@ -1516,6 +1573,7 @@ impl AppState {
         let Some(project) = self.project(cx) else {
             return;
         };
+        self.enter_lens_for_file(&path, cx);
         let markdown_open = self.markdown_open(&path, cx);
         let Some(open) = self.projects.get_mut(&project) else {
             return;
@@ -1526,15 +1584,23 @@ impl AppState {
         let fresh = open.editor.index_of(&path).is_none();
         let (index, closed) = open.editor.open_temporary(&path, markdown_open);
         open.editor.active = index;
+        // A buffer held for another root's tab becomes a tab of this root: it has no panel yet.
+        let backing = std::mem::take(&mut open.editor.open[index].backing);
 
         if let Some(closed) = closed {
             self.pending_panels
-                .push(PanelEdit::Close(PanelKind::File(closed)));
+                .push(PanelEdit::Close(PanelKind::item(closed)));
         }
 
-        if fresh {
+        if backing {
             self.pending_panels
-                .push(PanelEdit::Open(PanelKind::File(tab_key(
+                .push(PanelEdit::Open(PanelKind::item(tab_key(
+                    &path,
+                    Subject::File,
+                ))));
+        } else if fresh {
+            self.pending_panels
+                .push(PanelEdit::Open(PanelKind::item(tab_key(
                     &path,
                     Subject::File,
                 ))));
@@ -1545,7 +1611,7 @@ impl AppState {
             });
         } else {
             self.pending_panels
-                .push(PanelEdit::Reveal(PanelKind::File(tab_key(
+                .push(PanelEdit::Reveal(PanelKind::item(tab_key(
                     &path,
                     Subject::File,
                 ))));
@@ -1585,7 +1651,7 @@ impl AppState {
             return;
         }
         self.pending_panels
-            .push(PanelEdit::Open(PanelKind::File(tab_key(
+            .push(PanelEdit::Open(PanelKind::item(tab_key(
                 &path,
                 Subject::File,
             ))));
@@ -1713,7 +1779,7 @@ impl AppState {
 
         if fresh {
             self.pending_panels
-                .push(PanelEdit::Open(PanelKind::File(key)));
+                .push(PanelEdit::Open(PanelKind::item(key)));
             self.bus.send(Message::DiffProjectFile {
                 project_id: project,
                 rel_path: path,

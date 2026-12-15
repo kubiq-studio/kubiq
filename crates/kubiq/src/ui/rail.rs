@@ -96,6 +96,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             side_furniture: None,
             // The one screen that has to ask for what it draws, and only while it is up.
             on_enter: Some(|app, cx| app.poll_stats(cx)),
+            lens: None,
         },
     );
     register(
@@ -123,6 +124,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             furniture: None,
             side_furniture: None,
             on_enter: None,
+            lens: None,
         },
     );
     register(
@@ -150,10 +152,47 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             furniture: None,
             side_furniture: None,
             on_enter: None,
+            lens: None,
         },
     );
 
     // ── The project's own, in rail order — `ctrl-1` is the first of these ──
+    // The Explorer lens comes first: the whole project, with the other lenses filtering it.
+    register(
+        reg,
+        RailModeSpec {
+            id: ids::RAIL_EXPLORER,
+            group: ids::RAIL_PROJECT,
+            label: "Explorer",
+            note: "",
+            slug: "explorer",
+            icon: || Icon::new(KubiqIcon::ModeExplorer),
+            ui_id: uid::RAIL_MODE_EXPLORER,
+            availability: Availability::Always,
+            has_pane_region: true,
+            needs_project: true,
+            opens_left: true,
+            opens_right: false,
+            centre: Some(|app, _window, cx| crate::ui::editor::render(app, cx)),
+            default_layout: None,
+            destination: Some(|app, _project, cx| {
+                Some(View::Ide {
+                    key: app.editor(cx)?.active_file()?.key(),
+                })
+            }),
+            furniture: Some(|app| app.queue_furniture(PanelKind::Explorer)),
+            side_furniture: Some(|region| (region == Region::Left).then_some(PanelKind::Explorer)),
+            // All draws the knowledge base's and the databases' sections too, so it asks for what
+            // they list the way their own lenses do on arrival.
+            on_enter: Some(|app, cx| {
+                app.ask_kb_sources_on_arrival(cx);
+                if app.mode_enabled(RailMode::DB, cx) {
+                    app.ask_db_connections_on_arrival(cx);
+                }
+            }),
+            lens: Some(lens::explorer()),
+        },
+    );
     register(
         reg,
         RailModeSpec {
@@ -180,7 +219,13 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             // files are reached at all.
             furniture: Some(|app| app.queue_furniture(PanelKind::Explorer)),
             side_furniture: Some(|region| (region == Region::Left).then_some(PanelKind::Explorer)),
-            on_enter: None,
+            // The IDE admits the database tabs, and a restored one waits for the connections.
+            on_enter: Some(|app, cx| {
+                if app.mode_enabled(RailMode::DB, cx) {
+                    app.ask_db_connections_on_arrival(cx);
+                }
+            }),
+            lens: Some(lens::ide()),
         },
     );
     register(
@@ -210,6 +255,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
                 _ => None,
             }),
             on_enter: None,
+            lens: None,
         },
     );
     // Directly after Git: registration order is rail order. Opt-in — a project draws it only
@@ -233,11 +279,10 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             default_layout: Some(crate::ui::dock::default_db_layout),
             destination: Some(|_app, _project, _cx| Some(View::Db)),
             furniture: Some(AppState::queue_db_furniture),
-            side_furniture: Some(|region| {
-                (region == Region::Left).then_some(PanelKind::DbExplorer)
-            }),
+            side_furniture: Some(|region| (region == Region::Left).then_some(PanelKind::Explorer)),
             // The saved connections are asked for on arrival rather than on every frame.
             on_enter: Some(AppState::ask_db_connections_on_arrival),
+            lens: Some(lens::db()),
         },
     );
     register(
@@ -271,6 +316,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
                 (region == Region::Left).then_some(PanelKind::AgentsExplorer)
             }),
             on_enter: None,
+            lens: None,
         },
     );
     register(
@@ -298,6 +344,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             furniture: None,
             side_furniture: None,
             on_enter: None,
+            lens: None,
         },
     );
     register(
@@ -319,12 +366,11 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             default_layout: Some(crate::ui::dock::default_kb_layout),
             destination: Some(|_app, _project, _cx| Some(View::Kb)),
             furniture: Some(AppState::queue_kb_furniture),
-            side_furniture: Some(|region| {
-                (region == Region::Left).then_some(PanelKind::KbExplorer)
-            }),
+            side_furniture: Some(|region| (region == Region::Left).then_some(PanelKind::Explorer)),
             // The configuration behind a blank explorer is asked for on arrival rather than on
             // every frame.
             on_enter: Some(AppState::ask_kb_sources_on_arrival),
+            lens: Some(lens::kb()),
         },
     );
     register(
@@ -355,6 +401,7 @@ pub fn modes(reg: &mut Registry<RailModeSpec>) {
             furniture: Some(|app| app.queue_furniture(PanelKind::Task)),
             side_furniture: Some(|region| (region == Region::Right).then_some(PanelKind::Task)),
             on_enter: None,
+            lens: None,
         },
     );
 }
@@ -662,4 +709,117 @@ fn rail_item(mode: RailMode, active: bool, cx: &mut Context<AppState>) -> AnyEle
         .on_click(cx.listener(move |this, _, _, cx| this.set_rail_mode(mode, cx)))
         .ui_id(ui_id::rail_mode(mode))
         .into_any_element()
+}
+
+/// The base's three lenses of the Explore workbench (`inbox-unified-explorer` §5.1).
+mod lens {
+    use crate::ext::rail::{LensSpec, every_leaf};
+    use crate::state::dock::PanelKind;
+    use crate::state::node::{NodeKind, RootKind};
+
+    /// Everything a lens governs: every explorer, every side panel and every tab.
+    pub fn explorer() -> LensSpec {
+        LensSpec {
+            admits: |_| true,
+            roots: &RootKind::ALL,
+            home_for: &[],
+            leaves: every_leaf,
+        }
+    }
+
+    /// Project files, with the IDE's side panels. Every item and database tab.
+    pub fn ide() -> LensSpec {
+        LensSpec {
+            admits: |kind| {
+                matches!(
+                    kind,
+                    PanelKind::Explorer
+                        | PanelKind::Outline
+                        | PanelKind::Search
+                        | PanelKind::References
+                        | PanelKind::Item(_)
+                ) || kind.db_key().is_some()
+            },
+            roots: &[RootKind::Files],
+            home_for: &[NodeKind::Folder, NodeKind::File],
+            leaves: every_leaf,
+        }
+    }
+
+    /// The knowledge base: its explorer, the outline, and documents only.
+    pub fn kb() -> LensSpec {
+        LensSpec {
+            admits: |kind| match kind {
+                PanelKind::Explorer | PanelKind::Outline => true,
+                PanelKind::Item(item) => item.is_doc(),
+                _ => false,
+            },
+            roots: &[RootKind::Files, RootKind::Kb],
+            home_for: &[NodeKind::Document],
+            leaves: kb_leaf,
+        }
+    }
+
+    /// The databases: their explorer, the jobs, the database tabs, and query files.
+    pub fn db() -> LensSpec {
+        LensSpec {
+            admits: |kind| match kind {
+                PanelKind::Explorer | PanelKind::DbJobs => true,
+                PanelKind::Item(item) => item.is_query_file(),
+                _ => kind.db_key().is_some(),
+            },
+            roots: &[RootKind::Files, RootKind::Data, RootKind::Queries],
+            home_for: &[
+                NodeKind::Connection,
+                NodeKind::Database,
+                NodeKind::Schema,
+                NodeKind::Table,
+                NodeKind::View,
+                NodeKind::Function,
+                NodeKind::Collection,
+                NodeKind::QueryFile,
+            ],
+            leaves: |path, is_dir, _| is_dir || crate::state::item::is_query_path(path),
+        }
+    }
+
+    /// The KB lens's project files: the in-project KB folders, the folders above them, and the
+    /// documents inside them.
+    fn kb_leaf(path: &str, is_dir: bool, kb_folders: &[String]) -> bool {
+        path.is_empty()
+            || kb_folders.iter().any(|folder| {
+                let above = folder.is_empty() || folder.starts_with(&format!("{path}/"));
+                let inside = folder.is_empty() || path.starts_with(&format!("{folder}/"));
+                path == folder
+                    || (is_dir && above)
+                    || (inside && (is_dir || path.ends_with(".md") || path.ends_with(".markdown")))
+            })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::kb_leaf;
+
+        #[test]
+        fn the_kb_lens_draws_its_folders_and_their_documents() {
+            let folders = vec!["docs/kb".to_string()];
+            assert!(kb_leaf("", true, &folders));
+            assert!(kb_leaf("docs", true, &folders));
+            assert!(kb_leaf("docs/kb", true, &folders));
+            assert!(kb_leaf("docs/kb/a.md", false, &folders));
+            assert!(kb_leaf("docs/kb/sub", true, &folders));
+            assert!(!kb_leaf("docs/kb/a.rs", false, &folders));
+            assert!(!kb_leaf("docs/other.md", false, &folders));
+            assert!(!kb_leaf("src", true, &folders));
+        }
+
+        #[test]
+        fn the_db_lens_draws_query_files_in_any_letter_case() {
+            let leaves = super::db().leaves;
+            assert!(leaves("q/a.sql", false, &[]));
+            assert!(leaves("q/B.SQL", false, &[]));
+            assert!(leaves("q", true, &[]));
+            assert!(!leaves("q/a.rs", false, &[]));
+        }
+    }
 }

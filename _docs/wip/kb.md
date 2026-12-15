@@ -5,8 +5,8 @@ kind: wip
 status: current
 summary: A project's knowledge base as it stands — a per-project list of sources persisted as one TOML file, a folder read where it lies, a git repository cloned and refreshed, an internal wiki, a host-side write half (`kb/ops.rs`) behind six new messages, the `kubiq-kb` MCP server that reaches it, the explorer's right-click menu that reaches it from the interface, and a document as a dock tab — the same `OpenFile` the IDE's editor uses, with its own Save gated on the source's write access.
 read_when: you are touching the knowledge base's sources, its git sync worker, its write half, its `kubiq-kb` MCP server, or its explorer panel or document tabs
-updated: 2026-10-25
-verified: 2026-09-22
+updated: 2026-12-15
+verified: 2026-12-15
 code_anchors: [crates/kubiq-proto/src/kb.rs, crates/kubiq-host/src/kb/mod.rs, crates/kubiq-host/src/kb/ops.rs, crates/kubiq-host/src/kb/vault.rs, crates/kubiq-host/src/kb/store.rs, crates/kubiq-host/src/kb/sync.rs, crates/kubiq-host/src/mcp/kb.rs, crates/kubiq/src/state/kb.rs, crates/kubiq/src/state/dock.rs, crates/kubiq/src/state/editor.rs, crates/kubiq/src/app/kb.rs, crates/kubiq/src/app/web_panel.rs, crates/kubiq/src/ui/kb/mod.rs, crates/kubiq/src/ui/kb/source_form.rs, crates/kubiq/src/ui/kb/password.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/sink/project.rs, crates/kubiq-proto/src/messages.rs, crates/kubiq/tests/kb.rs]
 depends_on: [tech-architecture, tech-transport, feat-workbench, tech-decisions]
 ---
@@ -102,8 +102,11 @@ is in this family to answer with.
 **The interface.** `crates/kubiq/src/state/kb.rs`'s `KbState` holds one `KbSourceView` per source —
 the host's status plus a tree that is deliberately smaller than `ExplorerState`'s: no git marks, no
 filter walk and no drag, just what is inside a folder, whether it is open and whether its listing is
-in flight, plus the one thing a documents explorer cannot do without, a right-click menu. Its
-`selected` field is only the explorer's own highlight now, a `KbDocKey` (source id plus path); the
+in flight, plus the one thing a documents explorer cannot do without, a right-click menu. The rows
+under a source are flattened by the generic tree (`state/tree.rs`), and `KbState` describes its
+sources and entries as shared nodes (`state/node.rs`, `NodeSource`). Its `view` is the generic
+tree's `TreeState`: its cursor is the explorer's own highlight, a `KbDocKey` (source id plus path),
+and its scroll is the project's own, so a reveal in a project off screen holds when it comes back. The
 documents actually open are `KbState::docs: Vec<OpenFile>` — **a knowledge-base document is the
 IDE's `OpenFile`**, the very type the editor's tabs are, distinguished only by `OpenFile::kb_source`
 being `Some`. It gets the IDE's viewer, buffer, highlighting, dirty tracking and layout toggle by
@@ -120,9 +123,11 @@ funnel through the one sender to `SetKbSources`; the host's `KbSourcesListed` an
 moves `KbState`, on `KbState::accept`'s own merge, which keeps an already-open source's tree across a
 rename, drops only what a filter edit invalidates, and closes any tab whose source is gone. A
 `KbSourceChanged` to Ready (sync, unlock, clone) keeps the tree and re-lists the root and every open
-folder (`KbState::source_changed`); a project reopened in KB mode asks for the sources in
-`enter_project`, since it never passes the mode's `on_enter`. The answer's `KbSourcesListed` arm asks for every open root never listed (`KbState::take_unlisted_roots`), so a first show is not an expanded row with no children. `⌘S` (`SaveFile`) in KB mode writes
-every dirty document through `save_kb_doc`.
+folder (`KbState::source_changed`); `enter_project` runs the mode's `on_enter`, so a project
+reopened in KB mode or in the Explorer lens asks for the sources. The answer's `KbSourcesListed` arm asks
+for every open root never listed (`KbState::take_unlisted_roots`), so a first show is not an
+expanded row with no children. `⌘S` (`SaveFile`) in KB mode, or in any lens with a document's tab
+in front, writes every dirty document through `save_kb_doc`.
 `KbState::presence(source, path)` is a second, read-only use of that same tree: the task board's
 `kb:{source}:{path}` attachments call it to tell a live document from a dead one without the host
 resolving anything (`T-84`) — `Dead` only once `KbState::loaded` is true and no source answers to the
@@ -139,11 +144,11 @@ default: a source is almost always found inside or beside the project it is bein
 platform dialog `cx.prompt_for_paths` is gone from this family; `G32` still names it for a project's
 Add and Locate, which have not moved.
 
-`crates/kubiq/src/ui/kb/mod.rs` draws the left panel — a multi-source explorer that borrows
-`ui::kit::files`'s row, twisty and kind-icon exactly as `ui/explorer.rs` does, with a source's own
+`crates/kubiq/src/ui/kb/mod.rs` draws the left panel — a multi-source explorer drawn with the
+shared explorer row and body (`ui::kit::tree`) and the kind icon `ui/explorer.rs` uses, with a source's own
 row carrying its origin as a tooltip and a state word — `pending`, a syncing detail, or `failed` with
 a retry control — that `Ready` never draws. **A document is a dock tab, exactly as a file is**
-(`T-31`): a click opens (or reveals) a `PanelKind::Kb(tab_key)` panel beside the explorer, so several
+(`T-31`): a click opens (or reveals) a `PanelKind::Item(tab_key)` panel, the same item panel a file opens in, in the one arrangement the IDE, KB and DB lenses share (the KB lens draws documents only), beside the explorer, so several
 documents are open at once, each with the dock's own tab strip, dirty dot, drag, pin and close — the
 module's own flush header naming the open document is gone with the single-document centre it existed
 for (`T-23`'s reasoning is now the dock's). `ui::kb::centre()` is only the "no document open" page,
@@ -180,7 +185,7 @@ see `backlog.md`.
 document gets the IDE's highlighting and its `ViewLayout` toggle exactly like a writable one, and
 simply has no way to write back (`T-31`; before it, a read-only source's document had no buffer and
 so no highlighting either, which is the gap `T-29` first exposed). The dock's tab menu offers `Reveal in
-Explorer` and `Save` next to `Close` and the pin row for a `PanelKind::Kb`; `Reveal in Explorer` is `reveal_kb_doc()` (`app/kb.rs`), which lights the KB rail mode, re-shows its explorer panel and walks the tree down to the document (`KbState::advance_reveal`, each folder listed as it lands), then selects and scrolls the row. `save_kb_doc` is a no-op wherever
+Explorer` and `Save` next to `Close` and the pin row for a document's `PanelKind::Item`; `Reveal in Explorer` is `reveal_kb_doc()` (`app/kb.rs`), which keeps the current lens when it draws the KB root and admits the tab and lights the KB lens otherwise, unfolds the KB section, re-shows its explorer panel and walks the tree down to the document (`KbState::advance_reveal`, each folder listed as it lands), then selects and scrolls the row. `save_kb_doc` is a no-op wherever
 `savable_kb_doc` says no, so a stray keybinding cannot write through a read-only source. Confirmation
 of a write is the `KbChanged` naming the file's own parent directory that `WriteKbFile`'s own success
 already sends for the explorer's re-list; every document mid-save under that parent is found by it

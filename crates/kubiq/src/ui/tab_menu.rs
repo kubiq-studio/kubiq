@@ -77,7 +77,14 @@ pub fn rows_for(
 ) -> Vec<&'static str> {
     let pin_row = if pinned { "Unpin" } else { "Pin" };
     match kind {
-        PanelKind::File(_) if held.is_some() => {
+        // A query store file has no path on this machine and no file buffer. Hide closes the tab
+        // and keeps its SQL tab and results. Close ends its session too.
+        PanelKind::Item(item) if item.is_store_query() => vec!["Hide", "Close"],
+        // A tab that reads from another workspace (§11) hides, closes and saves alone. Hide keeps
+        // the buffer that workspace holds for it. Close drops it. Its workspace rows (Follow,
+        // Open in, Compare with) come after these, from `AppState::tab_workspace_rows`.
+        PanelKind::Item(item) if item.is_foreign() => vec!["Hide", "Close", "Save"],
+        PanelKind::Item(item) if !item.is_doc() && held.is_some() => {
             let mut rows = Vec::new();
             if !pinned {
                 rows.push("Close");
@@ -96,7 +103,7 @@ pub fn rows_for(
             rows.push(pin_row);
             rows
         }
-        PanelKind::File(_) => {
+        PanelKind::Item(item) if !item.is_doc() => {
             let mut rows = Vec::new();
             if !pinned {
                 rows.push("Close");
@@ -120,7 +127,7 @@ pub fn rows_for(
         }
         // A knowledge-base document offers the subset that means anything about it: it has no
         // path on this machine to copy or reveal, and the wrap is the IDE editor's preference.
-        PanelKind::Kb(_) => {
+        PanelKind::Item(_) => {
             let mut rows = Vec::new();
             if !pinned {
                 rows.push("Close");
@@ -148,6 +155,46 @@ pub fn rows_for(
     }
 }
 
+/// What a hidden tab is called in the hidden-unsaved list: its path. Read from the kind alone,
+/// because the list is drawn while the window is rendering and a panel's own tab reads the window.
+pub fn hidden_tab_label(kind: &PanelKind) -> String {
+    match kind {
+        PanelKind::Item(item) => match item.doc() {
+            Some(doc) => doc.path,
+            None => crate::state::editor::from_tab_key(&item.tab).0,
+        },
+        other => other
+            .db_key()
+            .map(str::to_string)
+            .unwrap_or_else(|| other.name().to_string()),
+    }
+}
+
+/// Draw the hidden-unsaved list, or nothing when it is not open. Called from the window root.
+pub fn hidden_overlay(
+    app: &AppState,
+    _window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> impl IntoElement {
+    let Some((kinds, at)) = app.workbench.hidden_tabs.clone() else {
+        return div().into_any_element();
+    };
+    let items: Vec<_> = kinds
+        .iter()
+        .map(|kind| kit::ContextItem::new(SharedString::from(hidden_tab_label(kind))))
+        .collect();
+    kit::context_menu(
+        "hidden-tabs-menu",
+        point(px(at.0), px(at.1)),
+        items,
+        ui::indexed(&cx.entity(), |this, index, _window, cx| {
+            this.pick_hidden_tab(index, cx);
+        }),
+        ui::handler(&cx.entity(), |this, _, cx| this.dismiss_hidden_tabs(cx)),
+    )
+    .into_any_element()
+}
+
 /// Draw the open tab menu, or nothing when there is none. Called from the window root.
 pub fn overlay(
     app: &AppState,
@@ -161,7 +208,7 @@ pub fn overlay(
     let restartable = app.tab_restartable(&kind, cx);
     let formattable = app.tab_formattable(&kind, cx);
     let held = app.tab_held_document(&kind, cx);
-    let items: Vec<_> = rows_for(&kind, pinned, restartable, formattable, held)
+    let mut items: Vec<_> = rows_for(&kind, pinned, restartable, formattable, held)
         .iter()
         .map(|label| {
             if *label == SEPARATOR {
@@ -170,6 +217,17 @@ pub fn overlay(
             kit::ContextItem::new(SharedString::from(*label))
         })
         .collect();
+    // The workspace rows (§11) come last, after a separator, so the index of every row above
+    // stays what `rows_for` says. `AppState::pick_tab_menu` reads them the same way.
+    let workspace = app.tab_workspace_rows(&kind, cx);
+    if !workspace.is_empty() {
+        items.push(kit::ContextItem::separator());
+        items.extend(
+            workspace
+                .into_iter()
+                .map(|(label, _)| kit::ContextItem::new(SharedString::from(label))),
+        );
+    }
     kit::context_menu(
         "tab-menu",
         point(px(at.0), px(at.1)),

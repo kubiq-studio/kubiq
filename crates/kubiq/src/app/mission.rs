@@ -123,7 +123,7 @@ impl AppState {
     /// **In IDE mode `⤢` opens the document tab directly**, because that is the mode whose centre
     /// is a strip of documents and a modal there would cover the thing it belongs beside.
     pub fn open_mission_full(&mut self, task_id: TaskId, cx: &mut Context<Self>) {
-        match self.workbench.is_ide() {
+        match self.workbench.rail_mode.is_editor() {
             true => self.open_mission_tab(task_id, cx),
             false => self.open_mission_modal(task_id, cx),
         }
