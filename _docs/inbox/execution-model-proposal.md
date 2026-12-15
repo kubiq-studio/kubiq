@@ -287,6 +287,11 @@ its concepts map onto it:
 | The target is part of the approved hash | Unchanged. The hash covers the target name. The binding and the instance are this machine's settings, and an agent cannot change either |
 | A drone runs the runbooks of the projects it serves | Unchanged. A drone has no SSH profiles and offers `user` only, so a connection is the same lint there |
 
+**Existing bindings are not converted.** A binding to an SSH profile in an existing `settings.json`
+is ignored, and its connection name shows the `connection` lint until the user binds it to an
+instance. No migration code exists. The rebinding changes no cell's hash, because the hash covers
+the target name.
+
 What stays the runbook's: the gate, the evidence, the output masking, the preludes, the hash, the
 connection names. What it gains: a cell can run confined, in a container or under any kind that
 fits a pipe channel, and the same instance serves tests and tools.
@@ -418,8 +423,9 @@ The `other-user` kind is registered and disabled from phase 0, and no phase enab
   keep in step.
 - The runbook moves onto the model. Its connection names bind per machine to an execution model
   instance of any kind, and its `env` is the item's variables. Its gate, evidence, secrets and
-  masking stay its own. **Cost:** a migration of `settings.json` bindings from SSH profiles to
-  instances, and a runbook's behaviour now depends on a setting outside the runbook.
+  masking stay its own. An existing binding to an SSH profile is not converted, and the user rebinds
+  it. **Cost:** every bound connection is unbound once, and a runbook's behaviour now depends on a
+  setting outside the runbook.
 - The `other-user` kind is reserved and disabled. **Cost:** a kind that ships and does nothing, so
   the Settings page has to explain it.
 - Each channel adds the grants a confined run of it needs. **Cost:** every channel carries a small
@@ -447,8 +453,6 @@ The `other-user` kind is registered and disabled from phase 0, and no phase enab
    link, and the uploaded binary, without opening the project from the drone. A drone is attached
    to the window, not the host (`D116`), so this needs the window to relay as remote tools do
    (`D226`), and its `RemoteOp::Run` answers once, so a streamed run is missing.
-9. Whether a runbook's binding of a connection name to an SSH profile, in existing `settings.json`
-   files, converts into an implicit `ssh` instance on first read, or the user rebinds it.
 
 ## Related docs
 
