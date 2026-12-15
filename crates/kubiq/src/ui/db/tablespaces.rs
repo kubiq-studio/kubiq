@@ -1,5 +1,5 @@
-//! The Tablespaces panel of an advanced PostgreSQL connection — a centre tab, one per connection,
-//! opened from the explorer's Admin group.
+//! The Tablespaces page of an advanced PostgreSQL connection — a page of its admin tab
+//! (`super::admin`), opened from the explorer's Admin group.
 //!
 //! Left: the tablespace list, with its filter and *New tablespace*. Each row names the tablespace
 //! and says its owner and size. Right: the selected tablespace's detail — name, owner, location,
@@ -10,9 +10,9 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, px,
+    AnyElement, Context, Div, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Window, div, px,
 };
 use gpui_component::IconName;
 use gpui_component::input::{Input, InputState};
@@ -22,7 +22,6 @@ use crate::state::db::changes::Slot;
 use crate::state::db::db_tab_label;
 use crate::state::db::tablespaces::{self as spaces, DbTablespacesTab, TablespaceEntry};
 use crate::theme::{self, Family, Role};
-use crate::ui::dock::TabInfo;
 use crate::ui::indexed;
 use crate::ui::kit::{
     Picker, PickerStyle, badge, confirm_modal, elided, field, form_group, ghost_button,
@@ -70,29 +69,6 @@ impl TablespacesWidgets {
 
     pub fn of_mut(tab: &mut DbTablespacesTab) -> Option<&mut Self> {
         tab.widgets.as_mut()?.downcast_mut()
-    }
-}
-
-/// The tab: `Tablespaces · <connection>`, with a dot while changes are pending.
-pub fn tab(app: &AppState, key: &str, cx: &App) -> TabInfo {
-    let found = app.db(cx).and_then(|db| {
-        let tab = db.tablespaces_tab(key)?;
-        let conn = db
-            .connection(tab.conn)
-            .map(|c| c.config.name.clone())
-            .unwrap_or_default();
-        Some((conn, tab.close_blocked()))
-    });
-    match found {
-        Some((conn, blocked)) => TabInfo {
-            label: format!("Tablespaces \u{b7} {conn}").into(),
-            dot_colour: blocked.then(theme::warning),
-            ..TabInfo::default()
-        },
-        None => TabInfo {
-            label: db_tab_label(key).into(),
-            ..TabInfo::default()
-        },
     }
 }
 

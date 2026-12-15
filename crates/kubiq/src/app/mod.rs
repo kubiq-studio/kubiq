@@ -1446,6 +1446,9 @@ pub struct AppState {
     /// beside the tab rather than in its key, so a subtab press does not re-key the panel; the
     /// saved layout writes it with the key.
     pub item_facets: HashMap<crate::state::item::ItemKey, crate::state::item::FacetId>,
+    /// The page a restored admin tab opens on, read from a saved layout that named the page's own
+    /// panel (`ui::dock::admin_pages_in`). Taken when the tab gets its state.
+    pub db_admin_pages: HashMap<String, crate::state::db::AdminPage>,
     /// Where the keyboard rests when it is on the tree rather than in the filter above it. The two
     /// are separate focuses on purpose: the field owns every key a field owns — Backspace first of
     /// all — and the tree's own keys, removal included, are only live once the tree holds focus.

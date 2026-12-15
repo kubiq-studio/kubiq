@@ -144,8 +144,8 @@ comes back with the chat tab it was left with, and the same tab rather than a fr
 it.** `PanelKind` (`state/dock.rs`) is the shared, draggable, per-window arrangement — `Terminal`,
 `Logs`, `Explorer` (the one explorer, a section per root the lens shows), `Chat`, `Item` (one open
 file or knowledge-base document — `wip/kb.md`), `Search`, `Outline`, the Git family,
-`AgentsExplorer`, the database tabs `DbTable(key)` and `DbSql(key)` (rebuilt from their payload, as
-an `Item` is), `Board(slug)` (one non-closable centre tab per named task board) and the
+`AgentsExplorer`, the database tabs `DbTable(key)`, `DbSql(key)` and `DbAdmin(key)` (rebuilt from their
+payload, as an `Item` is), `Board(slug)` (one non-closable centre tab per named task board) and the
 board's own `Task` panel all live there, so any of them can be dragged
 wherever the window is arranged that day; the board's popup flag only swaps that panel's *shape*,
 docked or modal, never whether the dock owns it. A screen that wants a panel with no meaning outside

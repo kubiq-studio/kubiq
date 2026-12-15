@@ -661,41 +661,13 @@ impl AppState {
                 self.pending_panels.push(PanelEdit::Open(kind));
             }
         }
-        let roles: Vec<String> = self
+        let admins: Vec<String> = self
             .projects
             .get(&project)
-            .map(|open| open.db.roles.iter().map(|tab| tab.key.clone()).collect())
+            .map(|open| open.db.admins.iter().map(|tab| tab.key.clone()).collect())
             .unwrap_or_default();
-        for key in roles {
-            let kind = PanelKind::DbRoles(key);
-            if !self.panels.contains_key(&kind) {
-                self.pending_panels.push(PanelEdit::Open(kind));
-            }
-        }
-        let admin: Vec<PanelKind> = self
-            .projects
-            .get(&project)
-            .map(|open| {
-                let spaces = open.db.tablespaces.iter();
-                let settings = open.db.settings.iter();
-                spaces
-                    .map(|tab| PanelKind::DbTablespaces(tab.key.clone()))
-                    .chain(settings.map(|tab| PanelKind::DbSettings(tab.key.clone())))
-                    .collect()
-            })
-            .unwrap_or_default();
-        for kind in admin {
-            if !self.panels.contains_key(&kind) {
-                self.pending_panels.push(PanelEdit::Open(kind));
-            }
-        }
-        let activity: Vec<String> = self
-            .projects
-            .get(&project)
-            .map(|open| open.db.activity.iter().map(|tab| tab.key.clone()).collect())
-            .unwrap_or_default();
-        for key in activity {
-            let kind = PanelKind::DbActivity(key);
+        for key in admins {
+            let kind = PanelKind::DbAdmin(key);
             if !self.panels.contains_key(&kind) {
                 self.pending_panels.push(PanelEdit::Open(kind));
             }
@@ -997,6 +969,11 @@ impl AppState {
                         .clone(),
                 )
             };
+            // A layout from before the admin tab names each page's own panel. The tab it restores
+            // into opens on that page.
+            for (key, page) in dock::admin_pages_in(&saved) {
+                self.db_admin_pages.insert(key, page);
+            }
             if !dock::restore(&dock, &saved, &mut build, window, cx) {
                 dock::default_layout(&dock, &mut build, window, cx, self.workbench.rail_mode);
             }

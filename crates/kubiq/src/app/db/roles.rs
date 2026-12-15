@@ -12,7 +12,7 @@ use super::*;
 use crate::state::db::changes::ChangeBatch;
 use crate::state::db::roles::{
     self as roles, DbRolesTab, RoleAttr, RoleDialog, RoleDialogKind, RoleEntry, RoleSection,
-    RolesReply, Selection, db_roles_from_key, db_roles_key,
+    RolesReply, Selection, db_roles_key,
 };
 use crate::state::db::tree::AdminPanel;
 use crate::state::settings::Status;
@@ -52,20 +52,9 @@ impl AppState {
             .is_some_and(|conn| conn.serves(AdminFeature::Principals))
     }
 
-    /// Open a connection's Roles panel, or bring forward the one already open.
+    /// Open a connection's admin tab on its Roles page, or bring the open one forward on it.
     pub fn open_db_roles(&mut self, conn: DbConnId, cx: &mut Context<Self>) {
-        let Some(db) = self.db_mut(cx) else {
-            return;
-        };
-        let key = db_roles_key(conn);
-        if db.roles_tab(&key).is_none() {
-            db.roles.push(DbRolesTab::new(conn));
-            self.pending_panels
-                .push(PanelEdit::Open(PanelKind::DbRoles(key.clone())));
-        }
-        self.pending_panels
-            .push(PanelEdit::Reveal(PanelKind::DbRoles(key)));
-        cx.notify();
+        self.open_db_admin(conn, crate::state::db::AdminPage::Roles, cx);
     }
 
     /// Read the roles again: on open and on Refresh.
@@ -200,7 +189,6 @@ impl AppState {
         let Some(project) = self.project(cx) else {
             return;
         };
-        self.restore_db_roles(project);
         let Some(db) = self.projects.get(&project).map(|open| &open.db) else {
             return;
         };
@@ -269,37 +257,6 @@ impl AppState {
             .unwrap_or_default();
         for key in stale {
             self.refill_db_role(&key, window, cx);
-        }
-    }
-
-    /// A saved layout names Roles panels this process has no state for: give each its state once
-    /// the connection list is known. A panel whose connection is gone stays hidden.
-    fn restore_db_roles(&mut self, project: ProjectId) {
-        let Some(open) = self.projects.get(&project) else {
-            return;
-        };
-        if !open.db.loaded {
-            return;
-        }
-        let restored: Vec<DbConnId> = self
-            .panels
-            .keys()
-            .filter_map(|kind| match kind {
-                PanelKind::DbRoles(key) if open.db.roles_tab(key).is_none() => {
-                    db_roles_from_key(key)
-                }
-                _ => None,
-            })
-            .filter(|conn| {
-                open.db
-                    .connection(*conn)
-                    .is_some_and(|c| c.serves(AdminFeature::Principals))
-            })
-            .collect();
-        if let Some(open) = self.projects.get_mut(&project) {
-            for conn in restored {
-                open.db.roles.push(DbRolesTab::new(conn));
-            }
         }
     }
 

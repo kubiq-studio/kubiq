@@ -3,7 +3,7 @@ id: db-overview
 title: Databases
 summary: DB mode — browse a project's databases, read and edit table data, and run SQL on PostgreSQL, MySQL, SQLite and SQL Server.
 keywords: [database, db, sql, postgres, mysql, mariadb, sqlite, sql server, table, query, connection, password, read-only]
-context: [rail.db, panel.kubiq.db.explorer, panel.kubiq.db.table, panel.kubiq.db.sql]
+context: [rail.db, panel.kubiq.db.explorer, panel.kubiq.db.table, panel.kubiq.db.sql, panel.kubiq.db.admin]
 targets: [ui.rail.mode.db]
 order: 10
 status: current
@@ -24,6 +24,7 @@ a project asks for it: open the project's settings, go to **General**, and light
 | The filter above the tree | Narrows what is already loaded, by name |
 | The tree | Connections, then databases, schemas, tables and views, then columns; each level loads when first opened |
 | A table row | Double-click to open; its approximate row count sits at the right |
+| An **Admin** row (advanced connections) | Opens the connection's **Admin** tab on that page. The tab has one subtab for each page the server offers: **Activity**, **Roles** (**Logins and users** on SQL Server), **Tablespaces**, **Settings** |
 | **WHERE**, **ORDER BY**, **Filter** | Narrow a table tab; page with the previous and next buttons |
 | Edited cells and the pending count | Edited cells are bold and their rows tinted until you **Apply** or discard |
 | **SQL preview** | The statements **Apply** will run |

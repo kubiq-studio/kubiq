@@ -2216,6 +2216,7 @@ impl AppState {
             teamsim_scroll: ScrollHandle::new(),
             mission_scroll: ScrollHandle::new(),
             item_facets: HashMap::new(),
+            db_admin_pages: HashMap::new(),
             nav: History::default(),
             nav_settling: false,
             bookmark_marks: HashMap::new(),

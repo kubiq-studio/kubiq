@@ -1,5 +1,5 @@
-//! The Settings panel of an advanced PostgreSQL connection — a centre tab, one per connection,
-//! opened from the explorer's Admin group. **Read-only.**
+//! The Settings page of an advanced PostgreSQL connection — a page of its admin tab
+//! (`super::admin`), opened from the explorer's Admin group. **Read-only.**
 //!
 //! A filter and Refresh on top. Under them, every server setting (`pg_settings`) grouped by
 //! category, each category a header that folds. A row says the name, the value with its unit, the
@@ -10,7 +10,7 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, Subscription, div, px,
 };
 use gpui_component::IconName;
@@ -21,7 +21,6 @@ use crate::app::AppState;
 use crate::state::db::db_tab_label;
 use crate::state::db::pg_settings::{DbSettingsTab, value_text};
 use crate::theme::{self, Family, Role};
-use crate::ui::dock::TabInfo;
 use crate::ui::kit::{badge, elided, field, icon_button_if, loading, type_tag};
 use crate::ui::viewer::note;
 
@@ -42,21 +41,6 @@ pub struct SettingsWidgets {
 impl SettingsWidgets {
     pub fn of(tab: &DbSettingsTab) -> Option<&Self> {
         tab.widgets.as_ref()?.downcast_ref()
-    }
-}
-
-/// The tab: `Settings · <connection>`.
-pub fn tab(app: &AppState, key: &str, cx: &App) -> TabInfo {
-    let conn = app.db(cx).and_then(|db| {
-        let tab = db.settings_tab(key)?;
-        db.connection(tab.conn).map(|c| c.config.name.clone())
-    });
-    TabInfo {
-        label: match conn {
-            Some(conn) => format!("Settings \u{b7} {conn}").into(),
-            None => db_tab_label(key).into(),
-        },
-        ..TabInfo::default()
     }
 }
 

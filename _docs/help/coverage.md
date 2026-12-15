@@ -59,9 +59,9 @@ This table is also the screenshot-rot index: when an interface area changes, its
 | kb.centre | §4.2 | kb/documents | panel.kubiq.item.doc | done | guides/knowledge-base |
 | kb.document | §4.2 | kb/documents | panel.kubiq.item.doc | done | guides/knowledge-base |
 | kb.source-form | §4.2 | kb/sources | — | done | guides/knowledge-base |
-| db | §4.1 (rail; not in §4), added | db/overview | rail.db, panel.kubiq.db.explorer, panel.kubiq.db.table, panel.kubiq.db.sql | done | — |
-| db.connection-form | added | db/overview | rail.db, panel.kubiq.db.explorer, panel.kubiq.db.table, panel.kubiq.db.sql | done | guides/query-a-database |
-| db.sql | added | db/overview | rail.db, panel.kubiq.db.explorer, panel.kubiq.db.table, panel.kubiq.db.sql | done | guides/query-a-database |
+| db | §4.1 (rail; not in §4), added | db/overview | rail.db, panel.kubiq.db.explorer, panel.kubiq.db.table, panel.kubiq.db.sql, panel.kubiq.db.admin | done | — |
+| db.connection-form | added | db/overview | rail.db, panel.kubiq.db.explorer, panel.kubiq.db.table, panel.kubiq.db.sql, panel.kubiq.db.admin | done | guides/query-a-database |
+| db.sql | added | db/overview | rail.db, panel.kubiq.db.explorer, panel.kubiq.db.table, panel.kubiq.db.sql, panel.kubiq.db.admin | done | guides/query-a-database |
 | logs | §4.2 | workbench/logs | panel.kubiq.logs | done | — |
 | logs.toolbar | §4.2 | workbench/logs | panel.kubiq.logs | done | — |
 | logs.body | §4.2 | workbench/logs | panel.kubiq.logs | done | — |

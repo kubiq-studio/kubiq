@@ -29,6 +29,7 @@
 
 pub mod skin;
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use gpui::{
@@ -404,10 +405,7 @@ impl WorkbenchPanel {
             // dirty dot and their running pulse are the panel packages' to say.
             PanelKind::DbTable(key) => db::table::tab(app, key, cx),
             PanelKind::DbSql(key) => db::sql::tab(app, key),
-            PanelKind::DbRoles(key) => db::roles::tab(app, key, cx),
-            PanelKind::DbActivity(key) => db::activity::tab(app, key, cx),
-            PanelKind::DbTablespaces(key) => db::tablespaces::tab(app, key, cx),
-            PanelKind::DbSettings(key) => db::pg_settings::tab(app, key, cx),
+            PanelKind::DbAdmin(key) => db::admin::tab(app, key, cx),
             PanelKind::DbPlan(key) => db::analyzer::tab(app, key),
             PanelKind::DbObject(key) => db::object::tab(app, key, cx),
             PanelKind::DbJobs => db::jobs::tab(app, cx),
@@ -722,10 +720,7 @@ impl BasePanel for WorkbenchPanel {
                 }
                 PanelKind::DbTable(_)
                 | PanelKind::DbSql(_)
-                | PanelKind::DbRoles(_)
-                | PanelKind::DbActivity(_)
-                | PanelKind::DbTablespaces(_)
-                | PanelKind::DbSettings(_)
+                | PanelKind::DbAdmin(_)
                 | PanelKind::DbPlan(_)
                 | PanelKind::DbObject(_) => app.closed_db_panel(&kind, cx),
                 PanelKind::Browser(_) => app.closed_browser_panel(&kind, cx),
@@ -865,10 +860,7 @@ fn body(
         PanelKind::GitDiff => git::diff::render(app, cx).into_any_element(),
         PanelKind::DbTable(key) => db::table::render(app, key, window, cx),
         PanelKind::DbSql(key) => db::sql::render(app, key, cx),
-        PanelKind::DbRoles(key) => db::roles::render(app, key, window, cx),
-        PanelKind::DbActivity(key) => db::activity::render(app, key, window, cx),
-        PanelKind::DbTablespaces(key) => db::tablespaces::render(app, key, window, cx),
-        PanelKind::DbSettings(key) => db::pg_settings::render(app, key, cx),
+        PanelKind::DbAdmin(key) => db::admin::render(app, key, window, cx),
         PanelKind::DbPlan(key) => db::analyzer::render(app, key, window, cx),
         PanelKind::DbObject(key) => db::object::render(app, key, window, cx),
         PanelKind::DbJobs => db::jobs::render(app, window, cx),
@@ -1496,11 +1488,30 @@ pub fn restore(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let Ok(state) = serde_json::from_value::<gpui_component::dock::DockAreaState>(saved.clone())
+    let Ok(mut state) =
+        serde_json::from_value::<gpui_component::dock::DockAreaState>(saved.clone())
     else {
         tracing::debug!("discarding an unreadable dock layout");
         return false;
     };
+    let mut seen = HashSet::new();
+    drop_repeats(&mut state.center, &mut seen);
+    for region in [
+        &mut state.left_dock,
+        &mut state.right_dock,
+        &mut state.bottom_dock,
+    ] {
+        if let Some(dock) = region.as_mut() {
+            let mut panel = dock.panel().clone();
+            drop_repeats(&mut panel, &mut seen);
+            *dock = gpui_component::dock::DockState::new(
+                panel,
+                dock.placement(),
+                dock.size(),
+                dock.open(),
+            );
+        }
+    }
     if state.version != Some(LAYOUT_VERSION) {
         tracing::debug!(
             "discarding a dock layout written for version {:?}",
@@ -1693,23 +1704,13 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
     let is_table = name == PanelKind::DB_TABLE;
     let is_sql = name == PanelKind::DB_SQL;
     let is_board = name == PanelKind::BOARD;
-    let is_roles = name == PanelKind::DB_ROLES;
-    let is_spaces = name == PanelKind::DB_TABLESPACES;
-    let is_settings = name == PanelKind::DB_SETTINGS;
-    let is_activity = name == PanelKind::DB_ACTIVITY;
+    // The admin tab, and the four names a layout from before it wrote an admin page under. Each
+    // restores as the connection's admin tab. The page is read apart, by `admin_pages_in`.
+    let is_admin = name == PanelKind::DB_ADMIN || legacy_admin(&name);
     // A plan tab keeps its place through a mode or project switch. After a restart its plan is
     // gone, and the panel stays hidden like any database tab without its state.
     let is_plan = name == PanelKind::DB_PLAN;
-    if !is_item
-        && !is_table
-        && !is_sql
-        && !is_board
-        && !is_roles
-        && !is_spaces
-        && !is_settings
-        && !is_activity
-        && !is_plan
-    {
+    if !is_item && !is_table && !is_sql && !is_board && !is_admin && !is_plan {
         return PanelKind::from_name(&name);
     }
     let PanelInfo::Panel(payload) = &state.info else {
@@ -1721,26 +1722,95 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
     // into is the name's answer rather than the payload's.
     let saved = key_from_payload(payload)?;
     let key = || Some(saved.clone());
-    if is_roles {
-        return Some(PanelKind::DbRoles(key()?));
-    }
-    if is_activity {
-        return Some(PanelKind::DbActivity(key()?));
+    if is_admin {
+        return admin_kind(&saved);
     }
     if is_plan {
         return Some(PanelKind::DbPlan(key()?));
-    }
-    if is_spaces {
-        return Some(PanelKind::DbTablespaces(key()?));
-    }
-    if is_settings {
-        return Some(PanelKind::DbSettings(key()?));
     }
     match (is_table, is_sql, is_board) {
         (true, ..) => Some(PanelKind::DbTable(key()?)),
         (_, true, _) => Some(PanelKind::DbSql(key()?)),
         (_, _, true) => Some(PanelKind::Board(key()?)),
         _ => Some(PanelKind::item(saved)),
+    }
+}
+
+/// Whether a saved panel name is one a layout from before the admin tab wrote an admin page under.
+fn legacy_admin(name: &str) -> bool {
+    [
+        PanelKind::LEGACY_DB_ROLES,
+        PanelKind::LEGACY_DB_ACTIVITY,
+        PanelKind::LEGACY_DB_TABLESPACES,
+        PanelKind::LEGACY_DB_SETTINGS,
+    ]
+    .contains(&name)
+}
+
+/// The admin tab a saved key names: an admin tab's own key, or the key of one of its pages.
+fn admin_kind(saved: &str) -> Option<PanelKind> {
+    use crate::state::db::{AdminPage, db_admin_from_key, db_admin_key};
+    let conn = db_admin_from_key(saved).or_else(|| AdminPage::from_key(saved).map(|(c, _)| c))?;
+    Some(PanelKind::DbAdmin(db_admin_key(conn)))
+}
+
+/// The admin pages a saved arrangement names under the names from before the admin tab, each with
+/// its admin tab's key. The window opens a restored admin tab on its page.
+pub fn admin_pages_in(saved: &serde_json::Value) -> Vec<(String, crate::state::db::AdminPage)> {
+    fn walk(state: &PanelState, out: &mut Vec<(String, crate::state::db::AdminPage)>) {
+        let name = crate::ext::current_prefix(&state.panel_name);
+        if let PanelInfo::Panel(payload) = &state.info
+            && legacy_admin(&name)
+            && let Some((conn, page)) = key_from_payload(payload)
+                .and_then(|key| crate::state::db::AdminPage::from_key(&key))
+        {
+            out.push((crate::state::db::db_admin_key(conn), page));
+        }
+        for child in &state.children {
+            walk(child, out);
+        }
+    }
+    let Ok(state) = serde_json::from_value::<gpui_component::dock::DockAreaState>(saved.clone())
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    walk(&state.center, &mut out);
+    for region in [&state.left_dock, &state.right_dock, &state.bottom_dock]
+        .into_iter()
+        .flatten()
+    {
+        walk(region.panel(), &mut out);
+    }
+    out
+}
+
+/// Take out every leaf after the first that rebuilds into the same panel. Two pages of one
+/// connection, saved before the admin tab, are one admin tab now, and one panel can sit in one
+/// place only.
+fn drop_repeats(state: &mut PanelState, seen: &mut HashSet<PanelKind>) {
+    let mut ix = 0;
+    let mut removed_before_active = 0;
+    let active = match state.info {
+        PanelInfo::Tabs { active_index } => Some(active_index),
+        _ => None,
+    };
+    state.children.retain(|child| {
+        let keep = match (&child.info, leaf(child)) {
+            (PanelInfo::Panel(_), Some(kind)) => seen.insert(kind),
+            _ => true,
+        };
+        if !keep && active.is_some_and(|active| ix < active) {
+            removed_before_active += 1;
+        }
+        ix += 1;
+        keep
+    });
+    if let PanelInfo::Tabs { active_index } = &mut state.info {
+        *active_index = active_index.saturating_sub(removed_before_active);
+    }
+    for child in &mut state.children {
+        drop_repeats(child, seen);
     }
 }
 
@@ -1886,5 +1956,60 @@ mod tests {
         assert!(kinds.contains(&PanelKind::Centre), "{kinds:?}");
         assert!(kinds.contains(&PanelKind::Explorer), "{kinds:?}");
         assert_eq!(kinds_in(&serde_json::json!({ "nonsense": 1 })), Vec::new());
+    }
+
+    /// The four admin panels a layout from before the admin tab names restore as the connection's
+    /// one admin tab, each page read apart for the tab to open on. The admin tab restores as
+    /// itself. Two pages of one connection leave one leaf.
+    #[test]
+    fn the_pre_admin_panels_restore_as_the_admin_tab_on_their_page() {
+        use crate::state::db::{AdminPage, db_admin_key};
+        let conn = kubiq_proto::ids::DbConnId::generate();
+        let admin = PanelKind::DbAdmin(db_admin_key(conn));
+        let payload = |key: String| serde_json::json!({ "panel": { "key": key } });
+        for (name, page) in [
+            (PanelKind::LEGACY_DB_ROLES, AdminPage::Roles),
+            (PanelKind::LEGACY_DB_ACTIVITY, AdminPage::Activity),
+            (PanelKind::LEGACY_DB_TABLESPACES, AdminPage::Tablespaces),
+            (PanelKind::LEGACY_DB_SETTINGS, AdminPage::Settings),
+        ] {
+            assert_eq!(
+                leaf(&saved(name, payload(page.key(conn)))),
+                Some(admin.clone())
+            );
+        }
+        assert_eq!(
+            leaf(&saved(PanelKind::DB_ADMIN, payload(db_admin_key(conn)))),
+            Some(admin.clone())
+        );
+
+        let leaf_json = |name: &str, key: String| serde_json::json!({ "panel_name": name, "children": [], "info": payload(key) });
+        let blob = serde_json::json!({
+            "version": LAYOUT_VERSION,
+            "center": {
+                "panel_name": "TabPanel", "info": { "tabs": { "active_index": 2 } },
+                "children": [
+                    leaf_json(PanelKind::LEGACY_DB_ROLES, AdminPage::Roles.key(conn)),
+                    leaf_json(PanelKind::LEGACY_DB_SETTINGS, AdminPage::Settings.key(conn)),
+                    leaf_json("kubiq.item", "a.sql".to_string()),
+                ]
+            },
+        });
+        assert_eq!(
+            admin_pages_in(&blob),
+            vec![
+                (db_admin_key(conn), AdminPage::Roles),
+                (db_admin_key(conn), AdminPage::Settings)
+            ]
+        );
+        let mut state: gpui_component::dock::DockAreaState =
+            serde_json::from_value(blob).expect("a dock state");
+        drop_repeats(&mut state.center, &mut HashSet::new());
+        let kinds: Vec<_> = state.center.children.iter().filter_map(leaf).collect();
+        assert_eq!(kinds, vec![admin, PanelKind::item("a.sql")]);
+        assert!(
+            matches!(state.center.info, PanelInfo::Tabs { active_index: 1 }),
+            "the selection stays on the same tab"
+        );
     }
 }

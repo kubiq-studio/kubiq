@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::state::db::activity::{ActivityMenu, ActivityView, INTERVALS};
 use crate::state::db::tree::AdminPanel;
-use crate::state::db::{DbActivityTab, db_activity_from_key, db_activity_key};
+use crate::state::db::{DbActivityTab, db_activity_key};
 use crate::state::new_agent::NewAgentOpen;
 use crate::state::settings::Status;
 use crate::ui::db::activity::ActivityWidgets;
@@ -35,20 +35,9 @@ impl AppState {
             .find_map(|(id, open)| open.db.activity_tab_mut(key).map(|tab| (*id, tab)))
     }
 
-    /// Open a connection's Activity panel, or bring forward the one already open.
+    /// Open a connection's admin tab on its Activity page, or bring the open one forward on it.
     pub fn open_db_activity(&mut self, conn: DbConnId, cx: &mut Context<Self>) {
-        let Some(db) = self.db_mut(cx) else {
-            return;
-        };
-        let key = db_activity_key(conn);
-        if db.activity_tab(&key).is_none() {
-            db.activity.push(DbActivityTab::new(conn));
-            self.pending_panels
-                .push(PanelEdit::Open(PanelKind::DbActivity(key.clone())));
-        }
-        self.pending_panels
-            .push(PanelEdit::Reveal(PanelKind::DbActivity(key)));
-        cx.notify();
+        self.open_db_admin(conn, crate::state::db::AdminPage::Activity, cx);
     }
 
     /// One tick of a panel's poll. Answers whether the panel still exists.
@@ -414,7 +403,6 @@ impl AppState {
         let Some(project) = self.project(cx) else {
             return;
         };
-        self.restore_db_activity(project);
         let Some(db) = self.projects.get(&project).map(|open| &open.db) else {
             return;
         };
@@ -449,37 +437,6 @@ impl AppState {
                 }));
             }
             self.start_db_activity_poll(key, cx);
-        }
-    }
-
-    /// A saved layout names Activity panels this process has no state for: give each its state
-    /// once the connection list is known.
-    fn restore_db_activity(&mut self, project: ProjectId) {
-        let Some(open) = self.projects.get(&project) else {
-            return;
-        };
-        if !open.db.loaded {
-            return;
-        }
-        let restored: Vec<DbConnId> = self
-            .panels
-            .keys()
-            .filter_map(|kind| match kind {
-                PanelKind::DbActivity(key) if open.db.activity_tab(key).is_none() => {
-                    db_activity_from_key(key)
-                }
-                _ => None,
-            })
-            .filter(|conn| {
-                open.db
-                    .connection(*conn)
-                    .is_some_and(|c| c.serves(kubiq_proto::db::AdminFeature::Activity))
-            })
-            .collect();
-        if let Some(open) = self.projects.get_mut(&project) {
-            for conn in restored {
-                open.db.activity.push(DbActivityTab::new(conn));
-            }
         }
     }
 }

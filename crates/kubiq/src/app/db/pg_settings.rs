@@ -14,20 +14,9 @@ impl AppState {
         self.db_mut(cx)?.settings_tab_mut(key)
     }
 
-    /// Open a connection's Settings panel, or bring forward the one already open.
+    /// Open a connection's admin tab on its Settings page, or bring the open one forward on it.
     pub fn open_db_settings_panel(&mut self, conn: DbConnId, cx: &mut Context<Self>) {
-        let Some(db) = self.db_mut(cx) else {
-            return;
-        };
-        let key = db_settings_key(conn);
-        if db.settings_tab(&key).is_none() {
-            db.settings.push(DbSettingsTab::new(conn));
-            self.pending_panels
-                .push(PanelEdit::Open(PanelKind::DbSettings(key.clone())));
-        }
-        self.pending_panels
-            .push(PanelEdit::Reveal(PanelKind::DbSettings(key)));
-        cx.notify();
+        self.open_db_admin(conn, crate::state::db::AdminPage::Settings, cx);
     }
 
     /// Read the settings again: on open and on Refresh.

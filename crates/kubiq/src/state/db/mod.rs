@@ -23,6 +23,7 @@ use kubiq_proto::db::{DbConnState, DbConnection, DbFailure, DbKeystore, Password
 use kubiq_proto::ids::{DbConnId, DbExportId, DbProbeId, DbSessionId};
 
 pub mod activity;
+pub mod admin;
 pub mod analyzer;
 pub mod changes;
 pub mod copy;
@@ -43,6 +44,7 @@ pub mod tree;
 pub mod utility;
 
 pub use activity::{DbActivityTab, db_activity_from_key, db_activity_key};
+pub use admin::{AdminPage, DbAdminTab, db_admin_from_key, db_admin_key};
 pub use form::DbConnForm;
 pub use open_file::{SqliteOpen, SqliteStage, SqliteStep};
 pub use pg_settings::{DbSettingsTab, db_settings_from_key, db_settings_key};
@@ -100,6 +102,7 @@ pub fn db_tab_label(key: &str) -> String {
         None if db_activity_from_key(key).is_some() => "Activity".to_string(),
         None if db_tablespaces_from_key(key).is_some() => "Tablespaces".to_string(),
         None if db_settings_from_key(key).is_some() => "Settings".to_string(),
+        None if db_admin_from_key(key).is_some() => "Admin".to_string(),
         None if object::db_object_from_key(key).is_some() => "Properties".to_string(),
         None => "SQL".to_string(),
     }
@@ -126,7 +129,10 @@ pub struct DbState {
     pub tables: Vec<DbTableTab>,
     /// The SQL tabs open, in the order they were opened.
     pub sqls: Vec<DbSqlTab>,
-    /// The Roles panels open, one per connection at most.
+    /// The admin tabs open, one per connection at most. Each draws the state of its active page
+    /// from the four page lists below.
+    pub admins: Vec<DbAdminTab>,
+    /// The Roles pages open, one per connection at most.
     pub roles: Vec<DbRolesTab>,
     /// The Activity panels open, one per connection at most.
     pub activity: Vec<DbActivityTab>,
@@ -278,6 +284,59 @@ impl DbState {
         self.sqls.iter_mut().find(|tab| tab.session == session)
     }
 
+    pub fn admin_tab(&self, key: &str) -> Option<&DbAdminTab> {
+        self.admins.iter().find(|tab| tab.key == key)
+    }
+
+    pub fn admin_tab_mut(&mut self, key: &str) -> Option<&mut DbAdminTab> {
+        self.admins.iter_mut().find(|tab| tab.key == key)
+    }
+
+    /// Whether the page of `conn` has its state.
+    pub fn has_admin_page(&self, conn: DbConnId, page: AdminPage) -> bool {
+        let key = page.key(conn);
+        match page {
+            AdminPage::Activity => self.activity_tab(&key).is_some(),
+            AdminPage::Roles => self.roles_tab(&key).is_some(),
+            AdminPage::Tablespaces => self.tablespaces_tab(&key).is_some(),
+            AdminPage::Settings => self.settings_tab(&key).is_some(),
+        }
+    }
+
+    /// Give the page of `conn` its state, unless it has one. A new state asks the host for its
+    /// data when its widgets are built.
+    pub fn ensure_admin_page(&mut self, conn: DbConnId, page: AdminPage) {
+        if self.has_admin_page(conn, page) {
+            return;
+        }
+        match page {
+            AdminPage::Activity => self.activity.push(DbActivityTab::new(conn)),
+            AdminPage::Roles => self.roles.push(DbRolesTab::new(conn)),
+            AdminPage::Tablespaces => self.tablespaces.push(DbTablespacesTab::new(conn)),
+            AdminPage::Settings => self.settings.push(DbSettingsTab::new(conn)),
+        }
+    }
+
+    /// Drop the state of every page of `conn`.
+    pub fn drop_admin_pages(&mut self, conn: DbConnId) {
+        self.activity.retain(|tab| tab.conn != conn);
+        self.roles.retain(|tab| tab.conn != conn);
+        self.tablespaces.retain(|tab| tab.conn != conn);
+        self.settings.retain(|tab| tab.conn != conn);
+    }
+
+    /// Whether a page of the admin tab `key` holds changes a close would lose.
+    pub fn admin_close_blocked(&self, key: &str) -> bool {
+        let Some(conn) = db_admin_from_key(key) else {
+            return false;
+        };
+        self.roles_tab(&AdminPage::Roles.key(conn))
+            .is_some_and(|tab| tab.close_blocked())
+            || self
+                .tablespaces_tab(&AdminPage::Tablespaces.key(conn))
+                .is_some_and(|tab| tab.close_blocked())
+    }
+
     pub fn roles_tab(&self, key: &str) -> Option<&DbRolesTab> {
         self.roles.iter().find(|tab| tab.key == key)
     }
@@ -331,6 +390,7 @@ impl DbState {
     pub fn holds_tab(&self, key: &str) -> bool {
         self.table_tab(key).is_some()
             || self.sql_tab(key).is_some()
+            || self.admin_tab(key).is_some()
             || self.roles_tab(key).is_some()
             || self.activity_tab(key).is_some()
             || self.tablespaces_tab(key).is_some()
@@ -351,6 +411,7 @@ impl DbState {
     /// Whether a table tab or a Roles panel is open — what the centre page steps aside for.
     pub fn any_table_open(&self) -> bool {
         !self.tables.is_empty()
+            || !self.admins.is_empty()
             || !self.roles.is_empty()
             || !self.tablespaces.is_empty()
             || !self.settings.is_empty()

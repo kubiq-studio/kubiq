@@ -1,5 +1,5 @@
-//! The Activity panel of an advanced PostgreSQL connection — a centre tab, one per connection,
-//! opened from the explorer's Admin group.
+//! The Activity page of an advanced PostgreSQL connection — a page of its admin tab
+//! (`super::admin`), opened from the explorer's Admin group.
 //!
 //! Top to bottom: the toolbar (database, *Hide idle*, the filter, the poll interval, Pause and
 //! Refresh), four stat tiles with sparklines (sessions, transactions per second, blocks hit, temp
@@ -13,7 +13,7 @@ use gpui::prelude::FluentBuilder as _;
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, InteractiveElement as _, IntoElement,
+    AnyElement, Context, Div, ElementId, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Rgba, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, Window, div, px, uniform_list,
 };
@@ -26,7 +26,6 @@ use crate::state::db::activity::{
 };
 use crate::state::db::db_tab_label;
 use crate::theme::{self, Family, Role};
-use crate::ui::dock::TabInfo;
 use crate::ui::indexed;
 use crate::ui::kit::panel::{Tab, tab_strip};
 use crate::ui::kit::{
@@ -54,22 +53,6 @@ pub struct ActivityWidgets {
 impl ActivityWidgets {
     pub fn of(tab: &DbActivityTab) -> Option<&Self> {
         tab.widgets.as_ref()?.downcast_ref()
-    }
-}
-
-/// The tab: `Activity · <connection>`.
-pub fn tab(app: &AppState, key: &str, cx: &App) -> TabInfo {
-    let label = app
-        .db(cx)
-        .and_then(|db| {
-            let tab = db.activity_tab(key)?;
-            let conn = db.connection(tab.conn)?;
-            Some(format!("Activity \u{b7} {}", conn.config.name))
-        })
-        .unwrap_or_else(|| db_tab_label(key));
-    TabInfo {
-        label: label.into(),
-        ..TabInfo::default()
     }
 }
 

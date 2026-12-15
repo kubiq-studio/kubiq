@@ -203,18 +203,11 @@ pub enum PanelKind {
     /// One SQL editor tab, named by its session — `dbsql:<session id>`. A bottom-dock tab, several
     /// at once.
     DbSql(String),
-    /// One connection's Roles panel (PostgreSQL advanced mode), named by its key —
-    /// `state/db`'s `db_roles_key`, `dbroles:<conn>`. A centre tab, one per connection.
-    DbRoles(String),
-    /// One connection's Activity panel (PostgreSQL advanced mode), named by its key —
-    /// `state/db`'s `db_activity_key`, `dbactivity:<conn>`. A centre tab, one per connection.
-    DbActivity(String),
-    /// One connection's Tablespaces panel (PostgreSQL advanced mode), named by its key —
-    /// `dbtablespaces:<conn>`. A centre tab, one per connection.
-    DbTablespaces(String),
-    /// One connection's read-only Settings panel (PostgreSQL advanced mode), named by its key —
-    /// `dbsettings:<conn>`. A centre tab, one per connection.
-    DbSettings(String),
+    /// One connection's admin tab (advanced mode, `inbox-unified-explorer` §7.1), named by its key
+    /// — `state/db/admin.rs`'s `db_admin_key`, `dbadmin:<conn>`. A centre tab, one per connection.
+    /// Its subtabs are the admin pages the engine serves: Activity, Roles (Logins and users),
+    /// Tablespaces, Settings. The active page is `DbAdminTab::page`, not part of the key.
+    DbAdmin(String),
     /// One plan analyzer tab (`state/db/analyzer.rs`), named by its key — `dbplan:<session>`.
     /// A centre tab, several at once. Never saved into a layout, like [`Self::Browser`].
     DbPlan(String),
@@ -269,14 +262,15 @@ impl PanelKind {
     /// The name every SQL tab answers, on [`Self::DB_TABLE`]'s terms.
     pub const DB_SQL: &'static str = "kubiq.db.sql";
 
-    /// The name every Roles panel answers, on [`Self::DB_TABLE`]'s terms.
-    pub const DB_ROLES: &'static str = "kubiq.db.roles";
-    /// The name every Activity panel answers, on [`Self::DB_TABLE`]'s terms.
-    pub const DB_ACTIVITY: &'static str = "kubiq.db.activity";
-    /// The name every Tablespaces panel answers, on [`Self::DB_TABLE`]'s terms.
-    pub const DB_TABLESPACES: &'static str = "kubiq.db.tablespaces";
-    /// The name every Settings panel answers, on [`Self::DB_TABLE`]'s terms.
-    pub const DB_SETTINGS: &'static str = "kubiq.db.settings";
+    /// The name every admin tab answers, on [`Self::DB_TABLE`]'s terms.
+    pub const DB_ADMIN: &'static str = "kubiq.db.admin";
+    /// What a saved layout from before the admin tab named the Roles, Activity, Tablespaces and
+    /// Settings panels. Each restores as its connection's admin tab, on that page
+    /// (`ui::dock::leaf`).
+    pub const LEGACY_DB_ROLES: &'static str = "kubiq.db.roles";
+    pub const LEGACY_DB_ACTIVITY: &'static str = "kubiq.db.activity";
+    pub const LEGACY_DB_TABLESPACES: &'static str = "kubiq.db.tablespaces";
+    pub const LEGACY_DB_SETTINGS: &'static str = "kubiq.db.settings";
     /// The name every plan analyzer tab answers, on [`Self::DB_TABLE`]'s terms.
     pub const DB_PLAN: &'static str = "kubiq.db.plan";
     /// The name every object panel answers, on [`Self::DB_TABLE`]'s terms.
@@ -325,10 +319,7 @@ impl PanelKind {
             | PanelKind::Item(_)
             | PanelKind::DbTable(_)
             | PanelKind::DbSql(_)
-            | PanelKind::DbRoles(_)
-            | PanelKind::DbActivity(_)
-            | PanelKind::DbTablespaces(_)
-            | PanelKind::DbSettings(_)
+            | PanelKind::DbAdmin(_)
             | PanelKind::DbPlan(_)
             | PanelKind::DbObject(_)
             | PanelKind::Browser(_)
@@ -359,10 +350,7 @@ impl PanelKind {
             | PanelKind::Item(_)
             | PanelKind::DbTable(_)
             | PanelKind::DbSql(_)
-            | PanelKind::DbRoles(_)
-            | PanelKind::DbActivity(_)
-            | PanelKind::DbTablespaces(_)
-            | PanelKind::DbSettings(_)
+            | PanelKind::DbAdmin(_)
             | PanelKind::DbPlan(_)
             | PanelKind::DbObject(_)
             | PanelKind::Browser(_)
@@ -425,10 +413,7 @@ impl PanelKind {
             PanelKind::GitDiff => "kubiq.git.diff",
             PanelKind::DbTable(_) => Self::DB_TABLE,
             PanelKind::DbSql(_) => Self::DB_SQL,
-            PanelKind::DbRoles(_) => Self::DB_ROLES,
-            PanelKind::DbActivity(_) => Self::DB_ACTIVITY,
-            PanelKind::DbTablespaces(_) => Self::DB_TABLESPACES,
-            PanelKind::DbSettings(_) => Self::DB_SETTINGS,
+            PanelKind::DbAdmin(_) => Self::DB_ADMIN,
             PanelKind::DbPlan(_) => Self::DB_PLAN,
             PanelKind::DbObject(_) => Self::DB_OBJECT,
             PanelKind::DbJobs => "kubiq.db.jobs",
@@ -518,10 +503,7 @@ impl PanelKind {
         match self {
             PanelKind::DbTable(key)
             | PanelKind::DbSql(key)
-            | PanelKind::DbRoles(key)
-            | PanelKind::DbActivity(key)
-            | PanelKind::DbTablespaces(key)
-            | PanelKind::DbSettings(key)
+            | PanelKind::DbAdmin(key)
             | PanelKind::DbPlan(key)
             | PanelKind::DbObject(key) => Some(key.as_str()),
             _ => None,
@@ -634,10 +616,7 @@ impl PanelKind {
             PanelKind::DbJobs => at.has_project && self.lens_admits(at),
             PanelKind::DbTable(_)
             | PanelKind::DbSql(_)
-            | PanelKind::DbRoles(_)
-            | PanelKind::DbActivity(_)
-            | PanelKind::DbTablespaces(_)
-            | PanelKind::DbSettings(_)
+            | PanelKind::DbAdmin(_)
             | PanelKind::DbPlan(_)
             | PanelKind::DbObject(_) => at.has_project && at.file_open && self.lens_admits(at),
             // A browser tab is drawn in every mode, while the project still holds it
@@ -720,10 +699,7 @@ impl PanelKind {
                 PanelKind::Explorer
                     | PanelKind::DbTable(_)
                     | PanelKind::DbSql(_)
-                    | PanelKind::DbRoles(_)
-                    | PanelKind::DbActivity(_)
-                    | PanelKind::DbTablespaces(_)
-                    | PanelKind::DbSettings(_)
+                    | PanelKind::DbAdmin(_)
                     | PanelKind::DbPlan(_)
                     | PanelKind::DbObject(_)
                     | PanelKind::Board(_)
@@ -743,10 +719,7 @@ impl PanelKind {
                 | PanelKind::Item(_)
                 | PanelKind::DbTable(_)
                 | PanelKind::DbSql(_)
-                | PanelKind::DbRoles(_)
-                | PanelKind::DbActivity(_)
-                | PanelKind::DbTablespaces(_)
-                | PanelKind::DbSettings(_)
+                | PanelKind::DbAdmin(_)
                 | PanelKind::DbPlan(_)
                 | PanelKind::DbObject(_)
                 | PanelKind::DbJobs

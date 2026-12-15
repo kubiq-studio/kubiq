@@ -107,7 +107,7 @@ copies that text, and **Open in SQL editor** opens it in a new SQL tab, to run t
 The edits stay pending in the table tab. A table with no primary key says so with a badge ("edits match on all columns"). Paging, refresh and filtering refuse while edits are pending.
 
 **A close never drops pending changes silently.** `⌘W`, ×, *Close others*, *Close all* and a dock
-removal bring back a table tab with pending edits or a Roles panel with a batch, and ask on the
+removal bring back a table tab with pending edits or an admin tab with a batch, and ask on the
 "Unsaved changes" confirm. Discard closes it. A SQL tab closes at once (its text is a draft).
 
 **Read-only is visible, and enforced elsewhere.** A table tab is read-only when its connection is,
@@ -116,7 +116,7 @@ connection's table. A read-only tab hides `+ Row`, Delete and Apply, and its sid
 row without editing it.
 
 **An advanced connection adds administration.** Its property views, the pending batch,
-the Admin group and its panels, the object panels, and the maintenance, backup, restore, import and
+the Admin group and the admin tab, the object panels, and the maintenance, backup, restore, import and
 export jobs belong to [DB advanced mode](./workbench-db-advanced.md).
 
 **A SQL tab runs what the cursor is on.** Several tabs can be open at once in the centre, each
@@ -244,24 +244,24 @@ the filter and `db_menu_entries`, all pure; `Node` implements the generic tree's
 `visible` and the cursor moves are `state/tree.rs`'s, `DbTreeState::view` is its `TreeState` (the
 filter, the cursor by node id, the scroll and the focus), and `Node::uri` and `Node::describe` give a
 node's `data/<conn>/…` address and its shared `state/node.rs` form), `table.rs`, `sql.rs` (including `pick`, the pure Run
-rule), `pending.rs` (the edit buffer), `changes.rs` (the pending batch of the property views and the Roles panel), `roles.rs` (the Roles panel: `DbRolesTab`, the role edits and `role_ddl`), `form.rs` and `open_file.rs` (a project file opened as
+rule), `pending.rs` (the edit buffer), `changes.rs` (the pending batch of the property views and the Roles page), `roles.rs` (the Roles page: `DbRolesTab`, the role edits and `role_ddl`), `form.rs` and `open_file.rs` (a project file opened as
 SQLite: `is_sqlite_name`, the header, and `DbState::sqlite_step`, which answers wait, reveal,
 create or missing as the header and the list arrive; `app/db/explorer.rs` drives it from the
 `ProjectFileContents` and `DbConnectionsListed` arms, and a header read is not queued for an
 editor tab). `app/db/` holds the handlers: `mod.rs` is
 the only place a `Db*` message is built and `receive_db` the only place its replies arrive, called
 from `app/wire.rs`; `close_active_db_tab()` answers `⌘W` (`close_active_editor()` asks it first) and
-raises `FileDialog::DiscardChanges` for a tab with pending edits, as `closed_db_panel` does for a × or a dock close, and `discard_db_tab` is the answer Discard; `explorer.rs`, `table.rs`, `sql.rs` and `settings.rs` own their gestures, `table_props.rs` the property views' batch, and `roles.rs` the Roles panel (`receive_db` routes a `DbAdminApplied` to the panel that sent it, by request).
+raises `FileDialog::DiscardChanges` for a tab with pending edits, as `closed_db_panel` does for a × or a dock close, and `discard_db_tab` is the answer Discard; `explorer.rs`, `table.rs`, `sql.rs` and `settings.rs` own their gestures, `table_props.rs` the property views' batch, and `roles.rs` the Roles page (`receive_db` routes a `DbAdminApplied` to the panel that sent it, by request).
 `ui/db/` draws: `explorer.rs`, `table.rs` with `grid.rs`, `cell_input.rs`, `json.rs` and
 `table_props.rs` (the view strip and the property views of an advanced connection) and
-`table_edit.rs` (the Pending strip, the property dialogs and the apply confirm), `roles.rs` (the Roles panel), `sql.rs`
+`table_edit.rs` (the Pending strip, the property dialogs and the apply confirm), `roles.rs` (the Roles page), `sql.rs`
 with `results.rs` and `plan.rs`, `conn_form.rs`, `settings.rs`, and `keys.rs` for the actions and
 bindings in the `DbTable` and `DbSql` key contexts. Widgets that need a `Window` are queued and built
 in `render`. A table or SQL tab mints a `DbSessionId` when it opens and every request carries it, so
 a reply for a closed tab is discarded by id; a run mints a `DbQueryId`, which is also what
 Stop cancels by. The mode is registered in `ui/rail.rs`'s `modes()` straight after Git, with
 `RailMode::DB` (`state/workbench.rs`), `View::Db` (`state/nav.rs`) and the `PanelKind` arms in
-`state/dock.rs` (`DbTable`, `DbSql`, `DbRoles`, `DbTablespaces`, `DbSettings` and `DbActivity`, keyed `dbroles:<conn>`, `dbtablespaces:<conn>`, `dbsettings:<conn>` and `dbactivity:<conn>`, and `DbJobs`, one per window, not restored). The Tablespaces and Settings panels are `tablespaces.rs` and `pg_settings.rs` in `app/db/` and `ui/db/`. Its colours are the `db_*` theme tokens, listed in
+`state/dock.rs` (`DbTable`, `DbSql`, `DbAdmin`, keyed `dbadmin:<conn>`, one per connection, and `DbJobs`, one per window, not restored). The admin tab is `admin.rs` in `state/db/`, `app/db/` and `ui/db/`. Its pages are `activity.rs`, `roles.rs`, `tablespaces.rs` and `pg_settings.rs` there. Its colours are the `db_*` theme tokens, listed in
 [UI and design](../tech/ui-and-design.md).
 
 ## The SQL MCP servers
@@ -411,7 +411,7 @@ Views, sequences, triggers and check constraints are never written. The DBML's r
 | A write reaches a read-only session | The AST check refuses it with `ReadOnly` naming the rule; failing that, the engine refuses it |
 | A statement runs past its timeout | The reply is `Timeout` |
 | Stop is pressed | The running statement ends `Cancelled` |
-| A batch of edits fails at one statement | The whole batch rolls back. The failing edit's or change's index is reported: a table tab and the Roles panel show that change's preview, a password masked |
+| A batch of edits fails at one statement | The whole batch rolls back. The failing edit's or change's index is reported: a table tab and the Roles page show that change's preview, a password masked |
 | A result is past the row or size cap | The rows are cut and the result is marked truncated |
 | A connection is removed or edited | Its sessions close and its open tabs are closed |
 | A window closes | Its sessions are dropped |
