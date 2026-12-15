@@ -150,8 +150,20 @@ How it works:
 - **What is dropped.** Variables that belong to the probe's shell and not to the user: `SHLVL`,
   `PWD`, `OLDPWD`, `_`, the prompt variables, `TERM_SESSION_ID`, and anything else on a fixed deny
   list.
-- **The merge.** The captured variables override Kubiq's own. Variables the channel sets (a pane's
-  `TERM`, a kernel's connection file) and the model sets override the captured ones.
+- **Secrets stay out of a confined run.** A profile often exports tokens, and a confined agent
+  that reads them can use them outside its sandbox. So a run under the `isol8` kind drops every
+  captured variable that matches a shipped secrets deny list: names ending in `_TOKEN`, `_SECRET`,
+  `_PASSWORD`, `_API_KEY` or `_ACCESS_KEY`, plus named ones such as `AWS_SECRET_ACCESS_KEY`,
+  `AWS_SESSION_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN`, `NPM_TOKEN` and `ANTHROPIC_API_KEY`. This covers
+  confined agents and the runs they start under the origin rule. A harness loses nothing: its own
+  credential comes from its account through agent-manager, not from the environment. A `user` run
+  gets the captured variables unfiltered, as a terminal does.
+- **`environment.toml` is the override.** Its `[env]` table wins over the captured variables and
+  over the deny list. A variable the user wrote there by hand is a deliberate choice, so a confined
+  run that needs one token gets it from there.
+- **The merge order.** Each layer overrides the one before it: Kubiq's own environment, the captured
+  variables less the dropped ones, `environment.toml`, the variables the model sets, the variables
+  the channel sets (a pane's `TERM`, a kernel's connection file).
 - **Where it is shown.** Only where it changes something. The host reports whether the captured
   environment differs from its own: it differs on macOS and on Linux when Kubiq starts from the
   desktop, and it does not differ when Kubiq starts from a terminal. Windows takes its environment
@@ -284,6 +296,11 @@ The `other-user` kind is registered and disabled from phase 0, and no phase enab
   only on a host where the login shell's environment differs from Kubiq's own. **Cost:** a second
   startup probe result to keep, and a user can see a process behave differently from the same
   command in a pane until they pick Login shell.
+- A run under `isol8` drops captured variables that match a shipped secrets deny list, and a `user`
+  run keeps them. **Cost:** a deny list matches names, so a secret with an unusual name passes, and
+  a confined tool that needs a listed variable fails until the user adds it to `environment.toml`.
+- `environment.toml` stays, as the override that wins over the capture and over the deny list.
+  **Cost:** two sources for one variable, and the user has to know which one wins.
 - The `other-user` kind is reserved and disabled. **Cost:** a kind that ships and does nothing, so
   the Settings page has to explain it.
 - Each channel adds the grants a confined run of it needs. **Cost:** every channel carries a small
@@ -307,11 +324,6 @@ The `other-user` kind is registered and disabled from phase 0, and no phase enab
    does the drone channel offer `user` only?
 7. Whether environment kinds (`env`) and security kinds (`isol8`, `sudo`) share one picker, or an
    environment is a second axis.
-8. Secrets in the login environment. A profile often exports tokens (`GITHUB_TOKEN`, cloud keys).
-   Login shell hands them to every process of that instance, as a terminal does. For a confined agent
-   that may defeat the confinement. A deny list, an allow list, or a warning on the instance?
-9. Whether the captured environment replaces the variables half of `environment.toml`, or the file
-   stays as the override that wins over the capture.
 
 ## Related docs
 
