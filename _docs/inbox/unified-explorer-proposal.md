@@ -156,7 +156,7 @@ The seeded lenses:
 |---|---|---|---|---|---|
 | All | every source | all | all | all | — |
 | IDE | project files | all | all | Explorer, Outline, Search, References | Folder, File |
-| KB | KB sources outside the project; project files under a KB folder | documents | documents, files | Explorer, Outline | Document |
+| KB | KB sources outside the project; project files under a KB folder | documents | documents only | Explorer, Outline | Document |
 | DB | relational and document connections; the query store; project files | query files only, in project files | object, admin, query, plan | Explorer, Jobs | Connection, Database, Schema, Table, View, Function, Collection, QueryFile |
 | Storage | object connections | all | listing, preview | Explorer, Transfers | Prefix, Object |
 
@@ -170,6 +170,9 @@ are drawn on every project screen today. An edition registers its own lenses.
 - **A lens hides, it does not close.** A tab or a panel that the lens filter refuses stays open
   with its state, and it comes back in a lens that admits it. A region with nothing visible
   collapses while the lens is on screen.
+- **A hidden tab with unsaved changes stays visible as a mark.** The tab strip of a group shows
+  one mark with the count of its hidden unsaved tabs. A press lists them, and picking one opens it
+  through §8.2. The mark is absent when no hidden tab has unsaved changes.
 - **Each lens remembers its last active tab.** A switch to a lens activates that tab again. If it
   was closed meanwhile, the group shows its next visible tab.
 - `is_drawn` stops gating item tabs by mode. It asks the lens filter.
@@ -363,7 +366,8 @@ Phase 1 already writes the workspace into `NodeUri`, so Phase 2 needs no migrati
 ## 14. Decisions taken
 
 1. Tabs belong to the Explore workbench, not to a lens. All lenses share one layout. A lens filters
-   panels and tab kinds, and it remembers its last active tab.
+   panels and tab kinds, and it remembers its last active tab. A mark counts the hidden tabs with
+   unsaved changes. The KB lens shows document tabs only.
 2. The rail stays. Each lens is drawn as a normal mode. All is the default lens.
 3. Git, Tasks, Agents and Teams stay full modes.
 4. A lens filters roots and, where it says so, part of the leaves. Each node kind has a home lens.
