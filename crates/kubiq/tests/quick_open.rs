@@ -298,7 +298,7 @@ fn a_file_crumb_reveals_its_folder(cx: &mut TestAppContext) {
         state.toggle_root_fold(RootKind::Files, cx)
     });
     fixture.with(cx, |state, _, cx| {
-        state.reveal_crumb(CrumbTarget::File("src".into()), cx)
+        state.reveal_crumb(CrumbTarget::File("src".into()), None, cx)
     });
     fixture.state.read_with(cx, |state, cx| {
         assert!(!state.workbench.folded_roots.contains(&RootKind::Files));
@@ -319,7 +319,7 @@ fn a_kb_crumb_reveals_its_folder_in_a_lens_that_shows_it(cx: &mut TestAppContext
     fixture.with(cx, |state, _, cx| state.set_rail_mode(RailMode::IDE, cx));
     let folder = KbDocKey::new(source, "guide");
     fixture.with(cx, |state, _, cx| {
-        state.reveal_crumb(CrumbTarget::Kb(folder.clone()), cx)
+        state.reveal_crumb(CrumbTarget::Kb(folder.clone()), None, cx)
     });
     assert!(fixture.shows(RootKind::Kb, cx));
     fixture.state.read_with(cx, |state, cx| {
@@ -340,7 +340,7 @@ fn a_query_crumb_reveals_the_store(cx: &mut TestAppContext) {
         state.toggle_root_fold(RootKind::Queries, cx)
     });
     fixture.with(cx, |state, _, cx| {
-        state.reveal_crumb(CrumbTarget::Query("top.sql".into()), cx)
+        state.reveal_crumb(CrumbTarget::Query("top.sql".into()), None, cx)
     });
     assert!(fixture.shows(RootKind::Queries, cx));
     fixture.state.read_with(cx, |state, _| {

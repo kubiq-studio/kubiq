@@ -1176,6 +1176,7 @@ impl AppState {
                 _ => {}
             },
             PanelKind::Item(item) if item.is_foreign() => match row {
+                "Hide" => self.hide_foreign_item(item, cx),
                 "Close" => self.close_foreign_item(item, cx),
                 "Save" => self.save_foreign_item(item, cx),
                 _ => {}

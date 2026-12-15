@@ -47,8 +47,20 @@ impl AppState {
         // The workspace the link names, else the one on screen (§11). From here the destination
         // names the root it lands in, as the window's own destinations do.
         let root = self.link_root(&dest, cx);
+        // A workspace no open root answers to lands in the one on screen, and says so.
+        let unknown = dest
+            .workspace
+            .take()
+            .filter(|name| self.resolve_workspace(dest.project, name, cx).is_none());
+        if let Some(name) = unknown {
+            let shown = self.root_label(root, cx);
+            self.toast(
+                crate::state::settings::Status::Warning,
+                &format!("\u{2387} {name} is not open. Kubiq shows \u{2387} {shown}."),
+                cx,
+            );
+        }
         dest.project = root;
-        dest.workspace = None;
         if self.project(cx) != Some(root) {
             let shown = WindowRegistry::read(cx).shown_root(self.window_id, root);
             match shown {

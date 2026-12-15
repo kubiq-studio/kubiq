@@ -75,8 +75,9 @@ connection, or the Test's thread, and is killed when it goes. A SQLite connectio
 
 **A connection parameter may bind the workspace** (§11, `D271`): a dial and a Test put the shown
 workspace into `{workspace}` (its name, `main` for the main one) and `{branch}` (git's branch in its
-folder), made safe (`feat/storage` → `feat_storage`). A bound session serves one workspace, and a
-job from another one dials again. Agents and an edition's reach bind the main workspace.
+folder, or the short commit id on a detached `HEAD`), made safe and kept distinct (`feat_storage`
+stays, `feat/storage` → `feat_storage_943e49`). A session is bound when it is made, and serves one
+workspace. A job from another one dials again. Agents and an edition's reach bind the main workspace.
 
 **A password is typed and never read back.** The form's password field is empty on open even when
 one is saved; beside it a word says `saved` or `not saved`. Saving with nothing typed keeps the

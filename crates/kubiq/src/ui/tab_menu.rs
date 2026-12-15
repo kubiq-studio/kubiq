@@ -80,9 +80,10 @@ pub fn rows_for(
         // A query store file has no path on this machine and no file buffer. Hide closes the tab
         // and keeps its SQL tab and results. Close ends its session too.
         PanelKind::Item(item) if item.is_store_query() => vec!["Hide", "Close"],
-        // A tab that reads from another workspace (§11) closes and saves alone. Its workspace
-        // rows (Follow, Open in) come after these, from `AppState::tab_workspace_rows`.
-        PanelKind::Item(item) if item.is_foreign() => vec!["Close", "Save"],
+        // A tab that reads from another workspace (§11) hides, closes and saves alone. Hide keeps
+        // the buffer that workspace holds for it. Close drops it. Its workspace rows (Follow,
+        // Open in, Compare with) come after these, from `AppState::tab_workspace_rows`.
+        PanelKind::Item(item) if item.is_foreign() => vec!["Hide", "Close", "Save"],
         PanelKind::Item(item) if !item.is_doc() && held.is_some() => {
             let mut rows = Vec::new();
             if !pinned {

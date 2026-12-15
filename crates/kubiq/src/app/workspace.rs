@@ -509,6 +509,23 @@ impl AppState {
         self.projects.get(&root).map(|open| &open.explorer)
     }
 
+    /// Whether a tab of another workspace reads from a root this window does not hold open: the
+    /// workspace was removed, or the window cannot open it (`settle_foreign_items`).
+    pub fn item_root_unavailable(&self, item: &ItemKey) -> bool {
+        item.workspace
+            .is_some_and(|root| !self.projects.contains_key(&root))
+    }
+
+    /// What a tab of a root that is not open says in place of its buffer.
+    pub fn item_unavailable_text(&self, item: &ItemKey, cx: &App) -> String {
+        let path = crate::state::editor::from_tab_key(&item.tab).0;
+        let name = item
+            .workspace
+            .map(|root| self.root_label(root, cx))
+            .unwrap_or_default();
+        format!("Open failed: \u{2387} {name} is not open, so {path} cannot be read.")
+    }
+
     /// The branch mark an item tab wears: the name of the workspace it reads from, while that is
     /// not the workspace on screen. `None` for every other tab.
     pub fn item_branch_mark(&self, item: &ItemKey, cx: &App) -> Option<String> {
@@ -663,12 +680,38 @@ impl AppState {
         self.select_file(path, cx);
     }
 
-    /// Close a tab that reads from another workspace. The file stays open in that workspace.
-    pub fn close_foreign_item(&mut self, item: &ItemKey, cx: &mut Context<Self>) {
+    /// **Hide** a tab that reads from another workspace. The buffer stays in that workspace's
+    /// editor, so a later **Open in ⎇ …** shows it again with its edits.
+    pub fn hide_foreign_item(&mut self, item: &ItemKey, cx: &mut Context<Self>) {
         self.item_facets.remove(item);
         self.pending_panels
             .push(PanelEdit::Close(PanelKind::Item(item.clone())));
         cx.notify();
+    }
+
+    /// **Close** a tab that reads from another workspace, and drop the buffer that workspace held
+    /// for it. A buffer that is a tab of that workspace too stays. A buffer with unsaved edits is
+    /// refused with a toast.
+    pub fn close_foreign_item(&mut self, item: &ItemKey, cx: &mut Context<Self>) {
+        let Some(root) = item.workspace else {
+            return;
+        };
+        if self.item_file(item, cx).is_some_and(|file| file.dirty()) {
+            let path = crate::state::editor::from_tab_key(&item.tab).0;
+            self.toast(
+                crate::state::settings::Status::Error,
+                &format!("Close failed: {path} has unsaved changes. Save it, or hide the tab."),
+                cx,
+            );
+            return;
+        }
+        if let Some(open) = self.projects.get_mut(&root)
+            && let Some(at) = open.editor.index_of_key(&item.tab)
+            && open.editor.open[at].backing
+        {
+            open.editor.close(at);
+        }
+        self.hide_foreign_item(item, cx);
     }
 
     /// Write a tab that reads from another workspace back to that workspace's folder. A buffer
@@ -677,7 +720,15 @@ impl AppState {
         let Some(root) = item.workspace else {
             return;
         };
+        // A ⌘S that does nothing looks like a save, so every refusal says why.
+        let path = crate::state::editor::from_tab_key(&item.tab).0;
         let Some(file) = self.item_file(item, cx) else {
+            let name = self.root_label(root, cx);
+            self.toast(
+                crate::state::settings::Status::Error,
+                &format!("Save failed: {path} is not open in \u{2387} {name}"),
+                cx,
+            );
             return;
         };
         if let Some(refusal) = file.save_refusal() {
@@ -690,6 +741,11 @@ impl AppState {
             return;
         }
         let Some(buffer) = file.buffer() else {
+            self.toast(
+                crate::state::settings::Status::Error,
+                &format!("Save failed: {path} has no text to write"),
+                cx,
+            );
             return;
         };
         let text = buffer.read(cx).value().to_string();
@@ -724,7 +780,8 @@ impl AppState {
     }
 
     /// Open `path` in a root's editor without a panel, and ask the host for its bytes. A path the
-    /// editor holds already is left as it is.
+    /// editor holds already is left as it is. The new buffer is a backing buffer
+    /// (`OpenFile::backing`), not a tab of that root.
     fn read_in_root(&mut self, root: ProjectId, path: &str, cx: &mut Context<Self>) {
         let markdown_open = self.markdown_open(path, cx);
         let Some(open) = self.projects.get_mut(&root) else {
@@ -733,7 +790,8 @@ impl AppState {
         if open.editor.index_of(path).is_some() {
             return;
         }
-        open.editor.open_pending(path, markdown_open);
+        let at = open.editor.open_pending(path, markdown_open);
+        open.editor.open[at].backing = true;
         self.bus.send(Message::ReadProjectFile {
             project_id: root,
             rel_path: path.to_string(),
@@ -744,9 +802,16 @@ impl AppState {
     /// Give every tab that reads from another workspace its root and its buffer: a restored
     /// arrangement names them before either is open. Runs each frame before the panel edits.
     pub(super) fn settle_foreign_items(&mut self, cx: &mut Context<Self>) {
+        // A tab whose close is queued would read its buffer back after Close dropped it.
+        let closing = |kind: &PanelKind| {
+            self.pending_panels
+                .iter()
+                .any(|edit| matches!(edit, PanelEdit::Close(closed) if closed == kind))
+        };
         let foreign: Vec<ItemKey> = self
             .panels
             .keys()
+            .filter(|kind| !closing(kind))
             .filter_map(|kind| kind.item_key())
             .filter(|item| item.is_foreign())
             .cloned()
@@ -836,12 +901,23 @@ impl AppState {
                 (Some(Ok(old)), Some(Ok(new))) => Ok(crate::devtools::diff::line_diff(&old, &new)),
                 (Some(Err(reason)), _) | (_, Some(Err(reason))) => Err(reason),
                 (old, new) => {
+                    let mut closed = None;
                     for (root, side) in [(other, &old), (shown, &new)] {
-                        if side.is_none() && self.ensure_item_root(root, cx) {
-                            self.read_in_root(root, &path, cx);
+                        if side.is_none() {
+                            match self.ensure_item_root(root, cx) {
+                                true => self.read_in_root(root, &path, cx),
+                                false => closed = Some(root),
+                            }
                         }
                     }
-                    continue;
+                    // A workspace the window cannot open never answers: the tab fails.
+                    match closed {
+                        Some(root) => Err(format!(
+                            "\u{2387} {} is not open",
+                            self.root_label(root, cx)
+                        )),
+                        None => continue,
+                    }
                 }
             };
             let key = tab_key(&path, Subject::Compare(other));

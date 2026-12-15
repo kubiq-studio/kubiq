@@ -89,6 +89,7 @@ fn breadcrumb(app: &AppState, item: &ItemKey, cx: &mut Context<AppState>) -> Opt
             );
         }
         let target = crumb.target;
+        let workspace = item.workspace;
         let colour = match ix == last {
             true => theme::text(),
             false => theme::text_muted(),
@@ -108,7 +109,7 @@ fn breadcrumb(app: &AppState, item: &ItemKey, cx: &mut Context<AppState>) -> Opt
                     gpui_component::tooltip::Tooltip::new("Reveal in Explorer").build(window, cx)
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.reveal_crumb(target.clone(), cx);
+                    this.reveal_crumb(target.clone(), workspace, cx);
                 }))
                 .child(crumb.label),
         );
@@ -174,6 +175,11 @@ pub fn render_content(
         // A tab of another workspace draws the buffer that workspace's editor holds (§11).
         (false, true) => match app.item_file(item, cx) {
             Some(file) => super::viewer::render(app, file, window, cx),
+            // The frame's settle opens the tab's root before this draws. A root that is still
+            // not open cannot be opened by this window, so the tab says so.
+            None if app.item_root_unavailable(item) => {
+                super::viewer::note(app.item_unavailable_text(item, cx), theme::danger())
+            }
             None => super::kit::loading("item-foreign", Some("Loading …")).into_any_element(),
         },
         (false, false) => super::editor::render_file(app, &item.tab, window, cx),

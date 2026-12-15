@@ -520,17 +520,24 @@ impl AppState {
 
     /// Reveal the node a breadcrumb crumb names in the explorer, through the path Reveal in
     /// Explorer takes for its source.
+    ///
+    /// `workspace` is the root the item tab reads from (`ItemKey::workspace`). A file crumb of a
+    /// tab of another workspace reveals the path in that workspace.
     pub fn reveal_crumb(
         &mut self,
         target: crate::state::item::CrumbTarget,
+        workspace: Option<ProjectId>,
         cx: &mut Context<Self>,
     ) {
         use crate::state::item::CrumbTarget;
         match target {
             CrumbTarget::File(path) => {
-                if let Some(project) = self.project(cx) {
+                if let Some(root) = workspace.or_else(|| self.project(cx)) {
                     let view = crate::state::nav::View::Explorer { path };
-                    self.navigate(crate::state::nav::Destination::new(project, view), cx);
+                    let mut dest =
+                        crate::state::nav::Destination::new(self.project_of(root, cx), view);
+                    dest.workspace = workspace.map(|root| root.to_string());
+                    self.navigate(dest, cx);
                 }
             }
             CrumbTarget::Kb(key) => self.reveal_kb_key(key, cx),
@@ -653,7 +660,15 @@ impl AppState {
         let wanted: Vec<String> = self
             .projects
             .get(&project)
-            .map(|open| open.editor.open.iter().map(|file| file.key()).collect())
+            .map(|open| {
+                // A backing buffer serves another root's tab and is not a tab of this root.
+                open.editor
+                    .open
+                    .iter()
+                    .filter(|file| !file.backing)
+                    .map(|file| file.key())
+                    .collect()
+            })
             .unwrap_or_default();
 
         for kind in self.panels.keys() {
@@ -1104,8 +1119,12 @@ impl AppState {
             }
             // A mode's own panels belong to that mode's blob. Putting one back here would leave a
             // panel this mode hides in this mode's tree.
+            // A tab from another workspace has no tab key, but it is a file tab all the same.
             let restorable = !kind.is_mode_owned()
-                && (kind.pane().is_some() || kind.tab_key().is_some() || on_screen.contains(&kind));
+                && (kind.pane().is_some()
+                    || kind.tab_key().is_some()
+                    || kind.item_key().is_some_and(|item| item.is_foreign())
+                    || on_screen.contains(&kind));
             if restorable {
                 let home = kind.home_in(self.workbench.rail_mode);
                 dock::add(&dock, &panel, home, window, cx);

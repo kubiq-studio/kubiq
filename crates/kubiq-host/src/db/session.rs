@@ -89,14 +89,23 @@ pub const WORKSPACE_PLACEHOLDER: &str = "{workspace}";
 pub const BRANCH_PLACEHOLDER: &str = "{branch}";
 
 /// A name made safe for a database parameter: every character that is not an ASCII letter, a
-/// digit or `_` becomes `_`. `feat/storage` becomes `feat_storage`.
+/// digit or `_` becomes `_`. A name that changed also gets `_` and six hex digits of a hash of
+/// the original name, so two names do not share a database. `feat_storage` stays as it is, and
+/// `feat/storage` becomes `feat_storage_943e49`.
 pub fn safe_name(name: &str) -> String {
-    name.chars()
-        .map(|c| match c.is_ascii_alphanumeric() || c == '_' {
-            true => c,
-            false => '_',
-        })
-        .collect()
+    let safe = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    if name.chars().all(safe) {
+        return name.to_string();
+    }
+    let readable: String = name
+        .chars()
+        .map(|c| if safe(c) { c } else { '_' })
+        .collect();
+    // FNV-1a, 32 bits: stable across builds and platforms, unlike the std hasher.
+    let hash = name.bytes().fold(0x811c_9dc5_u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    });
+    format!("{readable}_{:06x}", hash >> 8)
 }
 
 /// Put the workspace into the parameters that hold a placeholder: the host, the instance, the
@@ -135,7 +144,9 @@ pub fn bind(config: &mut ConnectionConfig, workspace: &str, branch: &str) -> boo
 
 /// Bind a connection to a workspace: the linked one named, else the main workspace in
 /// `project_path`, named `main`. The branch is what git reads in the folder, else the recorded
-/// branch, else the workspace's name. Answers whether a parameter held a placeholder.
+/// branch, else the workspace's name. On a detached `HEAD` git reads the short commit id, so the
+/// binding never takes a recorded branch that is no longer checked out. Answers whether a
+/// parameter held a placeholder.
 pub fn bind_workspace(
     config: &mut ConnectionConfig,
     workspace: Option<&Workspace>,
@@ -155,10 +166,11 @@ pub fn bind_workspace(
     bind(config, name, &branch)
 }
 
-/// The branch checked out in a folder, when version control is in the build.
+/// The branch checked out in a folder, or the short commit id on a detached `HEAD`, when version
+/// control is in the build.
 #[cfg(feature = "git")]
 fn head_branch(folder: &Path) -> Option<String> {
-    crate::git::worktree::head_branch(folder)
+    crate::git::worktree::head_name(folder)
 }
 
 #[cfg(not(feature = "git"))]
@@ -421,6 +433,11 @@ impl Session {
         let closed = origin.closed.clone();
         let activity_pid = origin.activity_pid.clone();
         let workspace = origin.workspace.as_ref().map(|ws| ws.folder.clone());
+        // Bound-ness is known before the first dial: a job queued before then must not reach a
+        // session made for another workspace.
+        if stored(&origin).is_ok_and(|mut s| bind(&mut s.config, "", "")) {
+            origin.bound.store(true, Ordering::Release);
+        }
         let bound = origin.bound.clone();
         let busy = Arc::new(AtomicUsize::new(0));
         let worker = Worker {
@@ -450,7 +467,8 @@ impl Session {
     }
 
     /// Whether the session may serve a job from this workspace (`None`: the main one). A session
-    /// whose dial bound no placeholder serves every workspace. A bound one serves its own only.
+    /// whose stored config holds no placeholder serves every workspace. A bound one serves the
+    /// workspace it was made for only.
     pub fn serves(&self, workspace: Option<&Path>) -> bool {
         !self.bound.load(Ordering::Acquire) || self.workspace.as_deref() == workspace
     }
@@ -585,17 +603,20 @@ fn closed() -> DbFailure {
     DbFailure::new(DbFailureKind::Disconnected, "the session was closed")
 }
 
-pub(super) fn dial(o: &Origin) -> Result<Dialled, DbFailure> {
+/// The stored connection the origin names.
+fn stored(o: &Origin) -> Result<store::StoredConnection, DbFailure> {
     let root = Some(o.project_path.as_path()).filter(|p| !p.as_os_str().is_empty());
-    let stored = store::load(&o.files, root)
+    store::load(&o.files, root)
         .map_err(|e| DbFailure::new(DbFailureKind::Config, e.to_string()))?
         .into_iter()
         .find(|c| c.id == o.conn)
-        .ok_or_else(|| {
-            DbFailure::new(DbFailureKind::NotFound, "the connection no longer exists")
-        })?;
+        .ok_or_else(|| DbFailure::new(DbFailureKind::NotFound, "the connection no longer exists"))
+}
+
+pub(super) fn dial(o: &Origin) -> Result<Dialled, DbFailure> {
+    let stored = stored(o)?;
     let mut config = stored.config;
-    let project_path = root.unwrap_or(Path::new(""));
+    let project_path = o.project_path.as_path();
     if bind_workspace(&mut config, o.workspace.as_ref(), project_path) {
         o.bound.store(true, Ordering::Release);
     }

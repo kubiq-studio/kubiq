@@ -261,8 +261,17 @@ fn agent(access: DbAgentAccess, default: bool, description: &str) -> DbAgentSett
 #[test]
 fn a_binding_makes_the_branch_safe_and_is_opt_in() {
     use session::{bind, bind_workspace, safe_name};
-    assert_eq!(safe_name("feat/storage"), "feat_storage");
-    assert_eq!(safe_name("a-b.c_d9"), "a_b_c_d9");
+    assert_eq!(safe_name("feat_storage"), "feat_storage");
+    assert_eq!(safe_name("feat/storage"), "feat_storage_943e49");
+    // Names that differ only in a replaced character keep distinct databases.
+    let names = ["feat/x", "feat-x", "feat.x", "feat_x"].map(safe_name);
+    for (i, a) in names.iter().enumerate() {
+        assert!(
+            a.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
+            "{a}"
+        );
+        assert!(names[i + 1..].iter().all(|b| a != b), "{names:?}");
+    }
 
     let mut config = ConnectionConfig::new(DbKind::Postgres);
     config.host = Some("db-{workspace}.local".into());
@@ -270,7 +279,10 @@ fn a_binding_makes_the_branch_safe_and_is_opt_in() {
     config.user = Some("dev".into());
     assert!(bind(&mut config, "x", "feat/storage"));
     assert_eq!(config.host.as_deref(), Some("db-x.local"));
-    assert_eq!(config.database.as_deref(), Some("app_feat_storage"));
+    assert_eq!(
+        config.database.as_deref(),
+        Some(format!("app_{}", safe_name("feat/storage")).as_str())
+    );
     assert_eq!(config.user.as_deref(), Some("dev"));
 
     let mut plain = ConnectionConfig::new(DbKind::Postgres);
@@ -297,7 +309,10 @@ fn a_binding_makes_the_branch_safe_and_is_opt_in() {
         Some(&ws),
         Path::new("/nowhere")
     ));
-    assert_eq!(linked.database.as_deref(), Some("app_feat_x_x"));
+    assert_eq!(
+        linked.database.as_deref(),
+        Some(format!("app_{}_x", safe_name("feat/x")).as_str())
+    );
 }
 
 /// A bound connection's session serves one workspace: a job from another workspace dials again,
@@ -306,7 +321,10 @@ fn a_binding_makes_the_branch_safe_and_is_opt_in() {
 fn a_bound_session_does_not_cross_workspaces() {
     let rig = Rig::new();
     let main = rig.dir.path().join("main.sqlite");
-    let feat = rig.dir.path().join("feat_x.sqlite");
+    let feat = rig
+        .dir
+        .path()
+        .join(format!("{}.sqlite", session::safe_name("feat/x")));
     driver::create_sqlite_database(&main).unwrap();
     driver::create_sqlite_database(&feat).unwrap();
     let mut config = ConnectionConfig::new(DbKind::Sqlite);
@@ -319,7 +337,7 @@ fn a_bound_session_does_not_cross_workspaces() {
         folder: rig.dir.path().join("nowhere"),
         branch: Some("feat/x".into()),
     };
-    let run = |workspace: Option<Workspace>, sql: &str| {
+    let send = |session: DbSessionId, workspace: Option<Workspace>, sql: &str| {
         let query = DbQueryId::generate();
         rig.db.handle(
             Ctx {
@@ -337,7 +355,10 @@ fn a_bound_session_does_not_cross_workspaces() {
                 opts: DbRunOptions::default(),
             },
         );
-        rig.collect(query).remove(0)
+        query
+    };
+    let run = |workspace: Option<Workspace>, sql: &str| {
+        rig.collect(send(session, workspace, sql)).remove(0)
     };
     assert!(run(None, "CREATE TABLE only_main (id INTEGER)").is_ok());
     let tables = "SELECT count(*) FROM sqlite_master WHERE name = 'only_main'";
@@ -347,6 +368,13 @@ fn a_bound_session_does_not_cross_workspaces() {
     };
     assert_eq!(count(run(Some(ws.clone()), tables)), Value::Int(0));
     assert_eq!(count(run(None, tables)), Value::Int(1));
+
+    // A fresh session: the second job is queued before the first one dials, and must still not
+    // reach the session made for the main workspace.
+    let fresh = DbSessionId::generate();
+    let _ = send(fresh, None, tables);
+    let early = send(fresh, Some(ws.clone()), tables);
+    assert_eq!(count(rig.collect(early).remove(0)), Value::Int(0));
 }
 
 #[test]

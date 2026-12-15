@@ -1924,8 +1924,9 @@ impl AppState {
                     }
                     continue;
                 }
-                // A plan or mission document's tab names nothing a reread could find.
-                if file.doc.is_some() {
+                // A plan or mission document's tab names nothing a reread could find. A backing
+                // buffer serves another root's tab, which that tab's own arrangement brings back.
+                if file.doc.is_some() || file.backing {
                     continue;
                 }
                 if file.pinned {

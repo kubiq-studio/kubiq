@@ -6668,9 +6668,13 @@ draft's tab loses its place in the saved layout. The agent's shared editor stays
 A connection parameter (host, instance, database, user, SQLite file) may hold `{workspace}` or
 `{branch}`. The record keeps the placeholder. The host substitutes it when a session dials and when
 Test runs, with the workspace the window shows, made safe: every character outside `[A-Za-z0-9_]`
-becomes `_`. The window sends the root it shows on every database message. The coordinator
-reads it before it turns the id into the owner's, so no message changed. A session whose dial bound
-a placeholder serves that workspace only, and a job from another workspace dials again.
+becomes `_`. A name that changed also gets `_` and six hex digits of an FNV-1a hash of the
+original, so `feat/x`, `feat-x` and `feat.x` keep three databases. `{branch}` on a detached `HEAD`
+is the short commit id, never a recorded branch that may be stale. The window sends the root it
+shows on every database message. The coordinator reads it before it turns the id into the owner's,
+so no message changed. A session is bound when it is made, if its stored record holds a
+placeholder. A bound session serves the workspace it was made for only, and a job from another
+workspace dials again, also before the first dial.
 
 **Why:** one record then serves a database per branch, so a new workspace needs no new connection.
 Writing the placeholder is the opt-in, so no flag and no form control is added, and a parameter

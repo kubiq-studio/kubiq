@@ -1506,8 +1506,16 @@ impl AppState {
         open.editor.promote(&path);
         let index = open.editor.open_pending(&path, markdown_open);
         open.editor.active = index;
+        // A buffer held for another root's tab becomes a tab of this root: it has no panel yet.
+        let backing = std::mem::take(&mut open.editor.open[index].backing);
 
-        if fresh {
+        if backing {
+            self.pending_panels
+                .push(PanelEdit::Open(PanelKind::item(tab_key(
+                    &path,
+                    Subject::File,
+                ))));
+        } else if fresh {
             // The tab and its panel open together: each open file is its own panel, so a tab with
             // none is a file with nowhere to be drawn.
             self.pending_panels
@@ -1576,13 +1584,21 @@ impl AppState {
         let fresh = open.editor.index_of(&path).is_none();
         let (index, closed) = open.editor.open_temporary(&path, markdown_open);
         open.editor.active = index;
+        // A buffer held for another root's tab becomes a tab of this root: it has no panel yet.
+        let backing = std::mem::take(&mut open.editor.open[index].backing);
 
         if let Some(closed) = closed {
             self.pending_panels
                 .push(PanelEdit::Close(PanelKind::item(closed)));
         }
 
-        if fresh {
+        if backing {
+            self.pending_panels
+                .push(PanelEdit::Open(PanelKind::item(tab_key(
+                    &path,
+                    Subject::File,
+                ))));
+        } else if fresh {
             self.pending_panels
                 .push(PanelEdit::Open(PanelKind::item(tab_key(
                     &path,

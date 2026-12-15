@@ -851,6 +851,125 @@ fn a_tab_opened_in_another_workspace_wears_its_mark_and_follows(cx: &mut TestApp
     });
 }
 
+/// A tab of another workspace (§11): its menu offers Hide, Close and Save. A save that cannot go
+/// out says why. The tab survives a lens switch. Its buffer is not a tab of the other workspace,
+/// so a switch there opens no tab for it. Hide keeps the buffer and Close drops it. A tab whose
+/// workspace is not open says so instead of loading for ever.
+#[gpui::test]
+fn a_foreign_tab_hides_closes_and_survives_a_lens_switch(cx: &mut TestAppContext) {
+    use kubiq::app::TabWorkspaceRow;
+    use kubiq::state::item::ItemKey;
+    use kubiq::state::{PanelKind, RailMode};
+    let fx = Fixture::open(cx);
+    let p = fx.project;
+    let ws = ProjectId::generate();
+    fx.deliver(with_feature(p, ws), cx);
+    fx.act(cx, |s, _, cx| s.switch_workspace(ws, cx));
+    fx.act(cx, |s, _, cx| s.switch_workspace(p, cx));
+    fx.act(cx, |s, _, cx| s.select_file("src/a.rs".into(), cx));
+    let local = PanelKind::item("src/a.rs");
+    fx.act(cx, |s, _, cx| {
+        s.pick_tab_workspace_row(&local, TabWorkspaceRow::OpenIn(ws), cx)
+    });
+    let foreign = ItemKey::in_workspace("src/a.rs", ws);
+    let foreign_kind = PanelKind::Item(foreign.clone());
+    let state = fx.state.clone();
+    assert_eq!(
+        kubiq::ui::tab_menu::rows(&foreign_kind, false, false, false),
+        vec!["Hide", "Close", "Save"]
+    );
+
+    // The bytes have not arrived: the save says why.
+    fx.act(cx, |s, _, cx| s.save_foreign_item(&foreign, cx));
+    cx.update(|cx| {
+        let toasts = &state.read(cx).workbench.toasts.queue;
+        assert!(
+            toasts.iter().any(|t| t.text.starts_with("Save failed")),
+            "a quiet save is refused"
+        );
+    });
+
+    fx.act(cx, |s, _, cx| s.set_rail_mode(RailMode::EXPLORER, cx));
+    fx.act(cx, |s, _, cx| s.set_rail_mode(RailMode::IDE, cx));
+    cx.update(|cx| {
+        assert!(
+            state.read(cx).holds_panel(&foreign_kind),
+            "a lens switch keeps the tab"
+        );
+    });
+
+    fx.act(cx, |s, _, cx| s.switch_workspace(ws, cx));
+    cx.update(|cx| {
+        assert!(
+            !state.read(cx).holds_panel(&local),
+            "the buffer read for the tab is not a tab of the workspace"
+        );
+    });
+    fx.act(cx, |s, _, cx| s.switch_workspace(p, cx));
+
+    fx.act(cx, |s, _, cx| s.hide_foreign_item(&foreign, cx));
+    cx.update(|cx| {
+        let s = state.read(cx);
+        assert!(!s.holds_panel(&foreign_kind));
+        assert!(s.item_file(&foreign, cx).is_some(), "Hide keeps the buffer");
+    });
+    fx.act(cx, |s, _, cx| {
+        s.pick_tab_workspace_row(&local, TabWorkspaceRow::OpenIn(ws), cx)
+    });
+    fx.act(cx, |s, _, cx| s.close_foreign_item(&foreign, cx));
+    cx.update(|cx| {
+        let s = state.read(cx);
+        assert!(!s.holds_panel(&foreign_kind));
+        assert!(
+            s.item_file(&foreign, cx).is_none(),
+            "Close drops the buffer"
+        );
+    });
+
+    let gone = ItemKey::in_workspace("src/a.rs", ProjectId::generate());
+    cx.update(|cx| {
+        let s = state.read(cx);
+        assert!(s.item_root_unavailable(&gone));
+        assert!(!s.item_root_unavailable(&foreign));
+        assert!(
+            s.item_unavailable_text(&gone, cx)
+                .starts_with("Open failed")
+        );
+    });
+
+    // A file crumb of the tab reveals the path in the tab's workspace.
+    fx.act(cx, |s, _, cx| {
+        s.reveal_crumb(
+            kubiq::state::item::CrumbTarget::File("src".into()),
+            Some(ws),
+            cx,
+        )
+    });
+    assert_eq!(fx.shown(cx), Some(ws));
+}
+
+/// A link to a workspace no root answers to stays in the workspace on screen, and says so.
+#[gpui::test]
+fn a_link_to_an_unknown_workspace_says_so(cx: &mut TestAppContext) {
+    use kubiq::state::nav::parse_link;
+    let fx = Fixture::open(cx);
+    let p = fx.project;
+    let link = parse_link(&format!("kubiq://{p}@gone/files/src/a.rs"), None).expect("a link");
+    fx.act(cx, |s, _, cx| s.navigate(link, cx));
+    assert_eq!(fx.shown(cx), Some(p));
+    let state = fx.state.clone();
+    cx.update(|cx| {
+        let toasts = &state.read(cx).workbench.toasts.queue;
+        assert!(
+            toasts
+                .iter()
+                .any(|t| t.text.starts_with("\u{2387} gone is not open")),
+            "{:?}",
+            toasts.iter().map(|t| &t.text).collect::<Vec<_>>()
+        );
+    });
+}
+
 /// The bytes of one file, as the host answers a read.
 fn contents(project_id: ProjectId, rel_path: &str, text: &str) -> Message {
     Message::ProjectFileContents {

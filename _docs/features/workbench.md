@@ -2613,22 +2613,32 @@ tab normally reads from the root on screen. **Open in ⎇ <name>** on a project 
 same path as a tab of this arrangement that reads from another open root: `ItemKey::workspace`
 names that root, and the tab is `PanelKind::Item` of that key. The buffer lives in that root's
 editor (`AppState::read_in_root()`), so the bytes arrive and the save goes through the root's own
-`ReadProjectFile` and write. No message changed. `PanelKind::tab_key()` answers `None` for such a
-tab, so the panel sync and the file activation of the root on screen leave it alone. The tab wears
+`ReadProjectFile` and write. No message changed. That buffer is a backing buffer
+(`OpenFile::backing`): it is not a tab of that root, so a switch to the root opens no panel for it
+(`sync_file_panels()`) and the root's `open_files` does not write it down. Opening the same file
+from that root makes it a tab of the root. `PanelKind::tab_key()` answers `None` for such a
+tab, so the panel sync and the file activation of the root on screen leave it alone. A mode switch
+and an arrangement restore keep it all the same (`settle_layout()`). The tab wears
 the branch mark: its title reads `⎇ <branch> · <name>`, with a tooltip, and its git colour comes
 from that root's tree (`AppState::item_branch_mark()`, `root_label()`). Its right-click menu is
-**Close** and **Save**, then the workspace rows (`AppState::tab_workspace_rows()`, after a
+**Hide**, **Close** and **Save**, then the workspace rows (`AppState::tab_workspace_rows()`, after a
 separator): **Follow** re-points it to the same path in the workspace on screen
 (`follow_item()`), and one **Open in ⎇ <name>** row stands for each other open root. Follow refuses
 with a toast when the shown tree lists the folder and the file is not in it
-(`explorer::is_listed_absent`). A tab of the root on screen offers the Open in rows only. Close
-takes the tab alone, and the file stays open in its root. ⌘S writes it to its root
-(`save_foreign_item()`). The saved layout writes `workspace` beside the tab's `key`
+(`explorer::is_listed_absent`). A tab of the root on screen offers the Open in rows only. Hide
+takes the tab alone and keeps the backing buffer with its edits (`hide_foreign_item()`). Close
+also drops the backing buffer, and refuses with a toast while it has unsaved edits
+(`close_foreign_item()`). ⌘S writes it to its root (`save_foreign_item()`). A save that cannot go
+out says why in a toast. A breadcrumb crumb reveals the path in the tab's root
+(`reveal_crumb()`). The saved layout writes `workspace` beside the tab's `key`
 (`ui::dock::item_payload`). A payload with no `workspace`, as every older layout wrote, is a tab of
 the root on screen. A restored tab whose root is not open opens that root in the background
 (`AppState::open_root()`, `ensure_item_root()`) and reads its file there
-(`settle_foreign_items()`). "Open workspaces" are the roots the window holds: the one on screen and
-those kept in the background after a switch.
+(`settle_foreign_items()`). A tab whose root the window cannot open, for example a removed
+workspace, says so in place of its buffer (`item_root_unavailable()`). A link that names a
+workspace no root answers to lands in the workspace on screen and says so in a toast
+(`navigate()`). "Open workspaces" are the roots the window holds: the one on screen and those kept
+in the background after a switch.
 
 **In the Explorer lens each open workspace is a root** (§11, batch B). With two or more open
 workspaces, `ui::explorer::render_sections()` draws a files section per workspace
@@ -2651,7 +2661,8 @@ file in the shown workspace if it is not open, reads it in the other root (`read
 opens a tab of `Subject::Compare(<other root>)`, key `compare:<root id>:<path>`, title
 `<name> · compare`, in the shown workspace's editor. `settle_compares()` waits for both buffers,
 then computes the diff in the window (`devtools::diff::line_diff`, the other workspace's text as
-the old side) and draws it with the diff viewer. A side that fails fails the tab with its reason.
+the old side) and draws it with the diff viewer. A side that fails fails the tab with its reason. A
+side whose workspace the window cannot open, for example a removed one, fails the tab too.
 No message changed.
 
 **The bar menus are one list each, and the list carries its own actions** (`T-267`).

@@ -767,6 +767,11 @@ pub struct OpenFile {
     /// `guest` and for the same reason — the tab draws differently — and a save on one asks where
     /// to put it rather than sending anything, because the path it carries names nothing on disk.
     pub untitled: bool,
+    /// A buffer this root holds for a tab of another root (§11): **Open in ⎇ …** or **Compare
+    /// with ⎇ …** read it here. It is not a tab of this root, so a switch to the root does not
+    /// open a panel for it and the root's open-file list does not write it down. Opening the
+    /// same file from this root clears it.
+    pub backing: bool,
     /// The markdown preview over this tab's buffer — the block-list view (`ui/mdview`) that draws
     /// the `Preview` and `Split` layouts and owns their scroll, minimap, navigator and block
     /// editor. `Some` exactly while a markdown file holds a text buffer: built by
@@ -862,6 +867,7 @@ impl OpenFile {
             temporary: false,
             pinned: false,
             guest: false,
+            backing: false,
             doc: None,
             doc_revision: 0,
             untitled: false,
