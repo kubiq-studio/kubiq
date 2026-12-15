@@ -5,7 +5,10 @@
 //! statement, or why it cannot run. A statement that locks the table asks with the danger confirm
 //! before Run starts the job. State is `state/db/maintenance.rs`, gestures `app/db/maintenance.rs`.
 
-use gpui::{AnyElement, Context, Focusable as _, IntoElement, ParentElement as _, Styled as _, Window, div, px};
+use gpui::{
+    AnyElement, Context, Focusable as _, IntoElement, ParentElement as _, Styled as _, Window, div,
+    px,
+};
 use gpui_component::input::{Input, InputState};
 
 use kubiq_db::pg::maintenance::IndexCleanup;
@@ -66,7 +69,9 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             let Some(kind) = kinds.get(ix).copied() else {
                 return;
             };
-            view.update(cx, |this, cx| this.edit_db_maintenance(cx, |d| d.kind = kind));
+            view.update(cx, |this, cx| {
+                this.edit_db_maintenance(cx, |d| d.kind = kind)
+            });
         }
     };
 
@@ -89,7 +94,9 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         MaintKind::Vacuum => {
             let o = &dialog.vacuum;
             let mut boxes = vec![
-                check(&view, "db-maint-full", "FULL", o.full, |d| d.vacuum.full ^= true),
+                check(&view, "db-maint-full", "FULL", o.full, |d| {
+                    d.vacuum.full ^= true
+                }),
                 check(&view, "db-maint-freeze", "FREEZE", o.freeze, |d| {
                     d.vacuum.freeze ^= true
                 }),

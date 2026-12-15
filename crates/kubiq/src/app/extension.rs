@@ -50,7 +50,11 @@ impl AppState {
     }
 
     /// An inbound `Message::Ext`: the receiver registered under its id takes it.
-    pub(super) fn receive_ext(&mut self, message: Message, cx: &mut Context<Self>) -> Option<Message> {
+    pub(super) fn receive_ext(
+        &mut self,
+        message: Message,
+        cx: &mut Context<Self>,
+    ) -> Option<Message> {
         let Message::Ext(ext) = message else {
             return Some(message);
         };

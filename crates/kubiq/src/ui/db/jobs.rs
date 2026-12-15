@@ -68,7 +68,9 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
     let size = theme::font(Family::Chrome, Role::Body);
 
     let any_finished = jobs.list.iter().any(|j| j.state.finished());
-    let stop_target = shown.filter(|j| !j.state.finished()).map(|j| (j.id, j.stopping));
+    let stop_target = shown
+        .filter(|j| !j.state.finished())
+        .map(|j| (j.id, j.stopping));
     let toolbar = div()
         .h(px(32.))
         .px_2()
@@ -128,14 +130,12 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
                 .when(selected, |row| row.bg(theme::selected()))
                 .hover(|row| row.bg(theme::hover()))
                 .on_click(cx.listener(move |this, _, _, cx| this.select_db_job(id, cx)))
-                .child(
-                    div().flex_1().min_w(px(0.)).child(elided(
-                        eid("db-job-title", id),
-                        job.statement.clone(),
-                        theme::text(),
-                        size,
-                    )),
-                )
+                .child(div().flex_1().min_w(px(0.)).child(elided(
+                    eid("db-job-title", id),
+                    job.statement.clone(),
+                    theme::text(),
+                    size,
+                )))
                 .child(badge(job.state.word(), state_colour(&job.state)))
                 .child(mono(elapsed(job), theme::text_muted()))
         }));
@@ -212,13 +212,6 @@ pub fn render(app: &AppState, _window: &Window, cx: &mut Context<AppState>) -> A
     panel()
         .size_full()
         .child(toolbar)
-        .child(
-            div()
-                .flex()
-                .flex_1()
-                .min_h(px(0.))
-                .child(list)
-                .child(log),
-        )
+        .child(div().flex().flex_1().min_h(px(0.)).child(list).child(log))
         .into_any_element()
 }

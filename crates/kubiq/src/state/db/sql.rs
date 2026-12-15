@@ -222,7 +222,11 @@ pub fn result_of(
                 );
                 {
                     let mut state = PlanState::new(plan);
-                    state.sql = run.jobs.get(index).map(|job| job.sql.clone()).unwrap_or_default();
+                    state.sql = run
+                        .jobs
+                        .get(index)
+                        .map(|job| job.sql.clone())
+                        .unwrap_or_default();
                     (false, note, ResultBody::Plan(state))
                 }
             }

@@ -56,7 +56,13 @@ impl MaintKind {
 }
 
 /// The `BUFFER_USAGE_LIMIT` choices the dialog offers. `None` is the server's default.
-pub const BUFFER_LIMITS: [Option<&str>; 5] = [None, Some("256kB"), Some("2MB"), Some("16MB"), Some("256MB")];
+pub const BUFFER_LIMITS: [Option<&str>; 5] = [
+    None,
+    Some("256kB"),
+    Some("2MB"),
+    Some("16MB"),
+    Some("256MB"),
+];
 
 /// The dialog, while it is up.
 pub struct MaintenanceDialog {
@@ -90,7 +96,11 @@ impl MaintenanceDialog {
         version: Option<PgVersion>,
     ) -> Self {
         let kinds = MaintKind::for_target(&target);
-        let kind = if kinds.contains(&kind) { kind } else { kinds[0] };
+        let kind = if kinds.contains(&kind) {
+            kind
+        } else {
+            kinds[0]
+        };
         Self {
             conn,
             database,

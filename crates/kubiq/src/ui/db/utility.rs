@@ -99,10 +99,17 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
     }
 
     // The content choice, the same for both tools.
-    let content = if backup { dialog.dump.content } else { dialog.restore.content };
+    let content = if backup {
+        dialog.dump.content
+    } else {
+        dialog.restore.content
+    };
     let content_labels: Vec<(&str, Option<&str>)> =
         DumpContent::ALL.iter().map(|c| (c.label(), None)).collect();
-    let content_at = DumpContent::ALL.iter().position(|c| *c == content).unwrap_or(0);
+    let content_at = DumpContent::ALL
+        .iter()
+        .position(|c| *c == content)
+        .unwrap_or(0);
     let content_row = |pick, id| {
         setting_row(
             "Content",
@@ -129,7 +136,10 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         let o = &dialog.dump;
         let labels: Vec<(&str, Option<&str>)> =
             DumpFormat::ALL.iter().map(|f| (f.label(), None)).collect();
-        let at = DumpFormat::ALL.iter().position(|f| *f == o.format).unwrap_or(0);
+        let at = DumpFormat::ALL
+            .iter()
+            .position(|f| *f == o.format)
+            .unwrap_or(0);
         let pick = {
             let view = view.clone();
             move |ix: usize, window: &mut Window, cx: &mut gpui::App| {
@@ -146,34 +156,60 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         ));
         rows.push(content_row(pick_content, "db-dump-content"));
         let mut items = vec![
-            check(&view, "db-dump-owner", "No owner", o.no_owner, |d| d.dump.no_owner ^= true),
-            check(&view, "db-dump-privileges", "No privileges", o.no_privileges, |d| {
-                d.dump.no_privileges ^= true
+            check(&view, "db-dump-owner", "No owner", o.no_owner, |d| {
+                d.dump.no_owner ^= true
             }),
+            check(
+                &view,
+                "db-dump-privileges",
+                "No privileges",
+                o.no_privileges,
+                |d| d.dump.no_privileges ^= true,
+            ),
             check(&view, "db-dump-clean", "Clean", o.clean, |d| {
                 d.dump.clean ^= true;
                 d.dump.if_exists &= d.dump.clean;
             }),
         ];
         if o.clean {
-            items.push(check(&view, "db-dump-if-exists", "If exists", o.if_exists, |d| {
-                d.dump.if_exists ^= true
-            }));
+            items.push(check(
+                &view,
+                "db-dump-if-exists",
+                "If exists",
+                o.if_exists,
+                |d| d.dump.if_exists ^= true,
+            ));
         }
-        items.push(check(&view, "db-dump-create", "Create database", o.create, |d| {
-            d.dump.create ^= true
-        }));
-        items.push(check(&view, "db-dump-blobs", "Large objects", o.large_objects, |d| {
-            d.dump.large_objects ^= true
-        }));
+        items.push(check(
+            &view,
+            "db-dump-create",
+            "Create database",
+            o.create,
+            |d| d.dump.create ^= true,
+        ));
+        items.push(check(
+            &view,
+            "db-dump-blobs",
+            "Large objects",
+            o.large_objects,
+            |d| d.dump.large_objects ^= true,
+        ));
         if dialog.has(NO_COMMENTS) {
-            items.push(check(&view, "db-dump-comments", "No comments", o.no_comments, |d| {
-                d.dump.no_comments ^= true
-            }));
+            items.push(check(
+                &view,
+                "db-dump-comments",
+                "No comments",
+                o.no_comments,
+                |d| d.dump.no_comments ^= true,
+            ));
         }
-        items.push(check(&view, "db-dump-inserts", "INSERT statements", o.inserts, |d| {
-            d.dump.inserts ^= true
-        }));
+        items.push(check(
+            &view,
+            "db-dump-inserts",
+            "INSERT statements",
+            o.inserts,
+            |d| d.dump.inserts ^= true,
+        ));
         rows.push(setting_row("Options", "", boxes(items)));
         if o.format == DumpFormat::Directory {
             rows.push(jobs_row(&view, "db-dump-jobs", o.jobs, true));
@@ -190,10 +226,14 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                     "db-dump-compress",
                     label,
                     move |_, _, cx| {
-                        down.update(cx, |this, cx| this.edit_db_utility(cx, |d| d.step_compression(false)))
+                        down.update(cx, |this, cx| {
+                            this.edit_db_utility(cx, |d| d.step_compression(false))
+                        })
                     },
                     move |_, _, cx| {
-                        up.update(cx, |this, cx| this.edit_db_utility(cx, |d| d.step_compression(true)))
+                        up.update(cx, |this, cx| {
+                            this.edit_db_utility(cx, |d| d.step_compression(true))
+                        })
                     },
                 )
                 .into_any_element(),
@@ -210,32 +250,54 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
                 d.restore.if_exists &= d.restore.clean;
             }));
             if o.clean {
-                items.push(check(&view, "db-restore-if-exists", "If exists", o.if_exists, |d| {
-                    d.restore.if_exists ^= true
-                }));
+                items.push(check(
+                    &view,
+                    "db-restore-if-exists",
+                    "If exists",
+                    o.if_exists,
+                    |d| d.restore.if_exists ^= true,
+                ));
             }
             items.extend([
-                check(&view, "db-restore-create", "Create database", o.create, |d| {
-                    d.restore.create ^= true
-                }),
+                check(
+                    &view,
+                    "db-restore-create",
+                    "Create database",
+                    o.create,
+                    |d| d.restore.create ^= true,
+                ),
                 check(&view, "db-restore-owner", "No owner", o.no_owner, |d| {
                     d.restore.no_owner ^= true
                 }),
-                check(&view, "db-restore-privileges", "No privileges", o.no_privileges, |d| {
-                    d.restore.no_privileges ^= true
-                }),
+                check(
+                    &view,
+                    "db-restore-privileges",
+                    "No privileges",
+                    o.no_privileges,
+                    |d| d.restore.no_privileges ^= true,
+                ),
             ]);
         }
-        items.push(check(&view, "db-restore-single", "Single transaction", o.single_transaction, |d| {
-            d.restore.single_transaction ^= true;
-            if d.restore.single_transaction {
-                d.restore.jobs = None;
-            }
-        }));
+        items.push(check(
+            &view,
+            "db-restore-single",
+            "Single transaction",
+            o.single_transaction,
+            |d| {
+                d.restore.single_transaction ^= true;
+                if d.restore.single_transaction {
+                    d.restore.jobs = None;
+                }
+            },
+        ));
         if !plain {
-            items.push(check(&view, "db-restore-stop", "Stop at the first error", o.exit_on_error, |d| {
-                d.restore.exit_on_error ^= true
-            }));
+            items.push(check(
+                &view,
+                "db-restore-stop",
+                "Stop at the first error",
+                o.exit_on_error,
+                |d| d.restore.exit_on_error ^= true,
+            ));
             items.push(check(
                 &view,
                 "db-restore-failed",
@@ -260,10 +322,17 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         }
     }
     if !plain && dialog.has_statistics() {
-        let stats = if backup { dialog.dump.statistics } else { dialog.restore.statistics };
+        let stats = if backup {
+            dialog.dump.statistics
+        } else {
+            dialog.restore.statistics
+        };
         let labels: Vec<(&str, Option<&str>)> =
             Statistics::ALL.iter().map(|s| (s.label(), None)).collect();
-        let at = Statistics::ALL.iter().position(|s| *s == stats).unwrap_or(0);
+        let at = Statistics::ALL
+            .iter()
+            .position(|s| *s == stats)
+            .unwrap_or(0);
         let pick = {
             let view = view.clone();
             move |ix: usize, _: &mut Window, cx: &mut gpui::App| {
@@ -287,13 +356,25 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
 
     let pattern_note = "Comma-separated. Patterns as the tool reads them (sales.*).";
     if let Some(input) = dialog.schemas.as_ref() {
-        rows.push(setting_row("Schemas", pattern_note, text_field(input, 240.0, window, cx)));
+        rows.push(setting_row(
+            "Schemas",
+            pattern_note,
+            text_field(input, 240.0, window, cx),
+        ));
     }
     if let Some(input) = dialog.tables.as_ref() {
-        rows.push(setting_row("Tables", pattern_note, text_field(input, 240.0, window, cx)));
+        rows.push(setting_row(
+            "Tables",
+            pattern_note,
+            text_field(input, 240.0, window, cx),
+        ));
     }
     if let Some(input) = dialog.exclude_tables.as_ref() {
-        rows.push(setting_row("Leave out tables", pattern_note, text_field(input, 240.0, window, cx)));
+        rows.push(setting_row(
+            "Leave out tables",
+            pattern_note,
+            text_field(input, 240.0, window, cx),
+        ));
     }
     if !plain {
         let exact = "Semicolon-separated. Exact names; a function with its arguments, add(integer, integer).";
@@ -303,7 +384,11 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
             ("Indexes", dialog.indexes.as_ref()),
         ] {
             if let Some(input) = input {
-                rows.push(setting_row(label, exact, text_field(input, 240.0, window, cx)));
+                rows.push(setting_row(
+                    label,
+                    exact,
+                    text_field(input, 240.0, window, cx),
+                ));
             }
         }
     }
@@ -319,7 +404,10 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
     rows.push(setting_row(
         "Command",
         "As saved. The host runs it with the tool it finds and the connection's tunnel.",
-        div().min_w(px(0.)).child(mono(line.clone(), colour)).into_any_element(),
+        div()
+            .min_w(px(0.))
+            .child(mono(line.clone(), colour))
+            .into_any_element(),
     ));
 
     let body = div()
@@ -336,7 +424,11 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         ghost_button(
             "db-utility-open-script",
             None,
-            if dialog.reading { "Opening\u{2026}" } else { "Open in SQL tab" },
+            if dialog.reading {
+                "Opening\u{2026}"
+            } else {
+                "Open in SQL tab"
+            },
             cx.listener(|this, _, _, cx| this.read_db_restore_file(true, cx)),
         )
     });
@@ -377,7 +469,9 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         None,
         body,
         footer,
-        crate::ui::dismiss(&view, Layer::DbUtility, |this, _, cx| this.close_db_utility(cx)),
+        crate::ui::dismiss(&view, Layer::DbUtility, |this, _, cx| {
+            this.close_db_utility(cx)
+        }),
         window,
     );
     if !dialog.confirming {
@@ -388,7 +482,11 @@ pub fn render(app: &AppState, window: &mut Window, cx: &mut Context<AppState>) -
         format!(
             "Create database is on: database {target} is {}made again from the archive. The \
              archive must name {target}.",
-            if dialog.restore.clean { "dropped and " } else { "" },
+            if dialog.restore.clean {
+                "dropped and "
+            } else {
+                ""
+            },
         )
     } else {
         format!("What the file holds replaces or adds to what is in {target}.")
@@ -424,7 +522,11 @@ fn contents(dialog: &UtilityDialog, file: &str, view: &gpui::Entity<AppState>) -
         ghost_button(
             "db-restore-list",
             None,
-            if dialog.reading { "Reading\u{2026}" } else { "List contents" },
+            if dialog.reading {
+                "Reading\u{2026}"
+            } else {
+                "List contents"
+            },
             move |_, _, cx| view.update(cx, |this, cx| this.read_db_restore_file(false, cx)),
         )
     };
@@ -440,7 +542,11 @@ fn contents(dialog: &UtilityDialog, file: &str, view: &gpui::Entity<AppState>) -
                 format!("{id}  {}", entry.text),
                 !dialog.unticked.contains(&id),
                 true,
-                move |_, _, cx| view.update(cx, |this, cx| this.edit_db_utility(cx, |d| d.toggle_entry(id))),
+                move |_, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.edit_db_utility(cx, |d| d.toggle_entry(id))
+                    })
+                },
             )
             .into_any_element()
         });
@@ -471,7 +577,11 @@ fn jobs_row(
     let label = jobs.map_or_else(|| "1".to_string(), |n| n.to_string());
     let (down, up) = (view.clone(), view.clone());
     let step = move |d: &mut UtilityDialog, up: bool| {
-        let jobs = if backup { &mut d.dump.jobs } else { &mut d.restore.jobs };
+        let jobs = if backup {
+            &mut d.dump.jobs
+        } else {
+            &mut d.restore.jobs
+        };
         UtilityDialog::step_jobs(jobs, up);
     };
     setting_row(
@@ -480,7 +590,9 @@ fn jobs_row(
         stepper(
             id,
             label,
-            move |_, _, cx| down.update(cx, |this, cx| this.edit_db_utility(cx, |d| step(d, false))),
+            move |_, _, cx| {
+                down.update(cx, |this, cx| this.edit_db_utility(cx, |d| step(d, false)))
+            },
             move |_, _, cx| up.update(cx, |this, cx| this.edit_db_utility(cx, |d| step(d, true))),
         )
         .into_any_element(),

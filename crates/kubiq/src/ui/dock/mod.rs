@@ -718,9 +718,7 @@ impl BasePanel for WorkbenchPanel {
                 | PanelKind::DbTablespaces(_)
                 | PanelKind::DbSettings(_)
                 | PanelKind::DbPlan(_)
-                | PanelKind::DbObject(_) => {
-                    app.closed_db_panel(&kind, cx)
-                }
+                | PanelKind::DbObject(_) => app.closed_db_panel(&kind, cx),
                 PanelKind::Browser(_) => app.closed_browser_panel(&kind, cx),
                 PanelKind::Extension(_) => app.closed_ext_panel(&kind, cx),
                 PanelKind::Chat(id) => {
@@ -1668,7 +1666,13 @@ fn leaf(state: &PanelState) -> Option<PanelKind> {
     // A plan tab keeps its place through a mode or project switch. After a restart its plan is
     // gone, and the panel stays hidden like any database tab without its state.
     let is_plan = name == PanelKind::DB_PLAN;
-    if !is_file && !is_doc && !is_table && !is_sql && !is_board && !is_roles && !is_spaces
+    if !is_file
+        && !is_doc
+        && !is_table
+        && !is_sql
+        && !is_board
+        && !is_roles
+        && !is_spaces
         && !is_settings
         && !is_activity
         && !is_plan

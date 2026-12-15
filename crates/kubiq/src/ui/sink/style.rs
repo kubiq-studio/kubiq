@@ -843,10 +843,19 @@ fn controls(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
                 .flex_row()
                 .gap_2()
                 .children((1..=4).map(|series| {
-                    let values = [3.0, 4.0, 3.5, 5.0, 4.2, 6.0, 5.5, f64::from(sink.level) / 15.0]
-                        .iter()
-                        .map(|v| v * series as f64)
-                        .collect();
+                    let values = [
+                        3.0,
+                        4.0,
+                        3.5,
+                        5.0,
+                        4.2,
+                        6.0,
+                        5.5,
+                        f64::from(sink.level) / 15.0,
+                    ]
+                    .iter()
+                    .map(|v| v * series as f64)
+                    .collect();
                     spark(values, theme::db_chart(series), 72.0, 22.0)
                 }))
                 .into_any_element(),

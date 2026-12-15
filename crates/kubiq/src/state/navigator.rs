@@ -432,11 +432,21 @@ mod tests {
     use super::*;
 
     fn commands(query: &str) -> Vec<NavAction> {
-        rows(query, ProjectId::generate(), &[], &[], &[], &[], &[], &[], &|_| None)
-            .into_iter()
-            .filter(|r| r.group == Group::Command)
-            .filter_map(|r| r.action)
-            .collect()
+        rows(
+            query,
+            ProjectId::generate(),
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &|_| None,
+        )
+        .into_iter()
+        .filter(|r| r.group == Group::Command)
+        .filter_map(|r| r.action)
+        .collect()
     }
 
     #[test]

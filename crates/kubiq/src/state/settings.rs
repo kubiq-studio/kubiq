@@ -80,14 +80,18 @@ pub fn pg_tool_dirs_text(dirs: &std::collections::BTreeMap<String, String>) -> S
 
 /// The field's text read back: `<major>=<folder>` pairs, semicolon-separated. A pair whose
 /// version is not a number, or whose folder is empty, is an error that names it.
-pub fn parse_pg_tool_dirs(text: &str) -> Result<std::collections::BTreeMap<String, String>, String> {
+pub fn parse_pg_tool_dirs(
+    text: &str,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
     let mut dirs = std::collections::BTreeMap::new();
     for pair in text.split(';').map(str::trim).filter(|p| !p.is_empty()) {
         let (major, dir) = pair
             .split_once('=')
             .map(|(m, d)| (m.trim(), d.trim()))
             .filter(|(m, d)| m.parse::<u32>().is_ok() && !d.is_empty())
-            .ok_or_else(|| format!("'{pair}' is not <version>=<folder>, as 16=/usr/lib/postgresql/16/bin"))?;
+            .ok_or_else(|| {
+                format!("'{pair}' is not <version>=<folder>, as 16=/usr/lib/postgresql/16/bin")
+            })?;
         dirs.insert(major.to_string(), dir.to_string());
     }
     Ok(dirs)
@@ -1783,8 +1787,12 @@ mod tests {
 
     #[test]
     fn the_pg_tool_folders_read_and_print_back() {
-        let dirs = parse_pg_tool_dirs(" 16 = /usr/lib/postgresql/16/bin ;17=C:\\PG\\17\\bin;; ").unwrap();
-        assert_eq!(dirs.get("16").map(String::as_str), Some("/usr/lib/postgresql/16/bin"));
+        let dirs =
+            parse_pg_tool_dirs(" 16 = /usr/lib/postgresql/16/bin ;17=C:\\PG\\17\\bin;; ").unwrap();
+        assert_eq!(
+            dirs.get("16").map(String::as_str),
+            Some("/usr/lib/postgresql/16/bin")
+        );
         assert_eq!(dirs.get("17").map(String::as_str), Some("C:\\PG\\17\\bin"));
         assert_eq!(
             pg_tool_dirs_text(&dirs),

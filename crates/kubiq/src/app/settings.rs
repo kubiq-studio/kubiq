@@ -1489,7 +1489,9 @@ impl AppState {
             (self.agent_home_input.clone(), home),
             (
                 self.pg_tool_dirs_input.clone(),
-                crate::state::settings::pg_tool_dirs_text(&self.workbench.settings.host.pg_tool_dirs),
+                crate::state::settings::pg_tool_dirs_text(
+                    &self.workbench.settings.host.pg_tool_dirs,
+                ),
             ),
             (
                 self.drone_list_url_input.clone(),

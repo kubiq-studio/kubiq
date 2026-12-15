@@ -62,7 +62,15 @@ pub fn key_bindings() -> Vec<KeyBinding> {
     binds.push(KeyBinding::new("left", DbPlanLeft, Some(PLAN_CONTEXT)));
     binds.push(KeyBinding::new("right", DbPlanRight, Some(PLAN_CONTEXT)));
     binds.push(KeyBinding::new("enter", DbPlanDetail, Some(PLAN_CONTEXT)));
-    binds.push(KeyBinding::new("cmd-enter", DbPlanReexplain, Some(PLAN_CONTEXT)));
-    binds.push(KeyBinding::new("ctrl-enter", DbPlanReexplain, Some(PLAN_CONTEXT)));
+    binds.push(KeyBinding::new(
+        "cmd-enter",
+        DbPlanReexplain,
+        Some(PLAN_CONTEXT),
+    ));
+    binds.push(KeyBinding::new(
+        "ctrl-enter",
+        DbPlanReexplain,
+        Some(PLAN_CONTEXT),
+    ));
     binds
 }

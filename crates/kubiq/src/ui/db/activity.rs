@@ -416,7 +416,8 @@ fn row_frame(id: ElementId, edge: Rgba, selected: bool) -> gpui::Stateful<Div> {
 }
 
 /// Draws the rows `range` of one list, from the tab as it stands when the list is laid out.
-type Rows = fn(&DbActivityTab, &str, Range<usize>, &Entity<AppState>, &mut Window) -> Vec<AnyElement>;
+type Rows =
+    fn(&DbActivityTab, &str, Range<usize>, &Entity<AppState>, &mut Window) -> Vec<AnyElement>;
 
 /// A list body: `count` rows in a virtualised list (`uniform_list`), so only the rows on screen
 /// are built, and a line counting the `more` rows the host did not send.
@@ -513,10 +514,12 @@ fn pid_link(
             gpui_component::tooltip::Tooltip::new(format!("Blocked by {pid}. Select it."))
                 .build(window, cx)
         })
-        .on_click(window.listener_for(view, move |this, _: &gpui::ClickEvent, window, cx| {
-            cx.stop_propagation();
-            this.db_activity_select(&key, pid, window, cx)
-        }))
+        .on_click(
+            window.listener_for(view, move |this, _: &gpui::ClickEvent, window, cx| {
+                cx.stop_propagation();
+                this.db_activity_select(&key, pid, window, cx)
+            }),
+        )
         .child(format!("\u{2190} {pid}"))
         .into_any_element()
 }
@@ -622,9 +625,12 @@ fn session_rows(
             let select = key.to_string();
             row_frame(id("row"), edge, selected)
                 .cursor_pointer()
-                .on_click(window.listener_for(view, move |this, _: &gpui::ClickEvent, window, cx| {
-                    this.db_activity_select(&select, pid, window, cx)
-                }))
+                .on_click(window.listener_for(
+                    view,
+                    move |this, _: &gpui::ClickEvent, window, cx| {
+                        this.db_activity_select(&select, pid, window, cx)
+                    },
+                ))
                 .child(cell(Some(110.), pid_cell))
                 .child(text_cell(
                     id("user"),
@@ -723,9 +729,11 @@ fn lock_rows(
                 false,
             )
             .cursor_pointer()
-            .on_click(window.listener_for(view, move |this, _: &gpui::ClickEvent, window, cx| {
-                this.db_activity_select(&select, pid, window, cx)
-            }))
+            .on_click(
+                window.listener_for(view, move |this, _: &gpui::ClickEvent, window, cx| {
+                    this.db_activity_select(&select, pid, window, cx)
+                }),
+            )
             .child(
                 text_cell(id("pid"), Some(80.), holder, theme::text())
                     .font_family(theme::MONO_FONT),

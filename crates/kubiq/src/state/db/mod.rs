@@ -47,9 +47,9 @@ pub use form::DbConnForm;
 pub use open_file::{SqliteOpen, SqliteStage, SqliteStep};
 pub use pg_settings::{DbSettingsTab, db_settings_from_key, db_settings_key};
 pub use roles::{DbRolesTab, db_roles_from_key, db_roles_key};
-pub use tablespaces::{DbTablespacesTab, db_tablespaces_from_key, db_tablespaces_key};
 pub use sql::{AgentMark, DbSqlTab};
 pub use table::DbTableTab;
+pub use tablespaces::{DbTablespacesTab, db_tablespaces_from_key, db_tablespaces_key};
 pub use tree::{DbMenu, DbTreeState};
 
 /// What every table tab key starts with.
