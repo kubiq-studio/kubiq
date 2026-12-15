@@ -80,9 +80,9 @@ for a root to contain.
 **The explorer is worked from the keyboard, and the filter and the tree are two focuses** — the
 convention [`tech/ui-and-design.md`](../tech/ui-and-design.md) states for every tree in Kubiq. `⌘P`
 (and `ctrl-p`) reveals the explorer and puts the caret in its filter from anywhere, including from
-inside another field. In a lens that draws only the project files, the filter is the tree filter
-described here. A prefix (`f:`, `k:`, `t:`, `q:`, `*`), or a lens that draws more sources, makes
-it a cross-source search with a flat hit list instead. The workbench document owns that search. `down` and `tab` step from there onto the tree, `tab` and `shift-tab` step
+inside another field. In a lens that draws only the project files, and in the All lens, the filter
+with no prefix is the tree filter described here. A prefix (`f:`, `k:`, `t:`, `q:`, `*`), or the
+KB or DB lens, makes it a cross-source search with a flat hit list instead. The workbench document owns that search. `down` and `tab` step from there onto the tree, `tab` and `shift-tab` step
 back off it onto the field, and the keys below are live only while the tree holds the keyboard.
 `up` and `down` move a cursor bar through the rows and stop at the ends; `right` opens
 the folder the cursor is on and then steps into it, `left` shuts it and then steps out to the

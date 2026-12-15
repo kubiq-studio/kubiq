@@ -2573,8 +2573,10 @@ a menu of its siblings. The database object tab has no breadcrumb.
 **⌘P searches every source the lens on screen draws** (§8.3). The explorer's filter field is the
 one field. `state::quick_open::scope()` reads its text: `f:` searches project files, `k:` KB
 documents, `t:` tables and views, `q:` query store files, and `*` every source. With no prefix the
-field searches the roots the explorer draws (`ui::explorer::roots`). When that is the project files
-alone, the field stays the tree filter. Any other scope, and any prefix, puts a flat hit list in
+field searches the roots the explorer draws (`ui::explorer::roots`). The All lens is the exception:
+with no prefix it searches the project files alone (`AppState::quick_scope`), so the field stays the
+tree filter there, as in the IDE lens. When the scope is the project files alone, the field stays
+the tree filter. Any other scope, and any prefix, puts a flat hit list in
 place of the sections (`ui::explorer::quick_list`), under a heading per source. Only what the window
 holds is searched: the file tree and the KB trees as far as they are listed, the database tree's
 loaded tables and views, and the query store listing. A needle under three characters finds

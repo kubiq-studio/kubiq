@@ -3,8 +3,9 @@
 //!
 //! **A prefix chooses the sources.** `f:` searches files, `k:` KB documents, `t:` tables, `q:`
 //! query store files, and `*` every source. With no prefix the filter searches the sources the
-//! explorer draws. When that is the project files alone, the filter stays the tree filter it always
-//! was. Every other scope draws a flat list of hits in place of the sections.
+//! explorer draws. The All lens is the exception: there it searches the project files alone
+//! (`AppState::quick_scope`). When the scope is the project files alone, the filter stays the tree
+//! filter it always was. Every other scope draws a flat list of hits in place of the sections.
 //!
 //! **Only what the window holds is searched.** The file tree, the KB trees and the database tree
 //! are what the explorer has listed so far. The query store is the listing the host sent. Nothing
