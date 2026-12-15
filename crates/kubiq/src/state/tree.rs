@@ -131,6 +131,68 @@ pub fn parent<N: TreeNode>(rows: &[Row<'_, N>], cursor: Option<&N::Key>) -> Opti
         .map(|row| row.node.key().clone())
 }
 
+/// What one explorer keeps beside its nodes: the filter field's text, the keyboard's cursor, the
+/// scroll and the tree's own focus. One per source, the same for every source.
+///
+/// **No GPUI value but two handles**, as for the trees it serves: the scroll, so a key that moves
+/// the cursor can bring it into view, and the focus, made where there is a `Context`.
+pub struct TreeState<K> {
+    /// What the filter field holds. It filters the loaded nodes and never fetches.
+    pub filter: String,
+    /// The row the keyboard is on, or the highlight a reveal put there.
+    pub cursor: Option<K>,
+    pub scroll: gpui::ScrollHandle,
+    /// The tree as a focus of its own, separate from the filter above it.
+    pub focus: Option<gpui::FocusHandle>,
+}
+
+impl<K> Default for TreeState<K> {
+    fn default() -> Self {
+        Self {
+            filter: String::new(),
+            cursor: None,
+            scroll: gpui::ScrollHandle::new(),
+            focus: None,
+        }
+    }
+}
+
+impl<K: PartialEq + Clone> TreeState<K> {
+    /// The visible rows of `roots` under this tree's filter.
+    pub fn rows<'a, N: TreeNode<Key = K>>(&self, roots: &'a [N]) -> Vec<Row<'a, N>> {
+        flatten(roots, &self.filter)
+    }
+
+    /// Whether the filter field holds anything but blanks.
+    pub fn is_filtering(&self) -> bool {
+        !self.filter.trim().is_empty()
+    }
+
+    /// Move the cursor `delta` rows through what is visible.
+    pub fn step<N: TreeNode<Key = K>>(&mut self, roots: &[N], delta: isize) {
+        if let Some(next) = step(&self.rows(roots), self.cursor.as_ref(), delta) {
+            self.cursor = Some(next);
+        }
+    }
+
+    /// The index of the cursor in the visible rows.
+    pub fn cursor_index<N: TreeNode<Key = K>>(&self, roots: &[N]) -> Option<usize> {
+        position(&self.rows(roots), self.cursor.as_ref())
+    }
+
+    /// The key of the visible row above the cursor with a smaller depth.
+    pub fn parent_of_cursor<N: TreeNode<Key = K>>(&self, roots: &[N]) -> Option<K> {
+        parent(&self.rows(roots), self.cursor.as_ref())
+    }
+
+    /// Scroll the row at `index` into view, when there is one.
+    pub fn reveal_index(&self, index: Option<usize>) {
+        if let Some(at) = index {
+            self.scroll.scroll_to_item(at);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,5 +279,21 @@ mod tests {
         assert_eq!(parent(&rows, Some(&"main")), Some("src"));
         assert_eq!(parent(&rows, Some(&"src")), None);
         assert_eq!(position(&rows, Some(&"main")), Some(2));
+    }
+
+    #[test]
+    fn the_tree_state_moves_its_cursor_under_its_filter() {
+        let roots = tree();
+        let mut state = TreeState::<&'static str>::default();
+        state.step(&roots, 1);
+        assert_eq!(state.cursor, Some("src"));
+        state.filter = "guide".into();
+        assert!(state.is_filtering());
+        state.step(&roots, 1);
+        assert_eq!(state.cursor, Some("docs"));
+        state.step(&roots, 1);
+        assert_eq!(state.cursor, Some("guide"));
+        assert_eq!(state.cursor_index(&roots), Some(1));
+        assert_eq!(state.parent_of_cursor(&roots), Some("docs"));
     }
 }

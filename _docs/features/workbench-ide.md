@@ -918,8 +918,12 @@ trait an explorer state implements to describe its rows as nodes. `KbState` and 
 implement it, and the bus gets no message for it. `state/tree.rs` is the generic tree: a source
 implements `TreeNode` over the tree it loads, and `flatten` gives the visible rows, the filter
 (matches plus their ancestors, over loaded nodes only) and the cursor moves (`step`, `parent`,
-`position`). The KB tree (`FileNode` implements `TreeNode`) and the DB tree flatten through it. The
-project's own explorer keeps its own `rows()`, because of its filter walk and its list view.
+`position`). `TreeState<K>` is what one explorer keeps beside its nodes: the filter, the cursor, the
+scroll and the tree's focus. The KB tree (`FileNode` implements `TreeNode`) and the DB tree flatten
+through it, each with a `TreeState` of its own (`KbState::view`, `DbTreeState::view`), and both
+panels draw with the shared explorer row and body, `kit::tree_line` and `kit::tree_body`
+([`tech-components`](../tech/components.md)). The project's own explorer keeps its own `rows()` and
+its own line, because of its filter walk, its list view, drag, drop and git colours.
 
 `state/explorer/` holds every piece of tree logic and no frame, which is what makes it testable in
 `crates/kubiq/tests/explorer.rs`. `merge()` puts one directory's listing into the tree, matching

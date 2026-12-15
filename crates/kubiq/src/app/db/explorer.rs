@@ -109,7 +109,7 @@ impl AppState {
         let Some(db) = self.db_mut(cx) else {
             return;
         };
-        db.tree.selected = Some(id.clone());
+        db.tree.view.cursor = Some(id.clone());
         let Some(node) = db.tree.node(conn, &id) else {
             return;
         };
@@ -204,7 +204,7 @@ impl AppState {
         let Some(row) = db.tree.menu_row(conn, &id, &state, advanced) else {
             return;
         };
-        db.tree.selected = Some(id.clone());
+        db.tree.view.cursor = Some(id.clone());
         db.menu_epoch = db.menu_epoch.wrapping_add(1);
         db.menu = Some(DbMenu {
             epoch: db.menu_epoch,
@@ -606,7 +606,7 @@ impl AppState {
             SqliteStep::Reveal(conn) => {
                 if self.project(cx) == Some(project) {
                     if let Some(db) = self.db_mut(cx) {
-                        db.tree.selected = Some(conn.to_string());
+                        db.tree.view.cursor = Some(conn.to_string());
                     }
                     self.connect_db(conn, cx);
                     self.reveal_db_cursor(cx);
@@ -626,7 +626,7 @@ impl AppState {
 
     /// Put the keyboard on the tree.
     pub fn focus_db_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(focus) = self.db(cx).and_then(|db| db.tree.focus.clone()) {
+        if let Some(focus) = self.db(cx).and_then(|db| db.tree.view.focus.clone()) {
             window.focus(&focus, cx);
         }
     }
@@ -648,7 +648,7 @@ impl AppState {
         let Some(db) = self.db_mut(cx) else {
             return false;
         };
-        let filtering = !db.tree.filter.trim().is_empty();
+        let filtering = db.tree.view.is_filtering();
         match key {
             DbKey::Up | DbKey::Down => {
                 db.tree.step(if key == DbKey::Up { -1 } else { 1 });
@@ -679,7 +679,7 @@ impl AppState {
                     self.toggle_db_node(conn, id, cx);
                 } else if let Some(db) = self.db_mut(cx) {
                     match db.tree.parent_of_cursor() {
-                        Some(parent) => db.tree.selected = Some(parent),
+                        Some(parent) => db.tree.view.cursor = Some(parent),
                         None => return false,
                     }
                     self.reveal_db_cursor(cx);
@@ -717,7 +717,7 @@ impl AppState {
                 if !filtering {
                     return false;
                 }
-                db.tree.filter.clear();
+                db.tree.view.filter.clear();
                 self.db_filter
                     .update(cx, |state, cx| state.set_value("", window, cx));
                 cx.notify();
@@ -729,17 +729,15 @@ impl AppState {
     /// The connection, node and openness of the row the keyboard is on.
     fn db_cursor(&self, cx: &App) -> Option<(DbConnId, String, bool)> {
         let tree = &self.db(cx)?.tree;
-        let id = tree.selected.clone()?;
-        let rows = crate::state::db::tree::visible(&tree.roots, &tree.filter);
+        let id = tree.view.cursor.clone()?;
+        let rows = tree.rows();
         let row = rows.iter().find(|row| row.node.id == id)?;
         Some((row.node.conn, id, row.open))
     }
 
     fn reveal_db_cursor(&mut self, cx: &mut Context<Self>) {
-        if let Some(at) = self.db(cx).and_then(|db| db.tree.cursor_index())
-            && let Some(db) = self.db(cx)
-        {
-            db.tree.scroll.scroll_to_item(at);
+        if let Some(db) = self.db(cx) {
+            db.tree.view.reveal_index(db.tree.cursor_index());
         }
         cx.notify();
     }

@@ -4,15 +4,14 @@
 //! The KB explorer's shape (`ui/kb/mod.rs`) with the IDE explorer's filter and keys: `kit::panel`
 //! under a header carrying + and the gear, `kit::filter_bar` over the window-owned `db_filter`, and
 //! under it the lazy tree `connection → database → [schema] → object group → object → column`,
-//! drawn with `kit::file_row` and `kit::twisty`. A connection row says where it stands; a table row
-//! carries its approximate count at the far end. The filter narrows what is **loaded** and never
-//! fetches (`state::db::tree::visible`).
+//! drawn with the shared explorer row and body (`kit::tree`). A connection row says where it stands;
+//! a table row carries its approximate count at the far end. The filter narrows what is **loaded**
+//! and never fetches (`state::tree`).
 //!
 //! Keys: the panel's own live once the tree holds the keyboard, the field keeps every key a field
 //! keeps, and three cross the boundary — Down and Tab step from the field onto the tree, Escape
 //! clears the query from either, Enter opens what the query landed on.
 
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, Focusable as _, InteractiveElement, IntoElement, KeyBinding,
     MouseButton, MouseDownEvent, ParentElement, Rgba, StatefulInteractiveElement, Styled, Window,
@@ -26,13 +25,13 @@ use kubiq_proto::db::{DbConnState, DbKeystore, ObjectKind};
 use crate::app::AppState;
 use crate::state::MenuId;
 use crate::state::db::DbState;
-use crate::state::db::tree::{DbKey, Load, Node, NodeKind, Row, approx_label, visible};
+use crate::state::db::tree::{DbKey, Load, Node, NodeKind, Row, approx_label};
 use crate::state::overlay::Layer;
 use crate::theme::{self, Family, Role};
 use crate::ui::empty;
 use crate::ui::kit::{
-    ContextItem, KubiqIcon, badge, check_box, context_menu, elided_with, file_row, filter_bar,
-    icon_button_if, modal, panel, panel_header, primary_button, twisty,
+    ContextItem, Disclosure, KubiqIcon, badge, check_box, context_menu, elided_with, filter_bar,
+    icon_button_if, modal, panel, panel_header, primary_button, tree_body, tree_line,
 };
 
 /// The key context the panel is answered in, and the one the component library gives the field
@@ -143,9 +142,8 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
 
     // The tree is the densest of the content surfaces, which is what `Role::Dense` names.
     let font = f32::from(theme::font(Family::Content, Role::Dense));
-    let filter = db.tree.filter.clone();
-    let shown = visible(&db.tree.roots, &filter);
-    let nothing = shown.is_empty() && !filter.trim().is_empty();
+    let shown = db.tree.rows();
+    let nothing = shown.is_empty() && db.tree.view.is_filtering();
     let rows: Vec<AnyElement> = shown
         .iter()
         .enumerate()
@@ -179,30 +177,15 @@ pub fn render(app: &AppState, cx: &mut Context<AppState>) -> AnyElement {
             div(),
             false,
         ))
-        .child(
-            div()
-                .id("db-tree")
-                // The tree is a focus of its own, separate from the filter above it. Every key
-                // the panel binds is live only from here.
-                .when_some(db.tree.focus.as_ref(), |this, focus| {
-                    this.track_focus(focus)
-                })
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.))
-                .overflow_y_scroll()
-                .track_scroll(&db.tree.scroll)
-                .children(nothing.then(|| {
-                    div()
-                        .px_3()
-                        .py_2()
-                        .text_size(theme::font(Family::Chrome, Role::Label))
-                        .text_color(theme::text_faint())
-                        .child("Nothing matches")
-                }))
-                .children(rows),
-        );
+        // The tree is a focus of its own, separate from the filter above it. Every key the panel
+        // binds is live only from there.
+        .child(tree_body(
+            "db-tree",
+            &db.tree.view.scroll,
+            db.tree.view.focus.as_ref(),
+            nothing,
+            rows,
+        ));
 
     // The menu the project explorer draws, drawn here: same kit panel, same index-into-`entries`
     // pick, same epoch-carrying dismissal.
@@ -316,45 +299,21 @@ fn line(
     let node = row.node;
     let conn = node.conn;
     let state = db.state_of(conn).clone();
-    let selected = db.tree.selected.as_deref() == Some(node.id.as_str());
+    let selected = db.tree.view.cursor.as_deref() == Some(node.id.as_str());
 
-    let click_id = node.id.clone();
-    let menu_id = node.id.clone();
-    let mut line = file_row(("db-row", ix), row.depth, selected, false, false, font)
-        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-            this.click_db_row(conn, click_id.clone(), event.click_count(), window, cx);
-        }))
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                this.open_db_menu(
-                    conn,
-                    menu_id.clone(),
-                    (f32::from(event.position.x), f32::from(event.position.y)),
-                    cx,
-                );
-            }),
-        );
-
-    line = match node.expandable() {
+    let disclosure = match node.expandable() {
         true => {
             let toggled = node.id.clone();
-            line.child(twisty(
+            Disclosure::twisty(
                 ("db-twisty", ix),
                 row.open,
-                cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.toggle_db_node(conn, toggled.clone(), cx);
-                }),
-            ))
+                cx.listener(move |this, _, _, cx| this.toggle_db_node(conn, toggled.clone(), cx)),
+            )
         }
         // Keeps a column's label under its table's, where the twisty would be.
-        false => line.child(div().size(px(16.)).flex_none()),
+        false => Disclosure::Gap,
     };
-
     let (icon, tint) = mark(node, &state);
-    line = line.child(icon.with_size(Size::XSmall).text_color(tint));
 
     let failed = match &node.load {
         Load::Failed(message) => Some(message.clone()),
@@ -379,7 +338,32 @@ fn line(
         _ => tooltip,
     };
     let name = elided_with(("db-name", ix), node.label.clone(), tooltip, text, px(font));
-    line = line.child(if alias { name.flex_none() } else { name });
+    let click_id = node.id.clone();
+    let menu_id = node.id.clone();
+    let mut line = tree_line(
+        ("db-row", ix),
+        row.depth,
+        selected,
+        font,
+        disclosure,
+        icon.with_size(Size::XSmall).text_color(tint),
+        if alias { name.flex_none() } else { name },
+    )
+    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+        this.click_db_row(conn, click_id.clone(), event.click_count(), window, cx);
+    }))
+    .on_mouse_down(
+        MouseButton::Right,
+        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            this.open_db_menu(
+                conn,
+                menu_id.clone(),
+                (f32::from(event.position.x), f32::from(event.position.y)),
+                cx,
+            );
+        }),
+    );
 
     let meta = theme::font(Family::Content, Role::Meta);
     if node.load == Load::Loading {

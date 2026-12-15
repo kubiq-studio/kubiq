@@ -1436,8 +1436,6 @@ pub struct AppState {
     pub picker_scroll: ScrollHandle,
     /// The explorer's rows, for the same reason.
     pub explorer_scroll: ScrollHandle,
-    /// The knowledge base explorer's rows, so a reveal can bring one into view.
-    pub kb_scroll: ScrollHandle,
     /// The kitchen sink's teamsim canvas. Its own, because it is a bench and not the Teams screen:
     /// scrolling one must not move the other.
     pub teamsim_scroll: ScrollHandle,

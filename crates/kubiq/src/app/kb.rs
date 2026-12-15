@@ -82,7 +82,7 @@ impl AppState {
                 // second read.
                 let markdown_open = self.workbench.settings.ui.markdown_open.layout();
                 let tab = key.tab_key();
-                open.kb.selected = Some(key.clone());
+                open.kb.view.cursor = Some(key.clone());
                 let fresh = open.kb.open_doc(&key, markdown_open);
                 if fresh {
                     // The tab and its panel open together: each document is its own panel, so a
@@ -141,7 +141,7 @@ impl AppState {
         self.pending_panels
             .push(PanelEdit::Reveal(PanelKind::KbExplorer));
         if let Some(open) = self.projects.get_mut(&project) {
-            open.kb.selected = Some(key.clone());
+            open.kb.view.cursor = Some(key.clone());
             open.kb.reveal = Some(key);
         }
         self.continue_kb_reveal(project, cx);
@@ -164,13 +164,9 @@ impl AppState {
                 depth: 1,
             });
         }
-        // The scroll handle is the window's, drawn for the project on screen only.
-        let at = open.kb.selected_row_index();
-        if let Some(at) = at
-            && self.project(cx) == Some(project)
-        {
-            self.kb_scroll.scroll_to_item(at);
-        }
+        // The scroll handle is the project's own tree's, so a reveal in a project not on screen
+        // is where it left it when it comes back.
+        open.kb.view.reveal_index(open.kb.selected_row_index());
         cx.notify();
     }
 
@@ -357,7 +353,7 @@ impl AppState {
         let Some(doc_key) = open.kb.doc(key).and_then(KbDocKey::of) else {
             return;
         };
-        open.kb.selected = Some(doc_key);
+        open.kb.view.cursor = Some(doc_key);
         cx.notify();
     }
 

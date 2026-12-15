@@ -103,8 +103,9 @@ pub struct KbState {
     pub sources: Vec<KbSourceView>,
     /// Whether the host has answered the configuration at all.
     pub loaded: bool,
-    /// The document the explorer's highlight is on, as the pair that identifies one.
-    pub selected: Option<KbDocKey>,
+    /// The generic tree's own state (`state::tree`). Its cursor is the document the explorer's
+    /// highlight is on, as the pair that identifies one, and its scroll is this project's tree.
+    pub view: crate::state::tree::TreeState<KbDocKey>,
     /// The documents open as tabs, in the order they were opened.
     ///
     /// **The same [`OpenFile`] the IDE's tabs are**, so a document gets the IDE's viewer, its
@@ -581,10 +582,10 @@ impl KbState {
         self.loaded = true;
         // A selection into a source that has gone is not a selection, and nor is a tab open on
         // one: a document whose source was removed names nothing to read or write.
-        if let Some(key) = &self.selected
+        if let Some(key) = &self.view.cursor
             && !self.sources.iter().any(|view| view.id() == key.source)
         {
-            self.selected = None;
+            self.view.cursor = None;
         }
         let sources: Vec<KbSourceId> = self.sources.iter().map(|view| view.id()).collect();
         self.docs
@@ -910,7 +911,8 @@ impl KbState {
     fn row(&self, source: KbSourceId, row: crate::state::tree::Row<'_, FileNode>) -> KbRow {
         let node = row.node;
         let selected = self
-            .selected
+            .view
+            .cursor
             .as_ref()
             .is_some_and(|key| key.source == source && key.path == node.path);
         let kind = match &node.kind {

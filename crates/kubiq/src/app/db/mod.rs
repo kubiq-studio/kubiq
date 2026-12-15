@@ -146,7 +146,7 @@ impl AppState {
     /// What the explorer's filter field now holds.
     pub(super) fn retype_db_filter(&mut self, value: String, cx: &mut Context<Self>) {
         if let Some(db) = self.db_mut(cx) {
-            db.tree.filter = value;
+            db.tree.view.filter = value;
             cx.notify();
         }
     }

@@ -5,9 +5,9 @@ kind: tech
 status: current
 summary: The reusable components Kubiq builds out of its own primitives — the floating popover, the multi-select dropdown a filter or a form narrows with, the activity bar a conversation heads with, the file picker any screen raises to choose a path, the viewer that draws one open file whole, the diff renderer two screens reach a change through, and the capabilities and tools panels each asked for by two surfaces — the state that drives them, and the discipline that keeps a compound a component rather than a one-off screen's decoration.
 read_when: you are building a control that floats above another, letting a screen choose several values at once, adding a second activity reading to a conversation's bar, wiring a screen to choose a path on the interface's or a host's filesystem, adding a file kind the viewer draws, reaching a diff or a harness's capabilities from a second screen, or reshaping something the kit's primitives are insufficient for and a one-off would have duplicated
-updated: 2026-12-12
-verified: 2026-12-12
-code_anchors: [crates/kubiq/src/ui/kit/popover.rs, crates/kubiq/src/ui/kit/menu.rs, crates/kubiq/src/ui/kit/mod.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/app/host_browse.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/teams/graph.rs, crates/kubiq/src/app/teams.rs, crates/kubiq/src/state/agents.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/editor.rs, crates/kubiq/src/ui/kb/mod.rs, crates/kubiq/src/ui/git/diff.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/ui/tools.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/state/editor.rs]
+updated: 2026-12-15
+verified: 2026-12-15
+code_anchors: [crates/kubiq/src/ui/kit/popover.rs, crates/kubiq/src/ui/kit/menu.rs, crates/kubiq/src/ui/kit/mod.rs, crates/kubiq/src/ui/kit/tree.rs, crates/kubiq/src/ui/conversation/mod.rs, crates/kubiq/src/state/conversation.rs, crates/kubiq/src/ui/file_picker.rs, crates/kubiq/src/state/file_picker.rs, crates/kubiq/src/app/picker.rs, crates/kubiq/src/app/host_browse.rs, crates/kubiq/src/ui/file_dialog.rs, crates/kubiq/src/ui/teams/graph.rs, crates/kubiq/src/app/teams.rs, crates/kubiq/src/state/agents.rs, crates/kubiq/src/ui/viewer/mod.rs, crates/kubiq/src/ui/viewer/md_options.rs, crates/kubiq/src/ui/viewer/diff.rs, crates/kubiq/src/ui/editor.rs, crates/kubiq/src/ui/kb/mod.rs, crates/kubiq/src/ui/git/diff.rs, crates/kubiq/src/ui/acp_capabilities.rs, crates/kubiq/src/ui/tools.rs, crates/kubiq/src/ui/settings.rs, crates/kubiq/src/state/editor.rs]
 depends_on: [tech-ui]
 review_cycle: monthly
 ---
@@ -228,6 +228,20 @@ under them. `panel` in `crates/kubiq/src/ui/tools.rs`, parameterised by `ToolEdi
 rows, the form, the validation and the empty state are the same. The scope is a parameter rather
 than two panels for the reason the file picker's `PickerOwner` is one: what differs between two uses
 of a compound belongs in what the caller hands it, not in a second copy.
+
+## The explorer row
+
+**What it is.** `kit::tree_line` draws one explorer line, and `kit::tree_body` draws the scrolling
+column the lines sit in (`crates/kubiq/src/ui/kit/tree.rs`). A line is `kit::file_row`'s indent and
+selection, then a `Disclosure` (`Leaf`, `Gap` or a `Twisty` with its own press), the mark and the
+name. What follows the name, the press and the right-click are the caller's. The body tracks the
+tree's scroll and, when the tree takes keys, its focus, and it draws "Nothing matches" when a filter
+is on and no row matches.
+
+**Who uses it.** The KB explorer (`ui/kb/mod.rs`) and the DB explorer (`ui/db/explorer.rs`). The
+state behind both is the generic tree (`state/tree.rs`, `TreeState`), which
+[`feat-workbench-ide`](../features/workbench-ide.md) describes. The project's own explorer keeps its
+own line, because it has drag, drop, git colours and a list arrangement.
 
 ## The boundary with the kit
 

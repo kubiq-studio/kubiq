@@ -10,7 +10,6 @@
 
 use std::collections::HashMap;
 
-use gpui::{FocusHandle, ScrollHandle};
 use kubiq_proto::db::{
     AdminFeature, DbConnState, DbConnection, DbKind, DbListing, DbNode, DbObject, ObjectKind,
     StructureScope, TableRef, engine_has_advanced,
@@ -19,7 +18,7 @@ use kubiq_proto::ids::{DbConnId, DbProbeId, ProjectId};
 
 use crate::ext::{SlotId, ids};
 use crate::state::node::{self, Badge, NodeCaps, NodeUri};
-use crate::state::tree::{self as gtree, TreeNode};
+use crate::state::tree::{self as gtree, TreeNode, TreeState};
 
 /// What a node is.
 #[derive(Clone, Debug)]
@@ -824,18 +823,11 @@ pub enum Toggled {
 /// better owner.
 #[derive(Default)]
 pub struct DbTreeState {
-    /// What the filter field holds. It filters the *loaded* nodes by name, case-insensitively,
-    /// and never fetches.
-    pub filter: String,
     /// One root per saved connection, in the list's order.
     pub roots: Vec<Node>,
-    /// The row the keyboard is on, by node id.
-    pub selected: Option<String>,
-    /// The tree's scroll, so a key that moves the cursor can bring it into view.
-    pub scroll: ScrollHandle,
-    /// The tree as a focus of its own, separate from the filter above it. Made in `render`, where
-    /// there is a `Context`.
-    pub focus: Option<FocusHandle>,
+    /// The generic tree's own state (`state::tree`): the filter, the cursor by node id, the
+    /// scroll and the focus. The filter filters the *loaded* nodes and never fetches.
+    pub view: TreeState<String>,
     /// The connections in advanced mode, with their engine: their root lists the Admin group,
     /// and their rows offer what the engine serves ([`Self::serves`]).
     pub advanced: HashMap<DbConnId, DbKind>,
@@ -885,11 +877,12 @@ impl DbTreeState {
             )
             .collect();
         if self
-            .selected
+            .view
+            .cursor
             .as_ref()
             .is_some_and(|id| self.roots.iter().all(|root| root.find(id).is_none()))
         {
-            self.selected = None;
+            self.view.cursor = None;
         }
     }
 
@@ -1074,20 +1067,22 @@ impl DbTreeState {
 
     /// Move the cursor `delta` rows through what is visible.
     pub fn step(&mut self, delta: isize) {
-        let rows = visible(&self.roots, &self.filter);
-        if let Some(next) = gtree::step(&rows, self.selected.as_ref(), delta) {
-            self.selected = Some(next);
-        }
+        self.view.step(&self.roots, delta);
     }
 
     /// The index of the cursor in the visible rows.
     pub fn cursor_index(&self) -> Option<usize> {
-        gtree::position(&visible(&self.roots, &self.filter), self.selected.as_ref())
+        self.view.cursor_index(&self.roots)
     }
 
     /// The id of the visible row above the cursor's with a smaller depth.
     pub fn parent_of_cursor(&self) -> Option<String> {
-        gtree::parent(&visible(&self.roots, &self.filter), self.selected.as_ref())
+        self.view.parent_of_cursor(&self.roots)
+    }
+
+    /// The visible rows under the filter.
+    pub fn rows(&self) -> Vec<Row<'_>> {
+        self.view.rows(&self.roots)
     }
 
     /// Whether `conn` is in advanced mode and its engine serves `feature`.
@@ -1238,7 +1233,7 @@ mod tests {
     }
 
     fn names(tree: &DbTreeState) -> Vec<String> {
-        visible(&tree.roots, &tree.filter)
+        visible(&tree.roots, &tree.view.filter)
             .iter()
             .map(|row| row.node.label.clone())
             .collect()
@@ -1304,7 +1299,7 @@ mod tests {
     #[test]
     fn the_filter_keeps_the_ancestors_of_a_match_and_nothing_else() {
         let (mut tree, _) = loaded();
-        tree.filter = "ORDER".into();
+        tree.view.filter = "ORDER".into();
         // `orders` and the view `order_totals` match, so their groups and every ancestor stay open
         // to show them; `customers` does not match and goes.
         assert_eq!(
@@ -1319,9 +1314,9 @@ mod tests {
                 "order_totals"
             ]
         );
-        tree.filter = "nothing like it".into();
+        tree.view.filter = "nothing like it".into();
         assert!(names(&tree).is_empty());
-        tree.filter = "  ".into();
+        tree.view.filter = "  ".into();
         assert_eq!(names(&tree).len(), 5);
     }
 
@@ -1329,7 +1324,7 @@ mod tests {
     fn a_filter_finds_nothing_it_has_not_loaded() {
         let (mut tree, id) = loaded();
         // The columns of `orders` were never fetched, so `total` is not in memory to find.
-        tree.filter = "total".into();
+        tree.view.filter = "total".into();
         assert_eq!(
             names(&tree),
             ["staging", "shop", "public", "Views", "order_totals"]

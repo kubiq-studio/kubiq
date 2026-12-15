@@ -246,7 +246,7 @@ fn a_double_click_reads_the_header_and_creates_then_reveals_the_connection(
     fx.list(vec![sqlite_conn(conn, &abs_file())], cx);
     fx.state.update(cx, |state, cx| {
         let db = state.db(cx).expect("db");
-        assert_eq!(db.tree.selected.as_deref(), Some(conn.to_string().as_str()));
+        assert_eq!(db.tree.view.cursor.as_deref(), Some(conn.to_string().as_str()));
         assert!(db.tree.root(conn).is_some_and(|root| root.expanded));
         assert!(db.sqlite_open.is_none());
     });
@@ -279,7 +279,7 @@ fn an_existing_connection_is_revealed_not_duplicated(cx: &mut TestAppContext) {
     fx.state.update(cx, |state, cx| {
         assert_eq!(state.workbench.rail_mode, RailMode::DB);
         let db = state.db(cx).expect("db");
-        assert_eq!(db.tree.selected.as_deref(), Some(conn.to_string().as_str()));
+        assert_eq!(db.tree.view.cursor.as_deref(), Some(conn.to_string().as_str()));
     });
 }
 

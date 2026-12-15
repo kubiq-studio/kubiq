@@ -104,8 +104,9 @@ the host's status plus a tree that is deliberately smaller than `ExplorerState`'
 filter walk and no drag, just what is inside a folder, whether it is open and whether its listing is
 in flight, plus the one thing a documents explorer cannot do without, a right-click menu. The rows
 under a source are flattened by the generic tree (`state/tree.rs`), and `KbState` describes its
-sources and entries as shared nodes (`state/node.rs`, `NodeSource`). Its
-`selected` field is only the explorer's own highlight now, a `KbDocKey` (source id plus path); the
+sources and entries as shared nodes (`state/node.rs`, `NodeSource`). Its `view` is the generic
+tree's `TreeState`: its cursor is the explorer's own highlight, a `KbDocKey` (source id plus path),
+and its scroll is the project's own, so a reveal in a project off screen holds when it comes back. The
 documents actually open are `KbState::docs: Vec<OpenFile>` — **a knowledge-base document is the
 IDE's `OpenFile`**, the very type the editor's tabs are, distinguished only by `OpenFile::kb_source`
 being `Some`. It gets the IDE's viewer, buffer, highlighting, dirty tracking and layout toggle by
@@ -141,8 +142,8 @@ default: a source is almost always found inside or beside the project it is bein
 platform dialog `cx.prompt_for_paths` is gone from this family; `G32` still names it for a project's
 Add and Locate, which have not moved.
 
-`crates/kubiq/src/ui/kb/mod.rs` draws the left panel — a multi-source explorer that borrows
-`ui::kit::files`'s row, twisty and kind-icon exactly as `ui/explorer.rs` does, with a source's own
+`crates/kubiq/src/ui/kb/mod.rs` draws the left panel — a multi-source explorer drawn with the
+shared explorer row and body (`ui::kit::tree`) and the kind icon `ui/explorer.rs` uses, with a source's own
 row carrying its origin as a tooltip and a state word — `pending`, a syncing detail, or `failed` with
 a retry control — that `Ready` never draws. **A document is a dock tab, exactly as a file is**
 (`T-31`): a click opens (or reveals) a `PanelKind::Kb(tab_key)` panel beside the explorer, so several

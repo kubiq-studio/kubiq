@@ -93,10 +93,10 @@ impl AppState {
             let handle = input.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
-        if self.db(cx).is_some_and(|db| db.tree.focus.is_none()) {
+        if self.db(cx).is_some_and(|db| db.tree.view.focus.is_none()) {
             let focus = cx.focus_handle();
             if let Some(db) = self.db_mut(cx) {
-                db.tree.focus = Some(focus);
+                db.tree.view.focus = Some(focus);
             }
         }
     }

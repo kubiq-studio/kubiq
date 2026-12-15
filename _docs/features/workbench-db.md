@@ -241,7 +241,8 @@ the asker alone is told the editor as it stands; an accepted one is broadcast.
 **The interface.** `state/db/` holds the state on the open project: `mod.rs` (`DbState`, the list,
 keystore, connection states, the open tabs and the password prompt), `tree.rs` (nodes, `visible`,
 the filter and `db_menu_entries`, all pure; `Node` implements the generic tree's `TreeNode`, so
-`visible` and the cursor moves are `state/tree.rs`'s, and `Node::uri` and `Node::describe` give a
+`visible` and the cursor moves are `state/tree.rs`'s, `DbTreeState::view` is its `TreeState` (the
+filter, the cursor by node id, the scroll and the focus), and `Node::uri` and `Node::describe` give a
 node's `data/<conn>/…` address and its shared `state/node.rs` form), `table.rs`, `sql.rs` (including `pick`, the pure Run
 rule), `pending.rs` (the edit buffer), `changes.rs` (the pending batch of the property views and the Roles panel), `roles.rs` (the Roles panel: `DbRolesTab`, the role edits and `role_ddl`), `form.rs` and `open_file.rs` (a project file opened as
 SQLite: `is_sqlite_name`, the header, and `DbState::sqlite_step`, which answers wait, reveal,
