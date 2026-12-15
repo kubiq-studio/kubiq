@@ -66,6 +66,7 @@ impl AppState {
             View::Control | View::Kb | View::Git | View::Db => {}
             View::Ide { key } => self.reveal_ide(key, dest.locus.as_ref(), cx),
             View::Explorer { path } => self.reveal_explorer(path.clone(), cx),
+            View::Query { path } => self.open_query_file(&path.clone(), cx),
             View::Terminal { pane } => {
                 self.pending_panels
                     .push(PanelEdit::Reveal(PanelKind::Terminal(*pane)));
@@ -283,7 +284,7 @@ pub fn rail_of(view: &View, from: RailMode) -> Option<RailMode> {
         View::Control => RailMode::CONTROL,
         View::Kb => RailMode::KB,
         View::Git => RailMode::GIT,
-        View::Db => RailMode::DB,
+        View::Db | View::Query { .. } => RailMode::DB,
         View::Ide { .. } | View::Explorer { .. } => RailMode::IDE,
         // A teams link names the project of what it points at, but the span is not part of the
         // address: the same card is the same card on a canvas showing one project and on one

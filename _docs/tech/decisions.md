@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: One entry per structural decision — what was chosen, why, and what it costs — cited as `Dnn` across this library.
 read_when: you are about to argue with a rule, reverse a design choice, or make one a reasonable person might later reverse
-updated: 2026-12-14
+updated: 2026-12-15
 verified: 2026-10-08
 depends_on: [tech-architecture]
 review_cycle: quarterly
@@ -6642,6 +6642,22 @@ engine lacks is refused in one place, with a message that names both.
 **Cost:** each consumer matches an engine enum, and an engine with no views yet shows a
 placeholder (`G559`).
 The host keeps the `Connection::as_mssql()` downcast for the methods only SQL Server has. The reuse document prefers trait methods, so a read may move to the trait later.
+
+### D270 — A query is a file, in the project or in a private store, and a cache keeps its connection
+
+A new query is a file of the project's query store, `local/queries/` in the data directory, and it
+opens as an item tab on the Query facet. A project `.sql` file is a query file too. No file names
+its connection. The cache `local/query-connections.toml` maps a query file's address to the last
+connection it ran on. The host owns both, through the `QueryFiles` messages on the `Db` service's
+admin thread. The old `DbSql` drafts in the view blob move into the store once.
+
+**Why:** a file can be saved, diffed, committed and given to an agent as a path. A draft in the
+view blob could be none of these. The store is on the `local/` side because it is one person's
+scratch work, not the project's. A connection named in the file would put one machine's id in
+text that travels.
+
+**Cost:** a rename outside Kubiq loses the cache entry, and the next Run asks again. A migrated
+draft's tab loses its place in the saved layout. The agent's shared editor stays a `DbSql` tab.
 
 ## Related docs
 

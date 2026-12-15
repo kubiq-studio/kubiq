@@ -1551,6 +1551,10 @@ impl EditorPaneState {
         self.find_key_mut(&tab_key(path, Subject::File))
     }
 
+    pub fn find_key(&self, key: &str) -> Option<&OpenFile> {
+        self.open.iter().find(|file| file.key() == key)
+    }
+
     pub fn find_key_mut(&mut self, key: &str) -> Option<&mut OpenFile> {
         self.open.iter_mut().find(|file| file.key() == key)
     }

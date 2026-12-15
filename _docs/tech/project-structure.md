@@ -5,7 +5,7 @@ kind: tech
 status: current
 summary: Every folder in the workspace, what belongs in it, what must never go in it, and the two crates' division of labour.
 read_when: you are adding a file and are not certain where it goes, or you are new to the repository
-updated: 2026-12-06
+updated: 2026-12-15
 verified: 2026-11-01
 code_anchors: [crates/kubiq-host/src/trust.rs, crates/kubiq-proto/src/browser.rs, crates/kubiq-host/src/browser.rs, crates/kubiq-host/src/mcp/browser.rs, crates/kubiq/src/app/browser.rs, Cargo.toml, crates/kubiq-host/src/store/usage.rs, crates/kubiq-host/src/store/project_dir.rs, crates/kubiq-host/src/kb/mod.rs, crates/kubiq-host/src/lib.rs, crates/kubiq/Cargo.toml, crates/kubiq-proto/Cargo.toml, crates/kubiq-host/Cargo.toml, crates/kubiq-app/Cargo.toml, crates/kubiq-drone/Cargo.toml, crates/kubiq-tunnel/Cargo.toml, vendor/gpui-terminal/Cargo.toml, _tools/icns.py]
 depends_on: [tech-architecture]
@@ -104,6 +104,8 @@ project's own folder — `D30` — with one exception the person creating a proj
             ├── index/             the host's file index, deleted rather than repaired
             ├── db-secrets.toml    that project's sealed database passwords, this machine's key
             ├── db-agents.toml     what agents may do with each database connection, this machine's
+            ├── queries/           the query store: this person's private query files, never committed
+            ├── query-connections.toml   the connection each query file last ran on, a cache
             ├── kb/<root ulid>/    a cloned knowledge-base repository, re-fetchable
             └── remote/<label>/    a drone-served project's agent scratch folder, one per remote (D226)
 ```

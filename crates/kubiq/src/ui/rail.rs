@@ -768,7 +768,7 @@ mod lens {
                 PanelKind::Item(item) => item.is_query_file(),
                 _ => kind.db_key().is_some(),
             },
-            roots: &[RootKind::Files, RootKind::Data],
+            roots: &[RootKind::Files, RootKind::Data, RootKind::Queries],
             home_for: &[
                 NodeKind::Connection,
                 NodeKind::Database,

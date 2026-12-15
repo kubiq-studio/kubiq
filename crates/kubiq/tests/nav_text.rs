@@ -171,6 +171,24 @@ fn a_reversed_span_is_the_same_two_lines() {
     assert_eq!(dest.locus, Some(Locus::Span { from: 10, to: 24 }));
 }
 
+/// A query store file is a node address (`inbox-unified-explorer` §8.1): `queries/<path>`, and it
+/// prints back the same.
+#[test]
+fn a_query_store_file_is_a_node_address() {
+    let id = project();
+    let text = format!("kubiq://{id}/queries/reports/top%20orders.sql");
+    let dest = Destination::from_str(&text).expect("a link");
+    assert_eq!(
+        dest.view,
+        View::Query {
+            path: "reports/top orders.sql".into()
+        }
+    );
+    assert_eq!(dest.to_string(), text);
+    assert!(Destination::from_str(&format!("kubiq://{id}/queries")).is_err());
+    assert!(Destination::from_str(&format!("kubiq://{id}/queries/../x.sql")).is_err());
+}
+
 /// A project file is a node address (`inbox-unified-explorer` §8.1): `files/<path>`, with an
 /// optional `?lens=`. `ide/<path>` is `files/<path>?lens=ide`, and prints back as `ide/`.
 #[test]

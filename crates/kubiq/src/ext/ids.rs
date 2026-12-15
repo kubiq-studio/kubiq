@@ -190,6 +190,8 @@ pub const PGPLAN_VIEWER: SlotId = SlotId::new("viewer.pgplan");
 pub const FACET: SlotId = SlotId::new("facet");
 /// The `Content` facet: a file or a document drawn by its viewer (`ext::viewer`).
 pub const FACET_CONTENT: SlotId = SlotId::new("kubiq.content");
+/// The `Query` facet: a query file's editor, connection picker, Run and results (`ui::db::sql`).
+pub const FACET_QUERY: SlotId = SlotId::new("kubiq.query");
 /// The Archify "Diagrams" section of the app settings (`ui::archify::settings`).
 pub const ARCHIFY_SETTINGS: SlotId = SlotId::new("kubiq.app.archify");
 /// The "Cells" section of the app settings: notebooks and runbooks (`ui::cells::settings`).

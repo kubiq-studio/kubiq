@@ -339,6 +339,8 @@ impl WorkbenchPanel {
             },
             // A file's tab is the file's own report — its name, what it is looking at and whether
             // it is dirty — which is `ui/editor.rs`'s to say.
+            // A query store file's tab is its SQL tab's report, under the file's name.
+            PanelKind::Item(item) if item.is_store_query() => db::sql::query_tab_info(app, item, cx),
             PanelKind::Item(item @ ItemKey { tab: key }) if !item.is_doc() => {
                 match app.file(key, cx) {
                     Some(file) => {
@@ -711,9 +713,13 @@ impl BasePanel for WorkbenchPanel {
                 PanelKind::Item(item) => {
                     // A closed tab forgets the facet it was on: reopened, it starts on its default.
                     app.item_facets.remove(item);
-                    match item.is_doc() {
-                        true => app.closed_kb_panel(&item.tab, cx),
-                        false => app.closed_file_panel(&item.tab, cx),
+                    // A query file's SQL tab goes with it: what a store file holds is written
+                    // first, and a store file's panel goes there too.
+                    app.closed_query_item(item, cx);
+                    match (item.is_doc(), item.is_store_query()) {
+                        (true, _) => app.closed_kb_panel(&item.tab, cx),
+                        (false, true) => {}
+                        (false, false) => app.closed_file_panel(&item.tab, cx),
                     }
                 }
                 PanelKind::DbItem(_)
@@ -753,6 +759,12 @@ impl BasePanel for WorkbenchPanel {
             .kind
             .tab_key()
             .or_else(|| self.kind.kb_key())
+            .or_else(|| {
+                self.kind
+                    .item_key()
+                    .filter(|item| item.is_store_query())
+                    .map(|item| item.tab.as_str())
+            })
             .or_else(|| self.kind.db_key())
             .or_else(|| self.kind.board_key())
             .or_else(|| self.kind.ext_key())

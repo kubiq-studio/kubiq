@@ -1214,6 +1214,14 @@ impl AppState {
                     }),
                     None if kind.board_key().is_some() => board_enabled,
                     None if kind.browser_key().is_some() => browser_open,
+                    // A query store file is open while its SQL tab is.
+                    None if kind.item_key().is_some_and(|item| item.is_store_query()) => {
+                        kind.item_key()
+                            .and_then(|item| item.query_address())
+                            .is_some_and(|address| {
+                                db.is_some_and(|db| db.query_tab(&address).is_some())
+                            })
+                    }
                     None => key.is_some_and(|key| files.contains_key(key)),
                 },
                 any_file_open: false,

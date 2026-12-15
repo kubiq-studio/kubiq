@@ -472,7 +472,9 @@ impl PanelKind {
     /// path for the file itself, and a prefixed path for something the host made from it.
     pub fn tab_key(&self) -> Option<&str> {
         match self {
-            PanelKind::Item(item) if !item.is_doc() => Some(item.tab.as_str()),
+            PanelKind::Item(item) if !item.is_doc() && !item.is_store_query() => {
+                Some(item.tab.as_str())
+            }
             _ => None,
         }
     }

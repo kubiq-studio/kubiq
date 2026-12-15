@@ -393,6 +393,7 @@ fn kind_of(view: &View) -> &'static str {
         View::Logs => "Logs",
         View::Ide { .. } => "File",
         View::Explorer { .. } => "Folder",
+        View::Query { .. } => "Query",
         View::Terminal { .. } => "Terminal",
         View::Teams { .. } => "Teams",
         View::Agents { .. } => "Agents",

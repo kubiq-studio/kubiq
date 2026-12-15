@@ -210,16 +210,7 @@ fn toolbar(
         } else {
             theme::border()
         })
-        .child(
-            div()
-                .flex_none()
-                .max_w(px(theme::scaled(280.0)))
-                .px_2()
-                .truncate()
-                .text_size(theme::font(Family::Chrome, Role::Body))
-                .text_color(theme::text())
-                .child(SharedString::from(label)),
-        )
+        .child(connection_control(tab, label, cx))
         .when_some(tab.agent.as_ref(), |this, agent| {
             let tip = SharedString::from(agent.tooltip());
             this.child(
@@ -359,6 +350,160 @@ fn toolbar(
                 .child(state_chip(badge, badge_colour, 1.0)),
         )
         .into_any_element()
+}
+
+/// Where the tab runs. A query file's tab makes it the connection picker (§7.3): a press opens the
+/// menu of the project's connections. Any other tab only names it.
+fn connection_control(tab: &DbSqlTab, label: String, cx: &mut Context<AppState>) -> AnyElement {
+    let text = div()
+        .flex_none()
+        .max_w(px(theme::scaled(280.0)))
+        .truncate()
+        .text_size(theme::font(Family::Chrome, Role::Body))
+        .text_color(if tab.unpicked {
+            theme::warning()
+        } else {
+            theme::text()
+        })
+        .child(SharedString::from(if tab.unpicked {
+            "Choose a connection".to_string()
+        } else {
+            label
+        }));
+    if tab.file.is_none() {
+        return div().flex_none().px_2().child(text).into_any_element();
+    }
+    let session = tab.session;
+    div()
+        .id(crate::ui::eid("db-sql-conn", session))
+        .flex_none()
+        .h_full()
+        .px_2()
+        .flex()
+        .items_center()
+        .gap_1()
+        .cursor_pointer()
+        .hover(|this| this.bg(theme::hover()))
+        .child(text)
+        .child(
+            Icon::new(IconName::ChevronDown)
+                .with_size(Size::XSmall)
+                .text_color(theme::text_muted()),
+        )
+        .tooltip(|window, cx| {
+            Tooltip::new("Choose the connection this query runs on").build(window, cx)
+        })
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                let at = event.position;
+                this.open_query_picker(session, f32::from(at.x), f32::from(at.y), cx);
+            }),
+        )
+        .into_any_element()
+}
+
+/// The query facet of an item tab (`ext::facet`, §7.1): the SQL tab of the query file, its
+/// connection picker included.
+pub fn render_query(
+    app: &AppState,
+    item: &crate::state::item::ItemKey,
+    _window: &mut Window,
+    cx: &mut Context<AppState>,
+) -> AnyElement {
+    let address = item.query_address().unwrap_or_default();
+    let Some((db, tab)) = app
+        .db(cx)
+        .and_then(|db| db.query_tab(&address).map(|tab| (db, tab)))
+    else {
+        return crate::ui::kit::loading("db-query-loading", Some("Loading query")).into_any_element();
+    };
+    let session = tab.session;
+    let body = render(app, &tab.key(), cx);
+    let picker = db.queries.picker.filter(|picker| {
+        picker.session == session
+            && app.workbench.open_menu == Some(crate::state::MenuId::DbSql)
+    });
+    let Some(picker) = picker else {
+        return body;
+    };
+    let conns: Vec<_> = db
+        .connections
+        .iter()
+        .map(|c| (c.id, c.config.name.clone()))
+        .collect();
+    let items: Vec<crate::ui::kit::ContextItem> = if conns.is_empty() {
+        vec![crate::ui::kit::ContextItem::new("No connections").disabled()]
+    } else {
+        conns
+            .iter()
+            .map(|(id, name)| {
+                let mark = if *id == tab.conn && !tab.unpicked {
+                    "✓ "
+                } else {
+                    ""
+                };
+                crate::ui::kit::ContextItem::new(format!("{mark}{name}"))
+            })
+            .collect()
+    };
+    div()
+        .size_full()
+        .child(body)
+        .child(crate::ui::kit::context_menu(
+            "db-query-picker",
+            gpui::point(px(picker.x), px(picker.y)),
+            items,
+            crate::ui::indexed(&cx.entity(), move |this, index, _, cx| {
+                if let Some((conn, _)) = conns.get(index) {
+                    this.pick_query_connection(session, *conn, cx);
+                }
+            }),
+            crate::ui::handler(&cx.entity(), |this, _, cx| this.dismiss_query_picker(cx)),
+        ))
+        .into_any_element()
+}
+
+/// A query store file's tab: the file's name, and the SQL tab's marks.
+pub fn query_tab_info(
+    app: &AppState,
+    item: &crate::state::item::ItemKey,
+    cx: &App,
+) -> TabInfo {
+    let name = item
+        .store_query()
+        .map(|path| path.rsplit('/').next().unwrap_or(path).to_string())
+        .unwrap_or_default();
+    let address = item.query_address().unwrap_or_default();
+    let Some((db, tab)) = app
+        .db(cx)
+        .and_then(|db| db.query_tab(&address).map(|tab| (db, tab)))
+    else {
+        return TabInfo {
+            label: name.into(),
+            ..TabInfo::default()
+        };
+    };
+    let dot_colour = if tab.is_running() {
+        Some(theme::info())
+    } else if tab.results.iter().any(|r| r.error) {
+        Some(theme::danger())
+    } else {
+        None
+    };
+    let place = if tab.unpicked {
+        "No connection".to_string()
+    } else {
+        connection_label(tab, db.connection(tab.conn).map(|c| c.config.name.as_str()))
+    };
+    TabInfo {
+        label: name.into(),
+        dot_colour,
+        dot_pulse: tab.is_running(),
+        tooltip: Some(format!("{address}\n{place}").into()),
+        ..TabInfo::default()
+    }
 }
 
 /// The read-only switch: an icon-only button, drawn in the warning colour while it is on.

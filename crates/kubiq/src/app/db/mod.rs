@@ -34,6 +34,7 @@ mod ms_props;
 mod ms_roles;
 mod object;
 mod pg_settings;
+mod queries;
 mod roles;
 mod settings;
 mod sql;
@@ -474,7 +475,6 @@ impl AppState {
         });
         if let Some(session) = session {
             self.close_db_session(project, session);
-            self.drop_db_sql_draft(project, session);
         }
     }
 
@@ -532,11 +532,27 @@ impl AppState {
             .db
             .sqls
             .iter()
-            .filter(|tab| tab.conn == conn)
+            .filter(|tab| tab.conn == conn && tab.file.is_none())
             .map(|tab| (tab.key(), tab.session))
             .collect();
         open.db.tables.retain(|tab| tab.conn != conn);
-        open.db.sqls.retain(|tab| tab.conn != conn);
+        // A query file's tab stays open: its session goes, and the next run opens a fresh one.
+        let files: Vec<DbSessionId> = open
+            .db
+            .sqls
+            .iter()
+            .filter(|tab| tab.conn == conn && tab.file.is_some())
+            .map(|tab| tab.session)
+            .collect();
+        open.db
+            .sqls
+            .retain(|tab| tab.conn != conn || tab.file.is_some());
+        for session in files {
+            self.close_db_session(project, session);
+        }
+        let Some(open) = self.projects.get_mut(&project) else {
+            return;
+        };
         open.db.drop_admin_pages(conn);
         self.settle_db_admin(project);
         for (key, session) in tables {
@@ -585,6 +601,9 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> Option<Message> {
         match message {
+            message @ (Message::QueryFilesListed { .. }
+            | Message::QueryFileText { .. }
+            | Message::QueryFileFailed { .. }) => return self.receive_queries(message, cx),
             Message::DbConnectionsListed {
                 project_id,
                 connections,
@@ -598,7 +617,14 @@ impl AppState {
                     .tables
                     .iter()
                     .map(|tab| tab.conn)
-                    .chain(open.db.sqls.iter().map(|tab| tab.conn))
+                    // A query file's tab stays: it asks for a connection again instead.
+                    .chain(
+                        open.db
+                            .sqls
+                            .iter()
+                            .filter(|tab| tab.file.is_none())
+                            .map(|tab| tab.conn),
+                    )
                     .chain(open.db.roles.iter().map(|tab| tab.conn))
                     .chain(open.db.activity.iter().map(|tab| tab.conn))
                     .filter(|conn| open.db.connection(*conn).is_none())
@@ -636,8 +662,21 @@ impl AppState {
                 for conn in gone {
                     self.close_db_tabs_of(project_id, conn);
                 }
+                if let Some(open) = self.projects.get_mut(&project_id) {
+                    let known: Vec<DbConnId> = open.db.connections.iter().map(|c| c.id).collect();
+                    for tab in open.db.sqls.iter_mut().filter(|tab| tab.file.is_some()) {
+                        if !known.contains(&tab.conn) {
+                            tab.unpicked = true;
+                            if let Some(first) = known.first() {
+                                tab.conn = *first;
+                            }
+                        }
+                    }
+                }
                 self.prune_db_admin_panels(project_id);
                 self.ask_db_editors_once(project_id);
+                self.ask_query_files_once(project_id);
+                self.migrate_db_sql_drafts(project_id);
                 // A file being opened as SQLite was waiting on the list, or on its own save.
                 self.settle_sqlite_open(project_id, cx);
                 cx.notify();

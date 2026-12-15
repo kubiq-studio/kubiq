@@ -1039,9 +1039,11 @@ An item tab — `PanelKind::Item(ItemKey)` (`state/item.rs`), one panel kind for
 knowledge base document — draws through `ui/item.rs`. It asks `crates/kubiq/src/ext/facet.rs` which
 facets claim the item's node (`ItemKey::describe` builds it), and draws a subtab row above the body
 only when two or more claim it. A facet is a `FacetSpec` — `id`, `label`, `claims` and `render` —
-installed from `Contributions::facets`. The base registers one, Content (`kubiq.content`), which
-draws the editor for a file and the document for a knowledge base key, so a tab looks as it did
-before facets. The active facet lives in `AppState::item_facets` and is not saved with the layout.
+installed from `Contributions::facets`. The base registers two. Content (`kubiq.content`) draws
+the editor for a file and the document for a knowledge base key, so a tab looks as it did before
+facets. Query (`kubiq.query`) draws a query file: a project `.sql` file and a query store file
+(`queries:<path>`) are `NodeKind::QueryFile`, so a `.sql` tab has the two subtabs and a store
+file, which Content does not claim, has Query alone ([DB mode](./workbench-db.md)). The active facet lives in `AppState::item_facets` and is not saved with the layout.
 `markdown.rs` — the `TextView`
 renderer — still draws help pages, the docs fixture and the plan surface's blocks, which is all it
 is called for now.

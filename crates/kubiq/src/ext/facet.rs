@@ -48,7 +48,7 @@ pub fn register(reg: &mut Registry<FacetSpec>, spec: FacetSpec) {
     reg.insert(ids::FACET, spec);
 }
 
-/// The base's facets: `Content`.
+/// The base's facets: `Content`, then `Query`.
 pub fn base_registry() -> Registry<FacetSpec> {
     let mut reg = Registry::new();
     register(
@@ -60,15 +60,34 @@ pub fn base_registry() -> Registry<FacetSpec> {
             render: crate::ui::item::render_content,
         },
     );
+    register(
+        &mut reg,
+        FacetSpec {
+            id: ids::FACET_QUERY,
+            label: "Query",
+            claims: query_claims,
+            render: crate::ui::db::sql::render_query,
+        },
+    );
     reg
 }
 
-/// The `Content` facet draws whatever has bytes to read: a file, a document, a query file.
+/// The `Content` facet draws whatever has bytes to read: a file, a document, a project query
+/// file. A query store file has no file buffer, so only `Query` draws it.
 pub fn content_claims(node: &Node) -> bool {
+    let in_store = node
+        .uri
+        .as_ref()
+        .is_some_and(|uri| uri.source == crate::state::node::SourceRef::Queries);
     matches!(
         node.kind,
         NodeKind::File | NodeKind::Document | NodeKind::QueryFile
-    )
+    ) && !in_store
+}
+
+/// The `Query` facet draws a query file: its editor, its connection, Run and the results.
+pub fn query_claims(node: &Node) -> bool {
+    node.kind == NodeKind::QueryFile
 }
 
 struct Resolved {

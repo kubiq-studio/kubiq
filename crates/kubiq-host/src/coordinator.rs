@@ -5356,7 +5356,13 @@ impl Coordinator {
             | Message::DbDisconnect { .. }
             | Message::DbEditors { .. }
             | Message::DbEditorEdit { .. }
-            | Message::CreateDbFile { .. }) => {
+            | Message::CreateDbFile { .. }
+            | Message::QueryFiles { .. }
+            | Message::ReadQueryFile { .. }
+            | Message::WriteQueryFile { .. }
+            | Message::EditQueryFile { .. }
+            | Message::SetQueryConnection { .. }
+            | Message::RekeyQueryConnections { .. }) => {
                 let project_path = message
                     .project_id()
                     .map(|project_id| self.kb_project_path(project_id))

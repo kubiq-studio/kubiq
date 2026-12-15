@@ -32,11 +32,18 @@ pub enum RootKind {
     Kb,
     /// The database connections.
     Data,
+    /// The project's private query store.
+    Queries,
 }
 
 impl RootKind {
     /// Every kind, in the order the explorer draws its sections.
-    pub const ALL: [RootKind; 3] = [RootKind::Files, RootKind::Kb, RootKind::Data];
+    pub const ALL: [RootKind; 4] = [
+        RootKind::Files,
+        RootKind::Kb,
+        RootKind::Data,
+        RootKind::Queries,
+    ];
 
     /// The section's heading.
     pub fn label(self) -> &'static str {
@@ -44,6 +51,7 @@ impl RootKind {
             RootKind::Files => "Files",
             RootKind::Kb => "Knowledge base",
             RootKind::Data => "Databases",
+            RootKind::Queries => "Queries",
         }
     }
 }
@@ -106,6 +114,11 @@ impl NodeUri {
     /// A project file, from its `rel_path`.
     pub fn file(project: ProjectId, rel_path: &str) -> Self {
         Self::new(project, SourceRef::Files, split_rel(rel_path))
+    }
+
+    /// A file of the project's query store, from its path inside the store.
+    pub fn query(project: ProjectId, path: &str) -> Self {
+        Self::new(project, SourceRef::Queries, split_rel(path))
     }
 
     /// A document of a KB source, from its path inside the source.

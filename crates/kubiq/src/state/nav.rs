@@ -79,7 +79,7 @@ impl Destination {
             View::Db => "Databases".into(),
             View::Logs => "Logs".into(),
             View::Ide { key } => crate::state::editor::from_tab_key(key).0,
-            View::Explorer { path } => path.clone(),
+            View::Explorer { path } | View::Query { path } => path.clone(),
             View::Terminal { .. } => "Terminal".into(),
             View::Teams { .. } => "Teams".into(),
             View::Agents { .. } => "Agents".into(),
@@ -106,6 +106,11 @@ pub enum View {
         key: String,
     },
     Explorer {
+        path: String,
+    },
+    /// A file of the project's query store, by its path in the store (`queries/<path>`,
+    /// `inbox-unified-explorer` §8.1). It opens as an item tab in the DB lens.
+    Query {
         path: String,
     },
     Terminal {

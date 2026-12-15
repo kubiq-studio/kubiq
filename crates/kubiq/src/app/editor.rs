@@ -1159,6 +1159,11 @@ impl AppState {
             return;
         };
         match &kind {
+            PanelKind::Item(item) if item.is_store_query() => {
+                if row == "Close" {
+                    self.pending_panels.push(PanelEdit::Close(kind.clone()));
+                }
+            }
             PanelKind::Item(item) if !item.is_doc() => {
                 let key = item.tab.clone();
                 if let Some(action) = ExplorerAction::SHARED_FILE
@@ -1943,6 +1948,14 @@ impl AppState {
     ) {
         // A displayed SQL or table tab is the one ⌘W means, ahead of a file tab behind it.
         if self.close_active_db_tab(cx) || self.close_active_browser_tab(cx) {
+            return;
+        }
+        // A query store file holds nothing a close can lose: its text is in the store.
+        if let Some(kind) = self.workbench.active_panel.clone()
+            && kind.item_key().is_some_and(|item| item.is_store_query())
+        {
+            self.pending_panels.push(PanelEdit::Close(kind));
+            cx.notify();
             return;
         }
         let Some(project) = self.project(cx) else {

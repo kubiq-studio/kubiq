@@ -42,7 +42,10 @@ pub fn roots(app: &AppState, cx: &App) -> Vec<RootKind> {
     lens.roots
         .iter()
         .copied()
-        .filter(|root| *root != RootKind::Data || app.mode_enabled(RailMode::DB, cx))
+        .filter(|root| {
+            !matches!(root, RootKind::Data | RootKind::Queries)
+                || app.mode_enabled(RailMode::DB, cx)
+        })
         .filter(|root| {
             *root != RootKind::Files
                 || lens.roots != [RootKind::Files, RootKind::Kb]
@@ -148,6 +151,7 @@ fn section(
         RootKind::Files => render(app, window, cx),
         RootKind::Kb => crate::ui::kb::render(app, cx),
         RootKind::Data => crate::ui::db::explorer::render(app, cx),
+        RootKind::Queries => crate::ui::db::queries::render(app, cx),
     }
 }
 

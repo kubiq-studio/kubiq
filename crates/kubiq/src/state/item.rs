@@ -23,6 +23,16 @@ pub fn is_query_path(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".sql")
 }
 
+/// What starts the tab key of a query store file: `queries:<path>`. A project path never starts
+/// with it, because a project file's key is its bare `rel_path` or a diff prefix ending in `:`
+/// before a path (`state::editor::tab_key`), and no diff prefix is `queries`.
+pub const QUERY_TAB_PREFIX: &str = "queries:";
+
+/// The tab key of the query store file at `path`.
+pub fn query_tab_key(path: &str) -> String {
+    format!("{QUERY_TAB_PREFIX}{path}")
+}
+
 /// One facet of a node: an id in the facet container (`ext::facet`).
 pub type FacetId = SlotId;
 
@@ -43,14 +53,37 @@ impl ItemKey {
         KbDocKey::from_tab_key(&self.tab)
     }
 
+    /// The query store path this item is, for a store file.
+    pub fn store_query(&self) -> Option<&str> {
+        self.tab.strip_prefix(QUERY_TAB_PREFIX)
+    }
+
+    /// Whether this item is a file of the query store, which no project file store holds.
+    pub fn is_store_query(&self) -> bool {
+        self.store_query().is_some()
+    }
+
+    /// The address a query file's connection is cached under: `queries/<path>` for a store file,
+    /// `files/<path>` for a project query file. `None` for any other item.
+    pub fn query_address(&self) -> Option<String> {
+        if let Some(path) = self.store_query() {
+            return Some(format!("queries/{path}"));
+        }
+        self.is_query_file()
+            .then(|| format!("files/{}", crate::state::editor::from_tab_key(&self.tab).0))
+    }
+
     /// Whether this item is a knowledge-base document rather than a project file.
     pub fn is_doc(&self) -> bool {
         self.doc().is_some()
     }
 
-    /// Whether this item is a query file: a project file whose name ends in `.sql`. The DB lens
-    /// draws these and no other project file.
+    /// Whether this item is a query file: a query store file, or a project file whose name ends in
+    /// `.sql`. The DB lens draws these and no other project file.
     pub fn is_query_file(&self) -> bool {
+        if self.is_store_query() {
+            return true;
+        }
         if self.is_doc() {
             return false;
         }
@@ -59,9 +92,19 @@ impl ItemKey {
     }
 
     /// The item in the shared node vocabulary, for the facets to claim. A project file is a
-    /// `File`, a knowledge-base document a `Document`. With no project (a guest file dropped in
-    /// from outside every project) the node has no address.
+    /// `File`, a project `.sql` file and a query store file a `QueryFile`, a knowledge-base
+    /// document a `Document`. With no project (a guest file dropped in from outside every project)
+    /// the node has no address.
     pub fn describe(&self, project: Option<ProjectId>) -> Node {
+        if let Some(path) = self.store_query() {
+            return Node {
+                label: path.rsplit('/').next().unwrap_or(path).to_string(),
+                uri: project.map(|p| NodeUri::query(p, path)),
+                kind: NodeKind::QueryFile,
+                badges: Vec::new(),
+                caps: NodeCaps::LEAF,
+            };
+        }
         let path = match self.doc() {
             Some(doc) => doc.path,
             None => crate::state::editor::from_tab_key(&self.tab).0,
@@ -70,6 +113,10 @@ impl ItemKey {
             Some(doc) => (
                 project.map(|p| NodeUri::kb(p, doc.source, &doc.path)),
                 NodeKind::Document,
+            ),
+            None if self.is_query_file() => (
+                project.map(|p| NodeUri::file(p, &path)),
+                NodeKind::QueryFile,
             ),
             None => (project.map(|p| NodeUri::file(p, &path)), NodeKind::File),
         };
@@ -114,5 +161,27 @@ mod tests {
         let source = KbSourceId::generate();
         let doc = ItemKey::new(crate::state::kb::kb_tab_key(source, "notes.sql"));
         assert!(!doc.is_query_file());
+    }
+
+    #[test]
+    fn a_store_query_has_its_own_address() {
+        let project = ProjectId::generate();
+        let item = ItemKey::new(query_tab_key("reports/top.sql"));
+        assert_eq!(item.store_query(), Some("reports/top.sql"));
+        assert!(item.is_query_file());
+        assert_eq!(
+            item.query_address().as_deref(),
+            Some("queries/reports/top.sql")
+        );
+        let node = item.describe(Some(project));
+        assert_eq!(node.kind, NodeKind::QueryFile);
+        assert_eq!(node.label, "top.sql");
+        assert_eq!(node.uri, Some(NodeUri::query(project, "reports/top.sql")));
+
+        let file = ItemKey::new("sql/one.sql");
+        assert!(!file.is_store_query());
+        assert_eq!(file.query_address().as_deref(), Some("files/sql/one.sql"));
+        assert_eq!(file.describe(Some(project)).kind, NodeKind::QueryFile);
+        assert_eq!(ItemKey::new("src/main.rs").query_address(), None);
     }
 }

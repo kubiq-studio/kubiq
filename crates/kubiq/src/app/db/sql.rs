@@ -22,7 +22,6 @@ use crate::state::db::sql::{
     ResultBody, RunInfo, Scope, failure_mark, pick, read_only_marks, result_of,
 };
 use crate::state::db::{DbSqlTab, DbState, db_sql_key};
-use crate::state::prefs::{DB_SQL_DRAFT_MAX, DbSqlDraft};
 use crate::theme;
 use crate::ui::db::sql::plan::PlanAction;
 use crate::ui::db::sql::results::GridDelegate;
@@ -54,7 +53,8 @@ impl AppState {
     }
 
     /// [`Self::open_db_sql`] with the editor's first text — an explorer's *Open in SQL editor*
-    /// seeds a `SELECT`. The new tab's session.
+    /// seeds a `SELECT`. A new query is a file of the query store, opened as an item tab
+    /// ([`Self::new_query_file`]). The new tab's session.
     pub fn open_db_sql_text(
         &mut self,
         conn: DbConnId,
@@ -62,19 +62,7 @@ impl AppState {
         text: String,
         cx: &mut Context<Self>,
     ) -> Option<DbSessionId> {
-        let project = self.project(cx)?;
-        let open = self.projects.get_mut(&project)?;
-        let mut tab = DbSqlTab::new(conn, database);
-        tab.text = text;
-        let (key, session) = (tab.key(), tab.session);
-        open.db.sqls.push(tab);
-        self.pending_panels
-            .push(PanelEdit::Open(PanelKind::DbSql(key.clone())));
-        self.pending_panels
-            .push(PanelEdit::Reveal(PanelKind::DbSql(key)));
-        self.save_db_sql_draft(project, session);
-        cx.notify();
-        Some(session)
+        self.new_query_file(Some(conn), database, text, cx)
     }
 
     // ── Widgets ─────────────────────────────────────────────────────
@@ -85,19 +73,27 @@ impl AppState {
         let Some(project) = self.project(cx) else {
             return;
         };
-        self.restore_db_sql_tabs(project);
+        self.ensure_query_tabs(project);
         let Some(open) = self.projects.get(&project) else {
             return;
         };
-        let bare: Vec<DbSessionId> = open
+        let bare: Vec<(DbSessionId, Option<String>)> = open
             .db
             .sqls
             .iter()
             .filter(|tab| tab.editor.is_none())
-            .map(|tab| tab.session)
+            .map(|tab| (tab.session, tab.file.clone()))
             .collect();
-        for session in bare {
-            self.build_db_sql_editor(project, session, window, cx);
+        for (session, file) in bare {
+            // A project query file shares its own tab's buffer rather than getting an editor.
+            match file.filter(|file| file.starts_with("files/")) {
+                Some(address) => {
+                    if let Some(editor) = self.query_file_editor(project, &address) {
+                        self.attach_db_sql_editor(project, session, editor, window, cx);
+                    }
+                }
+                None => self.build_db_sql_editor(project, session, window, cx),
+            }
         }
         let Some(open) = self.projects.get_mut(&project) else {
             return;
@@ -131,53 +127,6 @@ impl AppState {
         }
     }
 
-    /// Bring back the tabs the dock's saved layout names and this process no longer holds, from
-    /// their drafts. A draft whose connection is gone is dropped; one whose panel is not in the
-    /// layout yet is left until it is.
-    fn restore_db_sql_tabs(&mut self, project: ProjectId) {
-        let Some(open) = self.projects.get_mut(&project) else {
-            return;
-        };
-        if !open.db.loaded || open.prefs.db_sql_drafts.is_empty() {
-            return;
-        }
-        let mut restored = Vec::new();
-        let mut gone = Vec::new();
-        for draft in &open.prefs.db_sql_drafts {
-            if open.db.sql_tab(&draft.key).is_some() {
-                continue;
-            }
-            let session = db_sql_from_key(&draft.key);
-            let conn = draft
-                .conn
-                .parse::<DbConnId>()
-                .ok()
-                .filter(|conn| open.db.connection(*conn).is_some());
-            let (Some(session), Some(conn)) = (session, conn) else {
-                gone.push(draft.key.clone());
-                continue;
-            };
-            if !self
-                .panels
-                .contains_key(&PanelKind::DbSql(draft.key.clone()))
-            {
-                continue;
-            }
-            restored.push(DbSqlTab::with_session(
-                session,
-                conn,
-                draft.database.clone(),
-                draft.text.clone(),
-            ));
-        }
-        let changed = !gone.is_empty();
-        open.prefs.db_sql_drafts.retain(|d| !gone.contains(&d.key));
-        open.db.sqls.extend(restored);
-        if changed {
-            self.store_prefs(project);
-        }
-    }
-
     fn build_db_sql_editor(
         &mut self,
         project: ProjectId,
@@ -203,6 +152,19 @@ impl AppState {
                 )
                 .default_value(text)
         });
+        self.attach_db_sql_editor(project, session, editor, window, cx);
+    }
+
+    /// Make `editor` the tab's: its decorations, and the subscriptions that analyse, highlight and
+    /// save as the text changes. A project query file's tab is given its file's own buffer here.
+    pub(super) fn attach_db_sql_editor(
+        &mut self,
+        project: ProjectId,
+        session: DbSessionId,
+        editor: Entity<EditorState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let highlight = editor.update(cx, |editor, cx| {
             editor.create_decorations_collection(Vec::new(), cx)
         });
@@ -286,7 +248,7 @@ impl AppState {
                     .and_then(|open| open.db.sql_by_session(session))
                     .is_some_and(|tab| tab.draft_gen == draft);
                 if current {
-                    this.save_db_sql_draft(project, session);
+                    this.save_query_file(project, session);
                 }
             });
         })
@@ -482,54 +444,6 @@ impl AppState {
         cx.notify();
     }
 
-    /// Write the tab's connection, database and text into the project's view blob.
-    pub(super) fn save_db_sql_draft(&mut self, project: ProjectId, session: DbSessionId) {
-        let Some(open) = self.projects.get_mut(&project) else {
-            return;
-        };
-        let Some(tab) = open.db.sqls.iter().find(|tab| tab.session == session) else {
-            return;
-        };
-        // The host owns an agent tab's text, and it is not restored from a draft.
-        if tab.agent.is_some() {
-            return;
-        }
-        let mut text = tab.text.clone();
-        if text.len() > DB_SQL_DRAFT_MAX {
-            let mut cut = DB_SQL_DRAFT_MAX;
-            while !text.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            text.truncate(cut);
-        }
-        let draft = DbSqlDraft {
-            key: tab.key(),
-            conn: tab.conn.to_string(),
-            database: tab.database.clone(),
-            text,
-        };
-        let drafts = &mut open.prefs.db_sql_drafts;
-        match drafts.iter_mut().find(|d| d.key == draft.key) {
-            Some(known) if *known == draft => return,
-            Some(known) => *known = draft,
-            None => drafts.push(draft),
-        }
-        self.store_prefs(project);
-    }
-
-    /// Forget a closed tab's draft.
-    pub(super) fn drop_db_sql_draft(&mut self, project: ProjectId, session: DbSessionId) {
-        let key = crate::state::db::db_sql_key(session);
-        let Some(open) = self.projects.get_mut(&project) else {
-            return;
-        };
-        let before = open.prefs.db_sql_drafts.len();
-        open.prefs.db_sql_drafts.retain(|d| d.key != key);
-        if open.prefs.db_sql_drafts.len() != before {
-            self.store_prefs(project);
-        }
-    }
-
     // ── Gestures ────────────────────────────────────────────────────
 
     fn db_sql_tab_mut(
@@ -555,6 +469,19 @@ impl AppState {
             });
         }
         cx.notify();
+    }
+
+    /// A query file with no connection yet asks for one instead of running (§7.3). Returns
+    /// whether it asked.
+    fn db_sql_asks_connection(&mut self, session: DbSessionId, cx: &mut Context<Self>) -> bool {
+        if !self
+            .db_sql_tab_mut(session, cx)
+            .is_some_and(|tab| tab.unpicked)
+        {
+            return false;
+        }
+        self.db_sql_notice(session, true, "No connection: choose one to run on.", cx);
+        true
     }
 
     /// The statements `scope` names, from the editor as it stands.
@@ -595,6 +522,9 @@ impl AppState {
             .db_sql_tab_mut(session, cx)
             .is_none_or(|tab| tab.is_running())
         {
+            return;
+        }
+        if self.db_sql_asks_connection(session, cx) {
             return;
         }
         let jobs = self.db_sql_jobs(session, scope, cx);
@@ -772,6 +702,9 @@ impl AppState {
             .db_sql_tab_mut(session, cx)
             .is_none_or(|tab| tab.is_running())
         {
+            return;
+        }
+        if self.db_sql_asks_connection(session, cx) {
             return;
         }
         let mut jobs = self.db_sql_jobs(session, Scope::Statement, cx);

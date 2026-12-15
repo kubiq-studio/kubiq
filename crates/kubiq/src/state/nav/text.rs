@@ -63,6 +63,7 @@ impl View {
             View::Logs => "logs",
             View::Ide { .. } => "ide",
             View::Explorer { .. } => "explorer",
+            View::Query { .. } => "queries",
             View::Terminal { .. } => "terminal",
             View::Teams { .. } => "teams",
             View::Agents { .. } => "agents",
@@ -94,7 +95,7 @@ impl fmt::Display for Destination {
         match &self.view {
             View::Control | View::Kb | View::Git | View::Db | View::Logs => {}
             View::Ide { key } => write!(f, "/{}", encode(key))?,
-            View::Explorer { path } => write!(f, "/{}", encode(path))?,
+            View::Explorer { path } | View::Query { path } => write!(f, "/{}", encode(path))?,
             View::Terminal { pane } => write!(f, "/{pane}")?,
             View::Help { page } => write!(f, "/{}", encode(page))?,
             View::Teams { selection, tab } => {
@@ -235,6 +236,11 @@ fn parse_view(slug: &str, item: Option<&str>) -> Result<View, NotALink> {
             let path = decode(item.ok_or(NotALink)?)?;
             path_ok(&path)?;
             Ok(View::Explorer { path })
+        }
+        "queries" => {
+            let path = decode(item.ok_or(NotALink)?)?;
+            path_ok(&path)?;
+            Ok(View::Query { path })
         }
         "terminal" => Ok(View::Terminal {
             pane: one()?.parse::<PaneId>().map_err(|_| NotALink)?,

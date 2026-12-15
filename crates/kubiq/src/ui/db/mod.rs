@@ -30,6 +30,7 @@ pub mod ms_roles;
 pub mod object;
 pub mod pg_settings;
 pub mod plan_doc;
+pub mod queries;
 pub mod roles;
 pub mod settings;
 pub mod sql;

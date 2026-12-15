@@ -23,6 +23,7 @@
 //! - `reach` — [`DbReach`], the read-only handle an edition's extension handler dials a saved
 //!   connection through, its sealed password and its tunnel included
 //! - `editors` — the shared query editors, in memory
+//! - `queries` — the query store and its connection cache, in the project's data directory
 //!
 //! See `_docs/features/workbench-db.md`.
 
@@ -36,6 +37,7 @@ pub mod secrets;
 pub mod session;
 pub mod store;
 pub mod tunnel;
+pub mod queries;
 pub mod utility;
 
 #[cfg(test)]
@@ -643,6 +645,78 @@ impl Db {
                 });
             }
             Message::CreateDbFile { project_id, path } => create_file(ctx, project_id, path),
+            // The query store: file work, on the ordered admin thread.
+            Message::QueryFiles { project_id } => self.on_admin(move |db| {
+                ctx.asker.send(queries_listed(db, project_id));
+            }),
+            Message::ReadQueryFile { project_id, path } => self.on_admin(move |db| {
+                let data = db.dirs.data(project_id);
+                ctx.asker.send(match queries::read(&data, &path) {
+                    Ok(text) => Message::QueryFileText {
+                        project_id,
+                        path,
+                        text,
+                    },
+                    Err(message) => Message::QueryFileFailed {
+                        project_id,
+                        path,
+                        message,
+                    },
+                });
+            }),
+            Message::WriteQueryFile {
+                project_id,
+                path,
+                text,
+                create,
+            } => self.on_admin(move |db| {
+                let data = db.dirs.data(project_id);
+                let answer = match queries::write(&data, &path, &text, create) {
+                    Ok(()) if create => Some(queries_listed(db, project_id)),
+                    Ok(()) => None,
+                    Err(message) => Some(Message::QueryFileFailed {
+                        project_id,
+                        path,
+                        message,
+                    }),
+                };
+                if let Some(answer) = answer {
+                    ctx.asker.send(answer);
+                }
+            }),
+            Message::EditQueryFile {
+                project_id,
+                path,
+                to,
+            } => self.on_admin(move |db| {
+                let data = db.dirs.data(project_id);
+                let done = match &to {
+                    Some(to) => queries::rename(&data, &path, to),
+                    None => queries::delete(&data, &path),
+                };
+                ctx.asker.send(match done {
+                    Ok(()) => queries_listed(db, project_id),
+                    Err(message) => Message::QueryFileFailed {
+                        project_id,
+                        path,
+                        message,
+                    },
+                });
+            }),
+            Message::SetQueryConnection {
+                project_id,
+                address,
+                conn,
+            } => self.on_admin(move |db| {
+                queries::set_connection(&db.dirs.data(project_id), &address, conn);
+            }),
+            Message::RekeyQueryConnections {
+                project_id,
+                from,
+                to,
+            } => self.on_admin(move |db| {
+                queries::rekey(&db.dirs.data(project_id), &from, &to);
+            }),
             // The shared editors are in memory: answered here, without a thread.
             Message::DbEditors { project_id } => {
                 ctx.asker.send(Message::DbEditorsListed {
@@ -796,6 +870,16 @@ fn one_off_for(client: ClientId, name: &'static str, work: impl FnOnce() + Send 
         work();
     });
     true
+}
+
+/// The query store's listing and the connection cache, as one answer.
+fn queries_listed(db: &Inner, project_id: ProjectId) -> Message {
+    let data = db.dirs.data(project_id);
+    Message::QueryFilesListed {
+        project_id,
+        files: queries::list(&data),
+        connections: queries::connections(&data),
+    }
 }
 
 /// Create an empty SQLite file at a host path, on a thread of its own: it touches disk.

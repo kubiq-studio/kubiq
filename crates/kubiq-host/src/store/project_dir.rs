@@ -635,6 +635,18 @@ impl ProjectData {
     pub fn runbooks(&self) -> PathBuf {
         self.local().join("runbooks")
     }
+
+    /// The query store (`crate::db::queries`): this person's private query files. On this side
+    /// because the store is private, not because it is derived: it is never committed.
+    pub fn queries(&self) -> PathBuf {
+        self.local().join("queries")
+    }
+
+    /// The connection each query file last ran on, keyed by the file's address. A cache: losing
+    /// it costs one choice in the picker.
+    pub fn query_connections(&self) -> PathBuf {
+        self.local().join("query-connections.toml")
+    }
 }
 
 /// What [`migrate`] moves, and where: the flat shape that came before, to the grouped one.

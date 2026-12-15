@@ -818,7 +818,8 @@ address**, `files/<path>` (`inbox-unified-explorer` §8.1). An optional `?lens=<
 fragment names the lens to prefer, by its rail slug (`Destination::lens`). Only the last `?` that
 starts `lens=` is the query mark. Any other raw `?` stays part of the path, as it did before links
 had a query. A `lens=` with a bad slug is no link. `ide/<path>` is an alias of
-`files/<path>?lens=ide`, and the printer writes that pair as `ide/`, so old links and bookmarks still work. **The project is written as its id
+`files/<path>?lens=ide`, and the printer writes that pair as `ide/`, so old links and bookmarks still work. A query store file is
+`queries/<path>` (`View::Query`), and it opens in the DB lens. **The project is written as its id
 and drawn as its name**: a name is not stable and a bookmark from three weeks ago needs one that
 is. **Parsing is total** — a string that does not parse is not a link, and nothing at all happens.
 `Copy link` is on the explorer's row menu and on a file tab's menu.

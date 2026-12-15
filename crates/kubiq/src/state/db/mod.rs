@@ -37,6 +37,7 @@ pub mod object;
 pub mod open_file;
 pub mod pending;
 pub mod pg_settings;
+pub mod queries;
 pub mod roles;
 pub mod sql;
 pub mod table;
@@ -107,6 +108,11 @@ pub fn db_tab_label(key: &str) -> String {
         None if object::db_object_from_key(key).is_some() => "Properties".to_string(),
         None => "SQL".to_string(),
     }
+}
+
+/// The address of the query store file at `path`: the key of its connection cache entry.
+pub fn queries_address(path: &str) -> String {
+    format!("queries/{path}")
 }
 
 /// The databases of the project on screen.
@@ -180,6 +186,8 @@ pub struct DbState {
     /// A file the IDE explorer is opening as SQLite, until its connection is revealed. One at a
     /// time: a second gesture replaces the first.
     pub sqlite_open: Option<SqliteOpen>,
+    /// The query store and the connection cache (`queries`).
+    pub queries: queries::QueryStore,
 }
 
 /// What a DBML export's text is for.
@@ -283,6 +291,19 @@ impl DbState {
 
     pub fn sql_by_session(&mut self, session: DbSessionId) -> Option<&mut DbSqlTab> {
         self.sqls.iter_mut().find(|tab| tab.session == session)
+    }
+
+    /// The SQL tab of the query file at `address` (`ItemKey::query_address`).
+    pub fn query_tab(&self, address: &str) -> Option<&DbSqlTab> {
+        self.sqls
+            .iter()
+            .find(|tab| tab.file.as_deref() == Some(address))
+    }
+
+    pub fn query_tab_mut(&mut self, address: &str) -> Option<&mut DbSqlTab> {
+        self.sqls
+            .iter_mut()
+            .find(|tab| tab.file.as_deref() == Some(address))
     }
 
     pub fn admin_tab(&self, key: &str) -> Option<&DbAdminTab> {
